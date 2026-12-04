@@ -63,7 +63,7 @@ trip on its way out.
   pattern — never a mutable library name); all seven export tools are in `ActionCatalogFacts.nonRecordable`.
 - **File ▸ Export As scopes the sheet** (`ExportScope.swift`): JPEG…, PNG…, WebP…, GIF…, HEIC…, AVIF… and TIFF…
   carry tags 1–7 (`ExportScope.menuFormats`, append only: tag + selector is the shortcut identity); Other… is tag 0
-  (BMP, JPEG XL, and OpenEXR/Radiance from a float RGB document) and keeps ⌥⇧⌘W. A row that does not apply is
+  (BMP, JPEG XL, and OpenEXR/Radiance from a float RGB document), with no default chord. A row that does not apply is
   hidden, not disabled, and keeps its value. The depth popup lists only `ExportFormat.bitDepths(for:)` (32 is
   TIFF's from any float document and HEIC's from float RGB; never AVIF's); `ExportSettings.fitted(to:)` holds every
   sheet-side pin. Quick Export's title names its default preset's format ("Quick PNG Export" with none).
@@ -76,12 +76,13 @@ trip on its way out.
   A value typed into a sheet field counts without Return: Export…, Save Preset… and Manage… end the editing first,
   and an Export… whose commit starts a new encode opens the panel once that encode lands.
   **No dialog after a successful export**: only an error or a refusal shows one (Export Layers' and Contact
-  Sheet's run reports stay). ⌥⇧⌘W stays on Other… and Export Again has no default chord: the item is hidden until
-  the first export, and a hidden item's builder chord is a fixed chord the Shortcuts sheet and KYS import refuse to
-  reassign, so it would lock that chord on a fresh install; the user can bind it once it shows. No MCP tool: the
+  Sheet's run reports stay). ⌥⇧⌘W is Export Again's (moved from Other… by owner decision): hidden until the first
+  export, its chord does nothing (no `allowsKeyEquivalentWhenHidden`), and the Shortcuts list and KYS import treat it
+  as an ordinary command, since only a hidden twin (hidden with `allowsKeyEquivalentWhenHidden`, such as ⌘= Zoom
+  In) is skipped and its chord fixed. No MCP tool: the
   record is an app-wide UI preference and every MCP export tool takes explicit settings.
 - Surfaces: File ▸ Export As (`ExportWorkspaceSheetController.swift`; PSD… and PDF… are their own panels), File ▸
-  Export Again, File ▸ Quick <format> Export ⌥⌘E; MCP
+  Export Again ⌥⇧⌘W, File ▸ Quick <format> Export ⌥⌘E; MCP
   (`AgentServer+Export.swift`): `export_preview`, `export_image`, `quick_export`, `list_export_presets`,
   `save_export_preset`, `delete_export_preset`, `set_default_export_preset`.
 

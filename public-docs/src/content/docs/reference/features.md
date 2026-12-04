@@ -792,7 +792,7 @@ The design record behind each area is in the repository's
   adjustment with no Photoshop record, is refused by name);
   failed saves never truncate or delete an existing destination file
 - **Export workspace** (File > Export As > JPEG…, PNG…, WebP…, GIF…, HEIC…,
-  AVIF…, TIFF…, or Other…, ⌥⇧⌘W, for BMP, JPEG XL and, from a float RGB
+  AVIF…, TIFF…, or Other… for BMP, JPEG XL and, from a float RGB
   document, OpenEXR and Radiance; each item opens the sheet scoped to its
   format, showing only the rows that apply to it and the bit depths it can
   deliver): output dimensions (width, height, long edge or percent, aspect
@@ -828,8 +828,8 @@ The design record behind each area is in the repository's
   PDF… encode off the main thread with a progress bar and Cancel (Esc). An
   export never overwrites a file, never creates a folder and never changes the
   master
-- **Export Again**: File > Export Again, titled with the last format (for
-  example Export Again (JPEG)), appears below Export As once an Export As
+- **Export Again**: File > Export Again (⌥⇧⌘W), titled with the last format
+  (for example Export Again (JPEG)), appears below Export As once an Export As
   export has been made, and repeats it: a raster format reopens its sheet with
   the last options, and Export… opens the save panel in the last folder; PSD…
   and PDF… open their panel in the last folder with the last options chosen. Quick Export, Export Layers, Contact Sheet and the MCP

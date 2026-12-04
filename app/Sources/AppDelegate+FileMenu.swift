@@ -65,12 +65,13 @@ extension AppDelegate {
             item("Revert to Saved", #selector(NSDocument.revertToSaved(_:)), "\u{F70F}", []))
         menu.addItem(.separator())
         menu.addItem(submenuItem(exportAsMenu()))
-        // The last Export As export, prefilled with its options and folder. Built
-        // visible under its literal title, so a stored shortcut override applies;
-        // `refreshExportAgain` and validation hide it until an export is recorded
-        // and name its format, so this builder reads no file. No default chord: a
-        // hidden item's chord would be locked on a fresh install.
-        menu.addItem(item("Export Again", #selector(EditorViewController.exportAgain(_:))))
+        // The last Export As export, prefilled with its options; its save panel
+        // starts in the last folder. `refreshExportAgain` and validation hide it
+        // until an export is recorded and name its format, so this builder reads
+        // no file. ⌥⇧⌘W does nothing while it is hidden (no
+        // `allowsKeyEquivalentWhenHidden`), and the Shortcuts list still offers it.
+        menu.addItem(item("Export Again", #selector(EditorViewController.exportAgain(_:)), "w",
+                          [.command, .option, .shift]))
         // The default preset with no dialog. The title names the format it
         // writes: validation sets it from the default preset
         // (`validateQuickExportItem`) and launch sets it once
@@ -106,8 +107,8 @@ extension AppDelegate {
     /// File ▸ Export As. Each raster item opens the export sheet scoped to its
     /// format by its tag (`ExportScope.menuFormats`, tag = index + 1, which is
     /// also its shortcut identity); Other… is tag 0, so it keeps the identity
-    /// `showExportWorkspace:` and ⌥⇧⌘W (⌘E is Layer ▸ Merge Down). No
-    /// `representedObject`: the Shortcuts list skips an item that has one.
+    /// `showExportWorkspace:`, with no default chord (⌥⇧⌘W is Export Again's).
+    /// No `representedObject`: the Shortcuts list skips an item that has one.
     private func exportAsMenu() -> NSMenu {
         let menu = NSMenu(title: "Export As")
         let sheet = #selector(EditorViewController.showExportWorkspace(_:))
@@ -124,7 +125,7 @@ extension AppDelegate {
         // Phase 11D: one flattened page, at the document's own print size.
         menu.addItem(item("PDF…", #selector(EditorViewController.exportAsPDF(_:))))
         menu.addItem(scoped(.tiff))
-        menu.addItem(item("Other…", sheet, "w", [.command, .option, .shift]))
+        menu.addItem(item("Other…", sheet))
         return menu
     }
 

@@ -72,7 +72,8 @@ private func againCancel(_ sheet: ExportWorkspaceSheetController, _ tag: String)
 }
 
 /// "export again": with no record File ▸ Export Again is built visible directly below Export As
-/// with no chord and the refresh hides it; a recorded JPEG export names it "Export Again (JPEG)"
+/// with ⌥⇧⌘W (Other… has none) and the refresh hides it, still listed for Settings ▸ Shortcuts
+/// with its chord not fixed; a recorded JPEG export names it "Export Again (JPEG)"
 /// and never lists as a preset; the Again sheet starts from the record with no format row and
 /// Export…, whose save panel starts in the recorded folder, with no alert, history entry or dirty
 /// flag; a quality typed but not committed is the one Export… writes and the next Export Again,
@@ -86,7 +87,7 @@ func verifyExportAgain() throws {
     defer { try? files.removeItem(at: LastExport.url) }
     try require(LastExport.load() == nil, "\(tag) no record after removing the file")
 
-    // The menu: built visible under its literal title, directly after Export As, no chord.
+    // The menu: built visible under its literal title, directly after Export As, with ⌥⇧⌘W.
     let mainMenu = AppDelegate().buildMainMenu()
     guard let fileMenu = mainMenu.items.first(where: { $0.title == "File" })?.submenu else {
         throw ProbeFailure(description: "\(tag) no File menu")
@@ -98,11 +99,26 @@ func verifyExportAgain() throws {
     let again = fileMenu.items[index]
     try require(index > 0 && fileMenu.items[index - 1].submenu?.title == "Export As",
                 "\(tag) Export Again sits directly after Export As")
-    try require(!again.isHidden && again.title == "Export Again" && again.keyEquivalent.isEmpty,
-                "\(tag) built visible as \"Export Again\" with no chord: hidden \(again.isHidden), "
-                + "\"\(again.title)\", key \"\(again.keyEquivalent)\"")
+    let chord = ShortcutChord(key: "w", modifiers: [.command, .option, .shift])
+    try require(!again.isHidden && again.title == "Export Again"
+                    && ShortcutChord(item: again) == chord && !again.allowsKeyEquivalentWhenHidden,
+                "\(tag) built visible as \"Export Again\" with ⌥⇧⌘W, silent while hidden: hidden "
+                + "\(again.isHidden), \"\(again.title)\", key \"\(again.keyEquivalent)\"")
+    let other = fileMenu.items[index - 1].submenu?.items.first { $0.title == "Other…" }
+    try require(other != nil && other?.keyEquivalent.isEmpty == true,
+                "\(tag) Other… has no default chord: \"\(other?.keyEquivalent ?? "missing")\"")
     AppDelegate.refreshExportAgain(in: mainMenu)
     try require(again.isHidden, "\(tag) the refresh hides the item with no record")
+    // Hidden, it is still an ordinary command: listed for Settings ▸ Shortcuts with ⌥⇧⌘W as its
+    // default, and its chord is not a fixed one an import or another command is refused.
+    let offered = ShortcutMenu.customizableItems(in: mainMenu)
+        .first { $0.identity == "exportAgain:" }
+    try require(offered?.defaultChord == chord,
+                "\(tag) the hidden item is listed with ⌥⇧⌘W: "
+                + String(describing: offered?.defaultChord))
+    try require(ShortcutMenu.fixedChords(in: mainMenu)[chord] == nil,
+                "\(tag) ⌥⇧⌘W is not a fixed chord: "
+                + "\(String(describing: ShortcutMenu.fixedChords(in: mainMenu)[chord]))")
 
     let folder = directory.appendingPathComponent("export-again-\(UUID().uuidString)",
                                                   isDirectory: true)
@@ -250,8 +266,8 @@ func verifyExportAgain() throws {
         try againCancel(sheet, tag)
     }
     try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
-    print("PASS: export again — the item is built visible below Export As with no chord and "
-        + "hidden with no record; a JPEG record titles it Export Again (JPEG) and is no preset "
+    print("PASS: export again — the item is built visible below Export As with ⌥⇧⌘W (Other… "
+        + "has none) and hidden with no record, still listed for Shortcuts with ⌥⇧⌘W not fixed; a JPEG record titles it Export Again (JPEG) and is no preset "
         + "row; the Again sheet starts at quality 70 with no format row and Export…, its save "
         + "panel starts in the recorded folder and the export shows no alert, history entry or "
         + "dirty flag; 77 typed with no Return and then Export… writes at 77, and Export Again "

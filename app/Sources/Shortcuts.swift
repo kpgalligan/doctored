@@ -313,11 +313,15 @@ enum ShortcutMenu {
     ///
     /// Five exclusions, each for its own reason: the APP menu (macOS owns its
     /// shape), the `systemSelectors`, submenu PARENTS and separators (no
-    /// command), HIDDEN and ALTERNATE items (the hidden ⌘= Zoom In is one
-    /// command's second spelling and keeps its default), and anything
+    /// command), hidden TWINS and ALTERNATE items (a twin is hidden with
+    /// `allowsKeyEquivalentWhenHidden`: the hidden ⌘= Zoom In is one command's
+    /// second spelling and keeps its default), and anything
     /// carrying a `representedObject` — the Workspaces and Open Recent lists
     /// are rebuilt from the library on every menu update, so a binding on one
-    /// of their rows would name a row that may not exist tomorrow.
+    /// of their rows would name a row that may not exist tomorrow. An item
+    /// hidden only until it applies (File ▸ Export Again before the first
+    /// export) is an ordinary command: listed, rebindable, its chord not
+    /// fixed, and its chord does nothing while it is hidden.
     static func customizableItems(in menu: NSMenu) -> [Item] {
         var out: [Item] = []
         // The app menu is the first top-level item; everything under it is
@@ -334,7 +338,8 @@ enum ShortcutMenu {
     ) {
         guard depth < maximumDepth else { return }
         for item in menu.items {
-            if item.isSeparatorItem || item.isHidden || item.isAlternate { continue }
+            if item.isSeparatorItem || item.isAlternate
+                || (item.isHidden && item.allowsKeyEquivalentWhenHidden) { continue }
             if let submenu = item.submenu {
                 collect(submenu, path: path + [item.title], into: &out, depth: depth + 1)
                 continue
@@ -544,7 +549,7 @@ enum ShortcutMenu {
     }
 
     /// The builder chord of every action leaf the sheet does NOT offer — the
-    /// app menu, the `systemSelectors`, hidden and alternate twins, the
+    /// app menu, the `systemSelectors`, hidden twins and alternates, the
     /// `representedObject` rows — keyed by chord (the first in walk order
     /// wins), with its identity and its "Doctored ▸ Quit" path. An import
     /// (`KysImport.bindings`) refuses a chord one of these holds, as `assign`

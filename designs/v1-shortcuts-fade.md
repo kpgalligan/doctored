@@ -36,7 +36,8 @@
 | File ▸ Open… / Close / Save / Save As… | ⌘O / ⌘W / ⌘S / ⇧⌘S | same |
 | File ▸ Automate ▸ Actions… | ⌃⌘T | ⌥F9 |
 | File ▸ Revert to Saved | — | F12 |
-| File ▸ Export As ▸ Other… | ⌘E | ⌥⇧⌘W |
+| File ▸ Export As ▸ Other… | ⌘E | — |
+| File ▸ Export Again | — | ⌥⇧⌘W |
 | File ▸ Quick PNG Export | ⌥⌘E | same |
 | File ▸ File Info… | ⌥⇧⌘I | same |
 | File ▸ Page Setup… / Print… | ⇧⌘P / ⌘P | same |

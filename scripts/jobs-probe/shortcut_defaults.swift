@@ -16,7 +16,7 @@ private let expectedDefaultChords: Set<String> = [
     // File
     "newDocument: ⌘N", "newFromClipboard: ⌥⌘N", "openDocument: ⌘O", "showActions: ⌥F9",
     "performClose: ⌘W", "saveDocument: ⌘S", "saveDocumentAs: ⇧⌘S", "revertDocumentToSaved: F12",
-    "showExportWorkspace: ⌥⇧⌘W", "quickExport: ⌥⌘E", "showFileInfo: ⌥⇧⌘I",
+    "exportAgain: ⌥⇧⌘W", "quickExport: ⌥⌘E", "showFileInfo: ⌥⇧⌘I",
     "runPageLayout: ⇧⌘P", "printDocument: ⌘P",
     // Edit
     "undo: ⌘Z", "redo: ⇧⌘Z", "showFade: ⇧⌘F", "cut: ⌘X", "copy: ⌘C", "copyMerged: ⇧⌘C",

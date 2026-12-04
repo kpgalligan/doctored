@@ -877,8 +877,9 @@ sheet) Other… lists BMP and JPEG XL, HEIC offers 8 and 16 bits and TIFF 8, 16
 and 32; Cancel leaves no step, dirty flag, Action or alert. The write itself
 sits behind `NSSavePanel.beginSheetModal` and is NOT reached. "export again"
 (`export_again.swift`): with no `LastExport` record File ▸ Export Again is built
-visible directly after Export As, titled "Export Again" with no chord, and the
-refresh hides it; a recorded 8-bit JPEG at quality 70 loads back equal, titles
+visible directly after Export As, titled "Export Again" with ⌥⇧⌘W (Other… has
+no default chord), and the refresh hides it while `ShortcutMenu` still lists it
+with ⌥⇧⌘W as its default and no fixed chord; a recorded 8-bit JPEG at quality 70 loads back equal, titles
 it "Export Again (JPEG)" and adds no preset or broken row; Export Again opens a
 sheet with no format row, quality 70, Export… as the primary button and no
 destination line or Choose Location…, and Export… opens a save panel starting
