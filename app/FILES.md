@@ -386,9 +386,9 @@ Detail belongs in the source file's own header comment.
 - `LayerInsertion.swift` — `LayerInsertPosition` is the host side of the CORE's one slot rule (`core/src/layer_insert.rs`, whose module doc IS the rule).
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.
 - `PrecisionStrokeCoverage.swift` / `EditorViewController+PrecisionPaint.swift` — typed scalar drawing, shared with MCP.
-- `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export As's scoped sheet (⌥⇧⌘W on Other…), Export Again's direct write and Quick Export (⌥⌘E).
+- `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export As's scoped sheet (⌥⇧⌘W on Other…), Export Again's prefill and Quick Export (⌥⌘E).
 - `ExportScope.swift` — Export As's scopes: the formats each item lists, `bitDepths(for:)`, the scoped defaults and `ExportSettings.fitted(to:)`, every sheet-side pin.
-- `LastExport.swift` — File ▸ Export Again's record: the last Export As kind, options and folder in the hidden `.last-export`, and the direct write's free file name.
+- `LastExport.swift` — File ▸ Export Again's record: the last Export As kind, options and folder in the hidden `.last-export`.
 - `ExportAccessoryController.swift` — the export save panel's accessory: format popup, a JPEG-only quality slider and the two colour/metadata checkboxes.
 - `ExportCapabilities.swift` — what an export format can carry: the Export panel's checkboxes.
 - `ImageDocument+Preservation.swift` — Save routing: ordinary Save keeps editable state; File ▸ Export As and MCP `save_copy` may flatten without retargeting or clearing dirty.

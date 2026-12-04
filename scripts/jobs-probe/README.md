@@ -880,17 +880,17 @@ sits behind `NSSavePanel.beginSheetModal` and is NOT reached. "export again"
 visible directly after Export As, titled "Export Again" with no chord, and the
 refresh hides it; a recorded 8-bit JPEG at quality 70 loads back equal, titles
 it "Export Again (JPEG)" and adds no preset or broken row; Export Again opens a
-sheet with no format row, quality 70, Export as the primary button and the
-destination line naming `<folder>/<base>.jpg`, and Export writes that file and
-then `<base>-2.jpg` with no alert, history entry or dirty flag; 77 typed into
-the quality field with no Return or Tab and then Export writes `<base>-3.jpg`
-at 77 (the record and the document's JPEG quality say 77) and Export Again on
-a second document opens at 77; a deleted folder gives Export… and no Choose Location…; PDF and PSD records round-trip with
-their titles; 300 bytes of junk load as no record; with a BMP record a JPEG XL
-preset chosen in the Other… sheet moves the destination from `.bmp` to `.jxl`;
-the display name `a/b` is refused by `LastExport.destination` and the sheet
-shows the refusal with Export disabled after the encode. "hdr export rows"
-(`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
+sheet with no format row, quality 70, Export… as the primary button and no
+destination line or Choose Location…, and Export… opens a save panel starting
+in the recorded folder (the case answers it through the sheet's
+`askDestination` hook, since a probe cannot create a save panel) with
+no alert, history entry or dirty flag; 77 typed into the quality field with no
+Return or Tab and then Export… writes at 77 (the record and the document's JPEG
+quality say 77) and Export Again on a second document opens at 77; a deleted
+folder keeps the record with no folder to start in; PDF and PSD records
+round-trip with their titles; 300 bytes of junk load as no record; a BMP record
+opens the Other… sheet at BMP and a JPEG XL preset switches it to JPEG XL.
+"hdr export rows" (`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
 HDR encoding row at Gain map; a gain-map and a PQ HEIC each enable Export…;
 choosing 16-bit hides the HDR row; AVIF… offers exactly 8-bit and 16-bit, shows
 no HDR row and enables Export….

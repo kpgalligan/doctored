@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // The export sheet's preview is decoded from the bytes it is about to write and Save is disabled
 // while a preview is pending or failed, so the picture on screen and the file on disk are the same
@@ -16,10 +17,8 @@ import AppKit
 /// then no result to write.
 ///
 /// File ▸ Export Again opens it with the recorded settings (`initial`) and
-/// folder: Export then writes `<folder>/<name>.<extension>` with no save panel,
-/// under the first free `-2`, `-3`, … name, so it never replaces a file, and
-/// Choose Location… opens the save panel in that folder. A successful export
-/// shows no dialog.
+/// folder: Export… works as it does for File ▸ Export As, with the save panel
+/// starting in that folder. A successful export shows no dialog.
 final class ExportWorkspaceSheetController: NSViewController {
     private weak var document: ImageDocument?
     private let capture: ExportCapture
@@ -89,21 +88,14 @@ final class ExportWorkspaceSheetController: NSViewController {
     private let previewView = NSImageView()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var saveButton: NSButton?
-    /// Export Again's folder: the direct write's destination. Nil for File ▸ Export As.
+    /// Export Again's folder, where its save panel starts. Nil for File ▸ Export As.
     private let folder: URL?
     /// Whether `settings` came from a record (`initial`) rather than the scope's defaults.
     private let startsFromRecord: Bool
-    /// Export Again's "Saves to <path>" line, under the status line.
-    private let destinationLine = NSTextField(wrappingLabelWithString: "")
-    /// Export Again's save-panel button, enabled as `saveButton` is.
-    private var chooseButton: NSButton?
-    /// Whether the last `refreshDestination` named a file the direct write can take.
-    private var destinationResolved = false
-    /// What a click on Export or Choose Location… asks while a typed value it
-    /// committed is still encoding: `showPreview` carries it out once that
-    /// encode lands, so the file is always the one the controls describe.
-    private enum PendingWrite { case export, chooseLocation }
-    private var pendingWrite: PendingWrite?
+    /// Whether Export… was clicked while a typed value it committed was still
+    /// encoding: `showPreview` opens the save panel once that encode lands, so
+    /// the file is always the one the controls describe.
+    private var exportPending = false
     /// Whether the encode `requestPreview` last started has not landed yet.
     private var encoding = false
 
@@ -222,16 +214,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         status.font = DS.mono(11)
         status.textColor = DS.textMuted
         status.preferredMaxLayoutWidth = 300
-        var previewViews: [NSView] = [previewView, status]
-        if folder != nil {
-            destinationLine.font = DS.mono(11)
-            destinationLine.textColor = DS.textMuted
-            destinationLine.preferredMaxLayoutWidth = 300
-            destinationLine.widthAnchor.constraint(equalToConstant: 300).isActive = true
-            destinationLine.setAccessibilityIdentifier("export.destination")
-            previewViews.append(destinationLine)
-        }
-        let preview = NSStackView(views: previewViews)
+        let preview = NSStackView(views: [previewView, status])
         preview.orientation = .vertical
         preview.alignment = .leading
         preview.spacing = 8
@@ -296,22 +279,11 @@ final class ExportWorkspaceSheetController: NSViewController {
         columns.alignment = .top
         columns.spacing = 24
 
-        // Export Again writes straight into its folder (Export); Export As asks
-        // where (Export…).
-        let save = StickerButton(title: folder == nil ? "Export…" : "Export", style: .primary,
+        let save = StickerButton(title: "Export…", style: .primary,
                                  target: self, action: #selector(exportClicked(_:)))
         save.setAccessibilityIdentifier("export.save")
         save.isEnabled = false
         saveButton = save
-        var leading: [NSView] = []
-        if folder != nil {
-            let choose = StickerButton(title: "Choose Location…", style: .secondary,
-                                       target: self, action: #selector(chooseLocation(_:)))
-            choose.setAccessibilityIdentifier("export.chooseLocation")
-            choose.isEnabled = false
-            chooseButton = choose
-            leading.append(choose)
-        }
         view = makeSheetView(
             title: scope.sheetTitle,
             hint: "The preview is decoded from the bytes that will be written, so the file is "
@@ -319,7 +291,7 @@ final class ExportWorkspaceSheetController: NSViewController {
             content: columns,
             buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
-                apply: save, leading: leading),
+                apply: save),
             width: 640)
         applySettingsToControls()
         // A recorded value a control cannot show (a profile file no longer
@@ -650,14 +622,12 @@ final class ExportWorkspaceSheetController: NSViewController {
     // MARK: - The encoded preview
 
     private func requestPreview() {
-        refreshDestination()
         serial += 1
         encoded = nil
         encoding = false
-        // A write asked for before this change would no longer be the one asked for.
-        pendingWrite = nil
+        // An export asked for before this change would no longer be the one asked for.
+        exportPending = false
         saveButton?.isEnabled = false
-        chooseButton?.isEnabled = false
         renderer.onRender = { [weak self] image in self?.showPreview(image) }
         let settings = self.settings
         let capture = self.capture
@@ -694,18 +664,14 @@ final class ExportWorkspaceSheetController: NSViewController {
         case .failed(let message):
             encoded = nil
             encoding = false
-            pendingWrite = nil
+            exportPending = false
             previewView.image = nil
             saveButton?.isEnabled = false
-            chooseButton?.isEnabled = false
             status.stringValue = message
         case .encoded(let result):
             encoded = result
             encoding = false
-            // Export Again's direct write also needs a destination; with a
-            // refusal showing, Choose Location… is the way out.
-            saveButton?.isEnabled = folder == nil || destinationResolved
-            chooseButton?.isEnabled = true
+            saveButton?.isEnabled = true
             if let image {
                 previewView.image = NSImage(cgImage: image,
                                             size: NSSize(width: image.width, height: image.height))
@@ -718,13 +684,9 @@ final class ExportWorkspaceSheetController: NSViewController {
             status.stringValue = "\(width)×\(height) px · \(depth)-bit · "
                 + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
                 + " encoded"
-            if let pending = pendingWrite {
-                pendingWrite = nil
-                switch pending {
-                // A destination refusal keeps Export disabled, so it writes nothing.
-                case .export: if saveButton?.isEnabled == true { exportClicked(nil) }
-                case .chooseLocation: chooseLocation(nil)
-                }
+            if exportPending {
+                exportPending = false
+                exportClicked(nil)
             }
         }
     }
@@ -739,73 +701,36 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     // MARK: - Writing
 
-    /// Export Again's destination line: the file the direct write would take
-    /// for the current format, or the core's refusal of the document's name.
-    /// Called only as `requestPreview`'s first statement, which every control,
-    /// preset and policy change ends in.
-    private func refreshDestination() {
-        guard let folder else { return }
-        do {
-            guard let document else { throw DoctoredCoreError(message: "The document is closed.") }
-            let url = try LastExport.destination(in: folder, for: document,
-                                                 format: settings.format)
-            destinationResolved = true
-            destinationLine.maximumNumberOfLines = 1
-            destinationLine.lineBreakMode = .byTruncatingMiddle
-            destinationLine.stringValue =
-                "Saves to " + (url.path as NSString).abbreviatingWithTildeInPath
-            destinationLine.toolTip = url.path
-        } catch {
-            destinationResolved = false
-            destinationLine.maximumNumberOfLines = 0
-            destinationLine.lineBreakMode = .byWordWrapping
-            destinationLine.stringValue = error.localizedDescription
-            destinationLine.toolTip = nil
-        }
-    }
-
-    /// Export… asks where in the save panel; Export Again's Export writes
-    /// straight into its folder.
+    /// Export… asks where in the save panel; Export Again's starts in the
+    /// folder of the export it repeats.
     @objc private func exportClicked(_ sender: Any?) {
         guard let document, commitEdits() else {
             NSSound.beep()
             return
         }
         guard let result = encoded else {
-            // The commit changed a value and started a new encode: write once it lands.
-            if encoding { pendingWrite = .export } else { NSSound.beep() }
+            // The commit changed a value and started a new encode: ask once it lands.
+            if encoding { exportPending = true } else { NSSound.beep() }
             return
         }
-        guard let folder else {
-            presentSavePanel(result, directory: nil,
-                             name: ExportNaming.baseName(of: document) + "-export")
-            return
-        }
-        let settings = self.settings
-        do {
-            let url = try LastExport.destination(in: folder, for: document,
-                                                 format: settings.format)
-            // A taken name became `-2`, `-3`, …, so the direct write never replaces a file.
-            try result.write(to: url, overwrite: false)
-            finishExport(settings, wrote: url)
-        } catch {
-            document.presentError(error)
-        }
-        renderer.cancel()
-        dismiss(self)
+        presentSavePanel(result, directory: folder,
+                         name: ExportNaming.baseName(of: document) + "-export")
     }
 
-    /// Export Again's Choose Location…: the save panel in the recorded folder.
-    @objc private func chooseLocation(_ sender: Any?) {
-        guard let document, commitEdits() else {
-            NSSound.beep()
-            return
+    /// Asks where to write, as a sheet on `window`: the save panel for `type`, starting in
+    /// `directory` when given and proposing `name`; answers the chosen URL, or nil when
+    /// cancelled. Probes replace it: a headless probe process cannot create a save panel.
+    static var askDestination: (_ window: NSWindow, _ type: UTType, _ directory: URL?,
+                                _ name: String, _ answer: @escaping (URL?) -> Void) -> Void = {
+        window, type, directory, name, answer in
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.allowedContentTypes = [type]
+        if let directory { panel.directoryURL = directory }
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: window) { response in
+            answer(response == .OK ? panel.url : nil)
         }
-        guard let result = encoded else {
-            if encoding { pendingWrite = .chooseLocation } else { NSSound.beep() }
-            return
-        }
-        presentSavePanel(result, directory: folder, name: ExportNaming.baseName(of: document))
     }
 
     private func presentSavePanel(_ result: RasterExportResult, directory: URL?, name: String) {
@@ -814,14 +739,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             return
         }
         let settings = self.settings
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.allowedContentTypes = [settings.format.utType]
-        if let directory { panel.directoryURL = directory }
-        panel.nameFieldStringValue = name
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            guard response == .OK, let url = panel.url else { return }
+        Self.askDestination(window, settings.format.utType, directory, name) { [weak self] url in
+            guard let self, let url else { return }
             do {
                 // The panel already confirmed any replacement, so this one
                 // caller — and only this one — writes over an existing file.

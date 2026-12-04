@@ -76,22 +76,6 @@ struct LastExport: Equatable {
         AppDelegate.refreshExportAgain(in: NSApp.mainMenu)
     }
 
-    /// `folder/<base>.<extension>` for a direct Export Again write, the first free name
-    /// (`QuickExportNaming.firstFree`), so a taken name gets `-2`, `-3`, … and nothing is
-    /// replaced. `<base>` is the document's base name through the core's naming pattern
-    /// `{name}`, so a name that is not a plain file name throws the core's refusal and the
-    /// result is always a direct child of `folder`.
-    static func destination(in folder: URL, for document: ImageDocument,
-                            format: ExportFormat) throws -> URL {
-        // The expansion requires every one of these keys; `{name}` reads only the name.
-        let base = try RasterExport.expandName(
-            pattern: "{name}",
-            tokens: ExportNaming.tokens(name: ExportNaming.baseName(of: document), width: 0,
-                                        height: 0, format: format, date: Date(), preset: ""))
-        return try QuickExportNaming.firstFree(
-            folder.appendingPathComponent(base).appendingPathExtension(format.fileExtension))
-    }
-
     // MARK: - Schema
 
     private var json: [String: Any] {

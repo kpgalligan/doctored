@@ -831,11 +831,8 @@ The design record behind each area is in the repository's
 - **Export Again**: File > Export Again, titled with the last format (for
   example Export Again (JPEG)), appears below Export As once an Export As
   export has been made, and repeats it: a raster format reopens its sheet with
-  the last options and a destination line, and Export writes the document's
-  name into the last folder with no save panel (a taken name gets `-2`, `-3`,
-  …; Choose Location… opens the panel there; a folder that is gone gives the
-  ordinary sheet); PSD… and PDF… open their panel in the last folder with the
-  last options chosen. Quick Export, Export Layers, Contact Sheet and the MCP
+  the last options, and Export… opens the save panel in the last folder; PSD…
+  and PDF… open their panel in the last folder with the last options chosen. Quick Export, Export Layers, Contact Sheet and the MCP
   tools never change what it repeats. No export shows a dialog when it
   succeeds; an error or a refusal does.
 - **Metadata policies**: a named, bounded library saying what each export

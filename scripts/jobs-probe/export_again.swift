@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // "export again": File ▸ Export Again's record (`LastExport`), its menu item and its sheet's
 // direct write. The runner points DR_EXPORT_PRESETS_DIR at its own scratch folder, so the record
@@ -28,6 +29,39 @@ private func againEncoded(_ sheet: ExportWorkspaceSheetController, _ tag: String
     }, seconds: 60)
 }
 
+/// Clicks the sheet's Export…, answers its save panel with `into/name` through
+/// `ExportWorkspaceSheetController.askDestination` (a headless probe cannot create a save panel),
+/// checks the panel was asked for the sheet's format, starting in `folder` (when given) with the
+/// document's `-export` name, and waits for the sheet to close.
+private func againSave(_ sheet: ExportWorkspaceSheetController, document: ImageDocument,
+                       format: ExportFormat, startsIn folder: URL?, into: URL, name: String,
+                       _ tag: String) throws {
+    let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
+    try pumpUntil({ save.isEnabled }, seconds: 60)
+    var asked: [(type: UTType, directory: URL?, name: String)] = []
+    let original = ExportWorkspaceSheetController.askDestination
+    ExportWorkspaceSheetController.askDestination = { _, type, directory, proposed, answer in
+        asked.append((type, directory, proposed))
+        RunLoop.main.perform(inModes: [.common]) { answer(into.appendingPathComponent(name)) }
+    }
+    defer { ExportWorkspaceSheetController.askDestination = original }
+    try uiSend(save, "\(tag) Export…")
+    do { try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 60) } catch {
+        throw ProbeFailure(description: "\(tag) the sheet stays open after Export… (\(name)): "
+                           + "\(asked.count) panel(s) asked")
+    }
+    try require(asked.count == 1, "\(tag) one save panel: \(asked.count)")
+    let panel = asked[0]
+    try require(panel.type == format.utType && panel.name == ExportNaming.baseName(of: document)
+                    + "-export",
+                "\(tag) the panel is for \(format.utType.identifier) proposing the -export name: "
+                + "\(panel.type.identifier) \(panel.name)")
+    if let folder {
+        try require(panel.directory?.standardizedFileURL.path == folder.standardizedFileURL.path,
+                    "\(tag) the panel starts in \(folder.path): \(panel.directory?.path ?? "none")")
+    }
+}
+
 /// Presses the sheet's Esc button and waits for it to close.
 private func againCancel(_ sheet: ExportWorkspaceSheetController, _ tag: String) throws {
     guard let cancel = buttons(sheet.view).first(where: { $0.keyEquivalent == "\u{1b}" }) else {
@@ -39,12 +73,12 @@ private func againCancel(_ sheet: ExportWorkspaceSheetController, _ tag: String)
 
 /// "export again": with no record File ▸ Export Again is built visible directly below Export As
 /// with no chord and the refresh hides it; a recorded JPEG export names it "Export Again (JPEG)"
-/// and never lists as a preset; the Again sheet starts from the record with no format row,
-/// Export writes `<folder>/<base>.jpg` and then `<base>-2.jpg` with no alert, history entry or
-/// dirty flag; a quality typed but not committed is the one Export writes and the next Export
-/// Again, on another document, starts from; a vanished folder gives the ordinary Export… sheet; PDF and PSD records round-trip;
-/// junk reads as no record; a preset that changes the format moves the destination's extension;
-/// and a document name that is not a plain file name is refused with Export disabled.
+/// and never lists as a preset; the Again sheet starts from the record with no format row and
+/// Export…, whose save panel starts in the recorded folder, with no alert, history entry or dirty
+/// flag; a quality typed but not committed is the one Export… writes and the next Export Again,
+/// on another document, starts from; a vanished folder keeps the record; PDF and PSD records
+/// round-trip; junk reads as no record; a BMP record opens the Other… sheet at BMP and a preset
+/// switches its format.
 func verifyExportAgain() throws {
     let tag = "[export again]"
     let files = FileManager.default
@@ -95,45 +129,41 @@ func verifyExportAgain() throws {
                 && !listing.broken.contains { $0.file == LastExport.fileName },
                 "\(tag) the record is never a preset or a broken row")
 
-    // The Again sheet: no format row, quality 70, Export, and the destination.
-    let base = ExportNaming.baseName(of: document)
+    // The Again sheet: no format row, quality 70, Export… and no destination controls; its
+    // save panel starts in the recorded folder and the export writes with no alert.
     let alerts = AutomationAlerts.recorded.count
     let entries = document.history.entries.count
     var previous: ExportWorkspaceSheetController?
-    for expected in ["\(base).jpg", "\(base)-2.jpg"] {
+    do {
         let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
         previous = sheet
         let format = try uiControl(sheet.view, id: "export.format", as: NSPopUpButton.self)
         let quality = try uiControl(sheet.view, id: "export.quality", as: NSTextField.self)
         let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-        let line = try uiControl(sheet.view, id: "export.destination", as: NSTextField.self)
-        _ = try uiControl(sheet.view, id: "export.chooseLocation", as: NSButton.self)
         try require(format.isHiddenOrHasHiddenAncestor, "\(tag) the JPEG sheet has no format row")
         try require(quality.stringValue == "70", "\(tag) quality 70: \(quality.stringValue)")
-        try require(save.title == "Export", "\(tag) the primary button is Export: \(save.title)")
-        let target = folder.appendingPathComponent(expected)
-        try require(line.toolTip == target.path
-                    && line.stringValue == "Saves to "
-                        + (target.path as NSString).abbreviatingWithTildeInPath,
-                    "\(tag) the destination names \(target.path): \(line.stringValue)")
-        try pumpUntil({ save.isEnabled }, seconds: 60)
-        try uiSend(save, "\(tag) Export")
-        try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 30)
-        try require(files.fileExists(atPath: target.path), "\(tag) \(expected) was written")
+        try require(save.title == "Export…", "\(tag) the primary button is Export…: \(save.title)")
+        for id in ["export.destination", "export.chooseLocation"] {
+            try require((try? uiControl(sheet.view, id: id, as: NSView.self)) == nil,
+                        "\(tag) the sheet has no \(id)")
+        }
+        try againSave(sheet, document: document, format: .jpeg, startsIn: folder, into: folder,
+                      name: "first.jpg", tag)
+        try require(files.fileExists(atPath: folder.appendingPathComponent("first.jpg").path),
+                    "\(tag) first.jpg was written")
     }
     try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
     try require(document.history.entries.count == entries && !document.isDocumentEdited,
                 "\(tag) the export added no history entry and left the document clean")
 
-    // A quality typed but never committed (no Return or Tab) and then a click on Export, which
-    // leaves the field editing: the click commits it, the write waits for its encode, and the
-    // record and the next Export Again, on another document, carry it.
+    // A quality typed but never committed (no Return or Tab) and then a click on Export…, which
+    // leaves the field editing: the click commits it, the panel waits for its encode, and the
+    // file, the record and the next Export Again, on another document, carry it.
     do {
         let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
         previous = sheet
         try againEncoded(sheet, tag)
         let quality = try uiControl(sheet.view, id: "export.quality", as: NSTextField.self)
-        let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
         guard let window = sheet.view.window, window.makeFirstResponder(quality),
               let typing = quality.currentEditor() as? NSTextView else {
             throw ProbeFailure(description: "\(tag) the quality field takes the focus")
@@ -141,11 +171,10 @@ func verifyExportAgain() throws {
         typing.selectAll(nil)
         typing.insertText("77", replacementRange: typing.selectedRange())
         try require(quality.currentEditor() != nil, "\(tag) 77 is typed, not yet committed")
-        let target = folder.appendingPathComponent("\(base)-3.jpg")
-        try uiSend(save, "\(tag) Export with 77 still being typed")
-        try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 60)
-        try require(files.fileExists(atPath: target.path),
-                    "\(tag) \(target.lastPathComponent) was written")
+        try againSave(sheet, document: document, format: .jpeg, startsIn: folder, into: folder,
+                      name: "typed.jpg", tag)
+        try require(files.fileExists(atPath: folder.appendingPathComponent("typed.jpg").path),
+                    "\(tag) typed.jpg was written")
         guard case .raster(let written)? = LastExport.load()?.kind else {
             throw ProbeFailure(description: "\(tag) the typed export left a raster record")
         }
@@ -163,19 +192,17 @@ func verifyExportAgain() throws {
         try againCancel(next, tag)
     }
 
-    // A vanished folder: the ordinary Export… sheet, no Choose Location….
+    // A vanished folder: no folder to start the panel in, and the sheet still opens.
     let gone = directory.appendingPathComponent("export-again-gone-\(UUID().uuidString)",
                                                 isDirectory: true)
     try files.createDirectory(at: gone, withIntermediateDirectories: true)
     LastExport.record(.raster(jpeg), wrote: gone.appendingPathComponent("x.jpg"))
     try files.removeItem(at: gone)
+    try require(LastExport.load() != nil && LastExport.load()?.folderURL == nil,
+                "\(tag) a vanished folder keeps the record with no folder to start in")
     do {
         let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
         previous = sheet
-        let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-        try require(save.title == "Export…", "\(tag) a vanished folder gives Export…: \(save.title)")
-        try require((try? uiControl(sheet.view, id: "export.chooseLocation", as: NSButton.self))
-                    == nil, "\(tag) a vanished folder has no Choose Location…")
         try againCancel(sheet, tag)
     }
 
@@ -196,7 +223,7 @@ func verifyExportAgain() throws {
     try Data((0..<300).map { UInt8(truncatingIfNeeded: $0 * 7 + 1) }).write(to: LastExport.url)
     try require(LastExport.load() == nil, "\(tag) 300 bytes of junk load as no record")
 
-    // A preset that changes the format moves the destination's extension.
+    // A BMP record opens the Other… sheet at BMP, and a JPEG XL preset switches its format.
     var bmp = ExportSettings.defaults(for: document, scope: .other)
     bmp.format = .bmp
     LastExport.record(.raster(bmp), wrote: folder.appendingPathComponent("earlier.bmp"))
@@ -209,44 +236,26 @@ func verifyExportAgain() throws {
         defer { try? ExportPresetLibrary.delete(name: presetName) }
         let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
         previous = sheet
-        let line = try uiControl(sheet.view, id: "export.destination", as: NSTextField.self)
+        let format = try uiControl(sheet.view, id: "export.format", as: NSPopUpButton.self)
         let presets = try uiControl(sheet.view, id: "export.presets", as: NSPopUpButton.self)
-        try require(line.toolTip?.hasSuffix(".bmp") == true,
-                    "\(tag) the Other… sheet starts at BMP: \(line.stringValue)")
+        try require(format.titleOfSelectedItem == ExportFormat.bmp.displayName,
+                    "\(tag) the Other… sheet starts at BMP: \(format.titleOfSelectedItem ?? "")")
         guard presets.itemTitles.contains(presetName) else {
             throw ProbeFailure(description: "\(tag) no preset row: \(presets.itemTitles)")
         }
         presets.selectItem(withTitle: presetName)
         try uiSend(presets, "\(tag) choosing the JPEG XL preset")
-        try require(line.toolTip?.hasSuffix(".jxl") == true,
-                    "\(tag) the preset moves the destination to .jxl: \(line.stringValue)")
-        try againCancel(sheet, tag)
-    }
-
-    // A document name that is not a plain file name: refused, Export disabled.
-    LastExport.record(.raster(jpeg), wrote: folder.appendingPathComponent("again.jpg"))
-    document.displayName = "a/b"
-    var refused = false
-    do { _ = try LastExport.destination(in: folder, for: document, format: .jpeg) }
-    catch { refused = true }
-    try require(refused, "\(tag) the name a/b is refused")
-    do {
-        let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
-        let line = try uiControl(sheet.view, id: "export.destination", as: NSTextField.self)
-        let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-        try againEncoded(sheet, tag)
-        try require(!line.stringValue.hasPrefix("Saves to") && !line.stringValue.isEmpty,
-                    "\(tag) the line shows the refusal: \(line.stringValue)")
-        try require(!save.isEnabled, "\(tag) Export stays disabled after the encode")
+        try require(format.titleOfSelectedItem == ExportFormat.jxl.displayName,
+                    "\(tag) the preset switches to JPEG XL: \(format.titleOfSelectedItem ?? "")")
         try againCancel(sheet, tag)
     }
     try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
     print("PASS: export again — the item is built visible below Export As with no chord and "
         + "hidden with no record; a JPEG record titles it Export Again (JPEG) and is no preset "
-        + "row; the Again sheet starts at quality 70 with no format row and Export writes "
-        + "\(base).jpg then \(base)-2.jpg into the folder with no alert, history entry or dirty "
-        + "flag; 77 typed with no Return and then Export writes \(base)-3.jpg at 77, and Export "
-        + "Again on another document opens at 77; a vanished folder gives Export… without Choose Location…; PDF and PSD records "
-        + "round-trip; junk is no record; a JPEG XL preset moves the destination from .bmp to "
-        + ".jxl; the name a/b is refused and Export stays disabled")
+        + "row; the Again sheet starts at quality 70 with no format row and Export…, its save "
+        + "panel starts in the recorded folder and the export shows no alert, history entry or "
+        + "dirty flag; 77 typed with no Return and then Export… writes at 77, and Export Again "
+        + "on another document opens at 77; a vanished folder keeps the record; PDF and PSD "
+        + "records round-trip; junk is no record; a BMP record opens Other… at BMP and a JPEG XL "
+        + "preset switches it")
 }
