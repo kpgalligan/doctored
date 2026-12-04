@@ -887,16 +887,16 @@ exits 2 otherwise).
   dead-port providers and the private `DR_CLOUD_DIR` come from `App`).
 
 The close, L93–L98, fixed before the run: every tool the host gate refused
-naming a phase (`CLOSE_LIFTED` and `CLOSE_REFUSED`, 58) is lifted or refused
+naming a phase (`CLOSE_LIFTED` and `CLOSE_REFUSED`, 59) is lifted or refused
 for good by name, and Auto-Blend Layers refuses for good in Lab
 (`lab_close_take.py` take1). `LAB_TOOLS` (L18) gains
 `CLOSE_LIFTED` and loses `auto_blend_layers` (updated before the close's run).
 Every earlier document is closed first (setup only, `close_all`).
 
-- **L93 the 58.** On a 16-bit 12 × 8 Lab document, each `CLOSE_LIFTED` tool
+- **L93 the 59.** On a 16-bit 12 × 8 Lab document, each `CLOSE_LIFTED` tool
   called with `document_id` alone clears the gate (`GATE_PARTS`, L86's rule);
   each `CLOSE_REFUSED` tool answers exactly its sentence there; no reply of the
-  58 contains "#1 phase"; `get_precision` has no `later_phases` and no
+  59 contains "#1 phase"; `get_precision` has no `later_phases` and no
   `default_phase` key.
 - **L94 structure, metadata, views.** On a 16-bit two-layer Lab document:
   `arrange_layer` (layer 1 to back), `find_layers` (raster),
@@ -1116,7 +1116,7 @@ LAB_TOOLS = [
     # Filters ▸ Other ▸ Frequency Separation… (L89b).
     'frequency_separation',
 ]
-# The close (module doc, L93): the 34 tools it lifts and the 24 it refuses for good by name.
+# The close (module doc, L93): the 35 tools it lifts and the 24 it refuses for good by name.
 CLOSE_LIFTED = [
     'arrange_layer', 'auto_select_layer', 'find_layers', 'get_mask_properties', 'merge_group',
     'list_views', 'open_second_view', 'close_second_view', 'get_view', 'set_view',
@@ -4677,12 +4677,12 @@ def main():
                 phased93.append((tool, text))
             l93['refused'][tool] = text
         assert phased93 == [], phased93
-        assert len(CLOSE_LIFTED) + len(CLOSE_REFUSED) == 58
+        assert len(CLOSE_LIFTED) + len(CLOSE_REFUSED) == 59
         precision93 = call('get_precision', document_id=rdoc93)
         assert 'later_phases' not in precision93 and 'default_phase' not in precision93, \
             sorted(precision93)
         receipts['l93'] = l93
-        print('PASS l93: the 34 lifted tools clear the gate, the 24 others refuse for good by '
+        print('PASS l93: the 35 lifted tools clear the gate, the 24 others refuse for good by '
               'name, and no reply names a #1 phase', flush=True)
         close_all()
 
