@@ -882,8 +882,10 @@ refresh hides it; a recorded 8-bit JPEG at quality 70 loads back equal, titles
 it "Export Again (JPEG)" and adds no preset or broken row; Export Again opens a
 sheet with no format row, quality 70, Export as the primary button and the
 destination line naming `<folder>/<base>.jpg`, and Export writes that file and
-then `<base>-2.jpg` with no alert, history entry or dirty flag; a deleted folder
-gives Export… and no Choose Location…; PDF and PSD records round-trip with
+then `<base>-2.jpg` with no alert, history entry or dirty flag; 77 typed into
+the quality field with no Return or Tab and then Export writes `<base>-3.jpg`
+at 77 (the record and the document's JPEG quality say 77) and Export Again on
+a second document opens at 77; a deleted folder gives Export… and no Choose Location…; PDF and PSD records round-trip with
 their titles; 300 bytes of junk load as no record; with a BMP record a JPEG XL
 preset chosen in the Other… sheet moves the destination from `.bmp` to `.jxl`;
 the display name `a/b` is refused by `LastExport.destination` and the sheet

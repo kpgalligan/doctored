@@ -99,6 +99,13 @@ final class ExportWorkspaceSheetController: NSViewController {
     private var chooseButton: NSButton?
     /// Whether the last `refreshDestination` named a file the direct write can take.
     private var destinationResolved = false
+    /// What a click on Export or Choose Location… asks while a typed value it
+    /// committed is still encoding: `showPreview` carries it out once that
+    /// encode lands, so the file is always the one the controls describe.
+    private enum PendingWrite { case export, chooseLocation }
+    private var pendingWrite: PendingWrite?
+    /// Whether the encode `requestPreview` last started has not landed yet.
+    private var encoding = false
 
     private let renderer = PreviewRenderer()
     private let mailbox = ExportPreviewMailbox()
@@ -143,6 +150,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             DSField.style(field)
             field.target = self
             field.action = #selector(controlChanged(_:))
+            // Tab or a click elsewhere commits a typed value, not only Return.
+            field.cell?.sendsActionOnEndEditing = true
             let small = shadowFields.contains(field) || highlightFields.contains(field)
             field.widthAnchor.constraint(equalToConstant: small ? 44 : 72).isActive = true
         }
@@ -570,7 +579,11 @@ final class ExportWorkspaceSheetController: NSViewController {
             loadSharpenFields(popup.indexOfSelectedItem == 1
                 ? .smartSharpen(SmartSharpenSettings()) : .unsharpDefault)
         }
-        settings = readControls()
+        let next = readControls()
+        // A field's end of editing sends its action even when its text did
+        // not change; re-encoding then would only delay a pending write.
+        if sender is NSTextField, next == settings { return }
+        settings = next
         // Only what `fitted` decides is written back: the depth (the popup is
         // rebuilt for a new format), the sample width and the HDR encoding.
         // Profile and sharpening are never written back, so while they are
@@ -607,11 +620,19 @@ final class ExportWorkspaceSheetController: NSViewController {
     }
 
     @objc private func savePreset(_ sender: Any?) {
+        guard commitEdits() else {
+            NSSound.beep()
+            return
+        }
         ExportPresetSaveSheet.run(settings: readControls())
         reloadPresets()
     }
 
     @objc private func managePresets(_ sender: Any?) {
+        guard commitEdits() else {
+            NSSound.beep()
+            return
+        }
         if let chosen = ExportPresetManagerSheet.run(current: readControls()) {
             if formats.contains(chosen.settings.format) {
                 settings = chosen.settings.fitted(to: capture.source)
@@ -632,6 +653,9 @@ final class ExportWorkspaceSheetController: NSViewController {
         refreshDestination()
         serial += 1
         encoded = nil
+        encoding = false
+        // A write asked for before this change would no longer be the one asked for.
+        pendingWrite = nil
         saveButton?.isEnabled = false
         chooseButton?.isEnabled = false
         renderer.onRender = { [weak self] image in self?.showPreview(image) }
@@ -650,6 +674,7 @@ final class ExportWorkspaceSheetController: NSViewController {
             return
         }
         status.stringValue = "Encoding preview…"
+        encoding = true
         renderer.request {
             do {
                 let result = try capture.encode(settings, control: nil)
@@ -668,12 +693,15 @@ final class ExportWorkspaceSheetController: NSViewController {
         switch taken {
         case .failed(let message):
             encoded = nil
+            encoding = false
+            pendingWrite = nil
             previewView.image = nil
             saveButton?.isEnabled = false
             chooseButton?.isEnabled = false
             status.stringValue = message
         case .encoded(let result):
             encoded = result
+            encoding = false
             // Export Again's direct write also needs a destination; with a
             // refusal showing, Choose Location… is the way out.
             saveButton?.isEnabled = folder == nil || destinationResolved
@@ -690,7 +718,23 @@ final class ExportWorkspaceSheetController: NSViewController {
             status.stringValue = "\(width)×\(height) px · \(depth)-bit · "
                 + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
                 + " encoded"
+            if let pending = pendingWrite {
+                pendingWrite = nil
+                switch pending {
+                // A destination refusal keeps Export disabled, so it writes nothing.
+                case .export: if saveButton?.isEnabled == true { exportClicked(nil) }
+                case .chooseLocation: chooseLocation(nil)
+                }
+            }
         }
+    }
+
+    /// Ends a field's editing so its action runs first: a value typed but not
+    /// committed with Return or Tab is still the one used. False while a field
+    /// refuses its text, which keeps the focus.
+    private func commitEdits() -> Bool {
+        guard let window = view.window else { return true }
+        return window.makeFirstResponder(nil)
     }
 
     // MARK: - Writing
@@ -723,8 +767,13 @@ final class ExportWorkspaceSheetController: NSViewController {
     /// Export… asks where in the save panel; Export Again's Export writes
     /// straight into its folder.
     @objc private func exportClicked(_ sender: Any?) {
-        guard let document, let result = encoded else {
+        guard let document, commitEdits() else {
             NSSound.beep()
+            return
+        }
+        guard let result = encoded else {
+            // The commit changed a value and started a new encode: write once it lands.
+            if encoding { pendingWrite = .export } else { NSSound.beep() }
             return
         }
         guard let folder else {
@@ -748,8 +797,12 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     /// Export Again's Choose Location…: the save panel in the recorded folder.
     @objc private func chooseLocation(_ sender: Any?) {
-        guard let document, let result = encoded else {
+        guard let document, commitEdits() else {
             NSSound.beep()
+            return
+        }
+        guard let result = encoded else {
+            if encoding { pendingWrite = .chooseLocation } else { NSSound.beep() }
             return
         }
         presentSavePanel(result, directory: folder, name: ExportNaming.baseName(of: document))

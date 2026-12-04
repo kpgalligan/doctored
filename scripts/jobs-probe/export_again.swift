@@ -41,7 +41,8 @@ private func againCancel(_ sheet: ExportWorkspaceSheetController, _ tag: String)
 /// with no chord and the refresh hides it; a recorded JPEG export names it "Export Again (JPEG)"
 /// and never lists as a preset; the Again sheet starts from the record with no format row,
 /// Export writes `<folder>/<base>.jpg` and then `<base>-2.jpg` with no alert, history entry or
-/// dirty flag; a vanished folder gives the ordinary Export… sheet; PDF and PSD records round-trip;
+/// dirty flag; a quality typed but not committed is the one Export writes and the next Export
+/// Again, on another document, starts from; a vanished folder gives the ordinary Export… sheet; PDF and PSD records round-trip;
 /// junk reads as no record; a preset that changes the format moves the destination's extension;
 /// and a document name that is not a plain file name is refused with Export disabled.
 func verifyExportAgain() throws {
@@ -123,6 +124,44 @@ func verifyExportAgain() throws {
     try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
     try require(document.history.entries.count == entries && !document.isDocumentEdited,
                 "\(tag) the export added no history entry and left the document clean")
+
+    // A quality typed but never committed (no Return or Tab) and then a click on Export, which
+    // leaves the field editing: the click commits it, the write waits for its encode, and the
+    // record and the next Export Again, on another document, carry it.
+    do {
+        let sheet = try againSheet(controller, after: previous, { controller.exportAgain(nil) }, tag)
+        previous = sheet
+        try againEncoded(sheet, tag)
+        let quality = try uiControl(sheet.view, id: "export.quality", as: NSTextField.self)
+        let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
+        guard let window = sheet.view.window, window.makeFirstResponder(quality),
+              let typing = quality.currentEditor() as? NSTextView else {
+            throw ProbeFailure(description: "\(tag) the quality field takes the focus")
+        }
+        typing.selectAll(nil)
+        typing.insertText("77", replacementRange: typing.selectedRange())
+        try require(quality.currentEditor() != nil, "\(tag) 77 is typed, not yet committed")
+        let target = folder.appendingPathComponent("\(base)-3.jpg")
+        try uiSend(save, "\(tag) Export with 77 still being typed")
+        try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 60)
+        try require(files.fileExists(atPath: target.path),
+                    "\(tag) \(target.lastPathComponent) was written")
+        guard case .raster(let written)? = LastExport.load()?.kind else {
+            throw ProbeFailure(description: "\(tag) the typed export left a raster record")
+        }
+        try require(written.jpegQuality == 77 && document.jpegExportQuality == 77,
+                    "\(tag) the export used the typed 77: record \(written.jpegQuality), "
+                    + "document \(document.jpegExportQuality)")
+        let other = try fixture(width: 40, height: 30)
+        defer { other.close() }
+        let otherController = try editor(other)
+        let next = try againSheet(otherController, { otherController.exportAgain(nil) }, tag)
+        let nextQuality = try uiControl(next.view, id: "export.quality", as: NSTextField.self)
+        try require(nextQuality.stringValue == "77",
+                    "\(tag) Export Again on another document starts at 77: "
+                    + nextQuality.stringValue)
+        try againCancel(next, tag)
+    }
 
     // A vanished folder: the ordinary Export… sheet, no Choose Location….
     let gone = directory.appendingPathComponent("export-again-gone-\(UUID().uuidString)",
@@ -206,7 +245,8 @@ func verifyExportAgain() throws {
         + "hidden with no record; a JPEG record titles it Export Again (JPEG) and is no preset "
         + "row; the Again sheet starts at quality 70 with no format row and Export writes "
         + "\(base).jpg then \(base)-2.jpg into the folder with no alert, history entry or dirty "
-        + "flag; a vanished folder gives Export… without Choose Location…; PDF and PSD records "
+        + "flag; 77 typed with no Return and then Export writes \(base)-3.jpg at 77, and Export "
+        + "Again on another document opens at 77; a vanished folder gives Export… without Choose Location…; PDF and PSD records "
         + "round-trip; junk is no record; a JPEG XL preset moves the destination from .bmp to "
         + ".jxl; the name a/b is refused and Export stays disabled")
 }
