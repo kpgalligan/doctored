@@ -389,6 +389,7 @@ do {
         ("view exposure sheet", verifyViewExposureSheet),
         ("tone map sheet preview", verifyToneMapSheetPreview),
         ("float export rows", verifyFloatExportRows),
+        ("export again", verifyExportAgain),
         ("presence sheet", verifyPresenceSheet),
         ("smart sharpen sheet", verifySmartSharpenSheet),
         ("develop filter sheet", verifyDevelopFilterSheet),

@@ -23,6 +23,12 @@ enum ExportScope: Equatable {
         }
     }
 
+    /// The scope whose sheet lists `format`: its own item when the submenu names it, else
+    /// Other… (File ▸ Export Again).
+    init(containing format: ExportFormat) {
+        self = Self.menuFormats.contains(format) ? .format(format) : .other
+    }
+
     var menuTag: Int {
         switch self {
         case .format(let format): return (Self.menuFormats.firstIndex(of: format) ?? -1) + 1
@@ -130,6 +136,26 @@ extension ExportSettings {
             settings.profile = .srgb
         }
         return settings.fitted(to: source)
+    }
+
+    /// Where File ▸ Export Again starts on `document` from the recorded `last`: the scope that
+    /// lists its format, and `last` itself, except that a format this document cannot deliver
+    /// there (an OpenEXR record, an 8-bit document now) starts at the scope's defaults, and a
+    /// colour-mode document takes the depth and profile its mode wants from those defaults.
+    static func repeating(_ last: ExportSettings, for document: ImageDocument)
+        -> (scope: ExportScope, settings: ExportSettings) {
+        let scope = ExportScope(containing: last.format)
+        guard let source = document.doc, scope.formats(for: source).contains(last.format) else {
+            return (scope, defaults(for: document, scope: scope))
+        }
+        var settings = last
+        if source.isGray || source.isDuotone || source.isBitmap || source.isIndexed
+            || source.isLab || source.isCmyk {
+            let fresh = defaults(for: document, scope: scope)
+            settings.bitDepth = fresh.bitDepth
+            settings.profile = fresh.profile
+        }
+        return (scope, settings.fitted(to: source))
     }
 
     /// These settings with the pins the core's request validation implies for `source`, in one

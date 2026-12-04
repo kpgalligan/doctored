@@ -1,8 +1,8 @@
 import AppKit
 
 // The save panel's accessory shows the complete report for the chosen format and mode and disables
-// a mode that format cannot write; after the write, `presentExportNotice` states once what did not
-// travel with the file.
+// a mode that format cannot write, so what the file loses is stated before Save; a successful write
+// shows nothing. File ▸ Export Again starts it from the recorded format and mode (`initial`).
 
 /// Accessory view for the Photoshop export save panel: the format popup (PSD,
 /// Large Document PSB, TIFF with layers), the mode popup and the complete
@@ -23,17 +23,24 @@ final class PSDExportAccessoryController: NSViewController {
     /// the panel can keep its file type and extension in step.
     var onContainerChange: ((LayeredContainer) -> Void)?
 
-    init(reports: [LayeredContainer: [PSDExportMode: PSDExportReport]]) {
+    init(reports: [LayeredContainer: [PSDExportMode: PSDExportReport]],
+         initial: (container: LayeredContainer, mode: PSDExportMode)? = nil) {
         self.reports = reports
-        // The first format that can write this document at all (PSD unless
-        // the canvas or the file is too large for it), then Layers unless it
-        // is unavailable. A mode that cannot be written is never preselected
-        // and never selectable.
-        let container = LayeredContainer.allCases.first { candidate in
-            reports[candidate]?.values.contains { $0.available } == true
-        } ?? .psd
-        self.container = container
-        self.mode = Self.preferredMode(in: reports[container])
+        // `initial` (File ▸ Export Again's record) when that pair can be
+        // written; else the first format that can write this document at all
+        // (PSD unless the canvas or the file is too large for it), then Layers
+        // unless it is unavailable. A mode that cannot be written is never
+        // preselected and never selectable.
+        if let initial, reports[initial.container]?[initial.mode]?.available == true {
+            self.container = initial.container
+            self.mode = initial.mode
+        } else {
+            let container = LayeredContainer.allCases.first { candidate in
+                reports[candidate]?.values.contains { $0.available } == true
+            } ?? .psd
+            self.container = container
+            self.mode = Self.preferredMode(in: reports[container])
+        }
         super.init(nibName: nil, bundle: nil)
     }
 

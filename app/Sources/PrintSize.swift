@@ -107,8 +107,8 @@ struct PrintSize {
     ///
     /// The ONE spelling, because a document really can be anisotropic — the
     /// agent's `set_resolution` takes two numbers and a quarter turn swaps
-    /// them — and every readout of that state has to say the same thing. The
-    /// status bar and the export notice both come here; printing one axis as
+    /// them — and every readout of that state has to say the same thing. Every
+    /// readout comes here; printing one axis as
     /// though it were the document's resolution is how they came to
     /// disagree.
     static func resolutionText(_ ppi: (x: Double, y: Double)) -> String {

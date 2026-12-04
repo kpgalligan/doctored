@@ -14,6 +14,12 @@ import AppKit
 /// disk are the same bytes rather than two encodes that ought to agree.
 /// Save is disabled whenever a preview is pending or failed, because there is
 /// then no result to write.
+///
+/// File ▸ Export Again opens it with the recorded settings (`initial`) and
+/// folder: Export then writes `<folder>/<name>.<extension>` with no save panel,
+/// under the first free `-2`, `-3`, … name, so it never replaces a file, and
+/// Choose Location… opens the save panel in that folder. A successful export
+/// shows no dialog.
 final class ExportWorkspaceSheetController: NSViewController {
     private weak var document: ImageDocument?
     private let capture: ExportCapture
@@ -83,6 +89,16 @@ final class ExportWorkspaceSheetController: NSViewController {
     private let previewView = NSImageView()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var saveButton: NSButton?
+    /// Export Again's folder: the direct write's destination. Nil for File ▸ Export As.
+    private let folder: URL?
+    /// Whether `settings` came from a record (`initial`) rather than the scope's defaults.
+    private let startsFromRecord: Bool
+    /// Export Again's "Saves to <path>" line, under the status line.
+    private let destinationLine = NSTextField(wrappingLabelWithString: "")
+    /// Export Again's save-panel button, enabled as `saveButton` is.
+    private var chooseButton: NSButton?
+    /// Whether the last `refreshDestination` named a file the direct write can take.
+    private var destinationResolved = false
 
     private let renderer = PreviewRenderer()
     private let mailbox = ExportPreviewMailbox()
@@ -102,12 +118,15 @@ final class ExportWorkspaceSheetController: NSViewController {
         isCmyk && settings.profile == .document && (settings.format == .jpeg || settings.format == .tiff)
     }
 
-    init(document: ImageDocument, scope: ExportScope) throws {
+    init(document: ImageDocument, scope: ExportScope, initial: ExportSettings? = nil,
+         folder: URL? = nil) throws {
         self.document = document
         self.scope = scope
+        self.folder = folder
+        startsFromRecord = initial != nil
         capture = try ExportCapture(document)
         formats = scope.formats(for: capture.source)
-        settings = ExportSettings.defaults(for: document, scope: scope)
+        settings = initial ?? ExportSettings.defaults(for: document, scope: scope)
         isTyped = capture.source.precision != nil
         isCmyk = capture.source.isCmyk
         super.init(nibName: nil, bundle: nil)
@@ -194,7 +213,16 @@ final class ExportWorkspaceSheetController: NSViewController {
         status.font = DS.mono(11)
         status.textColor = DS.textMuted
         status.preferredMaxLayoutWidth = 300
-        let preview = NSStackView(views: [previewView, status])
+        var previewViews: [NSView] = [previewView, status]
+        if folder != nil {
+            destinationLine.font = DS.mono(11)
+            destinationLine.textColor = DS.textMuted
+            destinationLine.preferredMaxLayoutWidth = 300
+            destinationLine.widthAnchor.constraint(equalToConstant: 300).isActive = true
+            destinationLine.setAccessibilityIdentifier("export.destination")
+            previewViews.append(destinationLine)
+        }
+        let preview = NSStackView(views: previewViews)
         preview.orientation = .vertical
         preview.alignment = .leading
         preview.spacing = 8
@@ -259,11 +287,22 @@ final class ExportWorkspaceSheetController: NSViewController {
         columns.alignment = .top
         columns.spacing = 24
 
-        let save = StickerButton(title: "Export…", style: .primary,
+        // Export Again writes straight into its folder (Export); Export As asks
+        // where (Export…).
+        let save = StickerButton(title: folder == nil ? "Export…" : "Export", style: .primary,
                                  target: self, action: #selector(exportClicked(_:)))
         save.setAccessibilityIdentifier("export.save")
         save.isEnabled = false
         saveButton = save
+        var leading: [NSView] = []
+        if folder != nil {
+            let choose = StickerButton(title: "Choose Location…", style: .secondary,
+                                       target: self, action: #selector(chooseLocation(_:)))
+            choose.setAccessibilityIdentifier("export.chooseLocation")
+            choose.isEnabled = false
+            chooseButton = choose
+            leading.append(choose)
+        }
         view = makeSheetView(
             title: scope.sheetTitle,
             hint: "The preview is decoded from the bytes that will be written, so the file is "
@@ -271,9 +310,12 @@ final class ExportWorkspaceSheetController: NSViewController {
             content: columns,
             buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
-                apply: save),
+                apply: save, leading: leading),
             width: 640)
         applySettingsToControls()
+        // A recorded value a control cannot show (a profile file no longer
+        // installed) becomes what the control shows.
+        if startsFromRecord { settings = readControls() }
         reloadPolicies()
         reloadPresets()
     }
@@ -587,9 +629,11 @@ final class ExportWorkspaceSheetController: NSViewController {
     // MARK: - The encoded preview
 
     private func requestPreview() {
+        refreshDestination()
         serial += 1
         encoded = nil
         saveButton?.isEnabled = false
+        chooseButton?.isEnabled = false
         renderer.onRender = { [weak self] image in self?.showPreview(image) }
         let settings = self.settings
         let capture = self.capture
@@ -626,10 +670,14 @@ final class ExportWorkspaceSheetController: NSViewController {
             encoded = nil
             previewView.image = nil
             saveButton?.isEnabled = false
+            chooseButton?.isEnabled = false
             status.stringValue = message
         case .encoded(let result):
             encoded = result
-            saveButton?.isEnabled = true
+            // Export Again's direct write also needs a destination; with a
+            // refusal showing, Choose Location… is the way out.
+            saveButton?.isEnabled = folder == nil || destinationResolved
+            chooseButton?.isEnabled = true
             if let image {
                 previewView.image = NSImage(cgImage: image,
                                             size: NSSize(width: image.width, height: image.height))
@@ -647,17 +695,77 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     // MARK: - Writing
 
+    /// Export Again's destination line: the file the direct write would take
+    /// for the current format, or the core's refusal of the document's name.
+    /// Called only as `requestPreview`'s first statement, which every control,
+    /// preset and policy change ends in.
+    private func refreshDestination() {
+        guard let folder else { return }
+        do {
+            guard let document else { throw DoctoredCoreError(message: "The document is closed.") }
+            let url = try LastExport.destination(in: folder, for: document,
+                                                 format: settings.format)
+            destinationResolved = true
+            destinationLine.maximumNumberOfLines = 1
+            destinationLine.lineBreakMode = .byTruncatingMiddle
+            destinationLine.stringValue =
+                "Saves to " + (url.path as NSString).abbreviatingWithTildeInPath
+            destinationLine.toolTip = url.path
+        } catch {
+            destinationResolved = false
+            destinationLine.maximumNumberOfLines = 0
+            destinationLine.lineBreakMode = .byWordWrapping
+            destinationLine.stringValue = error.localizedDescription
+            destinationLine.toolTip = nil
+        }
+    }
+
+    /// Export… asks where in the save panel; Export Again's Export writes
+    /// straight into its folder.
     @objc private func exportClicked(_ sender: Any?) {
-        guard let document, let result = encoded, let window = view.window else {
+        guard let document, let result = encoded else {
+            NSSound.beep()
+            return
+        }
+        guard let folder else {
+            presentSavePanel(result, directory: nil,
+                             name: ExportNaming.baseName(of: document) + "-export")
+            return
+        }
+        let settings = self.settings
+        do {
+            let url = try LastExport.destination(in: folder, for: document,
+                                                 format: settings.format)
+            // A taken name became `-2`, `-3`, …, so the direct write never replaces a file.
+            try result.write(to: url, overwrite: false)
+            finishExport(settings, wrote: url)
+        } catch {
+            document.presentError(error)
+        }
+        renderer.cancel()
+        dismiss(self)
+    }
+
+    /// Export Again's Choose Location…: the save panel in the recorded folder.
+    @objc private func chooseLocation(_ sender: Any?) {
+        guard let document, let result = encoded else {
+            NSSound.beep()
+            return
+        }
+        presentSavePanel(result, directory: folder, name: ExportNaming.baseName(of: document))
+    }
+
+    private func presentSavePanel(_ result: RasterExportResult, directory: URL?, name: String) {
+        guard let document, let window = view.window else {
             NSSound.beep()
             return
         }
         let settings = self.settings
-        let capture = self.capture
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [settings.format.utType]
-        panel.nameFieldStringValue = ExportNaming.baseName(of: document) + "-export"
+        if let directory { panel.directoryURL = directory }
+        panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             guard response == .OK, let url = panel.url else { return }
@@ -665,33 +773,33 @@ final class ExportWorkspaceSheetController: NSViewController {
                 // The panel already confirmed any replacement, so this one
                 // caller — and only this one — writes over an existing file.
                 try result.write(to: url, overwrite: true)
-                // The two deleted export commands were the only UI writers of
-                // the five per-document save preferences `CapturedSave` reads
-                // for every Save/Save As, so a successful export writes them
-                // back exactly as they did. No `updateChangeCount`: an export
-                // is not an edit, and `refreshCurrentViewState` keeps Undo
-                // from reverting the preference.
-                document.jpegExportQuality = settings.jpegQuality
-                document.embedColorProfile = settings.embedProfile
-                document.stripMetadata = settings.stripMetadata
-                if capture.source.precision != nil {
-                    document.exportBitDepth = settings.bitDepth
-                    document.exportDither = settings.dither
-                }
-                document.history.refreshCurrentViewState()
-                if let message = ExportCapabilities.droppedMessage(
-                    capture.source, report: try result.saveReport(), format: settings.format,
-                    embedProfile: settings.embedProfile, stripMetadata: settings.stripMetadata,
-                    metadataNotCaptured: capture.metadataNotCaptured,
-                    metadataImportReport: capture.metadataImportReport) {
-                    document.presentExportNotice(message)
-                }
+                self.finishExport(settings, wrote: url)
             } catch {
                 document.presentError(error)
             }
             self.renderer.cancel()
             self.dismiss(self)
         }
+    }
+
+    /// The tail of a written export. No dialog: a successful export says nothing.
+    private func finishExport(_ settings: ExportSettings, wrote url: URL) {
+        guard let document else { return }
+        // The two deleted export commands were the only UI writers of
+        // the five per-document save preferences `CapturedSave` reads
+        // for every Save/Save As, so a successful export writes them
+        // back exactly as they did. No `updateChangeCount`: an export
+        // is not an edit, and `refreshCurrentViewState` keeps Undo
+        // from reverting the preference.
+        document.jpegExportQuality = settings.jpegQuality
+        document.embedColorProfile = settings.embedProfile
+        document.stripMetadata = settings.stripMetadata
+        if capture.source.precision != nil {
+            document.exportBitDepth = settings.bitDepth
+            document.exportDither = settings.dither
+        }
+        document.history.refreshCurrentViewState()
+        LastExport.record(.raster(settings), wrote: url)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {

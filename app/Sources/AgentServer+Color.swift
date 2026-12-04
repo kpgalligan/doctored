@@ -416,8 +416,7 @@ extension AgentServer {
     /// `metadata_not_captured` rides along for a platform-decoded document
     /// (HEIC, a Live Photo): its source file's capture data never reached
     /// the document, so no bit can go missing and `dropped` alone would let
-    /// the save look lossless. The Export panel's notice says the same thing
-    /// in a sentence — `ExportCapabilities.droppedMessage`.
+    /// the save look lossless.
     static func savedFields(
         _ doc: RasterDocument, _ document: ImageDocument, report: RasterSaveReport
     ) -> [String: Any] {

@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         AutomationAlerts.installIfEnabled()
         BackgroundLaunch.applyActivationPolicy()
         NSApp.mainMenu = makeMainMenu()
-        if let mainMenu = NSApp.mainMenu { retitleQuickExport(in: mainMenu) }
+        if let mainMenu = NSApp.mainMenu { refreshExportItems(in: mainMenu) }
         // Debug-only capture of the menu tree and the tool sets (RegistryDump.swift).
         #if DEBUG
         RegistryDump.writeIfRequested()

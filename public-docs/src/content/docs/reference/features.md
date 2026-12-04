@@ -821,7 +821,7 @@ The design record behind each area is in the repository's
   does not apply to it) — and
   File > Quick Export (⌥⌘E; the menu names the format, Quick PNG Export with
   no default set) writes the default
-  preset with no dialog, reporting the path; with no default set it writes a
+  preset with no dialog; with no default set it writes a
   PNG named after the document beside its file (in `~/Downloads` for a
   document with no file), and a taken name gets `-2`, `-3`, … instead of a
   refusal. Quick Export and File > Export As >
@@ -832,8 +832,7 @@ The design record behind each area is in the repository's
   keeps, packet by packet — EXIF, XMP, IPTC and the container's own print
   resolution are each keep, drop, or the default (which follows "Strip capture
   metadata") — plus an optional author/copyright stamp written into the XMP
-  packet as `dc:creator`/`dc:rights`. The export notice names every packet,
-  written or not. Orientation is never a choice: the camera's rotation is baked
+  packet as `dc:creator`/`dc:rights`. Orientation is never a choice: the camera's rotation is baked
   into the pixels at open, so every packet written states Orientation 1, and
   dropping the resolution needs EXIF and XMP dropped too, because each carries
   its own copy of the ppi
@@ -3571,7 +3570,7 @@ carrier to read and still reports that gap. A HEIC export carries the profile,
 EXIF, XMP and the ppi; its IPTC is dropped by the system encoder and the export
 report says so. A PDF export carries the profile and no capture packets. Native still
 and RAW auxiliary mattes become channels with declared decoded coverage precision
-and orientation; the import notice reports these boundaries. `get_metadata` and export notices distinguish uninspected sources from
+and orientation; the import notice reports these boundaries. `get_metadata` and the MCP export replies distinguish uninspected sources from
 verified omissions. BigTIFF opens at 8-bit, 16-bit and float with its metadata;
 a BigTIFF saves and exports as classic TIFF.
 Convert to Profile transforms

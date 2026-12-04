@@ -1062,9 +1062,6 @@ struct QuickExportOutcome {
     let url: URL
     let result: RasterExportResult
     let preset: String
-    /// The captured document the bytes came from, so the caller's
-    /// dropped-packet notice asks the same handle the encode used.
-    let source: RasterDocument
     /// The name the pattern produced. It differs from `url` only when that
     /// name was taken and the call asked for a suffix
     /// (`QuickExportCollision.suffix`).
@@ -1147,6 +1144,6 @@ extension ImageDocument {
                         note: "File ▸ Quick Export")],
             on: self)
         return QuickExportOutcome(url: url, result: result, preset: preset.name,
-                                  source: capture.source, requested: requested)
+                                  requested: requested)
     }
 }

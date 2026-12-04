@@ -65,9 +65,15 @@ extension AppDelegate {
             item("Revert to Saved", #selector(NSDocument.revertToSaved(_:)), "\u{F70F}", []))
         menu.addItem(.separator())
         menu.addItem(submenuItem(exportAsMenu()))
-        // The default preset with no dialog; it reports the path it wrote. The
-        // title names the format it writes: validation sets it from the default
-        // preset (`validateQuickExportItem`) and launch sets it once
+        // The last Export As export, prefilled with its options and folder. Built
+        // visible under its literal title, so a stored shortcut override applies;
+        // `refreshExportAgain` and validation hide it until an export is recorded
+        // and name its format, so this builder reads no file. No default chord: a
+        // hidden item's chord would be locked on a fresh install.
+        menu.addItem(item("Export Again", #selector(EditorViewController.exportAgain(_:))))
+        // The default preset with no dialog. The title names the format it
+        // writes: validation sets it from the default preset
+        // (`validateQuickExportItem`) and launch sets it once
         // (`retitleQuickExport`), so this builder reads no library.
         menu.addItem(
             item(
@@ -110,7 +116,8 @@ extension AppDelegate {
             entry.tag = ExportScope.format(format).menuTag
             return entry
         }
-        for format in [ExportFormat.jpeg, .png, .webp, .gif, .heic, .avif] {
+        // Every menu format but TIFF, then PSD… and PDF…, then TIFF.
+        for format in ExportScope.menuFormats where format != .tiff {
             menu.addItem(scoped(format))
         }
         menu.addItem(item("PSD…", #selector(ImageDocument.exportPSD(_:))))
@@ -119,6 +126,30 @@ extension AppDelegate {
         menu.addItem(scoped(.tiff))
         menu.addItem(item("Other…", sheet, "w", [.command, .option, .shift]))
         return menu
+    }
+
+    /// Launch's pass over the File items whose title or visibility comes from a
+    /// file: Quick Export's title and Export Again's state.
+    func refreshExportItems(in mainMenu: NSMenu) {
+        retitleQuickExport(in: mainMenu)
+        Self.refreshExportAgain(in: mainMenu)
+    }
+
+    /// Sets the title and visibility of the item whose action is `exportAgain(_:)`
+    /// from `LastExport.load()`: hidden under its literal title with no record,
+    /// shown as "Export Again (<format>)" with one. Runs at launch, after every
+    /// recorded export, and validation repeats it whenever an editor validates.
+    static func refreshExportAgain(in mainMenu: NSMenu?) {
+        guard let mainMenu else { return }
+        let action = #selector(EditorViewController.exportAgain(_:))
+        for top in mainMenu.items {
+            if let again = top.submenu?.items.first(where: { $0.action == action }) {
+                let record = LastExport.load()
+                again.isHidden = record == nil
+                again.title = record?.menuTitle ?? "Export Again"
+                return
+            }
+        }
     }
 
     /// Sets the title of the File item whose action is `quickExport(_:)` from

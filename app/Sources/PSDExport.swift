@@ -264,13 +264,4 @@ struct PSDExportCapture {
         }
         try BackgroundWork.wait(task, title: "Exporting Photoshop Document", control: control)
     }
-
-    /// What did not travel with the written file, as one informational
-    /// message; nil when the file carried everything this document had.
-    var droppedMessage: String? {
-        let items = report.losses + report.observations
-        guard !items.isEmpty else { return nil }
-        return "The \(container.title) file was written. What did not travel with it:\n"
-            + items.map { "• " + $0 }.joined(separator: "\n")
-    }
 }

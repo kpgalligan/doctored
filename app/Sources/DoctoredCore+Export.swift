@@ -174,8 +174,8 @@ final class RasterExportResult {
         return try precisionJSON(result, error)
     }
 
-    /// The `DR_CARRIES_*` report, so `ExportCapabilities.droppedMessage` can
-    /// say what did not travel with the file exactly as a save does.
+    /// The `DR_CARRIES_*` report, so an MCP reply can say what did not travel
+    /// with the file exactly as a save does.
     func saveReport() throws -> RasterSaveReport {
         guard let carried = (try info()["carried"] as? NSNumber)?.uint32Value else {
             throw DoctoredCoreError(message: "The export result has no carried-packet report.")

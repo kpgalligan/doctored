@@ -43,7 +43,7 @@ trip on its way out.
   `YYYY-MM-DD`; the core has no clock), `{preset}`; default `{name}-{width}x{height}`. `{name}` is mandatory so a
   batch cannot overwrite itself; the expansion must be a plain file name (no `/ \ :`, control chars or leading dot,
   ≤ 200 chars) so it cannot escape the folder.
-- **Collision = refuse, except the interactive Quick Export.** `ExportResult::write` refuses an existing path;
+- **Collision = refuse, except the interactive Quick Export and Export Again.** `ExportResult::write` refuses an existing path;
   only the sheet's Save panel (which already asked) passes `overwrite: true`. File ▸ Quick Export and an MCP
   `quick_export` WITHOUT `settings` (a preset name, or no arguments) write a taken name as `-2`, `-3`, … up to `-999`
   (`QuickExportNaming.firstFree`, `QuickExportCollision.suffix`), and the tool result adds `requested_path`. A call
@@ -67,8 +67,20 @@ trip on its way out.
   hidden, not disabled, and keeps its value. The depth popup lists only `ExportFormat.bitDepths(for:)` (32 is
   TIFF's from any float document and HEIC's from float RGB; never AVIF's); `ExportSettings.fitted(to:)` holds every
   sheet-side pin. Quick Export's title names its default preset's format ("Quick PNG Export" with none).
+- **File ▸ Export Again (<format>)** sits below Export As once an Export As export has been made (raster sheet,
+  PSD… or PDF…) and reopens it prefilled with its options in its folder (`LastExport.swift`). The record is a
+  hidden `.last-export` (≤ 4 KiB) in the export preset folder, so the listing never shows it; Quick Export, Export
+  Layers, Contact Sheet and the MCP tools never write it. The raster sheet's Export writes
+  `<folder>/<name>.<ext>` with no panel, never overwrites (a taken name gets `-2`, `-3`, …) and takes only a plain
+  file name, by the Naming tokens rule (`{name}` through `dr_export_expand_name`); Choose Location… opens the
+  panel there. Two clicks: the item, then Export (PSD/PDF: the item, then Save); a vanished folder adds the panel.
+  **No dialog after a successful export**: only an error or a refusal shows one (Export Layers' and Contact
+  Sheet's run reports stay). ⌥⇧⌘W stays on Other… and Export Again has no default chord: the item is hidden until
+  the first export, and a hidden item's builder chord is a fixed chord the Shortcuts sheet and KYS import refuse to
+  reassign, so it would lock that chord on a fresh install; the user can bind it once it shows. No MCP tool: the
+  record is an app-wide UI preference and every MCP export tool takes explicit settings.
 - Surfaces: File ▸ Export As (`ExportWorkspaceSheetController.swift`; PSD… and PDF… are their own panels), File ▸
-  Quick <format> Export ⌥⌘E; MCP
+  Export Again, File ▸ Quick <format> Export ⌥⌘E; MCP
   (`AgentServer+Export.swift`): `export_preview`, `export_image`, `quick_export`, `list_export_presets`,
   `save_export_preset`, `delete_export_preset`, `set_default_export_preset`.
 

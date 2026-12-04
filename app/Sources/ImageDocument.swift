@@ -1768,8 +1768,9 @@ final class ImageDocument: NSDocument {
 
     // MARK: - Export
 
-    /// The informational half of an export: what the chosen format could
-    /// not carry. Never a failure — the file was written.
+    /// Export Layers' and Contact Sheet's report of what a run wrote. Never a
+    /// failure — the files were written. Every other export shows no dialog
+    /// on success.
     func presentExportNotice(_ message: String) {
         let alert = NSAlert()
         alert.alertStyle = .informational

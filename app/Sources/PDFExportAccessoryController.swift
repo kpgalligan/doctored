@@ -4,8 +4,9 @@ import AppKit
 /// page image's depth (typed documents only), its compression and a
 /// JPEG-only quality slider. It decides layout and the two couplings JPEG
 /// forces — 16 bits means ZIP, JPEG means 8 bits — and nothing else; the
-/// options are validated by `PDFExportOptions.validate()` and nothing is
-/// remembered between exports.
+/// options are validated by `PDFExportOptions.validate()`. They start from the
+/// document's defaults, or from the last PDF export's when File ▸ Export Again
+/// repeats it (`LastExport`).
 final class PDFExportAccessoryController: NSViewController {
     private let depthPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let compressionPopup = NSPopUpButton(frame: .zero, pullsDown: false)

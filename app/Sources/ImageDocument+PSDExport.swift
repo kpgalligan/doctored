@@ -15,6 +15,14 @@ extension ImageDocument {
     /// The MCP twins are `inspect_psd_export` and `export_psd`
     /// (`AgentServer+PSDExport.swift`).
     @IBAction func exportPSD(_ sender: Any?) {
+        presentPSDExport(repeating: nil)
+    }
+
+    /// The PSD save panel. With a `.psd` record (File ▸ Export Again) the
+    /// accessory starts from its format and contents, when that pair can be
+    /// written, and the panel in its folder. A successful write shows nothing:
+    /// the accessory already listed what the file loses before Save.
+    func presentPSDExport(repeating last: LastExport?) {
         guard commitPendingCanvasSessions() else { return }
         guard let source = doc, let window = windowForSheet else {
             NSSound.beep()
@@ -39,18 +47,25 @@ extension ImageDocument {
             return
         }
         guard !captures.isEmpty else {
-            presentExportNotice(reports[.psd]?[.flattened]?.refusal
-                ?? "This document cannot be written as a Photoshop document.")
+            presentError(DoctoredCoreError(message: reports[.psd]?[.flattened]?.refusal
+                ?? "This document cannot be written as a Photoshop document."))
             return
         }
 
-        let accessory = PSDExportAccessoryController(reports: reports)
+        var initial: (container: LayeredContainer, mode: PSDExportMode)?
+        var folder: URL?
+        if let last, case .psd(let container, let mode) = last.kind {
+            initial = (container, mode)
+            folder = last.folderURL
+        }
+        let accessory = PSDExportAccessoryController(reports: reports, initial: initial)
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [accessory.selectedContainer.utType]
         panel.nameFieldStringValue =
             ((displayName ?? "Image") as NSString).deletingPathExtension + "-export"
         panel.accessoryView = accessory.view
+        if let folder { panel.directoryURL = folder }
         // The panel's type, and so the extension it appends, follows the
         // Format popup.
         accessory.onContainerChange = { [weak panel] container in
@@ -60,28 +75,27 @@ extension ImageDocument {
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let self = self, let url = panel.url else { return }
             let container = accessory.selectedContainer
-            guard let capture = captures[container]?[accessory.selectedMode] else {
+            let mode = accessory.selectedMode
+            guard let capture = captures[container]?[mode] else {
                 // The chosen container cannot hold this document at all; say
                 // why rather than only beeping.
-                self.presentExportNotice(
-                    reports[container]?[accessory.selectedMode]?.refusal
-                        ?? "This document cannot be written as \(container.title).")
+                self.presentError(DoctoredCoreError(
+                    message: reports[container]?[mode]?.refusal
+                        ?? "This document cannot be written as \(container.title)."))
                 return
             }
-            self.writePSD(capture, to: url)
+            self.writePSD(capture, to: url, container: container, mode: mode)
         }
     }
 
     /// The half that runs after the panel closes: admit, write the capture
-    /// taken before the panel opened, and then say once what the file could
-    /// not carry.
-    private func writePSD(_ capture: PSDExportCapture, to url: URL) {
+    /// taken before the panel opened, and record it as the last export.
+    private func writePSD(_ capture: PSDExportCapture, to url: URL,
+                          container: LayeredContainer, mode: PSDExportMode) {
         do {
             _ = try RasterResources.shared.admit(scratch: capture.scratchEstimate)
             try capture.run(to: url)
-            if let message = capture.droppedMessage {
-                presentExportNotice(message)
-            }
+            LastExport.record(.psd(container: container, mode: mode), wrote: url)
         } catch {
             presentError(error)
         }

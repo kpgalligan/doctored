@@ -2560,6 +2560,7 @@ extension EditorViewController: NSUserInterfaceValidations {
             return !tool.planned && DocumentPrecision.allows(tool, document: document)
         }
 
+        if item.action == #selector(exportAgain(_:)) { return validateExportAgainItem(item) }
         if let selector = item.action, let allowed = validateRawPresets(selector) { return allowed }
         if let allowed = validatePrecisionItem(item) { return allowed }
         if let selector = item.action, let allowed = validateLinkedImageItem(selector) { return allowed }
