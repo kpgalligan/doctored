@@ -20,7 +20,7 @@ b, the channel Levels carry and Levels Auto on Lightness answer; 2f's second
 part's Pattern Overlay and Pattern strokes and Edit ▸ Stroke… run; 2f's third
 part's Remove, Art History Brush and Red Eye run; phase 3's Lab arms composite
 every mode; phase 3a's Lab TIFF, PSD, PSB and layered TIFF files open as
-Lab Color documents; phase 3b's Export as PSD writes them; phase 4a's
+Lab Color documents; phase 3b's Export As ▸ PSD… writes them; phase 4a's
 resamples and transforms run on the codes; phase 4a-ii's warps, Liquify,
 Align and Distribute and the Move tool run on the codes; since the close
 (L93–L98), no refusal names a phase; and since L99–L101 every tool is lifted
@@ -477,7 +477,7 @@ a Color Overlay #40a0c8), `Ranged` (Blend If on Lightness, `red`, underlying
 Levels adjustment layer `Levels` on top. Headers and tags are read here
 (`psd_facts`, `tiff_facts`) from Adobe's framing and TIFF 6.0.
 
-- **L54 the save refusal names Export as PSD.** On a Lab document
+- **L54 the save refusal names File ▸ Export As ▸ PSD….** On a Lab document
   `save_copy psd` answers exactly `SAVE_REFUSAL`.
 - **L55 the 16-bit export.** `inspect_psd_export` (psd, layers) answers
   available true, depth 16, color_mode lab. `export_psd` psd, psb and tiff
@@ -1008,9 +1008,9 @@ CROSS_LAB = ("Don't Convert keeps numbers within one colour mode; pixels pasted 
 POINTS70 = [(0, 0), (3, 2), (7, 5)]
 RGB_BOUND70 = 257
 PASTEBOARD = f'com.kgalligan.doctored.verify-lab-mode.{os.getpid()}'
-SAVE_REFUSAL = ('A Lab Color document saves as .doctored or Lab TIFF; Export as PSD (export_psd) '
-                'writes a Lab PSD, PSB or layered TIFF. Export As writes an RGB copy, or convert to '
-                'RGB Color for other formats.')
+SAVE_REFUSAL = ('A Lab Color document saves as .doctored or Lab TIFF; File ▸ Export As ▸ PSD… '
+                '(export_psd) writes a Lab PSD, PSB or layered TIFF. The other Export As items '
+                'write an RGB copy, or convert to RGB Color for other formats.')
 TAKE2 = Path.home() / 'devel/doctored-fixtures/photoshop/lab-files-547/take2/jobs'
 LAB_TIFF_W, LAB_TIFF_H = 8, 4
 LAB_POINTS = [(0, 0), (3, 1), (5, 2), (7, 3)]
@@ -3177,7 +3177,7 @@ def main():
                          path=str(folder / 'lab54c.psd'), format='psd')
         assert refusal54 == SAVE_REFUSAL, refusal54
         receipts['l54'] = refusal54
-        print('PASS l54: save_copy psd refuses, naming Export as PSD', flush=True)
+        print('PASS l54: save_copy psd refuses, naming File ▸ Export As ▸ PSD…', flush=True)
 
         def lab_scene(depth):
             doc = call('new_document', width=16, height=12, color_mode='lab', depth=depth,

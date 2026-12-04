@@ -31,7 +31,7 @@ import AppKit
 // its fill converted back to Lab codes in the core), the Art History Brush at 8 bits (per channel
 // on the codes, strokes along Lightness; its Mode popup `paint.artMode.lab`) and Red Eye (on each
 // pixel's 16-bit ProPhoto RGB colour); those tools (`depthRuled`) then answer the 16-bit rules as
-// on an RGB document. Phase 3b adds File ▸ Export as PSD, `export_psd` and
+// on an RGB document. Phase 3b adds File ▸ Export As ▸ PSD…, `export_psd` and
 // `inspect_psd_export`: a colour-mode-9 PSD, PSB or layered TIFF at the document's own depth
 // (`PSDExport.swift`, the core's `psd_export_lab`). Phase 4a adds Image Size, Canvas Size, Crop
 // (straighten, and past the canvas: the pad's colour converted by Mode ▸ Lab Color's rule, the
@@ -202,7 +202,7 @@ enum LabDocument {
         "stroke_selection",
         // Phase 2f, third part: Remove, the Art History Brush and Red Eye.
         "remove_stroke", "art_history_brush_stroke", "red_eye", "red_eye_auto",
-        // Phase 3b: Export as PSD writes a Lab PSD, PSB or layered TIFF.
+        // Phase 3b: Export As ▸ PSD… writes a Lab PSD, PSB or layered TIFF.
         "export_psd", "inspect_psd_export",
         // Phase 4a: the resamples and transforms, the RGB kernels on the L*a*b* codes.
         "image_size", "canvas_size", "crop", "perspective_crop", "fit_crop", "trim",
@@ -387,7 +387,7 @@ enum LabDocument {
         "layerStyleEffect:", "copyLayerStyle:", "pasteLayerStyle:", "contentAwareFill:",
         // Phase 2f, second part: Edit ▸ Stroke…; third part: Filter ▸ Remove Red Eye.
         "strokeSelection:", "removeRedEye:",
-        // Phase 3b: File ▸ Export as PSD….
+        // Phase 3b: File ▸ Export As ▸ PSD….
         "exportPSD:",
         // Phase 4a: Image Size, Canvas Size, Crop, Trim, Reveal All, the rotations and flips,
         // Free Transform, Transform Again, Transform Mask and Transform Selection.
@@ -593,11 +593,11 @@ enum LabDocument {
         return nil
     }
 
-    /// Why a Lab document refuses a save format (#1 phase 1b): its PSD is Export as PSD's
+    /// Why a Lab document refuses a save format (#1 phase 1b): its PSD is Export As ▸ PSD…'s
     /// (phase 3b).
-    static let saveRefusal = "A Lab Color document saves as .doctored or Lab TIFF; Export as PSD "
-        + "(export_psd) writes a Lab PSD, PSB or layered TIFF. Export As writes an RGB copy, or "
-        + "convert to RGB Color for other formats."
+    static let saveRefusal = "A Lab Color document saves as .doctored or Lab TIFF; File ▸ "
+        + "Export As ▸ PSD… (export_psd) writes a Lab PSD, PSB or layered TIFF. The other "
+        + "Export As items write an RGB copy, or convert to RGB Color for other formats."
 
     /// Why a Lab document refuses Sky Replacement, for good (#1 Lab phase 6b-iii): a Doctored
     /// decision, as on Grayscale (`GrayDocument.skyRefusal`). The core refuses by name too.

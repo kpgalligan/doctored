@@ -44,7 +44,7 @@ trip on its way out.
   batch cannot overwrite itself; the expansion must be a plain file name (no `/ \ :`, control chars or leading dot,
   ≤ 200 chars) so it cannot escape the folder.
 - **Collision = refuse, except the interactive Quick Export and Export Again.** `ExportResult::write` refuses an existing path;
-  only the sheet's Save panel (which already asked) passes `overwrite: true`. File ▸ Quick Export and an MCP
+  only the sheet's Save panel (which already asked) passes `overwrite: true`. File ▸ Quick <format> Export and an MCP
   `quick_export` WITHOUT `settings` (a preset name, or no arguments) write a taken name as `-2`, `-3`, … up to `-999`
   (`QuickExportNaming.firstFree`, `QuickExportCollision.suffix`), and the tool result adds `requested_path`. A call
   WITH `settings` + `destination` + `pattern` — the form every recorded step and batch delivery uses — still
@@ -56,8 +56,8 @@ trip on its way out.
 - **The export sheet is the one UI writer of the five per-document save preferences** (`jpegExportQuality`,
   `embedColorProfile`, `stripMetadata`, `exportBitDepth`, `exportDither`) that `CapturedSave` reads — written
   without `updateChangeCount`, then `history.refreshCurrentViewState()` so Undo cannot revert them. MCP
-  `export_image` / `quick_export` and File ▸ Quick Export never write them. Size/profile/sharpen are never stored on
-  the document.
+  `export_image` / `quick_export` and File ▸ Quick <format> Export never write them. Size/profile/sharpen are never
+  stored on the document.
 - **Actions:** `quick_export` IS a step (pattern-derived name, never overwrites); `export_image` (literal path) is
   `notAStepTool` like `save_copy`. `ImageDocument.quickExport` records ONE resolved step (settings, destination,
   pattern — never a mutable library name); all seven export tools are in `ActionCatalogFacts.nonRecordable`.

@@ -7,8 +7,8 @@ import AppKit
 // Indexed, Lab, Gray and CMYK arms: `get_duotone` and `set_duotone` (`tools`) answer only on a
 // Duotone document; on one, `refusal(tool:arguments:)` refuses first what Duotone disables
 // (`disabledTools`, `disabledFilters`, `disabledSentence`), then a save that
-// is not `.doctored` (`saveRefusal`: PSD and PSB are File ▸ Export as PSD's, every other
-// format the exports'), and 16 and 32 Bits/Channel for good; anything else falls through to
+// is not `.doctored` (`saveRefusal`: PSD and PSB are File ▸ Export As ▸ PSD…'s, every
+// other format the exports'), and 16 and 32 Bits/Channel for good; anything else falls through to
 // Gray's arm unchanged. The exports render the inks to RGB in the core (`exportNote`, carried by
 // every export reply); Mode ▸ RGB, CMYK, Lab and Indexed Color convert through the render,
 // Mode ▸ Grayscale renders the inks into the gray and Mode ▸ Bitmap… is that Grayscale rule
@@ -122,7 +122,7 @@ enum DuotoneDocument {
 
     /// Save As / Save a Copy in a format other than `.doctored` (`CapturedSave`, `save_copy`).
     static let saveRefusal = "A Duotone document saves as .doctored, or as PSD or PSB through File ▸ Export "
-        + "as PSD; File ▸ Export renders its inks to RGB."
+        + "As ▸ PSD…; the other Export As items render its inks to RGB."
 
     /// Every export reply's note on a Duotone document (#1 Duotone phase 1b).
     static let exportNote = "A Duotone document exports through its inks: the file is RGB, rendered "

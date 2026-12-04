@@ -1085,7 +1085,7 @@ def structured(app, doc):
 
 def unfeathered(app, doc):
     """Phase 3: the word-84 document's group mask with its feather cleared,
-    because a PSD mask stores no feather and Export as PSD refuses one."""
+    because a PSD mask stores no feather and Export As ▸ PSD… refuses one."""
     ok, state = call(app, 'get_document', document_id=doc)
     assert ok, state
     for layer in state['layers']:

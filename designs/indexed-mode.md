@@ -85,7 +85,7 @@ phase.
   TIFF 8-bit Photometric 3 with a second sample when t is set). Another bit depth, an output size, an active
   sharpen, or a hidden layer (`HIDDEN_LAYER`) refuses by name; other requests export the RGB storage. Save As and
   `save_copy` write `.doctored`, PNG, GIF or TIFF; `IndexedDocument.saveLosses` names what a copy drops. Export Layers
-  of the Index layer untrimmed takes the kept path. Export as PSD (`export_psd`, both modes) writes a
+  of the Index layer untrimmed takes the kept path. Export As ▸ PSD… (`export_psd`, both modes) writes a
   colour-mode-2 PSD or PSB in Photoshop's form (take1): one channel, the table zero-padded, 1046 and 1047
   (0xFFFF with no t) after the shared resources, an empty layer section (Photoshop writes no layer record, t or
   not: the image is a Background), the RLE plane; a renamed layer is a loss (`NAME_LOSS`); a TIFF, a side past

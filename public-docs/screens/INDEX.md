@@ -66,8 +66,8 @@ is the section under a `## ` heading that names it).
 | `crop-straighten` | `sky` | `window`, `options` | The Crop tool straightening by 4°, and its options bar |
 | `snapshots-window` | `sky` | `snapshots` | The Snapshots panel with two session snapshots |
 | `recover-unsaved-work` | `sky` | `recovery` | Recover Unsaved Work listing one recovery copy |
-| `export-jpeg` | `sky` | `sheet` | The Export sheet with JPEG chosen |
-| `export-16-bit-sharpening` | `sky` | `sheet` | The Export sheet on a 16-bit document, with output sharpening on |
+| `export-jpeg` | `sky` | `sheet` | The Export as JPEG sheet |
+| `export-16-bit-sharpening` | `sky` | `sheet` | The Export as PNG sheet on a 16-bit document, with output sharpening on |
 | `contact-sheet` | `sky` | `sheet` | The Contact Sheet dialog for six layers |
 | `psd-open-report` | `sky` | `notice` | The compatibility notice that opening a PSD puts up |
 | `layers-panel-structure` | `sky` | `panel` | The Layers panel with an open group, a clipped adjustment, labels, a lock and links |

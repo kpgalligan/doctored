@@ -196,7 +196,7 @@ extension AgentServer {
 
     // MARK: - The metadata policy library
 
-    /// Mirrors File ▸ Export… ▸ Metadata policy ▸ Manage….
+    /// Mirrors the Export As sheet's Metadata policy ▸ Manage….
     func listMetadataPolicies(_ a: [String: Any]) throws -> String {
         do {
             let listing = try MetadataPolicyLibrary.listing()
@@ -421,26 +421,26 @@ extension AgentServer {
                  ["files": ["type": "array", "items": ["type": "string"]],
                   "documents": ["type": "array", "items": ["type": "integer"]],
                   "layout": layout, "output": output]),
-            // File > Export… > Metadata policy > Manage…
+            // The Export As sheet's Metadata policy > Manage…
             tool("list_metadata_policies",
-                 "File > Export… > Metadata policy > Manage…: list the bounded versioned "
-                 + "metadata-policy library. Policies live outside every document. A file that is "
-                 + "not a readable policy is reported as a `broken` row — {file, code, reason, "
-                 + "repairable} with code one of unreadable, oversize, not_json, unknown_version, "
-                 + "invalid_schema, duplicate_name — instead of refusing the whole library; repair "
-                 + "is RAW-only, so repairable is always false here.", [:]),
+                 "File > Export As, the sheet's Metadata policy > Manage…: list the bounded "
+                 + "versioned metadata-policy library. Policies live outside every document. A "
+                 + "file that is not a readable policy is reported as a `broken` row — {file, "
+                 + "code, reason, repairable} with code one of unreadable, oversize, not_json, "
+                 + "unknown_version, invalid_schema, duplicate_name — instead of refusing the "
+                 + "whole library; repair is RAW-only, so repairable is always false here.", [:]),
             tool("save_metadata_policy",
-                 "File > Export… > Metadata policy > Manage… > Save As…: store a policy under a "
-                 + "name. A library write is a preference: no Undo step, no Action step, and no "
-                 + "document changes because a policy changed.",
+                 "File > Export As, the sheet's Metadata policy > Manage… > Save As…: store a "
+                 + "policy under a name. A library write is a preference: no Undo step, no Action "
+                 + "step, and no document changes because a policy changed.",
                  ["name": ["type": "string"], "policy": policy,
                   "replace": ["type": "boolean", "default": false]],
                  required: ["name", "policy"]),
             tool("delete_metadata_policy",
-                 "File > Export… > Metadata policy > Manage… > Delete: remove ONE library file. "
-                 + "Pass exactly one of name (a listed policy) or file (any library file, including "
-                 + "a broken one that has no name); passing both or neither is refused. Recorded "
-                 + "steps keep their resolved policy.",
+                 "File > Export As, the sheet's Metadata policy > Manage… > Delete: remove ONE "
+                 + "library file. Pass exactly one of name (a listed policy) or file (any library "
+                 + "file, including a broken one that has no name); passing both or neither is "
+                 + "refused. Recorded steps keep their resolved policy.",
                  ["name": ["type": "string"],
                   "file": libraryFileProperty("list_metadata_policies")]),
         ]

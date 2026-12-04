@@ -190,9 +190,9 @@ reach disk or preview. Tests:
   (`AgentServer.preservationFields`); a float document does too: its flat 16-bit `save_copy` / Save To tone-maps
   through the export workspace's float stage (a remembered 32-bit export depth falls back to 16), with float-worded
   losses (11F's F11).
-- `DONE` — File ▸ Export…, Quick Export, Export Layers… and Contact Sheet… are enabled at 16 bits (Export… and
+- `DONE` — File ▸ Export As, Quick Export, Export Layers… and Contact Sheet… are enabled at 16 bits (Export As and
   Quick Export at 32-bit float too); the PDF's depth and JPEG are Decisions, **PDF export** and **PDF JPEG**.
-  Export as PDF… / `export_pdf` writes from a 16-bit or float document; a float page is its tone-mapped projection.
+  Export As ▸ PDF… / `export_pdf` writes from a 16-bit or float document; a float page is its tone-mapped projection.
 - `DROPPED` — vector-preserving PDF export: it would re-express the whole compositing model in PDF.
 - `DONE` — float TIFF in the app (11F, `a3e4f2c`); general PPI editing (P7-26, 12E); typed auxiliary mattes (9G,
   P7-08–P7-11 verified).

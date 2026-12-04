@@ -146,7 +146,7 @@ Photoshop 26.10.0.
   retouch, effects, the Lab ink, plane targets. **2f** (`be2d0252`, `11184e3d`, `71c6b5d6`): luma passes, Blend
   If, patterns, Stroke…, Remove, Art History, Red Eye.
 - **3** (`c47305cb`): the Lab arms of every mode. **3a** (`4b67b0a3`): Lab files open. **3b**
-  (`1e20fde8`): Export as PSD.
+  (`1e20fde8`): Export As ▸ PSD….
 - **4a** (`06acd034`), **4a-ii** (`da5a9431`), **4b-i** (`aa55803b`), **4b-ii** (`9200efcd`), **4c**
   (`8e7fa3ff`): geometry, warps, selected pixels, selections, sampled Color Range, the clipboard.
 - **5a** (`e88d8164`): Lab → CMYK, Bits/Channel. **5a-ii** (`7be03800`): Lab → Grayscale. **5b** (`5f2f3892`):

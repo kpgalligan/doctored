@@ -1,6 +1,6 @@
 //! The little-endian input of the Photoshop take
 //! (`scripts/photoshop-probe/tiff32_679_take.py`): one of Doctored's own
-//! big-endian 32-bit layered TIFFs (File ▸ Export as PSD… at 32 bits)
+//! big-endian 32-bit layered TIFFs (File ▸ Export As ▸ PSD… at 32 bits)
 //! written in byte order IBM PC, as Photoshop writes its own
 //! `layered32.tif`, through the core's seam
 //! (`doctored_core::layered_tiff_little_endian`):

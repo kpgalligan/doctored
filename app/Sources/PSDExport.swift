@@ -255,7 +255,7 @@ struct PSDExportCapture {
     }
 
     /// `write` on the bounded worker under a fresh control, waited with Cancel
-    /// and Esc (File ▸ Export as PSD and `export_psd`). A cancel throws
+    /// and Esc (File ▸ Export As ▸ PSD… and `export_psd`). A cancel throws
     /// `JobCancelled` and keeps the previous file.
     func run(to url: URL) throws {
         let control = try RasterJobControl()

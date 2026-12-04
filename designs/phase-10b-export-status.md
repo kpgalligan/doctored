@@ -39,7 +39,7 @@ is refused with a reason before a byte is written or listed in the report both t
   origin, EXIF/XMP/IPTC, mask link state are not written (layer locks are, `psd_locks.rs`).
 - Flattened mode writes one raster named "Composite".
 - Out of scope: ZIP output, thumbnails, Doctored-private payloads.
-- UI: File > Export as PSD… (`ImageDocument+PSDExport.swift`); MCP twins `inspect_psd_export` and
+- UI: File > Export As > PSD… (`ImageDocument+PSDExport.swift`); MCP twins `inspect_psd_export` and
   `export_psd` (`AgentServer+PSDExport.swift`). FFI: `dr_doc_psd_export_report`, `dr_doc_save_psd`.
   PSD is not a `save_copy`/Batch/Action output; `export_psd` is not an Action step (`Action.notAStepTool`).
 - **Phase-2 gates** (fixed before any GIMP run, never widened; `scripts/verify_phase10b_external.py`;

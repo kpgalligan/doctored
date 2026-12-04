@@ -46,7 +46,7 @@ import AppKit
 // transform and the layers paste, since 3b HDR Toning, since 3c the Gradient and the retouch
 // brushes, `disabledSentence`), what needs more than one layer (`oneLayer`, since 3a, since 3b
 // Auto-Align and Auto-Blend, since 3c Link and Arrange), and the rest as offered on RGB documents
-// only (`rgbOnly`), all for good. The Indexed Color PSD (#1) adds File ▸ Export as PSD…
+// only (`rgbOnly`), all for good. The Indexed Color PSD (#1) adds File ▸ Export As ▸ PSD…
 // (`export_psd`, `inspect_psd_export`): a colour-mode-2 PSD or PSB of the palette, the
 // transparent index and every index, which a PSD's open reads back. take1 checked phase 2a's
 // lists against Photoshop's own menus (`scripts/photoshop-probe/indexed_mode_take.py`;
@@ -123,7 +123,7 @@ enum IndexedDocument {
         "rename_path", "duplicate_path", "combine_paths", "delete_path", "path_to_selection",
         "selection_to_path",
         "fill_path", "stroke_path", "set_clipping_path", "list_lens_profiles", "separate_color",
-        // #1 Indexed Color PSD: File ▸ Export as PSD… writes a colour-mode-2 PSD or PSB.
+        // #1 Indexed Color PSD: File ▸ Export As ▸ PSD… writes a colour-mode-2 PSD or PSB.
         "export_psd", "inspect_psd_export",
     ]
 
@@ -147,7 +147,7 @@ enum IndexedDocument {
         "resizeImage:", "showCanvasSize:", "showTrim:", "rotateCW:", "rotateCCW:", "rotate180:",
         "rotateArbitrary:", "flipH:", "flipV:", "cropToSelection:",
         // Phase 2d: Edit ▸ Paste and Paste Special, Free Transform, Transform Again, Warp; the
-        // layer row's locks and label; File ▸ Export ▸ Layers to Files. The copy transforms make
+        // layer row's locks and label; File ▸ Export Layers…. The copy transforms make
         // a second layer, which the mode cannot hold.
         "paste:", "pasteInPlace:", "pasteInto:", "pasteOutside:", "freeTransform:",
         "transformAgain:", "showPersistedWarp:", "lockTransparency:", "lockPixels:",

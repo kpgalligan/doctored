@@ -527,7 +527,7 @@ fn a_layered_tiff_refuses_a_duotone_document() {
     let report = owned_json(text, err).unwrap();
     assert_eq!(report["available"], false);
     assert_eq!(report["color_mode"], "duotone");
-    let sentence = "A Duotone document is written as a PSD or PSB; a TIFF with layers has no Duotone form. Export as PSD (PSD or PSB), or convert to Grayscale first.";
+    let sentence = "A Duotone document is written as a PSD or PSB; a TIFF with layers has no Duotone form. Export a PSD or PSB, or convert to Grayscale first.";
     assert_eq!(report["refusal"], sentence);
     let error = save(doc, &dir.path().join("x.tif"), 2).unwrap_err();
     assert!(error.contains(sentence), "{error}");

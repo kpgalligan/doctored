@@ -29,7 +29,7 @@ import CoreFoundation
 /// The Phase 11A export workspace's model half: the settings a deliverable is
 /// described by, the bounded versioned preset library that stores them beside
 /// a destination folder and a naming pattern, the capture the sheet and MCP
-/// both encode through, and File ▸ Quick Export.
+/// both encode through, and File ▸ Quick <format> Export.
 ///
 /// **Nothing here changes a document.** An export reads the captured
 /// immutable handle and its warm projection and produces BYTES; there is no
@@ -136,8 +136,7 @@ enum OutputProfile: Equatable {
         return description.exportDestinationRefusal
     }
 
-    /// The profile bytes the exported file carries, for the preview's tag and
-    /// for the dropped-packet notice.
+    /// The profile bytes the exported file carries, for the preview's tag.
     func profileData(for document: RasterDocument) -> Data? {
         switch self {
         // #1: a CMYK document's "Document profile" export is sRGB pixels, or
@@ -803,7 +802,7 @@ enum ExportPresetLibrary {
         try Default.delete(file: file)
     }
 
-    /// The name File ▸ Quick Export uses, or nil when no default is set —
+    /// The name File ▸ Quick <format> Export uses, or nil when no default is set —
     /// which is the shipped state: there are no seeded presets, so until the
     /// user chooses one Quick Export delivers with the built-in PNG preset
     /// (`quickExportPreset(for:)`, `QuickExportDefaults.swift`).
@@ -884,8 +883,6 @@ struct ExportCapture {
     let projection: RasterImage?
     let precisionProjection: RasterPrecisionImage?
     let sourceSize: (width: Int, height: Int)
-    let metadataNotCaptured: Bool
-    let metadataImportReport: [String: Any]?
     /// The document's own non-evictable bytes, live for the whole export.
     let ownRetainedBytes: UInt64
 
@@ -912,8 +909,6 @@ struct ExportCapture {
         ownRetainedBytes = try source.ownRetainedBytes()
         self.source = source
         sourceSize = (source.width, source.height)
-        metadataNotCaptured = document.metadataNotCaptured
-        metadataImportReport = document.metadataImportReport
     }
 
     /// The output dimensions this settings object produces, asked of the
@@ -1089,7 +1084,7 @@ extension ImageDocument {
             .appendingPathExtension(settings.format.fileExtension)
     }
 
-    /// File ▸ Quick Export and its MCP twin: expand the preset's pattern,
+    /// File ▸ Quick <format> Export and its MCP twin: expand the preset's pattern,
     /// write into its destination folder, and record ONE resolved
     /// `quick_export` step.
     ///
@@ -1141,7 +1136,7 @@ extension ImageDocument {
                                     "preset": preset.name,
                                     "index": ordinal.index,
                                     "count": ordinal.count],
-                        note: "File ▸ Quick Export")],
+                        note: "File ▸ Quick \(settings.format.menuName) Export")],
             on: self)
         return QuickExportOutcome(url: url, result: result, preset: preset.name,
                                   requested: requested)

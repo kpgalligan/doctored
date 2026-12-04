@@ -91,7 +91,7 @@ marked "not built" with no issue is inventory, with no owner yet.
 
 | Area | Gap | Status |
 |---|---|---|
-| Files | HEIC export; PDF/SVG raster import; PDF export | DONE (plan §11D; `Export as PDF…`) |
+| Files | HEIC export; PDF/SVG raster import; PDF export | DONE (plan §11D; `Export As ▸ PDF…`) |
 | Files | AVIF / JPEG XL export | DONE — AVIF and lossless JPEG XL, with OpenEXR and Radiance HDR (`DoctoredCore+Export.swift`) |
 | Files | Linear-light compositing | DONE (11E; every operator since 2026-11-12) |
 | Files | 16-bit / float pixels | DONE (Phases 7, 11F) |

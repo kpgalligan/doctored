@@ -152,8 +152,8 @@ CLOSED_TOOLS = ['content_aware_fill', 'preview_content_aware_fill',
                 'select_subject', 'select_sky', 'depth_blur', 'super_zoom', 'jpeg_artifacts_removal',
                 'neural_colorize', 'select_focus_area']
 CLOSED_FILTERS = ['develop_filter', 'lens_correction', 'tilt_shift']
-SAVE = ('A Duotone document saves as .doctored, or as PSD or PSB through File ▸ Export as '
-        'PSD; File ▸ Export renders its inks to RGB.')
+SAVE = ('A Duotone document saves as .doctored, or as PSD or PSB through File ▸ Export As ▸ '
+        'PSD…; the other Export As items render its inks to RGB.')
 EXPORT_NOTE = ('A Duotone document exports through its inks: the file is RGB, rendered as the canvas '
                'shows it.')
 LAB_QUANTUM, CURVE_QUANTUM = 0.01, 0.1

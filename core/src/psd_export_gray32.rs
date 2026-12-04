@@ -49,7 +49,7 @@ use crate::style::GlobalLight;
 
 /// Why a 32-bit Grayscale document's layered TIFF is refused, naming the
 /// routes that work.
-pub(crate) const TIFF_REFUSAL: &str = "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export…).";
+pub(crate) const TIFF_REFUSAL: &str = "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export As ▸ TIFF…).";
 
 /// An RGBA32 float image's alpha and gray (its R) channels as Raw planes of
 /// big-endian f32, ids `-1` and `0`, from ONE walk of its samples; `None` for

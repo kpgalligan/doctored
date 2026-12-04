@@ -1,7 +1,7 @@
 import AppKit
 
-/// File ▸ Export As, File ▸ Export Again and File ▸ Quick Export. All are pure
-/// deliveries: they read the captured immutable document and its warm
+/// File ▸ Export As, File ▸ Export Again and File ▸ Quick <format> Export. All
+/// are pure deliveries: they read the captured immutable document and its warm
 /// projection and write a file, and none touches undo, the dirty flag, the
 /// history or the archive. A successful export shows no dialog; only an error
 /// or a refusal does.
@@ -76,7 +76,7 @@ extension EditorViewController {
         }
     }
 
-    /// File ▸ Quick Export's validation: the item's title names the format
+    /// File ▸ Quick <format> Export's validation: the item's title names the format
     /// the default preset writes (`quickExportMenuTitle`), and it needs an
     /// image.
     func validateQuickExportItem(_ item: NSValidatedUserInterfaceItem) -> Bool {

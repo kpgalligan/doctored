@@ -50,7 +50,7 @@ const PS_W: usize = 32;
 const PS_H: usize = 24;
 const W: u32 = 8;
 const H: u32 = 6;
-const TIFF_REFUSAL: &str = "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export…).";
+const TIFF_REFUSAL: &str = "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export As ▸ TIFF…).";
 const GENERAL: &str = "This file opens as a Grayscale document, keeping its own gray values, declared depth and embedded Gray profile, with either choice.";
 const RELABELLED: &str = "This file opens as a Grayscale document, keeping its own gray values and declared depth, with either choice.";
 

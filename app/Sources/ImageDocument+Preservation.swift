@@ -51,7 +51,7 @@ extension RasterDocument {
     }
 }
 
-/// Ordinary Save preserves editable state. Explicit File > Export and MCP
+/// Ordinary Save preserves editable state. Explicit File > Export As and MCP
 /// save_copy may flatten without retargeting the document or clearing dirty.
 extension ImageDocument {
     /// NSDocument's close-time Save enters here directly. Keeping routing
@@ -90,8 +90,8 @@ extension ImageDocument {
     /// `unopenedLayersLoss` for `typeName` TIFF while the document's file is such a TIFF. Save
     /// would write over it, and Save As has no destination to tell another path from that one,
     /// so TIFF leaves both lists until a Save or Save As succeeds. Any other type is written
-    /// under its own extension, never over the TIFF; File ▸ Export and Save a Copy still write
-    /// a flat TIFF wherever they are pointed.
+    /// under its own extension, never over the TIFF; File ▸ Export As and Save a Copy still
+    /// write a flat TIFF wherever they are pointed.
     func sourceOverwriteLosses(for typeName: String) -> [String] {
         guard sourceLayersUnopened, fileURL != nil,
               typeName == ExportFormat.tiff.utType.identifier else { return [] }
@@ -160,10 +160,10 @@ extension ImageDocument {
                                               stripMetadata: stripMetadata)
         }
         // #1 Duotone phase 1b: a Duotone document saves as .doctored, or as PSD or PSB through
-        // File ▸ Export as PSD; every other format is an export through its inks.
+        // File ▸ Export As ▸ PSD…; every other format is an export through its inks.
         if doc.isDuotone {
             return ["editable Duotone document state; a Duotone document saves as .doctored, or as PSD or "
-                + "PSB through File ▸ Export as PSD"]
+                + "PSB through File ▸ Export As ▸ PSD…"]
         }
         // A Grayscale document writes PNG, TIFF and JPEG as one channel (its composite) at
         // `GrayDocument.defaultBitDepth` (a 32-bit document's TIFF at 32): it loses whatever
@@ -237,7 +237,7 @@ extension ImageDocument {
             throw DoctoredCoreError(message:
                 "\(name) cannot preserve \(losses.joined(separator: ", ")). "
                 + "Save as a Doctored Document (.doctored) to keep this work, "
-                + "or use File > Export to create a flat copy.")
+                + "or use File ▸ Export As to create a flat copy.")
         }
     }
 }

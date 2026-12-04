@@ -1,6 +1,6 @@
 import AppKit
 
-/// Accessory view for File ▸ Export as PDF…'s save panel: the
+/// Accessory view for File ▸ Export As ▸ PDF…'s save panel: the
 /// page image's depth (typed documents only), its compression and a
 /// JPEG-only quality slider. It decides layout and the two couplings JPEG
 /// forces — 16 bits means ZIP, JPEG means 8 bits — and nothing else; the

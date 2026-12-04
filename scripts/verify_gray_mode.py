@@ -671,8 +671,8 @@ RAW_REFUSAL = '{} ' + RAW_PART
 RGB_PROFILE_PART = ('is an RGB profile: a Grayscale document is assigned and converted to Gray '
                     'profiles only.')
 SAVE_REFUSAL = ('A Grayscale document saves as .doctored, PNG, TIFF or JPEG (one channel, its Gray '
-                'profile embedded); Export as PSD (export_psd) writes a PSD, PSB or layered '
-                'TIFF. Convert to RGB Color for other formats.')
+                'profile embedded); File ▸ Export As ▸ PSD… (export_psd) writes a PSD, PSB or '
+                'layered TIFF. Convert to RGB Color for other formats.')
 GRAY_LIMITATION_HEAD = 'Grayscale layer blending supports Normal, Dissolve, Darken, Multiply'
 GRAY_LIMITATION_TAIL = ('; every other mode is unavailable in a Grayscale document. '
                         'Pass Through requires a group.')

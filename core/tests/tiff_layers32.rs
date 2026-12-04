@@ -1,5 +1,5 @@
 //! The 32-bit layered TIFF, through the C API: a float document's
-//! File ▸ Export as PSD… writes Photoshop's big-endian form (the
+//! File ▸ Export As ▸ PSD… writes Photoshop's big-endian form (the
 //! records in an `Lr32` block in tag 37724, an IEEE-float flat image), the
 //! layered open reads it back and reads the little-endian (IBM PC) form
 //! Photoshop itself writes, and the little-endian seam

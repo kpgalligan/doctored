@@ -6756,8 +6756,8 @@ DrImage *dr_precision_image_lab_thumbnail_rgba8(const DrPrecisionImage *image, u
  * in 1/256 units) at the document's depth, alpha only when some pixel is not
  * opaque, no ICC profile, written atomically. request {"format":"tiff",
  * "strip_metadata"?:bool}; another format refuses "Saving as <format> is
- * unavailable in a Lab Color document: it saves as a Lab TIFF, and Export as
- * PSD writes its PSD." A document holding spot channels refuses
+ * unavailable in a Lab Color document: it saves as a Lab TIFF, and File ▸
+ * Export As ▸ PSD… writes its PSD." A document holding spot channels refuses
  * "Spot channels are saved to a TIFF only from an RGB or CMYK document at 8
  * or 16 bits; save as .doctored, or delete the spot channels first." (#1
  * 1c-2a). The plan

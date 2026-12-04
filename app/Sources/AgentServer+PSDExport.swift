@@ -19,7 +19,7 @@ extension AgentServer {
         "export_psd": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
     ]
 
-    /// Mirrors the report the File > Export as PSD… panel shows, without
+    /// Mirrors the report the File > Export As > PSD… panel shows, without
     /// opening a panel or writing anything.
     func inspectPSDExport(_ a: [String: Any]) throws -> String {
         let document = try target(a)
@@ -36,7 +36,7 @@ extension AgentServer {
         }
     }
 
-    /// Mirrors File > Export as PSD… after the save panel: the same
+    /// Mirrors File > Export As > PSD… after the save panel: the same
     /// capture, the same admission, the same writer.
     func exportPSD(_ a: [String: Any]) throws -> String {
         let document = try target(a)
@@ -109,7 +109,7 @@ extension AgentServer {
                     + "with layers): a PSD, a Large Document PSB or a TIFF with "
                     + "layers (format) at the document's depth "
                     + "(8-, 16- or 32-bit RGB), the report "
-                    + "File > Export as PSD… shows: available, refusal, per-document losses and "
+                    + "File > Export As > PSD… shows: available, refusal, per-document losses and "
                     + "observations, general export limitations, layer/group counts and the worst-case "
                     + "file size. Writes nothing and reads no pixels. A 32-bit float document reports "
                     + "depth 32: a PSD, PSB or TIFF with layers is available, and its "
@@ -124,7 +124,7 @@ extension AgentServer {
                 "Writes this document in Adobe Photoshop format (PSD, PSB or a TIFF with layers): "
                     + "a classic RGB PSD, a Large Document PSB or a TIFF with "
                     + "layers (format; the result echoes it) at the document's depth (8-, 16- or 32-bit RGB; "
-                    + "the result reports bit_depth) (File > Export as PSD…): raster "
+                    + "the result reports bit_depth) (File > Export As > PSD…): raster "
                     + "layers, ordinary masks, groups, clipping, opacity, blend keys, ICC and PPI, with a "
                     + "white-matted composite preview. Fails with inspect_psd_export's refusal when the "
                     + "mode is unavailable; returns the losses and observations it could not avoid. "

@@ -1,20 +1,20 @@
 import AppKit
 import CryptoKit
 
-/// The export workspace's MCP half — the twins of File ▸ Export… and File ▸
-/// Quick Export, plus the preset library's four preference tools.
+/// The export workspace's MCP half — the twins of File ▸ Export As and File ▸
+/// Quick <format> Export, plus the preset library's four preference tools.
 ///
 /// `export_preview` and `export_image` encode through the SAME
 /// `ExportCapture` the sheet does, so the `encoded_sha256` a preview reports
 /// is the sha256 of the file `export_image` writes. None of these tools
 /// changes a document: no edit, no undo step, no dirty flag, and — unlike
-/// the sheet's successful Save — none of the five per-document save
+/// the sheet's successful Export — none of the five per-document save
 /// preferences (`save_copy`'s precedent: read as defaults only).
 extension AgentServer {
     /// This file's MCP tools; merged by AgentServer+Registry.swift.
     static let exportHandlers: [String: ToolHandler] = [
         // The export workspace (AgentServer+Export.swift): the twins of
-        // File > Export… and File > Quick Export, plus the preset library.
+        // File > Export As and File > Quick <format> Export, plus the preset library.
         "export_preview": { $0.exportPreview },
         "export_image": { $0.exportImage },
         "quick_export": { $0.quickExport },
@@ -121,7 +121,7 @@ extension AgentServer {
         return fields
     }
 
-    /// Mirrors the File ▸ Export… sheet's preview pane: the picture is
+    /// Mirrors the File ▸ Export As sheet's preview pane: the picture is
     /// decoded from the ACTUAL encoded bytes, and `encoded_sha256` is the
     /// sha256 the written file will have.
     func exportPreview(_ a: [String: Any]) throws -> String {
@@ -170,7 +170,7 @@ extension AgentServer {
         return try jsonResult(fields)
     }
 
-    /// Mirrors File ▸ Quick Export. A recorded step carries the RESOLVED
+    /// Mirrors File ▸ Quick <format> Export. A recorded step carries the RESOLVED
     /// settings, destination and pattern, so replay never depends on a
     /// mutable library name; `preset` alone is the interactive spelling, and
     /// no arguments at all is the menu command itself: the library default,
@@ -227,8 +227,8 @@ extension AgentServer {
         return try jsonResult(fields)
     }
 
-    /// Mirrors File ▸ Export… ▸ Manage…: the library is a preference, so
-    /// listing it changes no document.
+    /// Mirrors the Export As sheet's Manage…: the library is a preference,
+    /// so listing it changes no document.
     func listExportPresets(_ a: [String: Any]) throws -> String {
         do {
             let listing = try ExportPresetLibrary.listing()
@@ -250,7 +250,7 @@ extension AgentServer {
         }
     }
 
-    /// Mirrors File ▸ Export… ▸ Save Preset….
+    /// Mirrors the Export As sheet's Save Preset….
     func saveExportPreset(_ a: [String: Any]) throws -> String {
         let name = try requiredString(a, "name")
         let destination = try requiredString(a, "destination")
@@ -271,7 +271,7 @@ extension AgentServer {
         }
     }
 
-    /// Mirrors File ▸ Export… ▸ Manage… ▸ Delete.
+    /// Mirrors the Export As sheet's Manage… ▸ Delete.
     func deleteExportPreset(_ a: [String: Any]) throws -> String {
         let hasName = stringArg(a, "name") != nil, hasFile = stringArg(a, "file") != nil
         guard hasName != hasFile else {
@@ -296,9 +296,9 @@ extension AgentServer {
         }
     }
 
-    /// Mirrors File ▸ Export… ▸ Manage… ▸ Set as Quick Export. A null name
-    /// clears it, after which File ▸ Quick Export uses the built-in PNG
-    /// preset again.
+    /// Mirrors the Export As sheet's Manage… ▸ Set as Quick Export. A null
+    /// name clears it, after which File ▸ Quick <format> Export uses the
+    /// built-in PNG preset again.
     func setDefaultExportPreset(_ a: [String: Any]) throws -> String {
         let name = a["name"] is NSNull ? nil : stringArg(a, "name")
         do { try ExportPresetLibrary.setDefault(name: name) }
@@ -363,67 +363,67 @@ extension AgentServer {
         ]
         return [
             tool("export_preview",
-                 "File > Export…: encode the document with these settings and return the picture "
-                 + "DECODED FROM THE ENCODED BYTES plus the exact byte size and encoded_sha256. "
-                 + "Writes nothing and changes no document state.",
+                 "File > Export As (the sheet's preview): encode the document with these settings "
+                 + "and return the picture DECODED FROM THE ENCODED BYTES plus the exact byte size "
+                 + "and encoded_sha256. Writes nothing and changes no document state.",
                  ["document_id": Self.docIDProperty, "settings": settings,
                   "metadata_policy": metadataPolicy], required: ["settings"]),
             tool("export_image",
-                 "File > Export… > Save: encode and write the file. The bytes are the bytes "
-                 + "export_preview decoded, so encoded_sha256 matches. An existing path is "
-                 + "refused unless overwrite is true. The document (mode, depth, profile, layers, "
-                 + "selection, undo, dirty state) is unchanged.",
+                 "File > Export As, the sheet's Export…: encode and write the file. The bytes are "
+                 + "the bytes export_preview decoded, so encoded_sha256 matches. An existing path "
+                 + "is refused unless overwrite is true. The document (mode, depth, profile, "
+                 + "layers, selection, undo, dirty state) is unchanged.",
                  ["document_id": Self.docIDProperty, "path": ["type": "string"],
                   "settings": settings, "metadata_policy": metadataPolicy,
                   "overwrite": ["type": "boolean", "default": false]],
                  required: ["path", "settings"]),
             tool("quick_export",
-                 "File > Quick Export: write the document into a preset's destination folder "
-                 + "under its naming pattern, with no dialog. Give preset (the library name), "
-                 + "or settings + destination + pattern, or none of the four: then it uses the "
-                 + "Quick Export default (list_export_presets.default_preset), and with no "
-                 + "default set a built-in preset — a PNG named {name} beside the document's "
-                 + "own file, or in ~/Downloads for a document with no file. It NEVER "
-                 + "overwrites: by preset name or with no arguments a taken name gets -2, -3, "
-                 + "… and the result adds requested_path (the name that was taken) beside "
-                 + "path; settings + destination + pattern refuses an existing path, which is "
-                 + "the form a recorded step and a batch use. This is recordable as an Action "
-                 + "step, because its name comes from a pattern that must contain {name}; the "
-                 + "step carries the resolved settings, destination and pattern. index and "
-                 + "count feed {index} (1-based, zero-padded to count's digit width), which is "
-                 + "how a batch names its outputs.",
+                 "File > Quick PNG Export (the item names the default preset's format): write the "
+                 + "document into a preset's destination folder under its naming pattern, with no "
+                 + "dialog. Give preset (the library name), or settings + destination + pattern, "
+                 + "or none of the four: then it uses the Quick Export default "
+                 + "(list_export_presets.default_preset), and with no default set a built-in "
+                 + "preset — a PNG named {name} beside the document's own file, or in ~/Downloads "
+                 + "for a document with no file. It NEVER overwrites: by preset name or with no "
+                 + "arguments a taken name gets -2, -3, … and the result adds requested_path (the "
+                 + "name that was taken) beside path; settings + destination + pattern refuses an "
+                 + "existing path, which is the form a recorded step and a batch use. This is "
+                 + "recordable as an Action step, because its name comes from a pattern that must "
+                 + "contain {name}; the step carries the resolved settings, destination and "
+                 + "pattern. index and count feed {index} (1-based, zero-padded to count's digit "
+                 + "width), which is how a batch names its outputs.",
                  ["document_id": Self.docIDProperty, "preset": name, "settings": settings,
                   "destination": destination, "pattern": pattern,
                   "metadata_policy": metadataPolicy,
                   "index": ["type": "integer", "default": 1],
                   "count": ["type": "integer", "default": 1]]),
             tool("list_export_presets",
-                 "File > Export… > Manage…: list the bounded versioned export-preset library and "
-                 + "the Quick Export default. Presets live outside every document. A file that is "
-                 + "not a readable preset is reported as a `broken` row — {file, code, reason, "
-                 + "repairable} with code one of unreadable, oversize, not_json, unknown_version, "
-                 + "invalid_schema, duplicate_name — instead of refusing the whole library; repair "
-                 + "is RAW-only, so repairable is always false here.", [:]),
+                 "File > Export As, the sheet's Manage…: list the bounded versioned export-preset "
+                 + "library and the Quick Export default. Presets live outside every document. A "
+                 + "file that is not a readable preset is reported as a `broken` row — {file, "
+                 + "code, reason, repairable} with code one of unreadable, oversize, not_json, "
+                 + "unknown_version, invalid_schema, duplicate_name — instead of refusing the "
+                 + "whole library; repair is RAW-only, so repairable is always false here.", [:]),
             tool("save_export_preset",
-                 "File > Export… > Save Preset…: store settings, a destination folder and a "
-                 + "naming pattern under a name. A library write is a preference: no Undo step, "
-                 + "no Action step, and no document changes because a preset changed. A "
-                 + "settings profile FILE the export cannot convert into is refused here with "
-                 + "the export's own sentence.",
+                 "File > Export As, the sheet's Save Preset…: store settings, a destination folder "
+                 + "and a naming pattern under a name. A library write is a preference: no Undo "
+                 + "step, no Action step, and no document changes because a preset changed. A "
+                 + "settings profile FILE the export cannot convert into is refused here with the "
+                 + "export's own sentence.",
                  ["name": name, "settings": settings, "destination": destination,
                   "pattern": pattern, "metadata_policy": metadataPolicy,
                   "replace": ["type": "boolean", "default": false]],
                  required: ["name", "settings", "destination", "pattern"]),
             tool("delete_export_preset",
-                 "File > Export… > Manage… > Delete: remove ONE library file. Pass exactly one of "
-                 + "name (a listed preset) or file (any library file, including a broken one that "
-                 + "has no name); passing both or neither is refused. Recorded Quick Export steps "
-                 + "keep their resolved settings.",
+                 "File > Export As, the sheet's Manage… > Delete: remove ONE library file. Pass "
+                 + "exactly one of name (a listed preset) or file (any library file, including a "
+                 + "broken one that has no name); passing both or neither is refused. Recorded "
+                 + "Quick Export steps keep their resolved settings.",
                  ["name": name, "file": libraryFileProperty("list_export_presets")]),
             tool("set_default_export_preset",
-                 "File > Export… > Manage… > Set as Quick Export: choose the preset File > Quick "
-                 + "Export uses, or null to clear it (after which Quick Export uses its "
-                 + "built-in PNG preset).",
+                 "File > Export As, the sheet's Manage… > Set as Quick Export: choose the preset "
+                 + "File > Quick PNG Export uses (the item then names its format), or null to "
+                 + "clear it (after which Quick Export uses its built-in PNG preset).",
                  ["name": ["type": ["string", "null"],
                            "description": "Preset name, or null to clear the default."]]),
         ]

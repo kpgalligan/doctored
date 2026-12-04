@@ -34,7 +34,7 @@
 //!   description (`lab_depth`).
 //! * **Paths and vector masks** are geometry with no colour: they ride the
 //!   document as on RGB.
-//! * **Export as PSD** writes a Lab fill layer as its rendered codes
+//! * **Export As ▸ PSD…** writes a Lab fill layer as its rendered codes
 //!   (`psd_export16::exported_fill16` answers `None` on the twin), reported
 //!   by preflight's described-layer loss; Lab `SoCo`/`GdFl`/`PtFl` and `TySh`
 //!   records are unmeasured.

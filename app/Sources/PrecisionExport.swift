@@ -44,7 +44,7 @@ struct PrecisionExportCapture {
     let byteEncodingScratchEstimate: UInt64
     /// The export-workspace request a 32-bit float document's 16- or 32-bit
     /// copy encodes through, so its float stage tone-maps (16) or writes the
-    /// samples (32) exactly as File > Export does; a Grayscale document's copy
+    /// samples (32) exactly as File > Export As does; a Grayscale document's copy
     /// at every depth (#1 phase 1b), so the core's kept-gray stages write one
     /// channel with the Gray profile; an Indexed Color document's copy (#1
     /// Indexed phase 1b), so the core's kept-Indexed stages write the palette

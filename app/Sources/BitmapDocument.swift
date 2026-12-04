@@ -11,8 +11,8 @@ import AppKit
 // (`sample_color`, `sample_pixel`) and saves (`.rz`) a Bitmap document; phase 1c opens and writes
 // its 1-bit files: a 1-bit PNG, TIFF or BMP and a colour-mode-0 PSD or PSB open as a Bitmap
 // document, Save a Copy and Export keep the plane in PNG, TIFF and BMP (`keptFormats`,
-// `saveLosses`), JPEG goes through the 8-bit Grayscale render (`grayRouteLoss`), and Export as PSD
-// writes the 1-bit PSD or PSB. Phase 2a-i paints in black and white and runs the bit-exact
+// `saveLosses`), JPEG goes through the 8-bit Grayscale render (`grayRouteLoss`), and Export As ▸
+// PSD… writes the 1-bit PSD or PSB. Phase 2a-i paints in black and white and runs the bit-exact
 // geometry (`bitmap_edit`): the Brush, the Eraser, Fill, Stroke, the Paint Bucket and Clear, and
 // Crop, Canvas Size, the quarter turns and the flips. Phase 2a-ii adds Image Size, arbitrary
 // rotation (refused since 2b), the Crop tool's straighten and the Move tool (resampled with
@@ -94,7 +94,7 @@ enum BitmapDocument {
 
     /// The menu items a Bitmap document enables. Image ▸ Mode ▸ Bitmap… is listed for its check
     /// mark and Grayscale for the way back: `validateCmykModeItem` answers every Mode item first.
-    /// View-only and window items are answered before this list. Phase 1c adds File ▸ Export and
+    /// View-only and window items are answered before this list. Phase 1c adds File ▸ Export As and
     /// Quick Export; phase 2a-i Edit ▸ Clear, Fill and Stroke and Image ▸ Canvas Size, the
     /// quarter turns, the flips and Crop; phase 2a-ii Edit ▸ Cut, Image ▸ Image Size, and Select ▸
     /// Inverse, Modify and Transform Selection. Phase 2b took out Image ▸ Trim and Arbitrary

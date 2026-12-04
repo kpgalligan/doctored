@@ -837,7 +837,7 @@ fn export_refusal(
             }
             if let Some(reason) = entry.style.as_ref().and_then(|style| style.bake.as_ref()) {
                 return Some(format!(
-                    "“{}”'s layer style needs baking ({reason}), which Export as PSD does not do from a CMYK document; export Flattened",
+                    "“{}”'s layer style needs baking ({reason}), which the layered PSD export does not do from a CMYK document; export Flattened",
                     entry.name
                 ));
             }

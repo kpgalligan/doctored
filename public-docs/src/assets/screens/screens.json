@@ -277,15 +277,15 @@
   },
   "export-16-bit-sharpening.sheet": {
     "title": "Export at 16 bits with output sharpening",
-    "alt": "The Export sheet on a 16-bit document with PNG chosen. The status line under the preview reads 2048×1366 px · 16-bit · 22.4 MB encoded. Two rows appear that an 8-bit document does not have: Bit depth, set to 16-bit, and Dither, greyed at No dither because it applies only at 8 bits. JPEG quality is greyed for PNG. Output sharpening is on, so its Method, Unsharp Mask, and its Radius 1, Amount 0.8 and Threshold 0.02 fields can be changed.",
+    "alt": "The Export as PNG sheet on a 16-bit document, opened from File ▸ Export As ▸ PNG…. The status line under the preview reads 2048×1366 px · 16-bit · 22.4 MB encoded. A Bit depth row appears that an 8-bit document does not have, set to 16-bit; the Dither row applies only at 8 bits, so it is hidden. PNG takes no quality, so there is no Quality row. Output sharpening is on, so its Method, Unsharp Mask, and its Radius 1, Amount 0.8 and Threshold 0.02 fields are shown.",
     "width": 640,
-    "height": 785
+    "height": 565
   },
   "export-jpeg.sheet": {
     "title": "The Export sheet with JPEG",
-    "alt": "The Export sheet with JPEG chosen. A hint says the preview is decoded from the bytes that will be written, so the file is exactly what you see, and that the document is not changed. On the left is the preview of the photo with a status line under it: 2048×1366 px · 8-bit · 269 KB encoded. On the right, in order: Format JPEG; JPEG quality 90; Size Original size, with an empty Value field and Resample Lanczos3 greyed; Profile Document profile, with Intent Relative Colorimetric and Black point compensation greyed; Output sharpening off, with its Method, Radius, Amount and Threshold greyed; Embed colour profile on; Strip capture metadata off; Metadata policy Custom; Preset Custom; then Save Preset… and Manage…, above Cancel and Export….",
+    "alt": "The Export as JPEG sheet, opened from File ▸ Export As ▸ JPEG…. A hint says the preview is decoded from the bytes that will be written, so the file is exactly what you see, and that the document is not changed. On the left is the preview of the photo with a status line under it: 2048×1366 px · 8-bit · 269 KB encoded. On the right, in order: Quality 90; Size Original size; Profile Document profile; Output sharpening off; Embed colour profile on; Strip capture metadata off; Metadata policy Custom; Preset Custom; then Save Preset… and Manage…, above Cancel and Export…. There is no Format row, and the rows that do not apply are hidden: the Value and Resample rows until a size is chosen, Intent and Black point compensation while the Document profile is chosen, and the sharpening fields while Output sharpening is off.",
     "width": 640,
-    "height": 721
+    "height": 453
   },
   "fill-command.sheet": {
     "title": "Edit ▸ Fill…",

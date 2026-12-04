@@ -117,7 +117,7 @@ image. Byte and u16 modes had to stay byte-identical. Builds on [11D](phase-11d-
   the unchanged u16 codec; a 32-bit PSD or PSB (`Lr32`) opens as a float document (`psd_import_float.rs`). `bit_depth: 32` export writes `tiff`, `exr`
   or `hdr` (TIFF: 4 samples, `ExtraSamples=2`, Deflate, no predictor, document profile and packets;
   `float_samples: "f16"` a half TIFF or OpenEXR) and requires `profile: document`, no `sharpen` and `dither: none`
-  (each refused by name); Export as PSD writes a 32-bit PSD, PSB or layered TIFF (`psd_export_float.rs`).
+  (each refused by name); Export As ▸ PSD… writes a 32-bit PSD, PSB or layered TIFF (`psd_export_float.rs`).
   A float TIFF stored rotated (Orientation 2–8) opens upright through `pixel_orientation`, its resolution axes
   swapped for a quarter turn, as every other flat TIFF open. File ▸ Save writes a 32-bit document's TIFF at 32 and
   keeps it in place only while `PrecisionExportCapture.losses` is empty (`designs/grayscale-mode.md`'s rule; a

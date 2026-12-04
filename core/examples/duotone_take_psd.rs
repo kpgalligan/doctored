@@ -1,6 +1,6 @@
 //! One Duotone PSD of the #1 Duotone phase 2b take
 //! (`scripts/photoshop-probe/duotone_take.py`), authored through the core's C
-//! API exactly as the app's File ▸ Export as PSD writes one:
+//! API exactly as the app's File ▸ Export As ▸ PSD… writes one:
 //!
 //! ```text
 //! duotone_take_psd <gray.png> <options.json> <out.psd>

@@ -18,7 +18,7 @@ import AppKit
 // as their gray by the core, `gray_style`; its modes `effectModes(for:)`), Blend If on Gray only,
 // the global light, the style presets and the alpha channels as structure and as paint, Fill and
 // filter targets (`channel:<name>`; the Gray channel target is the layer, and the colour planes
-// refuse for good, `planeRefusal`). Phase 3b adds File ▸ Export as PSD (`export_psd`,
+// refuse for good, `planeRefusal`). Phase 3b adds File ▸ Export As ▸ PSD… (`export_psd`,
 // `inspect_psd_export`): a Grayscale PSD, PSB or layered TIFF at the document's declared 8 or 16
 // bits. Phase 3c adds 32 bits: a 32-bit Gray PSD or PSB opens and is written (its layered TIFF
 // refused, as for RGB float), and a 32-bit document's kept-gray TIFF is a one-channel float TIFF
@@ -108,7 +108,7 @@ enum GrayDocument {
         "add_channel", "duplicate_channel", "delete_channel", "rename_channel",
         "set_channel_options", "invert_channel", "add_spot_channel", "set_spot_channel",
         "merge_spot_channel", "set_channel_kind",
-        // Phase 3b: Export as PSD at the declared depth.
+        // Phase 3b: Export As ▸ PSD… at the declared depth.
         "export_psd", "inspect_psd_export",
         // Phase 2e: Stroke…, the content-aware tools, Remove, the Art History Brush, HDR Toning.
         "stroke_selection", "content_aware_fill", "preview_content_aware_fill",
@@ -276,7 +276,7 @@ enum GrayDocument {
         // Channel at 8 and 16 bits: the menu branch answers false at 32).
         "layerStyleEffect:", "copyLayerStyle:", "pasteLayerStyle:", "newChannel:",
         "duplicateChannel:", "renameChannel:", "channelOptions:", "deleteChannel:", "invertChannel:",
-        // Phase 3b: File ▸ Export as PSD.
+        // Phase 3b: File ▸ Export As ▸ PSD….
         "exportPSD:",
         // Phase 2e: Edit ▸ Stroke…, Content-Aware Fill… and HDR Toning… (at 32 bits since 5a).
         "strokeSelection:", "contentAwareFill:", "showHdrToning:",
@@ -610,8 +610,8 @@ enum GrayDocument {
 
     /// Why a Gray document refuses a save format.
     static let saveRefusal = "A Grayscale document saves as .doctored, PNG, TIFF or JPEG (one channel, its "
-        + "Gray profile embedded); Export as PSD (export_psd) writes a PSD, PSB or layered "
-        + "TIFF. Convert to RGB Color for other formats."
+        + "Gray profile embedded); File ▸ Export As ▸ PSD… (export_psd) writes a PSD, PSB or "
+        + "layered TIFF. Convert to RGB Color for other formats."
 
     /// The open's profile sentence of a Gray document: an untagged file's assignment of the working
     /// Gray (`gray_io::untagged_sentence`), carried in its import warnings; nil otherwise.

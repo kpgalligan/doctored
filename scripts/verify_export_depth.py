@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MCP drive for a float document's 32-bit PSD and PSB export and reopen
-(which replaced the earlier refusal) and for Export as PDF at 16 bits and a
+(which replaced the earlier refusal) and for Export As ▸ PDF… at 16 bits and a
 JPEG-compressed page.
 
 Every gate is decided from the written FILES, parsed here: the PDF's image

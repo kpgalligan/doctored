@@ -370,7 +370,7 @@ fn white_and_a_projection_save_as_the_render_and_the_plan_refuses_by_name() {
     // Refusals.
     assert_eq!(
         plan(doc, ptr::null(), r#"{"format":"psd"}"#)["refusal"],
-        "Saving as psd is unavailable in a Lab Color document: it saves as a Lab TIFF, and Export as PSD writes its PSD."
+        "Saving as psd is unavailable in a Lab Color document: it saves as a Lab TIFF, and File ▸ Export As ▸ PSD… writes its PSD."
     );
     assert_eq!(
         save(
@@ -380,7 +380,7 @@ fn white_and_a_projection_save_as_the_render_and_the_plan_refuses_by_name() {
             r#"{"format":"psd"}"#
         )
         .unwrap_err(),
-        "Saving as psd is unavailable in a Lab Color document: it saves as a Lab TIFF, and Export as PSD writes its PSD."
+        "Saving as psd is unavailable in a Lab Color document: it saves as a Lab TIFF, and File ▸ Export As ▸ PSD… writes its PSD."
     );
     assert_eq!(
         plan(doc, ptr::null(), r#"{"format":"tiff","bogus":1}"#)["refusal"],

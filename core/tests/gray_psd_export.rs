@@ -765,7 +765,7 @@ fn a_thirty_two_bit_gray_document_refuses_a_layered_tiff_and_a_null_projection()
     assert_eq!(tiff["available"], false);
     assert_eq!(
         tiff["refusal"],
-        "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export…)."
+        "A TIFF with layers is not written for a 32-bit Grayscale document; export a PSD or PSB, or a flat 32-bit TIFF (File ▸ Export As ▸ TIFF…)."
     );
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("x.psd");

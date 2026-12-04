@@ -3,8 +3,8 @@ import AppKit
 // `export_pdf` and `inspect_vector` are `nonRecordable` and `notAStepTool` (a literal path, and a
 // read).
 
-/// The MCP half of Phase 11D's format additions: the twin of File ▸ Export
-/// as PDF…, and the inspection a PDF/SVG open is driven from.
+/// The MCP half of Phase 11D's format additions: the twin of
+/// File ▸ Export As ▸ PDF…, and the inspection a PDF/SVG open is driven from.
 ///
 /// HEIC needs no tool of its own — it is a `format` the existing export tools
 /// take, and the result's `bit_depth` and `carried` report what the host's
@@ -13,7 +13,7 @@ extension AgentServer {
     /// This file's MCP tools; merged by AgentServer+Registry.swift.
     static let formatAdditionsHandlers: [String: ToolHandler] = [
         // Format additions (AgentServer+FormatAdditions.swift): the twin of
-        // File > Export as PDF… and the PDF/SVG inspection the open uses.
+        // File > Export As > PDF… and the PDF/SVG inspection the open uses.
         "export_pdf": { $0.exportPDF },
         "inspect_vector": { $0.inspectVector },
     ]
@@ -22,15 +22,15 @@ extension AgentServer {
     static let formatAdditionsToolFacts: [String: ToolFacts] = [
         // Phase 11D: a PDF export writes a literal path (export_image's
         // reason) and a vector inspection only reads.
-        // File ▸ Export as PDF… writes an 8- or 16-bit page from
+        // File ▸ Export As ▸ PDF… writes an 8- or 16-bit page from
         // either depth's own projection (`PDFExport.swift`).
-        // File ▸ Export as PDF… writes the tone-mapped projection at
+        // File ▸ Export As ▸ PDF… writes the tone-mapped projection at
         // 8 or 16 bits per component, exactly as `export_image` does.
         "export_pdf": [.nonRecordable, .commonTool, .floatTool],
         "inspect_vector": [.nonRecordable, .documentFree],
     ]
 
-    /// Mirrors File ▸ Export as PDF…: one flattened page at the document's
+    /// Mirrors File ▸ Export As ▸ PDF…: one flattened page at the document's
     /// own print size, its one image at 8 or 16 bits (`bit_depth`) and ZIP or
     /// JPEG (`compression`, the accessory's two popups). Takes every
     /// `export_image` setting but `format`, which a PDF page fixes. JPEG is the
@@ -80,7 +80,7 @@ extension AgentServer {
         let base = document.displayName ?? "Untitled"
         do {
             let capture = try ExportCapture(document)
-            // Mirrors File ▸ Export as PDF…: the same worker, progress and Cancel.
+            // Mirrors File ▸ Export As ▸ PDF…: the same worker, progress and Cancel.
             let (data, report) = try PDFExport.run(
                 capture, settings: settings, options: options, title: base)
             try PDFExport.write(data, to: url, overwrite: boolArg(a, "overwrite") ?? false)
@@ -138,7 +138,7 @@ extension AgentServer {
             [
                 "name": "export_pdf",
                 "description": "Export the flattened document as a single-page PDF at its own "
-                    + "print size, with its colour profile embedded (File ▸ Export as PDF…). "
+                    + "print size, with its colour profile embedded (File ▸ Export As ▸ PDF…). "
                     + "Takes every export_image setting but format: the page holds one image at "
                     + "bit_depth 8 or 16 (default: the document's remembered export depth, capped "
                     + "at 16; an 8-bit document exports at 8), compressed as zip (lossless, the "

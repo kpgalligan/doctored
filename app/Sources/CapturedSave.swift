@@ -128,7 +128,7 @@ struct CapturedSave {
             return
         }
         // #1 Duotone phase 1b: a Duotone document saves as .doctored; PSD and PSB are
-        // File ▸ Export as PSD's, and every other format is an export through its inks.
+        // File ▸ Export As ▸ PSD…'s, and every other format is an export through its inks.
         if source.isDuotone, type != ImageDocument.nativeTypeIdentifier {
             throw DoctoredCoreError(message: DuotoneDocument.saveRefusal)
         }

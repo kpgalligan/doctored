@@ -12,7 +12,7 @@
 //! `tiff_paths`) with no ICC
 //! profile: a CIELab TIFF's samples are CIE L\*a\*b\* (D50) by definition, and
 //! the twin describes Doctored's storage, not the file's encoding. Other
-//! formats refuse: a Lab PSD, PSB or layered TIFF is Export as PSD's
+//! formats refuse: a Lab PSD, PSB or layered TIFF is Export As ▸ PSD…'s
 //! (`psd_export_lab`, phase 3b; phase 3a opens Lab files).
 
 use std::io::Cursor;
@@ -54,7 +54,7 @@ impl SaveRequest {
             Some("tiff") => {}
             Some(other) => {
                 return Err(format!(
-                    "Saving as {other} is unavailable in a Lab Color document: it saves as a Lab TIFF, and Export as PSD writes its PSD."
+                    "Saving as {other} is unavailable in a Lab Color document: it saves as a Lab TIFF, and File ▸ Export As ▸ PSD… writes its PSD."
                 ))
             }
             None => return Err("Lab save request needs a \"format\"".into()),

@@ -463,8 +463,8 @@ enum CmykDocument {
             let format = (arguments["format"] as? String)?.lowercased() ?? ImageDocument.nativeFormatName
             if !ImageDocument.isNativeFormatName(format), !["tiff", "tif", "jpeg", "jpg"].contains(format) {
                 return "Saving a CMYK document as \(format) is unavailable: it saves as .doctored, TIFF or "
-                    + "JPEG, and Export as PSD (export_psd) writes it as a PSD, PSB or layered TIFF. "
-                    + "Convert to RGB Color for other formats."
+                    + "JPEG, and File ▸ Export As ▸ PSD… (export_psd) writes it as a PSD, PSB or "
+                    + "layered TIFF. Convert to RGB Color for other formats."
             }
         case "render":
             if let channel = arguments["channel"] as? String, CmykPlane(key: channel) == nil,

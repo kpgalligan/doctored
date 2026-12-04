@@ -10,7 +10,7 @@ final class ExportPresetSaveSheet: NSObject {
     private let destination = NSTextField()
     private let pattern = NSTextField()
     private let makeDefault = NSButton(
-        checkboxWithTitle: "Use for File ▸ Quick Export", target: nil, action: nil)
+        checkboxWithTitle: "Use for Quick Export", target: nil, action: nil)
     private let replace = NSButton(
         checkboxWithTitle: "Replace a preset with this name", target: nil, action: nil)
     private let message = NSTextField(wrappingLabelWithString: "")

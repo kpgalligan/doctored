@@ -1,6 +1,6 @@
 import Foundation
 
-/// What File ▸ Quick Export does with no setup: the built-in preset it
+/// What File ▸ Quick <format> Export does with no setup: the built-in preset it
 /// falls back to when the library has no default, and the free name it takes
 /// when the one the pattern produced is already a file.
 ///
@@ -23,7 +23,7 @@ extension ExportPreset {
 }
 
 extension ExportPresetLibrary {
-    /// The preset File ▸ Quick Export and an argument-less `quick_export`
+    /// The preset File ▸ Quick <format> Export and an argument-less `quick_export`
     /// deliver with: the library's default when one is set, else the built-in.
     /// A default naming a preset that no longer exists is the library's own
     /// refusal, not a silent fallback.
@@ -34,9 +34,9 @@ extension ExportPresetLibrary {
         return try named(name)
     }
 
-    /// File ▸ Quick Export's menu title, naming the format it writes: "Quick PNG Export" with
-    /// no default (the built-in preset), "Quick <format> Export" for the default preset's
-    /// format, and plain "Quick Export" when the library cannot be read.
+    /// File ▸ Quick <format> Export's menu title, naming the format it writes: "Quick PNG
+    /// Export" with no default (the built-in preset), "Quick <format> Export" for the default
+    /// preset's format, and plain "Quick Export" when the library cannot be read.
     static func quickExportMenuTitle() -> String {
         do {
             guard let name = try defaultPresetName() else { return "Quick PNG Export" }

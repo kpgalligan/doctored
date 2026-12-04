@@ -108,9 +108,8 @@ struct PrintSize {
     /// The ONE spelling, because a document really can be anisotropic — the
     /// agent's `set_resolution` takes two numbers and a quarter turn swaps
     /// them — and every readout of that state has to say the same thing. Every
-    /// readout comes here; printing one axis as
-    /// though it were the document's resolution is how they came to
-    /// disagree.
+    /// readout comes here: two readouts that each printed one axis as though it
+    /// were the document's resolution are how they came to disagree.
     static func resolutionText(_ ppi: (x: Double, y: Double)) -> String {
         abs(ppi.x - ppi.y) < sameResolution
             ? "\(ppiText(ppi.x)) ppi" : "\(ppiText(ppi.x)) × \(ppiText(ppi.y)) ppi"

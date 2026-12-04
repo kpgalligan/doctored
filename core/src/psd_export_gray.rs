@@ -105,7 +105,7 @@ const DUOTONE_EIGHT_LOSS: &str =
 const DUOTONE_LIMITATION: &str = "A Duotone document is written as a Duotone PSD or PSB (colour mode 8) at 8 bits, Photoshop's Duotone depth (a 16-bit document from an 8-bit copy, the document unchanged): its gray channel as a Grayscale file's, with PackBits (RLE) channel compression, and its inks as Photoshop's duotone specification. Inks unchanged since the file was opened keep its duotone data byte for byte.";
 
 /// A Duotone document's refusal of a layered TIFF.
-const DUOTONE_TIFF_REFUSAL: &str = "A Duotone document is written as a PSD or PSB; a TIFF with layers has no Duotone form. Export as PSD (PSD or PSB), or convert to Grayscale first.";
+const DUOTONE_TIFF_REFUSAL: &str = "A Duotone document is written as a PSD or PSB; a TIFF with layers has no Duotone form. Export a PSD or PSB, or convert to Grayscale first.";
 
 /// The first general limitation of a Gray export, in place of the RGB one;
 /// `thirty_two` for a 32-bit Gray document (phase 3c).

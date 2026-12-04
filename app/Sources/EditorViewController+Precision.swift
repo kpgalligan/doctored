@@ -395,14 +395,14 @@ extension EditorViewController {
                 "definePattern:",
                 // Paste Into / Outside add the typed `set_mask`.
                 "pasteInto:", "pasteOutside:",
-                // File ▸ Export… and Quick Export. MCP twins
+                // File ▸ Export As and Quick Export. MCP twins
                 // `export_image` / `quick_export`, which `FloatDocument.tools`
                 // admits. File ▸ Export Layers… too, MCP twin
                 // `export_layers` (canvas-framed or trimmed, exact 32-bit
                 // TIFF by default). Contact Sheet… is admitted above:
                 // its cells are each document's tone-mapped 8-bit rendering.
                 "showExportWorkspace:", "quickExport:", "exportLayers:",
-                // File ▸ Export as PDF… writes the tone-mapped
+                // File ▸ Export As ▸ PDF… writes the tone-mapped
                 // projection at 8 or 16 bits per component. MCP twin
                 // `export_pdf`, which `FloatDocument.tools` admits.
                 "exportAsPDF:",
@@ -671,10 +671,10 @@ extension EditorViewController {
         "showProofSetup:", "toggleProofColors:", "toggleGamutWarning:",
         // View ▸ Proof Setup ▸ <preset> resolves into the same setup.
         "applyProofPresetFromMenu:",
-        // File ▸ Export…, Quick Export, Export Layers… and
+        // File ▸ Export As, Quick Export, Export Layers… and
         // Contact Sheet…. MCP twins `export_image` / `quick_export` /
         // `export_layers` / `contact_sheet`, all in `commonTools`.
-        // File ▸ Export as PDF… at 8 or 16 bits per component
+        // File ▸ Export As ▸ PDF… at 8 or 16 bits per component
         // (MCP twin `export_pdf`, in `commonTools`).
         "showExportWorkspace:", "quickExport:", "exportLayers:", "showContactSheet:",
         "exportAsPDF:",

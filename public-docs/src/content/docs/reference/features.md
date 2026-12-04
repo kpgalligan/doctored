@@ -819,8 +819,8 @@ The design record behind each area is in the repository's
   exported into is refused when it is saved, with the same sentence (a
   preset has no document, so the exception for the document's own profile
   does not apply to it) — and
-  File > Quick Export (⌥⌘E; the menu names the format, Quick PNG Export with
-  no default set) writes the default
+  File > Quick PNG Export (⌥⌘E; the item names the default preset's format,
+  Quick PNG Export with none set) writes the default
   preset with no dialog; with no default set it writes a
   PNG named after the document beside its file (in `~/Downloads` for a
   document with no file), and a taken name gets `-2`, `-3`, … instead of a
@@ -828,6 +828,16 @@ The design record behind each area is in the repository's
   PDF… encode off the main thread with a progress bar and Cancel (Esc). An
   export never overwrites a file, never creates a folder and never changes the
   master
+- **Export Again**: File > Export Again, titled with the last format (for
+  example Export Again (JPEG)), appears below Export As once an Export As
+  export has been made, and repeats it: a raster format reopens its sheet with
+  the last options and a destination line, and Export writes the document's
+  name into the last folder with no save panel (a taken name gets `-2`, `-3`,
+  …; Choose Location… opens the panel there; a folder that is gone gives the
+  ordinary sheet); PSD… and PDF… open their panel in the last folder with the
+  last options chosen. Quick Export, Export Layers, Contact Sheet and the MCP
+  tools never change what it repeats. No export shows a dialog when it
+  succeeds; an error or a refusal does.
 - **Metadata policies**: a named, bounded library saying what each export
   keeps, packet by packet — EXIF, XMP, IPTC and the container's own print
   resolution are each keep, drop, or the default (which follows "Strip capture
@@ -951,7 +961,7 @@ The design record behind each area is in the repository's
   document's editing state, including single-layer masks, styles, descriptions,
   channels, guides, layer comps, layer properties and format-specific
   color/metadata losses.
-  Use `.doctored` for an editable master; File > Export creates a flat copy without
+  Use `.doctored` for an editable master; File > Export As creates a flat copy without
   clearing the master's dirty state. Native saves and opens share capacity
   preflight, including an 8-bit `.doctored`'s 400-million aggregate layer-pixel
   limit (1.6 GB of decoded pixels). A 16-bit or 32-bit float document the
@@ -992,7 +1002,7 @@ The design record behind each area is in the repository's
   profile, it is shown through its profile and it saves back as CMYK
   ([#1](https://github.com/kpgalligan/doctored/issues/1),
   [the status](https://github.com/kpgalligan/doctored/blob/main/designs/cmyk-mode-status.md)): TIFF and PSD bit-exact at 8 and
-  16 bits, Export as PSD writing layered or flattened PSD, PSB and TIFF
+  16 bits, Export As > PSD… writing layered or flattened PSD, PSB and TIFF
   with those same records (type and shape layers as pixels, named in the
   report; solid, gradient and pattern fill layers as Photoshop's `SoCo`,
   `GdFl` and `PtFl` records), which Photoshop opens layered with every style,
@@ -1093,7 +1103,7 @@ The design record behind each area is in the repository's
   Layer, and the RAW and image-source tools are refused for good by name.
   An 8- or 16-bit gray PSD, PSB or layered TIFF, or a 32-bit gray PSD
   or PSB, opens as a Grayscale document with its layers, masks, groups,
-  effects, Blend If and Gray profile, and Export as PSD writes one back
+  effects, Blend If and Gray profile, and Export As > PSD… writes one back
   at the document's depth (a layered 32-bit TIFF is refused); a 32-bit
   document's TIFF is one float channel.
   A LAB COLOR document holds L\*a\*b\* (D50) at 8 or 16 bits; there is no
@@ -1111,8 +1121,9 @@ The design record behind each area is in the repository's
   Lightness, a and b, and the Info panel, the samplers and `sample_color`
   answer in L\*a\*b\*. It round-trips through `.doctored`; a Lab TIFF, PSD, PSB or
   layered TIFF opens with its layers, MCP `save_copy` writes a CIELab TIFF and
-  Export as PSD a Lab PSD, PSB or layered TIFF as Photoshop writes
-  them, and Export…, Export Layers, PDF and contact sheets convert to RGB.
+  Export As > PSD… a Lab PSD, PSB or layered TIFF as Photoshop writes
+  them, and the other Export As items, Export Layers, PDF and contact sheets
+  convert to RGB.
   The rest of the RGB surface works on the codes: layers, masks, alpha
   channels and 19 blend modes, each within one
   8-bit code of a Photoshop take; painting, with an Eyedropper colour kept as
@@ -1150,8 +1161,8 @@ The design record behind each area is in the repository's
   every pixel keeping its index, and loads and saves Adobe `.act` files (MCP
   `get_color_table` and `set_color_table`). It round-trips through `.doctored`,
   and PNG, GIF and TIFF saves and exports in the document's profile keep the
-  palette, the transparent index and every index exactly, and so does File ▸
-  Export as PSD…, its PSD or PSB written in Photoshop's own form and read back by
+  palette, the transparent index and every index exactly, and so does File >
+  Export As > PSD…, its PSD or PSB written in Photoshop's own form and read back by
   Photoshop with the same palette, transparent index and indices; the Info panel
   shows the index under the cursor. The Brush, Fill, Stroke and the Paint
   Bucket paint it in every blend mode: a
@@ -1197,14 +1208,14 @@ The design record behind each area is in the repository's
   `get_duotone`, `set_duotone`). Every Grayscale edit works on the gray. The
   canvas and the thumbnails show the gray through the inks, and the Channels
   row is named after the type. It round-trips through `.doctored`, a Duotone PSD or
-  PSB opens with its inks and Export as PSD writes one, and Duotone
+  PSB opens with its inks and Export As > PSD… writes one, and Duotone
   Options loads and saves `.ado` files; no Pantone or other licensed ink
   library ships. Image ▸ Mode ▸ RGB, CMYK, Lab and (8-bit) Indexed Color
   convert through the inks; Grayscale renders the inks into the gray,
   keeping the document's own Gray profile; and Bitmap… (from
   8 bits) is that Grayscale followed by the Bitmap conversion, one undo step
   each. Every export renders RGB through the inks, and any other save
-  refuses, naming Export as PSD. The ink model is measured against
+  refuses, naming Export As > PSD…. The ink model is measured against
   Photoshop (within 0.6 of a code on two- and three-ink documents), so is
   the Grayscale conversion (within one code), and Photoshop opens Doctored's
   Duotone PSDs with their inks and curves; Bitmap from Duotone is composed
@@ -1225,7 +1236,7 @@ The design record behind each area is in the repository's
   undo step each (MCP `convert_mode` `bitmap` and `gray`, recorded by
   Actions). It round-trips through `.doctored`; a 1-bit PNG, TIFF or BMP and a
   Bitmap PSD or PSB open as one, and Save As (or MCP `save_copy`), Export and
-  Export as PSD write them back at 1 bit (JPEG through 8-bit Grayscale).
+  Export As > PSD… write them back at 1 bit (JPEG through 8-bit Grayscale).
   Measured against Photoshop 2025: 50% Threshold matches it on every pixel,
   and Pattern Dither's threshold table, fitted to Photoshop's, matches it on
   99.2 % of a test ramp; Diffusion Dither is Sierra Lite and does not match
@@ -3225,7 +3236,7 @@ after the layer lands, without undoing it. A host source's disclosure (a
 gain-map HEIC's SDR base) shows in the same notice.
 Layer ▸ Rasterize RAW Layer
 enables destructive editing; Undo restores its source.
-File > Export offers PNG/TIFF16 or deliberate 8-bit output with optional ordered
+File > Export As offers PNG/TIFF16 or deliberate 8-bit output with optional ordered
 RGB dithering, while retaining the master. Alpha is rounded without dithering.
 The export workspace resamples and sharpens at the document's own depth, before
 any depth reduction.
@@ -3567,8 +3578,8 @@ standard capture packets and the file's own PPI into the document, so a typed
 export carries them; the exact original bytes, MakerNotes and private camera
 dictionaries included, live only inside a RAW layer's retained original file. A selected movie FRAME has no still
 carrier to read and still reports that gap. A HEIC export carries the profile,
-EXIF, XMP and the ppi; its IPTC is dropped by the system encoder and the export
-report says so. A PDF export carries the profile and no capture packets. Native still
+EXIF, XMP and the ppi; its IPTC is dropped by the system encoder and the MCP
+export tools' result leaves it out of what was carried. A PDF export carries the profile and no capture packets. Native still
 and RAW auxiliary mattes become channels with declared decoded coverage precision
 and orientation; the import notice reports these boundaries. `get_metadata` and the MCP export replies distinguish uninspected sources from
 verified omissions. BigTIFF opens at 8-bit, 16-bit and float with its metadata;

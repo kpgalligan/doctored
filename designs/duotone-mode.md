@@ -55,7 +55,7 @@ refused in Duotone, from the UI, over MCP and in Actions. No refusal or catalog 
   Bitmap → Duotone stays refused. One undo step each; every target asks the Flatten
   question for a blocker.
 - **Exports** render RGB through the view in the core, and every export reply carries `duotone`
-  (`exportNote`). A save that is not `.doctored` refuses (`saveRefusal`): PSD and PSB are File ▸ Export as PSD's.
+  (`exportNote`). A save that is not `.doctored` refuses (`saveRefusal`): PSD and PSB are File ▸ Export As ▸ PSD…'s.
 - **PSD and PSB** (colour mode 8, 8 or 16 bits). The colour-mode data is Photoshop's duotone specification
   (`duotone_ado`, 524 bytes; Lab written to 0.01, curves to 0.1 %). The open is the Gray open with the inks on
   the policy, carrying the file's block (the data and every 1014/1017/1018/1063 resource); the save is the Gray

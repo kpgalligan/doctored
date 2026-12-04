@@ -391,7 +391,7 @@ Detail belongs in the source file's own header comment.
 - `LastExport.swift` — File ▸ Export Again's record: the last Export As kind, options and folder in the hidden `.last-export`, and the direct write's free file name.
 - `ExportAccessoryController.swift` — the export save panel's accessory: format popup, a JPEG-only quality slider and the two colour/metadata checkboxes.
 - `ExportCapabilities.swift` — what an export format can carry: the Export panel's checkboxes.
-- `ImageDocument+Preservation.swift` — Save routing: ordinary Save keeps editable state; File ▸ Export and MCP `save_copy` may flatten without retargeting or clearing dirty.
+- `ImageDocument+Preservation.swift` — Save routing: ordinary Save keeps editable state; File ▸ Export As and MCP `save_copy` may flatten without retargeting or clearing dirty.
 - `ImageDocument+OpenWork.swift` — `openWork`: a core open on the worker under a control, Cancel and Esc, panel after `panelDelay`; inline when the worker is busy.
 - `ImageDocument+Print.swift` — a single printed page: the flattened composite, drawn once as a CGImage tagged with the document's profile.
 - `EditorViewController+Export.swift` / `AgentServer+Export.swift` — menu and MCP halves; `ExportCapture` is the ONE encode path the sheet, MCP and Quick Export share.
@@ -573,7 +573,7 @@ Detail belongs in the source file's own header comment.
 - `RawPreset.swift` / `RawPresetLibrary.swift` / `RawPresetSheets.swift` — selected transferable RAW settings, separate from camera-specific effective recipes.
 - `RawSettingsSynchronization.swift` / `EditorViewController+RawPresets.swift` / `AgentServer+RawPresets.swift` — RAW settings sync and the presets' menu and MCP halves.
 - `RawLocalSync.swift` — Synchronize RAW Settings' Masking: the source's locals as a replace payload, feather scaling, replay parse, `RawLocalMaskStore`.
-- `PSDExport.swift` / `PSDExportAccessoryController.swift` / `ImageDocument+PSDExport.swift` — Export as PSD… and MCP twins `inspect_psd_export` / `export_psd` (`AgentServer+PSDExport.swift`).
+- `PSDExport.swift` / `PSDExportAccessoryController.swift` / `ImageDocument+PSDExport.swift` — Export As ▸ PSD… and MCP twins `inspect_psd_export` / `export_psd` (`AgentServer+PSDExport.swift`).
 - `PSDImport.swift` — the PSD/PSB/layered-TIFF import chooser and opens: 8-bit, 16-bit, 32-bit float, CMYK (Color Settings' CMYK policy), Grayscale (working Gray) and Lab Color.
 - `HostImageEncoder.swift` / `VectorImport.swift` / `VectorImportSheetController.swift` / `ImageDocument+VectorImport.swift` — Phase 11D's host-side flows: HEIC and AVIF encode, PDF/SVG import.
 - `PDFExport.swift` / `PDFExportAccessoryController.swift` / `AgentServer+FormatAdditions.swift` — Phase 11D's PDF export and the four flows' MCP tools.

@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension AgentServer {
-    /// Mirrors File > Export's depth/dither controls. Native copies retain the
+    /// Mirrors File > Export As's depth/dither controls. Native copies retain the
     /// complete master; every flat copy reports its explicitly chosen losses.
     func savePrecisionCopy(_ arguments: [String: Any], document: ImageDocument) throws -> String {
         guard let source = document.doc, source.precision != nil else {
