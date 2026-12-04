@@ -11,8 +11,10 @@ let sheetOpeners: [String: (EditorViewController) throws -> Void] = [
     // Image ▸ Image Size… and Image ▸ Canvas Size….
     "image_size": { $0.resizeImage(nil) },
     "canvas_size": { $0.showCanvasSize(nil) },
-    // File ▸ Export… and File ▸ Contact Sheet….
-    "export": { $0.showExportWorkspace(nil) },
+    // File ▸ Export As ▸ Other…, JPEG… and PNG…, and File ▸ Contact Sheet….
+    "export": { $0.presentExport(scope: .other) },
+    "export_jpeg": { $0.presentExport(scope: .format(.jpeg)) },
+    "export_png": { $0.presentExport(scope: .format(.png)) },
     "contact_sheet": { $0.showContactSheet(nil) },
     // Layer ▸ Layer Content Options… (the active fill layer's dialog), Layer ▸ Mask ▸
     // Properties… and Edit ▸ Auto-Align Layers….

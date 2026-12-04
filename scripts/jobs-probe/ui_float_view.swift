@@ -1,8 +1,8 @@
 import AppKit
 
 // The 32-bit float VIEW surfaces, through the sheets' own controls:
-// View ▸ 32-bit Exposure…, Image ▸ Tone Map…'s live preview and File ▸
-// Export…'s float rows. None of the three is an edit until Tone Map's Apply.
+// View ▸ 32-bit Exposure…, Image ▸ Tone Map…'s live preview and File ▸ Export As's
+// float rows. None of the three is an edit until Tone Map's Apply.
 
 private func floatViewBytes(_ image: CGImage?) -> Data? { image?.dataProvider?.data as Data? }
 
@@ -282,10 +282,10 @@ func verifyToneMapSheetPreview() throws {
         + "recorded set_tone_map step, and one undo restores")
 }
 
-/// The export sheet now presented on `controller`.
-private func floatViewExportSheet(_ controller: EditorViewController,
+/// The export sheet File ▸ Export As's `scope` item presents on `controller`.
+private func floatViewExportSheet(_ controller: EditorViewController, _ scope: ExportScope,
                                   _ tag: String) throws -> ExportWorkspaceSheetController {
-    controller.showExportWorkspace(nil)
+    controller.presentExport(scope: scope)
     let opened = {
         (controller.presentedViewControllers ?? [])
             .compactMap { $0 as? ExportWorkspaceSheetController }.last
@@ -305,29 +305,49 @@ private func floatViewEncodedBytes(_ sheet: ExportWorkspaceSheetController) -> I
     return (info["bytes"] as? NSNumber)?.intValue
 }
 
-/// "float export rows": the export sheet offers OpenEXR and Radiance on a
-/// float document only, pins their depth, and encodes a real preview.
+/// "float export rows": File ▸ Export As ▸ Other… lists BMP and JPEG XL on an
+/// 8-bit document and adds OpenEXR and Radiance on a float one, starting at
+/// OpenEXR with no depth row; half samples encode smaller in OpenEXR and TIFF
+/// and Radiance has no samples row; TIFF… offers three depths, and at 32 bits
+/// hides the profile and sharpening rows, which come back as they were left at
+/// 16. On a 32-bit Grayscale document Other… lists no float format and HEIC
+/// offers no 32 bits.
 func verifyFloatExportRows() throws {
     let tag = "[float export rows]"
-    let floatOnly = ExportFormat.allCases.enumerated().filter { $0.element.isFloatOnly }
-    try require(floatOnly.count == 2, "\(tag) two float-only formats: \(floatOnly.count)")
     let alerts = AutomationAlerts.recorded.count
 
     func press(_ sheet: ExportWorkspaceSheetController, key: String, _ what: String) throws {
         try floatViewPress(sheet.view, key: key, what)
         try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 30)
     }
+    func shown(_ view: NSView) -> Bool { !view.isHiddenOrHasHiddenAncestor }
 
-    // 8 bits: the two rows are hidden.
+    // 8 bits: Other… lists the two lossless byte formats only.
     let byte = try fixture(width: 64, height: 48)
     do {
         defer { byte.close() }
-        let sheet = try floatViewExportSheet(try editor(byte), tag)
+        let sheet = try floatViewExportSheet(try editor(byte), .other, tag)
         let format = try uiControl(sheet.view, id: "export.format", as: NSPopUpButton.self)
-        try require(floatOnly.allSatisfy { format.item(at: $0.offset)?.isHidden == true },
-                    "\(tag) OpenEXR and Radiance are hidden on an 8-bit document")
+        try require(format.itemTitles == [ExportFormat.bmp.displayName, ExportFormat.jxl.displayName],
+                    "\(tag) Other… on an 8-bit document lists BMP and JPEG XL: \(format.itemTitles)")
         try press(sheet, key: "\u{1b}", "\(tag) Cancel (8-bit)")
     }
+
+    // A 32-bit Grayscale document is float but keeps gray: no OpenEXR, no
+    // Radiance, no 32-bit HEIC; its TIFF keeps 32.
+    let context = try PrecisionWorkContext()
+    let gray = try RasterDocument(precision: RasterPrecisionDocument.newGray(
+        width: 8, height: 8, profile: nil,
+        request: ["depth": 32, "layer_name": "Background", "ppi": 72,
+                  "fill_srgb": [0.5, 0.5, 0.5, 1.0], "space": ColorSettings.workingGray.rawValue],
+        workingLimit: context.limit, otherRetained: context.otherRetained))
+    try require(gray.isFloat && gray.isGray, "\(tag) a 32-bit Grayscale document")
+    try require(ExportScope.other.formats(for: gray) == [.bmp, .jxl],
+                "\(tag) Other… on 32-bit Grayscale: \(ExportScope.other.formats(for: gray))")
+    try require(ExportFormat.heic.bitDepths(for: gray) == [8, 16],
+                "\(tag) HEIC on 32-bit Grayscale: \(ExportFormat.heic.bitDepths(for: gray))")
+    try require(ExportFormat.tiff.bitDepths(for: gray) == [8, 16, 32],
+                "\(tag) TIFF on 32-bit Grayscale: \(ExportFormat.tiff.bitDepths(for: gray))")
 
     let document = try floatFixture()
     defer {
@@ -341,21 +361,14 @@ func verifyFloatExportRows() throws {
     let entries = document.history.entries.count
     var sizes: [String: Int] = [:]
     let steps = try uiRecorded {
-        let sheet = try floatViewExportSheet(controller, tag)
-        let format = try uiControl(sheet.view, id: "export.format", as: NSPopUpButton.self)
-        let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-        let popups = uiViews(sheet.view, as: NSPopUpButton.self)
-        guard let depth = popups.first(where: { $0.itemTitles == ["8-bit", "16-bit", "32-bit float"] }),
-              let samples = popups.first(where: { $0.itemTitles == ["32-bit float", "16-bit half"] })
-        else { throw ProbeFailure(description: "\(tag) the depth and float-samples popups") }
-        try require(floatOnly.allSatisfy { format.item(at: $0.offset)?.isHidden == false },
-                    "\(tag) OpenEXR and Radiance are offered on a float document")
-        let status = {
-            uiViews(sheet.view, as: NSTextField.self).map(\.stringValue)
-                .first { $0.hasSuffix(" encoded") }
-        }
         /// Selects `title` in `popup`, sends its action and waits for the encode.
-        func choose(_ popup: NSPopUpButton, _ title: String) throws -> (text: String, bytes: Int) {
+        func choose(_ sheet: ExportWorkspaceSheetController, _ popup: NSPopUpButton,
+                    _ title: String) throws -> (text: String, bytes: Int) {
+            let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
+            let status = {
+                uiViews(sheet.view, as: NSTextField.self).map(\.stringValue)
+                    .first { $0.hasSuffix(" encoded") }
+            }
             guard popup.itemTitles.contains(title) else {
                 throw ProbeFailure(description: "\(tag) no \"\(title)\" row: \(popup.itemTitles)")
             }
@@ -369,36 +382,70 @@ func verifyFloatExportRows() throws {
             return (text, bytes)
         }
 
-        let exr = try choose(format, ExportFormat.exr.displayName)
-        try require(depth.titleOfSelectedItem == "32-bit float" && !depth.isEnabled,
-                    "\(tag) OpenEXR pins the depth popup to 32-bit float, disabled")
-        try require(samples.isEnabled && samples.titleOfSelectedItem == "32-bit float",
-                    "\(tag) OpenEXR enables the float-samples popup")
+        // Other…: four formats, starting at OpenEXR with no depth row.
+        let other = try floatViewExportSheet(controller, .other, tag)
+        let format = try uiControl(other.view, id: "export.format", as: NSPopUpButton.self)
+        let depth = try uiControl(other.view, id: "export.depth", as: NSPopUpButton.self)
+        let samples = try uiControl(other.view, id: "export.floatSamples", as: NSPopUpButton.self)
+        try require(format.itemTitles == ExportScope.otherFormats.map(\.displayName),
+                    "\(tag) Other… on a float document lists four formats: \(format.itemTitles)")
+        try require(format.titleOfSelectedItem == ExportFormat.exr.displayName,
+                    "\(tag) Other… starts at OpenEXR: \(String(describing: format.titleOfSelectedItem))")
+        try require(!shown(depth) && shown(samples),
+                    "\(tag) OpenEXR hides the depth row and shows the float-samples row")
+        let exr = try choose(other, samples, "32-bit float")
         try require(exr.text.contains("32-bit")
                     && exr.text.hasPrefix("\(base.width)×\(base.height) px"),
                     "\(tag) the OpenEXR status names the size and 32-bit: \(exr.text)")
         sizes["exr f32"] = exr.bytes
-        let half = try choose(samples, "16-bit half")
+        let half = try choose(other, samples, "16-bit half")
         try require(half.bytes < exr.bytes,
                     "\(tag) half samples encode to fewer bytes: \(half.bytes) against \(exr.bytes)")
         sizes["exr f16"] = half.bytes
-
-        let hdr = try choose(format, ExportFormat.hdr.displayName)
-        try require(!samples.isEnabled && depth.titleOfSelectedItem == "32-bit float"
-                    && !depth.isEnabled,
-                    "\(tag) Radiance pins 32-bit and disables the float-samples popup")
+        let hdr = try choose(other, format, ExportFormat.hdr.displayName)
+        try require(!shown(samples) && !shown(depth),
+                    "\(tag) Radiance hides the float-samples and depth rows")
         sizes["hdr"] = hdr.bytes
+        try press(other, key: "\u{1b}", "\(tag) Cancel (Other…)")
 
-        let tiff = try choose(format, ExportFormat.tiff.displayName)
-        try require(depth.isEnabled && depth.titleOfSelectedItem == "32-bit float"
-                    && samples.isEnabled,
-                    "\(tag) TIFF at 32 bits enables the depth and float-samples popups")
+        // TIFF…: no format row, three depths starting at 32-bit float.
+        let tiffSheet = try floatViewExportSheet(controller, .format(.tiff), tag)
+        let tiffFormat = try uiControl(tiffSheet.view, id: "export.format", as: NSPopUpButton.self)
+        let tiffDepth = try uiControl(tiffSheet.view, id: "export.depth", as: NSPopUpButton.self)
+        let tiffSamples = try uiControl(tiffSheet.view, id: "export.floatSamples",
+                                        as: NSPopUpButton.self)
+        let sharpen = try uiControl(tiffSheet.view, id: "export.sharpen", as: NSButton.self)
+        let method = try uiControl(tiffSheet.view, id: "export.sharpenMethod", as: NSPopUpButton.self)
+        let profile = try uiControl(tiffSheet.view, id: "export.profile", as: NSPopUpButton.self)
+        try require(!shown(tiffFormat), "\(tag) TIFF… has no format row")
+        try require(shown(tiffDepth) && tiffDepth.itemTitles == ["8-bit", "16-bit", "32-bit float"]
+                    && tiffDepth.titleOfSelectedItem == "32-bit float",
+                    "\(tag) TIFF… offers three depths at 32-bit float: \(tiffDepth.itemTitles)")
+        try require(shown(tiffSamples), "\(tag) a 32-bit TIFF shows the float-samples row")
+        let tiff = try choose(tiffSheet, tiffSamples, "32-bit float")
         sizes["tiff f32"] = tiff.bytes
-        let tiffHalf = try choose(samples, "16-bit half")
-        try require(samples.titleOfSelectedItem == "16-bit half" && tiffHalf.bytes < tiff.bytes,
+        let tiffHalf = try choose(tiffSheet, tiffSamples, "16-bit half")
+        try require(tiffHalf.bytes < tiff.bytes,
                     "\(tag) a TIFF takes half samples: \(tiffHalf.bytes) against \(tiff.bytes)")
         sizes["tiff f16"] = tiffHalf.bytes
-        try press(sheet, key: "\u{1b}", "\(tag) Cancel")
+
+        // 16 bits, sharpening on; 32 hides profile and sharpening; 16 again
+        // shows them as they were left.
+        _ = try choose(tiffSheet, tiffDepth, "16-bit")
+        try require(shown(sharpen) && shown(profile) && !shown(tiffSamples),
+                    "\(tag) a 16-bit TIFF shows sharpening and the profile, not the samples")
+        sharpen.state = .on
+        try uiSend(sharpen, "\(tag) Output sharpening on")
+        try require(shown(method), "\(tag) ticking Output sharpening shows its method")
+        try pumpUntil({ (try? uiControl(tiffSheet.view, id: "export.save", as: NSButton.self))?
+            .isEnabled == true }, seconds: 60)
+        _ = try choose(tiffSheet, tiffDepth, "32-bit float")
+        try require(!shown(sharpen) && !shown(method) && !shown(profile),
+                    "\(tag) a 32-bit TIFF hides sharpening, its method and the profile")
+        _ = try choose(tiffSheet, tiffDepth, "16-bit")
+        try require(shown(sharpen) && shown(method) && shown(profile) && sharpen.state == .on,
+                    "\(tag) back at 16 bits sharpening, its method and the profile show, the box on")
+        try press(tiffSheet, key: "\u{1b}", "\(tag) Cancel (TIFF…)")
     }
     try require(steps.isEmpty, "\(tag) no Action step: \(steps.map(\.tool))")
     try require(document.doc === base && document.history.entries.count == entries
@@ -407,8 +454,11 @@ func verifyFloatExportRows() throws {
     try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
     let report = sizes.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value) B" }
         .joined(separator: ", ")
-    print("PASS: float export rows — OpenEXR and Radiance are hidden on an 8-bit document and "
-        + "offered on a float one; OpenEXR and Radiance pin the depth to 32-bit float, half "
-        + "samples are an OpenEXR's and a TIFF's and encode smaller (\(report)); Cancel leaves no "
-        + "step, dirty flag, Action or alert. The write behind the save panel is not reached")
+    print("PASS: float export rows — Other… lists BMP and JPEG XL on an 8-bit document and adds "
+        + "OpenEXR and Radiance on a float one, starting at OpenEXR with no depth row; half "
+        + "samples are an OpenEXR's and a TIFF's and encode smaller (\(report)); Radiance has no "
+        + "samples row; TIFF… offers 8, 16 and 32-bit float, hides profile and sharpening at 32 "
+        + "and shows them as left at 16; on 32-bit Grayscale Other… is BMP and JPEG XL, HEIC is "
+        + "8/16 and TIFF 8/16/32; Cancel leaves no step, dirty flag, Action or alert. The write "
+        + "behind the save panel is not reached")
 }

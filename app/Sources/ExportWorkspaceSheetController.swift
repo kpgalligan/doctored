@@ -4,7 +4,9 @@ import AppKit
 // while a preview is pending or failed, so the picture on screen and the file on disk are the same
 // bytes.
 
-/// File ▸ Export… — the export workspace.
+/// File ▸ Export As — the export workspace, scoped to one format (JPEG…, PNG…) or to the
+/// formats the submenu does not name (Other…). A row that does not apply to the current
+/// format and depth is hidden, not disabled (`updateVisibility`).
 ///
 /// The preview is rendered from the ACTUAL ENCODED BYTES of the current
 /// settings (`RasterExportResult.preview()` decodes what would be written),
@@ -15,16 +17,18 @@ import AppKit
 final class ExportWorkspaceSheetController: NSViewController {
     private weak var document: ImageDocument?
     private let capture: ExportCapture
+    private let scope: ExportScope
+    /// The formats the Format popup lists, in its order (`scope.formats(for:)`).
+    private let formats: [ExportFormat]
     private var settings: ExportSettings
 
     private let formatPopup = NSPopUpButton()
     private let qualityField = NSTextField()
+    /// The current format's deliverable depths (`ExportFormat.bitDepths(for:)`), tag = depth.
     private let depthPopup = NSPopUpButton()
-    /// The sample width of a 32-bit float deliverable; shown on a
-    /// float document only.
+    /// The sample width of a 32-bit float deliverable in TIFF or OpenEXR.
     private let samplesPopup = NSPopUpButton()
-    /// The HDR encoding of a 32-bit HEIC or AVIF (v1.x): gain map or
-    /// PQ; shown on a float document only.
+    /// The HDR encoding of a 32-bit HEIC (v1.x): gain map or PQ.
     private let hdrPopup = NSPopUpButton()
     private let ditherPopup = NSPopUpButton()
     private let sizePopup = NSPopUpButton()
@@ -55,6 +59,23 @@ final class ExportWorkspaceSheetController: NSViewController {
     private let shadowFields = [NSTextField(), NSTextField(), NSTextField()]
     private let highlightFields = [NSTextField(), NSTextField(), NSTextField()]
     private var smartRows: [NSView] = []
+    /// The rows `updateVisibility` shows and hides, kept so they can be.
+    private var formatRow = NSView()
+    private var qualityRow = NSView()
+    private var depthRow = NSView()
+    private var samplesRow = NSView()
+    private var hdrRow = NSView()
+    private var ditherRow = NSView()
+    private var valueRow = NSView()
+    private var resampleRow = NSView()
+    private var profileRow = NSView()
+    private var cmykNote: NSView?
+    private var intentRow = NSView()
+    private var methodRow = NSView()
+    private var radiusRow = NSView()
+    private var amountRow = NSView()
+    private var thresholdRow = NSView()
+    private var metadataRow = NSView()
     private let embedBox = NSButton(checkboxWithTitle: "Embed colour profile", target: nil, action: nil)
     private let stripBox = NSButton(checkboxWithTitle: "Strip capture metadata", target: nil, action: nil)
     private let presetPopup = NSPopUpButton()
@@ -71,11 +92,6 @@ final class ExportWorkspaceSheetController: NSViewController {
     private var policies: [NamedMetadataPolicy] = []
 
     private let isTyped: Bool
-    /// True for a 32-bit FLOAT document, which is the only one that can ask
-    /// for the exact 32-bit deliverable (Phase 11F).
-    private let isFloat: Bool
-    /// A 32-bit AVIF of a float document: an HDR AVIF, which this system
-    /// cannot encode (`HostImageEncoder.hdrAVIFUnavailable`).
     /// A CMYK document (#1): Document profile keeps CMYK for JPEG and TIFF (`cmyk_export`), a
     /// TIFF at 8 or 16 bits.
     private let isCmyk: Bool
@@ -86,16 +102,13 @@ final class ExportWorkspaceSheetController: NSViewController {
         isCmyk && settings.profile == .document && (settings.format == .jpeg || settings.format == .tiff)
     }
 
-    private var isHDRAVIF: Bool {
-        isFloat && settings.bitDepth == 32 && settings.format == .avif
-    }
-
-    init(document: ImageDocument) throws {
+    init(document: ImageDocument, scope: ExportScope) throws {
         self.document = document
+        self.scope = scope
         capture = try ExportCapture(document)
-        settings = ExportSettings.defaults(for: document)
+        formats = scope.formats(for: capture.source)
+        settings = ExportSettings.defaults(for: document, scope: scope)
         isTyped = capture.source.precision != nil
-        isFloat = capture.source.isFloat
         isCmyk = capture.source.isCmyk
         super.init(nibName: nil, bundle: nil)
     }
@@ -116,15 +129,9 @@ final class ExportWorkspaceSheetController: NSViewController {
         }
         sharpenMethodPopup.addItems(withTitles: ["Unsharp Mask", "Smart Sharpen"])
         removePopup.addItems(withTitles: SmartSharpenRemove.allCases.map(\.title))
-        formatPopup.addItems(withTitles: ExportFormat.allCases.map(\.displayName))
-        // OpenEXR and Radiance are float deliverables: offered on a
-        // float document and hidden on every other.
-        for (index, format) in ExportFormat.allCases.enumerated() where format.isFloatOnly {
-            formatPopup.item(at: index)?.isHidden = !isFloat
-        }
-        // 32-bit is the float document's exact deliverable and is offered
-        // only there; the sync below hides it on every other document.
-        depthPopup.addItems(withTitles: ["8-bit", "16-bit", "32-bit float"])
+        formatPopup.addItems(withTitles: formats.map(\.displayName))
+        // The depth items are the current format's, rebuilt when it changes
+        // (`syncFittedControls`).
         samplesPopup.addItems(withTitles: ["32-bit float", "16-bit half"])
         hdrPopup.addItems(withTitles: [ExportSettings.HDREncoding.gainMap.displayName,
                                        ExportSettings.HDREncoding.pq.displayName])
@@ -157,6 +164,10 @@ final class ExportWorkspaceSheetController: NSViewController {
             box.action = #selector(controlChanged(_:))
         }
         formatPopup.setAccessibilityIdentifier("export.format")
+        qualityField.setAccessibilityIdentifier("export.quality")
+        depthPopup.setAccessibilityIdentifier("export.depth")
+        samplesPopup.setAccessibilityIdentifier("export.floatSamples")
+        ditherPopup.setAccessibilityIdentifier("export.dither")
         sizePopup.setAccessibilityIdentifier("export.size")
         profilePopup.setAccessibilityIdentifier("export.profile")
         sharpenBox.setAccessibilityIdentifier("export.sharpen")
@@ -188,19 +199,18 @@ final class ExportWorkspaceSheetController: NSViewController {
         preview.alignment = .leading
         preview.spacing = 8
 
-        var rows: [NSView] = [row("Format", formatPopup), row("JPEG quality", qualityField)]
-        if isTyped {
-            rows.append(row("Bit depth", depthPopup))
-            if isFloat {
-                rows.append(row("Float samples", samplesPopup))
-                rows.append(row("HDR encoding", hdrPopup))
-            }
-            rows.append(row("Dither", ditherPopup))
-        }
+        formatRow = row("Format", formatPopup)
+        qualityRow = row("Quality", qualityField)
+        depthRow = row("Bit depth", depthPopup)
+        samplesRow = row("Float samples", samplesPopup)
+        hdrRow = row("HDR encoding", hdrPopup)
+        ditherRow = row("Dither", ditherPopup)
+        var rows: [NSView] = [formatRow, qualityRow, depthRow, samplesRow, hdrRow, ditherRow]
         rows.append(row("Size", sizePopup))
-        rows.append(row("Value", sizeField))
-        rows.append(row("Resample", filterPopup))
-        rows.append(row("Profile", profilePopup))
+        valueRow = row("Value", sizeField)
+        resampleRow = row("Resample", filterPopup)
+        profileRow = row("Profile", profilePopup)
+        rows += [valueRow, resampleRow, profileRow]
         if isCmyk {
             let note = NSTextField(wrappingLabelWithString:
                 "Document profile keeps CMYK for JPEG and TIFF (8 or 16 bits, never dithered); "
@@ -209,17 +219,18 @@ final class ExportWorkspaceSheetController: NSViewController {
             note.textColor = DS.textMuted
             note.preferredMaxLayoutWidth = 250
             note.setAccessibilityIdentifier("export.cmykNote")
+            cmykNote = note
             rows.append(note)
         }
-        rows.append(row("Intent", intentPopup))
-        rows.append(bpcBox)
-        rows.append(sharpenBox)
-        rows.append(row("Method", sharpenMethodPopup))
-        rows.append(row("Radius", radiusField))
-        let amountRow = NSStackView(views: [amountLabel, amountField])
-        amountRow.spacing = 8
-        rows.append(amountRow)
-        rows.append(row("Threshold", thresholdField))
+        intentRow = row("Intent", intentPopup)
+        rows += [intentRow, bpcBox, sharpenBox]
+        methodRow = row("Method", sharpenMethodPopup)
+        radiusRow = row("Radius", radiusField)
+        let amountStack = NSStackView(views: [amountLabel, amountField])
+        amountStack.spacing = 8
+        amountRow = amountStack
+        thresholdRow = row("Threshold", thresholdField)
+        rows += [methodRow, radiusRow, amountRow, thresholdRow]
         let triple: ([NSTextField]) -> NSStackView = { fields in
             let stack = NSStackView(views: fields)
             stack.spacing = 4
@@ -231,7 +242,8 @@ final class ExportWorkspaceSheetController: NSViewController {
         rows.append(contentsOf: smartRows)
         rows.append(embedBox)
         rows.append(stripBox)
-        rows.append(row("Metadata policy", metadataPopup))
+        metadataRow = row("Metadata policy", metadataPopup)
+        rows.append(metadataRow)
         rows.append(row("Preset", presetPopup))
         let presetRow = NSStackView(views: [savePreset, managePresets])
         presetRow.spacing = 8
@@ -253,7 +265,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         save.isEnabled = false
         saveButton = save
         view = makeSheetView(
-            title: "Export",
+            title: scope.sheetTitle,
             hint: "The preview is decoded from the bytes that will be written, so the file is "
                 + "exactly what you see. The document is not changed.",
             content: columns,
@@ -281,13 +293,9 @@ final class ExportWorkspaceSheetController: NSViewController {
     // MARK: - Controls <-> settings
 
     private func applySettingsToControls() {
-        formatPopup.selectItem(at: ExportFormat.allCases.firstIndex(of: settings.format) ?? 0)
+        formatPopup.selectItem(at: formats.firstIndex(of: settings.format) ?? 0)
         qualityField.stringValue = "\(settings.jpegQuality)"
-        depthPopup.item(at: 2)?.isHidden = !isFloat
-        depthPopup.selectItem(at: settings.bitDepth == 32 && isFloat
-            ? 2 : settings.bitDepth == 16 ? 1 : 0)
-        samplesPopup.selectItem(at: settings.floatSamples == .f16 ? 1 : 0)
-        hdrPopup.selectItem(at: settings.hdrEncoding == .pq ? 1 : 0)
+        syncFittedControls()
         ditherPopup.selectItem(at: settings.dither == "ordered" ? 1 : 0)
         switch settings.size {
         case .none: sizePopup.selectItem(at: 0); sizeField.stringValue = ""
@@ -307,7 +315,25 @@ final class ExportWorkspaceSheetController: NSViewController {
         loadSharpenFields(settings.sharpen ?? .unsharpDefault)
         embedBox.state = settings.embedProfile ? .on : .off
         stripBox.state = settings.stripMetadata ? .on : .off
-        updateEnablement()
+        updateVisibility()
+    }
+
+    /// Sets the controls `fitted` decides: the depth popup holds the current
+    /// format's depths with the fitted one selected, and the sample-width and
+    /// HDR popups show the fitted choice. Profile and sharpening are never
+    /// written here, so a hidden control keeps what was last chosen in it.
+    private func syncFittedControls() {
+        let depths = settings.format.bitDepths(for: capture.source)
+        if depthPopup.itemArray.map(\.tag) != depths {
+            depthPopup.removeAllItems()
+            for depth in depths {
+                depthPopup.addItem(withTitle: depth == 32 ? "32-bit float" : "\(depth)-bit")
+                depthPopup.lastItem?.tag = depth
+            }
+        }
+        depthPopup.selectItem(withTag: settings.bitDepth)
+        samplesPopup.selectItem(at: settings.floatSamples == .f16 ? 1 : 0)
+        hdrPopup.selectItem(at: settings.hdrEncoding == .pq ? 1 : 0)
     }
 
     /// Shows `sharpen`'s method and values; the other method's own fields
@@ -374,89 +400,63 @@ final class ExportWorkspaceSheetController: NSViewController {
         return .smartSharpen(smart)
     }
 
-    private func updateEnablement() {
-        // HEIC and AVIF are lossy and high-depth-capable (Phase 11D):
-        // they take the quality dial like JPEG, and 16 bits may be ASKED
-        // for — what the host's encoder actually wrote is reported by the
-        // result. JPEG XL here is lossless and 8-bit, so it takes neither.
-        let hostEncoded = settings.format == .heic || settings.format == .avif
-        qualityField.isEnabled = settings.format == .jpeg || hostEncoded
-        // OpenEXR and Radiance exist only at 32 bits, so the depth popup
-        // shows that pin and is not a choice there.
-        depthPopup.isEnabled = isTyped
-            && (settings.format == .png || settings.format == .tiff || hostEncoded)
-        // Half samples are a TIFF's or an OpenEXR's; Radiance has one form.
-        samplesPopup.isEnabled = isFloat && settings.bitDepth == 32
-            && (settings.format == .tiff || settings.format == .exr)
-        // A 32-bit HEIC is the HDR photo deliverable (v1.x). A 32-bit
-        // AVIF can only fail (no HDR AVIF encoder), so its row is disabled and
-        // the tooltip says why.
-        hdrPopup.isEnabled = isFloat && settings.bitDepth == 32 && settings.format == .heic
-        hdrPopup.toolTip = isHDRAVIF ? HostImageEncoder.hdrAVIFUnavailable : nil
-        ditherPopup.isEnabled = isTyped && settings.bitDepth == 8
-        // Every control the kept-CMYK and float pins below disable is set on every pass, so
-        // leaving the pinned case (another format or profile) turns it back on.
+    /// The visibility pass: a row that does not apply to the current format and
+    /// depth is hidden (a hidden arranged subview collapses), and a hidden
+    /// control keeps its value, so it comes back as it was left.
+    private func updateVisibility() {
+        let source = capture.source
+        let format = settings.format
+        let depth = settings.bitDepth
         let keeps = keepsCmyk(settings)
-        sharpenBox.isEnabled = true
-        profilePopup.isEnabled = true
-        sizeField.isEnabled = settings.size != .none
-        filterPopup.isEnabled = settings.size != .none
-        let smart = sharpenMethodPopup.indexOfSelectedItem == 1
-        var sharpenControls: [NSControl] = [sharpenMethodPopup, radiusField, amountField,
-                                            thresholdField, noiseField, removePopup, angleField]
-        sharpenControls += shadowFields as [NSControl]
-        sharpenControls += highlightFields as [NSControl]
-        for control in sharpenControls {
-            control.isEnabled = sharpenBox.state == .on
-        }
-        thresholdField.isEnabled = sharpenBox.state == .on && !smart
-        amountLabel.stringValue = smart ? "Amount (%)" : "Amount"
-        for row in smartRows { row.isHidden = !smart }
-        embedBox.isEnabled = ExportCapabilities.canEmbedProfile(settings.format)
-        stripBox.isEnabled = ExportCapabilities.canCarryMetadata(settings.format)
+        formatRow.isHidden = formats.count <= 1
+        // JPEG, HEIC and AVIF are lossy and take the quality dial; WebP and
+        // JPEG XL are written lossless.
+        qualityRow.isHidden = !format.takesQuality
+        depthRow.isHidden = format.bitDepths(for: source).count <= 1
+        // Half samples are a 32-bit TIFF's or OpenEXR's; Radiance has one form.
+        samplesRow.isHidden = !(depth == 32 && (format == .tiff || format == .exr))
+        // A 32-bit HEIC is the HDR photo deliverable (v1.x).
+        hdrRow.isHidden = !(depth == 32 && format == .heic)
+        // A kept-CMYK JPEG or TIFF (#1) resizes, sharpens, takes either TIFF depth and follows
+        // the metadata policy, but its 16 → 8 step is the save's rounding: the core refuses a
+        // dithered 8-bit TIFF of a 16-bit document, so it has no dither row.
+        ditherRow.isHidden = !(isTyped && depth == 8 && !keeps)
+        valueRow.isHidden = settings.size == .none
+        resampleRow.isHidden = settings.size == .none
+        // A 32-bit float export writes the document profile unsharpened
+        // (`fitted` pins both), so neither the profile nor sharpening is shown.
+        let full = depth != 32
+        profileRow.isHidden = !full
+        cmykNote?.isHidden = !full
+        sharpenBox.isHidden = !full
         // "Document profile" never converts, so the core ignores intent and
         // BPC there; their values stay in `settings`.
         let converts = settings.profile != .document || (isCmyk && !keeps)
-        intentPopup.isEnabled = converts
-        bpcBox.isEnabled = converts
-        // A kept-CMYK JPEG or TIFF (#1) resizes, sharpens, takes either TIFF depth and follows
-        // the metadata policy, but its 16 → 8 step is the save's rounding: the core refuses a
-        // dithered 8-bit TIFF of a 16-bit document, so dither shows its pin.
-        if keeps {
-            ditherPopup.isEnabled = false
-        }
-        // A 32-bit float export writes the document profile unsharpened
-        // (`readControls` pins both), so those controls show the pins.
-        if isFloat && settings.bitDepth == 32 {
-            let pinned: [NSControl] = [profilePopup, intentPopup, bpcBox, sharpenBox]
-            for control in pinned + sharpenControls {
-                control.isEnabled = false
-            }
-        }
+        intentRow.isHidden = !(full && converts)
+        bpcBox.isHidden = !(full && converts)
+        let sharpening = full && sharpenBox.state == .on
+        let smart = sharpenMethodPopup.indexOfSelectedItem == 1
+        for row in [methodRow, radiusRow, amountRow] { row.isHidden = !sharpening }
+        thresholdRow.isHidden = !(sharpening && !smart)
+        amountLabel.stringValue = smart ? "Amount (%)" : "Amount"
+        for row in smartRows { row.isHidden = !(sharpening && smart) }
+        embedBox.isHidden = !ExportCapabilities.canEmbedProfile(format)
+        let carries = ExportCapabilities.canCarryMetadata(format)
+        stripBox.isHidden = !carries
+        metadataRow.isHidden = !carries
     }
 
-    /// The controls' current value as one settings object. Ranges belong to
-    /// the core, so a nonsense number simply becomes the refusal the encode
-    /// reports in the status line.
+    /// The controls' current value as one settings object, `fitted` to the
+    /// source. Ranges belong to the core, so a nonsense number simply becomes
+    /// the refusal the encode reports in the status line.
     private func readControls() -> ExportSettings {
         var next = settings
-        next.format = ExportFormat.allCases[
-            min(max(formatPopup.indexOfSelectedItem, 0), ExportFormat.allCases.count - 1)]
+        next.format = formats[min(max(formatPopup.indexOfSelectedItem, 0), formats.count - 1)]
         next.jpegQuality = Int(qualityField.stringValue) ?? settings.jpegQuality
-        if isFloat, depthPopup.indexOfSelectedItem == 2 {
-            next.bitDepth = 32
-        } else {
-            next.bitDepth = isTyped && depthPopup.indexOfSelectedItem == 1 ? 16 : 8
-        }
-        // OpenEXR and Radiance exist only at 32 bits, so choosing one
-        // on a float document IS choosing the depth.
-        if isFloat, next.format.isFloatOnly { next.bitDepth = 32 }
-        // The formats `updateEnablement` enables the depth popup for, which
-        // are the ones the core's request validation takes at 16 bits.
-        if next.bitDepth == 16, ![.png, .tiff, .heic, .avif].contains(next.format) {
-            next.bitDepth = 8
-        }
-        next.dither = next.bitDepth == 8 && ditherPopup.indexOfSelectedItem == 1 ? "ordered" : "none"
+        // The depth popup still holds the previous format's depths when the
+        // format just changed; `fitted` takes the nearest one the new format has.
+        next.bitDepth = depthPopup.selectedItem?.tag ?? settings.bitDepth
+        next.dither = ditherPopup.indexOfSelectedItem == 1 ? "ordered" : "none"
         let value = Double(sizeField.stringValue) ?? 0
         switch sizePopup.indexOfSelectedItem {
         case 1: next.size = .width(Int(value))
@@ -475,30 +475,14 @@ final class ExportWorkspaceSheetController: NSViewController {
         next.sharpen = sharpenBox.state == .on ? readSharpen() : nil
         next.embedProfile = embedBox.state == .on
         next.stripMetadata = stripBox.state == .on
-        // Every stage but the resample that would move a sample is
-        // refused by name at 32 bits, so the sheet pins them AFTER every
-        // popup read and cannot offer a combination the core would only
-        // reject (Phase 11F).
-        if next.bitDepth == 32 {
-            // Three containers hold float samples: TIFF, OpenEXR, Radiance;
-            // HEIC and AVIF hold the HDR photo encodings (v1.x).
-            if next.format != .tiff && !next.format.isFloatOnly
-                && next.format != .heic && next.format != .avif { next.format = .tiff }
-            next.profile = .document
-            next.sharpen = nil
-        }
-        next.floatSamples = next.bitDepth == 32 && (next.format == .tiff || next.format == .exr)
-            && samplesPopup.indexOfSelectedItem == 1 ? .f16 : .f32
-        next.hdrEncoding = next.bitDepth == 32 && (next.format == .heic || next.format == .avif)
-            ? (hdrPopup.indexOfSelectedItem == 1 ? .pq : .gainMap) : nil
-        // A kept-CMYK JPEG or TIFF (#1) never dithers (the dither control is disabled).
-        if keepsCmyk(next) {
-            next.dither = "none"
-        }
+        next.floatSamples = samplesPopup.indexOfSelectedItem == 1 ? .f16 : .f32
+        next.hdrEncoding = hdrPopup.indexOfSelectedItem == 1 ? .pq : .gainMap
         // The popup only CHOOSES; `settings.metadata` carries the resolved
         // policy, so the recorded step and the request never name a library
-        // entry that could later be edited or deleted.
-        return next
+        // entry that could later be edited or deleted. Every pin the core's
+        // request validation implies is applied AFTER every read (Phase 11F),
+        // so the sheet cannot offer a combination the core would only reject.
+        return next.fitted(to: capture.source)
     }
 
     // MARK: - Metadata policies
@@ -545,18 +529,13 @@ final class ExportWorkspaceSheetController: NSViewController {
                 ? .smartSharpen(SmartSharpenSettings()) : .unsharpDefault)
         }
         settings = readControls()
-        // At 32 bits the pinned format, profile and sharpen are set back in
-        // their controls (a format with no float form snaps back to TIFF, and
-        // choosing OpenEXR or Radiance shows the 32-bit depth it implies);
-        // every other control keeps what was typed, as at 8/16 bits.
-        if settings.bitDepth == 32 {
-            depthPopup.selectItem(at: 2)
-            samplesPopup.selectItem(at: settings.floatSamples == .f16 ? 1 : 0)
-            formatPopup.selectItem(at: ExportFormat.allCases.firstIndex(of: settings.format) ?? 0)
-            profilePopup.selectItem(at: profileChoices.firstIndex(of: settings.profile) ?? 0)
-            sharpenBox.state = settings.sharpen != nil ? .on : .off
-        }
-        updateEnablement()
+        // Only what `fitted` decides is written back: the depth (the popup is
+        // rebuilt for a new format), the sample width and the HDR encoding.
+        // Profile and sharpening are never written back, so while they are
+        // hidden at 32 bits they keep their values, and 8 or 16 bits shows
+        // them as they were left.
+        syncFittedControls()
+        updateVisibility()
         requestPreview()
     }
 
@@ -566,7 +545,9 @@ final class ExportWorkspaceSheetController: NSViewController {
         presetPopup.removeAllItems()
         presetPopup.addItem(withTitle: "Custom")
         do {
+            // Only the presets this sheet's scope can deliver.
             presets = try ExportPresetLibrary.entries()
+                .filter { formats.contains($0.settings.format) }
             presetPopup.addItems(withTitles: presets.map(\.name))
         } catch {
             presets = []
@@ -578,7 +559,7 @@ final class ExportWorkspaceSheetController: NSViewController {
     @objc private func presetChosen(_ sender: Any?) {
         let index = presetPopup.indexOfSelectedItem - 1
         guard presets.indices.contains(index) else { return }
-        settings = presets[index].settings
+        settings = presets[index].settings.fitted(to: capture.source)
         applySettingsToControls()
         requestPreview()
     }
@@ -590,9 +571,15 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     @objc private func managePresets(_ sender: Any?) {
         if let chosen = ExportPresetManagerSheet.run(current: readControls()) {
-            settings = chosen.settings
-            applySettingsToControls()
-            requestPreview()
+            if formats.contains(chosen.settings.format) {
+                settings = chosen.settings.fitted(to: capture.source)
+                applySettingsToControls()
+                requestPreview()
+            } else {
+                // A preset of a format this scope does not list changes nothing.
+                status.stringValue = "\u{201C}\(chosen.name)\u{201D} is a "
+                    + "\(chosen.settings.format.menuName) preset. Open it from File ▸ Export As."
+            }
         }
         reloadPresets()
     }
@@ -603,13 +590,6 @@ final class ExportWorkspaceSheetController: NSViewController {
         serial += 1
         encoded = nil
         saveButton?.isEnabled = false
-        // An HDR AVIF can only fail, so no preview is encoded. The return
-        // follows the serial bump, so an in-flight preview is dropped as stale.
-        if isHDRAVIF {
-            status.stringValue = HostImageEncoder.hdrAVIFUnavailable
-            previewView.image = nil
-            return
-        }
         renderer.onRender = { [weak self] image in self?.showPreview(image) }
         let settings = self.settings
         let capture = self.capture

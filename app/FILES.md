@@ -386,14 +386,15 @@ Detail belongs in the source file's own header comment.
 - `LayerInsertion.swift` — `LayerInsertPosition` is the host side of the CORE's one slot rule (`core/src/layer_insert.rs`, whose module doc IS the rule).
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.
 - `PrecisionStrokeCoverage.swift` / `EditorViewController+PrecisionPaint.swift` — typed scalar drawing, shared with MCP.
-- `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export… (⌘E) and File ▸ Quick Export (⌥⌘E).
+- `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export As's scoped sheet (⌥⇧⌘W on Other…) and Quick Export (⌥⌘E).
+- `ExportScope.swift` — Export As's scopes: the formats each item lists, `bitDepths(for:)`, the scoped defaults and `ExportSettings.fitted(to:)`, every sheet-side pin.
 - `ExportAccessoryController.swift` — the export save panel's accessory: format popup, a JPEG-only quality slider and the two colour/metadata checkboxes.
 - `ExportCapabilities.swift` — what an export format can carry and what a finished save carried: the Export panel's checkboxes and its after-the-fact notice.
 - `ImageDocument+Preservation.swift` — Save routing: ordinary Save keeps editable state; File ▸ Export and MCP `save_copy` may flatten without retargeting or clearing dirty.
 - `ImageDocument+OpenWork.swift` — `openWork`: a core open on the worker under a control, Cancel and Esc, panel after `panelDelay`; inline when the worker is busy.
 - `ImageDocument+Print.swift` — a single printed page: the flattened composite, drawn once as a CGImage tagged with the document's profile.
 - `EditorViewController+Export.swift` / `AgentServer+Export.swift` — menu and MCP halves; `ExportCapture` is the ONE encode path the sheet, MCP and Quick Export share.
-- `QuickExportDefaults.swift` — Quick Export with no setup: the built-in PNG preset, the default's resolution, and the `-2`…`-999` free-name search.
+- `QuickExportDefaults.swift` — Quick Export with no setup: the built-in PNG preset, the default's resolution, the menu title naming its format, and the `-2`…`-999` free-name search.
 - `FileInfo.swift` / `FileInfoSheetController.swift` / `EditorViewController+FileInfo.swift` — File ▸ File Info…: creator, copyright, description, keywords.
 - `DoctoredCore+FileInfo.swift` / `AgentServer+FileInfo.swift` / `AgentCatalog+FileInfo.swift` — File Info's core wrappers and MCP twins `get_file_info` / `set_file_info`.
 - `OutputColor.swift` / `SoftProof.swift` / `ProofSetupSheetController.swift` — Phase 11C output colour control.

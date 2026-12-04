@@ -865,12 +865,21 @@ size is up at any pump tick; a render refused for memory (a held
 `PrecisionEditPayload` ballast) clears the slot. "tone map sheet preview": a
 chosen operator is a candidate drawn in the proof slot with the document
 untouched; Cancel clears it with no step; Apply is one "Tone Map" step and one
-recorded `set_tone_map` step that one undo restores. "float export rows": the
-float-only formats are hidden on an 8-bit document and offered on a float one;
-OpenEXR and Radiance pin the depth to 32-bit float, half samples encode smaller
-in OpenEXR and TIFF, Radiance disables them; Cancel leaves no step, dirty flag,
-Action or alert. The write itself sits behind `NSSavePanel.beginSheetModal`
-and is NOT reached.
+recorded `set_tone_map` step that one undo restores. "float export rows": File
+▸ Export As ▸ Other… lists exactly BMP and JPEG XL on an 8-bit document and four
+formats on a float one, starting at OpenEXR with the depth row hidden and the
+float-samples row shown; half samples encode smaller in OpenEXR and TIFF, and
+Radiance hides the samples row; TIFF… has no format row and offers 8-bit,
+16-bit and 32-bit float, starting at 32; at 16 bits with Output sharpening
+ticked, 32 hides the sharpening box, its method and the profile, and 16 again
+shows all three with the box still on; on a 32-bit Grayscale document (no
+sheet) Other… lists BMP and JPEG XL, HEIC offers 8 and 16 bits and TIFF 8, 16
+and 32; Cancel leaves no step, dirty flag, Action or alert. The write itself
+sits behind `NSSavePanel.beginSheetModal` and is NOT reached. "hdr export rows"
+(`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
+HDR encoding row at Gain map; a gain-map and a PQ HEIC each enable Export…;
+choosing 16-bit hides the HDR row; AVIF… offers exactly 8-bit and 16-bit, shows
+no HDR row and enables Export….
 
 "presence sheet" (`ui_presence.swift`): at 8 and 16 bits Filters ▸
 Presence… opens three sliders; Apply at 0/0/0 is no step and records nothing;

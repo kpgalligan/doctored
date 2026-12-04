@@ -1,22 +1,38 @@
 import AppKit
 
-/// File ▸ Export… and File ▸ Quick Export. Both are pure deliveries: they
+/// File ▸ Export As and File ▸ Quick Export. Both are pure deliveries: they
 /// read the captured immutable document and its warm projection and write a
 /// file, and neither touches undo, the dirty flag, the history or the
 /// archive.
 extension EditorViewController {
-    /// File ▸ Export… — the export workspace sheet.
+    /// File ▸ Export As ▸ JPEG… … TIFF… and Other… — the export workspace
+    /// sheet, scoped by the menu item's tag (`ExportScope(menuTag:)`). The
+    /// command palette sends the menu item too; a nil or non-menu sender is
+    /// Other….
     @IBAction func showExportWorkspace(_ sender: Any?) {
+        presentExport(scope: ExportScope(menuTag: (sender as? NSMenuItem)?.tag ?? 0))
+    }
+
+    /// The export workspace sheet scoped to `scope`.
+    func presentExport(scope: ExportScope) {
         guard let document else {
             NSSound.beep()
             return
         }
         guard document.commitPendingCanvasSessions() else { return }
-        do { presentAsSheet(try ExportWorkspaceSheetController(document: document)) }
+        do { presentAsSheet(try ExportWorkspaceSheetController(document: document, scope: scope)) }
         catch { NSApp.presentError(error) }
     }
 
-    /// File ▸ Quick Export — the default preset, no dialog, and a notice
+    /// File ▸ Quick Export's validation: the item's title names the format
+    /// the default preset writes (`quickExportMenuTitle`), and it needs an
+    /// image.
+    func validateQuickExportItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        (item as? NSMenuItem)?.title = ExportPresetLibrary.quickExportMenuTitle()
+        return document?.doc != nil
+    }
+
+    /// File ▸ Quick <format> Export — the default preset, no dialog, and a notice
     /// naming the path it wrote. With no default set it uses the built-in
     /// preset: a PNG named after the document, beside the document's file
     /// or in ~/Downloads (`QuickExportDefaults.swift`). A name that is
@@ -58,7 +74,7 @@ extension EditorViewController {
         catch { NSApp.presentError(error) }
     }
 
-    /// File ▸ Export as PDF… — one flattened page at the document's own
+    /// File ▸ Export As ▸ PDF… — one flattened page at the document's own
     /// print size (Phase 11D). The save panel asks where, and its accessory
     /// the page's depth and compression; every other setting is
     /// the document's current export preference, exactly as Quick Export's

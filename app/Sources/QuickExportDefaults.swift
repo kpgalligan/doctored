@@ -33,6 +33,18 @@ extension ExportPresetLibrary {
         }
         return try named(name)
     }
+
+    /// File ▸ Quick Export's menu title, naming the format it writes: "Quick PNG Export" with
+    /// no default (the built-in preset), "Quick <format> Export" for the default preset's
+    /// format, and plain "Quick Export" when the library cannot be read.
+    static func quickExportMenuTitle() -> String {
+        do {
+            guard let name = try defaultPresetName() else { return "Quick PNG Export" }
+            return "Quick \(try named(name).settings.format.menuName) Export"
+        } catch {
+            return "Quick Export"
+        }
+    }
 }
 
 /// What Quick Export does when the name its pattern produced is taken.

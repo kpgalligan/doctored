@@ -283,50 +283,53 @@ func verifyHDRPreviewToggle() throws {
     print("\(tag) PASS slot \(slotPeak), backing draw \(listed), layer render \(drawn) holding \(rendered), +1 stop \(doubled)")
 }
 
-/// "hdr export rows": a float document's export sheet offers the HDR
-/// encoding at 32 bits for HEIC only; a gain-map and a PQ HEIC encode. At
-/// AVIF the row is disabled with the refusal as its tooltip, the status line
-/// says it at once with no preview encode, and Save stays off; back at HEIC
-/// the row and Save return.
+/// "hdr export rows": File ▸ Export As ▸ HEIC… on a float document starts at
+/// 32-bit float with the HDR encoding row at Gain map; a gain-map and a PQ
+/// HEIC encode; 16 bits hides the row. AVIF… offers 8 and 16 bits only, shows
+/// no HDR row and encodes.
 func verifyHDRExportRows() throws {
     let tag = "[hdr export rows]"
     let document = try uniformFloat(2)
     defer { document.close() }
     let controller = try editor(document)
-    controller.showExportWorkspace(nil)
     let opened = {
         (controller.presentedViewControllers ?? []).compactMap { $0 as? ExportWorkspaceSheetController }.last
     }
-    try pumpUntil({ opened()?.view.window?.isVisible == true }, seconds: 30)
-    guard let sheet = opened() else { throw ProbeFailure(description: "\(tag) no Export sheet") }
-    let format = try uiControl(sheet.view, id: "export.format", as: NSPopUpButton.self)
-    let hdr = try uiControl(sheet.view, id: "export.hdrEncoding", as: NSPopUpButton.self)
-    let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-    let status = {
-        uiViews(sheet.view, as: NSTextField.self).map(\.stringValue)
+    func open(_ scope: ExportScope) throws -> ExportWorkspaceSheetController {
+        controller.presentExport(scope: scope)
+        try pumpUntil({ opened()?.view.window?.isVisible == true }, seconds: 30)
+        guard let sheet = opened() else { throw ProbeFailure(description: "\(tag) no Export sheet") }
+        return sheet
     }
-    try require(!hdr.isEnabled && hdr.toolTip == nil, "\(tag) the HDR row is off for TIFF")
-    format.selectItem(withTitle: ExportFormat.heic.displayName)
-    try uiSend(format, "\(tag) HEIC")
-    try require(hdr.isEnabled && hdr.titleOfSelectedItem == "Gain map" && hdr.toolTip == nil,
-                "\(tag) HEIC at 32 bits offers the HDR row")
+    func shown(_ view: NSView) -> Bool { !view.isHiddenOrHasHiddenAncestor }
+
+    let heic = try open(.format(.heic))
+    let depth = try uiControl(heic.view, id: "export.depth", as: NSPopUpButton.self)
+    let hdr = try uiControl(heic.view, id: "export.hdrEncoding", as: NSPopUpButton.self)
+    let save = try uiControl(heic.view, id: "export.save", as: NSButton.self)
+    try require(depth.titleOfSelectedItem == "32-bit float",
+                "\(tag) HEIC… starts at 32-bit float: \(String(describing: depth.titleOfSelectedItem))")
+    try require(shown(hdr) && hdr.titleOfSelectedItem == "Gain map",
+                "\(tag) a 32-bit HEIC shows the HDR row at Gain map")
     try pumpUntil({ save.isEnabled }, seconds: 60)
     hdr.selectItem(withTitle: "PQ")
     try uiSend(hdr, "\(tag) PQ")
+    try require(!save.isEnabled, "\(tag) Export… waits for the PQ encode")
     try pumpUntil({ save.isEnabled }, seconds: 60)
-    format.selectItem(withTitle: ExportFormat.avif.displayName)
-    try uiSend(format, "\(tag) AVIF")
-    try require(!hdr.isEnabled, "\(tag) the HDR row is off for AVIF")
-    try require(hdr.toolTip == HostImageEncoder.hdrAVIFUnavailable,
-                "\(tag) the AVIF row's tooltip is the refusal: \(String(describing: hdr.toolTip))")
-    try require(status().contains { $0.contains("no HDR AVIF encoder") },
-                "\(tag) the status line names the refusal: \(status())")
-    try require(!save.isEnabled, "\(tag) an HDR AVIF cannot be exported")
-    format.selectItem(withTitle: ExportFormat.heic.displayName)
-    try uiSend(format, "\(tag) HEIC again")
-    try require(hdr.isEnabled && hdr.toolTip == nil, "\(tag) HEIC offers the HDR row again")
-    try pumpUntil({ save.isEnabled }, seconds: 60)
-    try floatViewCancel(sheet, tag)
+    depth.selectItem(withTitle: "16-bit")
+    try uiSend(depth, "\(tag) 16-bit")
+    try require(!shown(hdr), "\(tag) a 16-bit HEIC hides the HDR row")
+    try floatViewCancel(heic, tag)
+
+    let avif = try open(.format(.avif))
+    let avifDepth = try uiControl(avif.view, id: "export.depth", as: NSPopUpButton.self)
+    let avifHDR = try uiControl(avif.view, id: "export.hdrEncoding", as: NSPopUpButton.self)
+    let avifSave = try uiControl(avif.view, id: "export.save", as: NSButton.self)
+    try require(avifDepth.itemTitles == ["8-bit", "16-bit"],
+                "\(tag) AVIF… offers 8 and 16 bits: \(avifDepth.itemTitles)")
+    try require(!shown(avifHDR), "\(tag) AVIF… shows no HDR row")
+    try pumpUntil({ avifSave.isEnabled }, seconds: 60)
+    try floatViewCancel(avif, tag)
     print("\(tag) PASS")
 }
 

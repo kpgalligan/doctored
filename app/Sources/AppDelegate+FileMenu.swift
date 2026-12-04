@@ -64,24 +64,20 @@ extension AppDelegate {
         menu.addItem(
             item("Revert to Saved", #selector(NSDocument.revertToSaved(_:)), "\u{F70F}", []))
         menu.addItem(.separator())
-        // ⌥⇧⌘W: Export…; ⌘E is Layer ▸ Merge Down.
+        menu.addItem(submenuItem(exportAsMenu()))
+        // The default preset with no dialog; it reports the path it wrote. The
+        // title names the format it writes: validation sets it from the default
+        // preset (`validateQuickExportItem`) and launch sets it once
+        // (`retitleQuickExport`), so this builder reads no library.
         menu.addItem(
             item(
-                "Export…", #selector(EditorViewController.showExportWorkspace(_:)), "w",
-                [.command, .option, .shift]))
-        // The default preset with no dialog; it reports the path it wrote.
-        menu.addItem(
-            item(
-                "Quick Export", #selector(EditorViewController.quickExport(_:)), "e",
+                "Quick PNG Export", #selector(EditorViewController.quickExport(_:)), "e",
                 [.option, .command]))
         // Phase 11B production outputs, after Quick Export.
         menu.addItem(
             item("Export Layers…", #selector(EditorViewController.exportLayers(_:))))
         menu.addItem(
             item("Contact Sheet…", #selector(EditorViewController.showContactSheet(_:))))
-        menu.addItem(item("Export as PSD…", #selector(ImageDocument.exportPSD(_:))))
-        // Phase 11D: one flattened page, at the document's own print size.
-        menu.addItem(item("Export as PDF…", #selector(EditorViewController.exportAsPDF(_:))))
         menu.addItem(.separator())
         // The creator, copyright notice, description and keywords the
         // document carries into its exports, on ⌥⇧⌘I.
@@ -99,5 +95,44 @@ extension AppDelegate {
                 [.command, .shift]))
         menu.addItem(item("Print…", #selector(NSDocument.printDocument(_:)), "p"))
         return menu
+    }
+
+    /// File ▸ Export As. Each raster item opens the export sheet scoped to its
+    /// format by its tag (`ExportScope.menuFormats`, tag = index + 1, which is
+    /// also its shortcut identity); Other… is tag 0, so it keeps the identity
+    /// `showExportWorkspace:` and ⌥⇧⌘W (⌘E is Layer ▸ Merge Down). No
+    /// `representedObject`: the Shortcuts list skips an item that has one.
+    private func exportAsMenu() -> NSMenu {
+        let menu = NSMenu(title: "Export As")
+        let sheet = #selector(EditorViewController.showExportWorkspace(_:))
+        func scoped(_ format: ExportFormat) -> NSMenuItem {
+            let entry = item("\(format.menuName)…", sheet)
+            entry.tag = ExportScope.format(format).menuTag
+            return entry
+        }
+        for format in [ExportFormat.jpeg, .png, .webp, .gif, .heic, .avif] {
+            menu.addItem(scoped(format))
+        }
+        menu.addItem(item("PSD…", #selector(ImageDocument.exportPSD(_:))))
+        // Phase 11D: one flattened page, at the document's own print size.
+        menu.addItem(item("PDF…", #selector(EditorViewController.exportAsPDF(_:))))
+        menu.addItem(scoped(.tiff))
+        menu.addItem(item("Other…", sheet, "w", [.command, .option, .shift]))
+        return menu
+    }
+
+    /// Sets the title of the File item whose action is `quickExport(_:)` from
+    /// the export preset library. Validation does the same whenever an editor
+    /// validates the item, but with no document open none does, so launch sets
+    /// it once and the menu and the Shortcuts list name the stored default's
+    /// format from the start.
+    func retitleQuickExport(in mainMenu: NSMenu) {
+        let action = #selector(EditorViewController.quickExport(_:))
+        for top in mainMenu.items {
+            if let quick = top.submenu?.items.first(where: { $0.action == action }) {
+                quick.title = ExportPresetLibrary.quickExportMenuTitle()
+                return
+            }
+        }
     }
 }

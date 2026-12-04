@@ -2646,7 +2646,7 @@ extension EditorViewController: NSUserInterfaceValidations {
         case #selector(showExportWorkspace(_:)):
             return document?.doc != nil
         case #selector(quickExport(_:)):
-            return document?.doc != nil
+            return validateQuickExportItem(item)
         case #selector(exportLayers(_:)):
             return document?.doc != nil
         case #selector(showContactSheet(_:)):

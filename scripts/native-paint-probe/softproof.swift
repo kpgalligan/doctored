@@ -208,7 +208,7 @@ func exportItemsAtDepthUI() throws -> [String: Any] {
         for name in exports {
             try require(try validates(editor, name, label: "rgba16"), "rgba16: \(name) does not validate")
         }
-        _ = try ExportWorkspaceSheetController(document: document)
+        _ = try ExportWorkspaceSheetController(document: document, scope: .format(.png))
         _ = try LayerExportSheetController(document: document)
         _ = try ContactSheetSheetController(document: document)
     }
@@ -220,7 +220,7 @@ func exportItemsAtDepthUI() throws -> [String: Any] {
         for name in exports {
             try require(try validates(editor, name, label: "float"), "float: \(name) does not validate")
         }
-        _ = try ExportWorkspaceSheetController(document: document)
+        _ = try ExportWorkspaceSheetController(document: document, scope: .format(.png))
         _ = try LayerExportSheetController(document: document)
     }
     return ["case": "export-items-at-depth-ui", "passed": true]

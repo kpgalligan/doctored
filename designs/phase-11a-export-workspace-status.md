@@ -61,7 +61,14 @@ trip on its way out.
 - **Actions:** `quick_export` IS a step (pattern-derived name, never overwrites); `export_image` (literal path) is
   `notAStepTool` like `save_copy`. `ImageDocument.quickExport` records ONE resolved step (settings, destination,
   pattern — never a mutable library name); all seven export tools are in `ActionCatalogFacts.nonRecordable`.
-- Surfaces: File ▸ Export… ⌘E (`ExportWorkspaceSheetController.swift`), File ▸ Quick Export ⌥⌘E; MCP
+- **File ▸ Export As scopes the sheet** (`ExportScope.swift`): JPEG…, PNG…, WebP…, GIF…, HEIC…, AVIF… and TIFF…
+  carry tags 1–7 (`ExportScope.menuFormats`, append only: tag + selector is the shortcut identity); Other… is tag 0
+  (BMP, JPEG XL, and OpenEXR/Radiance from a float RGB document) and keeps ⌥⇧⌘W. A row that does not apply is
+  hidden, not disabled, and keeps its value. The depth popup lists only `ExportFormat.bitDepths(for:)` (32 is
+  TIFF's from any float document and HEIC's from float RGB; never AVIF's); `ExportSettings.fitted(to:)` holds every
+  sheet-side pin. Quick Export's title names its default preset's format ("Quick PNG Export" with none).
+- Surfaces: File ▸ Export As (`ExportWorkspaceSheetController.swift`; PSD… and PDF… are their own panels), File ▸
+  Quick <format> Export ⌥⌘E; MCP
   (`AgentServer+Export.swift`): `export_preview`, `export_image`, `quick_export`, `list_export_presets`,
   `save_export_preset`, `delete_export_preset`, `set_default_export_preset`.
 

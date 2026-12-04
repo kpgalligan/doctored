@@ -2,12 +2,12 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension ImageDocument {
-    /// File > Export as PSD…: writes the document as a PSD, a Large
+    /// File > Export As > PSD…: writes the document as a PSD, a Large
     /// Document PSB or a TIFF with layers, at the DOCUMENT's own depth —
     /// 8-bit from a byte document, 16-bit from a typed one, 32-bit from a
     /// float one (its TIFF with layers too) — carrying either
     /// the editable stack or one flattened composite. The mirror of
-    /// File > Export…, with one difference that matters — the preflight for
+    /// the Export As sheet, with one difference that matters — the preflight for
     /// EVERY container and mode is built before the panel opens, so the
     /// accessory can say what each would lose and disable a mode that cannot
     /// be written.

@@ -774,7 +774,7 @@ The design record behind each area is in the repository's
   `export_image`'s `hdr_encoding`: a colour gain map over an SDR base, or PQ;
   an HDR AVIF is refused by name, since nothing on macOS writes one),
   a single-page PDF at the document's own print size
-  (File > Export as PDF…; an 8- or 16-bit image, ZIP or 8-bit JPEG — a 16-bit
+  (File > Export As > PDF…; an 8- or 16-bit image, ZIP or 8-bit JPEG — a 16-bit
   or 32-bit float document can write a 16-bit page), or
   a layered Photoshop document — a PSD, a Large Document PSB or a TIFF with
   layers — at the document's own depth, 8-bit RGB from an
@@ -782,7 +782,7 @@ The design record behind each area is in the repository's
   layered TIFF in Photoshop's own form from a 32-bit float one, and from a Grayscale document a
   Grayscale PSD, PSB or layered TIFF at 8 or 16 bits (Photoshop opened all six
   test files and matched every layer within its declared bound) or a 32-bit
-  Grayscale PSD or PSB (File > Export as PSD…;
+  Grayscale PSD or PSB (File > Export As > PSD…;
   the 32-bit RGB PSD, PSB and layered TIFF open in Photoshop, every layer
   sample within the declared bound, and carry a Solid Color fill layer and
   layer styles in Photoshop's own records, which Photoshop opens with the
@@ -791,9 +791,13 @@ The design record behind each area is in the repository's
   mode a gradient or pattern fill layer, a style that would bake or an
   adjustment with no Photoshop record, is refused by name);
   failed saves never truncate or delete an existing destination file
-- **Export workspace** (File > Export…, ⌥⇧⌘W): output dimensions (width, height,
-  long edge or percent, aspect always kept), a destination profile (the
-  document's, sRGB, Display P3 or an installed RGB profile it can convert into —
+- **Export workspace** (File > Export As > JPEG…, PNG…, WebP…, GIF…, HEIC…,
+  AVIF…, TIFF…, or Other…, ⌥⇧⌘W, for BMP, JPEG XL and, from a float RGB
+  document, OpenEXR and Radiance; each item opens the sheet scoped to its
+  format, showing only the rows that apply to it and the bit depths it can
+  deliver): output dimensions (width, height, long edge or percent, aspect
+  always kept), a destination profile (the document's, sRGB, Display P3 or an
+  installed RGB profile it can convert into —
   a matrix/TRC profile whose tone curves fail the precision check is not
   offered unless its bytes are the document's own profile, and every export
   into one — the sheet, Quick Export, Export Layers, contact sheets, batch
@@ -802,7 +806,7 @@ The design record behind each area is in the repository's
   non-absolute intent with BPC off, which exports unchanged (a batch run
   decides this per file as it goes, so a preset into such a profile fails the
   row of each file not already in it); "Document profile" never converts, so
-  it always exports, and the sheet dims its rendering intent and black point
+  it always exports, and the sheet hides its rendering intent and black point
   compensation controls (the MCP export tools ignore both there); a document
   tagged with such a profile
   converts and exports OUT of it, its curves read through the parser's
@@ -815,11 +819,12 @@ The design record behind each area is in the repository's
   exported into is refused when it is saved, with the same sentence (a
   preset has no document, so the exception for the document's own profile
   does not apply to it) — and
-  File > Quick Export (⌥⌘E) writes the default
+  File > Quick Export (⌥⌘E; the menu names the format, Quick PNG Export with
+  no default set) writes the default
   preset with no dialog, reporting the path; with no default set it writes a
   PNG named after the document beside its file (in `~/Downloads` for a
   document with no file), and a taken name gets `-2`, `-3`, … instead of a
-  refusal. Quick Export and File > Export as
+  refusal. Quick Export and File > Export As >
   PDF… encode off the main thread with a progress bar and Cancel (Esc). An
   export never overwrites a file, never creates a folder and never changes the
   master
@@ -3430,7 +3435,7 @@ Declared merged transparency is decoded from the PSD preview's white-matted
 color into straight RGBA. Very faint transparency can retain less color detail
 in the saved preview than in the editable layers; imported layer samples remain
 exact.
-File > Export as PSD… writes a classic RGB PSD, a Large Document PSB
+File > Export As > PSD… writes a classic RGB PSD, a Large Document PSB
 (past 30000 pixels a side or 2 GiB) or a TIFF with Photoshop's layer block,
 chosen in the panel's Format popup, at the document's own
 depth — 8-bit from an 8-bit document, 16-bit from a 16-bit one, 32-bit from a
