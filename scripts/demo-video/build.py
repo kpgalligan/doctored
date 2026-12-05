@@ -449,8 +449,10 @@ def assemble(story, beats, saved, work, out):
         bed_path = story.get("music") or music.bed(str(work / "bed.wav"), total + 1)
         bed_clip = sound(bed, bed_path, 0)
         fj.call("trim_end", clip=bed_clip, to=ticks(total))
+        # 1.5: the owner's level, set by ear in Frame Job over Matilda's mastered narration
+        # (2026-12-05); 0.6, the pilot's, was barely audible.
         fj.call("set_audio", clips=[bed_clip], patch={
-            "volume": story.get("music_volume", 0.6), "fade_in": ticks(1.0),
+            "volume": story.get("music_volume", 1.5), "fade_in": ticks(1.0),
             "fade_out": ticks(2.5)})
         srt = captions(lines, out / f"{slug}.srt")
         if story.get("captions"):
