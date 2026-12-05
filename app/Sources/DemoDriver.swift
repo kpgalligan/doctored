@@ -245,7 +245,10 @@ final class DemoRun {
 
     private static func subject(_ step: DemoStep) -> String {
         switch step.action {
-        case .move(let target), .click(let target, _), .slide(let target, _, _): return target.label
+        case .move(let target), .click(let target, _), .slide(let target, _, _),
+             .drag(let target, _, _):
+            return target.label
+        case .choose(let target, let item): return "\(target.label) with an item \(item)"
         case .stroke: return "a stroke point on the visible canvas"
         case .menu(let path): return "an enabled menu item " + path.joined(separator: " > ")
         case .key, .wait: return "its target"
@@ -286,6 +289,21 @@ final class DemoRun {
             plan.mouse(.leftMouseDown, first.window, after: 0.06, count: 1)
             plan.drag(through: hits.map(\.global), window: first.window, seconds: seconds, eased: false)
             plan.mouse(.leftMouseUp, first.window, after: 0.03, count: 1)
+        case .drag(let from, let to, let seconds):
+            guard let start = DemoDriverTargets.resolve(from, in: window),
+                  let end = DemoDriverTargets.resolve(to, in: window), end.window === start.window
+            else { return nil }
+            plan.glide(to: start, seconds: step.glide)
+            plan.mouse(.leftMouseDown, start.window, after: 0.08, count: 1)
+            plan.drag(through: [start.global, end.global], window: start.window,
+                      seconds: seconds, eased: true)
+            plan.mouse(.leftMouseUp, start.window, after: 0.05, count: 1)
+        case .choose(let target, let item):
+            guard let (hit, button) = DemoDriverTargets.popUp(target, in: window),
+                  button.indexOfItem(withTitle: item) >= 0
+            else { return nil }
+            plan.glide(to: hit, seconds: step.glide)
+            plan.choose(item, in: button)
         case .key(let key):
             plan.key(key)
         case .menu(let path):
@@ -378,6 +396,31 @@ final class DemoRun {
                 // Asynchronously, so a sheet's or a modal's own loop never runs inside this
                 // timer's callout, which would stop the run's clock until it returned.
                 DispatchQueue.main.async { item.menu.performActionForItem(at: item.index) }
+            }))
+        }
+
+        /// A click on a pop-up button drawn but not posted (posting it would open the menu's
+        /// own tracking loop), then the item chosen as its menu chooses it.
+        mutating func choose(_ item: String, in button: NSPopUpButton) {
+            for (kind, delay) in [("down", 0.06), ("up", 0.12)] {
+                time += delay
+                let point = pointer
+                atoms.append((time, { [weak run] in
+                    run?.record(["kind": kind, "x": Double(point.x), "y": Double(point.y),
+                                 "button": 0, "count": 1, "drawn_only": true])
+                }))
+            }
+            time += 0.15
+            atoms.append((time, { [weak run, weak button] in
+                run?.record(["kind": "choose", "item": item])
+                // Asynchronously, as a menu step: the action may open a sheet or a modal.
+                DispatchQueue.main.async {
+                    guard let button else { return }
+                    button.selectItem(withTitle: item)
+                    if let action = button.action {
+                        NSApp.sendAction(action, to: button.target, from: button)
+                    }
+                }
             }))
         }
 

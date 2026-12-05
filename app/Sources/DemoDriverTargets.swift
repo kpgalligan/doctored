@@ -55,6 +55,23 @@ enum DemoDriverTargets {
         return nil
     }
 
+    /// The enabled pop-up button a `{"id"}` target names and the point a click on it aims at.
+    static func popUp(_ target: DemoTarget, in window: NSWindow)
+        -> (hit: Hit, button: NSPopUpButton)? {
+        guard case .identifier(let id) = target else { return nil }
+        for candidate in searchOrder(window) {
+            guard let views = visibleViews(candidate),
+                  let button = views.lazy.compactMap({ $0 as? NSPopUpButton }).first(where: {
+                      $0.isEnabled
+                          && ($0.accessibilityIdentifier() == id || $0.identifier?.rawValue == id)
+                  }),
+                  let hit = center(button, candidate)
+            else { continue }
+            return (hit, button)
+        }
+        return nil
+    }
+
     /// The enabled item at a title path in the main menu (the first title names a top-level
     /// menu), validated as opening the menu would; nil when absent or disabled.
     static func menuItem(_ path: [String]) -> (menu: NSMenu, index: Int)? {
@@ -112,6 +129,18 @@ enum DemoDriverTargets {
                   canvas.visibleRect.contains(pixel)
             else { return nil }
             return Hit(window: window, point: canvas.convert(pixel, to: nil), detail: "ImageCanvasView")
+        case .curve(let input, let output):
+            guard let editor = views.lazy.compactMap({ $0 as? CurveEditorView }).first else {
+                return nil
+            }
+            let point = output.map { editor.location(input: input, output: $0) }
+                ?? editor.location(onCurveAt: input)
+            return Hit(window: window, point: editor.convert(point, to: nil),
+                       detail: "CurveEditorView")
+        case .eye(let name):
+            return views.lazy.compactMap { $0 as? LayerCellView }
+                .first { $0.layerName == name }
+                .flatMap { center($0.visibilityButton, window) }
         }
     }
 

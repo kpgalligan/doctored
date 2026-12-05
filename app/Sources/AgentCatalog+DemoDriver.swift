@@ -10,11 +10,11 @@ extension AgentServer {
             + "(DR_DEMO_DRIVER=1). "
         let target: [String: Any] = [
             "type": "object",
-            "description": "Exactly one key: id (an accessibility or interface identifier), button (an enabled button's title), slider (the label on a slider's row), tool (a tool's identifier, e.g. brush; it must be its rail slot's current member) or canvas ([x, y] in image pixels, inside the visible canvas). Looked up in the document's window and the sheets attached to it, sheets first, when the step begins; a target not on screen within 3 s fails the run.",
+            "description": "Exactly one key: id (an accessibility or interface identifier), button (an enabled button's title), slider (the label on a slider's row), tool (a tool's identifier, e.g. brush; it must be its rail slot's current member), canvas ([x, y] in image pixels, inside the visible canvas), curve ([input, output], each 0…255, on the visible curve editor's plot; [input] alone is where the current curve passes that input, where a click adds a point) or eye (a layer's name: the visibility eye of its Layers panel row). Looked up in the document's window and the sheets attached to it, sheets first, when the step begins; a target not on screen within 3 s fails the run.",
         ]
         let step: [String: Any] = [
             "type": "object",
-            "description": "action: move {target}, click {target, count 1…3}, slide {target: {slider: …}, value, seconds}, stroke {points: [[x, y], …] canvas pixels, seconds}, key {keys: e.g. b or cmd+z}, menu {path: titles, e.g. [\"Filters\", \"Blur\", \"Gaussian Blur…\"]} or wait {seconds}. Optional glide (seconds of pointer travel to the target) and settle (seconds after the step, 0.3 by default).",
+            "description": "action: move {target}, click {target, count 1…3}, slide {target: {slider: …}, value, seconds}, stroke {points: [[x, y], …] canvas pixels, seconds}, drag {from, to: targets, seconds}, choose {target: {id: …} of a pop-up button, item: an item's title; the click is drawn but not posted, so the menu does not open}, key {keys: e.g. b or cmd+z}, menu {path: titles, e.g. [\"Filters\", \"Blur\", \"Gaussian Blur…\"]} or wait {seconds}. Optional glide (seconds of pointer travel to the target) and settle (seconds after the step, 0.3 by default).",
         ]
         return [
             tool(
@@ -35,7 +35,7 @@ extension AgentServer {
                 ], required: ["steps"]),
             tool(
                 "demo_status",
-                gate + "A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release, key and menu choice with its host time t (CMClock host seconds) and global point.",
+                gate + "A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, menu and pop-up choice with its host time t (CMClock host seconds) and global point.",
                 ["run": ["type": "integer", "description": "The id demo_run answered."]],
                 required: ["run"]),
         ]

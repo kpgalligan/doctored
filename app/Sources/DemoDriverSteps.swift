@@ -23,17 +23,24 @@ enum DemoTarget {
     case tool(EditorTool)
     /// A point on the canvas in image pixels (row 0 at the top).
     case canvas(CGPoint)
+    /// A point on the visible curve editor's plot: an input → output pair (each 0…255), or
+    /// where the current curve passes the input when the output is nil.
+    case curve(input: Double, output: Double?)
+    /// The visibility eye of the Layers panel row with this layer name.
+    case eye(String)
 
-    /// `{"id": …}`, `{"button": …}`, `{"slider": …}`, `{"tool": …}` or `{"canvas": [x, y]}`.
+    /// `{"id": …}`, `{"button": …}`, `{"slider": …}`, `{"tool": …}`, `{"canvas": [x, y]}`,
+    /// `{"curve": [input, output]}` or `{"curve": [input]}`, or `{"eye": …}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
         guard let object = value as? [String: Any], object.count == 1,
               let (key, raw) = object.first
         else {
             throw DemoDriverError(message: "Step \(step): target is one of {\"id\": …}, "
-                + "{\"button\": …}, {\"slider\": …}, {\"tool\": …} or {\"canvas\": [x, y]}.")
+                + "{\"button\": …}, {\"slider\": …}, {\"tool\": …}, {\"canvas\": [x, y]}, "
+                + "{\"curve\": [input, output]} or {\"curve\": [input]}, or {\"eye\": …}.")
         }
         switch key {
-        case "id", "button", "slider", "tool":
+        case "id", "button", "slider", "tool", "eye":
             guard let text = raw as? String, !text.isEmpty else {
                 throw DemoDriverError(message: "Step \(step): target \(key) is a non-empty string.")
             }
@@ -41,6 +48,7 @@ enum DemoTarget {
             case "id": return .identifier(text)
             case "button": return .button(text)
             case "slider": return .slider(text)
+            case "eye": return .eye(text)
             default:
                 guard let tool = EditorTool.named(text) else {
                     throw DemoDriverError(message: "Step \(step): no tool is named \(text).")
@@ -49,6 +57,15 @@ enum DemoTarget {
             }
         case "canvas":
             return .canvas(try point(raw, step: step, name: "canvas"))
+        case "curve":
+            let values = (raw as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
+            guard let input = values.first, (1...2).contains(values.count),
+                  values.count == (raw as? [Any])?.count, values.allSatisfy({ (0...255).contains($0) })
+            else {
+                throw DemoDriverError(message: "Step \(step): curve is [input, output] or [input], "
+                    + "each 0…255.")
+            }
+            return .curve(input: input, output: values.count == 2 ? values[1] : nil)
         default:
             throw DemoDriverError(message: "Step \(step): \(key) is not a target kind.")
         }
@@ -72,6 +89,9 @@ enum DemoTarget {
         case .slider(let label): return "slider \(label)"
         case .tool(let tool): return "tool \(tool.identifier)"
         case .canvas(let point): return "canvas point (\(point.x), \(point.y))"
+        case .curve(let input, let output):
+            return output.map { "curve point \(input) → \($0)" } ?? "the curve at input \(input)"
+        case .eye(let name): return "the eye of layer \(name)"
         }
     }
 }
@@ -138,6 +158,13 @@ struct DemoStep {
         /// The pointer glides to the first canvas point and drags through the rest at an even
         /// speed over `seconds`.
         case stroke([CGPoint], seconds: Double)
+        /// The pointer glides to `from`, presses, drags to `to` over `seconds` with an ease in
+        /// and out, and releases: a curve point, a handle, anything a drag moves.
+        case drag(DemoTarget, to: DemoTarget, seconds: Double)
+        /// The pointer glides to a pop-up button and clicks it, and the item with this title
+        /// is chosen, as choosing it from the pop-up's menu does. The click is drawn, not
+        /// posted, so the menu's own tracking loop never opens (as a `menu` step, DV-7).
+        case choose(DemoTarget, item: String)
         /// One key press.
         case key(DemoKey)
         /// The menu item at this title path runs, as choosing it does. The pointer stays put;
@@ -157,6 +184,8 @@ struct DemoStep {
         case .click: return "click"
         case .slide: return "slide"
         case .stroke: return "stroke"
+        case .drag: return "drag"
+        case .choose: return "choose"
         case .key: return "key"
         case .menu: return "menu"
         case .wait: return "wait"
@@ -212,6 +241,19 @@ struct DemoStep {
             }
             let points = try raw.map { try DemoTarget.point($0, step: step, name: "a point") }
             action = .stroke(points, seconds: try seconds("seconds", 1.2))
+        case "drag":
+            action = .drag(try DemoTarget.parse(object["from"], step: step),
+                           to: try DemoTarget.parse(object["to"], step: step),
+                           seconds: try seconds("seconds", 0.8))
+        case "choose":
+            guard let item = object["item"] as? String, !item.isEmpty else {
+                throw DemoDriverError(message: "Step \(step): choose needs item, a menu item's title.")
+            }
+            let target = try DemoTarget.parse(object["target"], step: step)
+            guard case .identifier = target else {
+                throw DemoDriverError(message: "Step \(step): choose's target is {\"id\": …}.")
+            }
+            action = .choose(target, item: item)
         case "key":
             guard let keys = object["keys"] as? String else {
                 throw DemoDriverError(message: "Step \(step): key needs keys, like cmd+z.")
@@ -227,7 +269,7 @@ struct DemoStep {
             action = .wait(try seconds("seconds", 1))
         default:
             throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
-                + "slide, stroke, key, menu, wait).")
+                + "slide, stroke, drag, choose, key, menu, wait).")
         }
         let glide = try number("glide").map { _ in try seconds("glide", 0) }
         return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3))

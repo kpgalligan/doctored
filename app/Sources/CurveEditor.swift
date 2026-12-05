@@ -387,6 +387,23 @@ final class CurveEditorView: NSView {
             y: rect.minY + CGFloat(point.y) / 255 * rect.height)
     }
 
+    /// Where an input → output pair (each 0…255) sits in the view: the demo driver's
+    /// `{"curve": [input, output]}` target (`DemoDriverTargets`).
+    func location(input: Double, output: Double) -> NSPoint {
+        viewPoint(for: CurvePoint(x: input, y: output))
+    }
+
+    /// Where the current curve (or the pencil's map) passes `input`: the `{"curve": [input]}`
+    /// target, where a click adds a point. Any edit moves the curve elsewhere too, so a
+    /// script names a second point by its input alone.
+    func location(onCurveAt input: Double) -> NSPoint {
+        let index = Int(input.rounded())
+        if let map, map.indices.contains(index) {
+            return location(input: input, output: Double(map[index]))
+        }
+        return location(input: input, output: NaturalCurve(points: points).value(at: input))
+    }
+
     /// Unclamped value-space position of a view-space location.
     private func valuePosition(at location: NSPoint) -> (x: Double, y: Double)? {
         let rect = plotRect

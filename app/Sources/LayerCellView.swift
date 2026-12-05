@@ -498,6 +498,10 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
     private let metaLabel = NSTextField(labelWithString: "")
     private let badgeView = LayerBadgeView()
     private var committedName = ""
+    /// The row's layer name and its visibility eye: the demo driver's `{"eye": name}` target
+    /// (`DemoDriverTargets`).
+    var layerName: String { committedName }
+    var visibilityButton: NSButton { eyeButton }
     private var hasMask = false
     /// A group has no pixels of its own, so the paint-target ring must never
     /// land on its folder — remembered here because `refreshTargetRings`
