@@ -103,6 +103,7 @@ Detail belongs in the source file's own header comment.
 - `AgentCatalog+Session.swift` — `sessionCatalog`: snapshot, history and recovery groups.
 - `AgentCatalog+AdvancedSelection.swift` — `advancedSelectionCatalog`: selection essentials, independent masks, subject targeting, refinement, select similar.
 - `AgentCatalog+AssistedAnnotation.swift` — the five assisted annotation tools' catalog entries.
+- `AgentCatalog+DemoDriver.swift` — the demo driver's three tools' catalog entries (`demo_prepare`, `demo_run`, `demo_status`).
 - `AgentCatalog+MoveLayers.swift` — the `move_layers` catalog entry.
 - `AgentCatalog+NativePaint.swift` — the stroke tools' added arguments (`stroke_version`, pressures, times, airbrush, `native_stroke`, `background`) and the 32-bit float notes.
 - `AgentCatalog+Precision.swift` — small catalog amendments that disclose target/depth restrictions while keeping the existing tool schemas.
@@ -110,6 +111,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+Actions.swift` — the six Actions tools, mirroring the Actions window and File ▸ Automate.
 - `AgentServer+Adjustments.swift` — the adjustments' agent side: the destructive twin `apply_filter` routes to, Color Lookup tables kept out of replies, the three Auto commands.
 - `AgentServer+AssistedAnnotation.swift` — the assisted annotation tools (the internal experiment behind `DR_ASSISTED_ANNOTATION=1`).
+- `AgentServer+DemoDriver.swift` — the demo driver's tools, behind `DR_DEMO_DRIVER=1`: they mirror no UI path, they drive the UI for a video take.
 - `AgentServer+ByteFilters.swift` — `apply_filter`'s one 8-bit `dr_image_filter_op` route: the Blur menu, Add Grain, Clouds, Offset, sharpening and cleanup, Lens Correction, Presence, Develop Filter.
 - `AgentServer+CalibratedAdjustments.swift` — mirrors Image ▸ Adjustments and the New/Options adjustment sheets; evaluation is resolved before dispatch and recording.
 - `AgentServer+Channels.swift` — the channel tools, mirroring the Channels panel and its menus (`add_channel`, `duplicate_channel`, `save_selection`, `calculations`).
@@ -712,6 +714,7 @@ Detail belongs in the source file's own header comment.
 - `AssistedAnnotation.swift` / `AssistedAnnotationCanvasView.swift` / `AssistedAnnotationWindowController.swift` — the gated Phase 9I assisted annotation session, an INTERNAL experiment.
 - `AssistedTaskCardSheetController.swift` — its task card; the session is gated by `DR_ASSISTED_ANNOTATION` and has no product surface.
 - `AppDelegate+AssistedAnnotation.swift` — File ▸ Open Assisted Annotation Case…, the experiment's only UI entry point, present only when it is enabled.
+- `DemoDriver.swift` / `DemoDriverSteps.swift` / `DemoDriverTargets.swift` / `DemoDriverDispatch.swift` — video takes (`DR_DEMO_DRIVER=1`): a run posts its own UI events, logs the pointer.
 - `NativeBrushStroke.swift` / `AgentServer+NativeBrush.swift` / `ImageCanvasView+NativeBrush.swift` — versioned canonical native dabs, captured pressure/timer deposits, strict replay, core coverage.
 - `PrecisionColorTools.swift` — connects native brush blends, bucket/gradient/dodge controls, native selections and raw-storage expansion to the captured publication path.
 - `BytePaintStroke.swift` / `ImageCanvasView+BytePaint.swift` / `EditorViewController+BytePaint.swift` — 12F-5's byte RZBR v1 owner, canonical final overlay, latched stroke records, replay rasterizer.

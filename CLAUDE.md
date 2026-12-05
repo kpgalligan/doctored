@@ -160,4 +160,5 @@ These measure time or memory, so they are not run against the Debug app.
 - `scripts/verify_phase4.py` — measures time; runs the Release app (`DR_VERIFY_APP=build/Build/Products/Release/Doctored.app` after `make app`).
 - `scripts/phase4_raw_latency.py` — measures time; compiles its own probe against the release core (`make rust` first) and launches no app.
 - `scripts/raw-decode-probe/measure.py` — measures memory (phys_footprint); builds its own `-O` probe against the release core and launches no app.
+- `scripts/demo-video/take.py` — a feature-video take: a Debug canvas draws behind the pointer the take's log puts in the video, so it runs a copy of the Release app (`make app` first) unless `DR_VERIFY_APP` names another; it comes to the front for about 25 s.
 - The admission drives (`scripts/*-admission/measure.py`, `scripts/host-still-admission/verify.py`) — measure memory on the Release app after `make app`; each names it with `--app` or `DR_VERIFY_APP`, as its header or README says.

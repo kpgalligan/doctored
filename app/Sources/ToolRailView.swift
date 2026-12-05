@@ -106,6 +106,17 @@ final class ToolRailView: NSView {
 
     // MARK: - Geometry
 
+    /// The centre of the slot a click on would select `tool`: its group's slot while `tool` is
+    /// that group's current member, else nil (another member stands there, and a click would
+    /// select it). The demo driver aims its clicks here (`DemoDriverTargets`).
+    func slotCenter(for tool: EditorTool) -> NSPoint? {
+        guard let index = groups.firstIndex(where: { $0.contains(tool) }),
+              currentMember[index] == tool
+        else { return nil }
+        let slot = slotRect(index)
+        return NSPoint(x: slot.midX, y: slot.midY)
+    }
+
     private func slotRect(_ index: Int) -> NSRect {
         NSRect(
             x: (DS.railWidth - DS.railSlot) / 2,

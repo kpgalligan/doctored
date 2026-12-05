@@ -220,6 +220,7 @@ extension AgentServer {
         catalog.append(contentsOf: rawPresetCatalog())
         catalog.append(contentsOf: scalarMorphologyCatalog())
         catalog.append(contentsOf: assistedAnnotationCatalog())
+        catalog.append(contentsOf: demoDriverCatalog())
         catalog.append(contentsOf: outputColorCatalog())
         catalog.append(contentsOf: proofPresetCatalog())
         catalog.append(contentsOf: AgentServer.formatAdditionsCatalog())

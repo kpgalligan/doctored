@@ -1,0 +1,235 @@
+import AppKit
+
+/// The demo driver's script vocabulary (`designs/demo-video-driver.md`): what one step of a
+/// `demo_run` says, parsed from its JSON. Parsing only: `DemoDriverTargets` finds a target on
+/// screen and `DemoRun` performs a step. Every step that touches the pointer glides to its
+/// target first, so a script names destinations and never pointer paths.
+struct DemoDriverError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Where a step acts, resolved in the document's window, or in the sheet attached to it, at
+/// the moment the step begins.
+enum DemoTarget {
+    /// A view whose accessibility identifier or `NSUserInterfaceItemIdentifier` is this.
+    case identifier(String)
+    /// An enabled, visible `NSButton` with this title.
+    case button(String)
+    /// The `NSSlider` on the same row as the label with this text, as the sheets' grids lay
+    /// them out (`SliderSheetController`): its knob.
+    case slider(String)
+    /// The tool rail slot standing for this tool.
+    case tool(EditorTool)
+    /// A point on the canvas in image pixels (row 0 at the top).
+    case canvas(CGPoint)
+
+    /// `{"id": …}`, `{"button": …}`, `{"slider": …}`, `{"tool": …}` or `{"canvas": [x, y]}`.
+    static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
+        guard let object = value as? [String: Any], object.count == 1,
+              let (key, raw) = object.first
+        else {
+            throw DemoDriverError(message: "Step \(step): target is one of {\"id\": …}, "
+                + "{\"button\": …}, {\"slider\": …}, {\"tool\": …} or {\"canvas\": [x, y]}.")
+        }
+        switch key {
+        case "id", "button", "slider", "tool":
+            guard let text = raw as? String, !text.isEmpty else {
+                throw DemoDriverError(message: "Step \(step): target \(key) is a non-empty string.")
+            }
+            switch key {
+            case "id": return .identifier(text)
+            case "button": return .button(text)
+            case "slider": return .slider(text)
+            default:
+                guard let tool = EditorTool.named(text) else {
+                    throw DemoDriverError(message: "Step \(step): no tool is named \(text).")
+                }
+                return .tool(tool)
+            }
+        case "canvas":
+            return .canvas(try point(raw, step: step, name: "canvas"))
+        default:
+            throw DemoDriverError(message: "Step \(step): \(key) is not a target kind.")
+        }
+    }
+
+    /// `[x, y]` as numbers.
+    static func point(_ raw: Any?, step: Int, name: String) throws -> CGPoint {
+        guard let pair = raw as? [Any], pair.count == 2,
+              let x = (pair[0] as? NSNumber)?.doubleValue,
+              let y = (pair[1] as? NSNumber)?.doubleValue, x.isFinite, y.isFinite
+        else {
+            throw DemoDriverError(message: "Step \(step): \(name) is [x, y].")
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    var label: String {
+        switch self {
+        case .identifier(let id): return "id \(id)"
+        case .button(let title): return "button \(title)"
+        case .slider(let label): return "slider \(label)"
+        case .tool(let tool): return "tool \(tool.identifier)"
+        case .canvas(let point): return "canvas point (\(point.x), \(point.y))"
+        }
+    }
+}
+
+/// A key press: a character or a named key, with modifiers, spelled `cmd+shift+z`.
+struct DemoKey {
+    let spelled: String
+    let code: CGKeyCode
+    let flags: CGEventFlags
+
+    private static let named: [String: CGKeyCode] = [
+        "return": 36, "tab": 48, "space": 49, "delete": 51, "esc": 53,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+    private static let modifiers: [String: CGEventFlags] = [
+        "cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl,
+    ]
+
+    static func parse(_ text: String, step: Int) throws -> DemoKey {
+        let tokens = text.lowercased().split(separator: "+").map(String.init)
+        guard let last = tokens.last, !last.isEmpty else {
+            throw DemoDriverError(message: "Step \(step): keys is spelled like cmd+shift+z.")
+        }
+        var flags: CGEventFlags = []
+        for token in tokens.dropLast() {
+            guard let flag = modifiers[token] else {
+                throw DemoDriverError(
+                    message: "Step \(step): \(token) is not a modifier (cmd, shift, opt, ctrl).")
+            }
+            flags.insert(flag)
+        }
+        guard let code = named[last] ?? code(for: last) else {
+            throw DemoDriverError(message: "Step \(step): no key on this layout types \(last).")
+        }
+        return DemoKey(spelled: tokens.joined(separator: "+"), code: code, flags: flags)
+    }
+
+    /// The virtual key the CURRENT layout translates to `character` unshifted (the probes'
+    /// `canvasKeysCode`): a script names the character, never a US-layout code.
+    private static func code(for character: String) -> CGKeyCode? {
+        guard character.count == 1, let source = CGEventSource(stateID: .privateState) else {
+            return nil
+        }
+        for code in CGKeyCode(0)..<CGKeyCode(128) {
+            guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+                  let event = NSEvent(cgEvent: cg)
+            else { continue }
+            if event.charactersIgnoringModifiers?.lowercased() == character { return code }
+        }
+        return nil
+    }
+}
+
+/// One step of a run. `glide` overrides the pointer's travel time to the step's target and
+/// `settle` the pause after the step; both are seconds.
+struct DemoStep {
+    enum Action {
+        /// The pointer glides to the target and stays.
+        case move(DemoTarget)
+        /// The pointer glides to the target and clicks `count` times.
+        case click(DemoTarget, count: Int)
+        /// The pointer glides to a slider's knob and drags it to `value` over `seconds`.
+        case slide(DemoTarget, value: Double, seconds: Double)
+        /// The pointer glides to the first canvas point and drags through the rest at an even
+        /// speed over `seconds`.
+        case stroke([CGPoint], seconds: Double)
+        /// One key press.
+        case key(DemoKey)
+        /// The menu item at this title path runs, as choosing it does. The pointer stays put;
+        /// the log carries the path for the video's caption.
+        case menu([String])
+        /// Nothing happens for `seconds`.
+        case wait(Double)
+    }
+
+    let action: Action
+    let glide: Double?
+    let settle: Double
+
+    var name: String {
+        switch action {
+        case .move: return "move"
+        case .click: return "click"
+        case .slide: return "slide"
+        case .stroke: return "stroke"
+        case .key: return "key"
+        case .menu: return "menu"
+        case .wait: return "wait"
+        }
+    }
+
+    static func parse(_ value: Any?) throws -> [DemoStep] {
+        guard let list = value as? [Any], !list.isEmpty else {
+            throw DemoDriverError(message: "steps is a non-empty array of step objects.")
+        }
+        guard list.count <= 500 else {
+            throw DemoDriverError(message: "A run takes at most 500 steps.")
+        }
+        return try list.enumerated().map { try parse($0.element, step: $0.offset) }
+    }
+
+    private static func parse(_ value: Any, step: Int) throws -> DemoStep {
+        guard let object = value as? [String: Any], let kind = object["action"] as? String else {
+            throw DemoDriverError(message: "Step \(step): each step has an action.")
+        }
+        func number(_ key: String) -> Double? {
+            (object[key] as? NSNumber)?.doubleValue ?? (object[key] as? String).flatMap(Double.init)
+        }
+        func seconds(_ key: String, _ fallback: Double) throws -> Double {
+            let value = number(key) ?? fallback
+            guard value.isFinite, value >= 0, value <= 60 else {
+                throw DemoDriverError(message: "Step \(step): \(key) is 0…60 seconds.")
+            }
+            return value
+        }
+        let action: Action
+        switch kind {
+        case "move":
+            action = .move(try DemoTarget.parse(object["target"], step: step))
+        case "click":
+            let count = Int(number("count") ?? 1)
+            guard (1...3).contains(count) else {
+                throw DemoDriverError(message: "Step \(step): count is 1, 2 or 3.")
+            }
+            action = .click(try DemoTarget.parse(object["target"], step: step), count: count)
+        case "slide":
+            guard let value = number("value"), value.isFinite else {
+                throw DemoDriverError(message: "Step \(step): slide needs a numeric value.")
+            }
+            let target = try DemoTarget.parse(object["target"], step: step)
+            guard case .slider = target else {
+                throw DemoDriverError(message: "Step \(step): slide's target is {\"slider\": …}.")
+            }
+            action = .slide(target, value: value, seconds: try seconds("seconds", 0.8))
+        case "stroke":
+            guard let raw = object["points"] as? [Any], raw.count >= 2, raw.count <= 4096 else {
+                throw DemoDriverError(message: "Step \(step): points is 2…4096 [x, y] pairs.")
+            }
+            let points = try raw.map { try DemoTarget.point($0, step: step, name: "a point") }
+            action = .stroke(points, seconds: try seconds("seconds", 1.2))
+        case "key":
+            guard let keys = object["keys"] as? String else {
+                throw DemoDriverError(message: "Step \(step): key needs keys, like cmd+z.")
+            }
+            action = .key(try DemoKey.parse(keys, step: step))
+        case "menu":
+            guard let path = object["path"] as? [String], path.count >= 2 else {
+                throw DemoDriverError(
+                    message: "Step \(step): path is the menu's titles, like [\"Edit\", \"Undo\"].")
+            }
+            action = .menu(path)
+        case "wait":
+            action = .wait(try seconds("seconds", 1))
+        default:
+            throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
+                + "slide, stroke, key, menu, wait).")
+        }
+        let glide = try number("glide").map { _ in try seconds("glide", 0) }
+        return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3))
+    }
+}

@@ -21,6 +21,8 @@ extension AgentServer {
             "list_paths", "get_vector_mask", "get_shape_layer", "list_missing_fonts",
             "get_selection", "list_actions", "get_color_samplers",
             "detect_horizon", "fit_crop",
+            // A demo run's own strokes are the live gesture; its status poll must reach it.
+            "demo_status",
         ]
         guard !reads.contains(tool) else { return }
         throw ToolError(message: "Finish or cancel the active canvas gesture before running \(tool).")
