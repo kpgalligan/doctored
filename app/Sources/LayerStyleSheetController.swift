@@ -267,13 +267,19 @@ final class LayerStyleSheetController: NSViewController {
         refreshChecklist()
     }
 
+    /// Each row carries `layer-style.row.<kind>` (`blending_options` for Blending Options, and
+    /// `.<instance>` after a repeating kind's later instances), so the demo driver can click
+    /// an effect's name (`designs/demo-video-driver.md`, DV-20).
     private func makeRowView(_ row: Row) -> StyleListRow {
         guard case .effect(let kind, let instance) = row else {
             let blending = StyleListRow(title: "Blending Options", hasCheckbox: false)
+            blending.identifier = NSUserInterfaceItemIdentifier("layer-style.row.blending_options")
             blending.onSelect = { [weak self] in self?.select(.blendingOptions) }
             return blending
         }
         let view = StyleListRow(title: kind.title, hasCheckbox: true, hasAdd: kind.repeats)
+        view.identifier = NSUserInterfaceItemIdentifier(
+            "layer-style.row.\(kind.rawValue)" + (instance > 0 ? ".\(instance)" : ""))
         view.onSelect = { [weak self] in self?.selectEffect(kind, instance) }
         view.onToggle = { [weak self] on in self?.setEffectEnabled(kind, instance, on) }
         view.onAdd = { [weak self] in self?.addInstance(kind, instance) }

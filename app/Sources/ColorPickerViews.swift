@@ -44,6 +44,11 @@ final class SaturationBrightnessField: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let pure = Hexcone.rgb(h: hue, s: 1, b: 1)
+        // A linear gradient fills the whole clip across its axis, and a view no longer clips
+        // its drawing to its bounds (macOS 14), so unclipped the white → hue ramp ran the
+        // sheet's full height and the black ramp into its left margin.
+        context.saveGState()
+        context.clip(to: bounds)
         if let across = srgbGradient([(1, 1, 1, 1), (pure.r, pure.g, pure.b, 1)],
                                      locations: [0, 1]) {
             context.drawLinearGradient(
@@ -55,6 +60,7 @@ final class SaturationBrightnessField: NSView {
                 down, start: CGPoint(x: 0, y: bounds.minY), end: CGPoint(x: 0, y: bounds.maxY),
                 options: [])
         }
+        context.restoreGState()
         DS.border.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
 

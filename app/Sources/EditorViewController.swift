@@ -469,6 +469,9 @@ final class EditorViewController: NSViewController {
         let statusBar = BarView(border: .top)
         statusBar.translatesAutoresizingMaskIntoConstraints = false
         statusMode.setAccessibilityIdentifier("status-mode")
+        statusDims.setAccessibilityIdentifier("status-dims")
+        statusSelection.setAccessibilityIdentifier("status-selection")
+        statusTool.setAccessibilityIdentifier("status-tool")
         let statusLeft = NSStackView(views: [statusDims, statusMode, statusSelection])
         statusLeft.translatesAutoresizingMaskIntoConstraints = false
         statusLeft.orientation = .horizontal

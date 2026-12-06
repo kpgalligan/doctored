@@ -106,15 +106,42 @@ final class ToolRailView: NSView {
 
     // MARK: - Geometry
 
-    /// The centre of the slot a click on would select `tool`: its group's slot while `tool` is
-    /// that group's current member, else nil (another member stands there, and a click would
-    /// select it). The demo driver aims its clicks here (`DemoDriverTargets`).
-    func slotCenter(for tool: EditorTool) -> NSPoint? {
+    /// A point of the slot a click on would select `tool`, as fractions of the slot from its top
+    /// left (its centre by default): its group's slot while `tool` is that group's current
+    /// member, else nil (another member stands there, and a click would select it). The demo
+    /// driver aims its clicks here (`DemoDriverTargets`), and rests off centre so the pointer
+    /// leaves a slot's glyph or corner triangle in sight.
+    func slotPoint(for tool: EditorTool, at fraction: CGPoint = CGPoint(x: 0.5, y: 0.5)) -> NSPoint? {
         guard let index = groups.firstIndex(where: { $0.contains(tool) }),
               currentMember[index] == tool
         else { return nil }
         let slot = slotRect(index)
-        return NSPoint(x: slot.midX, y: slot.midY)
+        return NSPoint(
+            x: slot.minX + fraction.x * slot.width, y: slot.minY + fraction.y * slot.height)
+    }
+
+    /// The colour controls drawn under the slots: the two swatches and the two glyphs.
+    enum SwatchPart: String, CaseIterable {
+        case foreground, background, swap
+        case defaultColors = "default"
+    }
+
+    /// Where a click on `part` lands (the demo driver's `{"rail": …}` target), or nil while
+    /// the swatches do not fit and take no clicks. The background swatch's point is in the
+    /// strip the foreground swatch leaves uncovered, since `mouseDown` gives the overlap to the
+    /// foreground.
+    func swatchPoint(_ part: SwatchPart) -> NSPoint? {
+        guard swatchesFit else { return nil }
+        switch part {
+        case .foreground: return NSPoint(x: foregroundSwatchRect.midX, y: foregroundSwatchRect.midY)
+        case .background:
+            let rect = backgroundSwatchRect
+            return NSPoint(x: rect.maxX - swatchStagger.width / 2,
+                           y: rect.maxY - swatchStagger.height / 2)
+        case .swap: return NSPoint(x: swapGlyphRect.midX, y: swapGlyphRect.midY)
+        case .defaultColors:
+            return NSPoint(x: defaultColorsGlyphRect.midX, y: defaultColorsGlyphRect.midY)
+        }
     }
 
     private func slotRect(_ index: Int) -> NSRect {

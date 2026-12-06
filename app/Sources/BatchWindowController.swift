@@ -271,9 +271,11 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         rows.append(makeRawList())
         rows.append(
             folderRow(
-                label: "Input folder:", action: #selector(chooseInput(_:)), path: inputLabel).row)
+                label: "Input folder:", action: #selector(chooseInput(_:)), path: inputLabel,
+                id: "input").row)
         let outputRow = folderRow(
-            label: "Output folder:", action: #selector(chooseOutput(_:)), path: outputLabel)
+            label: "Output folder:", action: #selector(chooseOutput(_:)), path: outputLabel,
+            id: "output")
         outputChooseButton = outputRow.choose
         rows.append(outputRow.row)
 
@@ -397,10 +399,14 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         return label
     }
 
-    private func folderRow(label: String, action: Selector, path: NSTextField)
+    /// `id` names the row's button and readout for a demo run (`batch.<id>`,
+    /// `batch.<id>Path`): both buttons are titled Choose….
+    private func folderRow(label: String, action: Selector, path: NSTextField, id: String)
         -> (row: NSStackView, choose: NSButton) {
         let button = StickerButton(
             title: "Choose…", style: .secondary, target: self, action: action)
+        button.setAccessibilityIdentifier("batch.\(id)")
+        path.setAccessibilityIdentifier("batch.\(id)Path")
         let row = NSStackView(views: [labelColumn(label), button, path])
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -800,7 +806,8 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         // which AppKit supports, and which keeps the folder choice part of
         // this dialog rather than a sheet the run loop has to come back from.
         guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        // A demo run's `panel {answer: choose}` may have ended the session itself.
+        return DemoDriver.takeForcedOpen(panel) ?? panel.url
     }
 
     private func show(_ url: URL, in label: NSTextField, suffix: String) {
@@ -1002,6 +1009,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         reportView.autoresizingMask = [.width]
         reportView.textContainer?.widthTracksTextView = true
         reportScroll.documentView = reportView
+        reportScroll.setAccessibilityIdentifier("batch.report")
         reportScroll.hasVerticalScroller = true
         reportScroll.autohidesScrollers = true
         reportScroll.drawsBackground = false

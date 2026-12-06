@@ -89,7 +89,10 @@ struct MeshWarpWork {
         let control = try RasterJobControl()
         let source = self.source
         let kind = self.kind
-        let prepared = try BackgroundWork.wait(title: title, control: control) {
+        // The panel waits `DocumentJobs.panelDelay`, as the float form's does: a commit of
+        // a photo-sized layer takes about 0.17 s, and its panel flashed over the canvas.
+        let prepared = try BackgroundWork.wait(title: title, control: control,
+                                               revealAfter: DocumentJobs.panelDelay) {
             try WorkerTask(scratchEstimate: scratch) {
                 try control.beginCompoundOperation()
                 guard let next = try control.withChildOperation(from: 0, to: 0.75, { child in

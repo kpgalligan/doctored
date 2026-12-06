@@ -22,11 +22,17 @@ final class ActionsWindowController: NSWindowController {
     private var hasPositioned = false
 
     private init() {
+        // A floating utility panel, as Window ▸ Styles is: as an ordinary window it went
+        // behind the document at the first click there, so the steps a person was recording
+        // landed out of sight, and while it was key it was also main, so the editor's menu
+        // items went disabled. A panel stays above the documents and never becomes main.
         let window = JobEscapeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered, defer: false)
         window.title = "Actions"
+        window.isFloatingPanel = true
+        window.hidesOnDeactivate = true
         window.jobDocument = { ActionPlayer.frontDocument() }
         // 420 wide fits the footer's eight buttons and a readable step row;
         // 480 tall shows ten rows of `DS.layerRow` plus the chrome.

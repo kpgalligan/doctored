@@ -125,6 +125,9 @@ final class RadialBlurCenterAccessory: FilterSheetAccessory {
         well = CenterWell(image: crop, placement: placement,
                           center: CGPoint(x: min(1, max(0, initial.x)), y: min(1, max(0, initial.y))))
         well.translatesAutoresizingMaskIntoConstraints = false
+        // One sheet at a time shows the well (Radial, Motion/Lens and Depth Blur), so one id
+        // serves the demo driver's `{"id": "blur-center", "at": …}` in all of them.
+        well.setAccessibilityIdentifier("blur-center")
         well.widthAnchor.constraint(equalToConstant: size.width).isActive = true
         well.heightAnchor.constraint(equalToConstant: size.height).isActive = true
         view = accessoryRow("Blur Center:", well)

@@ -865,9 +865,13 @@ final class SliderSheetController: NSViewController {
            !BackgroundWork.awaitSlotForSheetApply(status: precisionSession?.previewStatus ?? previewStatus) { return }
         // The preview's reservation is released before Apply admits.
         renderer.drain()
-        canvas?.previewImage = nil
         let reopen = lateBusyReopener(presenter: presentingViewController)
         dismiss(self)
+        // The preview stays up through the full-size apply, as Depth Blur's does, so the canvas
+        // does not drop back to the layer as it was under the progress panel (1.5 s for a
+        // Tilt-Shift on 3.8 MP); the publication's documentDidChange replaces it, and a refusal,
+        // a cancel or an apply that published nothing clears it here.
+        defer { canvas?.previewImage = nil }
         if let precisionSession { precisionSession.commit(steps: step(values), name: actionName, onLateBusy: reopen); return }
         if let request, let capture {
             document.applyCapturedByteFilter(capture, actionName, record: step(values), request: request(values),

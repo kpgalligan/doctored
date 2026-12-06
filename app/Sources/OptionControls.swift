@@ -415,6 +415,23 @@ final class OptionPopupControl: NSView, OptionControl {
         onEdit()
     }
 
+    /// Whether an enabled control lists an item with this title (the demo driver's `choose`).
+    func offers(_ title: String) -> Bool {
+        isActive && title != Self.separatorTitle && items.contains(title)
+    }
+
+    /// Picks the item with this title as choosing it from the menu does; false when the
+    /// control is disabled or has no such item. The demo driver's `choose`, whose click is
+    /// drawn rather than posted, so the menu's own tracking loop never opens.
+    @discardableResult
+    func choose(_ title: String) -> Bool {
+        guard offers(title), let index = items.firstIndex(of: title) else { return false }
+        write(index)
+        onEdit()
+        refresh()
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(
             roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
@@ -513,6 +530,9 @@ final class OptionCheckboxControl: NSView, OptionControl {
         write(!read())
         onEdit()
     }
+
+    /// Whether the box is checked now (the demo driver's click to a state).
+    var isOn: Bool { read() }
 
     override func draw(_ dirtyRect: NSRect) {
         let box = NSRect(

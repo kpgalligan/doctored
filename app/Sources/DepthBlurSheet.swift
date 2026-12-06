@@ -215,15 +215,20 @@ final class DepthBlurSheetController: NSViewController {
         }
         renderer?.drain()
         precisionSession?.drainForCommit()
-        canvas?.previewImage = nil
         dismiss(self)
+        // The preview stays up through the full-size apply (about 2 s on a 4 MP photo), so the
+        // canvas does not drop back to the unblurred layer under the progress panel; the
+        // publication's documentDidChange replaces it, and a refusal, a cancel or an apply that
+        // published nothing clears it here.
         do {
             _ = try DepthBlurRun.apply(document: document, layer: layer, settings: settings, input: input,
                                        record: .depthBlur(settings))
         } catch is JobCancelled {
         } catch {
+            canvas?.previewImage = nil
             document.presentError(error)
         }
+        canvas?.previewImage = nil
     }
 
     @objc private func cancelClicked(_ sender: Any?) {

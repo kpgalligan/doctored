@@ -133,6 +133,7 @@ final class ColorPickerSheetController: NSViewController {
         hexField.target = self
         hexField.action = #selector(hexCommitted(_:))
         hexField.cell?.sendsActionOnEndEditing = true
+        hexField.setAccessibilityIdentifier("picker-hex")
         hexField.widthAnchor.constraint(equalToConstant: 96).isActive = true
 
         let empty = { NSGridCell.emptyContentView }

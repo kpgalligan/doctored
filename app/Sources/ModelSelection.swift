@@ -193,8 +193,10 @@ enum SkySelection {
 
     /// The refined sky coverage of the captured composite, the model that found it, and the
     /// share of the canvas the model covered at half or more before the refinement. Throws
-    /// `ModelGate.notInstalled("sky")` and `noSky`.
-    static func shape(_ capture: SelectionCapture, in document: ImageDocument, refine: Bool = true) throws
+    /// `ModelGate.notInstalled("sky")` and `noSky`. `title` names the progress panel: the
+    /// command the person chose (Sky Replacement passes its own).
+    static func shape(_ capture: SelectionCapture, in document: ImageDocument, refine: Bool = true,
+                      title: String = "Select Sky") throws
         -> (shape: CanvasSelection.Shape, entry: ModelCatalogEntry, share: Double) {
         guard let model = ModelGate.ready("sky") else {
             throw DoctoredCoreError(message: ModelGate.notInstalled("sky"))
@@ -203,7 +205,7 @@ enum SkySelection {
         let frame = ModelMaskFrame(rect: CGRect(x: 0, y: 0, width: width, height: height),
                                    request: ["values": "probability", "channels": [0]], clip: nil)
         let compiled = model.compiled
-        let found = try ModelMaskRun.coverage(capture, in: document, title: "Select Sky", entry: model.entry,
+        let found = try ModelMaskRun.coverage(capture, in: document, title: title, entry: model.entry,
                                               frames: [frame], refine: refine) { image in
             try ModelMaskRun.predictImage(image, compiled: compiled, output: "sky")
         }

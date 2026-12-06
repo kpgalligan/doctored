@@ -73,6 +73,7 @@ final class ExportAccessoryController: NSViewController {
         // host-encoded formats; they are reachable from the export workspace
         // only (Phase 11D).
         formatPopup.addItems(withTitles: ExportFormat.flatSaveCases.map { $0.displayName })
+        formatPopup.setAccessibilityIdentifier("export-options.format")
         formatPopup.font = DS.sans(13)
         formatPopup.target = self
         formatPopup.action = #selector(formatChanged(_:))

@@ -51,6 +51,12 @@ final class StyleListRow: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 24).isActive = true
+        // The title is drawn, not a label, so the row names itself: a press shows the
+        // effect's pane, as a click on its name does.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+        checkbox?.setAccessibilityLabel("Turn \(title) on or off")
         if let checkbox = checkbox {
             checkbox.translatesAutoresizingMaskIntoConstraints = false
             checkbox.target = self
@@ -109,6 +115,12 @@ final class StyleListRow: NSView {
             return
         }
         onSelect?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isAvailable else { return false }
+        onSelect?()
+        return true
     }
 
     @objc private func toggled(_ sender: Any?) {

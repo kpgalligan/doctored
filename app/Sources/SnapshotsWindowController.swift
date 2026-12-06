@@ -10,7 +10,7 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
 
     init(document: ImageDocument) {
         imageDocument = document
-        let panel = JobEscapePanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 420),
+        let panel = JobEscapePanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 420),
                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "Snapshots — \(document.displayName ?? "Image")"

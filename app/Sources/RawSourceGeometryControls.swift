@@ -25,9 +25,14 @@ final class RawSourceGeometryControls: NSObject, NSTextFieldDelegate {
         view.addArrangedSubview(title)
         let basis = geometry?.referenceSize.map { "\($0[0])×\($0[1]) saved reference" }
             ?? "Current canonical source"
-        let note = NSTextField(labelWithString: "Optical center basis: \(basis). An automatic Lensfun profile is Enable Profile Corrections.")
+        // Wrapped at the sidebar's width: as one line it ran past the column and was cut off.
+        let note = NSTextField(wrappingLabelWithString: "Optical center basis: \(basis). "
+            + "Enable Profile Corrections applies an automatic Lensfun profile; these fields "
+            + "are an explicit one.")
         note.font = DS.sans(11)
         note.textColor = DS.textMuted
+        note.preferredMaxLayoutWidth = 370
+        note.widthAnchor.constraint(equalToConstant: 370).isActive = true
         view.addArrangedSubview(note)
         for (index, pair) in zip(["Profile ID", "Center X", "Center Y", "k1", "k2", "k3",
                                    "Red scale", "Blue scale"],

@@ -151,9 +151,13 @@ enum RemoveModelRun {
                 }
                 box.crop = input.crop
                 guard !control.isCancelled else { throw JobCancelled() }
+                // The load and prediction run outside the core (1.4 s for a launch's first, as
+                // Core ML loads the package): the panel names them, not the core's last stage.
+                control.hostStage = "Running the model…"
                 let plane = try autoreleasepool {
                     try predict(image: input.image, mask: input.mask, compiled: compiled)
                 }
+                control.hostStage = nil
                 guard !control.isCancelled else { throw JobCancelled() }
                 return try control.withChildOperation(from: 0.8, to: 1) { child in
                     try source.removeModelApply(

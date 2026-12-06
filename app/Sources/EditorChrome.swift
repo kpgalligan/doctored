@@ -344,7 +344,11 @@ final class StatusSegment: NSView {
             label.leadingAnchor.constraint(
                 equalTo: leadingAnchor, constant: separator ? 14 : 0),
             label.trailingAnchor.constraint(equalTo: trailingAnchor),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // Top and bottom, not only the centre: a segment with no height of its own was
+            // 0 pt tall, and its tooltip (the mode's recovery or projection note, the
+            // selection's outline notice) could never show.
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         setContentHuggingPriority(.defaultHigh, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

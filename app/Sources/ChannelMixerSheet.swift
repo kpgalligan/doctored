@@ -105,7 +105,7 @@ final class ChannelMixerSheet: AdjustmentSheet {
         // keeps its channel, so the popup opens on the row the sliders write.
         let outputViews = popupRow(
             "Output:", titles: outputTitles(monochrome: monochrome),
-            selected: monochrome ? 0 : output
+            selected: monochrome ? 0 : output, changesValues: false
         ) { [weak self] index in
             self?.output = index
             self?.showRow()

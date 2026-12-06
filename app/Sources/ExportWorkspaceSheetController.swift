@@ -192,6 +192,13 @@ final class ExportWorkspaceSheetController: NSViewController {
         profilePopup.setAccessibilityIdentifier("export.profile")
         sharpenBox.setAccessibilityIdentifier("export.sharpen")
         sharpenMethodPopup.setAccessibilityIdentifier("export.sharpenMethod")
+        sizeField.setAccessibilityIdentifier("export.sizeValue")
+        radiusField.setAccessibilityIdentifier("export.sharpenRadius")
+        amountField.setAccessibilityIdentifier("export.sharpenAmount")
+        thresholdField.setAccessibilityIdentifier("export.sharpenThreshold")
+        status.setAccessibilityIdentifier("export.status")
+        embedBox.setAccessibilityIdentifier("export.embedProfile")
+        stripBox.setAccessibilityIdentifier("export.stripMetadata")
 
         metadataPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
         metadataPopup.target = self
@@ -551,6 +558,7 @@ final class ExportWorkspaceSheetController: NSViewController {
             loadSharpenFields(popup.indexOfSelectedItem == 1
                 ? .smartSharpen(SmartSharpenSettings()) : .unsharpDefault)
         }
+        if let popup = sender as? NSPopUpButton, popup === sizePopup { prefillSizeValue() }
         let next = readControls()
         // A field's end of editing sends its action even when its text did
         // not change; re-encoding then would only delay a pending write.
@@ -564,6 +572,22 @@ final class ExportWorkspaceSheetController: NSViewController {
         syncFittedControls()
         updateVisibility()
         requestPreview()
+    }
+
+    /// A size mode chosen over an empty Value starts from the picture's own size in that
+    /// mode (its width, height or long edge; 100 for Scale %). An empty Value reads as 0,
+    /// which the core refuses, so the preview went blank and the status line showed the
+    /// core's refusal until a number was typed. A Value already there is kept.
+    private func prefillSizeValue() {
+        guard (Double(sizeField.stringValue) ?? 0) <= 0 else { return }
+        let width = capture.source.width, height = capture.source.height
+        switch sizePopup.indexOfSelectedItem {
+        case 1: sizeField.stringValue = "\(width)"
+        case 2: sizeField.stringValue = "\(height)"
+        case 3: sizeField.stringValue = "\(max(width, height))"
+        case 4: sizeField.stringValue = "100"
+        default: break
+        }
     }
 
     // MARK: - Presets
@@ -720,16 +744,20 @@ final class ExportWorkspaceSheetController: NSViewController {
     /// Asks where to write, as a sheet on `window`: the save panel for `type`, starting in
     /// `directory` when given and proposing `name`; answers the chosen URL, or nil when
     /// cancelled. Probes replace it: a headless probe process cannot create a save panel.
+    /// A video take's panel starts in the take's own folder (`DemoDriver.saveDirectory`) when
+    /// no folder is given, never in the person's.
     static var askDestination: (_ window: NSWindow, _ type: UTType, _ directory: URL?,
                                 _ name: String, _ answer: @escaping (URL?) -> Void) -> Void = {
         window, type, directory, name, answer in
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [type]
-        if let directory { panel.directoryURL = directory }
+        if let directory = directory ?? DemoDriver.saveDirectory { panel.directoryURL = directory }
         panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { response in
-            answer(response == .OK ? panel.url : nil)
+            // A video take's `panel` step may end the sheet itself (DemoDriver.endPanel).
+            let forced = DemoDriver.takeForcedSave(panel)
+            answer(response == .OK ? forced ?? panel.url : nil)
         }
     }
 

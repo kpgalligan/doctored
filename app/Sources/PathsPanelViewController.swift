@@ -218,6 +218,15 @@ final class PathsPanelViewController: NSViewController {
         footerSeparator.translatesAutoresizingMaskIntoConstraints = false
         footerSeparator.wantsLayer = true
 
+        // Named for the demo driver's `{id}` targets (DV-21): the footer's icon-only buttons
+        // have no title, and Make Selection from Path is on no menu.
+        for (button, id) in [(fillButton, "fill"), (strokeButton, "stroke"),
+                             (selectionButton, "selection"), (workPathButton, "workPath"),
+                             (maskButton, "mask"), (deleteButton, "delete")] {
+            button?.setAccessibilityIdentifier("paths.\(id)")
+        }
+        tableScroll.setAccessibilityIdentifier("paths.list")
+
         let footerSpacer = NSView()
         let footer = NSStackView(views: [
             fillButton, strokeButton, selectionButton, workPathButton, maskButton, deleteButton,

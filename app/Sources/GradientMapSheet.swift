@@ -188,8 +188,10 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
         smoothnessField.identifier = NSUserInterfaceItemIdentifier("gradient-map-smoothness")
         smoothnessField.doubleValue = smoothness * 100
 
+        // Named for the demo driver's `choose` and `{id, at}` targets (DV-21).
+        editor.identifier = NSUserInterfaceItemIdentifier("gradient-map-ramp")
         let presetRow = popupRow(
-            "Preset:", titles: Self.presetTitles, selected: presetIndex()
+            "Preset:", titles: Self.presetTitles, selected: presetIndex(), id: "gradient-map-preset"
         ) { [weak self] index in
             self?.applyPreset(index)
         }

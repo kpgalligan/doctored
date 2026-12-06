@@ -50,9 +50,10 @@ final class ColorBalanceSheet: AdjustmentSheet {
     }
 
     override func makeContent() -> NSView {
-        let toneRow = popupRow("Tone:", titles: Self.toneTitles, selected: tone) {
-            [weak self] index in self?.selectTone(index)
-        }
+        let toneRow = popupRow(
+            "Tone:", titles: Self.toneTitles, selected: tone, id: "color-balance-tone",
+            changesValues: false
+        ) { [weak self] index in self?.selectTone(index) }
         var axisRows: [[NSView]] = []
         showAxis = []
         for (axis, label) in Self.axisLabels.enumerated() {
@@ -109,9 +110,13 @@ final class ColorBalanceSheet: AdjustmentSheet {
 }
 
 /// The ±100 readout for a slider whose stored value is that over
-/// 100 (the phase's numeric convention). Whole numbers only, because what
-/// the row writes is `rounded() / 100`.
-private let percentText: (Double) -> String = { String(format: "%.0f%%", $0) }
+/// 100 (the phase's numeric convention). Whole numbers only, rounded as the
+/// row writes them (`rounded() / 100`), and a knob a hair left of the middle
+/// reads 0%, never "-0%" (`%.0f` keeps the sign of -0.3).
+private let percentText: (Double) -> String = {
+    let whole = $0.rounded()
+    return String(format: "%.0f%%", whole == 0 ? 0 : whole)
+}
 
 /// A setter that shows a value in the house slider row it was built from.
 /// `AdjustmentSheet.sliderRow` returns the row as `[label, slider,

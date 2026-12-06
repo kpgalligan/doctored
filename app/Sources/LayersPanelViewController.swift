@@ -196,6 +196,10 @@ final class LayersPanelViewController: NSViewController {
         installBlendMenu(passThrough: false)
         blendPopup.target = self
         blendPopup.action = #selector(blendChanged(_:))
+        // Its title is the current mode, so it is named for VoiceOver, a hover and a demo run.
+        blendPopup.setAccessibilityIdentifier("layers.blendMode")
+        blendPopup.setAccessibilityLabel("Blend Mode")
+        blendPopup.toolTip = "Blend Mode"
 
         blendContainer.addSubview(blendPopup)
 
@@ -276,6 +280,13 @@ final class LayersPanelViewController: NSViewController {
         deleteButton = GhostButton(
             symbol: "trash", fallback: "✕", caption: nil, tooltip: "Delete Layer",
             action: #selector(EditorViewController.deleteLayer(_:)))
+        // The footer's buttons and the filter bar have no title, so a demo run names them.
+        let named: [(NSView?, String)] = [
+            (addButton, "new"), (groupButton, "group"), (adjustmentButton, "adjustment"),
+            (duplicateButton, "duplicate"), (deleteButton, "delete"), (searchField, "filter.name"),
+            (kindPopup, "filter.kind"), (labelPopup, "filter.label"),
+        ]
+        for (view, id) in named { view?.setAccessibilityIdentifier("layers.\(id)") }
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.controlSize = .small

@@ -25,6 +25,9 @@ final class LiquifyCanvasView: NSView {
     var onStrokeEnd: (() -> Void)?
     /// The pointer is at this point, or (nil) has left the view.
     var onHover: ((CGPoint?) -> Void)?
+    /// The liquified layer's rect in document canvas pixels, which the proxy (this view's
+    /// bounds) covers: how a canvas pixel finds its place here (`point(canvasPixel:)`).
+    var layerFrame: CGRect = .zero
 
     private var stroking = false
     private var tracking: NSTrackingArea?
@@ -46,6 +49,14 @@ final class LiquifyCanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) { onHover?(convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { onHover?(nil) }
+
+    /// A document canvas pixel as a point of this view (proxy pixels), the inverse of
+    /// `LiquifySession.canvasPoint(proxy:)`; nil before the layer's frame is known.
+    func point(canvasPixel pixel: CGPoint) -> CGPoint? {
+        guard layerFrame.width > 0, layerFrame.height > 0 else { return nil }
+        return CGPoint(x: (pixel.x - layerFrame.minX) * bounds.width / layerFrame.width,
+                       y: (pixel.y - layerFrame.minY) * bounds.height / layerFrame.height)
+    }
 
     override func mouseDown(with event: NSEvent) {
         stroking = onStrokeBegin?(convert(event.locationInWindow, from: nil), event.modifierFlags) ?? false

@@ -73,7 +73,7 @@ final class SelectiveColorSheet: AdjustmentSheet {
         var rows: [[NSView]] = [
             popupRow(
                 "Colors:", titles: AdjustmentSchema.selectiveRanges.map { $0.capitalized },
-                selected: selected
+                selected: selected, id: "selective-color-colors", changesValues: false
             ) { [weak self] index in
                 self?.selected = index
                 self?.showRange()

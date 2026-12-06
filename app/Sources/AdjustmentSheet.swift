@@ -302,12 +302,17 @@ class AdjustmentSheet: NSViewController {
         return [NSGridCell.emptyContentView, box]
     }
 
-    /// A labelled popup; `onChange` receives the selected index.
+    /// A labelled popup; `onChange` receives the selected index. `id` names the pop-up button
+    /// (its interface identifier), so the demo driver's `choose` can reach it. `changesValues`
+    /// is false for a popup that picks which part of the adjustment the rows below show
+    /// (Hue/Saturation's Range, Color Balance's Tone) and no parameter: choosing from it
+    /// neither re-previews nor moves the Preset popup to Custom, as `checkboxRow`'s does.
     func popupRow(
-        _ label: String, titles: [String], selected: Int,
-        onChange: @escaping (Int) -> Void
+        _ label: String, titles: [String], selected: Int, id: String? = nil,
+        changesValues: Bool = true, onChange: @escaping (Int) -> Void
     ) -> [NSView] {
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        if let id { popup.identifier = NSUserInterfaceItemIdentifier(id) }
         popup.addItems(withTitles: titles)
         popup.font = DS.sans(13)
         if selected >= 0, selected < titles.count { popup.selectItem(at: selected) }
@@ -315,7 +320,7 @@ class AdjustmentSheet: NSViewController {
             guard let popup = sender as? NSPopUpButton, popup.indexOfSelectedItem >= 0
             else { return }
             onChange(popup.indexOfSelectedItem)
-            self?.valuesChanged()
+            if changesValues { self?.valuesChanged() }
         }
         return [fieldLabel(label), popup]
     }
@@ -464,7 +469,16 @@ class AdjustmentSheet: NSViewController {
         let operation = capture.map { destructiveOperation(capture: $0, params: params) }
         let record = destructiveRecord(params: params, target: capture?.agentTarget ?? "layer")
         renderer.cancel()
-        canvas?.previewImage = nil
+        // A new or edited adjustment layer publishes synchronously, and the publication swaps
+        // the canvas's image and clears this preview in one pass. Cleared first, the canvas
+        // showed the image without the adjustment while the new composite rendered (about
+        // 0.8 s on a 17-megapixel photo), so those two paths keep the preview until then and
+        // clear it here only when nothing was published.
+        var keepsPreview = precisionSession == nil
+        if case .destructive = mode { keepsPreview = false }
+        if !keepsPreview { canvas?.previewImage = nil }
+        let docBeforeApply = document.doc
+        defer { if keepsPreview, document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let precisionSession { precisionSession.commit(op: op, params: params, onCommitted: onCommitted); return }
         switch mode {

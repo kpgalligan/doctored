@@ -64,6 +64,8 @@ final class LiquifySheetController: NSViewController {
     override func loadView() {
         let proxy = session.proxy
         canvasView.frame = NSRect(x: 0, y: 0, width: proxy.width, height: proxy.height)
+        canvasView.layerFrame = CGRect(x: session.origin.x, y: session.origin.y,
+                                       width: session.width, height: session.height)
         canvasView.onStrokeBegin = { [weak self] in self?.strokeBegan(at: $0, modifiers: $1) ?? false }
         canvasView.onStrokeMove = { [weak self] in self?.strokeMoved(to: $0) }
         canvasView.onStrokeEnd = { [weak self] in self?.strokeEnded() }
@@ -112,6 +114,8 @@ final class LiquifySheetController: NSViewController {
             let slider = NSSlider(value: row.value, minValue: row.low, maxValue: row.high,
                                   target: self, action: #selector(sliderChanged(_:)))
             slider.tag = index; slider.isContinuous = true
+            // Under its label's line, where the demo driver's label lookup cannot find it.
+            slider.identifier = NSUserInterfaceItemIdentifier("liquify.\(row.id).slider")
             slider.widthAnchor.constraint(equalToConstant: 210).isActive = true
             fields.append(field); sliders.append(slider)
             let line = NSStackView(views: [fieldLabel(row.name), field])

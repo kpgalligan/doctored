@@ -1012,9 +1012,16 @@ final class ImageCanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         // Checkerboard under the image rect (the view's bounds are exactly
-        // the image rect).
+        // the image rect). The pattern goes over an opaque checker floor:
+        // where a tile edge falls between device pixels (a fractional zoom,
+        // or 0.5 with the image at a half-point offset) the pattern covers
+        // the seam only partly, and without the floor the dark well behind
+        // the canvas showed through as a hairline at every tile (#92).
+        let checkerRect = bounds.intersection(dirtyRect)
+        DS.checkerA.setFill()
+        checkerRect.fill()
         Self.checkerboardColor.setFill()
-        bounds.intersection(dirtyRect).fill()
+        checkerRect.fill(using: .sourceOver)
 
         // Live strokes preview through the projection itself (the live-edit
         // round trip), so the image is always the truth; the overlay is

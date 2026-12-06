@@ -143,6 +143,9 @@ final class GhostButton: NSButton {
         wantsLayer = true
         setButtonType(.momentaryChange)
         toolTip = tooltip
+        // The title is empty (the icon and caption are drawn), so VoiceOver reads the caption,
+        // or the tooltip on an icon-only button (the panel footers).
+        setAccessibilityLabel(caption ?? tooltip)
     }
 
     @available(*, unavailable)
@@ -423,6 +426,14 @@ final class PanelTabsView: NSView {
 
     private func tabIndex(at point: NSPoint) -> Int? {
         titles.indices.first { tabRect($0).contains(point) }
+    }
+
+    /// The centre of the tab with this title in this view's coordinates, or nil when the row
+    /// has none: the demo driver's `{"tab"}` target, since the tabs are drawn, not views.
+    func tabCenter(titled title: String) -> NSPoint? {
+        guard let index = titles.firstIndex(of: title) else { return nil }
+        let rect = tabRect(index)
+        return rect.isEmpty ? nil : NSPoint(x: rect.midX, y: rect.midY)
     }
 
     override func updateTrackingAreas() {

@@ -45,6 +45,8 @@ final class ColorRangeSheetController: NSViewController {
         super.init(nibName: nil, bundle: nil)
         sourceView.image = capture.source?.makeCGImage(in: capture.doc.colorSpace)
         sourceView.onPoint = { [weak self] point in self?.sample(point) }
+        sourceView.identifier = NSUserInterfaceItemIdentifier("colorRange.source")
+        maskView.identifier = NSUserInterfaceItemIdentifier("colorRange.coverage")
         renderer.onRender = { [weak self] image in
             guard let self, self.previewStamp.value == self.previewGeneration else { return }
             guard let document = self.editor?.document, self.capture.isCurrent(in: document) else {

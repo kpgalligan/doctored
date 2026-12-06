@@ -130,7 +130,7 @@ final class HueSaturationSheet: AdjustmentSheet {
 
         let rangeRow = popupRow(
             "Range:", titles: ["Master"] + AdjustmentSchema.hueBands.map { $0.capitalized },
-            selected: range
+            selected: range, id: "hue-saturation-range", changesValues: false
         ) { [weak self] index in self?.selectRange(index) }
         rangePopup = rangeRow.compactMap { $0 as? NSPopUpButton }.first
 

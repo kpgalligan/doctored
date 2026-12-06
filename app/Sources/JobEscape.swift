@@ -85,8 +85,12 @@ final class JobEscapePanel: NSPanel {
     }
 }
 
-/// The Actions window: its document is Play's target.
-final class JobEscapeWindow: NSWindow {
+/// The Actions window: its document is Play's target. A floating utility panel
+/// (`ActionsWindowController`), so it stays in sight above the document a person
+/// records in, and the document stays the main window: an `NSPanel` never becomes
+/// main, so the editor's menu items validate while the Actions window is key, and
+/// Play's front document is the one in front.
+final class JobEscapeWindow: NSPanel {
     var jobDocument: () -> ImageDocument? = { nil }
 
     override func keyDown(with event: NSEvent) {
@@ -96,7 +100,7 @@ final class JobEscapeWindow: NSWindow {
 
     override func cancelOperation(_ sender: Any?) {
         if JobEscape.cancelsJob(in: self, document: jobDocument()) { return }
-        if NSWindow.instancesRespond(to: #selector(NSResponder.cancelOperation(_:))) {
+        if NSPanel.instancesRespond(to: #selector(NSResponder.cancelOperation(_:))) {
             super.cancelOperation(sender)
         } else {
             JobEscape.forwardCancel(sender, from: self)

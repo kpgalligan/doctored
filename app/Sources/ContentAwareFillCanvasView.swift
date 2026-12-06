@@ -21,7 +21,9 @@ final class ContentAwareFillCanvasView: NSView {
     private var originalCenter = CGPoint.zero
     override var isFlipped: Bool { true }
 
-    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
+    // Apps linked against macOS 14+ no longer clip a view's drawing to its bounds by default:
+    // at 100% the image rect is larger than the preview, and it covered the whole sheet.
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; clipsToBounds = true }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("ContentAwareFillCanvasView does not support NSCoder") }
 

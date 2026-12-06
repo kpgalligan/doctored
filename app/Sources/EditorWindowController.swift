@@ -70,6 +70,7 @@ final class EditorWindowController: NSWindowController {
             editor.applyPanelLayout(visible: memory.panelVisible,
                                     tab: EditorPanelTab(name: memory.panelTab) ?? .layers)
         }
+        DemoDriver.placeNewEditor(window)  // a video take: over the recorded window
 
         super.init(window: window)
 

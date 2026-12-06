@@ -26,7 +26,8 @@ import AppKit
 // and drops its cancel action; `DocumentJobs.poll`'s nonmodal panel still builds its own.
 // `PrecisionGeometryGesture.finishOutcome` (every typed Move, ⌘T, ⌥⌘T and Crop commit, UI and MCP)
 // and `TransformWork.wait` (8-bit ⌘T and ⌥⌘T, `transform_layers` at both depths,
-// `AgentServer+TransformJobs` and both Warp callers) pass `DocumentJobs.panelDelay`, and so do
+// `AgentServer+TransformJobs` and both Warp callers), `MeshWarpWork` (Puppet and Perspective Warp
+// commits, both forms) pass `DocumentJobs.panelDelay`, and so do
 // Select and Mask's Apply (`SelectionEssentials.run`) and its layer-mask output at both depths
 // (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`).
 // `JobProgressController`'s panel sets `window.animationBehavior = .none` before it is ordered in,

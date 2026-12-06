@@ -16,7 +16,8 @@ import AppKit
 //
 // The editor's members `plot`, `precisionSession`, `renderer`, `blackLabel`, `whiteLabel`,
 // `gammaLabel` and the ids `levels-black`, `levels-white`, `levels-after-histogram`,
-// `tone.levels.*` are what `scripts/selected-tone-probe` and `native-selection-probe` read.
+// `tone.levels.*` are what `scripts/selected-tone-probe` and `native-selection-probe` read;
+// `levels-histogram` (the input plot) is the demo driver's.
 
 /// The Levels dialog, in all three of `AdjustmentSheetMode`'s modes: Image ▸
 /// Adjustments ▸ Levels… (`.destructive`) and the adjustment layer's create
@@ -238,6 +239,7 @@ final class LevelsAdjustmentEditor: NSViewController {
         outputBlackSlider.setAccessibilityIdentifier("levels-output-black")
         outputWhiteSlider.setAccessibilityIdentifier("levels-output-white")
         feedback.afterPlot.setAccessibilityIdentifier("levels-after-histogram")
+        plot.setAccessibilityIdentifier("levels-histogram")
 
         let fine = FineToneControls(
             id: "levels", native: document.doc.isHighDepth,

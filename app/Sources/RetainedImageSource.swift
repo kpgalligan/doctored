@@ -98,6 +98,14 @@ enum RetainedImageWork {
                 document.activeLayerIndex = min(max(landing, 0), result.layerCount - 1)
             }
         }
+        // The publication's own notification went out before the active layer moved, and a
+        // single-window document posts nothing for the move, so the Layers panel kept
+        // highlighting the layer below a placed one (Sky Replacement's and Generative Fill's
+        // completions post the same).
+        if landing != nil, document.doc === result {
+            NotificationCenter.default.post(name: .imageDocumentImageDidChange, object: document,
+                                            userInfo: ["isLive": false])
+        }
         return document.doc === result
     }
 

@@ -1,8 +1,8 @@
 import AppKit
 
 // This file holds `ClipDisplayMode`, `ClippingDrag.active` (the event's OWN ⌥ on a left press/drag,
-// never hardware state), `ClipTrackingSlider` (Levels Black/White; `onTrackingEnded` drops the
-// display), `ToneFeedbackBox` (the worker's bins/failure/clipped frame, lock-guarded) and
+// never hardware state), `ClipTrackingSlider` (Levels Black/White and the adjustment layer
+// sheet's sliders; `onTrackingEnded` drops the display), `ToneFeedbackBox` (the worker's bins/failure/clipped frame, lock-guarded) and
 // `ToneSheetFeedback` (inactive for scalar targets, non-composite preview bases and while
 // the channel view replaces the composite; `present` lands the frame then sets
 // `canvas.clipDisplayPreview` before `previewImage`, so `colorSamplerPreviewChanged` never reads a
@@ -45,8 +45,13 @@ enum ClippingDrag {
     }
 }
 
-/// An `NSSlider` that says when its mouse tracking loop ends, so a ⌥-drag
-/// display is dropped the moment the button is released.
+/// An `NSSlider` that says when the button is released, so a ⌥-drag display
+/// is dropped then. A continuous slider sends its action once more on the
+/// release, with that event current, and the hook runs after it. It does not
+/// override `mouseDown`: with that override (which called super) the knob
+/// never followed posted drags, while every plain slider did (the demo
+/// driver's Levels Black and White and Hue Rotate layer's Angle stayed put,
+/// 2026-12-06).
 final class ClipTrackingSlider: NSSlider {
     var onTrackingEnded: (() -> Void)?
 
@@ -59,9 +64,10 @@ final class ClipTrackingSlider: NSSlider {
         fatalError("ClipTrackingSlider does not support NSCoder")
     }
 
-    override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
-        onTrackingEnded?()
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        let sent = super.sendAction(action, to: target)
+        if NSApp.currentEvent?.type == .leftMouseUp { onTrackingEnded?() }
+        return sent
     }
 }
 

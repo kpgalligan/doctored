@@ -209,7 +209,7 @@ enum SkyReplacementRun {
     /// `SkySelection.noSky`.
     static func mask(document: ImageDocument) throws -> (coverage: [UInt16], entry: ModelCatalogEntry) {
         let capture = try SelectionCapture(document: document)
-        let found = try SkySelection.shape(capture, in: document)
+        let found = try SkySelection.shape(capture, in: document, title: name)
         let width = capture.doc.width, height = capture.doc.height
         if case .mask16(let samples) = found.shape { return (samples, found.entry) }
         guard let selection = CanvasSelection(shape: found.shape, canvasWidth: width, canvasHeight: height)
@@ -286,6 +286,11 @@ enum SkyReplacementRun {
             published.layerInfo(index).map { !before.contains($0.id) } ?? false
         }) else { return nil }
         document.activeLayerIndex = added
+        // The publication's own notification went out before the active layer moved, so the
+        // Layers panel still highlighted the source layer (Generative Fill's completion does
+        // the same).
+        NotificationCenter.default.post(name: .imageDocumentImageDidChange, object: document,
+                                        userInfo: ["isLive": false])
         return added
     }
 }

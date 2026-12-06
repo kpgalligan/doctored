@@ -194,6 +194,14 @@ final class ActionsViewController: NSViewController, NSUserInterfaceValidations 
             symbol: "slider.horizontal.3", fallback: "≡", caption: nil,
             tooltip: "Parameters… (the values a caller may supply)",
             action: #selector(editActionParameters(_:)))
+        // The footer's buttons have no title, so a demo run names them by these ids.
+        let named: [(NSButton?, String)] = [
+            (recordButton, "record"), (stopButton, "stop"), (saveRecordingButton, "saveRecording"),
+            (playButton, "play"), (newButton, "new"), (duplicateButton, "duplicate"),
+            (deleteButton, "delete"), (editJSONButton, "editJSON"),
+            (parametersButton, "parameters"), (packageButton, "package"), (importButton, "import"),
+        ]
+        for (button, id) in named { button?.setAccessibilityIdentifier("actions.\(id)") }
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = DS.mono(10)
