@@ -1,17 +1,19 @@
 ---
-/* Boppa Llewyn header lockup: the app icon, the wordmark in Cormorant Garamond
-   and a mono version badge. Starlight's own SiteTitle renders the logo image
-   and the title text only, and cannot carry the badge. */
+/* Boppa Llewyn header lockup, as on Frame Job's site: the company mark (three toy blocks), the
+   company's name, a slash, the product's wordmark and a mono version badge — "Boppa Llewyn /
+   Doctored v0.4". Below 50rem the company's name and the slash hide. Starlight's own SiteTitle
+   renders the logo image and the title text only, and cannot carry the rest. */
 import { Image } from 'astro:assets';
 import { logos } from 'virtual:starlight/user-images';
-import config from 'virtual:starlight/user-config';
 import { APP_VERSION } from '../site';
+import ProductWordmark from './ProductWordmark.astro';
 
-/* The icon is 1024px square; render it through <Image> so the header ships a
-   24pt asset rather than the full-size artwork. */
-const iconAttrs = { width: 24, height: 24, densities: [2, 3], alt: config.logo?.alt ?? '' };
+/* The mark is an SVG drawn on a 1024px square: the header shows it at 32px, and one file serves
+   every pixel density, so it takes no `densities`. Its alt is empty because the company's name
+   follows it as text. */
+const iconAttrs = { width: 32, height: 32, alt: '' };
 
-const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+const { siteTitleHref } = Astro.locals.starlightRoute;
 ---
 
 <a href={siteTitleHref} class="site-title sl-flex">
@@ -29,7 +31,9 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 			<Image src={logos.light} {...iconAttrs} class="dark:sl-hidden" />
 		)
 	}
-	<span class="wordmark" translate="no">{siteTitle}</span>
+	<span class="company">Boppa Llewyn</span>
+	<span class="sep" aria-hidden="true">/</span>
+	<ProductWordmark />
 	<span class="version" translate="no">v{APP_VERSION}</span>
 </a>
 
@@ -37,34 +41,48 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 	@layer starlight.core {
 		.site-title {
 			align-items: center;
-			gap: 0.625rem;
-			color: var(--sl-color-white);
+			gap: 0.5rem;
+			color: var(--bl-ink);
+			font-size: 1.0625rem;
+			font-weight: 600;
+			line-height: 1.5rem;
+			letter-spacing: -0.02em;
 			text-decoration: none;
 			white-space: nowrap;
 			min-width: 0;
 		}
 
-		.wordmark {
-			overflow: hidden;
-		}
-
 		img {
-			width: 1.5rem;
-			height: 1.5rem;
+			width: 2rem;
+			height: 2rem;
 			flex-shrink: 0;
 			object-fit: contain;
 		}
 
+		.sep {
+			color: var(--bl-ink-subtle);
+			font-weight: 400;
+		}
+
 		.version {
 			flex-shrink: 0;
+			margin-inline-start: 0.25rem;
+			padding: 2px 8px;
 			font-family: var(--sl-font-mono);
-			font-size: 0.6875rem;
-			font-weight: 400;
-			line-height: 1;
-			color: var(--sl-color-gray-3);
-			border: 1px solid var(--sl-color-hairline-light);
-			border-radius: var(--bl-radius-1);
-			padding: 0.1875rem 0.3125rem;
+			font-size: 0.75rem;
+			font-weight: 500;
+			line-height: 1rem;
+			letter-spacing: 0;
+			color: var(--bl-ink-subtle);
+			border-radius: var(--bl-radius-pill);
+			box-shadow: inset 0 0 0 1px var(--bl-line-strong);
+		}
+
+		@media (width < 50rem) {
+			.company,
+			.sep {
+				display: none;
+			}
 		}
 	}
 </style>

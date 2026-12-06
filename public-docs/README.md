@@ -23,23 +23,42 @@ after its path. Images go in `src/assets/`, static files in `public/`.
 
 ## Theme
 
-The site wears the **Boppa Llewyn** design system — warm-ebony neutrals with a
-cream light surface, brass accent, Cormorant Garamond display type, IBM Plex
-Sans/Mono, sharp corners and hairlines instead of shadows. The handoff it was
-built from is in `../designs/design_handoff_starlight_theme/` in the private
-archive `kpgalligan/doctored-dev`, not in this repository.
+The site wears the **Boppa Llewyn** design system, the one the company website and
+every app's documentation share, so this site and Frame Job's (`docs/site/` in the
+Frame Job repository) look like one family: Geist for text and Geist Mono for
+eyebrows, code, keys and versions, with no serif anywhere; neutral greys with the
+logo green as the one accent; 6, 10 and 16 px corners; hairlines between things,
+and shadows only on cards and the screenshot window. The header carries the
+company mark, three toy blocks, with **Boppa Llewyn / Doctored** after it, where
+"Doctored" is the app's wordmark with its coral pulse.
+
+The light look is **Neutral Light** and the dark look **Neutral Dark**, the pair
+the design system recommends. `tokens.css` also carries its three alternate
+palettes (Cream & Coral, Field Green, Monochrome) for comparison; nothing switches
+to them. Changing the palette means changing its two look blocks in `tokens.css`
+and nothing else. The design handoff is `designs/design_handoff_docs_theme/` in
+the Frame Job repository; the wordmark comes from the company website's
+`designs/design_handoff_product_wordmarks/`.
 
 | Where | What |
 | :--- | :--- |
-| `src/styles/custom.css` | The theme. Maps the `--bl-*` design tokens onto Starlight's `--sl-*` properties, then restyles the components the token layer cannot reach. Unlayered, so it wins over every Starlight cascade layer. |
-| `src/fonts/font-face.css` | `@font-face` rules for the three families, split by `unicode-range`. |
-| `public/fonts/` | Self-hosted WOFF2 (`latin` and `latin-ext` subsets from Google Fonts). Licences in `public/fonts/OFL.txt`. |
-| `src/components/` | The four component overrides — `SiteTitle` (wordmark and version badge), `ThemeSelect` (two-state toggle), `PageTitle` (eyebrow and description), `Hero` (eyebrow). |
-| `src/site.ts` | The version shown in the header badge. Keep in step with the repo's `VERSION` file (MAJOR.MINOR; a release appends the publish run number). |
+| `src/styles/tokens.css` | The design system's `--bl-*` tokens (colour, shadow, spacing, radius, font), copied whole from the handoff: Neutral Light under `[data-theme='light']`, Neutral Dark under `[data-theme='dark']`, the alternates at the end. Copy a new version in whole rather than editing a value. |
+| `src/styles/custom.css` | The theme, shared rule for rule with Frame Job's `boppa-llewyn.css`: the tokens mapped onto Starlight's `--sl-*` properties, then the parts the properties cannot reach. Only the comments that name a site differ, and Frame Job's has one more rule, for the screenshot on its splash. Change it in both sites together. Unlayered, so it wins over every Starlight cascade layer. |
+| `src/styles/doctored.css` | This site's own rules, drawn with the tokens: `Shot`, keys that never break, wide tables that scroll in their own box on a phone, and the splash's opening paragraph. |
+| `src/fonts/font-face.css` | `@font-face` rules for Geist and Geist Mono, split by `unicode-range`. |
+| `public/fonts/` | Self-hosted variable WOFF2 (the `latin` and `latin-ext` subsets from Google Fonts). Licence: `public/fonts/OFL.txt`. |
+| `src/assets/boppa-llewyn-blocks.svg` | The company mark in the header. `src/assets/doctored-1024.png`, the app icon, is the splash's hero image, and `public/favicon.png` stays the Doctored icon, because the tab belongs to the product. |
+| `src/assets/doctored-wordmark.svg` | Doctored's wordmark: the name in outlined Geist 650 at −0.04em with the coral pulse. The same artwork as the company website's; never retype it, recolour the pulse or retrack it, and below a 14 px font size use the name in text. |
+| `src/components/` | The four Starlight overrides: `SiteTitle` (the mark, **Boppa Llewyn /**, the wordmark and a version badge), `ThemeSelect` (a two-state toggle), `PageTitle` (the eyebrow and the description), `Hero` (the eyebrow, and the wordmark when the title is the product's name). `ProductWordmark` inlines the wordmark so its letters take the text colour; the name beside it is hidden text for screen readers. `Shot` shows a screen in both looks. |
+| `src/site.ts` | The badge's version, read from the repository's `VERSION` file when the site is built. |
 
-Every page may set an `eyebrow` in its frontmatter — the mono uppercase label
-above the title. Without one, a page uses the name of the sidebar group it sits in.
+`Shot` takes `frame` for a full-window capture (a `*.window` screen): it draws the
+capture in a window frame with a title bar. Partial captures (sheets, panels)
+stay unframed.
 
-Prefer `custom.css` over a new component override: unlayered CSS reaches almost
-everything, and each override is a copy of Starlight markup that has to be
-re-checked on upgrade.
+Every page may set an `eyebrow` in its frontmatter, the mono uppercase label
+above the title. Without one, a page shows the name of the sidebar group it sits in.
+
+Prefer the CSS over a new component override: unlayered CSS reaches almost
+everything, and each override is a copy of Starlight's markup that has to be
+checked again on an upgrade.
