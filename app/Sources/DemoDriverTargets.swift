@@ -3,9 +3,10 @@ import AppKit
 /// Finds a demo step's target on screen: the window it is in and its point in that window's
 /// base coordinates. The app's modal window (a card such as Develop RAW, run with `runModal`
 /// rather than attached as a sheet) is searched first, then the sheets attached to the
-/// document's window, deepest first, then the window, so a control in the window in front wins
-/// over a same-titled one behind it. A miss is nil, never an error: the run retries while a
-/// sheet or card is still opening.
+/// document's window, deepest first, then the app's floating panels (Styles) and the
+/// document's own panels (History, Snapshots), then the window, so a control in the window in
+/// front wins over a same-titled one behind it. A miss is nil, never an error: the run retries
+/// while a sheet or card is still opening.
 enum DemoDriverTargets {
     struct Hit {
         let window: NSWindow
@@ -22,7 +23,8 @@ enum DemoDriverTargets {
             if var hit = resolve(target, views: views, window: candidate) {
                 let global = hit.global
                 hit.detail += (candidate === window ? " in the window"
-                    : candidate === NSApp.modalWindow ? " in the modal window" : " in a sheet")
+                    : candidate === NSApp.modalWindow ? " in the modal window"
+                    : candidate.sheetParent == nil ? " in the panel \(candidate.title)" : " in a sheet")
                     + " at window \(Int(hit.point.x)),\(Int(hit.point.y))"
                     + ", global \(Int(global.x)),\(Int(global.y))"
                     + ", window frame \(DemoDriver.globalRect(candidate.frame).map(Int.init))"
@@ -44,6 +46,9 @@ enum DemoDriverTargets {
             return "a selection, bounds \([bounds.minX, bounds.minY, bounds.width, bounds.height].map(Int.init))"
         case .target(let target):
             return resolve(target, in: window)?.detail
+        case .idle:
+            guard DocumentJobs.active == nil, !BackgroundWork.occupied else { return nil }
+            return "no job running"
         }
     }
 
@@ -74,20 +79,57 @@ enum DemoDriverTargets {
         return nil
     }
 
-    /// The enabled pop-up button a `{"id"}` target names and the point a click on it aims at.
-    /// The id is the button's own or a row's that holds it: the card rows
-    /// (`cardPopupRow`, the RAW Develop card's) carry their identifier on the row.
-    static func popUp(_ target: DemoTarget, in window: NSWindow)
-        -> (hit: Hit, button: NSPopUpButton)? {
+    /// What a `choose` step picks from: a pop-up button, or an options-bar pop-up
+    /// (`OptionPopupControl`, a custom view that pops its own menu on a press).
+    enum PopUp {
+        case button(NSPopUpButton)
+        case option(OptionPopupControl)
+
+        func offers(_ item: String) -> Bool {
+            switch self {
+            case .button(let button): return button.indexOfItem(withTitle: item) >= 0
+            case .option(let control): return control.offers(item)
+            }
+        }
+
+        /// Picks the item as its menu does: the button's selection and action, or the
+        /// control's own write and edit.
+        func choose(_ item: String) {
+            switch self {
+            case .button(let button):
+                button.selectItem(withTitle: item)
+                if let action = button.action {
+                    NSApp.sendAction(action, to: button.target, from: button)
+                }
+            case .option(let control):
+                control.choose(item)
+            }
+        }
+    }
+
+    /// The enabled pop-up a `{"id"}` target names and the point a click on it aims at. The id
+    /// is the pop-up's own or a row's that holds it: the card rows (`cardPopupRow`, the RAW
+    /// Develop card's) carry their identifier on the row, and the options bar names each of
+    /// its controls by its descriptor's id (`ToolOptionsBar`).
+    static func popUp(_ target: DemoTarget, in window: NSWindow) -> (hit: Hit, popUp: PopUp)? {
         guard case .identifier(let id) = target else { return nil }
         for candidate in searchOrder(window) {
             guard let views = visibleViews(candidate),
-                  let named = views.first(where: { matches($0, id) }),
-                  let button = ([named] + descendants(named)).lazy
-                      .compactMap({ $0 as? NSPopUpButton }).first(where: \.isEnabled),
-                  let hit = center(button, candidate)
+                  let named = views.first(where: { matches($0, id) })
             else { continue }
-            return (hit, button)
+            for view in [named] + descendants(named) {
+                let found: (NSView, PopUp)?
+                if let button = view as? NSPopUpButton, button.isEnabled {
+                    found = (button, .button(button))
+                } else if let control = view as? OptionPopupControl {
+                    found = (control, .option(control))
+                } else {
+                    found = nil
+                }
+                if let (control, popUp) = found, let hit = center(control, candidate) {
+                    return (hit, popUp)
+                }
+            }
         }
         return nil
     }
@@ -154,16 +196,54 @@ enum DemoDriverTargets {
         return nil
     }
 
+    /// The modal window's sheet chain, then the window's sheets (deepest first), then the
+    /// app's visible panels (Window ▸ Styles, File ▸ Automate's Actions window, and the
+    /// document's History, Snapshots and Layer Comps), each after its own sheets (Save
+    /// Recording's name question is an alert sheet on the Actions window), then the window.
     private static func searchOrder(_ window: NSWindow) -> [NSWindow] {
         func chain(_ root: NSWindow) -> [NSWindow] {
             var windows = [root]
             while let sheet = windows.last?.attachedSheet { windows.append(sheet) }
             return windows.reversed()
         }
-        guard let modal = NSApp.modalWindow, modal !== window, modal.sheetParent == nil else {
-            return chain(window)
+        var order: [NSWindow] = []
+        if let modal = NSApp.modalWindow, modal !== window, modal.sheetParent == nil {
+            order = chain(modal)
         }
-        return chain(modal) + chain(window)
+        return order + chain(window).dropLast()
+            + NSApp.windows.filter { isPanel($0, of: window) }.flatMap(chain) + [window]
+    }
+
+    /// Whether `candidate` is a panel a run searches and accepts as key: a visible floating
+    /// panel (the Styles panel, whose clicks leave the document window key, or File ▸
+    /// Automate's Actions window, neither a sheet nor modal), or a visible panel of the run's
+    /// own document (History, Snapshots and Layer
+    /// Comps are `JobEscapePanel`s at the document window's level, and Window ▸ History makes
+    /// its panel key, so a run that refused it re-keyed the document window, which ordered it
+    /// over both panels).
+    static func isPanel(_ candidate: NSWindow, of window: NSWindow) -> Bool {
+        guard let panel = candidate as? NSPanel, panel.isVisible, panel !== window,
+              panel.sheetParent == nil, panel !== NSApp.modalWindow
+        else { return false }
+        if panel.isFloatingPanel { return true }
+        guard let documentPanel = panel as? JobEscapePanel,
+              let document = documentPanel.jobDocument()
+        else { return false }
+        return document.windowControllers.contains { $0.window === window }
+    }
+
+    /// The window a `place` step moves: the app's visible window with this title that is
+    /// neither the run's window nor a sheet.
+    static func placeable(_ title: String, besides window: NSWindow) -> NSWindow? {
+        NSApp.windows.first {
+            $0.isVisible && $0.title == title && $0 !== window && $0.sheetParent == nil
+        }
+    }
+
+    /// The open or save panel a `panel` step answers: the deepest one in the modal window's
+    /// or the run's window's sheet chain (Export's save panel is a sheet on its sheet).
+    static func filePanel(over window: NSWindow) -> NSSavePanel? {
+        searchOrder(window).lazy.compactMap { $0 as? NSSavePanel }.first { $0.isVisible }
     }
 
     private static func visibleViews(_ window: NSWindow) -> [NSView]? {
@@ -188,21 +268,37 @@ enum DemoDriverTargets {
                 let point = slider.convert(NSPoint(x: knob.midX, y: knob.midY), to: nil)
                 return Hit(window: window, point: point, detail: "NSSlider knob")
             }
-        case .tool(let tool):
+        case .tool(let tool, let at):
             guard let rail = views.lazy.compactMap({ $0 as? ToolRailView }).first,
-                  let point = rail.slotCenter(for: tool)
+                  let point = rail.slotPoint(for: tool, at: at ?? CGPoint(x: 0.5, y: 0.5))
             else { return nil }
             return Hit(window: window, point: rail.convert(point, to: nil), detail: "ToolRailView slot")
         case .canvas(let pixel):
             // The canvas's bounds are the image's pixels, row 0 at the top (it is flipped), so
             // a pixel is a canvas point; `convert` carries the zoom, scroll and view rotation.
             // Select and Mask's preview is laid out the same way inside its scroll view, and
-            // the sheet is searched first, so the image in front is the one hit.
-            guard let canvas = views.first(where: { $0 is ImageCanvasView || $0 is RefinementCanvasView }),
-                  canvas.visibleRect.contains(pixel)
-            else { return nil }
-            return Hit(window: window, point: canvas.convert(pixel, to: nil),
-                       detail: "\(type(of: canvas))")
+            // the sheet is searched first, so the image in front is the one hit. Liquify's
+            // preview is the layer's proxy, so a canvas pixel goes through the layer's frame.
+            // The Develop RAW card's Local Masks preview takes oriented source pixels through
+            // its gesture view's mapping (Fit or 100%), nil while the preview is blank.
+            guard let canvas = views.first(where: {
+                $0 is ImageCanvasView || $0 is RefinementCanvasView || $0 is LiquifyCanvasView
+                    || $0 is RawLocalGestureView
+            }) else { return nil }
+            var mapped: CGPoint? = pixel
+            if let liquify = canvas as? LiquifyCanvasView { mapped = liquify.point(canvasPixel: pixel) }
+            if let local = canvas as? RawLocalGestureView { mapped = local.mapping()?.displayPoint(pixel) }
+            guard let point = mapped, canvas.visibleRect.contains(point) else { return nil }
+            let hit = canvas.convert(point, to: nil)
+            // A modal card (`ModalCardWindowController`: Develop RAW, Batch) holds every event,
+            // so a point of the document's canvas under it is not there to press: a stroke
+            // aimed at the card's preview would otherwise land on the canvas behind it.
+            if let card = NSApp.modalWindow, card !== window, card.isVisible,
+               card.windowController is ModalCardWindowController,
+               card.frame.contains(window.convertPoint(toScreen: hit)) {
+                return nil
+            }
+            return Hit(window: window, point: hit, detail: "\(type(of: canvas))")
         case .curve(let input, let output):
             guard let editor = views.lazy.compactMap({ $0 as? CurveEditorView }).first else {
                 return nil
@@ -220,7 +316,119 @@ enum DemoDriverTargets {
                 .first { $0.layerName == name }
                 .flatMap { $0.maskThumbnail }
                 .flatMap { center($0, window) }
+        case .disclosure(let name):
+            return views.lazy.compactMap { $0 as? LayerCellView }
+                .first { $0.layerName == name }
+                .flatMap { $0.disclosureControl }
+                .flatMap { center($0, window) }
+        case .tab(let title):
+            // Each panel has its own tab row; the hidden panels' rows are filtered out above.
+            for row in views.compactMap({ $0 as? PanelTabsView }) where !row.visibleRect.isEmpty {
+                guard let point = row.tabCenter(titled: title) else { continue }
+                return Hit(window: window, point: row.convert(point, to: nil),
+                           detail: "PanelTabsView tab \(title)")
+            }
+            return nil
+        case .within(let id, let at):
+            guard let view = views.first(where: { matches($0, id) }), !view.visibleRect.isEmpty
+            else { return nil }
+            let bounds = view.bounds
+            let y = view.isFlipped ? bounds.minY + at.y * bounds.height
+                : bounds.maxY - at.y * bounds.height
+            let point = view.convert(NSPoint(x: bounds.minX + at.x * bounds.width, y: y), to: nil)
+            return Hit(window: window, point: point, detail: "\(type(of: view)) at (\(at.x), \(at.y))")
+        case .swatch(let name):
+            return views.lazy.compactMap { $0 as? StyleSwatchView }
+                .first { $0.accessibilityLabel() == name }
+                .flatMap { center($0, window) }
+        case .rail(let part):
+            guard let rail = views.lazy.compactMap({ $0 as? ToolRailView }).first,
+                  let point = rail.swatchPoint(part)
+            else { return nil }
+            return Hit(window: window, point: rail.convert(point, to: nil),
+                       detail: "ToolRailView \(part.rawValue)")
+        case .row(let name):
+            // Only the rows on screen: a row scrolled out of its table is not there to click.
+            let tables = views.compactMap { $0 as? NSTableView }
+            for table in tables where !table.visibleRect.isEmpty {
+                let shown = table.rows(in: table.visibleRect)
+                for row in shown.lowerBound..<shown.upperBound {
+                    for column in 0..<table.numberOfColumns {
+                        guard let cell = table.view(atColumn: column, row: row,
+                                                    makeIfNecessary: false),
+                              let (text, label) = rowLabel(cell), text == name
+                        else { continue }
+                        return Hit(window: window, point: textPoint(label, in: table),
+                                   detail: "\(type(of: table)) row \(row) (\(type(of: cell)))")
+                    }
+                }
+            }
+            return nil
         }
+    }
+
+    /// A table row's name and the label a `{"row"}` click aims at. A Layers row is its layer's
+    /// name, aimed at its kind line: the name field takes a click on the selected row as a
+    /// rename. Any other row is its first label with text (History's and Snapshots' cells are
+    /// one label, a Paths row's name comes before its meta line), less History's marks ("● "
+    /// the current state, "✎ " the History Brush's source) and everything from its first "·"
+    /// on (" · Saved", Snapshots' "  ·  3220 × 2147").
+    private static func rowLabel(_ cell: NSView) -> (name: String, label: NSTextField)? {
+        if let layer = cell as? LayerCellView { return (layer.layerName, layer.kindLabel) }
+        guard let field = descendants(cell).lazy.compactMap({ $0 as? NSTextField })
+            .first(where: { !$0.isHiddenOrHasHiddenAncestor && !$0.stringValue.isEmpty })
+        else { return nil }
+        var rest = Substring(field.stringValue)
+        while let first = rest.first, first == "●" || first == "✎" {
+            rest = rest.dropFirst().drop(while: \.isWhitespace)
+        }
+        if let dot = rest.firstIndex(of: "·") { rest = rest[..<dot] }
+        return (rest.trimmingCharacters(in: .whitespaces), field)
+    }
+
+    /// The middle of a label's text, not of its frame: a table stretches a one-label cell to
+    /// the column's width and the row's height, and its text sits at the left and top. Kept
+    /// inside the table's visible rect.
+    private static func textPoint(_ label: NSTextField, in table: NSTableView) -> NSPoint {
+        let frame = label.convert(label.bounds, to: nil)
+        let text = label.intrinsicContentSize
+        let width = text.width > 0 ? min(text.width, frame.width) : frame.width
+        let height = text.height > 0 ? min(text.height, frame.height) : frame.height
+        let visible = table.convert(table.visibleRect, to: nil).insetBy(dx: 2, dy: 2)
+        return NSPoint(x: min(max(frame.minX + width / 2, visible.minX), visible.maxX),
+                       y: min(max(frame.maxY - height / 2, visible.minY), visible.maxY))
+    }
+
+    /// Whether the checkbox a click's target names is checked now, or nil when the target is
+    /// no checkbox on screen: an options-bar `OptionCheckboxControl`, or an `NSButton` whose
+    /// cell shows its state (a checkbox, radio or toggle; a push button shows none).
+    static func isOn(_ target: DemoTarget, in window: NSWindow) -> Bool? {
+        for candidate in searchOrder(window) {
+            guard let views = visibleViews(candidate) else { continue }
+            let found: NSView?
+            switch target {
+            case .identifier(let id): found = views.first { matches($0, id) }
+            case .button(let title):
+                found = views.compactMap { $0 as? NSButton }.first { $0.title == title && $0.isEnabled }
+            default: return nil
+            }
+            guard let named = found else { continue }
+            for view in [named] + descendants(named) {
+                if let box = view as? OptionCheckboxControl { return box.isOn }
+                if let button = view as? NSButton,
+                   let cell = button.cell as? NSButtonCell, !cell.showsStateBy.isEmpty {
+                    return button.state == .on
+                }
+            }
+            return nil
+        }
+        return nil
+    }
+
+    /// The sheets, modal windows and floating panels in front of the document's window: the
+    /// dialogs a take checks against the recorded content (`DemoRun.noteDialogs`).
+    static func dialogs(over window: NSWindow) -> [NSWindow] {
+        searchOrder(window).filter { $0 !== window && $0.isVisible }
     }
 
     /// The enabled slider a `{"slider"}` or `{"id"}` target names.

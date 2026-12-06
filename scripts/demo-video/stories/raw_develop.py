@@ -1,5 +1,6 @@
-"""Develop RAW, from the camera's own settings to a warmer, brighter development and back
-again: the fifth feature video (issue #90).
+"""Develop RAW, from the camera's own settings to a development that keeps the floodlights'
+highlights, opens the shadows and warms the night, and back again: the fifth feature video
+(issue #90).
 
 The explainer draws the three ideas (graphics/dr-raw.js); the app beats then do them in
 Doctored through the demo driver. The take opens the photo over MCP, which develops a camera
@@ -10,28 +11,39 @@ the camera file is kept inside the layer with its recipe, and the card opens on 
 settings. It is a modal window, not a sheet: the driver searches it first and centres it over
 the recorded window (DemoDriver.placeModal), and it is 1050 x 852 pt on the built-in
 display, so the take records 1600 x 900 pt of content (`content`). Its controls column scrolls,
-with White balance and the main sliders below the camera and lens block, so a `scroll` step
-brings White balance to the top first.
+with the main sliders below the camera and lens block, so a `scroll` step brings Exposure to
+the top first; White balance, Temperature and Shadows sit just below it.
 
 Every change develops the whole 48-megapixel file again before the preview shows it (the
 status reads "Native development ready · Apply uses this exact result"), and Apply stays
 disabled until then; a `wait {until: {"button": "Apply"}}` follows each change. Measured on
-the Release app, 2026-12-05: a headless develop of this file takes 2.4-3.0 s. The develop
+the Release app, 2026-12-06: an MCP preview develop of this file takes 2.4-2.7 s. The develop
 needs 4.4 GB of working memory, past the 2 GiB test pin, so the take runs at 8 GiB, the
 automatic limit of a 16 GB Mac (`working_limit_gib`).
 
-The photo is the owner's own iPhone RAW (owner-iphone.dng, 8064 x 6048, private until the
-video is published): a lamp-lit room at night, which the camera rendered cool and neutral (as
-shot 2672 K). Its noise reduction and highlight recovery change little at the card's size, so
-the beats use white balance, exposure and shadows.
+The photo is the owner's own iPhone RAW (holiday-courtyard.dng, 8064 x 6048): holiday
+inflatables and lights in a brick courtyard at night under two floodlights. The camera
+developed it bright (as shot 3944 K, tint 3.7, shadows 0.9, highlight recovery already on), so
+the floodlit wall and the glowing decorations run close to white. Headless variants, judged at
+the card's size (2026-12-06): exposure -0.8 EV leaves no clipped pixel (722 as shot) and gives
+the wall and the decorations their detail back; shadows 2.0 opens the garden and the dark
+building; 4700-5100 K reads as a warm holiday glow (3400 K as a cold blue night, and take 1's
+2568 K as a blue cast). Luminance noise and highlight recovery change nothing visible at the
+card's size.
 """
 
-# K, from 2672 as shot. Aimed at 4000 (lamp-warm; 4500 turned orange in headless variants); the
-# knob, four points away, lands near 3300 K (take 1: 3290 K), which reads warm too.
-TEMPERATURE = 4000
-EXPOSURE = 0.5      # EV
-SHADOWS = 1.9       # from the camera's 0.9; 1.6 barely showed at the card's size
+EXPOSURE = -0.8     # EV, from 0
+SHADOWS = 2.0       # from the camera's 0.9; the slider's end
+# K, from 3944 as shot, aimed past the look wanted: on this 2000-50000 K slider (180 pt) the
+# driver's short drag (10 pt toward the value and back) has landed about 720 K below its aim
+# both times (2672 -> 3290 K for 4000; 3944 -> 2568 K for 3300, whose 10 pt pass also met the
+# slider's left end), so 5600 should land near 4900 K, a warm holiday glow (4700-5100 K read
+# well in headless variants).
+TEMPERATURE = 5600
 SIZE = 1000
+# The menu chip's bottom-left corner in 1080-line units: over the card's lens-geometry fields,
+# clear of its title and file name, which the default top-left chip covered in the last take.
+MENU_CHIP = {"x": 1084, "y": 760}
 
 
 def card(stage, title, footer=""):
@@ -51,18 +63,21 @@ def ready(expect=4, settle=0.4):
 
 
 def beats(width, height):
-    """The app beats, for a photo of this size in pixels (owner-iphone.dng is 8064 x 6048)."""
+    """The app beats, for a photo of this size in pixels (holiday-courtyard.dng is
+    8064 x 6048)."""
     def at(fx, fy):
         return [round(width * fx), round(height * fy)]
 
     return [
         {
             "name": "A RAW photo",
-            "say": "Here is a RAW photo from an iPhone: a room lit by lamps at night. It opened "
-                   "with the camera's own settings, as a camera RAW layer.",
+            "say": "Here is an iPhone RAW: holiday lights in a courtyard at night, opened with "
+                   "the camera's own settings as a camera RAW layer.",
             "steps": [
                 {"action": "wait", "seconds": 0.6},
-                {"action": "move", "target": {"canvas": at(0.7, 0.2)}, "glide": 1.4, "settle": 0.4},
+                # The upper floodlight, then the inflatable it lights.
+                {"action": "move", "target": {"canvas": at(0.54, 0.22)}, "glide": 1.4,
+                 "settle": 0.4},
                 {"cue": "camera RAW layer", "lead": 0.5},
                 {"action": "move", "target": {"eye": "Background"}, "glide": 1.2, "settle": 0.4},
             ],
@@ -71,67 +86,67 @@ def beats(width, height):
             "name": "Redevelop RAW",
             "zoom": False,  # the card fills the window
             "say": "Choose Layer, Redevelop RAW. The Develop card shows the photo beside its "
-                   "develop settings.",
+                   "settings.",
             "steps": [
                 {"cue": "Redevelop RAW", "lead": 0.3},
-                {"action": "menu", "path": ["Layer", "Redevelop RAW…"], "settle": 0.5},
-                ready(expect=6),
+                {"action": "menu", "path": ["Layer", "Redevelop RAW…"], "settle": 0.5,
+                 "chip": MENU_CHIP},
+                ready(expect=4),
+                # Down to the sliders while the line ends, so the next beat starts on them.
+                {"action": "scroll", "target": {"slider": "Exposure:"}, "seconds": 1.0,
+                 "settle": 0.2},
             ],
+        },
+        {
+            "name": "Highlights and shadows",
+            "zoom": False,
+            "say": "The floodlights glow almost white. Lower the exposure, and the RAW file gives "
+                   "their detail back. Then lift the shadows to open up the garden.",
+            "steps": [
+                {"cue": "Lower the exposure", "lead": 0.5},
+                {"action": "slide", "target": {"slider": "Exposure:"}, "value": EXPOSURE,
+                 "seconds": 0.9, "settle": 0.2},
+                # Held, so the recovered highlights show before the next slide blanks them.
+                ready(expect=3, settle=1.0),
+                {"cue": "lift the shadows", "lead": 0.3},
+                {"action": "slide", "target": {"slider": "Shadows:"}, "value": SHADOWS,
+                 "seconds": 1.1, "settle": 0.2},
+                ready(expect=3, settle=0.9),
+            ],
+            "tail": 0.6,
         },
         {
             "name": "A warmer white balance",
             "zoom": False,
-            "say": "The camera chose a cool white for this lamp-lit room. Scroll to White "
-                   "balance, set it to Custom, and raise the temperature a little.",
+            "say": "White balance is still open, too. Set it to Custom, and warm the "
+                   "temperature for a holiday glow.",
             "steps": [
-                {"cue": "Scroll to White", "lead": 0.3},
-                {"action": "scroll", "target": {"id": "raw-develop-white-balance"},
-                 "seconds": 1.1, "settle": 0.3},
-                {"cue": "set it to Custom", "lead": 0.4},
+                {"cue": "Set it to Custom", "lead": 0.4},
                 {"action": "choose", "target": {"id": "raw-develop-white-balance"},
                  "item": "Custom", "settle": 0.4},
-                {"cue": "raise the temperature", "lead": 0.3},
-                # 2000-50000 K on a 180 pt slider: about four points of travel, which the
-                # driver passes and comes back to (a shorter drag left the knob still).
+                {"cue": "warm the temperature", "lead": 0.3},
+                # The driver passes a short drag's target by 10 pt and comes back to it.
                 {"action": "slide", "target": {"slider": "Temperature:"}, "value": TEMPERATURE,
                  "seconds": 0.9, "settle": 0.2},
-                # Held: take 1 showed the warm picture for half a second before the exposure
-                # slide blanked the preview again.
-                ready(settle=2.2),
+                ready(expect=3, settle=1.4),
             ],
-            "tail": 1.0,
-        },
-        {
-            "name": "Brighter, with open shadows",
-            "zoom": False,
-            "say": "Raise the exposure, and lift the shadows under the table. Each change "
-                   "develops the whole file again, so what you see is exactly what Apply keeps.",
-            "steps": [
-                {"cue": "Raise the exposure", "lead": 0.3},
-                {"action": "slide", "target": {"slider": "Exposure:"}, "value": EXPOSURE,
-                 "seconds": 0.9, "settle": 0.2},
-                {"cue": "lift the shadows", "lead": 0.3},
-                {"action": "slide", "target": {"slider": "Shadows:"}, "value": SHADOWS,
-                 "seconds": 1.1, "settle": 0.2},
-                ready(),
-            ],
-            "tail": 1.0,
+            "tail": 0.6,
         },
         {
             "name": "Apply",
             "zoom": False,
-            "say": "Click Apply, and the layer takes the new development.",
+            "say": "Each change developed the whole file, so Apply keeps exactly what you saw.",
             "steps": [
-                {"cue": "Click Apply", "lead": 0.3},
+                {"cue": "Apply keeps", "lead": 0.3},
                 {"action": "click", "target": {"button": "Apply"}, "settle": 1.2},
                 {"action": "move", "target": {"canvas": at(0.45, 0.62)}, "glide": 1.0,
                  "settle": 0.4},
             ],
-            "tail": 1.0,
+            "tail": 0.5,
         },
         {
             "name": "Before and after",
-            "zoom": False,  # keep the whole room in the picture
+            "zoom": False,  # keep the whole courtyard in the picture
             "say": "Undo shows the camera's own development. Redo brings yours back.",
             "steps": [
                 {"cue": "Undo", "lead": 0.2},
@@ -146,27 +161,45 @@ def beats(width, height):
         {
             "name": "Develop it again",
             "zoom": False,
-            "say": "The camera file stays inside the layer, so you can develop it again at any "
-                   "time. Choose Redevelop RAW, and your settings are still there.",
+            "say": "The camera file stays inside the layer, so Redevelop RAW opens the card again "
+                   "on your settings: lower exposure, open shadows, warmer white balance.",
+            # The card stays up to the beat's end (Cancel is the next beat), and the beat is
+            # long enough that its middle still (half way) lands after the card has opened,
+            # scrolled and developed, about 5 s in; the last take's middle still caught the
+            # card's blank preview and its end still the closed card. The scroll starts as
+            # soon as the card is up, while it develops.
+            "min": 12.0,
             "steps": [
-                {"cue": "Choose Redevelop RAW", "lead": 0.3},
-                {"action": "menu", "path": ["Layer", "Redevelop RAW…"], "settle": 0.5},
-                ready(expect=6),
-                {"action": "scroll", "target": {"id": "raw-develop-white-balance"},
-                 "seconds": 1.0, "settle": 0.2},
-                # Held on the saved values (take 1 cancelled 1.6 s after the scroll).
-                {"action": "move", "target": {"slider": "Temperature:"}, "glide": 0.8,
-                 "settle": 2.0},
-                {"action": "click", "target": {"button": "Cancel"}, "settle": 0.8},
+                {"action": "wait", "seconds": 0.3, "settle": 0},
+                {"action": "menu", "path": ["Layer", "Redevelop RAW…"], "settle": 0.3,
+                 "chip": MENU_CHIP},
+                {"action": "wait", "until": {"slider": "Exposure:"}, "timeout": 30,
+                 "expect": 2, "settle": 0.3},
+                {"action": "scroll", "target": {"slider": "Exposure:"}, "seconds": 1.0,
+                 "settle": 0.2},
+                ready(expect=3),
+                {"action": "move", "target": {"slider": "Shadows:"}, "glide": 0.9,
+                 "settle": 0.4},
             ],
-            "tail": 0.6,
+            "tail": 0.8,
+        },
+        {
+            "name": "Cancel",
+            "zoom": False,
+            "say": "Cancel leaves the layer as it is.",
+            "steps": [
+                {"action": "click", "target": {"button": "Cancel"}, "settle": 1.0},
+            ],
+            "tail": 0.8,
         },
     ]
 
 
 STORY = {
     "slug": "develop-raw",
-    "photo": "owner-iphone.dng",
+    "format": "long",
+    "pages": ["develop", "raw-layer-editor"],  # the public-docs/screens pages it belongs on
+    "photo": "holiday-courtyard.dng",
     "captions": True,
     "content": [1600, 900],    # the Develop RAW card is 1050 x 852 pt
     "working_limit_gib": 8,    # a 16 GB Mac's automatic limit; the develop needs 4.4 GB
@@ -175,27 +208,26 @@ STORY = {
         "title": "Develop RAW",
         "subtitle": "Develop a camera's RAW file, and develop it again whenever you like.",
     },
-    "intro": "A camera's RAW file holds more than a finished photo. Here is what that means, "
-             "and how Doctored develops one.",
+    "intro": "A RAW file holds more than a finished photo. Here is what that means, and how "
+             "Doctored develops one.",
     "explain": [
         {
             "name": "What a RAW file holds",
             "say": "A RAW file keeps what the sensor recorded: a wider range of light, and no "
-                   "white balance decided yet. A JPEG has already made those choices, and "
-                   "thrown the rest away.",
+                   "white balance decided yet. A JPEG has already thrown that away.",
             "overlays": [card("range", "WHAT A RAW FILE HOLDS",
                               "MORE RANGE TO RECOVER  ·  WHITE BALANCE STILL OPEN")],
         },
         {
             "name": "Developing it",
-            "say": "Developing turns that data into pixels. White balance, exposure and shadows "
-                   "decide how, and the same file can be developed many ways.",
+            "say": "Developing turns that data into pixels, and the same file can be developed "
+                   "many ways.",
             "overlays": [card("develop", "DEVELOPING", "ONE FILE, MANY DEVELOPMENTS")],
         },
         {
             "name": "It stays with the layer",
-            "say": "In Doctored, the camera file stays inside its layer, with its develop "
-                   "settings. Save the document, and you can develop it again whenever you like.",
+            "say": "In Doctored, the camera file stays inside its layer with its settings, so you "
+                   "can develop it again whenever you like.",
             "overlays": [card("layer", "IT STAYS WITH THE LAYER",
                               "THE ORIGINAL IS NEVER CHANGED")],
         },
@@ -206,12 +238,13 @@ STORY = {
         "title": "Developing camera RAW files in Doctored",
         "description": "What a camera RAW file holds that a JPEG has thrown away, and how "
                        "Doctored develops one: the Develop RAW card shows the photo beside its "
-                       "settings, and white balance, exposure and shadows decide how the "
-                       "sensor's data becomes pixels. Each change develops the whole file, so "
-                       "the preview is exactly what Apply keeps. The camera file stays inside "
-                       "its layer with its settings, so Layer > Redevelop RAW opens the card "
-                       "again at any time.\n\nPhoto: an iPhone RAW (DNG).",
+                       "settings. A lower exposure brings back a night scene's floodlit "
+                       "highlights, Shadows opens the dark corners and a custom white balance "
+                       "warms the night. Each change develops the whole file, so the preview is "
+                       "exactly what Apply keeps. The camera file stays inside its layer with "
+                       "its settings, so Layer > Redevelop RAW opens the card again at any "
+                       "time.\n\nPhoto: an iPhone RAW (DNG).",
         "tags": ["Doctored", "photo editing", "camera RAW", "DNG", "white balance",
-                 "RAW develop", "macOS"],
+                 "RAW develop", "highlight recovery", "macOS"],
     },
 }

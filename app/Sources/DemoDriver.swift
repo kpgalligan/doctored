@@ -1,5 +1,6 @@
 import AppKit
 import CoreMedia
+import UniformTypeIdentifiers
 
 /// Scripted UI driving for feature-video takes (`designs/demo-video-driver.md`), behind
 /// `DR_DEMO_DRIVER=1`, which only a video build sets. A run (`DemoRun`) walks its steps in
@@ -19,6 +20,75 @@ enum DemoDriver {
         "The demo driver is off for this launch. Launch with DR_DEMO_DRIVER=1 to enable it."
 
     static func hostNow() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+    /// The folder a take's save panel starts in when its caller names none
+    /// (`DR_DEMO_SAVE_FOLDER`, the take's own Exports folder, `take.py`): a take's fresh
+    /// preferences domain would open the panel on the person's own folders, and the export
+    /// would land there. Nil unless the driver is enabled. Named `_FOLDER`, not `_DIR`: it is
+    /// no private folder of the app's, so `AgentPathGuard.environmentFolders` leaves it out.
+    static let saveDirectory: URL? = {
+        guard isEnabled, let path = ProcessInfo.processInfo.environment["DR_DEMO_SAVE_FOLDER"],
+              !path.isEmpty
+        else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+
+    /// The URLs a run's `panel {answer: save | choose}` answered for panels whose sheet or
+    /// modal session it ended itself (`endPanel`), by panel; each is taken once by the panel's
+    /// caller.
+    private static var forcedAnswers: [ObjectIdentifier: URL] = [:]
+
+    /// Ends an open or save panel's sheet or modal session as its own button would, for a
+    /// panel `ok:` did not close: macOS 26 serves the panel out of process, and the first
+    /// Export take's `ok:` left it up. A save answers the URL the panel's folder (the take's
+    /// own, `saveDirectory`, when it reports none) and name make, with the extension its
+    /// content type gives when the name has none; a choose answers `folder` (the folder the
+    /// run showed), else the panel's own. The caller reads it through `takeForcedSave` or
+    /// `takeForcedOpen`. Driver runs only.
+    @discardableResult
+    static func endPanel(_ panel: NSSavePanel, answer: DemoPanelAnswer, folder: URL?) -> URL? {
+        var url: URL?
+        switch answer {
+        case .save:
+            if let directory = panel.directoryURL ?? saveDirectory {
+                var name = panel.nameFieldStringValue
+                if (name as NSString).pathExtension.isEmpty,
+                   let ext = panel.allowedContentTypes.first?.preferredFilenameExtension {
+                    name += "." + ext
+                }
+                url = directory.appendingPathComponent(name)
+            }
+        case .choose: url = folder ?? panel.directoryURL
+        case .cancel: url = nil
+        }
+        if let url { forcedAnswers[ObjectIdentifier(panel)] = url }
+        let response: NSApplication.ModalResponse = url == nil ? .cancel : .OK
+        if let parent = panel.sheetParent {
+            parent.endSheet(panel, returnCode: response)
+        } else if NSApp.modalWindow === panel {
+            // Only the panel's own session: Batch's Choose… runs inside the Batch card's, which
+            // a stop after the panel had closed itself would end instead.
+            NSApp.stopModal(withCode: response)
+        }
+        return url
+    }
+
+    /// The URL `endPanel` answered for a save panel, removed as it is read; nil for a panel a
+    /// person (or its own `ok:`) answered, whose `url` holds the choice.
+    static func takeForcedSave(_ panel: NSSavePanel) -> URL? {
+        forcedAnswers.removeValue(forKey: ObjectIdentifier(panel))
+    }
+
+    /// The folder a run's `panel {answer: choose}` chose for an open panel run modally
+    /// (Batch's Choose…), removed as it is read; nil for a panel a person answered.
+    static func takeForcedOpen(_ panel: NSOpenPanel) -> URL? {
+        forcedAnswers.removeValue(forKey: ObjectIdentifier(panel))
+    }
+
+    /// A choose's folder, noted as the panel's answer before its `ok:` is sent.
+    static func noteChoice(_ panel: NSSavePanel, _ folder: URL) {
+        forcedAnswers[ObjectIdentifier(panel)] = folder
+    }
 
     /// AppKit screen point (primary display's bottom-left origin, y up) → global point.
     static func globalPoint(_ point: NSPoint) -> CGPoint {
@@ -68,6 +138,18 @@ enum DemoDriver {
 
     /// The window the last `demo_prepare` sized: the one a take records.
     private static weak var preparedWindow: NSWindow?
+
+    /// Gives an editor window that opens while a take records (Merge to HDR's 32-bit result,
+    /// Contact Sheet's Build Sheet) the recorded window's frame before it shows, in place of
+    /// the canvas-sized, screen-centred frame `EditorWindowController` gives it: the take crops
+    /// its recording to that window's content (DV-6), so the result would show off the crop.
+    /// The editor then fits its canvas to that frame as it appears. Nothing happens unless the
+    /// driver is enabled and a window was prepared.
+    static func placeNewEditor(_ window: NSWindow) {
+        guard isEnabled, let recorded = preparedWindow, recorded.isVisible, recorded !== window
+        else { return }
+        window.setFrame(recorded.frame, display: false)
+    }
 
     /// Centres a modal card (`ModalCardWindowController`, such as Develop RAW) over the
     /// recorded window's content as it opens, in place of the screen centre `center()` gives
@@ -132,6 +214,15 @@ final class DemoRun {
     private var activationAsked = false
     private var timer: Timer?
     private let clock = DemoDispatchClock()
+    /// Where the run's last mouse event was posted; a sample there is not posted again.
+    private var lastPosted: CGPoint?
+    /// The modifiers the last `flagsChanged` held down, so the release names their key.
+    private var lastFlags: NSEvent.ModifierFlags = []
+    /// The sheets and modal windows in front, by window number: the frame last seen, since
+    /// when, and whether that frame is logged (`noteDialogs`).
+    private var dialogs: [Int: (frame: NSRect, since: Double, logged: Bool)] = [:]
+    /// The modal windows `centreModal` has looked at, by window number: each is placed once.
+    private var centred: Set<Int> = []
 
     static func run(_ id: Int) -> DemoRun? { runs[id] }
 
@@ -213,24 +304,33 @@ final class DemoRun {
             pending.removeFirst()
             next.perform()
         }
+        if let window, state == .running {
+            centreModal(over: window)
+            noteDialogs(window, now: now)
+        }
         guard pending.isEmpty else { return }
         guard stepIndex < steps.count else { return finish(nil) }
         guard let window else { return finish("The document's window closed.") }
         let step = steps[stepIndex]
         // A posted click on a window of an inactive app only activates it, as a first click
         // does, and a nil-targeted action finds no key window; another app may have taken
-        // the front since `demo_prepare` (a recorder starting, a notification). A wait for a
-        // condition posts nothing, so it skips the check.
-        if !step.waitsForCondition {
+        // the front since `demo_prepare` (a recorder starting, a notification). A step that
+        // posts nothing (a wait for a condition, a place, a panel's answer) skips the check.
+        // A `DR_BACKGROUND` launch never comes forward (BackgroundLaunch.swift), so its run
+        // fails here instead of taking the person's focus, as `demo_prepare` refuses there.
+        if !step.postsNothing {
             guard Self.isFrontmost(window) else {
-                if !activationAsked {
+                let background = BackgroundLaunch.isEnabled
+                if !activationAsked, !background {
                     activationAsked = true
                     record(["kind": "activate", "index": stepIndex])
                     window.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 return wait(since: now, limit: 3, "Step \(stepIndex) (\(step.name)): the app is "
-                    + "not active with this window key; another app has the front.")
+                    + "not active with this window key; "
+                    + (background ? "a DR_BACKGROUND launch never activates, so a step that "
+                        + "posts events needs a take." : "another app has the front."))
             }
             activationAsked = false
         }
@@ -258,12 +358,15 @@ final class DemoRun {
     }
 
     /// The app is active and its key window is `window`, the app's modal window (a card such
-    /// as Develop RAW, which a menu step of the run opened) or a sheet attached to either.
+    /// as Develop RAW, which a menu step of the run opened), a sheet attached to either, a
+    /// floating panel (Styles), which a click on a control that wants keys can make key, or a
+    /// panel of the run's document (Window ▸ History makes its panel key).
     private static func isFrontmost(_ window: NSWindow) -> Bool {
         guard NSApp.isActive else { return false }
         var key = NSApp.keyWindow
         while let candidate = key {
-            if candidate === window || candidate === NSApp.modalWindow { return true }
+            if candidate === window || candidate === NSApp.modalWindow
+                || DemoDriverTargets.isPanel(candidate, of: window) { return true }
             key = candidate.sheetParent
         }
         return false
@@ -271,14 +374,20 @@ final class DemoRun {
 
     private static func subject(_ step: DemoStep) -> String {
         switch step.action {
-        case .move(let target), .click(let target, _), .slide(let target, _, _),
-             .drag(let target, _, _):
+        case .click(let target, _, let state?):
+            return "\(target.label), a checkbox to turn \(state ? "on" : "off"),"
+        case .drag(let target, .target(let end), _):
+            return "\(target.label) or \(end.label) (in one window)"
+        case .move(let target), .click(let target, _, nil), .slide(let target, _, _),
+             .drag(let target, .offset, _):
             return target.label
         case .scroll(let target, _): return "\(target.label) in a scroll view"
         case .choose(let target, let item): return "\(target.label) with an item \(item)"
         case .stroke: return "a stroke point on the visible canvas"
         case .menu(let path): return "an enabled menu item " + path.joined(separator: " > ")
         case .waitUntil(let condition, _): return condition.label
+        case .place(let title, _): return "a visible window titled \(title) (not a sheet)"
+        case .panel: return "an open or save panel"
         case .key, .type, .wait: return "its target"
         }
     }
@@ -290,16 +399,32 @@ final class DemoRun {
     private func schedule(_ step: DemoStep, in window: NSWindow, at start: Double)
         -> (atoms: [Atom], detail: String?)? {
         var plan = Plan(start: start, pointer: pointer, run: self)
+        plan.flags = step.modifiers
         switch step.action {
         case .move(let target):
             guard let hit = DemoDriverTargets.resolve(target, in: window) else { return nil }
             plan.glide(to: hit, seconds: step.glide)
-        case .click(let target, let count):
+        case .click(let target, let count, let state):
             guard let hit = DemoDriverTargets.resolve(target, in: window) else { return nil }
+            // A checkbox already in the wanted state keeps it: the click is drawn, not posted,
+            // so a retake in the same launch (whose tool options persist) ends where the
+            // first attempt did.
+            var already = false
+            if let state {
+                guard let isOn = DemoDriverTargets.isOn(target, in: window) else { return nil }
+                already = isOn == state
+            }
             plan.glide(to: hit, seconds: step.glide)
-            for click in 1...count {
-                plan.mouse(.leftMouseDown, hit.window, after: 0.06, count: click)
-                plan.mouse(.leftMouseUp, hit.window, after: 0.07, count: click)
+            if already {
+                plan.detail = (plan.detail ?? "") + ", already \(state == true ? "on" : "off")"
+                plan.drawnClick()
+            } else {
+                plan.hold(hit.window)
+                for click in 1...count {
+                    plan.mouse(.leftMouseDown, hit.window, after: 0.06, count: click)
+                    plan.mouse(.leftMouseUp, hit.window, after: 0.07, count: click)
+                }
+                plan.release(hit.window)
             }
         case .slide(let target, let value, let seconds):
             guard let hits = DemoDriverTargets.slide(target, to: value, in: window) else { return nil }
@@ -312,24 +437,36 @@ final class DemoRun {
             let hits = pixels.compactMap { DemoDriverTargets.resolve(.canvas($0), in: window) }
             guard hits.count == pixels.count, let first = hits.first else { return nil }
             plan.glide(to: first, seconds: step.glide)
+            plan.hold(first.window)
             plan.mouse(.leftMouseDown, first.window, after: 0.06, count: 1)
             plan.drag(through: hits.map(\.global), window: first.window, seconds: seconds, eased: false)
             plan.mouse(.leftMouseUp, first.window, after: 0.03, count: 1)
+            plan.release(first.window)
         case .drag(let from, let to, let seconds):
-            guard let start = DemoDriverTargets.resolve(from, in: window),
-                  let end = DemoDriverTargets.resolve(to, in: window), end.window === start.window
-            else { return nil }
+            guard let start = DemoDriverTargets.resolve(from, in: window) else { return nil }
+            let end: CGPoint
+            switch to {
+            case .target(let target):
+                guard let hit = DemoDriverTargets.resolve(target, in: window),
+                      hit.window === start.window
+                else { return nil }
+                end = hit.global
+            case .offset(let by):
+                end = CGPoint(x: start.global.x + by.dx, y: start.global.y + by.dy)
+            }
             plan.glide(to: start, seconds: step.glide)
+            plan.hold(start.window)
             plan.mouse(.leftMouseDown, start.window, after: 0.08, count: 1)
-            plan.drag(through: [start.global, end.global], window: start.window,
+            plan.drag(through: [start.global, end], window: start.window,
                       seconds: seconds, eased: true)
             plan.mouse(.leftMouseUp, start.window, after: 0.05, count: 1)
+            plan.release(start.window)
         case .choose(let target, let item):
-            guard let (hit, button) = DemoDriverTargets.popUp(target, in: window),
-                  button.indexOfItem(withTitle: item) >= 0
+            guard let (hit, popUp) = DemoDriverTargets.popUp(target, in: window),
+                  popUp.offers(item)
             else { return nil }
             plan.glide(to: hit, seconds: step.glide)
-            plan.choose(item, in: button)
+            plan.choose(item, in: popUp)
         case .scroll(let target, let seconds):
             guard let scroll = DemoDriverTargets.scroll(to: target, in: window) else { return nil }
             plan.glide(to: scroll.over, seconds: step.glide)
@@ -349,6 +486,14 @@ final class DemoRun {
         case .waitUntil(let condition, _):
             guard let hit = DemoDriverTargets.holds(condition, in: window) else { return nil }
             plan.detail = hit
+        case .place(let title, let at):
+            guard let moved = DemoDriverTargets.placeable(title, besides: window) else { return nil }
+            plan.detail = "\(type(of: moved)) \(title) at \(DemoDriver.globalRect(moved.frame).map(Int.init))"
+            plan.place(moved, at: at, over: window)
+        case .panel(let answer, let folder, let seconds):
+            guard let panel = DemoDriverTargets.filePanel(over: window) else { return nil }
+            plan.detail = "\(type(of: panel)) at \(DemoDriver.globalRect(panel.frame).map(Int.init))"
+            plan.answer(panel, answer, folder: folder, seconds: seconds)
         }
         plan.time += step.settle
         plan.atoms.append((plan.time, {}))
@@ -373,6 +518,8 @@ final class DemoRun {
         var atoms: [Atom] = []
         /// The first target the step glided to, for the log.
         var detail: String?
+        /// The step's modifiers, carried on its presses, drags and releases (not its glide).
+        var flags: NSEvent.ModifierFlags = []
         weak var run: DemoRun?
 
         init(start: Double, pointer: CGPoint, run: DemoRun) {
@@ -408,6 +555,7 @@ final class DemoRun {
             let total = lengths.last ?? 0
             let samples = max(1, Int((seconds * 60).rounded()))
             let start = time
+            let flags = type == .leftMouseDragged ? self.flags : []
             for i in 1...samples {
                 let linear = Double(i) / Double(samples)
                 let share = eased ? ease(linear) : linear
@@ -416,7 +564,8 @@ final class DemoRun {
                 let final = i == samples
                 atoms.append((at, { [weak run, weak window] in
                     guard let run, let window else { return }
-                    run.movePointer(to: point, window: window, type: type, final: final)
+                    run.movePointer(to: point, window: window, type: type, flags: flags,
+                                    final: final)
                 }))
             }
             time = start + seconds
@@ -426,11 +575,46 @@ final class DemoRun {
         mutating func mouse(_ type: NSEvent.EventType, _ window: NSWindow, after delay: Double,
                             count: Int) {
             time += delay
-            let point = pointer
+            let point = pointer, flags = self.flags
             atoms.append((time, { [weak run, weak window] in
                 guard let run, let window else { return }
-                run.click(type, at: point, window: window, count: count)
+                run.click(type, at: point, window: window, count: count, flags: flags)
             }))
+        }
+
+        /// The step's modifier keys go down before its first press (a `flagsChanged`, as a
+        /// hand pressing Option does, so a view that shows Option's cursor shows it), and
+        /// `release` lifts them after its last release. Nothing without modifiers.
+        mutating func hold(_ window: NSWindow) {
+            let held = flags
+            guard !held.isEmpty else { return }
+            atoms.append((time, { [weak run, weak window] in
+                guard let window else { return }
+                run?.postFlags(held, window: window)
+            }))
+            time += 0.05
+        }
+
+        mutating func release(_ window: NSWindow) {
+            guard !flags.isEmpty else { return }
+            time += 0.05
+            atoms.append((time, { [weak run, weak window] in
+                guard let window else { return }
+                run?.postFlags([], window: window)
+            }))
+        }
+
+        /// A click drawn but not posted: its press and release are logged (`drawn_only`) for
+        /// the cursor file, and nothing reaches the view.
+        mutating func drawnClick() {
+            for (kind, delay) in [("down", 0.06), ("up", 0.12)] {
+                time += delay
+                let point = pointer
+                atoms.append((time, { [weak run] in
+                    run?.record(["kind": kind, "x": Double(point.x), "y": Double(point.y),
+                                 "button": 0, "count": 1, "drawn_only": true])
+                }))
+            }
         }
 
         /// A key press and its release 0.06 s later. A `typed` one carries its character as
@@ -445,32 +629,76 @@ final class DemoRun {
         mutating func menu(_ path: [String], item: (menu: NSMenu, index: Int)) {
             atoms.append((time, { [weak run] in
                 run?.record(["kind": "menu", "path": path])
-                DemoRun.later { item.menu.performActionForItem(at: item.index) }
+                DemoRun.later {
+                    item.menu.performActionForItem(at: item.index)
+                    run?.placeAtOnce()
+                }
             }))
         }
 
-        /// A click on a pop-up button drawn but not posted (posting it would open the menu's
-        /// own tracking loop), then the item chosen as its menu chooses it.
-        mutating func choose(_ item: String, in button: NSPopUpButton) {
-            for (kind, delay) in [("down", 0.06), ("up", 0.12)] {
-                time += delay
-                let point = pointer
-                atoms.append((time, { [weak run] in
-                    run?.record(["kind": kind, "x": Double(point.x), "y": Double(point.y),
-                                 "button": 0, "count": 1, "drawn_only": true])
-                }))
+        /// The window moves at once so its top-left corner sits at `at` (fractions of the run's
+        /// window's content from its top left), and its new frame is logged (`kind: place`).
+        mutating func place(_ moved: NSWindow, at: CGPoint, over window: NSWindow) {
+            atoms.append((time, { [weak run, weak moved, weak window] in
+                guard let run, let moved, let window else { return }
+                let content = window.contentRect(forFrameRect: window.frame)
+                moved.setFrameTopLeftPoint(NSPoint(
+                    x: (content.minX + at.x * content.width).rounded(),
+                    y: (content.maxY - at.y * content.height).rounded()))
+                run.record(["kind": "place", "window": moved.title,
+                            "frame": DemoDriver.globalRect(moved.frame),
+                            "content": DemoDriver.globalRect(content)])
+            }))
+        }
+
+        /// The panel's own Save/Open/Choose (`ok:`) or Cancel, sent outside the run's timer
+        /// callout as a menu step's action is: the answer writes the file and may close a
+        /// sheet. A choose first points the panel at `folder`, and the panel shows it for
+        /// `seconds` (any answer waits that long). Logged as `kind: panel` with the key a hand
+        /// would press (`drawn_only`: nothing is posted), so a chip can say it; the cursor file
+        /// has nothing to draw.
+        mutating func answer(_ panel: NSSavePanel, _ answer: DemoPanelAnswer, folder: URL?,
+                             seconds: Double) {
+            if let folder {
+                atoms.append((time, { [weak panel] in panel?.directoryURL = folder }))
             }
+            time += seconds
+            atoms.append((time, { [weak run, weak panel] in
+                guard let run, let panel else { return }
+                run.record(["kind": "panel", "answer": answer.rawValue, "keys": answer.keys,
+                            "drawn_only": true, "directory": panel.directoryURL?.path ?? "",
+                            "name": panel.nameFieldStringValue,
+                            "class": String(describing: type(of: panel))])
+                // A choose's folder is the answer whatever the panel then selects: with nothing
+                // selected, Choose answers the folder shown, and a panel that ignores `ok:` is
+                // ended below with the same folder.
+                if answer == .choose, let folder { DemoDriver.noteChoice(panel, folder) }
+                DemoRun.later {
+                    if answer == .cancel { panel.cancel(nil) } else { panel.ok(nil) }
+                }
+            }))
+            // On macOS 26 the panel is served out of process, and the first Export take's `ok:`
+            // left it on screen. A panel still up 0.7 s later has its sheet or modal session
+            // ended here, with the URL its folder and name make or the folder a choose showed
+            // (`DemoDriver.endPanel`).
+            atoms.append((time + 0.7, { [weak run, weak panel] in
+                guard let run, let panel, panel.isVisible else { return }
+                let url = DemoDriver.endPanel(panel, answer: answer, folder: folder)
+                run.record(["kind": "panel_forced", "answer": answer.rawValue,
+                            "url": url?.path ?? "", "visible": panel.isVisible])
+            }))
+            time += 0.8
+        }
+
+        /// A click on a pop-up drawn but not posted (posting it would open the menu's own
+        /// tracking loop), then the item chosen as its menu chooses it.
+        mutating func choose(_ item: String, in popUp: DemoDriverTargets.PopUp) {
+            drawnClick()
             time += 0.15
-            atoms.append((time, { [weak run, weak button] in
+            atoms.append((time, { [weak run] in
                 run?.record(["kind": "choose", "item": item])
                 // Later, as a menu step: the action may open a sheet or a modal.
-                DemoRun.later {
-                    guard let button else { return }
-                    button.selectItem(withTitle: item)
-                    if let action = button.action {
-                        NSApp.sendAction(action, to: button.target, from: button)
-                    }
-                }
+                DemoRun.later { popUp.choose(item) }
             }))
         }
 
@@ -532,6 +760,17 @@ final class DemoRun {
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
+    /// A `place` straight after a menu step whose settle is 0 moves the window the menu's action
+    /// just opened in that action's own pass, before the window server shows a frame of it where
+    /// AppKit put it. Left to the next tick, Window ▸ History's panel showed for a frame at the
+    /// screen's bottom left, over the recorded content (2026-12-06).
+    private func placeAtOnce() {
+        guard state == .running, pending.isEmpty, stepIndex < steps.count,
+              case .place(_, _) = steps[stepIndex].action else { return }
+        tick()  // plans the place, now that its window is on screen
+        tick()  // and moves it
+    }
+
     @discardableResult
     private func record(_ entry: [String: Any]) -> Int {
         var entry = entry
@@ -542,31 +781,129 @@ final class DemoRun {
 
     /// One pointer sample. While the app is behind, a sample other than a movement's last is
     /// not posted, as AppKit coalesces a hardware drag; the next one carries the pointer on.
+    /// A sample where the last posted event already was is not posted either: a resting hand
+    /// sends nothing, and Liquify's Bloat dabs only while no drag arrives (`dwellTick`), so a
+    /// stroke held in place posted 60 drags a second and dabbed once (2026-12-06).
+    /// A sample whose successor is already due is stale and not posted either: inside a
+    /// control's tracking loop the dispatch clock sees nothing, so a slider whose every tick
+    /// took 0.47 s (the Layers panel's Opacity over a 16-megapixel Gradient Map) got all 72 of
+    /// a 1.2 s slide's drags queued at once, and the window drew nothing for 34 s
+    /// (Gradient Map take 1, 2026-12-06). A late tick posts only its latest sample, as the
+    /// window server coalesces a hardware drag.
     private func movePointer(to point: CGPoint, window: NSWindow, type: NSEvent.EventType,
-                             final: Bool) {
+                             flags: NSEvent.ModifierFlags, final: Bool) {
         pointer = point
-        if !final && clock.isBehind(now: DemoDriver.hostNow()) { return }
+        let now = DemoDriver.hostNow()
+        let stale = pending.first.map { $0.at <= now } ?? false
+        if !final && (point == lastPosted || stale || clock.isBehind(now: now)) { return }
         let index = record(["kind": "move", "x": Double(point.x), "y": Double(point.y)])
-        post(type, at: point, window: window, count: type == .mouseMoved ? 0 : 1, entry: index)
+        post(type, at: point, window: window, count: type == .mouseMoved ? 0 : 1, flags: flags,
+             entry: index)
     }
 
-    private func click(_ type: NSEvent.EventType, at point: CGPoint, window: NSWindow, count: Int) {
-        let index = record(["kind": type == .leftMouseDown ? "down" : "up", "x": Double(point.x),
-                            "y": Double(point.y), "button": 0, "count": count])
-        post(type, at: point, window: window, count: count, entry: index)
+    private func click(_ type: NSEvent.EventType, at point: CGPoint, window: NSWindow, count: Int,
+                       flags: NSEvent.ModifierFlags) {
+        var entry: [String: Any] = ["kind": type == .leftMouseDown ? "down" : "up",
+                                    "x": Double(point.x), "y": Double(point.y), "button": 0,
+                                    "count": count]
+        if !flags.isEmpty { entry["modifiers"] = Self.names(flags) }
+        post(type, at: point, window: window, count: count, flags: flags, entry: record(entry))
     }
 
     private func post(_ type: NSEvent.EventType, at point: CGPoint, window: NSWindow, count: Int,
-                      entry: Int) {
+                      flags: NSEvent.ModifierFlags, entry: Int) {
+        lastPosted = point
         let location = window.convertPoint(fromScreen: DemoDriver.screenPoint(point))
         let pressed = type == .leftMouseDown || type == .leftMouseDragged
         guard let event = NSEvent.mouseEvent(
-            with: type, location: location, modifierFlags: [],
+            with: type, location: location, modifierFlags: flags,
             timestamp: clock.stamp(logIndex: entry), windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: count,
             pressure: pressed ? 1 : 0)
         else { return }
         NSApp.postEvent(event, atStart: false)
+    }
+
+    /// The modifier keys as a hand presses them: one `flagsChanged` with these flags down
+    /// (none: all up), on the key of the first one, to the window's first responder. The
+    /// presses themselves carry the flags too, which is what a view reads at mouse-down.
+    private func postFlags(_ flags: NSEvent.ModifierFlags, window: NSWindow) {
+        let codes: [(NSEvent.ModifierFlags, CGKeyCode, CGEventFlags)] = [
+            (.command, 55, .maskCommand), (.shift, 56, .maskShift),
+            (.option, 58, .maskAlternate), (.control, 59, .maskControl),
+        ]
+        let held = (flags.isEmpty ? lastFlags : flags)
+        guard let code = codes.first(where: { held.contains($0.0) })?.1,
+              let source = CGEventSource(stateID: .privateState),
+              let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: !flags.isEmpty)
+        else { return }
+        cg.type = .flagsChanged
+        cg.flags = CGEventFlags(codes.filter { flags.contains($0.0) }.map { $0.2 })
+        lastFlags = flags
+        guard let event = NSEvent(cgEvent: cg) else { return }
+        NSApp.postEvent(event, atStart: false)
+    }
+
+    private static func names(_ flags: NSEvent.ModifierFlags) -> [String] {
+        [(NSEvent.ModifierFlags.command, "cmd"), (.shift, "shift"), (.option, "opt"),
+         (.control, "ctrl")].filter { flags.contains($0.0) }.map { $0.1 }
+    }
+
+    // MARK: - Dialogs
+
+    /// An app-modal window the run meets that reaches past the recorded content is centred
+    /// over it once (`DemoDriver.placeModal`, which does nothing before `demo_prepare`): AppKit
+    /// puts an `NSAlert` (Snapshots' New… name question) on the screen, not over the window,
+    /// and a take records only the window's content (DV-6). A card that centred itself is
+    /// inside already and is left alone. The move is logged as `kind: place`.
+    private func centreModal(over window: NSWindow) {
+        guard let modal = NSApp.modalWindow, modal !== window, modal.sheetParent == nil,
+              modal.isVisible, !centred.contains(modal.windowNumber)
+        else { return }
+        centred.insert(modal.windowNumber)
+        let content = window.contentRect(forFrameRect: window.frame)
+        let before = modal.frame
+        guard !content.contains(before) else { return }
+        DemoDriver.placeModal(modal)
+        guard modal.frame != before else { return }
+        record(["kind": "place", "window": modal.title, "modal": true,
+                "from": DemoDriver.globalRect(before), "frame": DemoDriver.globalRect(modal.frame),
+                "content": DemoDriver.globalRect(content)])
+    }
+
+    /// Every sheet, modal window or floating panel (`panel` true: Styles, which may sit
+    /// outside the recorded content) in front of the run's window, once its frame has held still
+    /// for 0.2 s (a sheet slides in): its title, controller, frame and the window's content
+    /// rect, and how far it reaches past each content edge (positive: past it). A take crops
+    /// its recording to that content (DV-6), so a dialog past the bottom loses its buttons on
+    /// camera; the builder lists these rows in report.json (`dialog_overflows`). A frame that
+    /// settles somewhere new (Hue/Saturation grows when a band is picked) is logged again.
+    private func noteDialogs(_ window: NSWindow, now: Double) {
+        let content = window.contentRect(forFrameRect: window.frame)
+        var seen: Set<Int> = []
+        for dialog in DemoDriverTargets.dialogs(over: window) {
+            let number = dialog.windowNumber
+            seen.insert(number)
+            let frame = dialog.frame
+            guard let known = dialogs[number], known.frame == frame else {
+                dialogs[number] = (frame, now, false)
+                continue
+            }
+            guard !known.logged, now - known.since >= 0.2 else { continue }
+            dialogs[number]?.logged = true
+            let controller = dialog.windowController.map { "\(type(of: $0))" }
+                ?? dialog.contentViewController.map { "\(type(of: $0))" } ?? "\(type(of: dialog))"
+            let past: [String: Double] = [
+                "bottom": Double(content.minY - frame.minY), "top": Double(frame.maxY - content.maxY),
+                "left": Double(content.minX - frame.minX), "right": Double(frame.maxX - content.maxX),
+            ]
+            record(["kind": "dialog", "title": dialog.title, "controller": controller,
+                    "modal": dialog === NSApp.modalWindow,
+                    "panel": dialog.sheetParent == nil && dialog !== NSApp.modalWindow,
+                    "frame": DemoDriver.globalRect(frame),
+                    "content": DemoDriver.globalRect(content), "past": past])
+        }
+        dialogs = dialogs.filter { seen.contains($0.key) }
     }
 
     private func press(_ key: DemoKey, down: Bool, typed: Bool) {

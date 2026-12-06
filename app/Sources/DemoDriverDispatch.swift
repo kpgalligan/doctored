@@ -82,8 +82,10 @@ final class DemoDispatchClock {
     /// a text field had taken the first responder and handed it to the window, and stayed
     /// where the last stroke ended (Layer Masks take 2, 2026-12-05). The run's own move is
     /// handed to the owner under it, with exits and entries, as the window server would hand
-    /// it; the first responder still gets it through ordinary dispatch, so an owner that is
-    /// the first responder is not sent the move twice.
+    /// it. Ordinary dispatch gives a move to the first responder only in a window that
+    /// accepts mouse-moved events, and no Doctored window does: after a click on the canvas
+    /// made it the first responder, the outline stayed at the click (Spot Healing and Clone
+    /// Stamp take 1, 2026-12-06). So the owner is skipped only when dispatch reaches it.
     private func deliverHover(_ event: NSEvent) {
         guard let window = event.window, let content = window.contentView else { return }
         var view = content.hitTest(event.locationInWindow)
@@ -97,7 +99,8 @@ final class DemoDispatchClock {
             }
             Self.hovered = view
         }
-        if let view, view !== window.firstResponder { view.mouseMoved(with: event) }
+        let dispatched = window.acceptsMouseMovedEvents && view === window.firstResponder
+        if let view, !dispatched { view.mouseMoved(with: event) }
     }
 
     private static func tracksMoves(_ view: NSView) -> Bool {

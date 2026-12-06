@@ -142,6 +142,8 @@ def beats(width, height):
 
 STORY = {
     "slug": "curves",
+    "format": "long",
+    "pages": ["curves"],  # the public-docs/screens pages it belongs on
     "photo": "misty-hills.jpg",
     "captions": True,
     "title": {

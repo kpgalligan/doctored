@@ -57,6 +57,15 @@ extension AgentServer {
         let window = try demoWindow(a)
         do {
             let steps = try DemoStep.parse(a["steps"])
+            // A choose's folder becomes what Batch reads or writes, so it passes the same
+            // guard as a tool's path argument (it sits inside a step, where the catalog's
+            // declaration check does not look).
+            for (index, step) in steps.enumerated() {
+                if case .panel(_, let folder?, _) = step.action {
+                    try AgentPathGuard.shared.check(folder.path, access: .write,
+                                                    argument: "steps[\(index)].folder")
+                }
+            }
             let start = try a["start"].map { try DemoTarget.point($0, step: 0, name: "start") }
             let run = try DemoRun.start(steps: steps, window: window, start: start)
             return try jsonResult(["ok": true, "run": run.id, "steps": steps.count,

@@ -167,6 +167,8 @@ def beats(width, height):
 
 STORY = {
     "slug": "generative-fill",
+    "format": "long",
+    "pages": ["generative-fill"],  # the public-docs/screens pages it belongs on
     "photo": "misty-hills.jpg",
     "cloud": ["gemini"],  # the take reaches Gemini with copies of the owner's key and consent
     "captions": True,

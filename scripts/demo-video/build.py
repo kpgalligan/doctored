@@ -5,8 +5,9 @@
     python3 scripts/demo-video/build.py curves --reuse    # assemble the last good take again
     python3 scripts/demo-video/build.py curves --plan     # voice the lines and time them; no take
 
-A storyboard (scripts/demo-video/stories/<name>.py) is a title, an explainer drawn as motion
-graphics, the app beats (narration plus demo-driver steps) and an outro. The build:
+A storyboard (scripts/demo-video/stories/<name>.py; how to write one: STYLE.md) is a title, an
+explainer drawn as motion graphics (a "short" video may have none), the app beats (narration
+plus demo-driver steps) and an outro. The build:
 
 1. speaks every line first (`voice.py`: macOS `say`, or ElevenLabs with --voice
    elevenlabs:<voice id>), so each beat's length is known before recording;
@@ -16,7 +17,9 @@ graphics, the app beats (narration plus demo-driver steps) and an outro. The bui
    until its narration has room. The take waits for --idle seconds without hardware input
    first, and any input during it spoils it: it is taken again, up to --attempts times.
    A story's `cloud` providers get copies of the person's key and consent for the take
-   (`take.lend_cloud`), and a wait step's `cut` comes out of the recording (`wait_cuts`);
+   (`take.lend_cloud`), and a wait step's `cut` comes out of the recording (`wait_cuts`).
+   A story's `document` opens instead of the photo, and its `setup` MCP calls run before the
+   recording (DV-20);
 3. assembles the cut in another private Frame Job: the title card, the explainer on its
    backdrop, the recording cropped to the window's content with the pointer, clicks and
    zooms drawn from the runs' log (`fjcursor.py`), a chip for every menu the take chose,
@@ -56,7 +59,7 @@ import voice  # noqa: E402
 from framejob import FrameJob, ticks  # noqa: E402
 from mcp_client import remove_scratch  # noqa: E402
 
-VIDEOS = Path(os.environ.get("DR_DEMO_VIDEOS", "~/devel/doctored-videos")).expanduser()
+VIDEOS = take.VIDEOS
 GRAPHICS = HERE / "graphics"
 OWNER_DOMAIN = "com.kgalligan.Doctored"
 
@@ -68,6 +71,12 @@ CHIP = {"x": 96, "y": 190, "align": "left"}  # 1080-line units: over the canvas,
 # chosen by ear from six auditions, 2026-12-05. `--voice say` is the free fallback.
 HOUSE_VOICE = "elevenlabs:XrExE9yKIg1WjnnlVkGX"
 BUILDER_KEYS = ("chip", "cut", "expect")  # step keys the builder reads and the driver never sees
+# A story's `format`: "long" (90-110 s: title, 2-3 explainer beats, app beats, outro) or
+# "short" (30-60 s: title, at most one explainer beat, 2-4 app beats, outro;
+# scripts/demo-video/STYLE.md). The least seconds of each format's title card, and the
+# length each format aims at, which --plan checks its estimate against:
+INTRO_FLOOR = {"long": 4.5, "short": 3.0}
+FORMAT_SECONDS = {"long": (90, 110), "short": (30, 60)}
 
 
 def log(*parts):
@@ -88,7 +97,10 @@ def plan(story, beats, work, spec):
     app beat's least length."""
     voices = str(work / "voice")
     story["_intro_wav"], spoken = voice.speak(story["intro"], voices, spec)
-    story["_intro_len"] = max(4.5, spoken + VOICE_LEAD + 0.9)
+    # A short video's title card may be briefer: 3 s still clears the take's first beat,
+    # about 1.8 s into the recording (the screen clip starts CARD_OVERLAP before the beat).
+    floor = INTRO_FLOOR.get(story["format"], INTRO_FLOOR["long"])
+    story["_intro_len"] = max(floor, spoken + VOICE_LEAD + 0.9)
     at = 0.0
     for beat in story["explain"]:
         beat["_wav"], beat["_vo"] = voice.speak(beat["say"], voices, spec)
@@ -99,21 +111,30 @@ def plan(story, beats, work, spec):
     for beat in beats:
         beat["_wav"], beat["_vo"] = voice.speak(beat["say"], voices, spec)
         beat["_floor"] = max(VOICE_LEAD + beat["_vo"] + beat.get("tail", 0.7), beat.get("min", 0))
+        # The recording's length counts every wait in full; the cut's, a cut wait as its keep.
         beat["_estimate"] = max(beat["_floor"], sum(step_seconds(s) for s in beat["steps"]))
+        beat["_cut_estimate"] = max(beat["_floor"],
+                                    sum(step_seconds(s, cut=True) for s in beat["steps"]))
     story["_outro_wav"], spoken = voice.speak(story["outro"]["say"], voices, spec)
     story["_outro_len"] = max(4.0, spoken + VOICE_LEAD + 1.4)
 
 
-def step_seconds(step):
+def step_seconds(step, cut=False):
     """A generous guess at a step's length: its own seconds, its settle and a glide. A wait
     for work the take cannot time, such as a cloud provider's pictures, says how long it
     expects to wait (`expect`, the builder's own key), so the recording is long enough; a
-    `type` step adds its text at its rate."""
+    `type` step adds its text at its rate. With `cut`, a wait that carries `cut` counts only
+    the seconds it keeps (`wait_cuts`), as the video will: --plan's length check counted
+    Develop's eight cut waits in full and called a 105 s cut 177 s. A cut wait under the
+    narration loses less, which the beat's narration floor already covers."""
     if "cue" in step:
         return 1.0
     extra = 0.0 if step["action"] in ("wait", "key", "menu") else 0.9
     typing = len(step.get("text", "")) / step.get("rate", 10) if step["action"] == "type" else 0
-    return step.get("seconds", 0) + step.get("expect", 0) + typing + step.get("settle", 0.3) + extra
+    expect = step.get("expect", 0)
+    if cut and "cut" in step:
+        expect = min(expect, step["cut"].get("keep", 1.5))
+    return step.get("seconds", 0) + expect + typing + step.get("settle", 0.3) + extra
 
 
 # --------------------------------------------------------------- recording
@@ -124,16 +145,20 @@ def owner_prefs():
     return plistlib.loads(out.stdout) if out.returncode == 0 and out.stdout else {}
 
 
-def segments(beat):
+def segments(beat, folders=None):
     """A beat's steps split at its cues: [(cue or None, lead, steps)]. A cue step,
     `{"cue": "words", "lead": seconds}`, is the builder's own: the steps after it start when
-    the narration reaches those words (less `lead`, 0.15 s by default)."""
+    the narration reaches those words (less `lead`, 0.15 s by default). A panel step's
+    `folder` is changed to the absolute path `folders` maps it to (`panel_folders`)."""
     out = [(None, 0.0, [])]
     for step in beat["steps"]:
         if "cue" in step:
             out.append((step["cue"], step.get("lead", 0.15), []))
         else:  # a step's `chip`, `cut` and `expect` are the builder's own too (assemble)
-            out[-1][2].append({k: v for k, v in step.items() if k not in BUILDER_KEYS})
+            sent = {k: v for k, v in step.items() if k not in BUILDER_KEYS}
+            if sent.get("action") == "panel" and "folder" in sent:
+                sent["folder"] = str((folders or {})[sent["folder"]])
+            out[-1][2].append(sent)
     if not out[0][2]:  # a beat that opens on a cue still needs a run to mark its start
         out[0] = (None, 0.0, [{"action": "wait", "seconds": 0, "settle": 0}])
     return [seg for seg in out if seg[2]]
@@ -146,14 +171,81 @@ def wait_for_idle(seconds):
         time.sleep(0.25)
 
 
-def record_once(fj, client, photo, beats, work, view, content):
+def setup_arguments(entry):
+    """A `setup` entry's MCP arguments, with a relative `path` resolved in the photos folder."""
+    args = dict(entry.get("args", {}))
+    if isinstance(args.get("path"), str) and not os.path.isabs(args["path"]):
+        args["path"] = str(VIDEOS / "photos" / args["path"])
+    return args
+
+
+EXPORTS = "$EXPORTS"  # a panel step's folder: the take's own Exports folder
+
+
+def panel_names(beats):
+    """Every `folder` a panel step names: a folder in the photos folder, or EXPORTS."""
+    return sorted({s["folder"] for b in beats for s in b["steps"]
+                   if s.get("action") == "panel" and "folder" in s})
+
+
+def panel_folders(beats, folder, exports):
+    """The absolute folders a take's panel steps choose, by the name a story gives (`panel
+    {answer: "choose", folder}`, the builder's to resolve: the driver runs inside the app and
+    knows neither folder): EXPORTS is the take's Exports folder (`take.exports_folder`, emptied
+    before each attempt, so report.json's take.exports lists what the run wrote), and any other
+    name a folder in the photos folder, copied afresh into the take's private folder at each
+    attempt, so neither the open panel nor a readout shows a path under the person's home."""
+    out = {}
+    for name in panel_names(beats):
+        if name == EXPORTS:
+            out[name] = Path(exports)
+            continue
+        copy = Path(folder) / "panels" / Path(name).name
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(VIDEOS / "photos" / name, copy)  # makes "panels" the first time
+        out[name] = copy
+    return out
+
+
+def open_ids(client):
+    return {d["id"] for d in client.call("list_documents")["documents"]}
+
+
+def record_once(fj, client, photo, beats, work, view, content, setup=(), exports=None,
+                extra=(), folders=None):
     """One attempt: opens the photo, records, runs every beat. Answers the take, or raises.
     `view` is the story's set_view arguments (fit by default) and `content` the window's
     content size in points (the story's `content`, 1280 x 720 by default). A camera RAW opens
-    with the camera's own settings, as an agent open does (no Develop card)."""
+    with the camera's own settings, as an agent open does (no Develop card). `photo` is what
+    opens: the story's `document` when it names one. `setup` is the story's MCP calls made
+    once it is open, before the recording (`{"tool", "args"}`: a title layer, a placed photo);
+    a failing call fails the attempt, and each attempt reopens and sets up again. `exports` is
+    the take's Exports folder (`take.exports_folder`), emptied first and listed after, so a
+    retake's save panel meets no file to replace.
+
+    `extra` is the story's `open` as [(name, path, view)]: documents opened after the setup and
+    before the first window is prepared, so they wait behind it. A beat's `document` moves its
+    runs and every later beat's to another document: an `open` entry's name, or "new", the
+    document that appeared since the last switch (a merge's result, which the driver opened on
+    the recorded window's frame). The builder sets that document's view and prepares its
+    window, which then takes the recorded frame and the front, so the crop stays put.
+    `folders` maps a panel step's folder names to absolute paths (`panel_folders`). Every
+    document the attempt opened, a step's new ones included, is closed at its end."""
+    if exports is not None:
+        for old in Path(exports).glob("*"):
+            if old.is_file():
+                old.unlink()
+    known = open_ids(client)  # documents a failed close left open are no beat's "new"
     opened = client.call("open_document", path=str(photo))
     document = opened["document"]["id"]
+    documents = {photo.name: document}  # every document a beat runs on, by its label
     try:
+        for entry in setup:
+            client.call(entry["tool"], document_id=document, **setup_arguments(entry))
+        views = {}
+        for name, path, extra_view in extra:
+            documents[name] = client.call("open_document", path=str(path))["document"]["id"]
+            views[name] = extra_view
         window = take.prepare(client, document, content)
         client.call("set_view", document_id=document, **view)
         time.sleep(0.6)
@@ -161,12 +253,13 @@ def record_once(fj, client, photo, beats, work, view, content):
         where = {"display": 0 if window["screen"]["frame"][:2] == [0, 0] else 1}
         log(f"recording {seconds} s of display {where['display']}")
         resets, sampling = [], [True]
+        screen = window["screen"]["frame"]
 
-        def sample():  # hardware input (or a user-activity assertion) resets the idle clock
-            start, previous = time.monotonic(), take.idle_seconds()
+        def sample():  # input that can reach the take; a pointer elsewhere does not count
+            start, previous = time.monotonic(), take.take_input_seconds(screen)
             while sampling[0]:
                 time.sleep(0.1)
-                now = take.idle_seconds()
+                now = take.take_input_seconds(screen)
                 if now < previous - 0.05:
                     resets.append(round(time.monotonic() - start, 1))
                 previous = now
@@ -185,8 +278,24 @@ def record_once(fj, client, photo, beats, work, view, content):
         try:
             time.sleep(WARMUP)
             for beat in beats:
+                if beat.get("document"):
+                    label = beat["document"]
+                    if label == "new":
+                        fresh = sorted(open_ids(client) - known - set(documents.values()))
+                        if not fresh:
+                            failure = f"{beat['name']}: no new document to move to"
+                            log(f"run failed: {failure}")
+                            break
+                        label = "new" if "new" not in documents else f"new {len(documents)}"
+                        documents[label] = fresh[-1]
+                    document = documents[label]
+                    # The view first, while the window may still be behind; then the recorded
+                    # frame and the front.
+                    client.call("set_view", document_id=document, **views.get(label, view))
+                    take.prepare(client, document, content)
+                    log(f"beat {beat['name']!r} runs on {label} (document {document})")
                 start, cursor = None, 0
-                for cue, lead, steps in segments(beat):
+                for cue, lead, steps in segments(beat, folders):
                     if cue is not None:
                         at, cursor = voice.word_time(beat["_wav"], beat["say"], beat["_vo"], cue,
                                                      cursor)
@@ -210,6 +319,7 @@ def record_once(fj, client, photo, beats, work, view, content):
                     pointer = status["pointer"]
                     if status["state"] != "done":
                         failure = f"{beat['name']}: {status.get('failure')}"
+                        log(f"run failed: {failure}")
                         break
                 if failure:
                     break
@@ -225,18 +335,38 @@ def record_once(fj, client, photo, beats, work, view, content):
             sampler.join()
         if isinstance(recording.result, Exception):
             raise recording.result
-        history = client.call("list_history", document_id=document)
+        # Every document a beat ran on (a merge adds no step to its source, by design).
+        histories = {label: [s["name"] for s in client.call(
+            "list_history", document_id=doc)["states"]] for label, doc in documents.items()}
+        written = sorted(p.name for p in Path(exports).glob("*")) if exports is not None else []
         return {"window": window, "recording": recording.result, "marks": marks,
                 "log": entries, "failure": failure, "resets": resets,
-                "history": [s["name"] for s in history["states"]], "seconds": seconds}
+                "history": histories[photo.name], "histories": histories, "seconds": seconds,
+                "exports": written}
     finally:
-        client.call("close_document", document_id=document, discard_changes=True)
+        # Every document this attempt opened, a step's too (Build Sheet's untitled sheet, a
+        # merge's result), so a retake does not stack them up; a dirty one closes only with
+        # discard_changes under recorded alerts. A failed run can leave a sheet up, which
+        # refuses the close; that refusal must not hide the run's own failure (the first
+        # Export take lost it so).
+        try:
+            leftover = open_ids(client) - known
+        except Exception as error:  # the app may be gone; close what is known
+            log(f"list_documents failed: {error}")
+            leftover = set(documents.values())
+        for doc in sorted(leftover, reverse=True):
+            closed = client.rpc("tools/call", {"name": "close_document", "arguments": {
+                "document_id": doc, "discard_changes": True}})
+            if closed.get("isError"):
+                log(f"close_document {doc} refused: {closed['content'][0]['text']}")
 
 
 def record(story, beats, photo, work, idle, attempts):
     folder = Path(tempfile.mkdtemp(prefix="demo-video-"))
     fj = app = socket = copy = None
     before = owner_prefs()
+    store = take.models_store() if story.get("models") else None
+    store_before = take.store_state(store) if store else {}
     try:
         copy, exe = take.demo_copy(folder)
         fj = FrameJob(work / "framejob-take.log")
@@ -245,14 +375,39 @@ def record(story, beats, photo, work, idle, attempts):
         # key and consent, and only that provider leaves the dead port (DV-16).
         live = take.lend_cloud(folder, story.get("cloud", []))
         # A 48-megapixel RAW needs more than the 2 GiB test pin: a story names its limit.
+        # A model-backed story (Remove, sky, depth, neural filters) runs on the read-only
+        # store of every catalogue model and the sky library (`take.models_store`).
+        # A story whose beat answers an alert itself (Snapshots' New… asks for a name) says
+        # `"alerts": "show"`: the take then leaves DR_AUTOMATION_ALERTS out (DV-21).
         app, client, socket = take.launch_doctored(
-            folder, exe, live, int(story.get("working_limit_gib", 2) * (1 << 30)))
+            folder, exe, live, int(story.get("working_limit_gib", 2) * (1 << 30)),
+            models=story.get("models", False), alerts=story.get("alerts", "record"))
         content = tuple(story.get("content", (take.CONTENT_W, take.CONTENT_H)))
+        # A story that needs layers a photo lacks opens a prepared document (`document`, in
+        # the photos folder), made by the story's `make_document(client, photo, out)` on the
+        # take's own instance the first time it is missing.
+        opens = photo
+        if story.get("document"):
+            opens = VIDEOS / "photos" / story["document"]
+            if not opens.exists():
+                log(f"making {opens.name} (the story's make_document)")
+                story["make_document"](client, photo, opens)
+        # The story's `open`: more documents a beat's `document` moves the runs to, each
+        # with its view (the story's by default), made by its `make(client, out)` when missing.
+        extra = []
+        for entry in story.get("open", ()):
+            path = VIDEOS / "photos" / entry["path"]
+            if not path.exists():
+                log(f"making {entry['path']} (its open entry's make)")
+                entry["make"](client, path)
+            extra.append((entry["path"], path, entry.get("view", story.get("view", {"fit": True}))))
         result = None
         for attempt in range(1, attempts + 1):
             wait_for_idle(idle)
-            result = record_once(fj, client, photo, beats, work, story.get("view", {"fit": True}),
-                                 content)
+            exports = take.exports_folder(folder)
+            result = record_once(fj, client, opens, beats, work, story.get("view", {"fit": True}),
+                                 content, setup=story.get("setup", ()), exports=exports,
+                                 extra=extra, folders=panel_folders(beats, folder, exports))
             result["attempt"] = attempt
             if not result["resets"]:
                 break
@@ -260,6 +415,8 @@ def record(story, beats, photo, work, idle, attempts):
         if result["resets"]:
             raise RuntimeError(f"every take had input during it; the last at {result['resets']} s")
         if result["failure"]:
+            with open(work / "run-log-failed.json", "w") as f:  # what the failed run did
+                json.dump(result["log"], f)
             raise RuntimeError(f"the run failed: {result['failure']}")
         recording = result["recording"]
         if result["marks"][-1]["end"] * 1e6 > anchor_of(recording) + recording["duration"] / 600_000 * 1e6:
@@ -282,16 +439,87 @@ def record(story, beats, photo, work, idle, attempts):
         shutil.rmtree(folder, ignore_errors=True)
     after = owner_prefs()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    # The model store is read only to a take: any file it added or changed is named here.
+    store_after = take.store_state(store) if store else {}
+    store_changed = sorted(k for k in set(store_before) | set(store_after)
+                           if store_before.get(k) != store_after.get(k))
     segment = result["recording"]["segments"][0]
     saved = {"movie": result["recording"]["path"], "cursor_base": segment.get("cursor_path"),
              "cursor_problem": segment.get("cursor_problem"), "window": result["window"],
-             "marks": result["marks"], "history": result["history"], "attempt": result["attempt"],
-             "recorded_seconds": result["seconds"], "owner_prefs_changed": changed}
+             "marks": result["marks"], "history": result["history"],
+             "histories": result["histories"], "attempt": result["attempt"],
+             "recorded_seconds": result["seconds"], "owner_prefs_changed": changed,
+             "models_store_changed": store_changed, "exports": result["exports"]}
     with open(work / "run-log.json", "w") as f:
         json.dump(result["log"], f)
     with open(work / "take.json", "w") as f:
         json.dump(saved, f, indent=1)
     return saved
+
+
+def focus_points(run_log, start, end, on_moves=False, presses=False):
+    """The global points a beat's `focus` centres on, from the run log between host times
+    `start` and `end`: a stroke's pointer between its press and release (the glide to its
+    start is logged after the step too, from wherever the last step left the pointer), or for
+    `on_moves` where each `move` step's glide came to rest, its last position before the next
+    step's row. `presses` (a focus's "on": "presses") also takes every drag's and click's
+    pointer from its press to its release, the press included: Free Transform's ⌘-drags on
+    the corners are drags, not strokes."""
+    pressing = ("stroke", "drag", "click") if presses else ("stroke",)
+    points, stroke, pressed, moving, rest = [], False, False, False, None
+    for entry in run_log:
+        if not start <= entry["t"] <= end:
+            continue
+        if entry["kind"] == "step":
+            if rest:
+                points.append(rest)
+            rest = None
+            moving = on_moves and entry.get("action") == "move"
+            stroke, pressed = not on_moves and entry.get("action") in pressing, False
+        elif entry["kind"] in ("down", "up"):
+            pressed = stroke and entry["kind"] == "down"
+            if pressed and presses:
+                points.append((entry["x"], entry["y"]))
+        elif entry["kind"] == "move" and moving:
+            rest = (entry["x"], entry["y"])
+        elif entry["kind"] == "move" and pressed:
+            points.append((entry["x"], entry["y"]))
+    if rest:
+        points.append(rest)
+    return points
+
+
+def dialog_report(run_log):
+    """The sheets and modal windows the take showed, from the run's `dialog` rows (one each
+    time a dialog's frame holds still): one row per dialog and size, with its height and how
+    far it reached past each edge of the recorded content (points, positive: past it). The
+    second list keeps those taller or wider than the content or past an edge by more than a
+    point, or taller than the default content (take.CONTENT_H, 720 pt) though the story recorded
+    more: what a take agent reports as dialog-too-tall, since a default window loses that part."""
+    rows = {}
+    for entry in run_log:
+        if entry["kind"] != "dialog":
+            continue
+        _, _, width, height = entry["frame"]
+        _, _, content_w, content_h = entry["content"]
+        past = {edge: round(value, 1) for edge, value in entry["past"].items()}
+        # A floating panel (Styles: `panel`) is listed too, since one outside the recorded
+        # content is off camera; it is no dialog, so only an edge it crosses counts.
+        panel = entry.get("panel", False)
+        row = {"title": entry["title"] or entry["controller"], "controller": entry["controller"],
+               "modal": entry["modal"], "panel": panel,
+               "width": round(width), "height": round(height),
+               "content": [round(content_w), round(content_h)], "past": past,
+               "too_tall": not panel and height > content_h + 1,
+               "too_wide": not panel and width > content_w + 1,
+               "taller_than_default": not panel and height > take.CONTENT_H + 1}
+        key = (row["title"], row["controller"], row["width"], row["height"])
+        if key not in rows or max(past.values()) > max(rows[key]["past"].values()):
+            rows[key] = row
+    dialogs = list(rows.values())
+    overflows = [d for d in dialogs if d["too_tall"] or d["too_wide"] or d["taller_than_default"]
+                 or any(value > 1 for value in d["past"].values())]
+    return dialogs, overflows
 
 
 def anchor_of(recording):
@@ -325,6 +553,45 @@ def captions(lines, path):
         for i, (a, b, text) in enumerate(cues, 1):
             f.write(f"{i}\n{stamp(a)} --> {stamp(b - 0.04)}\n{text}\n\n")
     return path
+
+
+def place_captions(fj, beats, marks, on_timeline):
+    """Moves the caption cues that start inside a beat with a `caption` key (the builder's
+    own): set_video's `x` and `y` (1080-line units from the frame's centre; the Caption
+    preset sits at 0, 410) and set_text's `width` (the wrap width, 1536 by default). A tall
+    sheet reaches down to where the captions sit, so its beats put them beside it: Sky
+    Replacement's Cancel and OK were under the bar as the line said "Click OK"."""
+    placed = [(on_timeline(m["start"]), on_timeline(m["end"]), b["caption"])
+              for b, m in zip(beats, marks) if b.get("caption")]
+    if not placed:
+        return
+    project = fj.call("get_project")["project"]
+    named = {t["id"] for t in project["tracks"] if t.get("name") == "Captions"}
+    cues = [c for c in project.get("clips", []) if c.get("track") in named]
+    for start, end, where in placed:
+        inside = [c["id"] for c in cues if ticks(start) <= c.get("start", -1) < ticks(end)]
+        if not inside:
+            log(f"caption placement: no cue starts between {start:.1f} and {end:.1f} s")
+            continue
+        video = {k: where[k] for k in ("x", "y") if k in where}
+        if video:
+            fj.call("set_video", clips=inside, patch=video)
+        if "width" in where:
+            fj.call("set_text", clips=inside, patch={"width": where["width"]})
+        log(f"caption placement: {len(inside)} cue(s) at {start:.1f}-{end:.1f} s moved to {where}")
+
+
+def mark_fractions(beat, words, start, seconds):
+    """An explainer overlay's `mark_words` (the builder's own key) as its graphic's `marks`
+    prop: for each of the words, in order, the fraction of the overlay's clip (`start` seconds
+    into the beat, `seconds` long) where the narration begins to speak it, read from the voice's
+    character timestamps. A share-of-characters estimate lit Editor Tour's last label after its
+    line had ended."""
+    at, out = 0, []
+    for word in words:
+        spoken, at = voice.word_time(beat["_wav"], beat["say"], beat["_vo"], word, at)
+        out.append(round(min(max((VOICE_LEAD + spoken - start) / seconds, 0.0), 1.0), 3))
+    return ",".join(str(m) for m in out)
 
 
 def wait_cuts(beats, marks, run_log):
@@ -440,8 +707,10 @@ def assemble(story, beats, saved, work, out):
         if cuts:
             uncut = [[ticks(app_at + a - first), ticks(app_at + b - first)] for a, b, _, _ in cuts]
             fj.call("ripple_delete_ranges", ranges=uncut)
-        pieces = [c["id"] for t in fj.call("get_project")["project"]["tracks"] if t["id"] == screen
-                  for c in t.get("clips", [])] or [clip]
+        # get_project lists clips at the top level, each naming its track (tracks hold no
+        # clips), so a cut's later pieces are found there.
+        pieces = [c["id"] for c in fj.call("get_project")["project"].get("clips", [])
+                  if c.get("track") == screen] or [clip]
         # Zooms planned from the clicks, only over the beats that want them: a beat in a sheet
         # keeps the whole window, so the photo the sheet changes stays in the picture.
         ranges = []
@@ -461,8 +730,12 @@ def assemble(story, beats, saved, work, out):
         # A beat's `focus`, {"scale", "beats"}, zooms in on the strokes its runs drew over
         # that many beats from its start, holds and zooms back: Select and Mask's preview is
         # too small at 1080p to show a refined edge, and auto_zoom chases controls (DV-14).
+        # With "on": "moves" it centres on where each `move` step's glide came to rest
+        # instead: the status bar's 10 pt type is a tour's detail, and nothing strokes there.
+        # With "on": "presses" it takes every drag's and click's press-to-release path too.
         clip_start = app_at - CARD_OVERLAP  # trim_start above: clip time 0
         middle = (left + cw * ppp / 2, top + ch * ppp / 2)  # the cropped rect's centre
+        focus_out = {}  # beat index -> timeline time its focus starts to zoom back out
         for index, (beat, mark) in enumerate(zip(beats, marks)):
             focus = beat.get("focus")
             if not focus:
@@ -470,20 +743,13 @@ def assemble(story, beats, saved, work, out):
             if cuts:  # its zoom actions are placed in the uncut clip's own time
                 raise RuntimeError(f"beat {beat['name']!r}: focus and a cut wait in one story")
             end = marks[index + focus.get("beats", 1) - 1]["end"]
-            # A stroke's pointer between its press and release; the glide to its start is
-            # logged after the step too, from wherever the last step left the pointer.
-            stroked, stroke, pressed = [], False, False
-            for entry in run_log:
-                if not mark["start"] <= entry["t"] <= end:
-                    continue
-                if entry["kind"] == "step":
-                    stroke, pressed = entry.get("action") == "stroke", False
-                elif entry["kind"] in ("down", "up"):
-                    pressed = stroke and entry["kind"] == "down"
-                elif pressed and entry["kind"] == "move":
-                    stroked.append(((entry["x"] - sx) * ppp, (entry["y"] - sy) * ppp))
+            on_moves, presses = focus.get("on") == "moves", focus.get("on") == "presses"
+            stroked = [((x - sx) * ppp, (y - sy) * ppp)
+                       for x, y in focus_points(run_log, mark["start"], end, on_moves, presses)]
             if not stroked:
-                raise RuntimeError(f"beat {beat['name']!r} has a focus but no stroke")
+                raise RuntimeError(f"beat {beat['name']!r} has a focus but no "
+                                   + ("move step" if on_moves
+                                      else "press" if presses else "stroke"))
             xs, ys = [p[0] for p in stroked], [p[1] for p in stroked]
             width, height = cw * ppp / focus["scale"], ch * ppp / focus["scale"]
             # Kept inside the window's content: a stroke near its edge (Layer Masks' fix, at
@@ -497,20 +763,24 @@ def assemble(story, beats, saved, work, out):
                     at=ticks(on_timeline(mark["start"]) + 0.2 - clip_start))
             fj.call("add_zoom_action", clip=clip, region=None, duration=ticks(ease),
                     at=ticks(on_timeline(end) - ease - clip_start))
+            focus_out[index + focus.get("beats", 1) - 1] = on_timeline(end) - ease
             zooms["focus"] += 1
 
         # Cards and the explainer.
         graphic(cards, "dr-title", 0, intro, story["title"])
         graphic(cards, "dr-outro", outro_at, story["_outro_len"],
                 {"next": story["outro"].get("next", "")})
-        graphic(backdrop, "dr-backdrop", intro - CARD_OVERLAP, explain + CARD_OVERLAP * 2, {},
-                fade_out=CARD_OVERLAP)
+        if story["explain"]:  # a short video with no explainer goes from title to the app
+            graphic(backdrop, "dr-backdrop", intro - CARD_OVERLAP, explain + CARD_OVERLAP * 2,
+                    {}, fade_out=CARD_OVERLAP)
         for beat in story["explain"]:
             for overlay in beat.get("overlays", []):
                 start = overlay.get("at", 0)
                 seconds = overlay.get("duration", beat["_len"] - start)
-                graphic(overlays, overlay["name"], intro + beat["_start"] + start, seconds,
-                        overlay["props"])
+                props = dict(overlay["props"])
+                if overlay.get("mark_words"):
+                    props["marks"] = mark_fractions(beat, overlay["mark_words"], start, seconds)
+                graphic(overlays, overlay["name"], intro + beat["_start"] + start, seconds, props)
 
         # Chips: the beat's own, and one for every menu the take chose. A menu step's `chip`
         # (props over the default label and text) says what a toggle did, since the item's
@@ -539,6 +809,33 @@ def assemble(story, beats, saved, work, out):
                     props = dict(CHIP, label="KEY")
                     props.update(step["chip"])
                     planned_chips.append((on_timeline(entry["t"]) - 0.1, 2.6, props))
+            # So does a panel step's, as the save panel is answered (its `kind: panel` row): the
+            # panel closing is all the screen shows of Save, and the cursor file draws nothing.
+            panel_steps = [s for s in beat["steps"] if s.get("action") == "panel"]
+            answers = [e for e in run_log if e["kind"] == "panel"
+                       and mark["start"] <= e["t"] <= mark["end"]]
+            for entry, step in zip(answers, panel_steps):
+                if step.get("chip"):
+                    props = dict(CHIP, label="KEY")
+                    props.update(step["chip"])
+                    planned_chips.append((on_timeline(entry["t"]) - 0.1, 2.6, props))
+            # Any other step's `chip` (a wait's aside: a beat that opens on a cue starts with a
+            # wait of the builder's own) goes up at the step's first press, or as it begins when
+            # it presses nothing: Paths' click below the list shows only an outline going away.
+            # The step is matched in order among the beat's steps of its action (`kind: step`).
+            for action in sorted({s.get("action") for s in beat["steps"] if s.get("chip")}
+                                 - {"menu", "key", "panel", "wait", None}):
+                chosen = [s for s in beat["steps"] if s.get("action") == action]
+                begun = [e for e in run_log if e["kind"] == "step" and e.get("action") == action
+                         and mark["start"] <= e["t"] <= mark["end"]]
+                for entry, step in zip(begun, chosen):
+                    if not step.get("chip"):
+                        continue
+                    press = next((e["t"] for e in run_log if e["kind"] == "down"
+                                  and entry["t"] <= e["t"] <= mark["end"]), entry["t"])
+                    props = dict(CHIP, label=action.upper())
+                    props.update(step["chip"])
+                    planned_chips.append((on_timeline(press) - 0.1, 2.6, props))
         # A cut wait's chip says what was cut: `{seconds}` in its text is the measured wait.
         for a, b, waited, step in cuts:
             label, text = step["cut"].get("chip", ("WAIT", "{seconds:.0f} s shortened"))
@@ -577,6 +874,7 @@ def assemble(story, beats, saved, work, out):
         srt = captions(lines, out / f"{slug}.srt")
         if story.get("captions"):
             fj.call("import_captions", path=str(srt))
+            place_captions(fj, beats, marks, on_timeline)
         fj.call("save_project")
 
         stills = out / "stills"
@@ -585,10 +883,34 @@ def assemble(story, beats, saved, work, out):
         checks = [("title", 2.5), ("outro", outro_at + 2.5)]
         for i, beat in enumerate(story["explain"], 1):
             checks.append((f"explain{i}", intro + beat["_start"] + beat["_len"] * 0.8))
+        # A still is a review frame. One inside a zoom's move shows only motion blur, so a
+        # middle still goes to just after the move (where it was heading) and a late one to
+        # just before it (what the beat showed); none reaches the outro card's fade-in.
+        with open(package / "project.json") as f:
+            clips = json.load(f).get("clips", [])
+        unit = ticks(1)  # the project's times are ticks
+        moves = sorted((clip_start + a["start"] / unit,
+                        clip_start + (a["start"] + a["duration"]) / unit)
+                       for c in clips if c.get("id") == clip for a in c.get("actions") or [])
+
+        def settled(at, late):
+            for a, b in (reversed(moves) if late else moves):
+                if a - 0.05 <= at <= b + 0.05:
+                    at = a - 0.1 if late else b + 0.1
+            return min(at, outro_at - 0.1)
+
+        # A late still is what the beat ended on: on a focus beat, before its zoom back out
+        # starts, and on the last beat, before the outro card overlaps the screen. At 95 % of
+        # the beat it landed in the focus's zoom-out and in the outro's crossfade.
         for i, mark in enumerate(marks, 1):
             for share, suffix in ((0.5, "a"), (0.95, "b")):
-                at = mark["start"] + (mark["end"] - mark["start"]) * share
-                checks.append((f"beat{i:02d}{suffix}", on_timeline(at)))
+                at = on_timeline(mark["start"] + (mark["end"] - mark["start"]) * share)
+                if suffix == "b":
+                    if i - 1 in focus_out:
+                        at = min(at, focus_out[i - 1] - 0.15)
+                    if i == len(marks):
+                        at = min(at, outro_at - 0.15)
+                checks.append((f"beat{i:02d}{suffix}", settled(at, suffix == "b")))
         for name, at in checks:
             fj.call("render_frame", t=ticks(at), path=str(stills / f"{name}.png"), max_width=1920)
         shutil.copy(stills / "title.png", out / f"{slug}.thumbnail.png")
@@ -614,6 +936,7 @@ def assemble(story, beats, saved, work, out):
                 "%d:%02d %s" % (c["at"] // 60, c["at"] % 60, c["name"]) for c in chapters),
             "tags": story["youtube"]["tags"], "chapters": chapters, "seconds": round(total, 2),
             "captions": srt.name, "thumbnail": f"{slug}.thumbnail.png",
+            "format": story["format"],
         }, f, indent=1)
     return {"movie": str(movie), "export": state, "seconds": round(total, 2),
             "cursor": landed, "zooms": zooms, "chips": chip_count,
@@ -640,24 +963,68 @@ def main():
 
     sys.path.insert(0, str(HERE / "stories"))
     story = importlib.import_module(options.story).STORY
+    story.setdefault("format", "long")
+    story.setdefault("explain", [])  # a short video may have no explainer beats
+    if story["format"] not in INTRO_FLOOR:
+        raise SystemExit(f"format {story['format']!r}: a story is \"long\" or \"short\"")
+    if story.get("alerts", "record") not in ("record", "show"):
+        raise SystemExit(f"alerts {story['alerts']!r}: a story's alerts are \"record\" (the "
+                         "default: answered with the first button) or \"show\"")
+    if story.get("models"):
+        take.models_store()  # fails now, not after the voicing, when the store is missing
     photo = VIDEOS / "photos" / story["photo"]
     if not photo.exists():
         raise SystemExit(f"{photo} is missing: the photos live outside the repository "
                          f"($DR_DEMO_VIDEOS, default ~/devel/doctored-videos)")
+    # The photo gives the size and the credit; a `document` is what the take opens, and a
+    # missing one needs the story's recipe. A `setup` call's relative path is a photo too.
+    if story.get("document") and not (VIDEOS / "photos" / story["document"]).exists() \
+            and not callable(story.get("make_document")):
+        raise SystemExit(f"{story['document']} is missing from the photos folder and the story "
+                         "has no make_document to make it")
+    for entry in story.get("setup", ()):
+        path = setup_arguments(entry).get("path")
+        if path and not Path(path).exists():
+            raise SystemExit(f"setup {entry['tool']}: {path} is missing")
+    for entry in story.get("open", ()):
+        if not (VIDEOS / "photos" / entry["path"]).exists() and not callable(entry.get("make")):
+            raise SystemExit(f"open {entry['path']} is missing from the photos folder and has no "
+                             "make to make it")
     beats = story["beats"](*photo_size(photo))
+    named = {"new"} | {entry["path"] for entry in story.get("open", ())}
+    for beat in beats:
+        if beat.get("document") and beat["document"] not in named:
+            raise SystemExit(f"beat {beat['name']!r}: document {beat['document']!r} is \"new\" or "
+                             "a path the story's open names")
+    for name in panel_names(beats):
+        if name != EXPORTS and (os.path.isabs(name) or not (VIDEOS / "photos" / name).is_dir()):
+            raise SystemExit(f"panel folder {name!r}: a folder in the photos folder or "
+                             f"{EXPORTS!r}")
     out = VIDEOS / "out" / story["slug"]
     work = out / "work"
     (work / "takes").mkdir(parents=True, exist_ok=True)
 
     spec = options.voice or story.get("voice") or HOUSE_VOICE
     plan(story, beats, work, spec)
+    recorded = sum(b["_estimate"] for b in beats)
+    after_cuts = sum(b["_cut_estimate"] for b in beats)
     log(f"voice {spec}; planned: intro {story['_intro_len']:.1f} s, explainer {story['_explain_len']:.1f} s, "
         f"{len(beats)} app beats of at least {sum(b['_floor'] for b in beats):.1f} s "
-        f"(about {sum(b['_estimate'] for b in beats):.1f} s), outro {story['_outro_len']:.1f} s")
+        f"(about {after_cuts:.1f} s"
+        + (f" cut, {recorded:.1f} s recorded" if recorded - after_cuts > 0.05 else "")
+        + f"), outro {story['_outro_len']:.1f} s")
+    # The video's length: a cut wait counts as what it keeps (step_seconds).
+    estimate = (story["_intro_len"] + story["_explain_len"] + after_cuts
+                + story["_outro_len"] - CARD_OVERLAP)
+    low, high = FORMAT_SECONDS[story["format"]]
+    log(f"format {story['format']}: about {estimate:.0f} s"
+        + ("" if low <= estimate <= high else f", outside its {low}-{high} s"))
     if options.plan:
         for beat in beats:
+            cut = beat["_estimate"] - beat["_cut_estimate"]
             print(f"  {beat['name']}: voice {beat['_vo']:.1f} s, at least {beat['_floor']:.1f} s, "
-                  f"about {beat['_estimate']:.1f} s")
+                  f"about {beat['_cut_estimate']:.1f} s"
+                  + (f" ({cut:.1f} s of waits cut)" if cut > 0.05 else ""))
         return
     if options.reuse:
         with open(work / "take.json") as f:
@@ -670,12 +1037,26 @@ def main():
             raise SystemExit(f"the narration now outruns the take's beats {short}: record a "
                              "new take (no --reuse)")
     else:
-        saved = record(story, beats, photo, work, options.idle, options.attempts)
+        with take.take_lock():
+            saved = record(story, beats, photo, work, options.idle, options.attempts)
         log(f"take {saved['attempt']}: history {saved['history']}; owner prefs changed: "
             f"{saved['owner_prefs_changed'] or 'none'}")
-    report = {"take": {k: saved[k] for k in ("movie", "history", "attempt", "owner_prefs_changed")},
-              "built": datetime.datetime.now().isoformat(timespec="seconds")}
+    report = {"take": {k: saved.get(k) for k in ("movie", "history", "histories", "attempt",
+                                                  "owner_prefs_changed", "models_store_changed",
+                                                  "exports")},
+              "built": datetime.datetime.now().isoformat(timespec="seconds"),
+              "format": story["format"], "pages": story.get("pages", []),
+              "photo": story["photo"],  # catalog.py reads these three
+              "document": story.get("document")}
     report.update(assemble(story, beats, saved, work, out))
+    # Every dialog the take showed, and those reaching past the recorded content: the owner
+    # files each of the latter as an issue (scripts/demo-video/STYLE.md).
+    with open(work / "run-log.json") as f:
+        report["dialogs"], report["dialog_overflows"] = dialog_report(json.load(f))
+    for row in report["dialog_overflows"]:
+        log(f"dialog past the recorded content: {row['title']!r} ({row['controller']}) "
+            f"{row['width']} x "
+            f"{row['height']} pt in {row['content'][0]} x {row['content'][1]}, past {row['past']}")
     with open(out / "report.json", "w") as f:
         json.dump(report, f, indent=1, default=str)
     print(json.dumps(report, indent=1, default=str))

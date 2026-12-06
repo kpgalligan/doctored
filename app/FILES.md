@@ -420,7 +420,7 @@ Detail belongs in the source file's own header comment.
 - `ActionFailurePrompt.swift` — an interactive Play's Stop / Continue (unavailable, missing object) or OK-and-stop (typed command failure) alert.
 - `ActionRecorder.swift` — the recording half of Actions: the one place a step lands; a step on a document `openDuplicate` made becomes one `.unrecorded` placeholder.
 - `ActionRunProgress.swift` — the step counter and Stop button behind a UI-driven replay (`ActionPlayer.run` stays synchronous on main).
-- `ActionsWindowController.swift` — File ▸ Automate ▸ Actions…: the library window.
+- `ActionsWindowController.swift` — File ▸ Automate ▸ Actions…: the library window, a floating utility panel (`JobEscapeWindow`).
 - `ActionsViewController.swift` — the Actions window's content: the library on top, one action's steps below, and the commands that act on either.
 - `ActionStepCellView.swift` — one row of the Actions window's step table: the step number, the enabled checkbox, the one-line name over a mono meta line.
 - `ActionJSONSheetController.swift` — the Actions window's Edit JSON sheet: the action as text, validated by `Action.decode` before anything is written.

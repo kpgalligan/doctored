@@ -22,15 +22,20 @@
    the UI (the history holds its edits), the recording shows the sheet (the stills, to be
    looked at), and Frame Job reads the made cursor file back (its clicks and shortcuts).
 
-The window steals focus for about 20 seconds; nothing else on the Mac is touched.
+The window steals focus for about 20 seconds; nothing else on the Mac is touched. Like a
+build.py take, it holds the take lock (`take_lock`) throughout.
 """
 
 import argparse
+import contextlib
 import ctypes
 import datetime
+import fcntl
 import json
 import math
 import os
+import plistlib
+import re
 import subprocess
 import sys
 import shutil
@@ -76,8 +81,73 @@ def idle_seconds():
     return _CG.CGEventSourceSecondsSinceLastEventType(1, 0xFFFFFFFF)
 
 
+class _Point(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+_CG.CGEventCreate.restype = ctypes.c_void_p
+_CG.CGEventCreate.argtypes = [ctypes.c_void_p]
+_CG.CGEventGetLocation.restype = _Point
+_CG.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+_CF = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+_CF.CFRelease.argtypes = [ctypes.c_void_p]
+
+# CGEventType numbers that reach the front app wherever the pointer is: every button's press,
+# release and drag, keys, modifier changes and scrolls. A bare move (5) is judged by place.
+_REACHING = (1, 2, 3, 4, 6, 7, 10, 11, 12, 22, 25, 26, 27)
+_MOVED = 5
+
+
+def pointer():
+    """The real pointer's global point: top-left origin, y down, as the run logs its own."""
+    event = _CG.CGEventCreate(None)
+    try:
+        point = _CG.CGEventGetLocation(event)
+    finally:
+        _CF.CFRelease(event)
+    return point.x, point.y
+
+
+def take_input_seconds(screen):
+    """Seconds since the last hardware input that can spoil a take recorded on `screen` (its
+    global frame, [x, y, w, h], as demo_prepare's `screen.frame` gives it): any key, press,
+    release, drag or scroll, and a bare pointer move while the pointer is on that screen. A move
+    elsewhere is not in the movie (the take records `cursor: separate`) and reaches no Doctored
+    window. The Tilt-Shift takes (2026-12-06) were spoiled three times by a resting mouse on
+    another display drifting a third of a point at a time, about 8 pt in 40 s."""
+    seconds = min(_CG.CGEventSourceSecondsSinceLastEventType(1, t) for t in _REACHING)
+    x, y = pointer()
+    left, top, width, height = screen
+    if left <= x < left + width and top <= y < top + height:
+        seconds = min(seconds, _CG.CGEventSourceSecondsSinceLastEventType(1, _MOVED))
+    return seconds
+
+
 def log(*parts):
     print(time.strftime("%H:%M:%S"), *parts, flush=True)
+
+
+# Photos and takes live outside the repository (build.py's docstring). The take lock guards
+# the SCREEN, one per Mac, so it stays in the default folder whatever $DR_DEMO_VIDEOS says.
+VIDEOS = Path(os.environ.get("DR_DEMO_VIDEOS", "~/devel/doctored-videos")).expanduser()
+TAKE_LOCK = Path("~/devel/doctored-videos/.take.lock").expanduser()
+
+
+@contextlib.contextmanager
+def take_lock(waiting="another take or a build holds the screen; waiting for it to end"):
+    """One take at a time on this Mac, and no build during one. A take owns the screen, and
+    batches of videos run several build.py at once, so a take holds an exclusive lock on a
+    file beside the videos and a second take waits for it. A build (`screen_lock.py make
+    app`) takes the same lock, because a compile beside a take starves the recorder and
+    drops frames from the movie."""
+    TAKE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(TAKE_LOCK, "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(waiting)
+            fcntl.flock(held, fcntl.LOCK_EX)
+        yield
 
 
 def steps(width, height):
@@ -108,31 +178,51 @@ LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
               "LaunchServices.framework/Support/lsregister")
 
 
-def demo_copy(folder):
+def demo_copy(folder, tag=None):
     """The app under test, copied (an APFS clone) under its own bundle identifier and
     signed ad hoc. A take changes tool options through the UI, as a person does (the `]`
     key saves a bigger brush), and the app writes them to its preferences domain, which no
     environment variable redirects (`CFFIXED_USER_HOME` moves the home folder but not
     cfprefsd's file, measured 2026-12-05). The copy's domain is the take's own: cleared
-    before each take and deleted after it, so nothing reaches com.kgalligan.Doctored."""
+    before each take and deleted after it, so nothing reaches com.kgalligan.Doctored.
+
+    A take's copy (no `tag`) is com.kgalligan.Doctored.demo-video. A background check passes
+    a `tag` (letters, digits and hyphens: its own name and pid, say), and its copy gets
+    com.kgalligan.Doctored.demo-video.<tag>, a domain of its own: with one identifier for every
+    copy, an agent making or forgetting one deleted the preferences of another agent's live
+    instance (batch 4, 2026-12-06)."""
     exe = Path(app_under_test.default_app_executable()) if os.environ.get("DR_VERIFY_APP") \
         else RELEASE_APP / "Contents" / "MacOS" / "Doctored"
     app_under_test.require_fresh_app(exe)
+    if tag is not None and not re.fullmatch(r"[A-Za-z0-9-]{1,40}", str(tag)):
+        raise ValueError(f"demo_copy tag {tag!r}: letters, digits and hyphens")
+    identifier = DEMO_BUNDLE_ID if tag is None else f"{DEMO_BUNDLE_ID}.{tag}"
     bundle = exe.parents[2]
     copy = folder / bundle.name
     if subprocess.run(["cp", "-c", "-R", str(bundle), str(copy)]).returncode != 0:
         subprocess.run(["cp", "-R", str(bundle), str(copy)], check=True)
-    subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", DEMO_BUNDLE_ID,
+    subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", identifier,
                     str(copy / "Contents" / "Info.plist")], check=True)
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(copy)], check=True,
                    capture_output=True)
-    forget_demo_copy(None)
+    subprocess.run(["defaults", "delete", identifier], capture_output=True)
     return copy, copy / "Contents" / "MacOS" / exe.name
 
 
 def forget_demo_copy(copy):
-    """Deletes the take's preferences domain and unregisters the copy from Launch Services."""
-    subprocess.run(["defaults", "delete", DEMO_BUNDLE_ID], capture_output=True)
+    """Deletes the copy's own preferences domain (the identifier its Info.plist names; the
+    take's, com.kgalligan.Doctored.demo-video, when `copy` is None or unreadable) and
+    unregisters the copy from Launch Services. Never another copy's domain."""
+    identifier = DEMO_BUNDLE_ID
+    if copy is not None:
+        try:
+            with open(Path(copy) / "Contents" / "Info.plist", "rb") as f:
+                named = plistlib.load(f).get("CFBundleIdentifier", "")
+            if named == DEMO_BUNDLE_ID or named.startswith(DEMO_BUNDLE_ID + "."):
+                identifier = named
+        except (OSError, plistlib.InvalidFileException):
+            pass
+    subprocess.run(["defaults", "delete", identifier], capture_output=True)
     if copy is not None:
         subprocess.run([LSREGISTER, "-u", str(copy)], capture_output=True)
 
@@ -181,19 +271,61 @@ def withdraw_cloud(folder):
         path.unlink(missing_ok=True)
 
 
-def launch_doctored(folder, exe, live=(), working_limit=2 << 30):
+def models_store():
+    """The read-only model store a story with `"models": True` runs on: every catalogue model,
+    downloaded, verified and accepted (acceptances.json), and the sky library, which is the
+    store's `doctored--sky-library` asset entry (SkyLibrary.swift reads it through
+    ModelStore), so DR_MODELS_DIR alone reaches both. DR_SKIES_DIR is the person's OWN skies,
+    a preference library the app writes, so it stays in the take's private folder. The app
+    writes to the store only to accept a licence, download or delete a model, which no take
+    does. $DR_DEMO_MODELS names another store (default $DR_DEMO_VIDEOS/models)."""
+    store = Path(os.environ.get("DR_DEMO_MODELS", VIDEOS / "models")).expanduser()
+    if not (store / "acceptances.json").exists():
+        raise SystemExit(f"{store} holds no model store (acceptances.json): the story needs "
+                         "the catalogue's models")
+    return store
+
+
+def store_state(store):
+    """Every file under the model store with its size and modification time, so a take can
+    show it changed nothing there (build.py's `models_store_changed`)."""
+    return {str(p.relative_to(store)): (s.st_size, s.st_mtime_ns)
+            for p in sorted(store.rglob("*")) if (s := p.lstat()) and not p.is_dir()}
+
+
+def exports_folder(folder):
+    """The take's own folder for what its save panels write (DR_DEMO_SAVE_FOLDER): inside the
+    take's private folder, so it goes when the take does."""
+    return Path(folder) / "Exports"
+
+
+def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, alerts="record"):
     """Launches the take's Doctored. `live` names the base-URL variables `lend_cloud`
     answered: those providers are reached for real, every other one stays on the dead port.
     `working_limit` is the pinned working limit in bytes: the 2 GiB test reference by default,
     which refuses a 48-megapixel RAW develop, so a story may name another (`working_limit_gib`;
-    RAW Develop's is 8, the automatic limit of a 16 GB Mac)."""
+    RAW Develop's is 8, the automatic limit of a 16 GB Mac). `models` (a story's `"models":
+    True`) points the app's model store, sky library included, at `models_store()` instead of
+    the empty one in the take's folder. `alerts` "show" (a story's `"alerts": "show"`) leaves
+    DR_AUTOMATION_ALERTS out, so an NSAlert shows and waits for the run's own click, as
+    Snapshots' New… name question does for a person; DR_BACKGROUND is popped either way, so
+    nothing answers it. The take closes its document with `discard_changes` and ends the app
+    with SIGTERM, so no close review can hold the teardown."""
     socket = scratch_socket()
+    # A save panel the app opens with no folder of its own (Export…) starts in the take's
+    # Exports folder (`DemoDriver.saveDirectory`), never in the person's Documents.
+    exports_folder(folder).mkdir(exist_ok=True)
     env = dict(os.environ, DR_DEMO_DRIVER="1", DR_AGENT_SOCKET=str(socket),
                ANTHROPIC_API_KEY="dummy", DR_WORKING_LIMIT_BYTES=str(working_limit),
                DR_AUTOMATION_ALERTS="record", DR_EDR_HEADROOM="1",
                DR_ACTIONS_DIR=str(folder / "actions"), DR_RECOVERY_DIR=str(folder / "recovery"),
-               DR_PASTEBOARD_NAME="doctored-demo-video", **preset_environment(folder))
+               DR_PASTEBOARD_NAME="doctored-demo-video",
+               DR_DEMO_SAVE_FOLDER=str(exports_folder(folder)), **preset_environment(folder))
+    if models:
+        env["DR_MODELS_DIR"] = str(models_store())
     env.pop("DR_BACKGROUND", None)
+    if alerts == "show":
+        env.pop("DR_AUTOMATION_ALERTS", None)
     for name in live:
         env.pop(name, None)
     out = open(folder / "doctored.log", "w")
@@ -327,7 +459,12 @@ def main():
     parser.add_argument("--idle", type=float, default=5.0,
                         help="seconds without input to wait for before the take")
     options = parser.parse_args()
+    with take_lock():  # a standalone take owns the screen too
+        run(options)
 
+
+def run(options):
+    """The prototype take (the module docstring), run under the take lock."""
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(options.out or REPO / "build" / "demo-video" / stamp).resolve()
     work = out / "work"

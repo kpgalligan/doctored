@@ -166,6 +166,8 @@ def beats(width, height):
 
 STORY = {
     "slug": "layer-masks",
+    "format": "long",
+    "pages": ["mask-properties", "mask-edit-overlay"],  # the public-docs/screens pages
     "photo": "blue-van.jpg",
     "captions": True,
     "title": {

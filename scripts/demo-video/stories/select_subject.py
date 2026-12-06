@@ -139,6 +139,8 @@ def beats(width, height):
 
 STORY = {
     "slug": "select-subject",
+    "format": "long",
+    "pages": ["select-and-mask"],  # the public-docs/screens pages it belongs on
     "photo": "pug-blanket.jpg",
     # Zoom 0.5, not fit: at a fractional zoom the canvas's transparency checkerboard draws a
     # hairline at every pattern tile (take 2, 2026-12-05; #92), and 0.5 keeps its 20 px tile whole

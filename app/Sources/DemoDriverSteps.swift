@@ -19,8 +19,9 @@ enum DemoTarget {
     /// The `NSSlider` on the same row as the label with this text, as the sheets' grids lay
     /// them out (`SliderSheetController`): its knob.
     case slider(String)
-    /// The tool rail slot standing for this tool.
-    case tool(EditorTool)
+    /// The tool rail slot standing for this tool: its centre, or a point of it as fractions of
+    /// the slot from its top left, so the pointer can rest by a glyph or its corner triangle.
+    case tool(EditorTool, at: CGPoint?)
     /// A point on the canvas in image pixels (row 0 at the top): on an open sheet's image
     /// preview (Select and Mask's) when there is one, otherwise on the document's canvas.
     case canvas(CGPoint)
@@ -31,34 +32,83 @@ enum DemoTarget {
     case eye(String)
     /// The mask thumbnail of the Layers panel row with this layer name (its layer has a mask).
     case mask(String)
+    /// The tab with this title in the visible panel's tab row (`PanelTabsView`), whose tabs
+    /// are drawn rather than views of their own.
+    case tab(String)
+    /// A point inside the view with this identifier: fractions of its bounds, x from the left
+    /// and y from the top, so a step can show where a histogram starts and ends.
+    case within(String, at: CGPoint)
+    /// The Styles panel's swatch whose preset has this name (its accessibility label): the
+    /// swatches are drawn views with no title.
+    case swatch(String)
+    /// One of the colour controls under the tool rail's slots: the foreground or background
+    /// swatch, the swap glyph or the default-colours glyph, which the rail draws.
+    case rail(ToolRailView.SwatchPart)
+    /// The visible table row with this name, in any table on screen: a Layers row by its layer
+    /// name (aimed at its kind line, which a click passes through to the table, so a double-
+    /// click edits a shape layer), otherwise the row's first label, with History's "● " and
+    /// "✎ " marks and everything from its first "·" on dropped ("Warm  ·  3220 × 2147" is
+    /// Warm): History and Snapshots rows, Paths rows.
+    case row(String)
+    /// The disclosure chevron of the Layers panel's group row with this layer name, which
+    /// opens and closes the group (a drawn view with no title or id).
+    case disclosure(String)
 
-    /// `{"id": …}`, `{"button": …}`, `{"slider": …}`, `{"tool": …}`, `{"canvas": [x, y]}`,
-    /// `{"curve": [input, output]}` or `{"curve": [input]}`, `{"eye": …}` or `{"mask": …}`.
+    /// `{"id": …}` or `{"tool": …}` (with `"at": [x, y]` beside it for a point inside the view
+    /// or slot), `{"button": …}`, `{"slider": …}`, `{"canvas": [x, y]}`,
+    /// `{"curve": [input, output]}` or `{"curve": [input]}`, `{"eye": …}`, `{"mask": …}`,
+    /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}` or `{"disclosure": …}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
-        guard let object = value as? [String: Any], object.count == 1,
-              let (key, raw) = object.first
-        else {
-            throw DemoDriverError(message: "Step \(step): target is one of {\"id\": …}, "
-                + "{\"button\": …}, {\"slider\": …}, {\"tool\": …}, {\"canvas\": [x, y]}, "
-                + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …} or "
-                + "{\"mask\": …}.")
+        let usage = DemoDriverError(message: "Step \(step): target is one of {\"id\": …} "
+            + "or {\"tool\": …} (with \"at\": [x, y] beside it for a point inside), "
+            + "{\"button\": …}, {\"slider\": …}, {\"canvas\": [x, y]}, "
+            + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …}, {\"mask\": …}, "
+            + "{\"tab\": …}, {\"swatch\": …}, {\"rail\": …}, {\"row\": …} or {\"disclosure\": …}.")
+        guard var object = value as? [String: Any] else { throw usage }
+        // `at` rides beside `id` or `tool` only: fractions of the view's bounds or the slot.
+        var at: CGPoint?
+        if object.count == 2, let raw = object.removeValue(forKey: "at") {
+            let fraction = try point(raw, step: step, name: "at")
+            guard object["id"] != nil || object["tool"] != nil,
+                  (0...1).contains(fraction.x), (0...1).contains(fraction.y)
+            else {
+                throw DemoDriverError(message: "Step \(step): at is [x, y], each a fraction 0…1 "
+                    + "of an {\"id\": …} target's bounds or a {\"tool\": …} target's slot, "
+                    + "from its top left.")
+            }
+            at = fraction
         }
+        guard object.count == 1, let (key, raw) = object.first else { throw usage }
         switch key {
-        case "id", "button", "slider", "tool", "eye", "mask":
+        case "id", "button", "slider", "tool", "eye", "mask", "tab", "swatch", "rail", "row",
+             "disclosure":
             guard let text = raw as? String, !text.isEmpty else {
                 throw DemoDriverError(message: "Step \(step): target \(key) is a non-empty string.")
             }
             switch key {
-            case "id": return .identifier(text)
+            case "id":
+                guard let at else { return .identifier(text) }
+                return .within(text, at: at)
             case "button": return .button(text)
             case "slider": return .slider(text)
             case "eye": return .eye(text)
             case "mask": return .mask(text)
+            case "tab": return .tab(text)
+            case "swatch": return .swatch(text)
+            case "row": return .row(text)
+            case "disclosure": return .disclosure(text)
+            case "rail":
+                guard let part = ToolRailView.SwatchPart(rawValue: text) else {
+                    throw DemoDriverError(message: "Step \(step): rail is "
+                        + ToolRailView.SwatchPart.allCases.map(\.rawValue).joined(separator: ", ")
+                        + ".")
+                }
+                return .rail(part)
             default:
                 guard let tool = EditorTool.named(text) else {
                     throw DemoDriverError(message: "Step \(step): no tool is named \(text).")
                 }
-                return .tool(tool)
+                return .tool(tool, at: at)
             }
         case "canvas":
             return .canvas(try point(raw, step: step, name: "canvas"))
@@ -92,14 +142,39 @@ enum DemoTarget {
         case .identifier(let id): return "id \(id)"
         case .button(let title): return "button \(title)"
         case .slider(let label): return "slider \(label)"
-        case .tool(let tool): return "tool \(tool.identifier)"
+        case .tool(let tool, let at):
+            return at.map { "point (\($0.x), \($0.y)) of tool \(tool.identifier)'s slot" }
+                ?? "tool \(tool.identifier)"
         case .canvas(let point): return "canvas point (\(point.x), \(point.y))"
         case .curve(let input, let output):
             return output.map { "curve point \(input) → \($0)" } ?? "the curve at input \(input)"
         case .eye(let name): return "the eye of layer \(name)"
         case .mask(let name): return "the mask thumbnail of layer \(name)"
+        case .tab(let title): return "the \(title) tab"
+        case .within(let id, let at): return "point (\(at.x), \(at.y)) of id \(id)"
+        case .swatch(let name): return "the Styles swatch \(name)"
+        case .rail(let part): return "the rail's \(part.rawValue) control"
+        case .row(let name): return "the table row \(name)"
+        case .disclosure(let name): return "the disclosure chevron of group \(name)"
         }
     }
+}
+
+/// Where a `drag` ends: on a target, or this far in points from where it starts (global
+/// points, y down), for a view such as Sky Replacement's preview that has no target where the
+/// drag should end.
+enum DemoDragEnd {
+    case target(DemoTarget)
+    case offset(CGVector)
+}
+
+/// How a `panel` step answers the open or save panel in front: its Save (or Open), its Cancel,
+/// or, for an open panel that chooses a folder, the folder the step shows.
+enum DemoPanelAnswer: String {
+    case save, cancel, choose
+
+    /// The key a hand would press for it, for the log and a chip.
+    var keys: String { self == .cancel ? "esc" : "return" }
 }
 
 /// What a `wait {until}` step waits for: work the run cannot time, such as Vision finding a
@@ -109,22 +184,30 @@ enum DemoCondition {
     case selection
     /// The target is on screen, as a step would resolve it (a button target: enabled).
     case target(DemoTarget)
+    /// No document job (`DocumentJobs.active`) or other background operation
+    /// (`BackgroundWork.occupied`) runs: a Remove stroke's fill or a filter has landed. The app
+    /// runs one at a time, whatever the document.
+    case idle
 
-    /// `"selection"` or a target object.
+    /// `"selection"`, `"idle"` or a target object.
     static func parse(_ value: Any?, step: Int) throws -> DemoCondition {
         guard let word = value as? String else {
             return .target(try DemoTarget.parse(value, step: step))
         }
-        guard word == "selection" else {
-            throw DemoDriverError(message: "Step \(step): until is \"selection\" or a target.")
+        switch word {
+        case "selection": return .selection
+        case "idle": return .idle
+        default:
+            throw DemoDriverError(message: "Step \(step): until is \"selection\", \"idle\" or a "
+                + "target.")
         }
-        return .selection
     }
 
     var label: String {
         switch self {
         case .selection: return "a selection"
         case .target(let target): return target.label
+        case .idle: return "the end of the running job"
         }
     }
 }
@@ -179,7 +262,10 @@ struct DemoKey {
                 guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
                 else { continue }
                 cg.flags = flags
-                if NSEvent(cgEvent: cg)?.characters == text {
+                // A modifier key's code (54-63) makes a flagsChanged event, whose `characters`
+                // raises: "D9822B" searched past them unshifted and crashed the app (2026-12-06).
+                guard let event = NSEvent(cgEvent: cg), event.type == .keyDown else { continue }
+                if event.characters == text {
                     return DemoKey(spelled: text, code: code, flags: flags)
                 }
             }
@@ -195,7 +281,7 @@ struct DemoKey {
         }
         for code in CGKeyCode(0)..<CGKeyCode(128) {
             guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-                  let event = NSEvent(cgEvent: cg)
+                  let event = NSEvent(cgEvent: cg), event.type == .keyDown
             else { continue }
             if event.charactersIgnoringModifiers?.lowercased() == character { return code }
         }
@@ -209,20 +295,24 @@ struct DemoStep {
     enum Action {
         /// The pointer glides to the target and stays.
         case move(DemoTarget)
-        /// The pointer glides to the target and clicks `count` times.
-        case click(DemoTarget, count: Int)
+        /// The pointer glides to the target and clicks `count` times. With a `state`, the
+        /// target is a checkbox (an options-bar one or an `NSButton` toggle) and the click
+        /// leaves it in that state: when it is already there, the click is drawn, not posted.
+        case click(DemoTarget, count: Int, state: Bool?)
         /// The pointer glides to a slider's knob and drags it to `value` over `seconds`. The
         /// target is `{"slider"}` (its row's label) or `{"id"}` (the slider's own identifier).
         case slide(DemoTarget, value: Double, seconds: Double)
         /// The pointer glides to the first canvas point and drags through the rest at an even
         /// speed over `seconds`.
         case stroke([CGPoint], seconds: Double)
-        /// The pointer glides to `from`, presses, drags to `to` over `seconds` with an ease in
-        /// and out, and releases: a curve point, a handle, anything a drag moves.
-        case drag(DemoTarget, to: DemoTarget, seconds: Double)
-        /// The pointer glides to a pop-up button and clicks it, and the item with this title
-        /// is chosen, as choosing it from the pop-up's menu does. The click is drawn, not
-        /// posted, so the menu's own tracking loop never opens (as a `menu` step, DV-7).
+        /// The pointer glides to `from`, presses, drags to `to` (a target, or an offset in
+        /// points) over `seconds` with an ease in and out, and releases: a curve point, a
+        /// handle, a preview's picture, anything a drag moves.
+        case drag(DemoTarget, to: DemoDragEnd, seconds: Double)
+        /// The pointer glides to a pop-up (a pop-up button or an options-bar pop-up) and
+        /// clicks it, and the item with this title is chosen, as choosing it from the pop-up's
+        /// menu does. The click is drawn, not posted, so the menu's own tracking loop never
+        /// opens (as a `menu` step, DV-7).
         case choose(DemoTarget, item: String)
         /// The pointer glides over the scroll view holding the target, and the view scrolls
         /// over `seconds` until the target's top sits just inside its top edge (as far as the
@@ -240,11 +330,25 @@ struct DemoStep {
         case wait(Double)
         /// Nothing happens until the condition holds; the run fails after `timeout` seconds.
         case waitUntil(DemoCondition, timeout: Double)
+        /// The app's visible window with this title (a panel such as Styles, never the run's
+        /// window or a sheet) moves so its top-left corner sits at `at`, fractions of the run's
+        /// window's content from its top left: a panel opens at the screen's centre, and a
+        /// take records only that content. The pointer stays put.
+        case place(String, at: CGPoint)
+        /// The open or save panel in front (a sheet in the run's window's chain, or the modal
+        /// window) is held `seconds`, then answered with its own Save/Open/Choose or Cancel,
+        /// as Return or Escape there does: the panel may be served out of process, out of
+        /// reach of posted events (DV-18). A choose first shows `folder` (an absolute path)
+        /// and chooses it: Batch's Choose… opens an open panel for a folder.
+        case panel(DemoPanelAnswer, folder: URL?, seconds: Double)
     }
 
     let action: Action
     let glide: Double?
     let settle: Double
+    /// Keys held through a click's, drag's or stroke's presses (`modifiers: ["opt"]`): the
+    /// Clone Stamp's source is an Option-click, read from the posted event's own flags.
+    let modifiers: NSEvent.ModifierFlags
 
     /// The step waits for a condition rather than acting: it posts nothing, so it needs no
     /// key window, and a modal progress panel may be up while it waits.
@@ -253,10 +357,23 @@ struct DemoStep {
         return false
     }
 
+    /// The step posts no event (a wait for a condition, a window placed, a panel answered by
+    /// its own action), so it needs no key window in an active app.
+    var postsNothing: Bool {
+        switch action {
+        case .waitUntil, .place, .panel: return true
+        default: return false
+        }
+    }
+
     /// How long the step may wait for its target or condition before the run fails.
     var patience: Double {
-        if case .waitUntil(_, let timeout) = action { return timeout }
-        return 3
+        switch action {
+        case .waitUntil(_, let timeout): return timeout
+        // An out-of-process save panel can take a second or two to come up the first time.
+        case .panel: return 10
+        default: return 3
+        }
     }
 
     var name: String {
@@ -272,6 +389,8 @@ struct DemoStep {
         case .type: return "type"
         case .menu: return "menu"
         case .wait, .waitUntil: return "wait"
+        case .place: return "place"
+        case .panel: return "panel"
         }
     }
 
@@ -285,9 +404,45 @@ struct DemoStep {
         return try list.enumerated().map { try parse($0.element, step: $0.offset) }
     }
 
+    /// The keys each action reads besides `action`, `glide` and `settle`. Any other key is
+    /// refused: an unknown key used to be ignored, so a click's `modifiers` asked for before
+    /// they existed landed without Option, and the Clone Stamp beeped (2026-12-06).
+    private static let keys: [String: Set<String>] = [
+        "move": ["target"], "click": ["target", "count", "state", "modifiers"],
+        "slide": ["target", "value", "seconds"], "stroke": ["points", "seconds", "modifiers"],
+        "drag": ["from", "to", "by", "seconds", "modifiers"], "choose": ["target", "item"],
+        "scroll": ["target", "seconds"], "key": ["keys"], "type": ["text", "rate"],
+        "menu": ["path"], "wait": ["seconds", "until", "timeout"],
+        "place": ["window", "at"], "panel": ["answer", "folder", "seconds"],
+    ]
+
+    private static let mouseModifiers: [String: NSEvent.ModifierFlags] = [
+        "cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control,
+    ]
+
     private static func parse(_ value: Any, step: Int) throws -> DemoStep {
         guard let object = value as? [String: Any], let kind = object["action"] as? String else {
             throw DemoDriverError(message: "Step \(step): each step has an action.")
+        }
+        if let allowed = keys[kind],
+           let extra = object.keys.sorted().first(where: {
+               !allowed.contains($0) && !["action", "glide", "settle"].contains($0)
+           }) {
+            throw DemoDriverError(message: "Step \(step): \(kind) takes no \(extra) (it reads "
+                + (allowed.sorted() + ["glide", "settle"]).joined(separator: ", ") + ").")
+        }
+        var modifiers: NSEvent.ModifierFlags = []
+        if let raw = object["modifiers"] {
+            guard let names = raw as? [String], !names.isEmpty else {
+                throw DemoDriverError(message: "Step \(step): modifiers is a list such as [\"opt\"].")
+            }
+            for name in names {
+                guard let flag = mouseModifiers[name.lowercased()] else {
+                    throw DemoDriverError(
+                        message: "Step \(step): \(name) is not a modifier (cmd, shift, opt, ctrl).")
+                }
+                modifiers.insert(flag)
+            }
         }
         func number(_ key: String) -> Double? {
             (object[key] as? NSNumber)?.doubleValue ?? (object[key] as? String).flatMap(Double.init)
@@ -308,7 +463,16 @@ struct DemoStep {
             guard (1...3).contains(count) else {
                 throw DemoDriverError(message: "Step \(step): count is 1, 2 or 3.")
             }
-            action = .click(try DemoTarget.parse(object["target"], step: step), count: count)
+            var state: Bool?
+            if let raw = object["state"] {
+                guard let wanted = raw as? Bool, count == 1 else {
+                    throw DemoDriverError(message: "Step \(step): state is true or false, on a "
+                        + "single click.")
+                }
+                state = wanted
+            }
+            action = .click(try DemoTarget.parse(object["target"], step: step), count: count,
+                            state: state)
         case "slide":
             guard let value = number("value"), value.isFinite else {
                 throw DemoDriverError(message: "Step \(step): slide needs a numeric value.")
@@ -328,8 +492,18 @@ struct DemoStep {
             let points = try raw.map { try DemoTarget.point($0, step: step, name: "a point") }
             action = .stroke(points, seconds: try seconds("seconds", 1.2))
         case "drag":
-            action = .drag(try DemoTarget.parse(object["from"], step: step),
-                           to: try DemoTarget.parse(object["to"], step: step),
+            let end: DemoDragEnd
+            switch (object["to"], object["by"]) {
+            case (let to?, nil):
+                end = .target(try DemoTarget.parse(to, step: step))
+            case (nil, let by?):
+                let offset = try DemoTarget.point(by, step: step, name: "by")
+                end = .offset(CGVector(dx: offset.x, dy: offset.y))
+            default:
+                throw DemoDriverError(message: "Step \(step): drag takes to (a target) or by "
+                    + "([dx, dy] in points, y down), one of them.")
+            }
+            action = .drag(try DemoTarget.parse(object["from"], step: step), to: end,
                            seconds: try seconds("seconds", 0.8))
         case "choose":
             guard let item = object["item"] as? String, !item.isEmpty else {
@@ -377,11 +551,41 @@ struct DemoStep {
             } else {
                 action = .wait(try seconds("seconds", 1))
             }
+        case "place":
+            guard let title = object["window"] as? String, !title.isEmpty else {
+                throw DemoDriverError(message: "Step \(step): place needs window, a window's "
+                    + "title such as Styles.")
+            }
+            let at = try DemoTarget.point(object["at"], step: step, name: "at")
+            guard (0...1).contains(at.x), (0...1).contains(at.y) else {
+                throw DemoDriverError(message: "Step \(step): at is [x, y], each a fraction 0…1 "
+                    + "of the run's window's content from its top left.")
+            }
+            action = .place(title, at: at)
+        case "panel":
+            guard let raw = object["answer"] as? String, let answer = DemoPanelAnswer(rawValue: raw)
+            else {
+                throw DemoDriverError(message: "Step \(step): panel's answer is save, cancel or "
+                    + "choose.")
+            }
+            var folder: URL?
+            if let raw = object["folder"] {
+                guard answer == .choose, let path = raw as? String, path.hasPrefix("/") else {
+                    throw DemoDriverError(message: "Step \(step): folder is an absolute path, on "
+                        + "a choose answer.")
+                }
+                folder = URL(fileURLWithPath: path, isDirectory: true)
+            } else if answer == .choose {
+                throw DemoDriverError(message: "Step \(step): choose needs folder, the absolute "
+                    + "path the open panel shows and chooses.")
+            }
+            action = .panel(answer, folder: folder, seconds: try seconds("seconds", 0, most: 10))
         default:
             throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
-                + "slide, stroke, drag, choose, scroll, key, type, menu, wait).")
+                + "slide, stroke, drag, choose, scroll, key, type, menu, wait, place, panel).")
         }
         let glide = try number("glide").map { _ in try seconds("glide", 0) }
-        return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3))
+        return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3),
+                        modifiers: modifiers)
     }
 }
