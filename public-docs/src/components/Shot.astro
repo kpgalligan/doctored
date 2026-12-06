@@ -1,20 +1,24 @@
 ---
 /* One documentation screenshot in both looks. `name` is "<id>.<capture>", an entry of
    `src/assets/screens/screens.json`, which `scripts/import-screens.mjs` writes along with the
-   WebP files; the alt text is the screen file's prose (`screens/<id>.md`). The dark image shows
-   by default and the light one under Starlight's `data-theme='light'` (ThemeSelect's
-   convention), so the picture follows the site's theme without a script. */
+   WebP files; the alt text is the screen file's prose (`screens/<id>.md`). Both looks are in the
+   page and the site's theme shows one (doctored.css), so the picture follows the theme without a
+   script. A capture never shows wider than its entry's width, so a sheet looks like a sheet.
+   `frame` is for a full-window capture (a `*.window` screen): it draws the capture in a window
+   frame, a title bar with the site's title over it, at the full width of its container. */
 import screens from '../assets/screens/screens.json';
 
 interface Props {
 	/** "<id>.<capture>", e.g. "editor-window.window". */
 	name: string;
 	caption?: string;
+	frame?: boolean;
 }
 
 type Shot = { title: string; alt: string; width: number; height: number };
 
-const { name, caption } = Astro.props;
+const { name, caption, frame = false } = Astro.props;
+const { siteTitle } = Astro.locals.starlightRoute;
 const entry = (screens as Record<string, Shot>)[name];
 if (!entry) throw new Error(`Shot: no screen "${name}" in src/assets/screens/screens.json`);
 const images = import.meta.glob<{ default: ImageMetadata }>('../assets/screens/*.webp', { eager: true });
@@ -25,38 +29,28 @@ const looks = (['light', 'dark'] as const).map((look) => {
 });
 ---
 
-<figure class="shot">
+<figure
+	class:list={['dr-shot', { 'dr-shot--framed': frame }]}
+	style={frame ? undefined : `max-width: ${entry.width}px`}
+>
 	{
-		looks.map(({ look, src }) => (
-			<img
-				class={`shot-${look}`}
-				src={src}
-				width={entry.width}
-				height={entry.height}
-				alt={entry.alt}
-				loading="lazy"
-				decoding="async"
-			/>
-		))
+		frame ? (
+			<div class="dr-window">
+				<div class="dr-window-bar" aria-hidden="true">
+					<span class="dr-window-dot" />
+					<span class="dr-window-dot" />
+					<span class="dr-window-dot" />
+					<span class="dr-window-title">{siteTitle}</span>
+				</div>
+				{looks.map(({ look, src }) => (
+					<img class={`dr-${look}`} src={src} width={entry.width} height={entry.height} alt={entry.alt} loading="lazy" decoding="async" />
+				))}
+			</div>
+		) : (
+			looks.map(({ look, src }) => (
+				<img class={`dr-${look}`} src={src} width={entry.width} height={entry.height} alt={entry.alt} loading="lazy" decoding="async" />
+			))
+		)
 	}
 	{caption && <figcaption>{caption}</figcaption>}
 </figure>
-
-<style>
-	.shot img {
-		max-width: 100%;
-		height: auto;
-	}
-
-	.shot-light {
-		display: none;
-	}
-
-	:global(:root[data-theme='light']) .shot-light {
-		display: block;
-	}
-
-	:global(:root[data-theme='light']) .shot-dark {
-		display: none;
-	}
-</style>

@@ -1,17 +1,23 @@
 ---
-/* Starlight's Hero, plus the mono eyebrow the system puts above every h1.
+/* Starlight's Hero, plus the mono eyebrow the system puts above every h1, and the product's
+   wordmark in place of the title when the title is the product's name.
    The layout below is Starlight's own, kept because overriding a component
-   replaces its scoped CSS; the design's splash values live in custom.css. */
+   replaces its scoped CSS; the design's splash values (the full-width band,
+   the 1fr 192px columns, the display title) live in custom.css. */
 import { Image } from 'astro:assets';
 import DraftContentNotice from '@astrojs/starlight/components/DraftContentNotice.astro';
 import { LinkButton } from '@astrojs/starlight/components';
+import ProductWordmark from './ProductWordmark.astro';
 
 /** Starlight's id for the top-of-page anchor the skip link targets. */
 const PAGE_TITLE_ID = '_top';
 
+const { siteTitle } = Astro.locals.starlightRoute;
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, image, actions = [] } = data.hero || {};
 const { eyebrow } = data;
+/** A hero titled with the product's name shows its wordmark; any other title stays text. */
+const isProductTitle = title === siteTitle;
 
 const imageAttrs = {
 	loading: 'eager' as const,
@@ -51,7 +57,15 @@ if (image) {
 	<div class="sl-flex stack">
 		<div class="sl-flex copy">
 			{eyebrow && <p class="page-eyebrow">{eyebrow}</p>}
-			<h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
+			{
+				isProductTitle ? (
+					<h1 id={PAGE_TITLE_ID} data-page-title>
+						<ProductWordmark />
+					</h1>
+				) : (
+					<h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
+				)
+			}
 			{data.draft && <DraftContentNotice />}
 			{tagline && <div class="tagline" set:html={tagline} />}
 		</div>
