@@ -54,6 +54,17 @@ from verification_isolation import preset_environment  # noqa: E402
 CONTENT_W, CONTENT_H = 1280, 720  # the recorded content, 16:9, in points
 CANVAS_W = 1920                   # Frame Job's default project canvas (1920 x 1080)
 
+
+def export_settings(fps=30):
+    """Frame Job export arguments for a 1080p movie: HEVC 10-bit, because 8-bit H.264 banded the
+    backdrop's gradient (the owner's choice, 2026-12-05), at the export sheet's "Maximum" quality.
+    Frame Job's sheet computes that tier as 0.193 bits per pixel per frame at 30 fps, times 1.5
+    above 30.5 fps and 0.6 for HEVC, rounded to 100 kbps, with 320 kbps audio
+    (ExportSheetOptions.QualityTier); the tool takes exact rates, so they are worked out here."""
+    bits = 1920 * 1080 * 30 * 0.193 * (1.5 if fps > 30.5 else 1.0) * 0.6
+    return {"preset": "hevc_10bit", "size": "1080p", "audio_bitrate": 320_000,
+            "video_bitrate": max(100_000, round(bits / 100_000) * 100_000)}
+
 _CG = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 _CG.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
 _CG.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
@@ -126,14 +137,65 @@ def forget_demo_copy(copy):
         subprocess.run([LSREGISTER, "-u", str(copy)], capture_output=True)
 
 
-def launch_doctored(folder, exe):
+# The person's own Settings ▸ Cloud folder (CloudStore.swift), read only to lend a take a COPY
+# of one provider's key file and consent; nothing is ever written there.
+OWNER_CLOUD = Path("~/Library/Application Support/Doctored/Cloud").expanduser()
+PROVIDER_BASE_URL = {"openai": "DR_OPENAI_BASE_URL", "gemini": "DR_GEMINI_BASE_URL",
+                     "fal": "DR_FAL_BASE_URL"}
+
+
+def lend_cloud(folder, providers):
+    """Gives a take the cloud providers its story names (`"cloud": ["gemini"]`): each one's key
+    file is copied, 0600, into the take's own cloud folder (`preset_environment`'s
+    DR_CLOUD_DIR, inside the take's private folder), with a cloud.json holding only the
+    person's consent for those providers and the MCP agent switch off. The key is copied file
+    to file, never read into a log, an argument or the environment; `withdraw_cloud` deletes
+    the copies. Answers the base-URL variables the take must NOT point at the dead port."""
+    if not providers:
+        return []
+    with open(OWNER_CLOUD / "cloud.json") as f:
+        consents = json.load(f).get("consents", {})
+    cloud = Path(preset_environment(folder)["DR_CLOUD_DIR"])
+    cloud.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lent = {}
+    for provider in providers:
+        source = OWNER_CLOUD / f"{provider}_api_key"
+        if provider not in PROVIDER_BASE_URL or not source.exists() or provider not in consents:
+            raise SystemExit(f"the story needs {provider}: save its key and accept its terms in "
+                             "Doctored's Settings ▸ Cloud first")
+        target = cloud / source.name
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with open(source, "rb") as reading, os.fdopen(descriptor, "wb") as writing:
+            shutil.copyfileobj(reading, writing)
+        lent[provider] = consents[provider]
+    descriptor = os.open(cloud / "cloud.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as f:
+        json.dump({"consents": lent, "agent_cloud_tools": False}, f)
+    return [PROVIDER_BASE_URL[p] for p in providers]
+
+
+def withdraw_cloud(folder):
+    """Deletes every key file and the cloud.json `lend_cloud` put in the take's folder."""
+    cloud = Path(preset_environment(folder)["DR_CLOUD_DIR"])
+    for path in list(cloud.glob("*_api_key")) + [cloud / "cloud.json"]:
+        path.unlink(missing_ok=True)
+
+
+def launch_doctored(folder, exe, live=(), working_limit=2 << 30):
+    """Launches the take's Doctored. `live` names the base-URL variables `lend_cloud`
+    answered: those providers are reached for real, every other one stays on the dead port.
+    `working_limit` is the pinned working limit in bytes: the 2 GiB test reference by default,
+    which refuses a 48-megapixel RAW develop, so a story may name another (`working_limit_gib`;
+    RAW Develop's is 8, the automatic limit of a 16 GB Mac)."""
     socket = scratch_socket()
     env = dict(os.environ, DR_DEMO_DRIVER="1", DR_AGENT_SOCKET=str(socket),
-               ANTHROPIC_API_KEY="dummy", DR_WORKING_LIMIT_BYTES="2147483648",
+               ANTHROPIC_API_KEY="dummy", DR_WORKING_LIMIT_BYTES=str(working_limit),
                DR_AUTOMATION_ALERTS="record", DR_EDR_HEADROOM="1",
                DR_ACTIONS_DIR=str(folder / "actions"), DR_RECOVERY_DIR=str(folder / "recovery"),
                DR_PASTEBOARD_NAME="doctored-demo-video", **preset_environment(folder))
     env.pop("DR_BACKGROUND", None)
+    for name in live:
+        env.pop(name, None)
     out = open(folder / "doctored.log", "w")
     app = subprocess.Popen([str(exe), "-ApplePersistenceIgnoreState", "YES"], env=env,
                            stdout=out, stderr=subprocess.STDOUT)
@@ -142,11 +204,13 @@ def launch_doctored(folder, exe):
     return app, client, socket
 
 
-def prepare(client, document):
-    """Sizes and fronts the window, then waits until the app is active and the window key."""
+def prepare(client, document, size=(CONTENT_W, CONTENT_H)):
+    """Sizes and fronts the window, then waits until the app is active and the window key.
+    `size` is the content in points, 16:9 (DV-6): 1280 x 720 unless a story names a larger
+    one for a card that does not fit (`content`; RAW Develop's is 1600 x 900)."""
     for _ in range(25):
-        window = client.call("demo_prepare", document_id=document, width=CONTENT_W,
-                             height=CONTENT_H)
+        window = client.call("demo_prepare", document_id=document, width=size[0],
+                             height=size[1])
         if window["active"] and window["key"]:
             return window
         time.sleep(0.2)
@@ -242,7 +306,7 @@ def assemble(fj, take, status, window, prepared_screen, out):
                 max_width=1920)
     fj.call("save_project")
     movie = out / "take.mp4"
-    job = fj.call("export", preset="h264", path=str(movie), size="1080p")
+    job = fj.call("export", path=str(movie), **export_settings())
     while True:
         state = fj.call("export_status", export_id=job["export_id"])
         if state.get("status") in ("done", "failed", "cancelled"):

@@ -77,8 +77,10 @@ final class AgentServer {
                 throw ToolError(message: "An action step is running; wait for it to finish.")
             }
             let before = try? target(arguments)
+            // demo_status names no document and reads only its run, so the front document
+            // republishing an undone 48 MP RAW develop must not refuse it (DV-18).
             if before?.isPublishingEditingState == true,
-               !["job_status", "cancel_job", "resource_usage"].contains(tool) {
+               !["job_status", "cancel_job", "resource_usage", "demo_status"].contains(tool) {
                 throw ToolError(message: "An editing state is being published. Wait for the current operation to finish.")
             }
             try refuseLiveGestureMutation(tool: tool, document: before)

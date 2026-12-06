@@ -62,7 +62,25 @@ enum DemoDriver {
         window.setFrame(NSRect(origin: origin, size: size), display: true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        preparedWindow = window
         return describe(window)
+    }
+
+    /// The window the last `demo_prepare` sized: the one a take records.
+    private static weak var preparedWindow: NSWindow?
+
+    /// Centres a modal card (`ModalCardWindowController`, such as Develop RAW) over the
+    /// recorded window's content as it opens, in place of the screen centre `center()` gives
+    /// it: the take crops its recording to that content (DV-6), and the card is a window of
+    /// its own, not a sheet the document window carries. Nothing happens unless the driver is
+    /// enabled and a window was prepared, so the card opens where it always does otherwise.
+    static func placeModal(_ card: NSWindow) {
+        guard isEnabled, let recorded = preparedWindow, recorded.isVisible, recorded !== card
+        else { return }
+        let content = recorded.contentRect(forFrameRect: recorded.frame)
+        let size = card.frame.size
+        card.setFrameOrigin(NSPoint(x: (content.midX - size.width / 2).rounded(),
+                                    y: (content.midY - size.height / 2).rounded()))
     }
 
     /// The window as a take needs it: its number (the CGWindowID a recorder names), frame and
@@ -201,43 +219,51 @@ final class DemoRun {
         let step = steps[stepIndex]
         // A posted click on a window of an inactive app only activates it, as a first click
         // does, and a nil-targeted action finds no key window; another app may have taken
-        // the front since `demo_prepare` (a recorder starting, a notification).
-        guard Self.isFrontmost(window) else {
-            if !activationAsked {
-                activationAsked = true
-                record(["kind": "activate", "index": stepIndex])
-                window.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
+        // the front since `demo_prepare` (a recorder starting, a notification). A wait for a
+        // condition posts nothing, so it skips the check.
+        if !step.waitsForCondition {
+            guard Self.isFrontmost(window) else {
+                if !activationAsked {
+                    activationAsked = true
+                    record(["kind": "activate", "index": stepIndex])
+                    window.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                return wait(since: now, limit: 3, "Step \(stepIndex) (\(step.name)): the app is "
+                    + "not active with this window key; another app has the front.")
             }
-            return wait(since: now, "Step \(stepIndex) (\(step.name)): the app is not active "
-                + "with this window key; another app has the front.")
+            activationAsked = false
         }
-        activationAsked = false
         guard let (atoms, detail) = schedule(step, in: window, at: now) else {
-            return wait(since: now, "Step \(stepIndex) (\(step.name)): "
-                + "\(Self.subject(step)) is not on screen.")
+            return wait(since: now, limit: step.patience, "Step \(stepIndex) (\(step.name)): "
+                + (step.waitsForCondition
+                    ? "\(Self.subject(step)) did not appear within \(step.patience) s."
+                    : "\(Self.subject(step)) is not on screen."))
         }
         var entry: [String: Any] = ["kind": "step", "index": stepIndex, "action": step.name]
         if let detail { entry["hit"] = detail }
+        if step.waitsForCondition { entry["waited"] = now - (missingSince ?? now) }
         record(entry)
         missingSince = nil
         stepIndex += 1
         pending = atoms
     }
 
-    /// Fails the run once a step has waited 3 s for its target or for the front.
-    private func wait(since now: Double, _ failure: String) {
+    /// Fails the run once a step has waited `limit` seconds for its target, its condition or
+    /// the front.
+    private func wait(since now: Double, limit: Double, _ failure: String) {
         let since = missingSince ?? now
         missingSince = since
-        if now - since > 3 { finish(failure) }
+        if now - since > limit { finish(failure) }
     }
 
-    /// The app is active and its key window is `window` or a sheet attached to it.
+    /// The app is active and its key window is `window`, the app's modal window (a card such
+    /// as Develop RAW, which a menu step of the run opened) or a sheet attached to either.
     private static func isFrontmost(_ window: NSWindow) -> Bool {
         guard NSApp.isActive else { return false }
         var key = NSApp.keyWindow
         while let candidate = key {
-            if candidate === window { return true }
+            if candidate === window || candidate === NSApp.modalWindow { return true }
             key = candidate.sheetParent
         }
         return false
@@ -248,10 +274,12 @@ final class DemoRun {
         case .move(let target), .click(let target, _), .slide(let target, _, _),
              .drag(let target, _, _):
             return target.label
+        case .scroll(let target, _): return "\(target.label) in a scroll view"
         case .choose(let target, let item): return "\(target.label) with an item \(item)"
         case .stroke: return "a stroke point on the visible canvas"
         case .menu(let path): return "an enabled menu item " + path.joined(separator: " > ")
-        case .key, .wait: return "its target"
+        case .waitUntil(let condition, _): return condition.label
+        case .key, .type, .wait: return "its target"
         }
     }
 
@@ -274,13 +302,11 @@ final class DemoRun {
                 plan.mouse(.leftMouseUp, hit.window, after: 0.07, count: click)
             }
         case .slide(let target, let value, let seconds):
-            guard case .slider(let label) = target,
-                  let hits = DemoDriverTargets.slide(label, to: value, in: window)
-            else { return nil }
+            guard let hits = DemoDriverTargets.slide(target, to: value, in: window) else { return nil }
             plan.glide(to: hits.from, seconds: step.glide)
             plan.mouse(.leftMouseDown, hits.from.window, after: 0.08, count: 1)
-            plan.drag(through: [hits.from.global, hits.to.global], window: hits.from.window,
-                      seconds: seconds, eased: true)
+            plan.drag(through: Self.slidePath(hits.from.global, hits.to.global),
+                      window: hits.from.window, seconds: seconds, eased: true)
             plan.mouse(.leftMouseUp, hits.from.window, after: 0.05, count: 1)
         case .stroke(let pixels, let seconds):
             let hits = pixels.compactMap { DemoDriverTargets.resolve(.canvas($0), in: window) }
@@ -304,17 +330,40 @@ final class DemoRun {
             else { return nil }
             plan.glide(to: hit, seconds: step.glide)
             plan.choose(item, in: button)
+        case .scroll(let target, let seconds):
+            guard let scroll = DemoDriverTargets.scroll(to: target, in: window) else { return nil }
+            plan.glide(to: scroll.over, seconds: step.glide)
+            plan.scroll(scroll.clip, from: scroll.from, to: scroll.to, seconds: seconds)
         case .key(let key):
             plan.key(key)
+        case .type(let keys, let rate):
+            for key in keys {
+                plan.key(key, typed: true)
+                plan.time += max(1 / rate - 0.06, 0)
+            }
         case .menu(let path):
             guard let item = DemoDriverTargets.menuItem(path) else { return nil }
             plan.menu(path, item: item)
         case .wait(let seconds):
             plan.time += seconds
+        case .waitUntil(let condition, _):
+            guard let hit = DemoDriverTargets.holds(condition, in: window) else { return nil }
+            plan.detail = hit
         }
         plan.time += step.settle
         plan.atoms.append((plan.time, {}))
         return (plan.atoms, plan.detail)
+    }
+
+    /// A slide's drag from the knob to the value's place. A knob pressed and dragged less than
+    /// a few points does not move: Develop RAW's Temperature (2000…50000 K on 180 pt) dragged
+    /// 2.4 pt for 2672 → 3400 K stayed at 2671 K, while Exposure's 8 pt drag landed within
+    /// 0.01 EV (2026-12-05). So a drag shorter than 10 pt first goes 10 pt toward the value,
+    /// past it, and comes back to it, as a hand nudging a stiff knob does.
+    private static func slidePath(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
+        let dx = to.x - from.x
+        guard abs(dx) >= 0.5, abs(dx) < 10 else { return [from, to] }
+        return [from, CGPoint(x: from.x + (dx > 0 ? 10 : -10), y: from.y), to]
     }
 
     /// A step's timed events, built forward from the step's start and the pointer's position.
@@ -384,18 +433,19 @@ final class DemoRun {
             }))
         }
 
-        mutating func key(_ key: DemoKey) {
-            atoms.append((time, { [weak run] in run?.press(key, down: true) }))
+        /// A key press and its release 0.06 s later. A `typed` one carries its character as
+        /// the event's text and is logged as `type`, never `key`: the cursor file leaves it out
+        /// either way (it is no shortcut), and the log tells a typed letter from a tool key.
+        mutating func key(_ key: DemoKey, typed: Bool = false) {
+            atoms.append((time, { [weak run] in run?.press(key, down: true, typed: typed) }))
             time += 0.06
-            atoms.append((time, { [weak run] in run?.press(key, down: false) }))
+            atoms.append((time, { [weak run] in run?.press(key, down: false, typed: typed) }))
         }
 
         mutating func menu(_ path: [String], item: (menu: NSMenu, index: Int)) {
             atoms.append((time, { [weak run] in
                 run?.record(["kind": "menu", "path": path])
-                // Asynchronously, so a sheet's or a modal's own loop never runs inside this
-                // timer's callout, which would stop the run's clock until it returned.
-                DispatchQueue.main.async { item.menu.performActionForItem(at: item.index) }
+                DemoRun.later { item.menu.performActionForItem(at: item.index) }
             }))
         }
 
@@ -413,8 +463,8 @@ final class DemoRun {
             time += 0.15
             atoms.append((time, { [weak run, weak button] in
                 run?.record(["kind": "choose", "item": item])
-                // Asynchronously, as a menu step: the action may open a sheet or a modal.
-                DispatchQueue.main.async {
+                // Later, as a menu step: the action may open a sheet or a modal.
+                DemoRun.later {
                     guard let button else { return }
                     button.selectItem(withTitle: item)
                     if let action = button.action {
@@ -422,6 +472,33 @@ final class DemoRun {
                     }
                 }
             }))
+        }
+
+        /// The clip view's origin eased from `from` to `to` over `seconds` at 60 Hz, with the
+        /// pointer resting over the scroll view, as a two-finger scroll moves a list under a
+        /// still pointer. The scroll view is moved directly rather than by posted scroll-wheel
+        /// events: AppKit offers no constructor for one, and the distance must land a row at
+        /// the top whatever a wheel's acceleration would make of it.
+        mutating func scroll(_ clip: NSClipView, from: NSPoint, to: NSPoint, seconds: Double) {
+            guard abs(to.y - from.y) >= 0.5 || abs(to.x - from.x) >= 0.5 else { return }
+            let point = pointer
+            atoms.append((time, { [weak run] in
+                run?.record(["kind": "scroll", "x": Double(point.x), "y": Double(point.y),
+                             "dy": Double(to.y - from.y)])
+            }))
+            let samples = max(1, Int((seconds * 60).rounded()))
+            let start = time
+            for i in 1...samples {
+                let share = CGFloat(ease(Double(i) / Double(samples)))
+                let origin = NSPoint(x: from.x + (to.x - from.x) * share,
+                                     y: from.y + (to.y - from.y) * share)
+                atoms.append((start + seconds * Double(i) / Double(samples), { [weak clip] in
+                    guard let clip else { return }
+                    clip.scroll(to: origin)
+                    clip.enclosingScrollView?.reflectScrolledClipView(clip)
+                }))
+            }
+            time = start + seconds
         }
 
         private func ease(_ t: Double) -> Double {
@@ -442,6 +519,18 @@ final class DemoRun {
     }
 
     // MARK: - Events
+
+    /// Runs a menu item's or a pop-up's action on the main run loop's next pass, outside this
+    /// run's timer callout: a sheet's or a modal's own loop inside that callout would stop the
+    /// run's clock until it returned. A run-loop block rather than `DispatchQueue.main.async`,
+    /// because a modal loop run inside a main-queue block (Develop RAW's `runModal`) drains no
+    /// further main-queue blocks, and every MCP call reaches main as one (`AgentServeGate.hop`):
+    /// `demo_status` and the next `demo_run` went unanswered until the card closed
+    /// (2026-12-05). A person's menu choice runs from event dispatch, outside both.
+    static func later(_ body: @escaping () -> Void) {
+        RunLoop.main.perform(inModes: [.common], block: body)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
 
     @discardableResult
     private func record(_ entry: [String: Any]) -> Int {
@@ -480,14 +569,19 @@ final class DemoRun {
         NSApp.postEvent(event, atStart: false)
     }
 
-    private func press(_ key: DemoKey, down: Bool) {
+    private func press(_ key: DemoKey, down: Bool, typed: Bool) {
         guard let source = CGEventSource(stateID: .privateState),
               let cg = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
         else { return }
         cg.flags = key.flags
+        if typed {
+            let text = Array(key.spelled.utf16)
+            cg.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+        }
         guard let event = NSEvent(cgEvent: cg) else { return }
         if down {
-            record(["kind": "key", "keys": key.spelled, "code": Int(key.code)])
+            record(typed ? ["kind": "type", "text": key.spelled]
+                : ["kind": "key", "keys": key.spelled, "code": Int(key.code)])
         }
         NSApp.postEvent(event, atStart: false)
     }

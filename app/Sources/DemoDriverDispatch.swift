@@ -69,5 +69,48 @@ final class DemoDispatchClock {
         lastSeenSequence = max(lastSeenSequence, sequence)
         lastSeenAt = DemoDriver.hostNow()
         onDispatch?(index, lastSeenAt)
+        if event.type == .mouseMoved { deliverHover(event) }
+    }
+
+    /// The tracking-area owner the pointer is over (`deliverHover`). Shared by every run, as
+    /// a build runs one per beat and the pointer stays where the last one left it.
+    private static weak var hovered: NSView?
+
+    /// A posted move reaches only the window's first responder, while a hardware move also
+    /// reaches the views whose tracking areas ask for moves, with an entry and an exit as the
+    /// pointer crosses them. So the canvas's brush outline stopped following the pointer once
+    /// a text field had taken the first responder and handed it to the window, and stayed
+    /// where the last stroke ended (Layer Masks take 2, 2026-12-05). The run's own move is
+    /// handed to the owner under it, with exits and entries, as the window server would hand
+    /// it; the first responder still gets it through ordinary dispatch, so an owner that is
+    /// the first responder is not sent the move twice.
+    private func deliverHover(_ event: NSEvent) {
+        guard let window = event.window, let content = window.contentView else { return }
+        var view = content.hitTest(event.locationInWindow)
+        while let candidate = view, !Self.tracksMoves(candidate) { view = candidate.superview }
+        if view !== Self.hovered {
+            if let hovered = Self.hovered, let exit = Self.crossing(.mouseExited, like: event) {
+                hovered.mouseExited(with: exit)
+            }
+            if let view, let entry = Self.crossing(.mouseEntered, like: event) {
+                view.mouseEntered(with: entry)
+            }
+            Self.hovered = view
+        }
+        if let view, view !== window.firstResponder { view.mouseMoved(with: event) }
+    }
+
+    private static func tracksMoves(_ view: NSView) -> Bool {
+        view.trackingAreas.contains {
+            ($0.owner as AnyObject?) === view && $0.options.contains(.mouseMoved)
+        }
+    }
+
+    /// An entry or exit at a move's place and time.
+    private static func crossing(_ type: NSEvent.EventType, like event: NSEvent) -> NSEvent? {
+        NSEvent.enterExitEvent(
+            with: type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil)
     }
 }

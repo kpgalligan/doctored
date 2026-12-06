@@ -317,6 +317,7 @@ final class RawDevelopWindowController: NSObject {
         ) { [weak self] index in
             self?.setCustomWhiteBalance(index == 1)
         }
+        whiteBalance.setAccessibilityIdentifier("raw-develop-white-balance")
         whiteBalanceRow = whiteBalance
 
         var placedWhiteBalance = false

@@ -9,8 +9,8 @@ struct DemoDriverError: Error, LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Where a step acts, resolved in the document's window, or in the sheet attached to it, at
-/// the moment the step begins.
+/// Where a step acts, resolved in the app's modal window, a sheet attached to the document's
+/// window or the window itself, at the moment the step begins.
 enum DemoTarget {
     /// A view whose accessibility identifier or `NSUserInterfaceItemIdentifier` is this.
     case identifier(String)
@@ -21,26 +21,30 @@ enum DemoTarget {
     case slider(String)
     /// The tool rail slot standing for this tool.
     case tool(EditorTool)
-    /// A point on the canvas in image pixels (row 0 at the top).
+    /// A point on the canvas in image pixels (row 0 at the top): on an open sheet's image
+    /// preview (Select and Mask's) when there is one, otherwise on the document's canvas.
     case canvas(CGPoint)
     /// A point on the visible curve editor's plot: an input → output pair (each 0…255), or
     /// where the current curve passes the input when the output is nil.
     case curve(input: Double, output: Double?)
     /// The visibility eye of the Layers panel row with this layer name.
     case eye(String)
+    /// The mask thumbnail of the Layers panel row with this layer name (its layer has a mask).
+    case mask(String)
 
     /// `{"id": …}`, `{"button": …}`, `{"slider": …}`, `{"tool": …}`, `{"canvas": [x, y]}`,
-    /// `{"curve": [input, output]}` or `{"curve": [input]}`, or `{"eye": …}`.
+    /// `{"curve": [input, output]}` or `{"curve": [input]}`, `{"eye": …}` or `{"mask": …}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
         guard let object = value as? [String: Any], object.count == 1,
               let (key, raw) = object.first
         else {
             throw DemoDriverError(message: "Step \(step): target is one of {\"id\": …}, "
                 + "{\"button\": …}, {\"slider\": …}, {\"tool\": …}, {\"canvas\": [x, y]}, "
-                + "{\"curve\": [input, output]} or {\"curve\": [input]}, or {\"eye\": …}.")
+                + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …} or "
+                + "{\"mask\": …}.")
         }
         switch key {
-        case "id", "button", "slider", "tool", "eye":
+        case "id", "button", "slider", "tool", "eye", "mask":
             guard let text = raw as? String, !text.isEmpty else {
                 throw DemoDriverError(message: "Step \(step): target \(key) is a non-empty string.")
             }
@@ -49,6 +53,7 @@ enum DemoTarget {
             case "button": return .button(text)
             case "slider": return .slider(text)
             case "eye": return .eye(text)
+            case "mask": return .mask(text)
             default:
                 guard let tool = EditorTool.named(text) else {
                     throw DemoDriverError(message: "Step \(step): no tool is named \(text).")
@@ -92,6 +97,34 @@ enum DemoTarget {
         case .curve(let input, let output):
             return output.map { "curve point \(input) → \($0)" } ?? "the curve at input \(input)"
         case .eye(let name): return "the eye of layer \(name)"
+        case .mask(let name): return "the mask thumbnail of layer \(name)"
+        }
+    }
+}
+
+/// What a `wait {until}` step waits for: work the run cannot time, such as Vision finding a
+/// subject or a preview rendering, so the run goes on the moment it is done.
+enum DemoCondition {
+    /// The document's canvas has a selection: its marching ants show.
+    case selection
+    /// The target is on screen, as a step would resolve it (a button target: enabled).
+    case target(DemoTarget)
+
+    /// `"selection"` or a target object.
+    static func parse(_ value: Any?, step: Int) throws -> DemoCondition {
+        guard let word = value as? String else {
+            return .target(try DemoTarget.parse(value, step: step))
+        }
+        guard word == "selection" else {
+            throw DemoDriverError(message: "Step \(step): until is \"selection\" or a target.")
+        }
+        return .selection
+    }
+
+    var label: String {
+        switch self {
+        case .selection: return "a selection"
+        case .target(let target): return target.label
         }
     }
 }
@@ -129,6 +162,31 @@ struct DemoKey {
         return DemoKey(spelled: tokens.joined(separator: "+"), code: code, flags: flags)
     }
 
+    /// One typed character as a key press on the CURRENT layout: the key that types it
+    /// unshifted, else shifted, with the character itself as the event's text, so a field
+    /// receives exactly what the script spelled. Return and other control characters are
+    /// refused: Return in a sheet's field presses the sheet's default button (DV-15).
+    static func typing(_ character: Character, step: Int) throws -> DemoKey {
+        let text = String(character)
+        guard let source = CGEventSource(stateID: .privateState),
+              !character.isNewline, character.unicodeScalars.allSatisfy({ $0.value >= 0x20 })
+        else {
+            throw DemoDriverError(message: "Step \(step): type takes printable text; no Return, "
+                + "tab or control character.")
+        }
+        for flags in [CGEventFlags(), .maskShift] {
+            for code in CGKeyCode(0)..<CGKeyCode(128) {
+                guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+                else { continue }
+                cg.flags = flags
+                if NSEvent(cgEvent: cg)?.characters == text {
+                    return DemoKey(spelled: text, code: code, flags: flags)
+                }
+            }
+        }
+        throw DemoDriverError(message: "Step \(step): no key on this layout types \(text).")
+    }
+
     /// The virtual key the CURRENT layout translates to `character` unshifted (the probes'
     /// `canvasKeysCode`): a script names the character, never a US-layout code.
     private static func code(for character: String) -> CGKeyCode? {
@@ -153,7 +211,8 @@ struct DemoStep {
         case move(DemoTarget)
         /// The pointer glides to the target and clicks `count` times.
         case click(DemoTarget, count: Int)
-        /// The pointer glides to a slider's knob and drags it to `value` over `seconds`.
+        /// The pointer glides to a slider's knob and drags it to `value` over `seconds`. The
+        /// target is `{"slider"}` (its row's label) or `{"id"}` (the slider's own identifier).
         case slide(DemoTarget, value: Double, seconds: Double)
         /// The pointer glides to the first canvas point and drags through the rest at an even
         /// speed over `seconds`.
@@ -165,18 +224,40 @@ struct DemoStep {
         /// is chosen, as choosing it from the pop-up's menu does. The click is drawn, not
         /// posted, so the menu's own tracking loop never opens (as a `menu` step, DV-7).
         case choose(DemoTarget, item: String)
+        /// The pointer glides over the scroll view holding the target, and the view scrolls
+        /// over `seconds` until the target's top sits just inside its top edge (as far as the
+        /// view can scroll): the RAW Develop card's controls run longer than their column.
+        case scroll(DemoTarget, seconds: Double)
         /// One key press.
         case key(DemoKey)
+        /// Text typed into the focused field, one key press per character at `rate`
+        /// characters a second.
+        case type([DemoKey], rate: Double)
         /// The menu item at this title path runs, as choosing it does. The pointer stays put;
         /// the log carries the path for the video's caption.
         case menu([String])
         /// Nothing happens for `seconds`.
         case wait(Double)
+        /// Nothing happens until the condition holds; the run fails after `timeout` seconds.
+        case waitUntil(DemoCondition, timeout: Double)
     }
 
     let action: Action
     let glide: Double?
     let settle: Double
+
+    /// The step waits for a condition rather than acting: it posts nothing, so it needs no
+    /// key window, and a modal progress panel may be up while it waits.
+    var waitsForCondition: Bool {
+        if case .waitUntil = action { return true }
+        return false
+    }
+
+    /// How long the step may wait for its target or condition before the run fails.
+    var patience: Double {
+        if case .waitUntil(_, let timeout) = action { return timeout }
+        return 3
+    }
 
     var name: String {
         switch action {
@@ -186,9 +267,11 @@ struct DemoStep {
         case .stroke: return "stroke"
         case .drag: return "drag"
         case .choose: return "choose"
+        case .scroll: return "scroll"
         case .key: return "key"
+        case .type: return "type"
         case .menu: return "menu"
-        case .wait: return "wait"
+        case .wait, .waitUntil: return "wait"
         }
     }
 
@@ -209,10 +292,10 @@ struct DemoStep {
         func number(_ key: String) -> Double? {
             (object[key] as? NSNumber)?.doubleValue ?? (object[key] as? String).flatMap(Double.init)
         }
-        func seconds(_ key: String, _ fallback: Double) throws -> Double {
+        func seconds(_ key: String, _ fallback: Double, most: Double = 60) throws -> Double {
             let value = number(key) ?? fallback
-            guard value.isFinite, value >= 0, value <= 60 else {
-                throw DemoDriverError(message: "Step \(step): \(key) is 0…60 seconds.")
+            guard value.isFinite, value >= 0, value <= most else {
+                throw DemoDriverError(message: "Step \(step): \(key) is 0…\(Int(most)) seconds.")
             }
             return value
         }
@@ -231,8 +314,11 @@ struct DemoStep {
                 throw DemoDriverError(message: "Step \(step): slide needs a numeric value.")
             }
             let target = try DemoTarget.parse(object["target"], step: step)
-            guard case .slider = target else {
-                throw DemoDriverError(message: "Step \(step): slide's target is {\"slider\": …}.")
+            switch target {
+            case .slider, .identifier: break
+            default:
+                throw DemoDriverError(message: "Step \(step): slide's target is {\"slider\": …} "
+                    + "or the {\"id\": …} of a slider.")
             }
             action = .slide(target, value: value, seconds: try seconds("seconds", 0.8))
         case "stroke":
@@ -254,11 +340,29 @@ struct DemoStep {
                 throw DemoDriverError(message: "Step \(step): choose's target is {\"id\": …}.")
             }
             action = .choose(target, item: item)
+        case "scroll":
+            let target = try DemoTarget.parse(object["target"], step: step)
+            switch target {
+            case .identifier, .button, .slider: break
+            default:
+                throw DemoDriverError(message: "Step \(step): scroll's target is {\"id\": …}, "
+                    + "{\"button\": …} or {\"slider\": …}.")
+            }
+            action = .scroll(target, seconds: try seconds("seconds", 0.8))
         case "key":
             guard let keys = object["keys"] as? String else {
                 throw DemoDriverError(message: "Step \(step): key needs keys, like cmd+z.")
             }
             action = .key(try DemoKey.parse(keys, step: step))
+        case "type":
+            guard let text = object["text"] as? String, (1...200).contains(text.count) else {
+                throw DemoDriverError(message: "Step \(step): type needs text, 1…200 characters.")
+            }
+            let rate = number("rate") ?? 10
+            guard rate.isFinite, (1...40).contains(rate) else {
+                throw DemoDriverError(message: "Step \(step): rate is 1…40 characters a second.")
+            }
+            action = .type(try text.map { try DemoKey.typing($0, step: step) }, rate: rate)
         case "menu":
             guard let path = object["path"] as? [String], path.count >= 2 else {
                 throw DemoDriverError(
@@ -266,10 +370,16 @@ struct DemoStep {
             }
             action = .menu(path)
         case "wait":
-            action = .wait(try seconds("seconds", 1))
+            if let until = object["until"] {
+                // Up to 300 s: a cloud provider's three pictures can take a minute or more.
+                action = .waitUntil(try DemoCondition.parse(until, step: step),
+                                    timeout: try seconds("timeout", 20, most: 300))
+            } else {
+                action = .wait(try seconds("seconds", 1))
+            }
         default:
             throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
-                + "slide, stroke, drag, choose, key, menu, wait).")
+                + "slide, stroke, drag, choose, scroll, key, type, menu, wait).")
         }
         let glide = try number("glide").map { _ in try seconds("glide", 0) }
         return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3))

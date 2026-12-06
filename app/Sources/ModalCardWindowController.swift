@@ -54,6 +54,7 @@ final class ModalCardWindowController: NSWindowController {
         guard let window = window else { return .cancel }
         if !BackgroundLaunch.keepsWindowsBehind { NSApp.activate(ignoringOtherApps: true) }
         window.center()
+        DemoDriver.placeModal(window)  // a feature-video take only (DR_DEMO_DRIVER=1)
         BackgroundLaunch.present(window)
         let response = NSApp.runModal(for: window)
         window.orderOut(nil)

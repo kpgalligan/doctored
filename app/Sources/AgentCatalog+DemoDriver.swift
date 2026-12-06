@@ -10,11 +10,11 @@ extension AgentServer {
             + "(DR_DEMO_DRIVER=1). "
         let target: [String: Any] = [
             "type": "object",
-            "description": "Exactly one key: id (an accessibility or interface identifier), button (an enabled button's title), slider (the label on a slider's row), tool (a tool's identifier, e.g. brush; it must be its rail slot's current member), canvas ([x, y] in image pixels, inside the visible canvas), curve ([input, output], each 0…255, on the visible curve editor's plot; [input] alone is where the current curve passes that input, where a click adds a point) or eye (a layer's name: the visibility eye of its Layers panel row). Looked up in the document's window and the sheets attached to it, sheets first, when the step begins; a target not on screen within 3 s fails the run.",
+            "description": "Exactly one key: id (an accessibility or interface identifier), button (an enabled button's title), slider (the label on a slider's row), tool (a tool's identifier, e.g. brush; it must be its rail slot's current member), canvas ([x, y] in image pixels, inside the visible canvas; on an open sheet's image preview, such as Select and Mask's, when there is one), curve ([input, output], each 0…255, on the visible curve editor's plot; [input] alone is where the current curve passes that input, where a click adds a point) eye (a layer's name: the visibility eye of its Layers panel row) or mask (a layer's name: the mask thumbnail of its Layers panel row, when the layer has a mask). Looked up in the app's modal window (a card such as Develop RAW), the sheets attached to the document's window and the window, in that order, when the step begins; a target not on screen within 3 s fails the run. While the driver is on, a modal card opens centred over the window prepare sized.",
         ]
         let step: [String: Any] = [
             "type": "object",
-            "description": "action: move {target}, click {target, count 1…3}, slide {target: {slider: …}, value, seconds}, stroke {points: [[x, y], …] canvas pixels, seconds}, drag {from, to: targets, seconds}, choose {target: {id: …} of a pop-up button, item: an item's title; the click is drawn but not posted, so the menu does not open}, key {keys: e.g. b or cmd+z}, menu {path: titles, e.g. [\"Filters\", \"Blur\", \"Gaussian Blur…\"]} or wait {seconds}. Optional glide (seconds of pointer travel to the target) and settle (seconds after the step, 0.3 by default).",
+            "description": "action: move {target}, click {target, count 1…3}, slide {target: {slider: …} or the {id: …} of a slider, value, seconds}, stroke {points: [[x, y], …] canvas pixels, seconds}, drag {from, to: targets, seconds}, choose {target: {id: …} of a pop-up button or of the row holding one, item: an item's title; the click is drawn but not posted, so the menu does not open}, scroll {target: {id}, {button} or {slider}, seconds: the scroll view holding it scrolls until its top is just inside the view's top}, key {keys: e.g. b or cmd+z}, type {text: 1…200 printable characters, no Return; rate: characters a second, 1…40, 10 by default; one key press each into the focused field}, menu {path: titles, e.g. [\"Filters\", \"Blur\", \"Gaussian Blur…\"]} or wait {seconds}, or wait {until: \"selection\" (the canvas has one) or a target (on screen; a button: enabled), timeout: seconds, 20 by default, at most 300}, which goes on the moment it holds and fails the run after timeout. Optional glide (seconds of pointer travel to the target) and settle (seconds after the step, 0.3 by default).",
         ]
         return [
             tool(
@@ -35,7 +35,7 @@ extension AgentServer {
                 ], required: ["steps"]),
             tool(
                 "demo_status",
-                gate + "A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, menu and pop-up choice with its host time t (CMClock host seconds) and global point.",
+                gate + "A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, typed character, menu and pop-up choice with its host time t (CMClock host seconds) and global point.",
                 ["run": ["type": "integer", "description": "The id demo_run answered."]],
                 required: ["run"]),
         ]

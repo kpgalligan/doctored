@@ -1,9 +1,11 @@
 import AppKit
 
 /// Finds a demo step's target on screen: the window it is in and its point in that window's
-/// base coordinates. The sheets attached to the document's window are searched before the
-/// window, deepest first, so a control in an open sheet wins over a same-titled one behind it.
-/// A miss is nil, never an error: the run retries while a sheet is still opening.
+/// base coordinates. The app's modal window (a card such as Develop RAW, run with `runModal`
+/// rather than attached as a sheet) is searched first, then the sheets attached to the
+/// document's window, deepest first, then the window, so a control in the window in front wins
+/// over a same-titled one behind it. A miss is nil, never an error: the run retries while a
+/// sheet or card is still opening.
 enum DemoDriverTargets {
     struct Hit {
         let window: NSWindow
@@ -19,7 +21,8 @@ enum DemoDriverTargets {
             guard let views = visibleViews(candidate) else { continue }
             if var hit = resolve(target, views: views, window: candidate) {
                 let global = hit.global
-                hit.detail += (candidate === window ? " in the window" : " in a sheet")
+                hit.detail += (candidate === window ? " in the window"
+                    : candidate === NSApp.modalWindow ? " in the modal window" : " in a sheet")
                     + " at window \(Int(hit.point.x)),\(Int(hit.point.y))"
                     + ", global \(Int(global.x)),\(Int(global.y))"
                     + ", window frame \(DemoDriver.globalRect(candidate.frame).map(Int.init))"
@@ -29,14 +32,30 @@ enum DemoDriverTargets {
         return nil
     }
 
+    /// What a `wait {until}` step's condition hit, or nil while it does not hold. A selection
+    /// is the document canvas's own, in the window behind any sheet.
+    static func holds(_ condition: DemoCondition, in window: NSWindow) -> String? {
+        switch condition {
+        case .selection:
+            guard let views = visibleViews(window),
+                  let canvas = views.lazy.compactMap({ $0 as? ImageCanvasView }).first,
+                  let bounds = canvas.selectionRect
+            else { return nil }
+            return "a selection, bounds \([bounds.minX, bounds.minY, bounds.width, bounds.height].map(Int.init))"
+        case .target(let target):
+            return resolve(target, in: window)?.detail
+        }
+    }
+
     /// A slider's knob now and where its centre sits at `value`. The path is linear in the
     /// value along the bar and measured from the knob's current centre, so the press lands on
-    /// the knob and the drag moves it by the value's share of the knob's travel.
-    static func slide(_ label: String, to value: Double, in window: NSWindow)
+    /// the knob and the drag moves it by the value's share of the knob's travel. `target` is
+    /// `{"slider"}` (its row's label) or `{"id"}` (the slider's identifier).
+    static func slide(_ target: DemoTarget, to value: Double, in window: NSWindow)
         -> (from: Hit, to: Hit)? {
         for candidate in searchOrder(window) {
             guard let views = visibleViews(candidate),
-                  let slider = slider(labeled: label, among: views),
+                  let slider = slider(target, among: views),
                   let cell = slider.cell as? NSSliderCell
             else { continue }
             let knob = cell.knobRect(flipped: slider.isFlipped)
@@ -56,20 +75,66 @@ enum DemoDriverTargets {
     }
 
     /// The enabled pop-up button a `{"id"}` target names and the point a click on it aims at.
+    /// The id is the button's own or a row's that holds it: the card rows
+    /// (`cardPopupRow`, the RAW Develop card's) carry their identifier on the row.
     static func popUp(_ target: DemoTarget, in window: NSWindow)
         -> (hit: Hit, button: NSPopUpButton)? {
         guard case .identifier(let id) = target else { return nil }
         for candidate in searchOrder(window) {
             guard let views = visibleViews(candidate),
-                  let button = views.lazy.compactMap({ $0 as? NSPopUpButton }).first(where: {
-                      $0.isEnabled
-                          && ($0.accessibilityIdentifier() == id || $0.identifier?.rawValue == id)
-                  }),
+                  let named = views.first(where: { matches($0, id) }),
+                  let button = ([named] + descendants(named)).lazy
+                      .compactMap({ $0 as? NSPopUpButton }).first(where: \.isEnabled),
                   let hit = center(button, candidate)
             else { continue }
             return (hit, button)
         }
         return nil
+    }
+
+    /// What a `scroll` step moves: the clip view of the scroll view holding the target, its
+    /// origin now and the origin that brings the target's top 8 pt inside the visible top
+    /// (clamped to how far the view scrolls), and the point over the scroll view the pointer
+    /// rests on while it scrolls: the middle of its visible width, a third of the way down.
+    static func scroll(to target: DemoTarget, in window: NSWindow)
+        -> (clip: NSClipView, from: NSPoint, to: NSPoint, over: Hit)? {
+        for candidate in searchOrder(window) {
+            guard let views = visibleViews(candidate),
+                  let view = scrollable(target, among: views),
+                  let scroll = view.enclosingScrollView, let document = scroll.documentView
+            else { continue }
+            let clip = scroll.contentView
+            let rect = document.convert(view.bounds, from: view)
+            let visible = clip.bounds
+            let margin: CGFloat = 8
+            let wanted = document.isFlipped ? rect.minY - margin
+                : rect.maxY + margin - visible.height
+            let most = max(0, document.frame.height - visible.height)
+            let to = NSPoint(x: visible.minX, y: min(max(wanted, 0), most))
+            let frame = scroll.convert(scroll.bounds, to: nil)
+            let over = Hit(window: candidate, point: NSPoint(x: frame.midX, y: frame.maxY - frame.height / 3),
+                           detail: "NSScrollView at \(Int(frame.minX)),\(Int(frame.minY)) "
+                               + "\(Int(frame.width))x\(Int(frame.height)), scrolling by "
+                               + "\(Int(to.y - visible.minY))")
+            return (clip, visible.origin, to, over)
+        }
+        return nil
+    }
+
+    /// The view a `scroll` step brings into view: an identified view, an enabled button by
+    /// title, or the slider on a label's row.
+    private static func scrollable(_ target: DemoTarget, among views: [NSView]) -> NSView? {
+        switch target {
+        case .identifier(let id): return views.first { matches($0, id) }
+        case .button(let title):
+            return views.compactMap { $0 as? NSButton }.first { $0.title == title && $0.isEnabled }
+        case .slider(let label): return slider(labeled: label, among: views)
+        default: return nil
+        }
+    }
+
+    private static func matches(_ view: NSView, _ id: String) -> Bool {
+        view.accessibilityIdentifier() == id || view.identifier?.rawValue == id
     }
 
     /// The enabled item at a title path in the main menu (the first title names a top-level
@@ -90,9 +155,15 @@ enum DemoDriverTargets {
     }
 
     private static func searchOrder(_ window: NSWindow) -> [NSWindow] {
-        var chain = [window]
-        while let sheet = chain.last?.attachedSheet { chain.append(sheet) }
-        return chain.reversed()
+        func chain(_ root: NSWindow) -> [NSWindow] {
+            var windows = [root]
+            while let sheet = windows.last?.attachedSheet { windows.append(sheet) }
+            return windows.reversed()
+        }
+        guard let modal = NSApp.modalWindow, modal !== window, modal.sheetParent == nil else {
+            return chain(window)
+        }
+        return chain(modal) + chain(window)
     }
 
     private static func visibleViews(_ window: NSWindow) -> [NSView]? {
@@ -125,10 +196,13 @@ enum DemoDriverTargets {
         case .canvas(let pixel):
             // The canvas's bounds are the image's pixels, row 0 at the top (it is flipped), so
             // a pixel is a canvas point; `convert` carries the zoom, scroll and view rotation.
-            guard let canvas = views.lazy.compactMap({ $0 as? ImageCanvasView }).first,
+            // Select and Mask's preview is laid out the same way inside its scroll view, and
+            // the sheet is searched first, so the image in front is the one hit.
+            guard let canvas = views.first(where: { $0 is ImageCanvasView || $0 is RefinementCanvasView }),
                   canvas.visibleRect.contains(pixel)
             else { return nil }
-            return Hit(window: window, point: canvas.convert(pixel, to: nil), detail: "ImageCanvasView")
+            return Hit(window: window, point: canvas.convert(pixel, to: nil),
+                       detail: "\(type(of: canvas))")
         case .curve(let input, let output):
             guard let editor = views.lazy.compactMap({ $0 as? CurveEditorView }).first else {
                 return nil
@@ -141,6 +215,25 @@ enum DemoDriverTargets {
             return views.lazy.compactMap { $0 as? LayerCellView }
                 .first { $0.layerName == name }
                 .flatMap { center($0.visibilityButton, window) }
+        case .mask(let name):
+            return views.lazy.compactMap { $0 as? LayerCellView }
+                .first { $0.layerName == name }
+                .flatMap { $0.maskThumbnail }
+                .flatMap { center($0, window) }
+        }
+    }
+
+    /// The enabled slider a `{"slider"}` or `{"id"}` target names.
+    private static func slider(_ target: DemoTarget, among views: [NSView]) -> NSSlider? {
+        switch target {
+        case .slider(let label):
+            return slider(labeled: label, among: views)
+        case .identifier(let id):
+            return views.lazy.compactMap { $0 as? NSSlider }.first {
+                $0.isEnabled && ($0.accessibilityIdentifier() == id || $0.identifier?.rawValue == id)
+            }
+        default:
+            return nil
         }
     }
 

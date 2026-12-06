@@ -13,6 +13,7 @@ extension RefineSelectionSheetController {
         let slider = NSSlider(value: 0, minValue: 0, maxValue: 64,
                               target: self, action: #selector(edgeRadiusSliderChanged(_:)))
         slider.isContinuous = true
+        slider.identifier = NSUserInterfaceItemIdentifier("refine.edgeRadius.slider")
         slider.widthAnchor.constraint(equalToConstant: 210).isActive = true
         edgeRadiusField = field; edgeRadiusSlider = slider
         let row = NSStackView(views: [fieldLabel("Edge Radius (px)"), field])

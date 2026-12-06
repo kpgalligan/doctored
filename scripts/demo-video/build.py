@@ -14,7 +14,9 @@ graphics, the app beats (narration plus demo-driver steps) and an outro. The bui
    (`take.demo_copy`; `make app` first) comes to the FRONT with the photo, and a private
    Frame Job records its display while each app beat runs as one `demo_run`, the beat held
    until its narration has room. The take waits for --idle seconds without hardware input
-   first, and any input during it spoils it: it is taken again, up to --attempts times;
+   first, and any input during it spoils it: it is taken again, up to --attempts times.
+   A story's `cloud` providers get copies of the person's key and consent for the take
+   (`take.lend_cloud`), and a wait step's `cut` comes out of the recording (`wait_cuts`);
 3. assembles the cut in another private Frame Job: the title card, the explainer on its
    backdrop, the recording cropped to the window's content with the pointer, clicks and
    zooms drawn from the runs' log (`fjcursor.py`), a chip for every menu the take chose,
@@ -65,6 +67,7 @@ CHIP = {"x": 96, "y": 190, "align": "left"}  # 1080-line units: over the canvas,
 # The house narrator: ElevenLabs' premade "Matilda" (American, knowledgeable, professional),
 # chosen by ear from six auditions, 2026-12-05. `--voice say` is the free fallback.
 HOUSE_VOICE = "elevenlabs:XrExE9yKIg1WjnnlVkGX"
+BUILDER_KEYS = ("chip", "cut", "expect")  # step keys the builder reads and the driver never sees
 
 
 def log(*parts):
@@ -102,11 +105,15 @@ def plan(story, beats, work, spec):
 
 
 def step_seconds(step):
-    """A generous guess at a step's length: its own seconds, its settle and a glide."""
+    """A generous guess at a step's length: its own seconds, its settle and a glide. A wait
+    for work the take cannot time, such as a cloud provider's pictures, says how long it
+    expects to wait (`expect`, the builder's own key), so the recording is long enough; a
+    `type` step adds its text at its rate."""
     if "cue" in step:
         return 1.0
     extra = 0.0 if step["action"] in ("wait", "key", "menu") else 0.9
-    return step.get("seconds", 0) + step.get("settle", 0.3) + extra
+    typing = len(step.get("text", "")) / step.get("rate", 10) if step["action"] == "type" else 0
+    return step.get("seconds", 0) + step.get("expect", 0) + typing + step.get("settle", 0.3) + extra
 
 
 # --------------------------------------------------------------- recording
@@ -125,8 +132,8 @@ def segments(beat):
     for step in beat["steps"]:
         if "cue" in step:
             out.append((step["cue"], step.get("lead", 0.15), []))
-        else:
-            out[-1][2].append(step)
+        else:  # a step's `chip`, `cut` and `expect` are the builder's own too (assemble)
+            out[-1][2].append({k: v for k, v in step.items() if k not in BUILDER_KEYS})
     if not out[0][2]:  # a beat that opens on a cue still needs a run to mark its start
         out[0] = (None, 0.0, [{"action": "wait", "seconds": 0, "settle": 0}])
     return [seg for seg in out if seg[2]]
@@ -139,13 +146,16 @@ def wait_for_idle(seconds):
         time.sleep(0.25)
 
 
-def record_once(fj, client, photo, beats, work):
-    """One attempt: opens the photo, records, runs every beat. Answers the take, or raises."""
+def record_once(fj, client, photo, beats, work, view, content):
+    """One attempt: opens the photo, records, runs every beat. Answers the take, or raises.
+    `view` is the story's set_view arguments (fit by default) and `content` the window's
+    content size in points (the story's `content`, 1280 x 720 by default). A camera RAW opens
+    with the camera's own settings, as an agent open does (no Develop card)."""
     opened = client.call("open_document", path=str(photo))
     document = opened["document"]["id"]
     try:
-        window = take.prepare(client, document)
-        client.call("set_view", document_id=document, fit=True)
+        window = take.prepare(client, document, content)
+        client.call("set_view", document_id=document, **view)
         time.sleep(0.6)
         seconds = min(600, math.ceil(WARMUP + sum(b["_estimate"] for b in beats) * 1.25 + 6))
         where = {"display": 0 if window["screen"]["frame"][:2] == [0, 0] else 1}
@@ -231,11 +241,18 @@ def record(story, beats, photo, work, idle, attempts):
         copy, exe = take.demo_copy(folder)
         fj = FrameJob(work / "framejob-take.log")
         fj.call("new_project", path=str(work / "takes.framejob"))
-        app, client, socket = take.launch_doctored(folder, exe)
+        # A story that runs a cloud feature names its provider: the take gets copies of that
+        # key and consent, and only that provider leaves the dead port (DV-16).
+        live = take.lend_cloud(folder, story.get("cloud", []))
+        # A 48-megapixel RAW needs more than the 2 GiB test pin: a story names its limit.
+        app, client, socket = take.launch_doctored(
+            folder, exe, live, int(story.get("working_limit_gib", 2) * (1 << 30)))
+        content = tuple(story.get("content", (take.CONTENT_W, take.CONTENT_H)))
         result = None
         for attempt in range(1, attempts + 1):
             wait_for_idle(idle)
-            result = record_once(fj, client, photo, beats, work)
+            result = record_once(fj, client, photo, beats, work, story.get("view", {"fit": True}),
+                                 content)
             result["attempt"] = attempt
             if not result["resets"]:
                 break
@@ -256,6 +273,7 @@ def record(story, beats, photo, work, idle, attempts):
             except subprocess.TimeoutExpired:
                 app.kill()
         remove_scratch(socket)
+        take.withdraw_cloud(folder)
         if fj is not None:
             fj.stop()
         take.forget_demo_copy(copy)
@@ -309,6 +327,32 @@ def captions(lines, path):
     return path
 
 
+def wait_cuts(beats, marks, run_log):
+    """The stretches of the recording to cut, [(host from, host to, waited, step)]: one per
+    `wait {until}` step that carries `cut {keep, chip}` (the builder's own key), such as a cloud
+    provider's minute of pictures. The run logs such a step when its condition holds, with how
+    long it `waited`. The cut keeps the wait's first two thirds of `keep` seconds (1.5 by
+    default) and its last third, and never starts before the beat's narration has ended, so
+    the line is not cut short and does not run into the next beat."""
+    cuts = []
+    for beat, mark in zip(beats, marks):
+        waits = [s for s in beat["steps"] if s.get("action") == "wait" and "until" in s]
+        if not any("cut" in s for s in waits):
+            continue
+        held = [e for e in run_log if e["kind"] == "step" and e.get("action") == "wait"
+                and "waited" in e and mark["start"] <= e["t"] <= mark["end"]]
+        for step, entry in zip(waits, held):
+            if "cut" not in step:
+                continue
+            keep = step["cut"].get("keep", 1.5)
+            spoken = mark["start"] + VOICE_LEAD + beat["_vo"] + 0.4
+            a = max(entry["t"] - entry["waited"] + keep * 2 / 3, spoken)
+            b = entry["t"] - keep / 3
+            if b - a > 0.5:
+                cuts.append((a, b, entry["waited"], step))
+    return cuts
+
+
 def assemble(story, beats, saved, work, out):
     slug = story["slug"]
     intro, explain = story["_intro_len"], story["_explain_len"]
@@ -320,9 +364,13 @@ def assemble(story, beats, saved, work, out):
     anchor = geometry["anchor_host_us"] / 1e6
     first = marks[0]["start"]
     app_at = intro + explain  # where the first app beat lands on the timeline
+    cuts = wait_cuts(beats, marks, run_log)
 
     def on_timeline(host):
-        return app_at + host - first
+        """A host time's place in the cut: everything after a cut wait slides left by it, and
+        a time inside one lands on its cut point."""
+        removed = sum(max(0.0, min(host, b) - a) for a, b, _, _ in cuts)
+        return app_at + host - first - removed
 
     app_end = on_timeline(marks[-1]["end"])
     outro_at = app_end - CARD_OVERLAP
@@ -372,8 +420,9 @@ def assemble(story, beats, saved, work, out):
                                f"later than the {app_at:.1f} s of cards before it")
         clip = new_id(fj.call("add_clip", track=screen, media=media, at=ticks(clip_at)),
                       "new_clips")
+        removed = sum(b - a for a, b, _, _ in cuts)
         fj.call("trim_start", clip=clip, to=ticks(app_at - CARD_OVERLAP))
-        fj.call("trim_end", clip=clip, to=ticks(outro_at + CARD_OVERLAP + 0.3))
+        fj.call("trim_end", clip=clip, to=ticks(outro_at + removed + CARD_OVERLAP + 0.3))
         window = saved["window"]
         sx, sy, sw, _ = (v / 100 for v in geometry["source_frame"])
         ppp = geometry["movie_size"][0] / sw
@@ -386,6 +435,13 @@ def assemble(story, beats, saved, work, out):
             "scale": scale, "x": -(left - right) / 2 * scale, "y": -(top - bottom) / 2 * scale,
             "crop": {"l": round(left), "t": round(top), "r": round(right), "b": round(bottom)},
             "cursor": {"style": "arrow", "clicks": "ripple", "smoothing": 0.3}})
+        # A cut wait comes out of the recording before anything else is placed, so nothing but
+        # the screen clip moves; every later placement reads the cut timeline (on_timeline).
+        if cuts:
+            uncut = [[ticks(app_at + a - first), ticks(app_at + b - first)] for a, b, _, _ in cuts]
+            fj.call("ripple_delete_ranges", ranges=uncut)
+        pieces = [c["id"] for t in fj.call("get_project")["project"]["tracks"] if t["id"] == screen
+                  for c in t.get("clips", [])] or [clip]
         # Zooms planned from the clicks, only over the beats that want them: a beat in a sheet
         # keeps the whole window, so the photo the sheet changes stays in the picture.
         ranges = []
@@ -396,12 +452,52 @@ def assemble(story, beats, saved, work, out):
                     ranges[-1][1] = end
                 else:
                     ranges.append([start, end])
-        zooms = {"visits": 0, "added": 0}
+        zooms = {"visits": 0, "added": 0, "focus": 0}
         for start, end in ranges:
-            planned = fj.call("auto_zoom", clip=clip, stay=1.2,
+            planned = fj.call("auto_zoom", clips=pieces, stay=1.2,
                               **{"from": ticks(start), "to": ticks(end)})
-            for key in zooms:
+            for key in ("visits", "added"):
                 zooms[key] += planned.get(key) or 0
+        # A beat's `focus`, {"scale", "beats"}, zooms in on the strokes its runs drew over
+        # that many beats from its start, holds and zooms back: Select and Mask's preview is
+        # too small at 1080p to show a refined edge, and auto_zoom chases controls (DV-14).
+        clip_start = app_at - CARD_OVERLAP  # trim_start above: clip time 0
+        middle = (left + cw * ppp / 2, top + ch * ppp / 2)  # the cropped rect's centre
+        for index, (beat, mark) in enumerate(zip(beats, marks)):
+            focus = beat.get("focus")
+            if not focus:
+                continue
+            if cuts:  # its zoom actions are placed in the uncut clip's own time
+                raise RuntimeError(f"beat {beat['name']!r}: focus and a cut wait in one story")
+            end = marks[index + focus.get("beats", 1) - 1]["end"]
+            # A stroke's pointer between its press and release; the glide to its start is
+            # logged after the step too, from wherever the last step left the pointer.
+            stroked, stroke, pressed = [], False, False
+            for entry in run_log:
+                if not mark["start"] <= entry["t"] <= end:
+                    continue
+                if entry["kind"] == "step":
+                    stroke, pressed = entry.get("action") == "stroke", False
+                elif entry["kind"] in ("down", "up"):
+                    pressed = stroke and entry["kind"] == "down"
+                elif pressed and entry["kind"] == "move":
+                    stroked.append(((entry["x"] - sx) * ppp, (entry["y"] - sy) * ppp))
+            if not stroked:
+                raise RuntimeError(f"beat {beat['name']!r} has a focus but no stroke")
+            xs, ys = [p[0] for p in stroked], [p[1] for p in stroked]
+            width, height = cw * ppp / focus["scale"], ch * ppp / focus["scale"]
+            # Kept inside the window's content: a stroke near its edge (Layer Masks' fix, at
+            # the canvas's left) otherwise zoomed on the black outside the crop.
+            reach_x, reach_y = (cw * ppp - width) / 2, (ch * ppp - height) / 2
+            region = {"x": max(-reach_x, min(reach_x, (min(xs) + max(xs)) / 2 - middle[0])),
+                      "y": max(-reach_y, min(reach_y, (min(ys) + max(ys)) / 2 - middle[1])),
+                      "width": width, "height": height}
+            ease = 0.7
+            fj.call("add_zoom_action", clip=clip, region=region, duration=ticks(ease),
+                    at=ticks(on_timeline(mark["start"]) + 0.2 - clip_start))
+            fj.call("add_zoom_action", clip=clip, region=None, duration=ticks(ease),
+                    at=ticks(on_timeline(end) - ease - clip_start))
+            zooms["focus"] += 1
 
         # Cards and the explainer.
         graphic(cards, "dr-title", 0, intro, story["title"])
@@ -416,20 +512,44 @@ def assemble(story, beats, saved, work, out):
                 graphic(overlays, overlay["name"], intro + beat["_start"] + start, seconds,
                         overlay["props"])
 
-        # Chips: the beat's own, and one for every menu the take chose.
-        chip_count = 0
+        # Chips: the beat's own, and one for every menu the take chose. A menu step's `chip`
+        # (props over the default label and text) says what a toggle did, since the item's
+        # title is the same both ways. Each chip ends before the next begins.
+        planned_chips = []
         for beat, mark in zip(beats, marks):
             if beat.get("chip"):
                 label, text = beat["chip"]
-                graphic(chips, "dr-chip", on_timeline(mark["start"]) + 0.15,
-                        mark["end"] - mark["start"] - 0.4, dict(CHIP, label=label, text=text))
-                chip_count += 1
-        for entry in run_log:
-            if entry["kind"] == "menu":
-                at = on_timeline(entry["t"]) - 0.1
-                graphic(chips, "dr-chip", at, 3.0,
-                        dict(CHIP, label="MENU", text=" ▸ ".join(entry["path"])))
-                chip_count += 1
+                planned_chips.append((on_timeline(mark["start"]) + 0.15,
+                                      mark["end"] - mark["start"] - 0.4,
+                                      dict(CHIP, label=label, text=text)))
+            menu_steps = [s for s in beat["steps"] if s.get("action") == "menu"]
+            entries = [e for e in run_log if e["kind"] == "menu"
+                       and mark["start"] <= e["t"] <= mark["end"]]
+            for entry, step in zip(entries, menu_steps):
+                props = dict(CHIP, label="MENU", text=" ▸ ".join(entry["path"]))
+                props.update(step.get("chip", {}))
+                planned_chips.append((on_timeline(entry["t"]) - 0.1, 3.0, props))
+            # A key step's `chip` goes up as the key is pressed: a bare key such as D or ] has
+            # no keycap in the cursor file (DV-4), so the chip names it and what it did.
+            key_steps = [s for s in beat["steps"] if s.get("action") == "key"]
+            presses = [e for e in run_log if e["kind"] == "key"
+                       and mark["start"] <= e["t"] <= mark["end"]]
+            for entry, step in zip(presses, key_steps):
+                if step.get("chip"):
+                    props = dict(CHIP, label="KEY")
+                    props.update(step["chip"])
+                    planned_chips.append((on_timeline(entry["t"]) - 0.1, 2.6, props))
+        # A cut wait's chip says what was cut: `{seconds}` in its text is the measured wait.
+        for a, b, waited, step in cuts:
+            label, text = step["cut"].get("chip", ("WAIT", "{seconds:.0f} s shortened"))
+            planned_chips.append((on_timeline(a) - 0.8, 2.6,
+                                  dict(CHIP, label=label, text=text.format(seconds=waited))))
+        planned_chips.sort(key=lambda chip: chip[0])
+        for i, (at, seconds, props) in enumerate(planned_chips):
+            if i + 1 < len(planned_chips):
+                seconds = max(0.5, min(seconds, planned_chips[i + 1][0] - at - 0.15))
+            graphic(chips, "dr-chip", at, seconds, props)
+        chip_count = len(planned_chips)
 
         # Sound: narration ducks the bed.
         lines = [(0.0, story["intro"], story["_intro_wav"], voice.duration(story["_intro_wav"]))]
@@ -474,7 +594,7 @@ def assemble(story, beats, saved, work, out):
         shutil.copy(stills / "title.png", out / f"{slug}.thumbnail.png")
 
         movie = out / f"{slug}.mp4"
-        job = fj.call("export", preset="h264", path=str(movie), size="1080p", loudness_lufs=-14)
+        job = fj.call("export", path=str(movie), loudness_lufs=-14, **take.export_settings())
         while True:
             state = fj.call("export_status", export_id=job["export_id"])
             if state.get("status") in ("done", "failed", "cancelled"):
@@ -496,8 +616,9 @@ def assemble(story, beats, saved, work, out):
             "captions": srt.name, "thumbnail": f"{slug}.thumbnail.png",
         }, f, indent=1)
     return {"movie": str(movie), "export": state, "seconds": round(total, 2),
-            "cursor": landed, "zooms": zooms,
-            "chips": chip_count, "stills": sorted(str(p) for p in stills.glob("*.png"))}
+            "cursor": landed, "zooms": zooms, "chips": chip_count,
+            "cuts": [{"waited": round(w, 2), "removed": round(b - a, 2)} for a, b, w, _ in cuts],
+            "stills": sorted(str(p) for p in stills.glob("*.png"))}
 
 
 def main():
