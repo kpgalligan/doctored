@@ -41,7 +41,8 @@ extension AgentServer {
             let task = try WorkerTask(scratchEstimate: SubjectTargeting.scratchBytes(capture)) {
                 try SubjectSelection.mask(in: image, instance: instance)
             }
-            subjects = try BackgroundWork.wait(task, title: "Select Subject")
+            subjects = try BackgroundWork.wait(task, title: "Select Subject",
+                                               revealAfter: DocumentJobs.panelDelay)
             try capture.requireCurrent(in: document)
         } catch let failure as SubjectSelection.Failure {
             // In-band, like every other handler failure, so the model can

@@ -378,9 +378,12 @@ enum GenerativeFillRun {
                 }
                 box.crop = input.crop
                 guard !control.isCancelled else { throw JobCancelled() }
+                // The request can take a minute; the panel names it, not the core's last stage.
+                control.hostStage = "Waiting for \(provider.displayName)…"
                 let answer = try request(
                     provider: provider, key: key, input: (input.image, input.mask), native: native,
                     prompt: sent, count: count, cancelled: { control.isCancelled })
+                control.hostStage = nil
                 box.received = answer.pictures.count
                 box.shortReason = answer.shortReason
                 let applied = try control.withChildOperation(from: 0.8, to: 1) { child in
@@ -407,6 +410,12 @@ enum GenerativeFillRun {
                 finished.details["output_layer"] = index
                 GenerativeVariationsRun.describe(finished, document: document, layer: index)
                 document?.activeLayerIndex = index
+                // The publication's own notification went out before the active layer moved,
+                // so the Layers panel still highlighted the layer below the new one.
+                if let document {
+                    NotificationCenter.default.post(name: .imageDocumentImageDidChange,
+                                                    object: document, userInfo: ["isLive": false])
+                }
             } else {
                 finished.details["output_layer"] = NSNull()
             }

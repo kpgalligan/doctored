@@ -241,7 +241,8 @@ struct SelectionRefinementCapture {
             guard !capturedDoc.hasSameLayerMask(as: result, index: index) else { return nil }
             return PreparedDocumentEdit(result, scratch: reservation)
         }
-        let result = try BackgroundWork.wait(task, title: "Creating Layer Mask")
+        let result = try BackgroundWork.wait(task, title: "Creating Layer Mask",
+                                             revealAfter: DocumentJobs.panelDelay)
         try validate(in: document, output: output)
         guard let result else { return SelectionRefinementResult(changed: false) }
         document.preparedEdit = result

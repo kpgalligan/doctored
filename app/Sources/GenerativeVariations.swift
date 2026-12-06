@@ -139,9 +139,11 @@ enum GenerativeVariationsRun {
                                                 other: budget.other, control: child)
                 }
                 guard !control.isCancelled else { throw JobCancelled() }
+                control.hostStage = "Waiting for \(provider.displayName)…"
                 let answer = try GenerativeFillRun.request(
                     provider: provider, key: key, input: input, native: native, prompt: sent,
                     count: count, cancelled: { control.isCancelled })
+                control.hostStage = nil
                 box.received = answer.pictures.count
                 box.shortReason = answer.shortReason
                 return try control.withChildOperation(from: 0.8, to: 1) { child in

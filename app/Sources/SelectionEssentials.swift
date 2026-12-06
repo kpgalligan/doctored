@@ -69,7 +69,10 @@ struct SelectionCapture {
             throw DoctoredCoreError(message: "The selection scratch estimate must include its output coverage.")
         }
         let task = try WorkerTask(scratchEstimate: scratchBytes) { try compute(token) }
-        let mask = try BackgroundWork.wait(task, title: title, control: token)
+        // Select and Mask's Apply is usually a fraction of a second: the panel waits
+        // `DocumentJobs.panelDelay`, so a short refinement never flashes it.
+        let mask = try BackgroundWork.wait(task, title: title, control: token,
+                                           revealAfter: DocumentJobs.panelDelay)
         try requireCurrent(in: document)
         guard !token.isCancelled else { throw JobCancelled() }
         return mask

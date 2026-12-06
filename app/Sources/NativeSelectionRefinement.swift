@@ -103,7 +103,7 @@ extension SelectionRefinementCapture {
         let input = try PrecisionScalarBuffer(samples: samples, width: width, height: height)
         let work = try PrecisionPixelEdit(editor.source,
             command: .setMask(layer: layer, width: width, height: height), input: input)
-        let result = try work.run(title: "Creating Layer Mask")
+        let result = try work.run(title: "Creating Layer Mask", revealAfter: DocumentJobs.panelDelay)
         // An identical mask returns no new document, which is not a change.
         let changed = try editor.publish(result, to: document, name: "Refine to Layer Mask", record: record)
         return SelectionRefinementResult(changed: changed)

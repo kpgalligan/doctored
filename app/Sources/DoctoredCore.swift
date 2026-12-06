@@ -1145,6 +1145,13 @@ final class RasterJobControl {
         childLock.lock(); let child = activeChild; childLock.unlock()
         return child?.stage ?? dr_job_control_stage(ptr)
     }
+    private var hostStageValue: String?
+    /// The step the host is on while it works outside the core (a cloud provider's request),
+    /// which the progress panel shows instead of the core's last `stage`; nil otherwise.
+    var hostStage: String? {
+        get { childLock.lock(); defer { childLock.unlock() }; return hostStageValue }
+        set { childLock.lock(); hostStageValue = newValue; childLock.unlock() }
+    }
     /// Consume the parent at the core boundary before dispatching child stages.
     /// Reusing it for another preparation or direct core call must still refuse.
     func beginCompoundOperation() throws {

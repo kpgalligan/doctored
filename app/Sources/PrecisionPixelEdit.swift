@@ -147,8 +147,11 @@ struct PrecisionPixelEdit {
             workingLimit: context.limit, otherRetained: context.otherRetained, control: control)
     }
 
-    func run(title: String = "Processing Captured High-Depth Pixels") throws -> RasterPrecisionDocument? {
-        try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: title) {
+    /// `revealAfter` as `BackgroundWork.wait` takes it: 0, the immediate panel, by default.
+    func run(title: String = "Processing Captured High-Depth Pixels",
+             revealAfter: TimeInterval = 0) throws -> RasterPrecisionDocument? {
+        try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: title,
+                                      revealAfter: revealAfter) {
             try compute(control: $0)
         }
     }

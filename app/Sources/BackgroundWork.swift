@@ -26,7 +26,9 @@ import AppKit
 // and drops its cancel action; `DocumentJobs.poll`'s nonmodal panel still builds its own.
 // `PrecisionGeometryGesture.finishOutcome` (every typed Move, ⌘T, ⌥⌘T and Crop commit, UI and MCP)
 // and `TransformWork.wait` (8-bit ⌘T and ⌥⌘T, `transform_layers` at both depths,
-// `AgentServer+TransformJobs` and both Warp callers) pass `DocumentJobs.panelDelay`.
+// `AgentServer+TransformJobs` and both Warp callers) pass `DocumentJobs.panelDelay`, and so do
+// Select and Mask's Apply (`SelectionEssentials.run`) and its layer-mask output at both depths
+// (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`).
 // `JobProgressController`'s panel sets `window.animationBehavior = .none` before it is ordered in,
 // and that line is load-bearing: a titled `NSPanel`'s default appearance animation is a THREADED
 // `NSAnimation`, which parked one `-[NSAnimation _runBlocking]` thread on the user-interactive root
@@ -304,7 +306,7 @@ final class JobProgressController: NSObject {
         bar.doubleValue = control.progress
         let stages = ["Preparing…", "Reading pixels…", "Planning…", "Filling…", "Blending…", "Finishing…", "Rendering…"]
         label.stringValue = cancelled || control.isCancelled ? "Cancelling…" :
-            stages[min(Int(control.stage), stages.count - 1)]
+            control.hostStage ?? stages[min(Int(control.stage), stages.count - 1)]
     }
 
     func close() { window.orderOut(nil) }
