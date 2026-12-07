@@ -25,7 +25,7 @@ One line per file; each file's doc comments hold its detail.
 - `Compaction.swift` — the end-of-turn summary request and its events.
 - `Request.swift` — the request bodies and betas, built once per configure.
 - `History.swift` — the verbatim, append-only history and the `pushUserText` merge.
-- `ContextUsage.swift` — the context-meter arithmetic and cleared tool results.
+- `ContextUsage.swift` — the context-meter arithmetic, cleared tool results and the per-response usage line.
 - `ToolResults.swift` — MCP CallToolResult → tool_result blocks and the panel's summary.
 - `ClientFactory.swift` — the Slaude client per configure, behind the `MessagesAPI` seam.
 - `Log.swift` — stderr diagnostics.

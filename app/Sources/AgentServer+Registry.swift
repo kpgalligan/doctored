@@ -174,6 +174,10 @@ extension AgentServer {
         static let floatTool = ToolFacts(rawValue: 1 << 7)
         /// In `CmykDocument.tools` (#1): answered in a CMYK document.
         static let cmykTool = ToolFacts(rawValue: 1 << 8)
+        /// In `DocumentPrecision.everyModeTools`: answered in every colour mode before the
+        /// mode's closed table (the demo driver's `demo_prepare` and `demo_run`, which edit
+        /// only through the UI's own mode-gated menus and controls).
+        static let everyMode = ToolFacts(rawValue: 1 << 9)
     }
 
     /// Every tool facts table, index-paired with `handlerTables`: entry `i`

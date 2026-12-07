@@ -113,7 +113,9 @@ def sentences(wav, text, spoken):
     """The line's sentences as (start, end, sentence) in seconds from the line's start: where
     each is spoken when the engine gave character timestamps, else a share of the line's
     length by character count."""
-    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    # A dotted initialism ("U.S. Web Coated") ends no sentence: colour-management's captions
+    # split "Simulate U.S." from the rest of its line.
+    parts = re.split(r"(?<=[.!?])(?<![A-Z]\.[A-Z]\.)\s+", text.strip())
     alignment = _alignment(wav)
     if alignment and "".join(alignment["characters"]) == text:
         starts, ends = alignment["character_start_times_seconds"], alignment["character_end_times_seconds"]

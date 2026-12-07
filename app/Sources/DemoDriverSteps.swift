@@ -50,20 +50,30 @@ enum DemoTarget {
     /// "✎ " marks and everything from its first "·" on dropped ("Warm  ·  3220 × 2147" is
     /// Warm): History and Snapshots rows, Paths rows.
     case row(String)
+    /// The visible row at this index of the first table the search reaches that has it,
+    /// counted from the end when negative (-1 is the last row): History's last state after
+    /// edits whose names the story cannot know (an Assistant's turn names its own steps).
+    case rowAt(Int)
     /// The disclosure chevron of the Layers panel's group row with this layer name, which
     /// opens and closes the group (a drawn view with no title or id).
     case disclosure(String)
+    /// A point on the Navigator's thumbnail, in image pixels (row 0 at the top): the
+    /// thumbnail is aspect-fit in a view whose height follows the window, so fractions of the
+    /// view would move with any layout change.
+    case navigator(CGPoint)
 
     /// `{"id": …}` or `{"tool": …}` (with `"at": [x, y]` beside it for a point inside the view
     /// or slot), `{"button": …}`, `{"slider": …}`, `{"canvas": [x, y]}`,
     /// `{"curve": [input, output]}` or `{"curve": [input]}`, `{"eye": …}`, `{"mask": …}`,
-    /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}` or `{"disclosure": …}`.
+    /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}`, `{"disclosure": …}` or
+    /// `{"navigator": [x, y]}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
         let usage = DemoDriverError(message: "Step \(step): target is one of {\"id\": …} "
             + "or {\"tool\": …} (with \"at\": [x, y] beside it for a point inside), "
             + "{\"button\": …}, {\"slider\": …}, {\"canvas\": [x, y]}, "
             + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …}, {\"mask\": …}, "
-            + "{\"tab\": …}, {\"swatch\": …}, {\"rail\": …}, {\"row\": …} or {\"disclosure\": …}.")
+            + "{\"tab\": …}, {\"swatch\": …}, {\"rail\": …}, {\"row\": …}, {\"disclosure\": …} "
+            + "or {\"navigator\": [x, y]}.")
         guard var object = value as? [String: Any] else { throw usage }
         // `at` rides beside `id` or `tool` only: fractions of the view's bounds or the slot.
         var at: CGPoint?
@@ -79,6 +89,13 @@ enum DemoTarget {
             at = fraction
         }
         guard object.count == 1, let (key, raw) = object.first else { throw usage }
+        // `{"row": -1}`: a row by its index rather than its name.
+        if key == "row", let number = raw as? NSNumber, !(raw is String) {
+            guard let index = Int(exactly: number.doubleValue) else {
+                throw DemoDriverError(message: "Step \(step): row is a name or a whole index.")
+            }
+            return .rowAt(index)
+        }
         switch key {
         case "id", "button", "slider", "tool", "eye", "mask", "tab", "swatch", "rail", "row",
              "disclosure":
@@ -112,6 +129,8 @@ enum DemoTarget {
             }
         case "canvas":
             return .canvas(try point(raw, step: step, name: "canvas"))
+        case "navigator":
+            return .navigator(try point(raw, step: step, name: "navigator"))
         case "curve":
             let values = (raw as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
             guard let input = values.first, (1...2).contains(values.count),
@@ -155,7 +174,9 @@ enum DemoTarget {
         case .swatch(let name): return "the Styles swatch \(name)"
         case .rail(let part): return "the rail's \(part.rawValue) control"
         case .row(let name): return "the table row \(name)"
+        case .rowAt(let index): return "the table row at index \(index)"
         case .disclosure(let name): return "the disclosure chevron of group \(name)"
+        case .navigator(let point): return "Navigator thumbnail point (\(point.x), \(point.y))"
         }
     }
 }
@@ -169,9 +190,10 @@ enum DemoDragEnd {
 }
 
 /// How a `panel` step answers the open or save panel in front: its Save (or Open), its Cancel,
-/// or, for an open panel that chooses a folder, the folder the step shows.
+/// or, for an open panel that chooses a folder, the folder the step shows. `open` is answered
+/// ahead only: File ▸ Open…'s next choice opens the step's file and shows no panel.
 enum DemoPanelAnswer: String {
-    case save, cancel, choose
+    case save, cancel, choose, open
 
     /// The key a hand would press for it, for the log and a chip.
     var keys: String { self == .cancel ? "esc" : "return" }
@@ -324,8 +346,15 @@ struct DemoStep {
         /// characters a second.
         case type([DemoKey], rate: Double)
         /// The menu item at this title path runs, as choosing it does. The pointer stays put;
-        /// the log carries the path for the video's caption.
-        case menu([String])
+        /// the log carries the path for the video's caption. With a `state`, the item is a
+        /// toggle (its validated checkmark) and the step leaves it so: when it already is, the
+        /// choice is logged (`drawn_only`) and not performed, so a retake in the same launch,
+        /// whose app-wide view preferences persist (View ▸ Show Clipping), ends as the first.
+        case menu([String], state: Bool?)
+        /// The pointer glides to a colour well and clicks it, and the well takes this sRGB
+        /// colour as the Colors panel would set it: the click is drawn, not posted, so the
+        /// Colors panel (out of the driver's reach) never opens.
+        case pick(DemoTarget, color: NSColor, hex: String)
         /// Nothing happens for `seconds`.
         case wait(Double)
         /// Nothing happens until the condition holds; the run fails after `timeout` seconds.
@@ -339,8 +368,14 @@ struct DemoStep {
         /// window) is held `seconds`, then answered with its own Save/Open/Choose or Cancel,
         /// as Return or Escape there does: the panel may be served out of process, out of
         /// reach of posted events (DV-18). A choose first shows `folder` (an absolute path)
-        /// and chooses it: Batch's Choose… opens an open panel for a folder.
-        case panel(DemoPanelAnswer, folder: URL?, seconds: Double)
+        /// and chooses it: Batch's Choose… opens an open panel for a folder. A choose `ahead`
+        /// finds no panel: it notes `folder` as the next folder chooser's answer before the
+        /// click that opens it, and that chooser shows no panel (`DemoDriver.chooseAhead`).
+        /// An open (always `ahead`) notes `path`, a file, as File ▸ Open…'s next answer: the
+        /// next `menu` step on that item opens it as the panel's Open would, and shows no
+        /// panel (`DemoDriver.openAhead`). `path` is the folder of a choose, the file of an
+        /// open.
+        case panel(DemoPanelAnswer, path: URL?, seconds: Double, ahead: Bool)
     }
 
     let action: Action
@@ -384,6 +419,7 @@ struct DemoStep {
         case .stroke: return "stroke"
         case .drag: return "drag"
         case .choose: return "choose"
+        case .pick: return "pick"
         case .scroll: return "scroll"
         case .key: return "key"
         case .type: return "type"
@@ -411,9 +447,10 @@ struct DemoStep {
         "move": ["target"], "click": ["target", "count", "state", "modifiers"],
         "slide": ["target", "value", "seconds"], "stroke": ["points", "seconds", "modifiers"],
         "drag": ["from", "to", "by", "seconds", "modifiers"], "choose": ["target", "item"],
+        "pick": ["target", "color"],
         "scroll": ["target", "seconds"], "key": ["keys"], "type": ["text", "rate"],
-        "menu": ["path"], "wait": ["seconds", "until", "timeout"],
-        "place": ["window", "at"], "panel": ["answer", "folder", "seconds"],
+        "menu": ["path", "state"], "wait": ["seconds", "until", "timeout"],
+        "place": ["window", "at"], "panel": ["answer", "folder", "file", "seconds", "ahead"],
     ]
 
     private static let mouseModifiers: [String: NSEvent.ModifierFlags] = [
@@ -514,6 +551,22 @@ struct DemoStep {
                 throw DemoDriverError(message: "Step \(step): choose's target is {\"id\": …}.")
             }
             action = .choose(target, item: item)
+        case "pick":
+            let hex = (object["color"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let value = UInt32(hex, radix: 16)
+            else {
+                throw DemoDriverError(message: "Step \(step): pick needs color, six hex digits "
+                    + "of an sRGB colour such as FA8C32.")
+            }
+            let target = try DemoTarget.parse(object["target"], step: step)
+            guard case .identifier = target else {
+                throw DemoDriverError(message: "Step \(step): pick's target is the {\"id\": …} "
+                    + "of a colour well or a view holding one.")
+            }
+            let color = NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+                                green: CGFloat((value >> 8) & 0xFF) / 255,
+                                blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+            action = .pick(target, color: color, hex: hex.uppercased())
         case "scroll":
             let target = try DemoTarget.parse(object["target"], step: step)
             switch target {
@@ -542,7 +595,15 @@ struct DemoStep {
                 throw DemoDriverError(
                     message: "Step \(step): path is the menu's titles, like [\"Edit\", \"Undo\"].")
             }
-            action = .menu(path)
+            var state: Bool?
+            if let raw = object["state"] {
+                guard let wanted = raw as? Bool else {
+                    throw DemoDriverError(message: "Step \(step): state is true or false: the "
+                        + "toggle's checkmark the step leaves.")
+                }
+                state = wanted
+            }
+            action = .menu(path, state: state)
         case "wait":
             if let until = object["until"] {
                 // Up to 300 s: a cloud provider's three pictures can take a minute or more.
@@ -565,24 +626,50 @@ struct DemoStep {
         case "panel":
             guard let raw = object["answer"] as? String, let answer = DemoPanelAnswer(rawValue: raw)
             else {
-                throw DemoDriverError(message: "Step \(step): panel's answer is save, cancel or "
-                    + "choose.")
+                throw DemoDriverError(message: "Step \(step): panel's answer is save, cancel, "
+                    + "choose or open.")
             }
-            var folder: URL?
+            var path: URL?
             if let raw = object["folder"] {
-                guard answer == .choose, let path = raw as? String, path.hasPrefix("/") else {
+                guard answer == .choose, let text = raw as? String, text.hasPrefix("/") else {
                     throw DemoDriverError(message: "Step \(step): folder is an absolute path, on "
                         + "a choose answer.")
                 }
-                folder = URL(fileURLWithPath: path, isDirectory: true)
+                path = URL(fileURLWithPath: text, isDirectory: true)
             } else if answer == .choose {
                 throw DemoDriverError(message: "Step \(step): choose needs folder, the absolute "
                     + "path the open panel shows and chooses.")
             }
-            action = .panel(answer, folder: folder, seconds: try seconds("seconds", 0, most: 10))
+            if let raw = object["file"] {
+                guard answer == .open, let text = raw as? String, text.hasPrefix("/") else {
+                    throw DemoDriverError(message: "Step \(step): file is an absolute path, on "
+                        + "an open answer.")
+                }
+                path = URL(fileURLWithPath: text, isDirectory: false)
+            } else if answer == .open {
+                throw DemoDriverError(message: "Step \(step): open needs file, the absolute path "
+                    + "File ▸ Open… opens next.")
+            }
+            var ahead = false
+            if let raw = object["ahead"] {
+                guard let flag = raw as? Bool, !flag || answer == .choose || answer == .open
+                else {
+                    throw DemoDriverError(message: "Step \(step): ahead is true or false, and "
+                        + "true only on a choose or open answer.")
+                }
+                ahead = flag
+            }
+            guard answer != .open || ahead else {
+                throw DemoDriverError(message: "Step \(step): an open answer is given ahead "
+                    + "(ahead: true), before the File ▸ Open… menu step; the system open panel "
+                    + "is never shown.")
+            }
+            action = .panel(answer, path: path, seconds: try seconds("seconds", 0, most: 10),
+                            ahead: ahead)
         default:
             throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
-                + "slide, stroke, drag, choose, scroll, key, type, menu, wait, place, panel).")
+                + "slide, stroke, drag, choose, pick, scroll, key, type, menu, wait, place, "
+                + "panel).")
         }
         let glide = try number("glide").map { _ in try seconds("glide", 0) }
         return DemoStep(action: action, glide: glide, settle: try seconds("settle", 0.3),

@@ -59,7 +59,8 @@ enum DemoDriver {
                 url = directory.appendingPathComponent(name)
             }
         case .choose: url = folder ?? panel.directoryURL
-        case .cancel: url = nil
+        // An open is answered ahead and shows no panel (`openAhead`), so none reaches here.
+        case .cancel, .open: url = nil
         }
         if let url { forcedAnswers[ObjectIdentifier(panel)] = url }
         let response: NSApplication.ModalResponse = url == nil ? .cancel : .OK
@@ -88,6 +89,63 @@ enum DemoDriver {
     /// A choose's folder, noted as the panel's answer before its `ok:` is sent.
     static func noteChoice(_ panel: NSSavePanel, _ folder: URL) {
         forcedAnswers[ObjectIdentifier(panel)] = folder
+    }
+
+    /// The folder a run's `panel {answer: choose, ahead: true}` answered before the chooser
+    /// opened; the next chooser takes it once and shows no panel.
+    private static var choiceAhead: URL?
+
+    static func chooseAhead(_ folder: URL) { choiceAhead = folder }
+
+    /// The folder a run chose ahead for this folder chooser (Batch's Choose…), removed as it is
+    /// read; nil outside a driver run, when the chooser runs its open panel.
+    static func takeChoiceAhead() -> URL? {
+        guard isEnabled else { return nil }
+        defer { choiceAhead = nil }
+        return choiceAhead
+    }
+
+    /// The file a run's `panel {answer: open, file, ahead: true}` noted as File ▸ Open…'s next
+    /// answer; the next `menu` step on that item opens it (`openNow`) instead of running the
+    /// system open panel, whose sidebar shows the person's own folders.
+    private static var openAhead: URL?
+
+    static func noteOpenAhead(_ file: URL) { openAhead = file }
+
+    /// The file noted ahead, removed as it is read, when `item` is File ▸ Open…
+    /// (`NSDocumentController.openDocument(_:)`); nil otherwise, and the item runs as chosen.
+    static func takeOpenAhead(for item: NSMenuItem) -> URL? {
+        guard isEnabled, item.action == #selector(NSDocumentController.openDocument(_:)) else {
+            return nil
+        }
+        defer { openAhead = nil }
+        return openAhead
+    }
+
+    /// Opens `url` as the open panel's Open does (the document controller makes, adds and
+    /// shows it), synchronously, so a read that asks (the PSD compatibility notice, the RAW
+    /// card) runs its modal inside the caller's run-loop block (`DemoRun.later`, DV-18). The
+    /// read's own defaults hold: an open made here asks what a person's open asks. A file
+    /// already open comes to the front. A cancelled read shows nothing; another failure is
+    /// presented as the open's would be. No recent-documents entry is written: it would
+    /// outlive the take's copy of the app.
+    static func openNow(_ url: URL) {
+        let controller = NSDocumentController.shared
+        if let existing = controller.document(for: url) {
+            existing.showWindows()
+            return
+        }
+        do {
+            let type = try controller.typeForContents(of: url)
+            let document = try controller.makeDocument(withContentsOf: url, ofType: type)
+            controller.addDocument(document)
+            document.makeWindowControllers()
+            document.showWindows()
+        } catch let error as CocoaError where error.code == .userCancelled {
+            return
+        } catch {
+            controller.presentError(error)
+        }
     }
 
     /// AppKit screen point (primary display's bottom-left origin, y up) → global point.
@@ -383,8 +441,9 @@ final class DemoRun {
             return target.label
         case .scroll(let target, _): return "\(target.label) in a scroll view"
         case .choose(let target, let item): return "\(target.label) with an item \(item)"
+        case .pick(let target, _, _): return "a colour well at \(target.label)"
         case .stroke: return "a stroke point on the visible canvas"
-        case .menu(let path): return "an enabled menu item " + path.joined(separator: " > ")
+        case .menu(let path, _): return "an enabled menu item " + path.joined(separator: " > ")
         case .waitUntil(let condition, _): return condition.label
         case .place(let title, _): return "a visible window titled \(title) (not a sheet)"
         case .panel: return "an open or save panel"
@@ -467,6 +526,12 @@ final class DemoRun {
             else { return nil }
             plan.glide(to: hit, seconds: step.glide)
             plan.choose(item, in: popUp)
+        case .pick(let target, let color, let hex):
+            guard let (hit, well) = DemoDriverTargets.colorWell(target, in: window) else {
+                return nil
+            }
+            plan.glide(to: hit, seconds: step.glide)
+            plan.pick(color, hex: hex, in: well)
         case .scroll(let target, let seconds):
             guard let scroll = DemoDriverTargets.scroll(to: target, in: window) else { return nil }
             plan.glide(to: scroll.over, seconds: step.glide)
@@ -478,9 +543,15 @@ final class DemoRun {
                 plan.key(key, typed: true)
                 plan.time += max(1 / rate - 0.06, 0)
             }
-        case .menu(let path):
+        case .menu(let path, let state):
             guard let item = DemoDriverTargets.menuItem(path) else { return nil }
-            plan.menu(path, item: item)
+            // `menuItem` validated the item, which sets a toggle's checkmark.
+            if let state, (item.menu.items[item.index].state == .on) == state {
+                plan.detail = "already \(state ? "on" : "off")"
+                plan.drawnMenu(path, state: state)
+            } else {
+                plan.menu(path, item: item)
+            }
         case .wait(let seconds):
             plan.time += seconds
         case .waitUntil(let condition, _):
@@ -490,10 +561,19 @@ final class DemoRun {
             guard let moved = DemoDriverTargets.placeable(title, besides: window) else { return nil }
             plan.detail = "\(type(of: moved)) \(title) at \(DemoDriver.globalRect(moved.frame).map(Int.init))"
             plan.place(moved, at: at, over: window)
-        case .panel(let answer, let folder, let seconds):
-            guard let panel = DemoDriverTargets.filePanel(over: window) else { return nil }
-            plan.detail = "\(type(of: panel)) at \(DemoDriver.globalRect(panel.frame).map(Int.init))"
-            plan.answer(panel, answer, folder: folder, seconds: seconds)
+        case .panel(let answer, let path, let seconds, let ahead):
+            if ahead, let path, answer == .open {
+                plan.detail = "File > Open… opens \(path.lastPathComponent) next"
+                plan.openAhead(path, seconds: seconds)
+            } else if ahead, let path {
+                plan.detail = "the next folder chooser answers \(path.lastPathComponent)"
+                plan.chooseAhead(path, seconds: seconds)
+            } else {
+                guard let panel = DemoDriverTargets.filePanel(over: window) else { return nil }
+                plan.detail =
+                    "\(type(of: panel)) at \(DemoDriver.globalRect(panel.frame).map(Int.init))"
+                plan.answer(panel, answer, folder: path, seconds: seconds)
+            }
         }
         plan.time += step.settle
         plan.atoms.append((plan.time, {}))
@@ -626,14 +706,63 @@ final class DemoRun {
             atoms.append((time, { [weak run] in run?.press(key, down: false, typed: typed) }))
         }
 
+        /// The item runs as a run-loop block. File ▸ Open… with a file noted ahead
+        /// (`panel {answer: open, ahead}`) opens that file instead of the system open panel,
+        /// and its row names it (`opened`).
         mutating func menu(_ path: [String], item: (menu: NSMenu, index: Int)) {
             atoms.append((time, { [weak run] in
-                run?.record(["kind": "menu", "path": path])
+                let ahead = item.menu.items.indices.contains(item.index)
+                    ? DemoDriver.takeOpenAhead(for: item.menu.items[item.index]) : nil
+                var entry: [String: Any] = ["kind": "menu", "path": path]
+                if let ahead { entry["opened"] = ahead.lastPathComponent }
+                run?.record(entry)
                 DemoRun.later {
-                    item.menu.performActionForItem(at: item.index)
+                    if let ahead {
+                        DemoDriver.openNow(ahead)
+                    } else {
+                        item.menu.performActionForItem(at: item.index)
+                    }
                     run?.placeAtOnce()
                 }
             }))
+        }
+
+        /// A toggle already in the step's `state`: the choice is logged (`drawn_only`, with
+        /// `already`), so its chip still goes up, and the item is not performed.
+        mutating func drawnMenu(_ path: [String], state: Bool) {
+            atoms.append((time, { [weak run] in
+                run?.record(["kind": "menu", "path": path, "drawn_only": true, "already": state])
+            }))
+        }
+
+        /// A click on a colour well drawn but not posted (a posted one would open the Colors
+        /// panel, a window the run cannot reach), then the well takes the colour and sends its
+        /// action, as the Colors panel's change does, outside the timer's callout.
+        mutating func pick(_ color: NSColor, hex: String, in well: NSColorWell) {
+            drawnClick()
+            time += 0.15
+            atoms.append((time, { [weak run, weak well] in
+                run?.record(["kind": "pick", "color": hex])
+                DemoRun.later {
+                    guard let well else { return }
+                    well.color = color
+                    if let action = well.action {
+                        NSApp.sendAction(action, to: well.target, from: well)
+                    }
+                }
+            }))
+        }
+
+        /// A file noted as File ▸ Open…'s next answer (`panel {answer: open, ahead: true}`),
+        /// held `seconds`. Logged as `kind: panel` with `ahead`, so a panel step's chip lines
+        /// up with it.
+        mutating func openAhead(_ file: URL, seconds: Double) {
+            atoms.append((time, { [weak run] in
+                DemoDriver.noteOpenAhead(file)
+                run?.record(["kind": "panel", "answer": DemoPanelAnswer.open.rawValue,
+                             "ahead": true, "drawn_only": true, "file": file.lastPathComponent])
+            }))
+            time += seconds
         }
 
         /// The window moves at once so its top-left corner sits at `at` (fractions of the run's
@@ -688,6 +817,23 @@ final class DemoRun {
                             "url": url?.path ?? "", "visible": panel.isVisible])
             }))
             time += 0.8
+        }
+
+        /// A choose answered before its panel opens (`panel {answer: choose, ahead: true}`):
+        /// `folder` becomes the next folder chooser's answer (`DemoDriver.takeChoiceAhead`,
+        /// Batch's Choose…), which then runs no panel. The system open panel shows the
+        /// person's own sidebar (their home folder's and Mac's names, recent files), which a
+        /// public video must not, and on macOS 26 a sent `ok:` brought up "The open file
+        /// operation failed to connect to the open and save panel service" (the batch-actions
+        /// take, 2026-12-06). Logged as `kind: panel` with `ahead`; the story's chip on the
+        /// click says what was chosen.
+        mutating func chooseAhead(_ folder: URL, seconds: Double) {
+            atoms.append((time, { [weak run] in
+                DemoDriver.chooseAhead(folder)
+                run?.record(["kind": "panel", "answer": DemoPanelAnswer.choose.rawValue,
+                             "ahead": true, "drawn_only": true, "directory": folder.path])
+            }))
+            time += seconds
         }
 
         /// A click on a pop-up drawn but not posted (posting it would open the menu's own

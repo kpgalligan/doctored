@@ -192,5 +192,9 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(ContextUsage.clearedToolResults(in: message), [.toolResultsCleared(toolUses: 4, tokens: 61000)])
         XCTAssertEqual(ContextUsage.used(by: try RawJSON.parse("{}")), 0)
         XCTAssertEqual(ContextUsage.summarySize(of: try RawJSON.parse(#"{"usage":{}}"#)), 0)
+        XCTAssertEqual(ContextUsage.usageLine(of: message),
+                       "usage input=100 cache_read=2000 cache_write=0 output=40 iterations=2 input=0 cache_read=0 cache_write=0 output=330")
+        XCTAssertEqual(ContextUsage.usageLine(of: try RawJSON.parse("{}")),
+                       "usage input=0 cache_read=0 cache_write=0 output=0")
     }
 }

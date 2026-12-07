@@ -188,6 +188,7 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - `maxRetries` is 3 (Slaude's default is 2). Slaude's client core is the Python SDK's: it retries 408, 409, 429, 5xx (529 included) and connection errors, and honours `x-should-retry` and `retry-after`. A mid-stream error event is not retried.
 - **Context meter:**
   - `used` is the last response's `input_tokens + cache_read_input_tokens + cache_creation_input_tokens + output_tokens`.
+  - Each response also writes one stderr diagnostic, `doctored-agent: usage input=… cache_read=… cache_write=… output=…`, plus `iterations=N` and the iterations' sums when the usage itemizes them (`ContextUsage.usageLine`), so a run that spends real money (a feature-video take) is priced from the app's log.
   - `limit` is `GET /v1/models/{model}`'s `max_input_tokens`, or `null` when it cannot be read. It is looked up after `configure`, which emits `context_usage` once it settles.
 - **Compaction:**
   - **When.** Only at a turn's end: after a final reply (not `tool_use`, `pause_turn` or `compaction`) and not after a cancel. It runs once `used` is at least `auto_compact_tokens` (300,000 by default, range 20,000–900,000, `null` off). The turn's own settings decide it: a `settings` message during the turn applies from the next one.

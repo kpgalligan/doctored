@@ -156,8 +156,9 @@ def segments(beat, folders=None):
             out.append((step["cue"], step.get("lead", 0.15), []))
         else:  # a step's `chip`, `cut` and `expect` are the builder's own too (assemble)
             sent = {k: v for k, v in step.items() if k not in BUILDER_KEYS}
-            if sent.get("action") == "panel" and "folder" in sent:
-                sent["folder"] = str((folders or {})[sent["folder"]])
+            for key in ("folder", "file"):
+                if sent.get("action") == "panel" and key in sent:
+                    sent[key] = str((folders or {})[sent[key]])
             out[-1][2].append(sent)
     if not out[0][2]:  # a beat that opens on a cue still needs a run to mark its start
         out[0] = (None, 0.0, [{"action": "wait", "seconds": 0, "settle": 0}])
@@ -182,29 +183,56 @@ def setup_arguments(entry):
 EXPORTS = "$EXPORTS"  # a panel step's folder: the take's own Exports folder
 
 
+def panel_entries(beats):
+    """Every `folder` (a choose's: a folder in the photos folder, or EXPORTS) and `file` (an
+    open's: a file in the photos folder) a panel step names, as (key, name)."""
+    return sorted({(key, s[key]) for b in beats for s in b["steps"]
+                   if s.get("action") == "panel" for key in ("folder", "file") if key in s})
+
+
 def panel_names(beats):
-    """Every `folder` a panel step names: a folder in the photos folder, or EXPORTS."""
-    return sorted({s["folder"] for b in beats for s in b["steps"]
-                   if s.get("action") == "panel" and "folder" in s})
+    return sorted({name for _, name in panel_entries(beats)})
 
 
 def panel_folders(beats, folder, exports):
-    """The absolute folders a take's panel steps choose, by the name a story gives (`panel
-    {answer: "choose", folder}`, the builder's to resolve: the driver runs inside the app and
-    knows neither folder): EXPORTS is the take's Exports folder (`take.exports_folder`, emptied
-    before each attempt, so report.json's take.exports lists what the run wrote), and any other
-    name a folder in the photos folder, copied afresh into the take's private folder at each
-    attempt, so neither the open panel nor a readout shows a path under the person's home."""
+    """The absolute folders and files a take's panel steps choose or open, by the name a story
+    gives (`panel {answer: "choose", folder}`, `panel {answer: "open", file, ahead: true}`, the
+    builder's to resolve: the driver runs inside the app and knows neither): EXPORTS is the
+    take's Exports folder (`take.exports_folder`, emptied before each attempt, so report.json's
+    take.exports lists what the run wrote), and any other name a folder or file in the photos
+    folder, copied afresh into the take's private folder at each attempt, so neither the open
+    panel nor a readout (a window's title, the PSD notice) shows a path under the person's home,
+    and every attempt opens the same untouched file."""
     out = {}
     for name in panel_names(beats):
         if name == EXPORTS:
             out[name] = Path(exports)
             continue
+        source = VIDEOS / "photos" / name
         copy = Path(folder) / "panels" / Path(name).name
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(VIDEOS / "photos" / name, copy)  # makes "panels" the first time
+        if copy.is_dir():
+            shutil.rmtree(copy, ignore_errors=True)
+        elif copy.exists():
+            copy.unlink()
+        if source.is_dir():
+            shutil.copytree(source, copy)  # makes "panels" the first time
+        else:
+            copy.parent.mkdir(exist_ok=True)
+            shutil.copy2(source, copy)
         out[name] = copy
     return out
+
+
+def stop_app(app, socket):
+    """Ends a Doctored this script launched (SIGTERM, then SIGKILL after 15 s) and removes its
+    scratch socket."""
+    if app is not None:
+        app.terminate()
+        try:
+            app.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            app.kill()
+    remove_scratch(socket)
 
 
 def open_ids(client):
@@ -246,6 +274,11 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
         for name, path, extra_view in extra:
             documents[name] = client.call("open_document", path=str(path))["document"]["id"]
             views[name] = extra_view
+            # Its window takes the recorded frame now, behind the first one prepared below:
+            # a fit set at its switch in the canvas-sized window it opened with stayed at that
+            # zoom once the switch's prepare resized it (the merge-hdr panorama at 54 %).
+            take.prepare(client, documents[name], content)
+            client.call("set_view", document_id=documents[name], **extra_view)
         window = take.prepare(client, document, content)
         client.call("set_view", document_id=document, **view)
         time.sleep(0.6)
@@ -379,9 +412,16 @@ def record(story, beats, photo, work, idle, attempts):
         # store of every catalogue model and the sky library (`take.models_store`).
         # A story whose beat answers an alert itself (Snapshots' New… asks for a name) says
         # `"alerts": "show"`: the take then leaves DR_AUTOMATION_ALERTS out (DV-21).
-        app, client, socket = take.launch_doctored(
-            folder, exe, live, int(story.get("working_limit_gib", 2) * (1 << 30)),
-            models=story.get("models", False), alerts=story.get("alerts", "record"))
+        limit = int(story.get("working_limit_gib", 2) * (1 << 30))
+
+        # A story that runs the Assistant (`"assistant": True`) launches without the dummy
+        # ANTHROPIC_API_KEY, so the app reads the person's own saved key (DV-24).
+        def launch():
+            return take.launch_doctored(folder, exe, live, limit, models=story.get("models", False),
+                                        alerts=story.get("alerts", "record"),
+                                        assistant=story.get("assistant", False))
+
+        app, client, socket = launch()
         content = tuple(story.get("content", (take.CONTENT_W, take.CONTENT_H)))
         # A story that needs layers a photo lacks opens a prepared document (`document`, in
         # the photos folder), made by the story's `make_document(client, photo, out)` on the
@@ -401,8 +441,35 @@ def record(story, beats, photo, work, idle, attempts):
                 log(f"making {entry['path']} (its open entry's make)")
                 entry["make"](client, path)
             extra.append((entry["path"], path, entry.get("view", story.get("view", {"fit": True}))))
+        # The story's `files`: prepared inputs a beat opens through the UI (a panel step's
+        # `file`), made by their `make(client, out)` when missing; nothing is opened here.
+        for entry in story.get("files", ()):
+            path = VIDEOS / "photos" / entry["path"]
+            if not path.exists():
+                log(f"making {entry['path']} (its files entry's make)")
+                entry["make"](client, path)
+        session = story.get("unsaved_session")
         result = None
         for attempt in range(1, attempts + 1):
+            # A story whose sheet remembers its last options in a session static (Duotone's
+            # lastOptions) retakes on a fresh launch: `"relaunch": True`.
+            if attempt > 1 and story.get("relaunch"):
+                stop_app(app, socket)
+                app = None
+                app, client, socket = launch()
+            # A story that recovers unsaved work needs a copy an earlier launch left by quitting
+            # without closing (`unsaved_session`): a second, background instance of the same
+            # copy on the same private folders makes the edits, waits for its copy and is
+            # killed. A failed attempt's copy is discarded first, so the window lists one.
+            if session:
+                client.call("discard_recovery", all=True)
+                seeded = take.seed_recovery(
+                    folder, exe, opens,
+                    [(e["tool"], setup_arguments(e)) for e in session.get("setup", ())],
+                    checkpoint=session.get("checkpoint", "auto"),
+                    timeout=session.get("timeout", 75), live=live, working_limit=limit,
+                    models=story.get("models", False))
+                log(f"unsaved session left its recovery copy: {seeded.get('recovery_id', '?')}")
             wait_for_idle(idle)
             exports = take.exports_folder(folder)
             result = record_once(fj, client, opens, beats, work, story.get("view", {"fit": True}),
@@ -423,19 +490,20 @@ def record(story, beats, photo, work, idle, attempts):
             raise RuntimeError("the recording ended before the last beat; its length is guessed "
                                "from the steps (step_seconds)")
     finally:
-        if app is not None:
-            app.terminate()
-            try:
-                app.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                app.kill()
-        remove_scratch(socket)
+        stop_app(app, socket)
         take.withdraw_cloud(folder)
         if fj is not None:
             fj.stop()
         take.forget_demo_copy(copy)
         if (folder / "doctored.log").exists():
             shutil.copy(folder / "doctored.log", work / "doctored.log")
+            # Every attempt's Assistant requests, priced from the helper's usage lines, failed
+            # attempts included: they were billed too.
+            if story.get("assistant"):
+                spent = take.assistant_usage(folder / "doctored.log")
+                log(f"assistant: {spent['requests']} requests, about ${spent['usd']:.2f}")
+                with open(work / "assistant-usage.json", "w") as f:
+                    json.dump(spent, f, indent=1)
         shutil.rmtree(folder, ignore_errors=True)
     after = owner_prefs()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
@@ -549,9 +617,11 @@ def captions(lines, path):
     # A cue holds until the next begins (within a line's pause), so captions do not flicker.
     cues = [(a, max(b, min(next_a, b + 0.6)) if i + 1 < len(cues) else b, text)
             for i, ((a, b, text), (next_a, _, _)) in enumerate(zip(cues, cues[1:] + [cues[-1]]))]
+    # A held cue ends exactly where the next begins: the 40 ms gap this once left blanked
+    # the burned-in caption bar for a frame at every change (brushes-dodge-burn, 2026-12-07).
     with open(path, "w") as f:
         for i, (a, b, text) in enumerate(cues, 1):
-            f.write(f"{i}\n{stamp(a)} --> {stamp(b - 0.04)}\n{text}\n\n")
+            f.write(f"{i}\n{stamp(a)} --> {stamp(b)}\n{text}\n\n")
     return path
 
 
@@ -697,7 +767,9 @@ def assemble(story, beats, saved, work, out):
         left, top = (cx - sx) * ppp, (cy - sy) * ppp
         right = geometry["movie_size"][0] - left - cw * ppp
         bottom = geometry["movie_size"][1] - top - ch * ppp
-        scale = 1920 / (cw * ppp)
+        # A content taller than 16:9 (a sheet taller than the widest 16:9 window holds, HDR
+        # Toning's) is fitted to the 1080 lines, black at its sides; a 16:9 one fills the frame.
+        scale = min(1920 / (cw * ppp), 1080 / (ch * ppp))
         fj.call("set_video", clips=[clip], patch={
             "scale": scale, "x": -(left - right) / 2 * scale, "y": -(top - bottom) / 2 * scale,
             "crop": {"l": round(left), "t": round(top), "r": round(right), "b": round(bottom)},
@@ -903,8 +975,12 @@ def assemble(story, beats, saved, work, out):
         # starts, and on the last beat, before the outro card overlaps the screen. At 95 % of
         # the beat it landed in the focus's zoom-out and in the outro's crossfade.
         for i, mark in enumerate(marks, 1):
+            # Shares of the beat as the video shows it: a share of the recorded beat put the
+            # late still of a beat with a cut wait 5 % of its uncut length before its end, on
+            # Auto-Blend's progress panel (merge-hdr, 2026-12-06).
+            begun, ended = on_timeline(mark["start"]), on_timeline(mark["end"])
             for share, suffix in ((0.5, "a"), (0.95, "b")):
-                at = on_timeline(mark["start"] + (mark["end"] - mark["start"]) * share)
+                at = begun + (ended - begun) * share
                 if suffix == "b":
                     if i - 1 in focus_out:
                         at = min(at, focus_out[i - 1] - 0.15)
@@ -972,6 +1048,8 @@ def main():
                          "default: answered with the first button) or \"show\"")
     if story.get("models"):
         take.models_store()  # fails now, not after the voicing, when the store is missing
+    if story.get("assistant"):
+        take.require_assistant_key()  # likewise, for the person's saved Assistant key
     photo = VIDEOS / "photos" / story["photo"]
     if not photo.exists():
         raise SystemExit(f"{photo} is missing: the photos live outside the repository "
@@ -982,24 +1060,44 @@ def main():
             and not callable(story.get("make_document")):
         raise SystemExit(f"{story['document']} is missing from the photos folder and the story "
                          "has no make_document to make it")
-    for entry in story.get("setup", ()):
+    for entry in list(story.get("setup", ())) + list(story.get("unsaved_session", {}).get("setup", ())):
         path = setup_arguments(entry).get("path")
         if path and not Path(path).exists():
             raise SystemExit(f"setup {entry['tool']}: {path} is missing")
+    for entry in story.get("files", ()):
+        if not (VIDEOS / "photos" / entry["path"]).exists() and not callable(entry.get("make")):
+            raise SystemExit(f"files {entry['path']} is missing from the photos folder and has no "
+                             "make to make it")
     for entry in story.get("open", ()):
         if not (VIDEOS / "photos" / entry["path"]).exists() and not callable(entry.get("make")):
             raise SystemExit(f"open {entry['path']} is missing from the photos folder and has no "
                              "make to make it")
     beats = story["beats"](*photo_size(photo))
+    # A content taller than 16:9 is pillarboxed (assemble's set_video); auto_zoom and a focus
+    # plan regions on a frame the clip fills, so such a story keeps every beat unzoomed.
+    content_w, content_h = story.get("content", (take.CONTENT_W, take.CONTENT_H))
+    if abs(content_w * 9 - content_h * 16) > 16:
+        if content_w * 9 > content_h * 16:
+            raise SystemExit(f"content {content_w} x {content_h}: wider than 16:9")
+        zoomed = [b["name"] for b in beats if b.get("zoom", True) or b.get("focus")]
+        if zoomed:
+            raise SystemExit(f"content {content_w} x {content_h} is taller than 16:9, so every "
+                             f"beat takes zoom False and no focus: {zoomed}")
     named = {"new"} | {entry["path"] for entry in story.get("open", ())}
     for beat in beats:
         if beat.get("document") and beat["document"] not in named:
             raise SystemExit(f"beat {beat['name']!r}: document {beat['document']!r} is \"new\" or "
                              "a path the story's open names")
-    for name in panel_names(beats):
-        if name != EXPORTS and (os.path.isabs(name) or not (VIDEOS / "photos" / name).is_dir()):
+    made = {entry["path"] for entry in story.get("files", ()) if callable(entry.get("make"))}
+    for key, name in panel_entries(beats):
+        if key == "folder" and name != EXPORTS and (
+                os.path.isabs(name) or not (VIDEOS / "photos" / name).is_dir()):
             raise SystemExit(f"panel folder {name!r}: a folder in the photos folder or "
                              f"{EXPORTS!r}")
+        if key == "file" and (os.path.isabs(name) or not (
+                (VIDEOS / "photos" / name).is_file() or name in made)):
+            raise SystemExit(f"panel file {name!r}: a file in the photos folder, or one the "
+                             "story's files entry makes")
     out = VIDEOS / "out" / story["slug"]
     work = out / "work"
     (work / "takes").mkdir(parents=True, exist_ok=True)
@@ -1048,6 +1146,9 @@ def main():
               "format": story["format"], "pages": story.get("pages", []),
               "photo": story["photo"],  # catalog.py reads these three
               "document": story.get("document")}
+    if story.get("assistant") and (work / "assistant-usage.json").exists():
+        with open(work / "assistant-usage.json") as f:
+            report["assistant_usage"] = json.load(f)  # the take's own requests, failed attempts too
     report.update(assemble(story, beats, saved, work, out))
     # Every dialog the take showed, and those reaching past the recorded content: the owner
     # files each of the latter as an issue (scripts/demo-video/STYLE.md).

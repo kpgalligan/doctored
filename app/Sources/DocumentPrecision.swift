@@ -149,10 +149,16 @@ enum DocumentPrecision {
                 || arguments["target"] as? String == "quick_mask")
     }
 
+    /// Tools a colour-mode document answers before its mode's closed table: they edit only
+    /// through the UI's own menus and controls, whose validation applies the mode's rules.
+    /// Built from every `.everyMode` entry of the `<prefix>ToolFacts` tables (AgentServer+Registry.swift).
+    static let everyModeTools: Set<String> = AgentServer.tools(with: .everyMode)
+
     static func refusal(tool: String, arguments: [String: Any] = [:], document: ImageDocument) -> String? {
         if isDocumentFree(tool: tool, arguments: arguments) { return nil }
         if let reason = RetainedImagePolicy.refusal(tool: tool, arguments: arguments, document: document) { return reason }
         guard let doc = document.doc else { return nil }
+        if everyModeTools.contains(tool), doc.colorMode != .rgb { return nil }
         // #1 Bitmap phase 1a: a Bitmap document's own closed table (`BitmapDocument`), asked
         // first of all.
         if doc.isBitmap { return BitmapDocument.refusal(tool: tool, arguments: arguments, in: doc) }

@@ -12,6 +12,26 @@ public enum ContextUsage {
             + count("output_tokens")
     }
 
+    /// The response's billed tokens as one diagnostic line (without the `doctored-agent: `
+    /// prefix `Log` adds), so a run that spends real money can be priced from the app's
+    /// stderr: the top-level counts cover only the attempt that produced the reply, and
+    /// `iterations` (tool search, a fallback, a compaction) itemizes every attempt, so both
+    /// are given when the response has iterations.
+    public static func usageLine(of message: RawJSON) -> String {
+        let usage = message["usage"]
+        func counts(_ entry: RawJSON?) -> String {
+            func count(_ key: String) -> Int { entry?[key]?.intValue ?? 0 }
+            return "input=\(count("input_tokens")) cache_read=\(count("cache_read_input_tokens"))"
+                + " cache_write=\(count("cache_creation_input_tokens")) output=\(count("output_tokens"))"
+        }
+        let iterations = usage?["iterations"]?.arrayValue ?? []
+        guard !iterations.isEmpty else { return "usage \(counts(usage))" }
+        func sum(_ key: String) -> Int { iterations.reduce(0) { $0 + ($1[key]?.intValue ?? 0) } }
+        return "usage \(counts(usage)) iterations=\(iterations.count) input=\(sum("input_tokens"))"
+            + " cache_read=\(sum("cache_read_input_tokens")) cache_write=\(sum("cache_creation_input_tokens"))"
+            + " output=\(sum("output_tokens"))"
+    }
+
     /// What remains of the conversation after a compaction: the summary's output tokens
     /// (its `compaction` iteration), until the next response's usage replaces the estimate.
     public static func summarySize(of message: RawJSON) -> Int {

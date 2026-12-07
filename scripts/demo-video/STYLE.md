@@ -2,7 +2,7 @@
 
 For whoever writes the next `stories/<name>.py`. Every driver step, target and builder key, and
 why each exists, is in [designs/demo-video-driver.md](../../designs/demo-video-driver.md)
-(DV-1..DV-22). Copy the newest storyboards: `paths_pen.py`, `layer_styles.py`, `text.py`,
+(DV-1..DV-24). Copy the newest storyboards: `paths_pen.py`, `layer_styles.py`, `text.py`,
 `export.py` (long) and `quick_mask.py`, `history.py`, `channel_mixer.py`, `lens_correction.py`
 (short); `merge_hdr.py` and `batch_actions.py` move between documents. Each opens with a
 docstring naming the code path its beats follow (the controller, the menu action) and the
@@ -75,7 +75,8 @@ would cover the stroke.
   frame and the front. `"document": "new"` moves them to the document the last beat opened (a
   merge's result, Build Sheet's sheet), which the driver opens on the recorded frame. End the
   beat that opens it on steps that post nothing (`wait {until: "idle"}`), or the run re-keys the
-  source window over it. Every document an attempt opened is closed at its end, and
+  source window over it. A timed `wait {seconds}` is not one: it takes the front check, so hold
+  the new window with the beat's `tail` (merge-hdr's take 4 showed the source for 1.2 s). Every document an attempt opened is closed at its end, and
   report.json's `take.histories` holds each one's history.
 
 ## Panels and save panels
@@ -101,16 +102,44 @@ would cover the stroke.
 - A save panel is answered with `panel {answer: "save"}` (its own Save; give the step a `chip`,
   since the screen shows only the panel closing). A take's save panel starts in its own
   Exports folder, never the person's.
-- An open panel that picks a folder (Batch's Choose…) takes `panel {answer: "choose", folder,
-  seconds}`: it shows the folder for `seconds`, then chooses it. `folder` is a folder in the
-  photos folder, copied into the take's private folder at each attempt, or `"$EXPORTS"`, the
-  take's Exports folder (report.json's `take.exports` lists what landed there); never a path
-  under the home folder, which a panel or a readout would show. Check the stills for the
-  panel's sidebar.
+- A folder chooser (Batch's Choose…) is answered AHEAD: `panel {answer: "choose", folder,
+  ahead: true}` before the click that opens it, which then shows no panel; put a `chip` on the
+  click naming the folder. The system open panel's sidebar shows the person's home folder, Mac
+  and recent files, and on macOS 26 a sent `ok:` brought up "The open file operation failed to
+  connect to the open and save panel service" (batch-actions take 1), so the shown form
+  (`seconds`, no `ahead`) is not for a public video. `folder` is a folder in the photos
+  folder, copied into the take's private folder at each attempt, or `"$EXPORTS"`, the take's
+  Exports folder (report.json's `take.exports` lists what landed there); never a path under
+  the home folder, which a readout would show.
+- A line that a long wait's result answers ("The report lists all four") goes in a beat of its
+  own after the beat that waits: narration inside a beat runs on regardless of the run, and
+  batch-actions' take 3 spoke the report line over "File 3 of 4".
 - File ▸ Automate's Actions window is a floating panel: searched like Styles, with its alert
   sheets (Save Recording's name question), and placed after its menu step the same way. Its
   icon-only footer is `actions.<record|stop|saveRecording|play|new|duplicate|delete|editJSON|
-  parameters|package|import>`.
+  parameters|package|import>`. File ▸ Recover Unsaved Work…'s window is searched and may be
+  key too; a `{"row"}` there is its label's first line (the copy's title), aimed at the middle
+  of the two-line label, so a pointer meant to rest beside the date goes to `{"id":
+  "recovery.list", "at": [x, y]}` (the list's scroll view).
+- File ▸ Open… is answered AHEAD too: `panel {answer: "open", file, ahead: true}` before the
+  menu step, which then opens `file` (a file in the photos folder, copied into the take's
+  private folder at each attempt) and shows no panel; whatever the open asks (the PSD notice,
+  the RAW card) shows as for a person. A prepared input that may be missing goes in the story's
+  `"files": [{"path", "make"}]`. The new window takes the recorded frame; end the beat on steps
+  that post nothing and move on with `"document": "new"`.
+
+## Colour wells, toggles and the Navigator
+
+- A colour well opens the macOS Colors panel, which no run can reach: `pick {target: {"id"},
+  color: "FA8C32"}` draws the click and gives the well that sRGB colour, as the panel would
+  (Indexed Color's Color Table, `color-table-color`).
+- A menu toggle that is an app-wide preference (View ▸ Show Clipping, Rulers) survives a retake
+  in the same launch: give its menu step `"state": True` (or False), and an item already so is
+  chipped but not chosen again.
+- `{"navigator": [x, y]}` is a photo pixel on the Navigator's thumbnail, whatever height the
+  panel gives it (the Navigator tab must be showing).
+- Colour-mode documents (Grayscale, Duotone, Bitmap, Indexed, Lab, CMYK) take every run, and
+  the UI's own mode gates apply to what it clicks.
 
 ## Pitfalls
 
@@ -123,21 +152,28 @@ would cover the stroke.
   transparency sets `"view": {"zoom": 0.5}`.
 - Strokes on a mask ignore the colour well: the Eraser hides, the Brush shows (#93).
 - Tool options survive a retake in the same launch: type absolute sizes rather than pressing `]`.
+  A sheet that reopens on its last Apply's options (Duotone's) needs `"relaunch": True`: each
+  attempt then launches its own Doctored.
+- Recovering unsaved work needs a copy an earlier launch left: `"unsaved_session": {"setup":
+  [...], "checkpoint": "auto" | "now", "timeout": 75}` runs, before each attempt, a background
+  instance of the take's copy that makes the setup calls, waits for its recovery copy (about
+  30 s on "auto") and is killed (`recover_work.py`).
 
 ## Story keys at a glance
 
 - Story: `slug` (hyphens), `format`, `pages`, `photo`, `title` (`dr-title`'s kicker, title,
   subtitle), `intro`, `explain`, `beats`, `outro` (`say`, optional `next`), `youtube`; optional
-  `document`/`make_document`, `open`, `setup`, `view`, `content`, `captions`, `cloud`, `models`,
-  `working_limit_gib`, `alerts`, `voice`, `music`, `music_volume`.
+  `document`/`make_document`, `open`, `files`, `setup`, `view`, `content`, `captions`, `cloud`,
+  `models`, `assistant`, `working_limit_gib`, `alerts`, `relaunch`, `unsaved_session`, `voice`, `music`,
+  `music_volume`.
 - Explainer beat: `say`, `overlays` (`[{name, props, at, duration, mark_words}]`), `tail` (0.8 s
   past the line), `min`.
 - App beat: `name`, `say`, `steps`, `tail` (0.7 s), `min`, `zoom`, `focus`, `chip`, `caption`,
   `document`.
 - Step (the builder's own, never sent to the driver): `{"cue", "lead"}` (0.15 s), `chip` (a
   menu's props over its MENU chip; a key's and a panel's at the key; any other step's at its
-  first press, labelled by its action), a wait's `cut` and `expect`. A panel step's `folder` is
-  the builder's to resolve before the driver sees it.
+  first press, labelled by its action), a wait's `cut` and `expect`. A panel step's `folder`
+  and `file` are the builder's to resolve before the driver sees them.
 
 ## Photos
 
@@ -155,8 +191,18 @@ never executed.
   library (`take.models_store`, `$DR_DEMO_MODELS`); report.json's `models_store_changed` must be
   empty. A background check of your own sets `DR_MODELS_DIR` to the same store.
 - `"cloud": ["gemini"]` lends the take copies of the owner's key and consent (DV-16).
+- `"assistant": True` launches the take without the dummy Anthropic key, so the app reads the
+  owner's saved one and the Assistant spends real money (DV-24): report.json's
+  `assistant_usage` prices every request, failed attempts included. Wait for a turn with
+  `{"button": "Stop"}`, then `{"button": "Send"}` with a `cut`; History's last state is
+  `{"row": -1}`, since the model names its own steps. Never type Return in the message field
+  while a turn runs: it stops the turn.
 - A 48-megapixel RAW needs `"working_limit_gib": 8`; a card larger than the window needs
-  `"content"` (16:9 points, 1280 x 720 by default).
+  `"content"` (16:9 points, 1280 x 720 by default). The built-in display's widest 16:9 window is
+  1728 x 972; a sheet taller than that takes a taller `content` (up to 1728 x 1052, the window's
+  frame then filling the 1084 pt the display leaves under the menu bar), which the cut fits to
+  1080 lines with black at its sides, and every beat then takes `"zoom": False` and no `focus`
+  (`hdr_toning.py`: 1728 x 1044).
 
 ## Finding problems is part of the job
 
@@ -187,7 +233,10 @@ than the default 720 pt (`taller_than_default`, whatever `content` the story set
    `models_store_changed` are empty, loudness is -14 LUFS, and each `dialog_overflows` row is
    reported as dialog-too-tall.
 4. `python3 scripts/demo-video/catalog.py` adds it to `~/devel/doctored-videos/catalog.json`
-   and `CATALOG.md`.
+   and `CATALOG.md`, and `python3 scripts/demo-video/pages.py` gives it a page on the docs site.
+5. `python3 scripts/demo-video/publish.py` uploads it to Bunny Stream with its captions, chapters
+   and thumbnail and records `hosting.bunny` (its docstring has the Keychain items); then
+   `pages.py` again, so its page embeds the player.
 
 ## Background checks
 

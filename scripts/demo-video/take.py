@@ -271,6 +271,58 @@ def withdraw_cloud(folder):
         path.unlink(missing_ok=True)
 
 
+# The person's own Assistant key file (APIKeyStore in app/Sources/Assistant.swift). A story with
+# `"assistant": True` launches its take WITHOUT the dummy ANTHROPIC_API_KEY, so the app resolves
+# this file itself; this script only checks that it exists and never opens, copies or moves it.
+OWNER_ASSISTANT_KEY = Path("~/Library/Application Support/Doctored/anthropic_api_key").expanduser()
+# Claude Opus 5.5's rates in USD per million tokens (the Assistant's default model), for
+# `assistant_usage`: input, a 5-minute cache write, a cache read and output.
+ASSISTANT_RATES = {"input": 4.0, "cache_write": 5.0, "cache_read": 0.20, "output": 20.0}
+USAGE_LINE = re.compile(r"doctored-agent: usage input=(\d+) cache_read=(\d+) cache_write=(\d+) "
+                        r"output=(\d+)(?: iterations=\d+ input=(\d+) cache_read=(\d+) "
+                        r"cache_write=(\d+) output=(\d+))?")
+
+
+def require_assistant_key():
+    """Fails before the voicing when the person has saved no Assistant key: without the file the
+    app would fall back to its legacy keychain read, whose prompt would hold the take."""
+    if not OWNER_ASSISTANT_KEY.exists():
+        raise SystemExit("the story needs the Assistant: save an Anthropic key in Doctored's "
+                         "Assistant ▸ Chat Settings first")
+
+
+def assistant_usage(log_path):
+    """What the Assistant's requests in a Doctored log cost: the helper writes one
+    `doctored-agent: usage …` line per response (`ContextUsage.usageLine`), each priced at
+    ASSISTANT_RATES, as the larger of its top-level counts and its iterations' sums (the
+    top level covers only the attempt that produced the reply). Answers {requests, input,
+    cache_write, cache_read, output, usd}."""
+    total = {"requests": 0, "input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "usd": 0.0}
+    if not Path(log_path).exists():
+        return total
+    for line in Path(log_path).read_text(errors="replace").splitlines():
+        match = USAGE_LINE.search(line)
+        if not match:
+            continue
+        numbers = [int(n) if n is not None else None for n in match.groups()]
+        top = dict(zip(("input", "cache_read", "cache_write", "output"), numbers[:4]))
+        counts = top
+        if numbers[4] is not None:
+            summed = dict(zip(("input", "cache_read", "cache_write", "output"), numbers[4:]))
+            counts = summed if _price(summed) > _price(top) else top
+        total["requests"] += 1
+        for key, value in counts.items():
+            total[key] += value
+        total["usd"] += _price(counts)
+    total["usd"] = round(total["usd"], 4)
+    return total
+
+
+def _price(counts):
+    """USD for one response's token counts at ASSISTANT_RATES."""
+    return sum(counts[k] * ASSISTANT_RATES[k] for k in counts) / 1e6
+
+
 def models_store():
     """The read-only model store a story with `"models": True` runs on: every catalogue model,
     downloaded, verified and accepted (acceptances.json), and the sky library, which is the
@@ -299,7 +351,8 @@ def exports_folder(folder):
     return Path(folder) / "Exports"
 
 
-def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, alerts="record"):
+def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, alerts="record",
+                    background=False, log_name="doctored.log", assistant=False):
     """Launches the take's Doctored. `live` names the base-URL variables `lend_cloud`
     answered: those providers are reached for real, every other one stays on the dead port.
     `working_limit` is the pinned working limit in bytes: the 2 GiB test reference by default,
@@ -310,7 +363,13 @@ def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, a
     DR_AUTOMATION_ALERTS out, so an NSAlert shows and waits for the run's own click, as
     Snapshots' New… name question does for a person; DR_BACKGROUND is popped either way, so
     nothing answers it. The take closes its document with `discard_changes` and ends the app
-    with SIGTERM, so no close review can hold the teardown."""
+    with SIGTERM, so no close review can hold the teardown. `background` (the earlier session
+    `seed_recovery` runs beside the take's instance) sets DR_BACKGROUND=1 and keeps recorded
+    alerts, and `log_name` is its log in the take's folder. `assistant` (a story's
+    `"assistant": True`) leaves ANTHROPIC_API_KEY out, and any Assistant helper or base-URL
+    override, so the app resolves the person's own saved key (OWNER_ASSISTANT_KEY) and its
+    bundled helper calls the Anthropic API directly: the key never passes through this script.
+    The helper's per-response usage lines land in the log (`assistant_usage`)."""
     socket = scratch_socket()
     # A save panel the app opens with no folder of its own (Export…) starts in the take's
     # Exports folder (`DemoDriver.saveDirectory`), never in the person's Documents.
@@ -324,22 +383,66 @@ def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, a
     if models:
         env["DR_MODELS_DIR"] = str(models_store())
     env.pop("DR_BACKGROUND", None)
-    if alerts == "show":
+    if background:
+        env["DR_BACKGROUND"] = "1"
+    elif alerts == "show":
         env.pop("DR_AUTOMATION_ALERTS", None)
     for name in live:
         env.pop(name, None)
-    out = open(folder / "doctored.log", "w")
+    if assistant:
+        for name in ("ANTHROPIC_API_KEY", "DR_ASSISTANT_BASE_URL", "DR_ASSISTANT_HELPER"):
+            env.pop(name, None)
+    out = open(folder / log_name, "w")
     app = subprocess.Popen([str(exe), "-ApplePersistenceIgnoreState", "YES"], env=env,
                            stdout=out, stderr=subprocess.STDOUT)
     client = Client(socket, timeout=120)
-    wait_ready(client, app, 60, str(folder / "doctored.log"))
+    wait_ready(client, app, 60, str(folder / log_name))
     return app, client, socket
+
+
+def seed_recovery(folder, exe, opens, calls, checkpoint="auto", timeout=75, live=(),
+                  working_limit=2 << 30, models=False):
+    """An earlier session that quits unexpectedly and leaves a real recovery copy (a story's
+    `unsaved_session`, DV-23). A second Doctored of the take's own copy, in the BACKGROUND and on
+    the take's private folders (so the same recovery folder), opens `opens`, makes `calls`
+    ([(tool, arguments)], each with its document_id), waits until its automatic copy is written
+    (`checkpoint` "auto": the interval, about 30 s) or writes one at once ("now", Save Recovery
+    Now's twin, `write_recovery`), and is then killed with SIGKILL, which closes nothing: a
+    normal close or a clean save removes the copy, and a live instance's lease keeps it off the
+    list. The take's own instance lists it (`RecoveryStore.discover` reads the folder at each
+    call and skips leased copies). Answers the copy's status (its recovery id when listed)."""
+    app, client, socket = launch_doctored(folder, exe, live, working_limit, models=models,
+                                          background=True, log_name="doctored-unsaved.log")
+    try:
+        document = client.call("open_document", path=str(opens))["document"]["id"]
+        for tool, arguments in calls:
+            client.call(tool, document_id=document, **arguments)
+        if checkpoint == "now":
+            client.call("write_recovery", document_id=document)
+        elif checkpoint != "auto":
+            raise ValueError(f"unsaved_session checkpoint {checkpoint!r}: \"auto\" or \"now\"")
+        deadline = time.monotonic() + timeout
+        while True:
+            status = client.call("get_recovery_status", document_id=document)["document"]
+            if status.get("state") == "protected" and not status.get("pending"):
+                return status
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the unsaved session's recovery copy was not written within "
+                                   f"{timeout} s: {status}")
+            time.sleep(0.5)
+    finally:
+        app.kill()  # SIGKILL: the unexpected quit, which leaves the copy behind
+        try:
+            app.wait(timeout=15)
+        finally:
+            remove_scratch(socket)
 
 
 def prepare(client, document, size=(CONTENT_W, CONTENT_H)):
     """Sizes and fronts the window, then waits until the app is active and the window key.
     `size` is the content in points, 16:9 (DV-6): 1280 x 720 unless a story names a larger
-    one for a card that does not fit (`content`; RAW Develop's is 1600 x 900)."""
+    one for a card that does not fit (`content`; RAW Develop's is 1600 x 900), or a taller one
+    for a sheet the widest 16:9 window cannot hold, which the cut pillarboxes (HDR Toning's)."""
     for _ in range(25):
         window = client.call("demo_prepare", document_id=document, width=size[0],
                              height=size[1])

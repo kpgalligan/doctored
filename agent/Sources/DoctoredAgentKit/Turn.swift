@@ -56,6 +56,7 @@ extension AgentSession {
                 let reply = try await stream(turn.setup.request.round(messages: history.messages, settings: turn.settings), turn)
                 last = reply
                 contextUsed = ContextUsage.used(by: reply.message)
+                Log.warn(ContextUsage.usageLine(of: reply.message))
                 emit(.contextUsage(used: contextUsed, limit: contextLimit))
                 for event in ContextUsage.clearedToolResults(in: reply.message) { emit(event) }
                 history.append(reply.param)

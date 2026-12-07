@@ -24,8 +24,12 @@ extension AgentServer {
     /// Facts for this file's tools (recording, selection, depth admission); merged in AgentServer+Registry.swift.
     static let demoDriverToolFacts: [String: ToolFacts] = [
         // Never recorded: a run's own clicks are what an Action records, if one is recording.
-        "demo_prepare": [.nonRecordable, .commonTool, .floatTool],
-        "demo_run": [.nonRecordable, .commonTool, .floatTool],
+        // Answered in every colour mode (`.everyMode`): a run reaches the editor only through
+        // its window, and every edit it makes goes through the UI's own menus and validation,
+        // which apply the mode's rules, so a colour-mode video (Grayscale, Duotone, Bitmap,
+        // Indexed, Lab, CMYK) runs past its conversion.
+        "demo_prepare": [.nonRecordable, .commonTool, .floatTool, .everyMode],
+        "demo_run": [.nonRecordable, .commonTool, .floatTool, .everyMode],
         "demo_status": [.nonRecordable, .documentFree],
     ]
 
@@ -57,13 +61,15 @@ extension AgentServer {
         let window = try demoWindow(a)
         do {
             let steps = try DemoStep.parse(a["steps"])
-            // A choose's folder becomes what Batch reads or writes, so it passes the same
-            // guard as a tool's path argument (it sits inside a step, where the catalog's
-            // declaration check does not look).
+            // A choose's folder becomes what Batch reads or writes, and an open's file what
+            // File ▸ Open… reads, so each passes the same guard as a tool's path argument (it
+            // sits inside a step, where the catalog's declaration check does not look).
             for (index, step) in steps.enumerated() {
-                if case .panel(_, let folder?, _) = step.action {
-                    try AgentPathGuard.shared.check(folder.path, access: .write,
-                                                    argument: "steps[\(index)].folder")
+                if case .panel(let answer, let path?, _, _) = step.action {
+                    let opens = answer == .open
+                    try AgentPathGuard.shared.check(path.path, access: opens ? .read : .write,
+                                                    argument: "steps[\(index)]."
+                                                        + (opens ? "file" : "folder"))
                 }
             }
             let start = try a["start"].map { try DemoTarget.point($0, step: 0, name: "start") }

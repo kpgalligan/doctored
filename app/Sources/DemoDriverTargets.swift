@@ -134,6 +134,23 @@ enum DemoDriverTargets {
         return nil
     }
 
+    /// The enabled colour well a `pick` step's `{"id"}` names (the well's own id or a view
+    /// holding it) and the point a click on it aims at.
+    static func colorWell(_ target: DemoTarget, in window: NSWindow) -> (hit: Hit, well: NSColorWell)? {
+        guard case .identifier(let id) = target else { return nil }
+        for candidate in searchOrder(window) {
+            guard let views = visibleViews(candidate),
+                  let named = views.first(where: { matches($0, id) })
+            else { continue }
+            for view in [named] + descendants(named) {
+                if let well = view as? NSColorWell, well.isEnabled, let hit = center(well, candidate) {
+                    return (hit, well)
+                }
+            }
+        }
+        return nil
+    }
+
     /// What a `scroll` step moves: the clip view of the scroll view holding the target, its
     /// origin now and the origin that brings the target's top 8 pt inside the visible top
     /// (clamped to how far the view scrolls), and the point over the scroll view the pointer
@@ -221,11 +238,15 @@ enum DemoDriverTargets {
     /// Comps are `JobEscapePanel`s at the document window's level, and Window ▸ History makes
     /// its panel key, so a run that refused it re-keyed the document window, which ordered it
     /// over both panels).
+    /// File ▸ Recover Unsaved Work… is an app-wide panel, neither floating nor a document's, and
+    /// the menu makes it key, so it is accepted by its controller.
     static func isPanel(_ candidate: NSWindow, of window: NSWindow) -> Bool {
         guard let panel = candidate as? NSPanel, panel.isVisible, panel !== window,
               panel.sheetParent == nil, panel !== NSApp.modalWindow
         else { return false }
-        if panel.isFloatingPanel { return true }
+        if panel.isFloatingPanel || panel.windowController is RecoveryWindowController {
+            return true
+        }
         guard let documentPanel = panel as? JobEscapePanel,
               let document = documentPanel.jobDocument()
         else { return false }
@@ -347,6 +368,18 @@ enum DemoDriverTargets {
             else { return nil }
             return Hit(window: window, point: rail.convert(point, to: nil),
                        detail: "ToolRailView \(part.rawValue)")
+        case .navigator(let pixel):
+            // The visible Navigator's thumbnail (hidden tabs are filtered out above); nil while
+            // it shows no thumbnail.
+            for navigator in views.compactMap({ $0 as? NavigatorView })
+                where !navigator.visibleRect.isEmpty {
+                guard let point = navigator.viewPoint(canvasPixel: pixel),
+                      navigator.visibleRect.contains(point)
+                else { continue }
+                return Hit(window: window, point: navigator.convert(point, to: nil),
+                           detail: "NavigatorView thumbnail")
+            }
+            return nil
         case .row(let name):
             // Only the rows on screen: a row scrolled out of its table is not there to click.
             let tables = views.compactMap { $0 as? NSTableView }
@@ -362,6 +395,26 @@ enum DemoDriverTargets {
                                    detail: "\(type(of: table)) row \(row) (\(type(of: cell)))")
                     }
                 }
+            }
+            return nil
+        case .rowAt(let index):
+            // The first table on screen with that row (panels are searched before the
+            // document window, so History's list comes before the Layers panel's), aimed as a
+            // named row is, at its label's text.
+            for table in views.compactMap({ $0 as? NSTableView }) where !table.visibleRect.isEmpty {
+                let row = index < 0 ? table.numberOfRows + index : index
+                let shown = table.rows(in: table.visibleRect)
+                guard row >= 0, row < table.numberOfRows,
+                      (shown.lowerBound..<shown.upperBound).contains(row)
+                else { continue }
+                let label = (0..<table.numberOfColumns).lazy
+                    .compactMap { table.view(atColumn: $0, row: row, makeIfNecessary: false) }
+                    .compactMap { rowLabel($0) }.first?.label
+                let rect = table.rect(ofRow: row)
+                let point = label.map { textPoint($0, in: table) }
+                    ?? table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+                return Hit(window: window, point: point,
+                           detail: "\(type(of: table)) row \(row) of \(table.numberOfRows)")
             }
             return nil
         }
@@ -382,6 +435,8 @@ enum DemoDriverTargets {
         while let first = rest.first, first == "●" || first == "✎" {
             rest = rest.dropFirst().drop(while: \.isWhitespace)
         }
+        // A wrapping label's first line: a recovery row is "orange-chair.jpg\n<its date>".
+        if let line = rest.firstIndex(where: \.isNewline) { rest = rest[..<line] }
         if let dot = rest.firstIndex(of: "·") { rest = rest[..<dot] }
         return (rest.trimmingCharacters(in: .whitespaces), field)
     }
