@@ -63,8 +63,8 @@ PARAGRAPH_PAUSE = 1.2
 # The index's sections, in order, each with its videos in order: storyboards not yet built (or
 # not yet ready) are named too, so a new video lands in its place when it is.
 GROUPS = [
-    ("Getting started", ["editor-tour", "assistant", "navigator-zoom", "command-palette",
-                         "history", "crop", "image-size", "measuring"]),
+    ("Getting started", ["editor-tour", "assistant", "ai-agents-mcp", "navigator-zoom",
+                         "command-palette", "history", "crop", "image-size", "measuring"]),
     ("Selections", ["select-subject", "magic-wand", "quick-mask"]),
     ("Retouching and removal",
      ["remove-tool", "healing", "content-aware-fill", "generative-fill", "sky-replacement"]),
