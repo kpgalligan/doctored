@@ -218,13 +218,12 @@ final class IndexedModeSheetController: NSViewController {
         }
         amountField.isEnabled = diffusion
         preserveBox.isEnabled = diffusion
-        note.stringValue = "Uniform, Web and the System palettes are fixed tables; Exact keeps every "
-            + "colour when the image holds 256 or fewer; Adaptive is median cut (Heckbert, 1982) "
-            + "over the image's colours; Custom maps each "
-            + "pixel to its nearest table entry, and Previous reuses the last conversion's palette. "
-            + "Pattern and Noise are declared ordered dithers (Photoshop's take: Pattern close on "
-            + "the Web palette only, Noise not measurable); Local and Master Perceptual and "
-            + "Selective are not available, as their algorithms are unpublished: use Adaptive."
+        note.stringValue = "Adaptive builds the palette from the image's own colours, and Exact "
+            + "keeps every colour when the image holds 256 or fewer. Uniform, Web and the System "
+            + "palettes are fixed tables; Custom maps each pixel to its nearest table entry, and "
+            + "Previous reuses the last conversion's palette. Diffusion spreads each pixel's error "
+            + "to its neighbours to hide banding; Pattern and Noise are ordered dithers. The Local "
+            + "and Master palettes are not available: use Adaptive."
     }
 
     /// The matte's 8-bit codes in the document's space: the named greys as they are, Foreground

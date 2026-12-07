@@ -12,8 +12,10 @@ import UniformTypeIdentifiers
 /// L*, a* or b* field that is not a number beeps, takes focus with its text selected and keeps the
 /// sheet open (the Curve sheet's rule). Since phase 2a the Preview box (on at open) shows the canvas
 /// through the sheet's inks (`DuotonePreview`), refreshed after every Type, field, curve, overprint
-/// and Load change and ended before Apply's and Cancel's dismiss; a sheet opened without a preview
-/// disables the box. Colour libraries are not here.
+/// and Load change, ended at Cancel, and kept on the canvas through Apply's edit until it has
+/// published; a sheet opened without a preview disables the box. An ink row past Type's count
+/// hides its grid row, and the note hides while empty, so the sheet closes up around what it shows.
+/// Colour libraries are not here.
 final class DuotoneSheetController: NSViewController {
     /// The options last applied this session: the next first-use sheet opens at them.
     static var lastOptions: DuotoneOptions?
@@ -44,6 +46,8 @@ final class DuotoneSheetController: NSViewController {
     private var overprints: [String: [Double]]
     private let typePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var rows: [InkRow] = []
+    /// Type, then one row per ink; an ink past `count` hides its grid row, so the sheet closes up.
+    private var inkGrid: NSGridView?
     private var overprintButton: NSButton!
     private let note = NSTextField(wrappingLabelWithString: "")
     private let preview: DuotonePreview?
@@ -137,6 +141,7 @@ final class DuotoneSheetController: NSViewController {
         grid.rowSpacing = 10
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
+        inkGrid = grid
         let axes = NSTextField(labelWithString: "Name, then L*, a*, b* (D50)")
         axes.font = DS.sans(11)
         axes.textColor = DS.textMuted
@@ -159,6 +164,7 @@ final class DuotoneSheetController: NSViewController {
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = 520 - sheetInset * 2
         note.setAccessibilityIdentifier("duotone-note")
+        note.isHidden = true
         let content = NSStackView(views: [axes, grid, buttons, note])
         content.orientation = .vertical
         content.alignment = .leading
@@ -237,6 +243,7 @@ final class DuotoneSheetController: NSViewController {
         for (index, row) in rows.enumerated() {
             let shown = index < count
             row.views.forEach { $0.isHidden = !shown }
+            inkGrid?.row(at: index + 1).isHidden = !shown
             row.swatch.layer?.backgroundColor = Self.swatchColor(inks[index].lab)
         }
         overprintButton.isEnabled = count >= 2
@@ -276,10 +283,10 @@ final class DuotoneSheetController: NSViewController {
             writeFields()
             syncControls()
             refreshPreview()
-            note.stringValue = "Loaded \(url.lastPathComponent)."
+            showNote("Loaded \(url.lastPathComponent).")
         } catch {
             NSSound.beep()
-            note.stringValue = error.localizedDescription
+            showNote(error.localizedDescription)
         }
     }
 
@@ -293,10 +300,10 @@ final class DuotoneSheetController: NSViewController {
             guard response == .OK, let url = panel.url else { return }
             do {
                 try RasterPrecisionDocument.writeDuotoneADO(options, to: url)
-                self?.note.stringValue = "Saved \(url.lastPathComponent)."
+                self?.showNote("Saved \(url.lastPathComponent).")
             } catch {
                 NSSound.beep()
-                self?.note.stringValue = error.localizedDescription
+                self?.showNote(error.localizedDescription)
             }
         }
     }
@@ -333,17 +340,26 @@ final class DuotoneSheetController: NSViewController {
         refreshPreview()
     }
 
+    /// The preview stays on the canvas until the commit has published (or failed): cleared
+    /// first, the plain Grayscale canvas showed under the commit's panel before the inks landed.
     @objc private func applyClicked(_ sender: Any?) {
         guard readFields() else { return }
         let options = options
         if let reason = refusal(options) {
             NSSound.beep()
-            note.stringValue = reason
+            showNote(reason)
             return
         }
-        preview?.end()
+        preview?.stop()
         dismiss(self)
+        defer { preview?.end() }
         commit(options)
+    }
+
+    /// The note under the buttons, hidden while it says nothing, so an empty one leaves no gap.
+    private func showNote(_ text: String) {
+        note.stringValue = text
+        note.isHidden = text.isEmpty
     }
 
     @objc private func cancelClicked(_ sender: Any?) {

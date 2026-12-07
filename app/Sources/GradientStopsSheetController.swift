@@ -57,10 +57,16 @@ final class GradientStopsSheetController: NSViewController {
         let percent = NSTextField(labelWithString: "%")
         percent.font = DS.sans(13)
         percent.textColor = DS.textMuted
-        let smoothnessRow = NSStackView(views: [fieldLabel("Smoothness:"), smoothnessField, percent])
-        smoothnessRow.orientation = .horizontal
-        smoothnessRow.alignment = .centerY
-        smoothnessRow.spacing = 6
+        let suffixed = NSStackView(views: [smoothnessField, percent])
+        suffixed.orientation = .horizontal
+        suffixed.alignment = .centerY
+        suffixed.spacing = 6
+        // The pane's grid columns (a trailing 106 pt label column, 12 pt to the
+        // fields), so Smoothness lines up under Midpoint as in Gradient Fill.
+        let smoothnessRow = NSGridView(views: [[fieldLabel("Smoothness:"), suffixed]])
+        smoothnessRow.columnSpacing = 12
+        smoothnessRow.column(at: 0).xPlacement = .trailing
+        smoothnessRow.column(at: 0).width = 106
         let content = NSStackView(views: [pane, smoothnessRow])
         content.orientation = .vertical
         content.alignment = .leading

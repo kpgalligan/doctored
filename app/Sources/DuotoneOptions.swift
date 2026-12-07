@@ -171,15 +171,18 @@ struct DuotoneEdit {
             throw DoctoredCoreError(message: "The document is not a Grayscale document.")
         }
         let options = options, title = title
+        // Both panels wait `DocumentJobs.panelDelay`, as the other commits' do: a short edit
+        // or display preparation never flashes one over the sheet's preview.
         let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: title) { _ in
+            scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { _ in
             guard let edited = try typed.settingDuotone(options) else {
                 throw DoctoredCoreError(message: "\(title) changed nothing.")
             }
             return try RasterDocument(precision: edited)
         }
         let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Duotone Display")
+        let prepared = try BackgroundWork.wait(task, title: "Preparing Duotone Display",
+                                               revealAfter: DocumentJobs.panelDelay)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Duotone display.")
         }

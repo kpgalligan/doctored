@@ -81,6 +81,11 @@ final class ActionStepCellView: NSView {
         // changes what a run DOES.
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // The checkbox keeps its own width and the meta line, pinned at both ends, truncates:
+        // with the box's default hugging a short meta line hugged its text and the box
+        // stretched, so "Auto Tone" sat 114 pt right of the rows below it.
+        enabledBox.setContentHuggingPriority(.required, for: .horizontal)
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)

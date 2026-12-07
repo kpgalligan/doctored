@@ -25,6 +25,12 @@ extension AgentServer {
     /// Mirrors the captured multi-layer Free Transform handles in
     /// EditorViewController+PrecisionGeometryGestures and TransformJobs.
     func transformLayersSet(_ arguments: [String: Any]) throws -> String {
+        try commitTransformLayers(arguments, stepName: "Transform Layers")
+    }
+
+    /// `transform_layers`' body. `stepName` is the History and Undo name:
+    /// `straighten_layers` passes "Straighten Layer", the Ruler tool's own.
+    func commitTransformLayers(_ arguments: [String: Any], stepName: String) throws -> String {
         let document = try target(arguments)
         let roots = try layerIndices(arguments, document)
         guard let source = document.doc else { throw ToolError(message: "No image loaded.") }
@@ -121,12 +127,12 @@ extension AgentServer {
             matrix: { if case let .affine(_, matrix, _) = request { return matrix }; return .identity }(),
             sampler: sampler, droppingDescriptions: described,
             sourceRect: rect, rasterizeArtwork: authorize)
-        guard let prepared = try work.wait(in: document, title: "Transform Layers") else {
+        guard let prepared = try work.wait(in: document, title: stepName) else {
             return try jsonResult(["ok": true, "changed": false, "layers": expanded,
                                    "rasterized_layers": [], "document": summary(document)])
         }
         document.preparedEdit = prepared
-        try performGroupedEdit(document, "Transform Layers") { _ in prepared.document }
+        try performGroupedEdit(document, stepName) { _ in prepared.document }
         document.lastFreeTransform = Self.repeatable(request)
         let rasterized = described.filter { document.doc?.layerMeta($0) == nil }
         var reply: [String: Any] = ["ok": true, "changed": true, "layers": expanded,

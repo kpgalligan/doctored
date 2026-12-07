@@ -141,6 +141,8 @@ final class ConvertProfileSheetController: NSViewController {
                 ? InstalledProfiles.highDepthDestinations : InstalledProfiles.exportDestinations)
         profilePopup.target = self
         profilePopup.action = #selector(profileChanged(_:))
+        profilePopup.setAccessibilityIdentifier("convert-profile-destination")
+        intentPopup.setAccessibilityIdentifier("convert-profile-intent")
 
         for intent in RenderingIntent.allCases {
             intentPopup.addItem(withTitle: intent.displayName)

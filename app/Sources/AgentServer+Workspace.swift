@@ -46,8 +46,10 @@ extension AgentServer {
         // and `delete_workspace` read no document (`documentFreeTools`).
         // Phase 12C-2: view state and window furniture, which a float
         // document has exactly like every other.
-        "get_view": [.nonRecordable, .commonTool, .floatTool],
-        "set_view": [.nonRecordable, .commonTool, .floatTool],
+        // A CMYK document's window zooms and scrolls like any other (`.cmykTool`), as the other
+        // colour modes' tables already list them; the demo builder sets a CMYK beat's view.
+        "get_view": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
+        "set_view": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
         // None of these handlers resolves a document.
         // `list_workspaces` / `delete_workspace` read no document
         // (`DocumentPrecision.documentFreeTools`).

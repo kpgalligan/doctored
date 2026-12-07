@@ -34,6 +34,13 @@ final class CmykModeSheetController: NSViewController {
     private var refusal: String?
     private var flattenRequired = false
 
+    /// The hint's last sentence toward CMYK. The whole list of what a CMYK document can do
+    /// (`CmykDocument.limitation`, about 3,000 characters) stays with `get_precision` and the
+    /// gate's refusals: in the hint it made the sheet about 1,070 pt tall, its title and buttons
+    /// past a 720 pt window's edges and past the tallest window the built-in display holds.
+    private static let inkNote = "Most tools, adjustments and filters work in ink; the rest need "
+        + "RGB, and Image ▸ Mode ▸ RGB Color converts back."
+
     init(editor: EditorViewController, document: ImageDocument, target: ColorModeTarget) {
         self.editor = editor
         self.document = document
@@ -101,21 +108,21 @@ final class CmykModeSheetController: NSViewController {
                 ? "Converts every layer's gray into the press profile's ink through the document's "
                     + "Gray profile, keeping each layer, its opacity and its transparency. The document "
                     + "then holds C, M, Y and K channels and is shown through its profile. "
-                    + CmykDocument.limitation
+                    + Self.inkNote
                 : target == .cmyk && document?.doc?.isLab == true
                 ? "Converts every layer's L*a*b* values into the press profile's ink through 16-bit "
                     + "ProPhoto RGB, keeping each layer, its opacity and its transparency. The document "
                     + "then holds C, M, Y and K channels and is shown through its profile. "
-                    + CmykDocument.limitation
+                    + Self.inkNote
                 : target == .cmyk && document?.doc?.isIndexed == true
                 ? "Expands the palette and converts its colours into the press profile's ink at "
                     + "8 bits, keeping the one layer and its transparent pixels. The "
                     + "document then holds C, M, Y and K channels and is shown through its profile. "
-                    + CmykDocument.limitation
+                    + Self.inkNote
                 : target == .cmyk
                 ? "Converts every layer's colour into the press profile's ink, keeping each layer, its "
                     + "opacity and its transparency. The document then holds C, M, Y and K channels and "
-                    + "is shown through its profile. " + CmykDocument.limitation
+                    + "is shown through its profile. " + Self.inkNote
                 : document?.doc?.isGray == true
                     ? "Converts every layer's gray into RGB through the document's Gray profile, keeping "
                         + "each layer, its opacity and its transparency."

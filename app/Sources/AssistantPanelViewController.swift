@@ -139,6 +139,14 @@ final class AssistantPanelViewController: NSViewController {
         noKeyBox.alignment = .leading
         noKeyBox.spacing = 8
 
+        // Ids for the demo driver's `{"id"}` targets (designs/demo-video-driver.md, DV-24):
+        // the field has no title, and the header's three buttons show only a glyph.
+        let named: [(NSView, String)] = [
+            (inputField, "input"), (sendButton, "send"), (transcriptScroll, "transcript"),
+            (clearButton, "clear"), (overflowButton, "more"), (contextButton, "context"),
+        ]
+        for (view, id) in named { view.setAccessibilityIdentifier("assistant.\(id)") }
+
         root.addSubview(tabs)
         root.addSubview(clearButton)
         root.addSubview(overflowButton)

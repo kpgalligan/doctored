@@ -308,7 +308,7 @@ through the descriptor).
 - **I58 admitted.** Each of `ADMITTED_3C`, called with `document_id` alone on
   a fresh Exact copy, answers no `GATE_MARKS` sentence.
 - **I59 the close's catalog sweep.** On a fresh Exact copy of I24's bands,
-  every `tools/list` name outside `INDEXED_TOOLS`, `DOCUMENT_FREE` and
+  every `tools/list` name outside `INDEXED_TOOLS`, `DOCUMENT_FREE`, `EVERY_MODE` and
   `DUOTONE_TOOLS`, called with `document_id` alone, is an error whose text is
   exactly `DISABLED` of it when it is in `DISABLED_ALL`, `ONE_LAYER` when in
   `ONE_LAYER_ALL`, else `RGB_ONLY`; each of `DUOTONE_TOOLS` is an error
@@ -477,6 +477,9 @@ ONE_LAYER_ALL = {
     'auto_align_layers', 'auto_blend_layers',
     'link_layers', 'unlink_layers', 'arrange_layer', 'reorder_layers', 'merge_layers_to_hdr',
 }
+# The `.everyMode` tools (`DocumentPrecision.everyModeTools`): the demo driver's, which every
+# colour mode answers before its own table (they refuse here only for the driver being off).
+EVERY_MODE = {'demo_prepare', 'demo_run'}
 DOCUMENT_FREE = {
     'package_action', 'import_action', 'list_actions', 'save_action', 'delete_action',
     'start_recording', 'stop_recording', 'list_adjustment_presets', 'save_adjustment_preset',
@@ -2194,7 +2197,7 @@ def main():
         mismatched59 = []
         phased59 = []
         for tool in listed59:
-            if tool in INDEXED_TOOLS or tool in DOCUMENT_FREE:
+            if tool in INDEXED_TOOLS or tool in DOCUMENT_FREE or tool in EVERY_MODE:
                 continue
             result = app.client.rpc('tools/call', {'name': tool,
                                                    'arguments': {'document_id': doc59}})

@@ -371,7 +371,10 @@ struct CmykModeConversion {
         let source = source, target = target, profile = profile, options = options, eightBit = eightBit
         let graySpace = graySpace, indexedOptions = indexedOptions, bitmapOptions = bitmapOptions
         let title = "Converting to \(target.title)"
-        let pixels: RasterDocument = try PrecisionCapturedWork.run(scratchEstimate: scratch, title: title) { control in
+        // Both waits reveal their panel only past `DocumentJobs.panelDelay`: a 2000 px photo
+        // converts in 0.1-0.25 s, and an immediate panel flashed over the window for a frame.
+        let pixels: RasterDocument = try PrecisionCapturedWork.run(
+            scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { control in
             try control.beginCompoundOperation()
             switch target {
             case .cmyk:
@@ -467,7 +470,8 @@ struct CmykModeConversion {
         let converted = captures.isEmpty ? pixels
             : try pixels.reinkingArtwork(captures, from: sourceEnd, options: inkOptions)
         let task = try WorkerTask { PreparedDocumentEdit(converted) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Converted Preview")
+        let prepared = try BackgroundWork.wait(task, title: "Preparing Converted Preview",
+                                               revealAfter: DocumentJobs.panelDelay)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the converted preview.")
         }

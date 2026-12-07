@@ -116,7 +116,11 @@ extension EditorViewController {
             orientation: guide.orientation, guideID: guide.id, isNew: false,
             startPosition: guide.position, pressPoint: point,
             grabOffset: pointer - guide.position)
-        canvas.guideDrag?.snap = guideSnapEngine()
+        // Built BEFORE the write: `canvas.guideDrag?.snap = guideSnapEngine()`
+        // holds a modify access on `guideDrag` while the engine reads it,
+        // which Swift's exclusivity check traps on (a fatal access conflict).
+        let snap = guideSnapEngine()
+        canvas.guideDrag?.snap = snap
         canvas.needsDisplay = true
         return true
     }
@@ -381,7 +385,9 @@ extension EditorViewController {
         canvas.guideDrag = GuideDragSession(
             orientation: orientation, guideID: 0, isNew: true, startPosition: coordinate,
             pressPoint: point)
-        canvas.guideDrag?.snap = guideSnapEngine()
+        // Built before the write, as in `guideMouseDown` (exclusivity).
+        let snap = guideSnapEngine()
+        canvas.guideDrag?.snap = snap
         canvas.needsDisplay = true
     }
 

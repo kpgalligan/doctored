@@ -84,8 +84,9 @@ extension AgentServer {
         ]
         if let sampler = a["sampler"] { arguments["sampler"] = sampler }
         // `transform_layers`' reply is a finished tool result: its fields are
-        // the JSON text inside it.
-        let reply = try transformLayersSet(arguments)
+        // the JSON text inside it. The step is named as the Ruler's button
+        // names it, so History and Undo read the same for both paths.
+        let reply = try commitTransformLayers(arguments, stepName: "Straighten Layer")
         guard let data = reply.data(using: .utf8),
               let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let content = result["content"] as? [[String: Any]],

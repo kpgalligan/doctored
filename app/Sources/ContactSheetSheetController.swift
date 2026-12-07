@@ -62,6 +62,10 @@ final class ContactSheetSheetController: NSViewController {
             field.widthAnchor.constraint(equalToConstant: 72).isActive = true
             field.target = self
             field.action = #selector(controlChanged(_:))
+            // A field made in code sends its action only on Return, which is
+            // Build Sheet's key here, so the summary would keep the old size
+            // until a pop-up changed: send it when the edit ends (Tab, a click).
+            field.cell?.sendsActionOnEndEditing = true
             field.setAccessibilityIdentifier("contact-sheet.\(identifier)")
         }
         DSField.style(backgroundField)
@@ -69,6 +73,7 @@ final class ContactSheetSheetController: NSViewController {
         backgroundField.widthAnchor.constraint(equalToConstant: 110).isActive = true
         backgroundField.target = self
         backgroundField.action = #selector(controlChanged(_:))
+        backgroundField.cell?.sendsActionOnEndEditing = true
         backgroundField.setAccessibilityIdentifier("contact-sheet.background")
         captionBox.font = DS.sans(12)
         captionBox.state = .on

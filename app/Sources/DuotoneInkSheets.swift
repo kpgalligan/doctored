@@ -34,18 +34,24 @@ final class DuotoneCurveSheetController: NSViewController {
             fields.append(field)
             cells.append([fieldLabel("\(input):"), field, fieldLabel("%")])
         }
-        // Two columns of fields.
+        // Two columns of fields in ONE grid (label, field, % twice per row), so both halves share
+        // their rows: two grids side by side in a stack were laid out ambiguously, and in some
+        // launches a blank row opened in the right one (the Duotone video's takes, 2026-12-06).
         let half = (cells.count + 1) / 2
-        let left = NSGridView(views: Array(cells.prefix(half)))
-        let right = NSGridView(views: Array(cells.dropFirst(half)))
-        for grid in [left, right] {
-            grid.rowSpacing = 8
-            grid.columnSpacing = 6
-            grid.column(at: 0).xPlacement = .trailing
+        let empty = [NSGridCell.emptyContentView, NSGridCell.emptyContentView,
+                     NSGridCell.emptyContentView]
+        let gridRows = (0..<half).map { row in
+            cells[row] + (row + half < cells.count ? cells[row + half] : empty)
         }
-        let content = NSStackView(views: [left, right])
-        content.alignment = .top
-        content.spacing = 28
+        let content = NSGridView(views: gridRows)
+        content.rowSpacing = 8
+        content.columnSpacing = 6
+        content.column(at: 0).xPlacement = .trailing
+        content.column(at: 3).xPlacement = .trailing
+        content.column(at: 3).leadingPadding = 22
+        // Held at its fitting width: a grid has no intrinsic size, and the sheet's stack stretched
+        // it to the hint's width, the slack going into the right field column.
+        content.widthAnchor.constraint(equalToConstant: content.fittingSize.width).isActive = true
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.setAccessibilityIdentifier("duotone-curve-apply")

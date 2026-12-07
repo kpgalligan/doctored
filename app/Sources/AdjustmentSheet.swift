@@ -469,13 +469,14 @@ class AdjustmentSheet: NSViewController {
         let operation = capture.map { destructiveOperation(capture: $0, params: params) }
         let record = destructiveRecord(params: params, target: capture?.agentTarget ?? "layer")
         renderer.cancel()
-        // A new or edited adjustment layer publishes synchronously, and the publication swaps
-        // the canvas's image and clears this preview in one pass. Cleared first, the canvas
-        // showed the image without the adjustment while the new composite rendered (about
-        // 0.8 s on a 17-megapixel photo), so those two paths keep the preview until then and
+        // A destructive apply and a new or edited adjustment layer publish synchronously, and
+        // the publication swaps the canvas's image and clears this preview in one pass.
+        // Cleared first, the canvas showed the image without the adjustment while the edit
+        // ran (about 0.8 s for a new layer's composite on a 17-megapixel photo; about 0.3 s
+        // for Image ▸ Adjustments ▸ Black & White on a 7-megapixel one, which a feature-video
+        // take caught as a flash of colour), so all three keep the preview until then and
         // clear it here only when nothing was published.
-        var keepsPreview = precisionSession == nil
-        if case .destructive = mode { keepsPreview = false }
+        let keepsPreview = precisionSession == nil
         if !keepsPreview { canvas?.previewImage = nil }
         let docBeforeApply = document.doc
         defer { if keepsPreview, document.doc === docBeforeApply { canvas?.previewImage = nil } }

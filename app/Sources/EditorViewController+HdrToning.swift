@@ -31,7 +31,8 @@ extension EditorViewController {
     }
 
     /// The dialog's OK: the job on the document's current handle, one undo step recorded as
-    /// `hdr_toning`.
+    /// `hdr_toning`. The dialog's preview stays on the canvas through the job (the dialog clears
+    /// it once this returns); a failure clears it before its alert, which says nothing changed.
     func commitHdrToning(_ settings: HdrToningSettings, document: ImageDocument) {
         do {
             let run = try HdrToningRun(document, settings: settings)
@@ -40,6 +41,7 @@ extension EditorViewController {
         } catch is JobCancelled {
             return
         } catch {
+            canvas.previewImage = nil
             document.presentError(error)
         }
     }

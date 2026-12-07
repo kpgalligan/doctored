@@ -43,6 +43,20 @@ extension RasterDocument {
         }
     }
 
+    /// What MCP's `render` says it drew. An RGB document names its storage, as before; every
+    /// other mode names its own depth and mode ("8-bit display preview of 1-bit Bitmap canvas"),
+    /// as `precisionName` does, since its typed storage (16-bit planes for 8-bit Grayscale) is
+    /// not the document's depth.
+    var renderedCanvasName: String {
+        guard colorMode != .rgb else {
+            return isFloat ? "8-bit tone-mapped display of 32-bit float canvas"
+                : isHighDepth ? "8-bit display preview of 16-bit canvas" : "flattened canvas"
+        }
+        let depth = bitsPerChannel.map { LayerPastePlan.depthPhrase($0) + " " } ?? ""
+        return (isFloat ? "8-bit tone-mapped display of " : "8-bit display preview of ")
+            + depth + colorMode.statusName + " canvas"
+    }
+
     /// The mode segment before the profile: the mode's status name and the sample format,
     /// "32-bit float" at 32 bits and "<n>-bit" below (`LayerPastePlan.depthPhrase`).
     var modeStatusText: String {

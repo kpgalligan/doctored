@@ -21,11 +21,11 @@ extension LayersPanelViewController {
 
     /// The table's selection became the document's.
     ///
-    /// The early-out compares the WHOLE selection, not just the primary: it
-    /// is load-bearing for cost, because `onActiveLayerChange` ends in
-    /// `activeLayerDidChange()`, which reloads the panel — and a reload that
-    /// answers "nothing changed" is pure waste on every canvas click that
-    /// auto-select routes through here.
+    /// The early-out compares the WHOLE selection, not just the primary: a
+    /// click that changes nothing should cost nothing, and every canvas click
+    /// that auto-select routes through here would otherwise re-derive the
+    /// rows. The click does not reload the panel; `refreshSelectionStyles`
+    /// moves the primary's accent and fill to the clicked rows in place.
     ///
     /// The selection this writes is what the ROWS show. A layer selected
     /// inside a group that is then closed keeps its membership and is drawn
@@ -58,6 +58,7 @@ extension LayersPanelViewController {
         // The paint-target ring follows the active layer (and the editor has
         // just dropped any mask target the old layer had).
         refreshTargetRings()
+        refreshSelectionStyles()
     }
 
     /// A panel selection as a step: one row is `set_active_layer`, several
@@ -98,6 +99,7 @@ extension LayersPanelViewController {
             // Resets the editor's paint target for the new layer; the
             // requested target lands right after.
             onActiveLayerChange?()
+            refreshSelectionStyles()
         }
         onPaintTargetChange?(target)
         refreshTargetRings()

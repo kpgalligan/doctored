@@ -208,6 +208,10 @@ final class ActionsViewController: NSViewController, NSUserInterfaceValidations 
         statusLabel.textColor = DS.textFaint
         statusLabel.alignment = .right
         statusLabel.lineBreakMode = .byTruncatingTail
+        // The line truncates (its tooltip holds the whole of it) rather than widening the
+        // window: at the default 750 a played run's long report ("… — absolute coordinates were
+        // not remapped") outranked the window's size and grew the panel 500 pt past the screen.
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let footerSeparator = NSView()
         footerSeparator.translatesAutoresizingMaskIntoConstraints = false

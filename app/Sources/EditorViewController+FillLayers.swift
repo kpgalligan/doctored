@@ -108,7 +108,7 @@ extension EditorViewController {
             guard document.doc !== before else { return }
             setActiveLayer(min(landing, document.doc.layerCount - 1))
             guard masks else { return }
-            addLayerMaskFromSelection(nil)
+            addLayerMaskFromSelection(actionName: "New \(name) Layer")
             guard committed.gradient?.alignWithLayer == true else { return }
             let idx = document.activeLayerIndex
             document.applyEdit(

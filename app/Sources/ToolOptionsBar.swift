@@ -303,9 +303,12 @@ final class ToolOptionsBar: NSView {
                 x: 10, y: floor((bounds.height - iconSize.height) / 2),
                 width: iconSize.width, height: iconSize.height)
             let titleSize = title.intrinsicContentSize
+            // 3 pt past the intrinsic width: Source Sans 3 SemiBold's "r" inks
+            // past its advance, and at the intrinsic width the label clipped
+            // the last letter of "Ruler" and "Color Sampler".
             title.frame = NSRect(
-                x: icon.frame.maxX + 7, y: floor((bounds.height - titleSize.height) / 2),
-                width: ceil(titleSize.width), height: ceil(titleSize.height))
+                x: ceil(icon.frame.maxX + 7), y: floor((bounds.height - titleSize.height) / 2),
+                width: ceil(titleSize.width) + 3, height: ceil(titleSize.height))
             dividerX = max(132, title.frame.maxX + 12)
         }
 

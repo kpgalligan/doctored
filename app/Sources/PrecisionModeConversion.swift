@@ -259,6 +259,11 @@ struct PrecisionModeConversion {
         // active is selected again (applyEdit resets a depth conversion to 0).
         if structure == .preserve, document.doc === prepared.document {
             document.selectLayer(activeLayer)
+            // The publication's own notification went out while layer 0 was active, and a
+            // selection write posts nothing, so the Layers panel kept highlighting Background
+            // until the next change (Sky Replacement's completion posts the same).
+            NotificationCenter.default.post(name: .imageDocumentImageDidChange, object: document,
+                                            userInfo: ["isLive": false])
         }
     }
 }

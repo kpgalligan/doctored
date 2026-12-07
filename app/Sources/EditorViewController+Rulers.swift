@@ -79,6 +79,14 @@ extension EditorViewController {
         }
         rulerCorner.translatesAutoresizingMaskIntoConstraints = false
         rulerCorner.canvas = canvas
+        // Named for the demo driver's `{"id", "at"}` target (a guide dragged out of a strip)
+        // and for VoiceOver.
+        for (view, id, label) in [(hRuler as NSView, "rulers.horizontal", "Horizontal ruler"),
+                                  (vRuler, "rulers.vertical", "Vertical ruler"),
+                                  (rulerCorner, "rulers.corner", "Ruler origin")] {
+            view.setAccessibilityIdentifier(id)
+            view.setAccessibilityLabel(label)
+        }
         root.addSubview(rulerCorner)
         root.addSubview(hRuler)
         root.addSubview(vRuler)

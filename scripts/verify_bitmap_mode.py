@@ -215,7 +215,7 @@ code ≥ 128 is white). `one_step` is B18's: one `undo_count` step, a changed pl
   on an all-white copy answers `changed` false, moves no bit and adds no
   step.
 - **B33 the close's catalog sweep.** On a fresh `FIELD` copy, every
-  `tools/list` name outside `BITMAP_TOOLS` and `DOCUMENT_FREE`, called with
+  `tools/list` name outside `BITMAP_TOOLS`, `DOCUMENT_FREE` and `EVERY_MODE`, called with
   `document_id` alone, is an error whose text is exactly `DISABLED` (in
   `DISABLED_ALL`), `ONE_LAYER` (`ONE_LAYER_ALL`), `CHANNEL` (`CHANNEL_ALL`),
   `SAVE_SELECTION` (`save_selection`) or else `UNOFFERED`. `BITMAP_TOOLS`,
@@ -368,6 +368,9 @@ CHANNEL_ALL = {
     'add_channel', 'delete_channel', 'duplicate_channel', 'rename_channel',
     'set_channel_options', 'invert_channel', 'load_selection', 'add_luminosity_masks',
 }
+# The `.everyMode` tools (`DocumentPrecision.everyModeTools`): the demo driver's, which every
+# colour mode answers before its own table (they refuse here only for the driver being off).
+EVERY_MODE = {'demo_prepare', 'demo_run'}
 # `scripts/verify_indexed_mode.py`'s DOCUMENT_FREE, copied verbatim; B33 checks it against every
 # `.documentFree` entry of `app/Sources/AgentServer+*.swift`.
 DOCUMENT_FREE = {
@@ -1531,7 +1534,7 @@ def main():
                     'unoffered': 0}
         mismatched33, phased33 = [], []
         for tool in listed33:
-            if tool in BITMAP_TOOLS or tool in DOCUMENT_FREE:
+            if tool in BITMAP_TOOLS or tool in DOCUMENT_FREE or tool in EVERY_MODE:
                 continue
             failed, text = answer(doc33, tool)
             if 'phase' in text.lower():

@@ -703,6 +703,22 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
         fatalError("LayerCellView does not support NSCoder")
     }
 
+    /// The selection's part of the row's look: the PRIMARY's accent name and
+    /// meta line, a non-primary member's middle weight. `configure` applies
+    /// it, and the panel re-applies it in place after a row click
+    /// (`LayersPanelViewController.refreshSelectionStyles`).
+    func applySelectionStyle(_ model: LayerRowModel) {
+        let primary = model.isPrimary
+        nameField.font = DS.sans(
+            13, weight: primary ? .semibold : (model.isSelected ? .medium : .regular))
+        if !model.info.visible {
+            nameField.textColor = DS.textFaint
+        } else {
+            nameField.textColor = primary ? DS.accent : DS.textStrong
+        }
+        metaLabel.textColor = primary ? DS.accent : DS.textFaint
+    }
+
     /// Fills the row in from its model.
     ///
     /// One value argument, not seventeen positional ones: the row gained a
@@ -728,13 +744,6 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
         isGroupRow = model.isGroup
         committedName = info.name
         nameField.stringValue = info.name
-        nameField.font = DS.sans(
-            13, weight: primary ? .semibold : (model.isSelected ? .medium : .regular))
-        if !info.visible {
-            nameField.textColor = DS.textFaint
-        } else {
-            nameField.textColor = primary ? DS.accent : DS.textStrong
-        }
         // The meta line names the layer's KIND — blend and opacity already
         // sit in the header above for the selected layer. A plain raster
         // layer reports its pixel size instead.
@@ -767,7 +776,7 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
         if model.hasVectorMask {
             metaLabel.stringValue += " · vector mask"
         }
-        metaLabel.textColor = primary ? DS.accent : DS.textFaint
+        applySelectionStyle(model)
 
         badgeView.locks = model.locks
         badgeView.inheritedLocks = LockFlags(model.inheritedLocks.map(\.flag))

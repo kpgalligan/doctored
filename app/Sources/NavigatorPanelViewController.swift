@@ -118,6 +118,15 @@ final class NavigatorView: NSView {
 
     // MARK: - Gestures
 
+    /// A canvas pixel (top-left origin) as a point in this view, on the thumbnail: the inverse
+    /// of `canvasPoint`. Nil while the view shows no thumbnail. The demo driver's
+    /// `{"navigator": [x, y]}` target.
+    func viewPoint(canvasPixel pixel: CGPoint) -> CGPoint? {
+        guard imageRect.width > 0, canvasSize.width > 0 else { return nil }
+        let scale = imageRect.width / canvasSize.width
+        return CGPoint(x: imageRect.minX + pixel.x * scale, y: imageRect.minY + pixel.y * scale)
+    }
+
     /// A point in this view, as canvas pixels.
     private func canvasPoint(_ point: CGPoint) -> CGPoint? {
         guard imageRect.width > 0, canvasSize.width > 0 else { return nil }

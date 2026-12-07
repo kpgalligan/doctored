@@ -946,8 +946,6 @@ final class ChannelCellView: NSView, NSTextFieldDelegate {
         inkBadge.layer?.backgroundColor = ink
         committedName = title
         nameField.stringValue = title
-        nameField.font = DS.sans(13, weight: targeted ? .semibold : .regular)
-        nameField.textColor = targeted ? DS.accent : DS.textStrong
         if case .alpha = row {
             nameField.isEditable = true
         } else {
@@ -996,8 +994,12 @@ final class ChannelCellView: NSView, NSTextFieldDelegate {
     }
 
     /// Rings the thumbnail the edit target currently points at — the
-    /// channels twin of the layers panel's paint-target ring.
+    /// channels twin of the layers panel's paint-target ring — and gives its
+    /// name the accent. Both change here, so a row click (which re-rings
+    /// without a reload) never leaves the previous target's name in accent.
     func setTargetHighlight(_ targeted: Bool) {
+        nameField.font = DS.sans(13, weight: targeted ? .semibold : .regular)
+        nameField.textColor = targeted ? DS.accent : DS.textStrong
         thumbFrame.layer?.borderWidth = targeted ? 2 : 1
         thumbFrame.layer?.borderColor = (targeted ? DS.accent : DS.border).cgColor
     }

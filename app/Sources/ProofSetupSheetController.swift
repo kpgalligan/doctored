@@ -158,8 +158,9 @@ final class ProofSetupSheetController: NSViewController {
         }
         proofBox.state = display.proofColors ? .on : .off
         warningBox.state = display.gamutWarning && !isCmyk ? .on : .off
-        preserveBox.isHidden = !isCmyk
         preserveBox.setAccessibilityIdentifier("proof-setup-preserve-numbers")
+        profilePopup.setAccessibilityIdentifier("proof-setup-simulate")
+        intentPopup.setAccessibilityIdentifier("proof-setup-intent")
 
         let grid = NSGridView(views: [
             [fieldLabel("Preset:"), makePresetRow()],
@@ -178,6 +179,9 @@ final class ProofSetupSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 106
+        // Preserve CMYK Numbers is a CMYK document's row only. NSGridView shows the content
+        // views of its visible rows, so hiding the checkbox itself left it on an RGB sheet.
+        grid.cell(for: preserveBox)?.row?.isHidden = !isCmyk
 
         let content = NSStackView(views: [grid, note])
         content.orientation = .vertical
@@ -229,7 +233,11 @@ final class ProofSetupSheetController: NSViewController {
         }
         let intent = RenderingIntent.allCases
             .first { Int($0.code) == intentPopup.selectedTag() } ?? .relative
-        var lines = ["The canvas is drawn through “\(chosen.name)” at \(intent.displayName). "
+        // Apply draws the proof only with Proof Colors on (`ProofDisplay.isActive`), so the
+        // note says so while the box is off.
+        let drawn = proofBox.state == .on
+            ? "The canvas is drawn" : "With Proof Colors on, the canvas is drawn"
+        var lines = ["\(drawn) through “\(chosen.name)” at \(intent.displayName). "
             + intent.summary]
         if paperBox.state == .on {
             lines.append("Simulating paper white shows the medium's own tint instead of the "

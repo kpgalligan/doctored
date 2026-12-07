@@ -256,9 +256,12 @@ final class BatchRun {
     /// stop it, and the three job/resource readouts that say what it is
     /// costing. Anything that edits a document is refused, because the batch
     /// owns every document it has open and an outside edit would land in a
-    /// file that is about to be written and closed.
+    /// file that is about to be written and closed. `demo_status` reads only a
+    /// demo run's log, and a feature video's run clicks Run and waits for the
+    /// batch's Done while it is polled (it refuses unless `DR_DEMO_DRIVER`).
     static let allowedDuringBatch: Set<String> = [
         "batch_status", "cancel_batch", "job_status", "cancel_job", "resource_usage",
+        "demo_status",
     ]
 
     let settings: BatchSettings

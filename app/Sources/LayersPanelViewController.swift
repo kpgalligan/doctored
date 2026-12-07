@@ -521,8 +521,16 @@ final class LayersPanelViewController: NSViewController {
         // post a selection change per row and read the round trip back as a
         // user edit.
         let selected = IndexSet(rows.indices.filter { rows[$0].isSelected })
+        // A filter can hide every selected entry. With no row to restore,
+        // `reloadData` would keep the old row INDEX selected, highlighting
+        // whichever match now sits there while the header and every command
+        // still act on the hidden layer; so while a filter is on, the table
+        // may show no selection at all.
+        tableView.allowsEmptySelection = filter.isActive
         if !selected.isEmpty {
             tableView.selectRowIndexes(selected, byExtendingSelection: false)
+        } else if filter.isActive {
+            tableView.deselectAll(nil)
         }
         isReloading = false
         updateHeaderControls()
@@ -639,6 +647,22 @@ final class LayersPanelViewController: NSViewController {
             else { continue }
             cell.setTargetHighlight(
                 layerActive: rows[row].index == active, target: paintTarget)
+        }
+    }
+
+    /// Re-styles the rows for the document's selection in place after a row
+    /// or thumbnail click, which does not reload the panel: the PRIMARY's
+    /// accent name and strong fill, the other members' weaker treatment.
+    /// Without it the accent stayed on the previous active layer and the
+    /// clicked row drew as a non-primary member until the next reload.
+    func refreshSelectionStyles() {
+        guard isViewLoaded else { return }
+        rebuildRows()
+        for row in 0..<min(tableView.numberOfRows, rows.count) {
+            (tableView.rowView(atRow: row, makeIfNecessary: false) as? LayerRowView)?
+                .isPrimarySelection = rows[row].isPrimary
+            (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? LayerCellView)?
+                .applySelectionStyle(rows[row])
         }
     }
 

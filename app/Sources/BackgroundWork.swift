@@ -29,7 +29,8 @@ import AppKit
 // `AgentServer+TransformJobs` and both Warp callers), `MeshWarpWork` (Puppet and Perspective Warp
 // commits, both forms) pass `DocumentJobs.panelDelay`, and so do
 // Select and Mask's Apply (`SelectionEssentials.run`) and its layer-mask output at both depths
-// (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`).
+// (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`),
+// and HDR Toning's OK (`HdrToningRun.compute`, both of its waits).
 // `JobProgressController`'s panel sets `window.animationBehavior = .none` before it is ordered in,
 // and that line is load-bearing: a titled `NSPanel`'s default appearance animation is a THREADED
 // `NSAnimation`, which parked one `-[NSAnimation _runBlocking]` thread on the user-interactive root

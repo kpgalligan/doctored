@@ -796,6 +796,9 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     }
 
     private func chooseFolder(title: String) -> URL? {
+        // A demo run may have chosen ahead (`panel {ahead}`): no panel, whose sidebar would
+        // show the person's own folders in a public video.
+        if let folder = DemoDriver.takeChoiceAhead() { return folder }
         let panel = NSOpenPanel()
         panel.message = title
         panel.canChooseDirectories = true

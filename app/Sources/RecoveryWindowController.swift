@@ -29,6 +29,7 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
+        scroll.setAccessibilityIdentifier("recovery.list")
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 190).isActive = true
         status.font = DS.sans(12)
         status.textColor = DS.textMuted

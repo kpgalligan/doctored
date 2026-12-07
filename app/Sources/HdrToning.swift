@@ -281,12 +281,16 @@ struct HdrToningRun {
 
     func compute() throws -> PreparedDocumentEdit {
         let source = source, request = request, bitDepth = settings.bitDepth
-        let result: RasterDocument = try PrecisionCapturedWork.run(scratchEstimate: scratch,
-                                                                   title: HdrToning.title) { control in
+        // Both panels wait `DocumentJobs.panelDelay`, as the other commits' do, so a short
+        // toning or display preparation never flashes one over the dialog's preview.
+        let result: RasterDocument = try PrecisionCapturedWork.run(
+            scratchEstimate: scratch, title: HdrToning.title, revealAfter: DocumentJobs.panelDelay
+        ) { control in
             try Self.toned(source, request: request, bitDepth: bitDepth, control: control)
         }
         let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing HDR Toning Preview")
+        let prepared = try BackgroundWork.wait(task, title: "Preparing HDR Toning Preview",
+                                               revealAfter: DocumentJobs.panelDelay)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the HDR Toning preview.")
         }

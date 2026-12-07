@@ -1296,9 +1296,17 @@ final class EditorViewController: NSViewController {
         let size = canvasHost.frame.size
         guard size.width > 0, size.height > 0 else { return }
         let margin: CGFloat = 16
+        // The viewport as it is once the canvas fits: legacy scrollers a larger zoom showed
+        // take their width out of `contentSize` and hide after the fit, so measuring with them
+        // fitted short (30.1 % from 100 %, 30.6 % from fit, for a 5000 px photo) and a second
+        // Fit, or the first after an open, reframed the canvas.
+        let viewport = NSScrollView.contentSize(
+            forFrameSize: scrollView.frame.size, horizontalScrollerClass: nil,
+            verticalScrollerClass: nil, borderType: scrollView.borderType,
+            controlSize: .regular, scrollerStyle: scrollView.scrollerStyle)
         let available = NSSize(
-            width: max(scrollView.contentSize.width - margin * 2, 1),
-            height: max(scrollView.contentSize.height - margin * 2, 1))
+            width: max(viewport.width - margin * 2, 1),
+            height: max(viewport.height - margin * 2, 1))
         let scale = min(available.width / size.width, available.height / size.height)
         applyZoom(min(scale, 8)) // fit may exceed 100% for small images, capped at 8
     }
@@ -1766,23 +1774,34 @@ final class EditorViewController: NSViewController {
     }
 
     @objc func addLayerMaskFromSelection(_ sender: Any?) {
-        if document?.doc?.isHighDepth == true { addPrecisionMask(kind: DR_MASK_FROM_SELECTION); return }
+        addLayerMaskFromSelection(actionName: "Add Layer Mask")
+    }
+
+    /// The selection's mask under the History name of the step it is part
+    /// of: a new fill layer's mask belongs to its "New … Layer" step, and a
+    /// group takes its last registration's name.
+    func addLayerMaskFromSelection(actionName: String) {
+        if document?.doc?.isHighDepth == true {
+            addPrecisionMask(kind: DR_MASK_FROM_SELECTION, actionName: actionName)
+            return
+        }
         guard let selection = canvas.selection else {
             NSSound.beep()
             return
         }
         // Canvas-sized at (0, 0), never cropped to the layer.
-        addLayerMask(kind: DR_MASK_FROM_SELECTION, selection: selection)
+        addLayerMask(kind: DR_MASK_FROM_SELECTION, selection: selection, actionName: actionName)
     }
 
-    private func addLayerMask(kind: DrMaskKind, selection: CanvasSelection?) {
+    private func addLayerMask(kind: DrMaskKind, selection: CanvasSelection?,
+                              actionName: String = "Add Layer Mask") {
         guard let document = document, document.doc != nil else {
             NSSound.beep()
             return
         }
         let idx = document.activeLayerIndex
         document.applyEdit(
-            "Add Layer Mask", record: .addLayerMask(kind: Self.layerMaskKindName(kind))
+            actionName, record: .addLayerMask(kind: Self.layerMaskKindName(kind))
         ) {
             if let selection { return $0.addingLayerMask(idx, fromSelection: selection) }
             return $0.addingLayerMask(idx, kind: kind)

@@ -62,7 +62,14 @@ final class DuotonePreview {
         }
     }
 
-    /// Cancels the renderer and clears the preview (the sheet's Apply and Cancel).
+    /// Cancels the renderer and keeps the picture: the sheet's Apply, whose preview stays on the
+    /// canvas until the edit has published (or failed) and `end` clears it.
+    func stop() {
+        renderer.cancel()
+    }
+
+    /// Cancels the renderer and clears the preview (the sheet's Cancel, and Apply once its edit
+    /// has published).
     func end() {
         renderer.cancel()
         canvas?.previewImage = nil

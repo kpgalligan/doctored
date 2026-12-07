@@ -32,8 +32,10 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
 
     init(document: ImageDocument) {
         imageDocument = document
+        // Built at its minimum width, as Snapshots is: built at 470 under the 500 minimum,
+        // it opened 473 wide.
         let panel = JobEscapePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 420),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "Layer Comps — \(document.displayName ?? "Image")"
@@ -141,7 +143,8 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         }
         let stale = comps.reduce(0) { $0 + $1.staleCount }
         let locked = comps.reduce(0) { $0 + $1.lockedCount }
-        status.stringValue = "\(comps.count) comps · \(stale) stale entries · \(locked) locked"
+        status.stringValue = "\(comps.count) \(comps.count == 1 ? "comp" : "comps") · "
+            + "\(stale) \(stale == 1 ? "stale entry" : "stale entries") · \(locked) locked"
     }
 
     // MARK: Drag reorder
@@ -206,8 +209,10 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     }
 
     @objc private func newComp(_ sender: Any?) {
-        guard let document = imageDocument, let result = LayerCompOptionsSheetController.runNew()
-        else { return }
+        guard let document = imageDocument else { return }
+        let result = LayerCompOptionsSheetController.runNew()
+        frontAfterCard()
+        guard let result else { return }
         run {
             try document.saveLayerComp(
                 name: result.name, comment: result.comment, captures: result.captures)
@@ -232,8 +237,11 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
             return
         }
         run {
-            try document.applyAdjacentLayerComp(step: delta).caveat
-                .map { "Applied with \($0)." }
+            let caveat = try document.applyAdjacentLayerComp(step: delta).caveat
+            // The selection follows the arrows to the comp now applied, so the list shows
+            // it and Update re-records it, never the comp selected before.
+            pendingSelection = document.lastAppliedLayerComp
+            return caveat.map { "Applied with \($0)." }
         }
     }
 
@@ -252,12 +260,13 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     }
 
     @objc private func showOptions(_ sender: Any?) {
-        guard let document = imageDocument, let comp = selectedComp,
-              let result = LayerCompOptionsSheetController.runOptions(for: comp)
-        else {
-            if selectedComp == nil { NSSound.beep() }
+        guard let document = imageDocument, let comp = selectedComp else {
+            NSSound.beep()
             return
         }
+        let result = LayerCompOptionsSheetController.runOptions(for: comp)
+        frontAfterCard()
+        guard let result else { return }
         run {
             try document.updateLayerComp(
                 named: comp.name, newName: result.name, comment: result.comment,
@@ -275,6 +284,14 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
             try document.deleteLayerComp(named: comp.name)
             return nil
         }
+    }
+
+    /// Brings the window back in front once New…'s or Options…'s card has closed. The card is
+    /// app-modal, and closing it handed the key to the document's window, which ordered it
+    /// over this panel at their shared level: the list vanished at every Save Layer Comp.
+    private func frontAfterCard() {
+        guard let window, window.isVisible, !BackgroundLaunch.keepsWindowsBehind else { return }
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Every button's body. A body may hand back one sentence — what an apply

@@ -114,13 +114,14 @@ final class BitmapModeSheetController: NSViewController {
         note.font = DS.sans(12)
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = sheetWidth - sheetInset * 2
-        note.stringValue = "50% Threshold makes gray 128 and above white; Pattern Dither is an 8 × 8 "
-            + "ordered dither measured against Photoshop's; Diffusion Dither is Sierra Lite error "
-            + "diffusion onto black and white; "
-            + "Halftone Screen lays a screen of Adobe's spot shapes over the output, Doctored's own "
-            + "and not measured against Photoshop's; Custom Pattern "
-            + "makes a pixel white where its gray is above the pattern's. A different Output "
-            + "resolution resamples the gray (Bicubic) first."
+        // What each method looks like, in the sheet's own terms; how each was measured is the
+        // ADR's and the tests' (designs/, core/tests/bitmap_methods.rs), never this note's.
+        note.stringValue = "50% Threshold makes gray 128 and above white. Pattern Dither places "
+            + "black and white pixels in a regular pattern that repeats every 8 pixels. Diffusion "
+            + "Dither scatters them irregularly, keeping fine detail. Halftone Screen gathers them "
+            + "into dots of the chosen Shape, each screen cell Output ÷ Frequency pixels across. "
+            + "Custom Pattern makes a pixel white where its gray is above the pattern's. A "
+            + "different Output resolution resamples the gray first."
         note.setAccessibilityIdentifier("bitmap-mode-note")
 
         let outputRow = NSStackView(views: [outputField, unitPopup])

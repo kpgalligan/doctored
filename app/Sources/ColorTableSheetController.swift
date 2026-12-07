@@ -213,8 +213,8 @@ final class ColorTableSheetController: NSViewController {
     }
 }
 
-/// The Color Table's swatch grid: 16 entries a row, the selected one outlined, the transparent
-/// one crossed. A click selects an entry (`onSelect`).
+/// The Color Table's swatch grid: 16 entries a row, each edged by a hairline, the selected one
+/// outlined, the transparent one crossed. A click selects an entry (`onSelect`).
 final class ColorTableSwatchView: NSView {
     static let columns = 16
     static let cell: CGFloat = 22
@@ -257,6 +257,12 @@ final class ColorTableSwatchView: NSView {
             let box = rect(index).insetBy(dx: 1, dy: 1)
             ColorTableSheetController.color(codes, in: space).setFill()
             box.fill()
+            // A hairline edge on every cell, so an entry close to the sheet's own background
+            // (a near-black on the dark sheet) still reads as a swatch rather than a gap.
+            DS.borderStrong.setStroke()
+            let edge = NSBezierPath(rect: box.insetBy(dx: 0.5, dy: 0.5))
+            edge.lineWidth = 1
+            edge.stroke()
             if index == transparentIndex {
                 let cross = NSBezierPath()
                 cross.move(to: NSPoint(x: box.minX, y: box.maxY))

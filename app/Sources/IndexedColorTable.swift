@@ -132,8 +132,10 @@ struct IndexedColorTableEdit {
             throw DoctoredCoreError(message: "The document is not an Indexed Color document.")
         }
         let table = table, title = title
+        // Both waits reveal their panel only past `DocumentJobs.panelDelay`: a table edit of a
+        // 2000 px photo takes under 0.1 s, and an immediate panel flashed over the window.
         let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: title) { control in
+            scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { control in
             let context = try PrecisionWorkContext(source: typed)
             guard let edited = try typed.setColorTable(table, workingLimit: context.limit,
                                                        otherRetained: context.otherRetained,
@@ -143,7 +145,8 @@ struct IndexedColorTableEdit {
             return try RasterDocument(precision: edited)
         }
         let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Indexed Color Display")
+        let prepared = try BackgroundWork.wait(task, title: "Preparing Indexed Color Display",
+                                               revealAfter: DocumentJobs.panelDelay)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Indexed Color display.")
         }

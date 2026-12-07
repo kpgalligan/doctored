@@ -298,12 +298,14 @@ final class HdrToningSheetController: NSViewController {
 
     // MARK: - Actions
 
+    /// The preview stays on the canvas until the commit has published (or failed): cleared
+    /// first, the untoned document showed under the job's panel for as long as the toning ran.
     @objc private func okClicked(_ sender: Any?) {
         let settings = settings
         stopHistogram()
         renderer.cancel()
-        canvas?.previewImage = nil
         dismiss(self)
+        defer { canvas?.previewImage = nil }
         guard let document else { return }
         editor?.commitHdrToning(settings, document: document)
     }

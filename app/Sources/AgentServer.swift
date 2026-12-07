@@ -492,13 +492,13 @@ final class AgentServer {
             // #1 1c-1: a region overprints the spot channels at its own samples (SpotChannel.swift).
             let spots = try source.map { try SpotChannels.regionComposite($0, doc: doc, region: region) }
             source = spots?.0 ?? source; spotNote = SpotChannels.renderNote(spots?.1 ?? 0)
-            what = doc.isFloat ? "8-bit tone-mapped display of 32-bit float canvas" : doc.isHighDepth ? "8-bit display preview of 16-bit canvas" : "flattened canvas"
+            what = doc.renderedCanvasName
         } else {
             // #1: the full canvas shows every spot channel overprinted (SpotChannel.swift).
             let overprinted = try SpotChannels.renderComposite(try document.currentDisplayProjection(view: view), doc: doc)
             source = overprinted.0
             spotNote = SpotChannels.renderNote(overprinted.1)
-            what = doc.isFloat ? "8-bit tone-mapped display of 32-bit float canvas" : doc.isHighDepth ? "8-bit display preview of 16-bit canvas" : "flattened canvas"
+            what = doc.renderedCanvasName
         }
         what += Self.renderExposureNote(view)
         guard var image = source else { throw ToolError(message: "Could not render") }

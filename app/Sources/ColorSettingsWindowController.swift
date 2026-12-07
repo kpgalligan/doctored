@@ -98,6 +98,12 @@ final class ColorSettingsWindowController: NSObject {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 110
+        // A section heading spans both columns, left-aligned: in the 110 pt label column
+        // "Color Management Policies" was cut to "Color Management Po".
+        for row in [0, 4, 8] {
+            grid.row(at: row).mergeCells(in: NSRange(location: 0, length: 2))
+            grid.cell(atColumnIndex: 0, rowIndex: row).xPlacement = .leading
+        }
         let content = NSStackView(views: [grid, message])
         content.orientation = .vertical
         content.alignment = .leading

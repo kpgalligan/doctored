@@ -313,6 +313,7 @@ private enum PSDCompatibilityNotice {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 540, height: 280))
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
+        scroll.setAccessibilityIdentifier("psd-report")
         let text = NSTextView(frame: scroll.bounds)
         text.isEditable = false
         text.isSelectable = true

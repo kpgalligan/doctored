@@ -110,6 +110,15 @@ func verifyCalibratedOperations() throws {
         documents.append(document)
         document.setCanvasSelection(selection)
         let canvas = ImageCanvasView(frame: .zero)
+        // A destructive Apply keeps the sheet's preview until the publication swaps the
+        // canvas's image, which the editor's image-change observer does in one pass; this
+        // bare canvas has no editor, so the probe stands in for that observer.
+        let publication = NotificationCenter.default.addObserver(
+            forName: .imageDocumentImageDidChange, object: document, queue: nil
+        ) { [weak canvas] note in
+            if note.userInfo?["isLive"] as? Bool != true { canvas?.previewImage = nil }
+        }
+        defer { NotificationCenter.default.removeObserver(publication) }
         guard let sheet = AdjustmentSheets.make(op: op, document: document, canvas: canvas, mode: .destructive),
               let capture = document.captureOperation()
         else { throw ProbeFailure(description: "Cannot make calibrated sheet/capture") }
@@ -131,6 +140,7 @@ func verifyCalibratedOperations() throws {
         ActionRecorder.shared.start()
         calibratedApply(sheet)
         let steps = ActionRecorder.shared.stop()
+        try require(canvas.previewImage == nil, "Sheet preview was not cleared on Apply")
         let actual = try calibratedPixels(document.doc?.layerImage(0))
         let expectedPixels = try calibratedPixels(expected.layerImage(0))
         try require(actual == expectedPixels, "Actual \(op) sheet commit differs from preview")
@@ -140,7 +150,8 @@ func verifyCalibratedOperations() throws {
         document.undoManager?.undo()
         try require(document.doc === base, "Calibrated sheet undo did not restore source")
         document.undoManager?.redo()
-        try require(canvas.previewImage == nil, "Sheet preview was not cleared on Apply")
+        let redone = try calibratedPixels(document.doc?.layerImage(0))
+        try require(redone == expectedPixels, "Calibrated sheet redo did not restore the commit")
     }
     print("PASS calibrated UI: Exposure/WB sheet controls, actual previews, selected commits, versioned Actions and undo")
 

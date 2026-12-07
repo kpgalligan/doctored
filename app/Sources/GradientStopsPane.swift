@@ -66,6 +66,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
         editor.onSelectionChanged = { [weak self] _ in self?.syncStopControls() }
         editor.onEditColor = { [weak self] _ in self?.colorWell.activate(true) }
         editor.onMidpointSelectionChanged = { [weak self] _ in self?.syncStopControls() }
+        editor.identifier = NSUserInterfaceItemIdentifier("gradient-stops-ramp")
         editor.translatesAutoresizingMaskIntoConstraints = false
         for field in [positionField, opacityField, midpointField] { styleField(field) }
         if let formatter = midpointField.formatter as? NumberFormatter {

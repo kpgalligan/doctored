@@ -296,7 +296,10 @@ enum ColorProfileControls {
     /// The sentence that follows "every layer's pixels move": what stays and
     /// what does not.
     static func convertAppearanceSentence(_ doc: RasterDocument) -> String {
-        let clipping = "Colours outside the new space are the ones that move, clipped into it."
+        // "if any": a destination that holds the whole source (sRGB into Display P3) clips
+        // nothing, and the sentence must not promise a loss there.
+        let clipping = "Colours outside the new space, if any, are the ones that move, clipped "
+            + "into it."
         guard appearanceDependsOnNumbers(doc) else {
             return "Each layer keeps its appearance. " + clipping
         }

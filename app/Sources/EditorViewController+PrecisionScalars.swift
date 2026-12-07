@@ -1,7 +1,7 @@
 import AppKit
 
 extension EditorViewController {
-    func addPrecisionMask(kind: DrMaskKind) {
+    func addPrecisionMask(kind: DrMaskKind, actionName: String = "Add Layer Mask") {
         guard let document else { return }
         do {
             let capture = try PrecisionEditorCapture(document)
@@ -20,7 +20,7 @@ extension EditorViewController {
             let work = try PrecisionPixelEdit(capture.source,
                 command: .setMask(layer: capture.layer, width: width, height: height), input: input)
             let name = kind == DR_MASK_HIDE_ALL ? "hide_all" : kind == DR_MASK_FROM_SELECTION ? "from_selection" : "reveal_all"
-            try capture.publish(work.run(), to: document, name: "Add Layer Mask", record: .addLayerMask(kind: name))
+            try capture.publish(work.run(), to: document, name: actionName, record: .addLayerMask(kind: name))
         } catch { presentPrecisionError(error) }
     }
 
