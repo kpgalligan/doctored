@@ -438,14 +438,17 @@ def seed_recovery(folder, exe, opens, calls, checkpoint="auto", timeout=75, live
             remove_scratch(socket)
 
 
-def prepare(client, document, size=(CONTENT_W, CONTENT_H)):
+def prepare(client, document, size=(CONTENT_W, CONTENT_H), origin=None):
     """Sizes and fronts the window, then waits until the app is active and the window key.
     `size` is the content in points, 16:9 (DV-6): 1280 x 720 unless a story names a larger
     one for a card that does not fit (`content`; RAW Develop's is 1600 x 900), or a taller one
-    for a sheet the widest 16:9 window cannot hold, which the cut pillarboxes (HDR Toning's)."""
+    for a sheet the widest 16:9 window cannot hold, which the cut pillarboxes (HDR Toning's).
+    `origin` puts the content's top-left corner at that global point instead of centring the
+    window (a story's terminal beside it, DV-25)."""
+    placed = {} if origin is None else {"x": origin[0], "y": origin[1]}
     for _ in range(25):
         window = client.call("demo_prepare", document_id=document, width=size[0],
-                             height=size[1])
+                             height=size[1], **placed)
         if window["active"] and window["key"]:
             return window
         time.sleep(0.2)

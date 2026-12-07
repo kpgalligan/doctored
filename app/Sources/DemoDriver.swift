@@ -169,25 +169,42 @@ enum DemoDriver {
     /// fits (any screen it fits otherwise), brings it to the front and activates the app: a
     /// take records an ACTIVE window, since AppKit draws an inactive one differently and a
     /// key press needs a key window. Refused in a `DR_BACKGROUND` launch, which keeps the app
-    /// inactive by design.
-    static func prepare(_ window: NSWindow, contentSize: NSSize) throws -> [String: Any] {
+    /// inactive by design. `contentOrigin` (global points, top-left origin, y down) puts the
+    /// content's top-left corner there instead of centring it, for a take that records the
+    /// window beside another app's (the MCP video's terminal); the whole frame must lie on one
+    /// screen's visible area.
+    static func prepare(_ window: NSWindow, contentSize: NSSize,
+                        contentOrigin: CGPoint? = nil) throws -> [String: Any] {
         guard !BackgroundLaunch.isEnabled else {
             throw DemoDriverError(message: "demo_prepare needs a foreground launch; this one set "
                 + "DR_BACKGROUND=1, which keeps the app inactive and its windows behind.")
         }
         let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize)).size
-        let fitting = NSScreen.screens.filter {
-            $0.visibleFrame.width >= size.width && $0.visibleFrame.height >= size.height
+        let frame: NSRect
+        if let contentOrigin {
+            let bottomLeft = screenPoint(CGPoint(x: contentOrigin.x,
+                                                 y: contentOrigin.y + contentSize.height))
+            frame = window.frameRect(forContentRect: NSRect(origin: bottomLeft, size: contentSize))
+            guard NSScreen.screens.contains(where: { $0.visibleFrame.contains(frame) }) else {
+                throw DemoDriverError(message: "A \(Int(size.width))×\(Int(size.height)) pt window "
+                    + "with its content at \(Int(contentOrigin.x)),\(Int(contentOrigin.y)) does "
+                    + "not fit on one screen's visible area.")
+            }
+        } else {
+            let fitting = NSScreen.screens.filter {
+                $0.visibleFrame.width >= size.width && $0.visibleFrame.height >= size.height
+            }
+            guard let screen = fitting.first(where: { $0.backingScaleFactor >= 2 }) ?? fitting.first
+            else {
+                throw DemoDriverError(
+                    message: "No screen fits a \(Int(size.width))×\(Int(size.height)) pt window.")
+            }
+            let visible = screen.visibleFrame
+            frame = NSRect(origin: NSPoint(x: (visible.midX - size.width / 2).rounded(),
+                                           y: (visible.midY - size.height / 2).rounded()),
+                           size: size)
         }
-        guard let screen = fitting.first(where: { $0.backingScaleFactor >= 2 }) ?? fitting.first
-        else {
-            throw DemoDriverError(
-                message: "No screen fits a \(Int(size.width))×\(Int(size.height)) pt window.")
-        }
-        let visible = screen.visibleFrame
-        let origin = NSPoint(x: (visible.midX - size.width / 2).rounded(),
-                             y: (visible.midY - size.height / 2).rounded())
-        window.setFrame(NSRect(origin: origin, size: size), display: true)
+        window.setFrame(frame, display: true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         preparedWindow = window

@@ -27,13 +27,15 @@ final class SettingsWindowController: NSObject {
         super.init()
     }
 
-    /// Opens the card on the live main menu.
+    /// Opens the card on the live main menu. Copy MCP Command writes to `Clipboard.pasteboard`:
+    /// the general pasteboard, or a drive's private one (`DR_PASTEBOARD_NAME`), so a feature
+    /// video's click never replaces what the person copied.
     static func run() {
         guard let menu = NSApp.mainMenu else {
             NSSound.beep()
             return
         }
-        let controller = SettingsWindowController(menu: menu)
+        let controller = SettingsWindowController(menu: menu, pasteboard: Clipboard.pasteboard)
         _ = controller.makeWindow().runModal()
     }
 

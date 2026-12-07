@@ -3,8 +3,9 @@ import AppKit
 // `Clipboard.pasteboard` is `NSPasteboard(name:)` when `DR_PASTEBOARD_NAME` is set (a drive's
 // private pasteboard, released at quit by `Clipboard.releasePrivatePasteboard`) and `.general`
 // otherwise, and every image Copy/Cut/Paste — plus `RasterImage.fromPasteboard`'s default,
-// `ExternalClipboardImage.read` and New from Clipboard's validation — goes through it; text
-// pasteboard writes keep `.general`. Copy/Copy Merged/Cut write the core's RZCB payload under
+// `ExternalClipboardImage.read` and New from Clipboard's validation — goes through it, and so
+// does Settings ▸ MCP's Copy MCP Command; other text pasteboard writes keep `.general`.
+// Copy/Copy Merged/Cut write the core's RZCB payload under
 // `Clipboard.typedType` beside the public TIFF/PNG rendering (`publicRendering`: u16 preview, float
 // tone map) in ONE item through `Clipboard.writeItem` (`HeldClipboardPayload.swift`) — at 8 bits
 // too, as a byte-origin payload (`RasterDocument.bytePayload`,

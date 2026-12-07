@@ -61,19 +61,24 @@ enum DemoTarget {
     /// thumbnail is aspect-fit in a view whose height follows the window, so fractions of the
     /// view would move with any layout change.
     case navigator(CGPoint)
+    /// A point on the screen in global points (top-left origin, y down, as the log's), for a
+    /// `move` only: the pointer rests over another app's window in the recorded region (the
+    /// MCP video's terminal beside the document). The moves still go to the run's window,
+    /// which has nothing there, so nothing but the drawn pointer changes.
+    case screen(CGPoint)
 
     /// `{"id": …}` or `{"tool": …}` (with `"at": [x, y]` beside it for a point inside the view
     /// or slot), `{"button": …}`, `{"slider": …}`, `{"canvas": [x, y]}`,
     /// `{"curve": [input, output]}` or `{"curve": [input]}`, `{"eye": …}`, `{"mask": …}`,
-    /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}`, `{"disclosure": …}` or
-    /// `{"navigator": [x, y]}`.
+    /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}`, `{"disclosure": …}`,
+    /// `{"navigator": [x, y]}` or `{"screen": [x, y]}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
         let usage = DemoDriverError(message: "Step \(step): target is one of {\"id\": …} "
             + "or {\"tool\": …} (with \"at\": [x, y] beside it for a point inside), "
             + "{\"button\": …}, {\"slider\": …}, {\"canvas\": [x, y]}, "
             + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …}, {\"mask\": …}, "
-            + "{\"tab\": …}, {\"swatch\": …}, {\"rail\": …}, {\"row\": …}, {\"disclosure\": …} "
-            + "or {\"navigator\": [x, y]}.")
+            + "{\"tab\": …}, {\"swatch\": …}, {\"rail\": …}, {\"row\": …}, {\"disclosure\": …}, "
+            + "{\"navigator\": [x, y]} or {\"screen\": [x, y]}.")
         guard var object = value as? [String: Any] else { throw usage }
         // `at` rides beside `id` or `tool` only: fractions of the view's bounds or the slot.
         var at: CGPoint?
@@ -131,6 +136,8 @@ enum DemoTarget {
             return .canvas(try point(raw, step: step, name: "canvas"))
         case "navigator":
             return .navigator(try point(raw, step: step, name: "navigator"))
+        case "screen":
+            return .screen(try point(raw, step: step, name: "screen"))
         case "curve":
             let values = (raw as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
             guard let input = values.first, (1...2).contains(values.count),
@@ -177,6 +184,7 @@ enum DemoTarget {
         case .rowAt(let index): return "the table row at index \(index)"
         case .disclosure(let name): return "the disclosure chevron of group \(name)"
         case .navigator(let point): return "Navigator thumbnail point (\(point.x), \(point.y))"
+        case .screen(let point): return "screen point (\(point.x), \(point.y))"
         }
     }
 }
@@ -457,6 +465,14 @@ struct DemoStep {
         "cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control,
     ]
 
+    /// A `{"screen"}` point is for a `move` only: a press there would be posted to the run's
+    /// window outside its frame, where nothing a person sees would take it.
+    private static func refuseScreen(_ target: DemoTarget, step: Int) throws {
+        guard case .screen = target else { return }
+        throw DemoDriverError(message: "Step \(step): a {\"screen\": [x, y]} target is for a move "
+            + "only.")
+    }
+
     private static func parse(_ value: Any, step: Int) throws -> DemoStep {
         guard let object = value as? [String: Any], let kind = object["action"] as? String else {
             throw DemoDriverError(message: "Step \(step): each step has an action.")
@@ -508,8 +524,9 @@ struct DemoStep {
                 }
                 state = wanted
             }
-            action = .click(try DemoTarget.parse(object["target"], step: step), count: count,
-                            state: state)
+            let target = try DemoTarget.parse(object["target"], step: step)
+            try refuseScreen(target, step: step)
+            action = .click(target, count: count, state: state)
         case "slide":
             guard let value = number("value"), value.isFinite else {
                 throw DemoDriverError(message: "Step \(step): slide needs a numeric value.")
@@ -532,7 +549,9 @@ struct DemoStep {
             let end: DemoDragEnd
             switch (object["to"], object["by"]) {
             case (let to?, nil):
-                end = .target(try DemoTarget.parse(to, step: step))
+                let target = try DemoTarget.parse(to, step: step)
+                try refuseScreen(target, step: step)
+                end = .target(target)
             case (nil, let by?):
                 let offset = try DemoTarget.point(by, step: step, name: "by")
                 end = .offset(CGVector(dx: offset.x, dy: offset.y))
@@ -540,8 +559,9 @@ struct DemoStep {
                 throw DemoDriverError(message: "Step \(step): drag takes to (a target) or by "
                     + "([dx, dy] in points, y down), one of them.")
             }
-            action = .drag(try DemoTarget.parse(object["from"], step: step), to: end,
-                           seconds: try seconds("seconds", 0.8))
+            let from = try DemoTarget.parse(object["from"], step: step)
+            try refuseScreen(from, step: step)
+            action = .drag(from, to: end, seconds: try seconds("seconds", 0.8))
         case "choose":
             guard let item = object["item"] as? String, !item.isEmpty else {
                 throw DemoDriverError(message: "Step \(step): choose needs item, a menu item's title.")

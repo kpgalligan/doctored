@@ -55,6 +55,7 @@ sys.path.insert(0, str(HERE))
 import fjcursor  # noqa: E402
 import music  # noqa: E402
 import take  # noqa: E402
+import terminal  # noqa: E402
 import voice  # noqa: E402
 from framejob import FrameJob, ticks  # noqa: E402
 from mcp_client import remove_scratch  # noqa: E402
@@ -131,6 +132,8 @@ def step_seconds(step, cut=False):
         return 1.0
     extra = 0.0 if step["action"] in ("wait", "key", "menu") else 0.9
     typing = len(step.get("text", "")) / step.get("rate", 10) if step["action"] == "type" else 0
+    if step["action"] == "terminal":  # the builder's own typing into the terminal (DV-25)
+        typing = len(step.get("type", "")) / step.get("rate", 14)
     expect = step.get("expect", 0)
     if cut and "cut" in step:
         expect = min(expect, step["cut"].get("keep", 1.5))
@@ -163,6 +166,67 @@ def segments(beat, folders=None):
     if not out[0][2]:  # a beat that opens on a cue still needs a run to mark its start
         out[0] = (None, 0.0, [{"action": "wait", "seconds": 0, "settle": 0}])
     return [seg for seg in out if seg[2]]
+
+
+def is_terminal_step(step):
+    """A step the builder runs itself, in the story's terminal (DV-25), never sent to the
+    driver: `terminal {type, rate}` or `terminal {key}`, and `wait {until: "terminal"}` (one
+    Claude Code turn)."""
+    return step.get("action") == "terminal" or (step.get("action") == "wait"
+                                                and step.get("until") == "terminal")
+
+
+def chunks(steps):
+    """A segment's steps as [(terminal?, steps)]: runs of driver steps between the builder's
+    own terminal steps, in order."""
+    out = []
+    for step in steps:
+        own = is_terminal_step(step)
+        if not out or out[-1][0] != own:
+            out.append((own, []))
+        out[-1][1].append(step)
+    return out
+
+
+def screen_targets(step, term):
+    """A driver step with a `{"terminal": [col, row]}` target (the builder's own: a cell of
+    the terminal's grid) as the driver's `{"screen": [x, y]}` (DV-25)."""
+    out = dict(step)
+    for key in ("target", "from", "to"):
+        target = out.get(key)
+        if isinstance(target, dict) and "terminal" in target:
+            if term is None:
+                raise RuntimeError("a {\"terminal\"} target needs the story's terminal")
+            out[key] = {"screen": term.point(*target["terminal"])}
+    return out
+
+
+def run_terminal_step(term, step, host_now):
+    """Runs one of the builder's terminal steps and answers its log rows, in the run log's
+    shape: a wait is a `kind: step` row with `waited` at the host time the turn ended, as the
+    driver logs a `wait {until}`, so `wait_cuts` cuts it; each wait adds a `terminal_screen`
+    row with the rows the take recorded and any that hold account text."""
+    began = host_now()
+    rows = []
+    if step["action"] == "terminal" and "type" in step:
+        term.type(step["type"], rate=step.get("rate", 14))
+        rows.append({"kind": "step", "action": "terminal", "t": began, "type": step["type"],
+                     "ended": host_now()})
+    elif step["action"] == "terminal" and "key" in step:
+        term.key(step["key"])
+        rows.append({"kind": "step", "action": "terminal", "t": began, "key": step["key"]})
+    elif step["action"] == "wait":
+        clock = time.monotonic()
+        waited, idle_at = term.wait_turn(timeout=step.get("timeout", 240))
+        rows.append({"kind": "step", "action": "wait", "until": "terminal",
+                     "t": began + (idle_at - clock), "waited": waited})
+        rows.append({"kind": "terminal_screen", "t": host_now(), "rows": term.capture(),
+                     "private": term.private_rows()})
+        log(f"terminal: Claude Code's turn took {waited:.1f} s")
+    else:
+        raise RuntimeError(f"terminal step {step}: type, key or wait {{until: \"terminal\"}}")
+    time.sleep(step.get("settle", 0.3))
+    return rows
 
 
 def wait_for_idle(seconds):
@@ -240,7 +304,7 @@ def open_ids(client):
 
 
 def record_once(fj, client, photo, beats, work, view, content, setup=(), exports=None,
-                extra=(), folders=None):
+                extra=(), folders=None, term=None, own_pids=()):
     """One attempt: opens the photo, records, runs every beat. Answers the take, or raises.
     `view` is the story's set_view arguments (fit by default) and `content` the window's
     content size in points (the story's `content`, 1280 x 720 by default). A camera RAW opens
@@ -258,7 +322,16 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
     the recorded window's frame). The builder sets that document's view and prepares its
     window, which then takes the recorded frame and the front, so the crop stays put.
     `folders` maps a panel step's folder names to absolute paths (`panel_folders`). Every
-    document the attempt opened, a step's new ones included, is closed at its end."""
+    document the attempt opened, a step's new ones included, is closed at its end.
+
+    `term` is the story's terminal (`terminal.Terminal`, DV-25), already showing: the window's
+    content goes where its layout puts it, beside the terminal, the recording is cropped to
+    the region holding both (`region` in the answer), and its steps run here, between the
+    driver's runs."""
+    origin = None
+    if term is not None:
+        content = tuple(term.geometry["content_size"])
+        origin = term.geometry["content_origin"]
     if exports is not None:
         for old in Path(exports).glob("*"):
             if old.is_file():
@@ -277,9 +350,21 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
             # Its window takes the recorded frame now, behind the first one prepared below:
             # a fit set at its switch in the canvas-sized window it opened with stayed at that
             # zoom once the switch's prepare resized it (the merge-hdr panorama at 54 %).
-            take.prepare(client, documents[name], content)
+            take.prepare(client, documents[name], content, origin)
             client.call("set_view", document_id=documents[name], **extra_view)
-        window = take.prepare(client, document, content)
+        window = take.prepare(client, document, content, origin)
+        wanted = list(origin) + list(content) if origin else None
+        if wanted and any(abs(a - b) > 1 for a, b in zip(window["content"], wanted)):
+            raise RuntimeError(f"the window's content is {window['content']}, not {wanted}: "
+                               "the terminal's region would not line up with it")
+        # Another app's floating window (a player kept on top) stays over the take's window
+        # and would be recorded: the first MCP take showed one at the region's foot.
+        recorded = term.geometry["region"] if term is not None else window["content"]
+        mine = set(own_pids) | ({term.ghostty} if term is not None else set())
+        covering = terminal.floating_over(recorded, mine)
+        if covering:
+            raise RuntimeError("another app's floating window is over the recorded content: "
+                               + ", ".join(f"{w['owner']} {w['bounds']}" for w in covering))
         client.call("set_view", document_id=document, **view)
         time.sleep(0.6)
         seconds = min(600, math.ceil(WARMUP + sum(b["_estimate"] for b in beats) * 1.25 + 6))
@@ -325,7 +410,7 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
                     # The view first, while the window may still be behind; then the recorded
                     # frame and the front.
                     client.call("set_view", document_id=document, **views.get(label, view))
-                    take.prepare(client, document, content)
+                    take.prepare(client, document, content, origin)
                     log(f"beat {beat['name']!r} runs on {label} (document {document})")
                 start, cursor = None, 0
                 for cue, lead, steps in segments(beat, folders):
@@ -335,31 +420,43 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
                         delay = start + VOICE_LEAD + at - lead - host_now()
                         if delay > 0:
                             time.sleep(delay)
-                    arguments = {"document_id": document, "steps": steps}
-                    if pointer:
-                        arguments["start"] = pointer
-                    run = client.call("demo_run", **arguments)["run"]
-                    while True:
-                        status = client.call("demo_status", run=run)
-                        if status["state"] != "running":
+                    for own, chunk in chunks(steps):
+                        if own:  # the builder's terminal steps (DV-25), between the runs
+                            if offset is None:
+                                raise RuntimeError("a terminal step needs a driver run before it")
+                            if start is None:
+                                start = host_now()
+                            for step in chunk:
+                                entries.extend(run_terminal_step(term, step, host_now))
+                            continue
+                        arguments = {"document_id": document,
+                                     "steps": [screen_targets(s, term) for s in chunk]}
+                        if pointer:
+                            arguments["start"] = pointer
+                        run = client.call("demo_run", **arguments)["run"]
+                        while True:
+                            status = client.call("demo_status", run=run)
+                            if status["state"] != "running":
+                                break
+                            time.sleep(0.1)
+                        if offset is None:
+                            offset = status["host_now"] - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+                        if start is None:
+                            start = status["started"]
+                        entries.extend(status["log"])
+                        pointer = status["pointer"]
+                        if status["state"] != "done":
+                            failure = f"{beat['name']}: {status.get('failure')}"
+                            log(f"run failed: {failure}")
                             break
-                        time.sleep(0.1)
-                    if offset is None:
-                        offset = status["host_now"] - time.clock_gettime(time.CLOCK_UPTIME_RAW)
-                    if start is None:
-                        start = status["started"]
-                    entries.extend(status["log"])
-                    pointer = status["pointer"]
-                    if status["state"] != "done":
-                        failure = f"{beat['name']}: {status.get('failure')}"
-                        log(f"run failed: {failure}")
+                    if failure:
                         break
                 if failure:
                     break
                 rest = start + beat["_floor"] - host_now()
                 if rest > 0:
                     time.sleep(rest)
-                ended = client.call("demo_status", run=run)["host_now"]
+                ended = host_now()
                 marks.append({"name": beat["name"], "start": start, "end": ended})
                 log(f"beat {beat['name']!r}: {ended - start:.1f} s")
         finally:
@@ -375,7 +472,14 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
         return {"window": window, "recording": recording.result, "marks": marks,
                 "log": entries, "failure": failure, "resets": resets,
                 "history": histories[photo.name], "histories": histories, "seconds": seconds,
-                "exports": written}
+                "exports": written,
+                # The story's terminal: the region holding it and the window, which the cut
+                # crops to, and every recorded row that held account text (none, or a retake).
+                "region": term.geometry["region"] if term is not None else None,
+                "terminal": None if term is None else {
+                    "geometry": term.geometry,
+                    "private": [r for e in entries if e["kind"] == "terminal_screen"
+                                for r in e["private"]]}}
     finally:
         # Every document this attempt opened, a step's too (Build Sheet's untitled sheet, a
         # merge's result), so a retake does not stack them up; a dirty one closes only with
@@ -396,12 +500,22 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
 
 def record(story, beats, photo, work, idle, attempts):
     folder = Path(tempfile.mkdtemp(prefix="demo-video-"))
-    fj = app = socket = copy = None
+    fj = app = socket = copy = term = None
     before = owner_prefs()
     store = take.models_store() if story.get("models") else None
     store_before = take.store_state(store) if store else {}
+    # A story whose screen shows the app's own path (Settings ▸ MCP's helper line) puts the
+    # take's copy in `app_folder`, an absolute folder outside the home folder, made fresh and
+    # removed afterwards (DV-25).
+    app_folder = Path(story["app_folder"]) if story.get("app_folder") else None
     try:
-        copy, exe = take.demo_copy(folder)
+        if app_folder is not None:
+            if app_folder.exists():
+                if {p.name for p in app_folder.iterdir()} - {"Doctored.app"}:
+                    raise RuntimeError(f"{app_folder} holds more than a take's Doctored.app")
+                shutil.rmtree(app_folder)
+            app_folder.mkdir(parents=True)
+        copy, exe = take.demo_copy(app_folder or folder)
         fj = FrameJob(work / "framejob-take.log")
         fj.call("new_project", path=str(work / "takes.framejob"))
         # A story that runs a cloud feature names its provider: the take gets copies of that
@@ -432,6 +546,14 @@ def record(story, beats, photo, work, idle, attempts):
             if not opens.exists():
                 log(f"making {opens.name} (the story's make_document)")
                 story["make_document"](client, photo, opens)
+        # An MCP client reads the document's path in tool results and may say it, so a story
+        # with a terminal opens a copy in the take's private folder, never a path under the
+        # person's home folder (DV-25).
+        if story.get("terminal"):
+            private = folder / "photos" / opens.name
+            private.parent.mkdir(exist_ok=True)
+            shutil.copy2(opens, private)
+            opens = private
         # The story's `open`: more documents a beat's `document` moves the runs to, each
         # with its view (the story's by default), made by its `make(client, out)` when missing.
         extra = []
@@ -454,9 +576,18 @@ def record(story, beats, photo, work, idle, attempts):
             # A story whose sheet remembers its last options in a session static (Duotone's
             # lastOptions) retakes on a fresh launch: `"relaunch": True`.
             if attempt > 1 and story.get("relaunch"):
+                if term is not None:
+                    term.stop()
                 stop_app(app, socket)
                 app = None
                 app, client, socket = launch()
+            # A story's terminal (DV-25): Claude Code starts and is pre-rolled now, out of
+            # sight, and its window shows once the Mac is idle, before the take's own window
+            # is prepared beside it (which brings Doctored to the front).
+            if story.get("terminal"):
+                term = terminal.Terminal(story["terminal"],
+                                         copy / "Contents" / "Helpers" / "doctored-mcp", socket, work)
+                term.start()
             # A story that recovers unsaved work needs a copy an earlier launch left by quitting
             # without closing (`unsaved_session`): a second, background instance of the same
             # copy on the same private folders makes the edits, waits for its copy and is
@@ -472,9 +603,19 @@ def record(story, beats, photo, work, idle, attempts):
                 log(f"unsaved session left its recovery copy: {seeded.get('recovery_id', '?')}")
             wait_for_idle(idle)
             exports = take.exports_folder(folder)
-            result = record_once(fj, client, opens, beats, work, story.get("view", {"fit": True}),
-                                 content, setup=story.get("setup", ()), exports=exports,
-                                 extra=extra, folders=panel_folders(beats, folder, exports))
+            try:
+                if term is not None:
+                    term.show()
+                result = record_once(fj, client, opens, beats, work,
+                                     story.get("view", {"fit": True}), content,
+                                     setup=story.get("setup", ()), exports=exports, extra=extra,
+                                     folders=panel_folders(beats, folder, exports), term=term,
+                                     own_pids={app.pid})
+            finally:
+                # Claude Code goes before the app can: a tool call to a quit instance would
+                # make the helper open the copy again.
+                if term is not None:
+                    term.stop()
             result["attempt"] = attempt
             if not result["resets"]:
                 break
@@ -490,11 +631,15 @@ def record(story, beats, photo, work, idle, attempts):
             raise RuntimeError("the recording ended before the last beat; its length is guessed "
                                "from the steps (step_seconds)")
     finally:
+        if term is not None:
+            term.stop()
         stop_app(app, socket)
         take.withdraw_cloud(folder)
         if fj is not None:
             fj.stop()
         take.forget_demo_copy(copy)
+        if app_folder is not None:
+            shutil.rmtree(app_folder, ignore_errors=True)
         if (folder / "doctored.log").exists():
             shutil.copy(folder / "doctored.log", work / "doctored.log")
             # Every attempt's Assistant requests, priced from the helper's usage lines, failed
@@ -517,7 +662,8 @@ def record(story, beats, photo, work, idle, attempts):
              "marks": result["marks"], "history": result["history"],
              "histories": result["histories"], "attempt": result["attempt"],
              "recorded_seconds": result["seconds"], "owner_prefs_changed": changed,
-             "models_store_changed": store_changed, "exports": result["exports"]}
+             "models_store_changed": store_changed, "exports": result["exports"],
+             "region": result["region"], "terminal": result["terminal"]}
     with open(work / "run-log.json", "w") as f:
         json.dump(result["log"], f)
     with open(work / "take.json", "w") as f:
@@ -692,6 +838,9 @@ def wait_cuts(beats, marks, run_log):
 
 def assemble(story, beats, saved, work, out):
     slug = story["slug"]
+    # Chips sit over the canvas's top left; a story with something else there (the terminal)
+    # moves them (`chip_at`: x, y in 1080-line units).
+    chip_base = dict(CHIP, **story.get("chip_at", {}))
     intro, explain = story["_intro_len"], story["_explain_len"]
     marks = saved["marks"]
     with open(work / "run-log.json") as f:
@@ -763,7 +912,8 @@ def assemble(story, beats, saved, work, out):
         window = saved["window"]
         sx, sy, sw, _ = (v / 100 for v in geometry["source_frame"])
         ppp = geometry["movie_size"][0] / sw
-        cx, cy, cw, ch = window["content"]
+        # The window's content, or a story's terminal region holding it and the terminal.
+        cx, cy, cw, ch = saved.get("region") or window["content"]
         left, top = (cx - sx) * ppp, (cy - sy) * ppp
         right = geometry["movie_size"][0] - left - cw * ppp
         bottom = geometry["movie_size"][1] - top - ch * ppp
@@ -863,12 +1013,12 @@ def assemble(story, beats, saved, work, out):
                 label, text = beat["chip"]
                 planned_chips.append((on_timeline(mark["start"]) + 0.15,
                                       mark["end"] - mark["start"] - 0.4,
-                                      dict(CHIP, label=label, text=text)))
+                                      dict(chip_base, label=label, text=text)))
             menu_steps = [s for s in beat["steps"] if s.get("action") == "menu"]
             entries = [e for e in run_log if e["kind"] == "menu"
                        and mark["start"] <= e["t"] <= mark["end"]]
             for entry, step in zip(entries, menu_steps):
-                props = dict(CHIP, label="MENU", text=" ▸ ".join(entry["path"]))
+                props = dict(chip_base, label="MENU", text=" ▸ ".join(entry["path"]))
                 props.update(step.get("chip", {}))
                 planned_chips.append((on_timeline(entry["t"]) - 0.1, 3.0, props))
             # A key step's `chip` goes up as the key is pressed: a bare key such as D or ] has
@@ -878,7 +1028,7 @@ def assemble(story, beats, saved, work, out):
                        and mark["start"] <= e["t"] <= mark["end"]]
             for entry, step in zip(presses, key_steps):
                 if step.get("chip"):
-                    props = dict(CHIP, label="KEY")
+                    props = dict(chip_base, label="KEY")
                     props.update(step["chip"])
                     planned_chips.append((on_timeline(entry["t"]) - 0.1, 2.6, props))
             # So does a panel step's, as the save panel is answered (its `kind: panel` row): the
@@ -888,7 +1038,7 @@ def assemble(story, beats, saved, work, out):
                        and mark["start"] <= e["t"] <= mark["end"]]
             for entry, step in zip(answers, panel_steps):
                 if step.get("chip"):
-                    props = dict(CHIP, label="KEY")
+                    props = dict(chip_base, label="KEY")
                     props.update(step["chip"])
                     planned_chips.append((on_timeline(entry["t"]) - 0.1, 2.6, props))
             # Any other step's `chip` (a wait's aside: a beat that opens on a cue starts with a
@@ -905,14 +1055,14 @@ def assemble(story, beats, saved, work, out):
                         continue
                     press = next((e["t"] for e in run_log if e["kind"] == "down"
                                   and entry["t"] <= e["t"] <= mark["end"]), entry["t"])
-                    props = dict(CHIP, label=action.upper())
+                    props = dict(chip_base, label=action.upper())
                     props.update(step["chip"])
                     planned_chips.append((on_timeline(press) - 0.1, 2.6, props))
         # A cut wait's chip says what was cut: `{seconds}` in its text is the measured wait.
         for a, b, waited, step in cuts:
             label, text = step["cut"].get("chip", ("WAIT", "{seconds:.0f} s shortened"))
             planned_chips.append((on_timeline(a) - 0.8, 2.6,
-                                  dict(CHIP, label=label, text=text.format(seconds=waited))))
+                                  dict(chip_base, label=label, text=text.format(seconds=waited))))
         planned_chips.sort(key=lambda chip: chip[0])
         for i, (at, seconds, props) in enumerate(planned_chips):
             if i + 1 < len(planned_chips):
@@ -1146,6 +1296,12 @@ def main():
               "format": story["format"], "pages": story.get("pages", []),
               "photo": story["photo"],  # catalog.py reads these three
               "document": story.get("document")}
+    if saved.get("terminal"):  # the region recorded, and any recorded row with account text
+        report["terminal"] = {"region": saved["region"],
+                              "window": saved["terminal"]["geometry"]["frame"],
+                              "grid": [saved["terminal"]["geometry"]["cols"],
+                                       saved["terminal"]["geometry"]["rows"]],
+                              "private_rows": saved["terminal"]["private"]}
     if story.get("assistant") and (work / "assistant-usage.json").exists():
         with open(work / "assistant-usage.json") as f:
             report["assistant_usage"] = json.load(f)  # the take's own requests, failed attempts too

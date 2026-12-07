@@ -47,9 +47,15 @@ extension AgentServer {
         guard (320...4096).contains(width), (240...4096).contains(height) else {
             throw ToolError(message: "width is 320…4096 and height 240…4096 points.")
         }
+        // x and y, both or neither: the content's top-left corner in global points.
+        let x = doubleArg(a, "x"), y = doubleArg(a, "y")
+        guard (x == nil) == (y == nil) else {
+            throw ToolError(message: "x and y go together: the content's top-left corner.")
+        }
+        let origin = x.flatMap { x in y.map { CGPoint(x: x, y: $0) } }
         do {
             let size = NSSize(width: width, height: height)
-            var result = try DemoDriver.prepare(window, contentSize: size)
+            var result = try DemoDriver.prepare(window, contentSize: size, contentOrigin: origin)
             result["ok"] = true
             return try jsonResult(result)
         } catch let error as DemoDriverError {

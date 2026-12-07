@@ -2,7 +2,7 @@
 
 For whoever writes the next `stories/<name>.py`. Every driver step, target and builder key, and
 why each exists, is in [designs/demo-video-driver.md](../../designs/demo-video-driver.md)
-(DV-1..DV-24). Copy the newest storyboards: `paths_pen.py`, `layer_styles.py`, `text.py`,
+(DV-1..DV-25). Copy the newest storyboards: `paths_pen.py`, `layer_styles.py`, `text.py`,
 `export.py` (long) and `quick_mask.py`, `history.py`, `channel_mixer.py`, `lens_correction.py`
 (short); `merge_hdr.py` and `batch_actions.py` move between documents. Each opens with a
 docstring naming the code path its beats follow (the controller, the menu action) and the
@@ -165,7 +165,7 @@ would cover the stroke.
   subtitle), `intro`, `explain`, `beats`, `outro` (`say`, optional `next`), `youtube`; optional
   `document`/`make_document`, `open`, `files`, `setup`, `view`, `content`, `captions`, `cloud`,
   `models`, `assistant`, `working_limit_gib`, `alerts`, `relaunch`, `unsaved_session`, `voice`, `music`,
-  `music_volume`.
+  `music_volume`, `terminal`, `app_folder`, `chip_at`.
 - Explainer beat: `say`, `overlays` (`[{name, props, at, duration, mark_words}]`), `tail` (0.8 s
   past the line), `min`.
 - App beat: `name`, `say`, `steps`, `tail` (0.7 s), `min`, `zoom`, `focus`, `chip`, `caption`,
@@ -203,6 +203,28 @@ never executed.
   frame then filling the 1084 pt the display leaves under the menu bar), which the cut fits to
   1080 lines with black at its sides, and every beat then takes `"zoom": False` and no `focus`
   (`hdr_toning.py`: 1728 x 1044).
+
+## An MCP client in a terminal
+
+`stories/ai_agents_mcp.py` records Claude Code beside Doctored (DV-25). A story's `"terminal":
+{"region": [w, h], "width", "font_size", "claude_args"}` makes the take record one 16:9 region
+centred across the display: a Ghostty of the take's own on its left `width` points, Doctored's
+content on the rest (`demo_prepare`'s `x`, `y`), clear of any other app's floating window (a player
+kept on top: every take refuses to record one over its content). `terminal.py` starts Claude Code in a private
+tmux server against the take's own socket and copy of `doctored-mcp`, pre-rolls it (one throwaway
+request, then `/clear`) and records from the row under the banner, so no account, plan or usage
+line is in frame; report.json's `terminal.private_rows` must be empty.
+
+- `{"action": "terminal", "type": "…", "rate": 14}` types into Claude Code through tmux, and
+  `{"action": "terminal", "key": "Enter"}` sends it; `{"action": "wait", "until": "terminal",
+  "expect", "cut"}` waits for the turn and cuts it like a provider's wait. These are the builder's
+  own steps, run between the driver's runs; the pointer rests while they run.
+- `{"terminal": [col, row]}` (a negative row counts from the foot: -3 is the input line) is a
+  `move` target over the terminal, sent to the driver as `{"screen": [x, y]}`.
+- `"app_folder"` puts the take's copy in a folder that names no person (Settings ▸ MCP shows the
+  helper's path), and `"chip_at": {"x", "y"}` moves every chip off the terminal.
+- Never run `claude mcp add` in a take: it writes the person's Claude Code configuration. The
+  take's Claude Code gets the server from a scratch `--mcp-config`, and the line is an explainer.
 
 ## Finding problems is part of the job
 

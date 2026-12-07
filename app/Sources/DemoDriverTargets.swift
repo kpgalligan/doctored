@@ -18,6 +18,12 @@ enum DemoDriverTargets {
     }
 
     static func resolve(_ target: DemoTarget, in window: NSWindow) -> Hit? {
+        // A screen point belongs to no view: it is given to the run's window as it stands.
+        if case .screen(let global) = target {
+            let point = window.convertPoint(fromScreen: DemoDriver.screenPoint(global))
+            return Hit(window: window, point: point,
+                       detail: "screen point, global \(Int(global.x)),\(Int(global.y))")
+        }
         for candidate in searchOrder(window) {
             guard let views = visibleViews(candidate) else { continue }
             if var hit = resolve(target, views: views, window: candidate) {
@@ -349,6 +355,12 @@ enum DemoDriverTargets {
                 return Hit(window: window, point: row.convert(point, to: nil),
                            detail: "PanelTabsView tab \(title)")
             }
+            // A system tab view (Settings' Shortcuts, Models, MCP, Cloud) draws its tabs too.
+            for tabs in views.compactMap({ $0 as? NSTabView }) where !tabs.visibleRect.isEmpty {
+                guard let point = tabCenter(tabs, titled: title) else { continue }
+                return Hit(window: window, point: tabs.convert(point, to: nil),
+                           detail: "NSTabView tab \(title)")
+            }
             return nil
         case .within(let id, let at):
             guard let view = views.first(where: { matches($0, id) }), !view.visibleRect.isEmpty
@@ -417,7 +429,29 @@ enum DemoDriverTargets {
                            detail: "\(type(of: table)) row \(row) of \(table.numberOfRows)")
             }
             return nil
+        case .screen:
+            return nil  // resolved before any window is searched
         }
+    }
+
+    /// The centre of the tab titled `title` in a system tab view, in its own coordinates. AppKit
+    /// gives no tab's rect, but `tabViewItem(at:)` names the item under a point (nil off the
+    /// tabs), so the view's bounds are sampled every 3 pt and the item's hits are averaged.
+    /// Nil when no item has that label or none of its tab is hit.
+    private static func tabCenter(_ tabs: NSTabView, titled title: String) -> NSPoint? {
+        guard let item = tabs.tabViewItems.first(where: { $0.label == title }) else { return nil }
+        let bounds = tabs.bounds
+        var sumX: CGFloat = 0, sumY: CGFloat = 0, count: CGFloat = 0
+        for y in stride(from: bounds.minY, through: bounds.maxY, by: 3) {
+            for x in stride(from: bounds.minX, through: bounds.maxX, by: 3) {
+                let point = NSPoint(x: x, y: y)
+                guard tabs.tabViewItem(at: point) === item else { continue }
+                sumX += x
+                sumY += y
+                count += 1
+            }
+        }
+        return count > 0 ? NSPoint(x: sumX / count, y: sumY / count) : nil
     }
 
     /// A table row's name and the label a `{"row"}` click aims at. A Layers row is its layer's
