@@ -24,6 +24,27 @@
 //!   by six levels.
 //!   A pixel with no chroma has no hue and no chromatic membership at all;
 //!   the whites / neutrals / blacks ranges are what act on it.
+//! * **Absolute fades the membership out near neutral**: the share is
+//!   multiplied by `min(1, chroma / 0.25)²` ([`ABSOLUTE_FULL_CHROMA`]), so
+//!   a pixel with at least 64 levels of chroma (the pale pink above has
+//!   127) is fully in its range and a nearly neutral one is almost out of
+//!   it. The share alone does not depend on how MUCH chroma a pixel has, so
+//!   a cream white 7 levels from neutral counted as mostly Yellows, and
+//!   Absolute, which adds the whole nudge whatever ink the pixel holds,
+//!   turned anti-aliased cream edges pink and slightly warm greys purple.
+//!   Yellows magenta +40 % absolute moves green 235 → 194 on
+//!   `(239, 235, 232)` and 250 → 182 on `(255, 250, 240)` with the bare
+//!   share, 235 → 234.5 and 250 → 246.2 with the fade, while the yellow
+//!   `(242, 207, 50)` still goes to 127.9. The fade is squared rather than
+//!   linear because a hue a few levels from neutral is mostly noise and
+//!   compression error: a linear fade still gave that warm white 234, a
+//!   visible pink speck. Relative keeps the bare share: the naive
+//!   separation's C, M and Y already vanish with the chroma (a grey has
+//!   none), so Relative's change fades on its own, and a second fade would
+//!   only weaken pale colours. A CMYK document reads the same weights off
+//!   its `L` triple, so the rule holds there too. No measured reference
+//!   for either method on near-neutral pixels exists; the published
+//!   example is the one constraint, and it holds for both methods.
 //!
 //! Black & White's default mix (reds 40 %, yellows 60 %, greens 40 %,
 //! cyans 60 %, blues 20 %, magentas 80 %) is a very different picture from
@@ -440,6 +461,13 @@ const WHITES: usize = 6;
 const NEUTRALS: usize = 7;
 const BLACKS: usize = 8;
 const INK_KEYS: [&str; 4] = ["c", "m", "y", "k"];
+/// The chroma at and above which an Absolute pixel is fully in its hue
+/// ranges; below it the membership fades as `(chroma / this)²` to 0 at
+/// neutral (the module doc's "Absolute fades the membership out"). A
+/// quarter of full scale keeps the published pale-pink example (chroma
+/// 0.498) whole, and leaves a pixel 7 levels from neutral about 1 % of
+/// the nudge.
+const ABSOLUTE_FULL_CHROMA: f32 = 0.25;
 
 /// A parsed `selective_color` op: nine `{c, m, y, k}` nudges and the method.
 #[derive(Clone)]
@@ -468,22 +496,30 @@ impl SelectiveColor {
     /// One straight RGB triple in [0, 1]. All-zero sliders are an exact
     /// identity: every ink delta is 0 and the CMYK round trip is exact.
     pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
-        cmyk_to_rgb(self.nudged(rgb_to_cmyk(rgb), Self::weights(rgb)))
+        cmyk_to_rgb(self.nudged(rgb_to_cmyk(rgb), self.weights(rgb)))
     }
 
     /// The nine range memberships of the straight RGB triple `rgb` (the six
-    /// hue ranges by [`decompose`], then whites, neutrals and blacks).
-    /// A CMYK document reads them off its `L = 1 − ink` triple
-    /// (`cmyk_adjust_ink`).
-    pub(crate) fn weights(rgb: [f32; 3]) -> [f32; 9] {
+    /// hue ranges by [`decompose`], then whites, neutrals and blacks);
+    /// Absolute fades the hue ranges out near neutral
+    /// ([`ABSOLUTE_FULL_CHROMA`]). A CMYK document reads them off its
+    /// `L = 1 − ink` triple (`cmyk_adjust_ink`).
+    pub(crate) fn weights(&self, rgb: [f32; 3]) -> [f32; 9] {
         let mut weights = [0.0f32; 9];
         let parts = decompose(rgb);
         let mx = rgb[0].max(rgb[1]).max(rgb[2]);
         let mn = rgb[0].min(rgb[1]).min(rgb[2]);
         let chroma = mx - mn;
         if chroma > 0.0 {
-            weights[parts.primary] = parts.primary_amount / chroma;
-            weights[parts.secondary] = parts.secondary_amount / chroma;
+            // 1.0 exactly at and above the cap, so a colourful pixel's
+            // membership is the bare share bit for bit.
+            let fade = if self.absolute {
+                (chroma / ABSOLUTE_FULL_CHROMA).min(1.0).powi(2)
+            } else {
+                1.0
+            };
+            weights[parts.primary] = parts.primary_amount / chroma * fade;
+            weights[parts.secondary] = parts.secondary_amount / chroma * fade;
         }
         weights[WHITES] = ((mn - 0.5) * 2.0).clamp(0.0, 1.0);
         weights[BLACKS] = ((0.5 - mx) * 2.0).clamp(0.0, 1.0);

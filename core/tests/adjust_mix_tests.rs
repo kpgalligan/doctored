@@ -150,17 +150,23 @@ fn cmyk_to_rgb(ink: [f64; 4]) -> [f64; 3] {
 }
 
 /// The nine range weights: the chromatic six are the hue MEMBERSHIP (the
-/// decomposition's amounts over the chroma), the achromatic three the
-/// position on the light-dark axis.
-fn selective_weights(rgb: [f64; 3]) -> [f64; 9] {
+/// decomposition's amounts over the chroma; Absolute scales it by
+/// `min(1, chroma / 0.25)²`, so it fades out near neutral), the achromatic
+/// three the position on the light-dark axis.
+fn selective_weights(rgb: [f64; 3], absolute: bool) -> [f64; 9] {
     let (_, primary, primary_amount, secondary, secondary_amount) = decompose(rgb);
     let mx = rgb[0].max(rgb[1]).max(rgb[2]);
     let mn = rgb[0].min(rgb[1]).min(rgb[2]);
     let chroma = mx - mn;
+    let fade = if absolute {
+        (chroma / 0.25).min(1.0).powi(2)
+    } else {
+        1.0
+    };
     let mut w = [0.0f64; 9];
     if chroma > 0.0 {
-        w[primary] = primary_amount / chroma;
-        w[secondary] = secondary_amount / chroma;
+        w[primary] = primary_amount / chroma * fade;
+        w[secondary] = secondary_amount / chroma * fade;
     }
     w[6] = ((mn - 0.5) * 2.0).clamp(0.0, 1.0);
     w[8] = ((0.5 - mx) * 2.0).clamp(0.0, 1.0);
@@ -169,7 +175,7 @@ fn selective_weights(rgb: [f64; 3]) -> [f64; 9] {
 }
 
 fn selective_oracle(rgb: [f64; 3], ranges: [[f64; 4]; 9], absolute: bool) -> [f64; 3] {
-    let weights = selective_weights(rgb);
+    let weights = selective_weights(rgb, absolute);
     let mut delta = [0.0f64; 4];
     for (range, weight) in ranges.iter().zip(weights) {
         for (slot, nudge) in delta.iter_mut().zip(range) {
@@ -614,12 +620,16 @@ fn selective_color_reproduces_the_published_example() {
     // hue membership, the amounts over the chroma. An un-normalized amount
     // would put this pixel at 0.498 and miss the example's number by six
     // levels.
-    let weights = selective_weights(norm([255, 128, 128]));
-    assert!(
-        (weights[0] - 1.0).abs() < 1e-6,
-        "Reds weight is {}",
-        weights[0]
-    );
+    // Absolute's near-neutral fade leaves it whole: its chroma, 0.498, is
+    // past the 0.25 at which the fade reaches 1.
+    for absolute in [false, true] {
+        let weights = selective_weights(norm([255, 128, 128]), absolute);
+        assert!(
+            (weights[0] - 1.0).abs() < 1e-6,
+            "Reds weight is {} (absolute {absolute})",
+            weights[0]
+        );
+    }
 
     for (method, want_ink, want_rgb) in [
         ("relative", 0.5478, [255.0, 115.3, 128.0]),
@@ -720,6 +730,72 @@ fn selective_color_handles_black_white_and_neutrals() {
         "whites +20 % black ink",
     );
     assert!(out[1][0] < 255, "white takes the ink");
+}
+
+/// Absolute adds the whole nudge whatever ink a pixel holds, so its hue
+/// membership fades out near neutral: a cream white, a warm white and a
+/// warm grey a few levels from neutral barely move under Yellows magenta
+/// +40 % while the yellow beside them turns orange. Relative keeps the
+/// bare share, so it is what it was.
+#[test]
+fn selective_color_absolute_leaves_near_neutral_pixels_alone() {
+    let dir = TempDir::new().unwrap();
+    let colors = [
+        [242, 207, 50],
+        [239, 235, 232],
+        [241, 234, 224],
+        [255, 250, 240],
+        [130, 129, 125],
+        [128, 128, 128],
+    ];
+    let src = row_of(&colors);
+    let mut ranges = [[0.0f64; 4]; 9];
+    ranges[1][1] = 0.4; // Yellows, magenta +40 %
+    let absolute = run(
+        &dir,
+        "sc-near-neutral",
+        &src,
+        "selective_color",
+        "{\"method\":\"absolute\",\"yellows\":{\"m\":0.4}}",
+    );
+    // Green after the nudge, worked by hand from the naive separation:
+    // G = 255·(1 − K)·(1 − (M + 0.4·w)), w the Yellows share times
+    // min(1, chroma / 0.25)².
+    for (i, want_green) in [127.85, 234.51, 229.97, 246.24, 128.74, 128.0]
+        .into_iter()
+        .enumerate()
+    {
+        let [r, g, b] = absolute[i];
+        assert!(
+            (f64::from(g) - want_green).abs() <= 1.0,
+            "{:?}: green {g}, expected {want_green}",
+            colors[i]
+        );
+        assert_eq!([r, b], [colors[i][0], colors[i][2]], "{:?}", colors[i]);
+        assert_bytes(
+            absolute[i],
+            selective_oracle(norm(colors[i]), ranges, true),
+            "absolute",
+        );
+    }
+    // Before the fade, the cream went to green 194 and the warm white to
+    // 182: the issue's pink fringes and specks.
+    assert!(absolute[1][1] >= 233 && absolute[3][1] >= 245);
+
+    let relative = run(
+        &dir,
+        "sc-near-neutral-rel",
+        &src,
+        "selective_color",
+        "{\"yellows\":{\"m\":0.4}}",
+    );
+    for (got, color) in relative.iter().zip(colors) {
+        assert_bytes(
+            *got,
+            selective_oracle(norm(color), ranges, false),
+            "relative",
+        );
+    }
 }
 
 #[test]

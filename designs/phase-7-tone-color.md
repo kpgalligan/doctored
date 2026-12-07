@@ -40,6 +40,14 @@ legacy byte result.
   preparation allowance (`AdjustmentAdmission` in `core/src/precision_adjustment.rs`); the reader admits and reserves
   incrementally per record. ICC/JSON preparation cancels at stage/operator boundaries; pixel and guide loops poll
   cooperatively. Compact descriptor queries avoid copying names/LUTs while planning.
+- **Selective Color's Absolute fades its hue memberships out near neutral** (2026-12-07): the share
+  `amount / chroma` times `min(1, chroma / 0.25)²` (`SelectiveColor::weights` in `core/src/adjust_mix.rs`, which the
+  8-bit, 16-bit and float paths, the layer, the destructive apply, the preview and CMYK ink all share); Relative keeps
+  the bare share. *Why:* the share ignores how much chroma a pixel has, and Absolute adds the whole nudge, so cream
+  edges turned pink and warm greys purple; Relative's ink already vanishes with the chroma. Full at 0.25 keeps the
+  published pale-pink example (chroma 0.498) exact; squared because a linear fade still left pink specks on warm
+  whites. No measured reference for near-neutral pixels exists. An Absolute layer saved earlier renders the new way;
+  there is no version gate, since the old rendering was the defect.
 
 ## Rejected alternatives
 - Feeding floats through the byte `ToneEncoder` — returns byte levels; high depth would be lost at that call.

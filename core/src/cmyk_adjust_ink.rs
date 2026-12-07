@@ -249,7 +249,9 @@ impl InkKernel for InkSelective {
     }
 
     fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        let weights = SelectiveColor::weights([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]);
+        let weights = self
+            .kernel
+            .weights([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]);
         self.kernel.nudged(ink, weights)
     }
 

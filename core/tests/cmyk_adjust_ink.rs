@@ -456,22 +456,28 @@ fn truncate_1024(v: f64) -> f64 {
 }
 
 /// Selective Color's memberships of an RGB triple (`adjust_mix`'s module
-/// doc statement): the two hue ranges between the largest channels, then
-/// whites, neutrals, blacks.
-fn memberships(rgb: [f64; 3]) -> [f64; 9] {
+/// doc statement): the two hue ranges between the largest channels, faded
+/// by `min(1, chroma / 0.25)²` under Absolute, then whites, neutrals,
+/// blacks.
+fn memberships(rgb: [f64; 3], absolute: bool) -> [f64; 9] {
     let mut order = [0usize, 1, 2];
     order.sort_by(|&a, &b| rgb[b].total_cmp(&rgb[a]).then(a.cmp(&b)));
     let (hi, mid, lo) = (order[0], order[1], order[2]);
     let mut w = [0.0; 9];
     let chroma = rgb[hi] - rgb[lo];
+    let fade = if absolute {
+        (chroma / 0.25).min(1.0).powi(2)
+    } else {
+        1.0
+    };
     if chroma > 0.0 {
-        w[hi * 2] = (rgb[hi] - rgb[mid]) / chroma;
+        w[hi * 2] = (rgb[hi] - rgb[mid]) / chroma * fade;
         let secondary = match (hi.min(mid), hi.max(mid)) {
             (0, 1) => 1,
             (1, 2) => 3,
             _ => 5,
         };
-        w[secondary] = (rgb[mid] - rgb[lo]) / chroma;
+        w[secondary] = (rgb[mid] - rgb[lo]) / chroma * fade;
     }
     w[6] = ((rgb[lo] - 0.5) * 2.0).clamp(0.0, 1.0);
     w[8] = ((0.5 - rgb[hi]) * 2.0).clamp(0.0, 1.0);
@@ -556,7 +562,10 @@ fn native_ops_match_their_f64_oracles() {
                 ),
             ),
             &|ink| {
-                let m = memberships([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]);
+                let m = memberships(
+                    [1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]],
+                    method == "absolute",
+                );
                 std::array::from_fn(|p| {
                     let d: f64 = (0..9).map(|r| m[r] * ranges[r][p]).sum();
                     if method == "absolute" {
