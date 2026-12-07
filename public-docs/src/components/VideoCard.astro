@@ -1,0 +1,37 @@
+---
+/* One video in a grid of them (`<div class="dr-video-grid not-content">`): its thumbnail, its
+   name, and its length, with "Quick tip" for a short one. The videos index and each video
+   page's "More videos" use it; scripts/demo-video/pages.py writes both. Styles:
+   src/styles/videos.css. */
+import { Image } from 'astro:assets';
+import '../styles/videos.css';
+import { clock, duration, videoPage, videoThumbnail } from '../videos';
+
+interface Props {
+	slug: string;
+	/** The feature's name. */
+	title: string;
+	seconds: number;
+	/** A quick tip (the catalog's `short` format), under a minute. */
+	short?: boolean;
+}
+
+const { slug, title, seconds, short = false } = Astro.props;
+---
+
+<a class="dr-video-card" href={videoPage(slug)}>
+	<Image
+		class="dr-video-card-thumb"
+		src={videoThumbnail(slug)}
+		alt=""
+		widths={[480, 960]}
+		sizes="(min-width: 50rem) 15rem, 100vw"
+	/>
+	<span class="dr-video-card-body">
+		<span class="dr-video-card-title">{title}</span>
+		<span class="dr-video-card-meta">
+			{short && <span class="dr-video-card-tip">Quick tip</span>}
+			<time datetime={duration(seconds)}>{clock(seconds)}</time>
+		</span>
+	</span>
+</a>

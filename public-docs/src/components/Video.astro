@@ -1,0 +1,119 @@
+---
+/* A feature video: the 16:9 player, a line under it (the photo's credit and a "Watch on
+   YouTube" link), then the slot, which holds the page's "In this video" heading so the table of
+   contents lists it, then the chapters. The pages under src/content/docs/videos/ are generated
+   by scripts/demo-video/pages.py, which passes these props from the feature-video catalog.
+
+   With `bunny` set the player is Bunny Stream's iframe (src/videos.ts, `bunnyEmbed`), and each
+   chapter is a button that reloads it at the chapter's start (Bunny's documented `t`
+   parameter) and plays. Without it the thumbnail stands in, labelled "Video coming soon", and
+   the chapters are plain text. Styles: src/styles/videos.css. */
+import { Image } from 'astro:assets';
+import { Icon } from '@astrojs/starlight/components';
+import '../styles/videos.css';
+import { bunnyEmbed, clock, duration, videoThumbnail, type BunnyVideo } from '../videos';
+
+interface Props {
+	/** The video's slug: its page, and its thumbnail in src/assets/videos/. */
+	slug: string;
+	/** The feature's name, for the player's title and the thumbnail's alt text. */
+	title: string;
+	/** Chapter starts in seconds, with their names, as the YouTube description lists them. */
+	chapters: { at: number; name: string }[];
+	/** The catalog's `hosting.bunny`. */
+	bunny?: BunnyVideo | null;
+	/** A YouTube watch address, from the catalog's `hosting.youtube`. */
+	youtube?: string | null;
+	/** The photographer and the photo's page, for a video built on an Unsplash photo. */
+	credit?: { name: string; url: string } | null;
+}
+
+const { slug, title, chapters, bunny, youtube, credit } = Astro.props;
+const poster = bunny ? undefined : videoThumbnail(slug);
+---
+
+<div class="dr-video" data-dr-video>
+	<figure class="dr-video-figure not-content">
+		<div class="dr-video-frame">
+			{
+				bunny ? (
+					<iframe
+						src={bunnyEmbed(bunny)}
+						title={`Video: ${title}`}
+						loading="lazy"
+						allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+						allowfullscreen
+						data-dr-player
+					/>
+				) : (
+					poster && (
+						<>
+							<Image
+								src={poster}
+								alt={`The title card of the ${title} video`}
+								widths={[480, 960]}
+								sizes="(min-width: 50rem) 45rem, 100vw"
+							/>
+							<span class="dr-video-soon">Video coming soon</span>
+						</>
+					)
+				)
+			}
+		</div>
+		{
+			(credit || youtube) && (
+				<figcaption class="dr-video-caption">
+					{credit && (
+						<span>
+							Photo: <a href={credit.url}>{credit.name}, Unsplash</a>
+						</span>
+					)}
+					{youtube && (
+						<a class="dr-video-youtube" href={youtube}>
+							<Icon name="youtube" />
+							Watch on YouTube
+						</a>
+					)}
+				</figcaption>
+			)
+		}
+	</figure>
+	<slot />
+	<ol class="dr-chapters not-content">
+		{
+			chapters.map(({ at, name }) =>
+				bunny ? (
+					<li>
+						<button type="button" class="dr-chapter" data-dr-seek={Math.round(at)}>
+							<time datetime={duration(at)}>{clock(at)}</time>
+							<span>{name}</span>
+						</button>
+					</li>
+				) : (
+					<li class="dr-chapter">
+						<time datetime={duration(at)}>{clock(at)}</time>
+						<span>{name}</span>
+					</li>
+				)
+			)
+		}
+	</ol>
+</div>
+
+<script>
+	// A chapter button reloads the player at the chapter's start and plays it: Bunny's
+	// documented `t` (seconds) and `autoplay` parameters on the same embed address.
+	for (const root of document.querySelectorAll<HTMLElement>('[data-dr-video]')) {
+		const player = root.querySelector<HTMLIFrameElement>('iframe[data-dr-player]');
+		if (!player) continue;
+		for (const button of root.querySelectorAll<HTMLButtonElement>('button[data-dr-seek]')) {
+			button.addEventListener('click', () => {
+				const url = new URL(player.src);
+				url.searchParams.set('t', button.dataset.drSeek ?? '0');
+				url.searchParams.set('autoplay', 'true');
+				player.src = url.href;
+				player.scrollIntoView({ block: 'nearest' });
+			});
+		}
+	}
+</script>

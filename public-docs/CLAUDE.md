@@ -16,6 +16,9 @@ Applies to everything under `public-docs/`. The repository's own rules (root
   instance's scratch socket (`--socket <scratch socket>`); `--check` reports a
   stale page without writing. Its intro lives in the script and each tool's text
   in the app's catalog (`app/Sources/AgentCatalog*.swift`).
+- **`videos/` and `src/assets/videos/` are generated; never edit them by hand.**
+  `scripts/demo-video/pages.py` writes them from the feature-video catalog
+  (`README.md` in this folder, "Videos", has the pages and the `hosting` format).
 - **`reference/features.md`** is kept current by the README sweep (root
   `CLAUDE.md`, "README").
 - **Screenshots.** Screens come from `screens/*.md` through the runner

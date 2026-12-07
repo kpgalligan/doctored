@@ -1,0 +1,219 @@
+/* The feature videos (src/components/Video.astro and VideoCard.astro, the pages under
+   src/content/docs/videos/), drawn with the Boppa Llewyn tokens (tokens.css) as doctored.css
+   draws the screens: hairlines, the card shadow, the 6/10px corners, mono for times and labels.
+   The two components import it, so it loads only on the pages that show a video. Unlayered,
+   like the theme. */
+
+/* ---- The player: 16:9 at the content width. ---- */
+
+.dr-video-figure {
+  margin: 0;
+}
+
+.dr-video-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background-color: var(--bl-surface-sunken);
+  border: 1px solid var(--bl-line);
+  border-radius: var(--bl-radius-md);
+  box-shadow: var(--bl-shadow-card);
+}
+
+.dr-video-frame :is(iframe, img) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: cover;
+}
+
+/* No player yet: the thumbnail with a quiet label in its top corner. */
+.dr-video-soon {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  padding: 0.25rem 0.625rem;
+  font-family: var(--sl-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bl-ink-muted);
+  background-color: var(--bl-surface);
+  border: 1px solid var(--bl-line);
+  border-radius: var(--bl-radius-pill);
+}
+
+/* Under the player: the photo's credit at the start, the YouTube link at the end. */
+.dr-video-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  margin-top: 0.625rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--bl-ink-subtle);
+}
+
+.dr-video-caption a {
+  color: var(--bl-accent-ink);
+  text-decoration: none;
+}
+
+.dr-video-caption a:hover {
+  text-decoration: underline;
+}
+
+.dr-video-youtube {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-inline-start: auto;
+}
+
+.dr-video-youtube svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* ---- Chapters: a time and a name per row, on hairlines; two columns when there is room. ---- */
+
+.dr-chapters {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 50rem) {
+  .dr-chapters {
+    columns: 2;
+    column-gap: 2rem;
+  }
+}
+
+.dr-chapters li {
+  break-inside: avoid;
+  border-bottom: 1px solid var(--bl-line);
+}
+
+.dr-chapter {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.4375rem 0.5rem;
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  text-align: start;
+  color: var(--bl-ink);
+  background: none;
+  border: 0;
+}
+
+.dr-chapter time {
+  flex: none;
+  min-width: 2.5rem;
+  font-family: var(--sl-font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--bl-ink-subtle);
+}
+
+/* With a player, a chapter is a button that starts it there. */
+button.dr-chapter {
+  cursor: pointer;
+  border-radius: var(--bl-radius-sm);
+}
+
+button.dr-chapter:hover {
+  background-color: var(--bl-surface-sunken);
+}
+
+button.dr-chapter:hover time {
+  color: var(--bl-accent-ink);
+}
+
+/* ---- Cards: the index's groups and a page's "More videos". ---- */
+
+.dr-video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 1.25rem;
+}
+
+.sl-markdown-content .dr-video-grid:not(:first-child) {
+  margin-top: 1rem;
+}
+
+.dr-video-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--bl-ink);
+  text-decoration: none;
+  background-color: var(--bl-surface);
+  border: 1px solid var(--bl-line);
+  border-radius: var(--bl-radius-md);
+  box-shadow: var(--bl-shadow-card);
+}
+
+/* A hover only strengthens the border, as the theme's cards do. */
+.dr-video-card:hover {
+  color: var(--bl-ink);
+  border-color: var(--bl-line-strong);
+}
+
+.dr-video-card-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-bottom: 1px solid var(--bl-line);
+}
+
+.dr-video-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.375rem;
+  padding: 0.75rem 0.875rem 0.875rem;
+}
+
+.dr-video-card-title {
+  font-size: 0.9375rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+
+.dr-video-card-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-family: var(--sl-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--bl-ink-subtle);
+}
+
+.dr-video-card-tip {
+  color: var(--bl-accent-ink);
+}
+
+/* "All videos" after a page's More videos grid. */
+.sl-markdown-content .dr-video-all {
+  margin-top: 1.25rem;
+  font-size: 0.9375rem;
+}

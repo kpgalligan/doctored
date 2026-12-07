@@ -82,6 +82,12 @@ export default defineConfig({
 				Hero: './src/components/Hero.astro',
 			},
 			sidebar: [
+				// scripts/demo-video/pages.py writes videos/ and orders it (the index first).
+				{
+					label: 'Videos',
+					collapsed: true,
+					items: [{ autogenerate: { directory: 'videos' } }],
+				},
 				{
 					label: 'Reference',
 					items: [{ autogenerate: { directory: 'reference' } }],

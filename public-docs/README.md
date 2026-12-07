@@ -15,6 +15,7 @@ Run from `public-docs/`:
 | `npm run preview` | Preview the built site |
 | `npm run astro ...` | Run CLI commands like `astro add`, `astro check` |
 | `node scripts/import-screens.mjs <out dir>` | Import the screens runner's captures into `src/assets/screens/` |
+| `python3 ../scripts/demo-video/pages.py` | Rewrite the video pages and their thumbnails from the feature-video catalog (see "Videos") |
 
 Pages are `.md`/`.mdx` files under `src/content/docs/`; each one is a route named
 after its path. Images go in `src/assets/`, static files in `public/`.
@@ -62,3 +63,42 @@ above the title. Without one, a page shows the name of the sidebar group it sits
 Prefer the CSS over a new component override: unlayered CSS reaches almost
 everything, and each override is a copy of Starlight's markup that has to be
 checked again on an upgrade.
+
+## Videos
+
+The feature videos live outside the repository, in `~/devel/doctored-videos/`, whose
+`catalog.json` (`scripts/demo-video/catalog.py` writes it) lists each one.
+`python3 ../scripts/demo-video/pages.py` (or `--catalog <path>`) writes, from that catalog and
+each video's captions and YouTube sidecar:
+
+| Where | What |
+| :--- | :--- |
+| `src/content/docs/videos/<slug>.mdx` | One page per video whose `status` is `"ready"`: the description's first paragraph, the player, "In this video" (the chapters), "Transcript" (the narration, a paragraph per chapter) and "More videos" (the rest of its group). A video whose status changes loses its page. |
+| `src/content/docs/videos/index.mdx` | Every ready video as a card, in sections (`GROUPS` in `pages.py`, which also orders the sidebar's Videos group). |
+| `src/assets/videos/<slug>.jpg` | The thumbnail, 960 px wide. |
+
+All three are generated: change the catalog or `pages.py`, then run it again. The pages use
+`src/components/Video.astro` (the player and the chapters) and `VideoCard.astro` (a card in a
+`dr-video-grid`), share `src/videos.ts`, and are styled by `src/styles/videos.css`, which the
+two components import.
+
+Where a video is published is recorded in each catalog entry's `hosting` (a re-run of
+`catalog.py` keeps it). `python3 ../scripts/demo-video/publish.py` fills in `bunny`: it uploads
+each ready video that has none to the Bunny Stream library with its captions, chapters and
+thumbnail (`--dry-run` lists them, `--check` shows each one's state on Bunny; its docstring
+names the two Keychain items it reads). Run `pages.py` again afterwards. `youtube` is the
+owner's to fill in by hand. The shape:
+
+```json
+"hosting": {
+  "bunny": { "library": "<Stream library id>", "video": "<video id>" },
+  "youtube": "<video id, or its https://www.youtube.com/watch?v=… address>"
+}
+```
+
+Either may be `null`. With `bunny` set the page embeds Bunny Stream's player
+(`https://player.mediadelivery.net/embed/<library>/<video>`, with `autoplay` and `preload`
+off), and each chapter is a button that reloads it at the chapter's start (`t`) and plays.
+Without it the page shows the thumbnail, labelled "Video coming soon", and plain chapters.
+With `youtube` set the page links "Watch on YouTube". A video built on an Unsplash photo
+credits it under the player from the catalog's `credit`.
