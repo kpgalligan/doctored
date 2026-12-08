@@ -29,6 +29,10 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     private let formatPopup = NSPopUpButton()
     private let qualityField = NSTextField()
+    /// Quality's slider beside its field: a drag writes the field as it goes and encodes once,
+    /// on the mouse-up tick (`qualitySliderMoved`).
+    private let qualitySlider = NSSlider(value: 90, minValue: 1, maxValue: 100, target: nil,
+                                         action: nil)
     /// The current format's deliverable depths (`ExportFormat.bitDepths(for:)`), tag = depth.
     private let depthPopup = NSPopUpButton()
     /// The sample width of a 32-bit float deliverable in TIFF or OpenEXR.
@@ -38,6 +42,9 @@ final class ExportWorkspaceSheetController: NSViewController {
     private let ditherPopup = NSPopUpButton()
     private let sizePopup = NSPopUpButton()
     private let sizeField = NSTextField()
+    /// Value's label and unit, named by the size mode (`updateVisibility`).
+    private let valueLabel = fieldLabel("Value")
+    private let valueUnit = NSTextField(labelWithString: "px")
     private let filterPopup = NSPopUpButton()
     private let profilePopup = NSPopUpButton()
     /// The rows `profilePopup` shows, in order: the three built-ins then the
@@ -63,29 +70,39 @@ final class ExportWorkspaceSheetController: NSViewController {
     /// Fade, tonal width and radius of the Shadows, then of the Highlights.
     private let shadowFields = [NSTextField(), NSTextField(), NSTextField()]
     private let highlightFields = [NSTextField(), NSTextField(), NSTextField()]
-    private var smartRows: [NSView] = []
+    /// The options grid, at a fixed height whatever rows show (`ExportOptionsColumn`).
+    private let options = ExportOptionsColumn()
+    private var smartRows: [NSGridRow] = []
     /// The rows `updateVisibility` shows and hides, kept so they can be.
-    private var formatRow = NSView()
-    private var qualityRow = NSView()
-    private var depthRow = NSView()
-    private var samplesRow = NSView()
-    private var hdrRow = NSView()
-    private var ditherRow = NSView()
-    private var valueRow = NSView()
-    private var resampleRow = NSView()
-    private var profileRow = NSView()
-    private var cmykNote: NSView?
-    private var intentRow = NSView()
-    private var methodRow = NSView()
-    private var radiusRow = NSView()
-    private var amountRow = NSView()
-    private var thresholdRow = NSView()
-    private var metadataRow = NSView()
+    private var formatRow: NSGridRow?
+    private var qualityRow: NSGridRow?
+    private var depthRow: NSGridRow?
+    private var samplesRow: NSGridRow?
+    private var hdrRow: NSGridRow?
+    private var ditherRow: NSGridRow?
+    private var valueRow: NSGridRow?
+    private var resampleRow: NSGridRow?
+    private var profileRow: NSGridRow?
+    /// A CMYK document's note under Profile; nil for every other document.
+    private var cmykNoteRow: NSGridRow?
+    private var intentRow: NSGridRow?
+    private var bpcRow: NSGridRow?
+    private var sharpenRow: NSGridRow?
+    private var methodRow: NSGridRow?
+    private var radiusRow: NSGridRow?
+    private var amountRow: NSGridRow?
+    private var thresholdRow: NSGridRow?
+    private var embedRow: NSGridRow?
+    private var stripRow: NSGridRow?
+    private var metadataRow: NSGridRow?
     private let embedBox = NSButton(checkboxWithTitle: "Embed colour profile", target: nil, action: nil)
     private let stripBox = NSButton(checkboxWithTitle: "Strip capture metadata", target: nil, action: nil)
     private let presetPopup = NSPopUpButton()
     private let metadataPopup = NSPopUpButton()
     private let previewView = NSImageView()
+    /// Under the preview: the encoded size, the line the sheet is read for.
+    private let sizeLine = NSTextField(labelWithString: "—")
+    /// Under the size: the pixels and the depth, "Encoding preview…", or a refusal.
     private let status = NSTextField(wrappingLabelWithString: "")
     private var saveButton: NSButton?
     /// Export Again's folder, where its save panel starts. Nil for File ▸ Export As.
@@ -144,7 +161,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             field.action = #selector(controlChanged(_:))
             // Tab or a click elsewhere commits a typed value, not only Return.
             field.cell?.sendsActionOnEndEditing = true
-            let small = shadowFields.contains(field) || highlightFields.contains(field)
+            let small = field === qualityField || shadowFields.contains(field)
+                || highlightFields.contains(field)
             field.widthAnchor.constraint(equalToConstant: small ? 44 : 72).isActive = true
         }
         sharpenMethodPopup.addItems(withTitles: ["Unsharp Mask", "Smart Sharpen"])
@@ -199,6 +217,15 @@ final class ExportWorkspaceSheetController: NSViewController {
         status.setAccessibilityIdentifier("export.status")
         embedBox.setAccessibilityIdentifier("export.embedProfile")
         stripBox.setAccessibilityIdentifier("export.stripMetadata")
+        qualitySlider.target = self
+        qualitySlider.action = #selector(qualitySliderMoved(_:))
+        qualitySlider.isContinuous = true
+        qualitySlider.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        qualitySlider.setAccessibilityIdentifier("export.qualitySlider")
+        valueLabel.setAccessibilityIdentifier("export.sizeValueLabel")
+        valueUnit.font = DS.sans(13)
+        valueUnit.textColor = DS.textMuted
+        valueUnit.setAccessibilityIdentifier("export.sizeUnit")
 
         metadataPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
         metadataPopup.target = self
@@ -218,70 +245,61 @@ final class ExportWorkspaceSheetController: NSViewController {
         previewView.widthAnchor.constraint(equalToConstant: 300).isActive = true
         previewView.heightAnchor.constraint(equalToConstant: 260).isActive = true
         previewView.setAccessibilityIdentifier("export.preview")
-        status.font = DS.mono(11)
+        sizeLine.font = DS.sans(15, weight: .semibold)
+        sizeLine.textColor = DS.textMuted
+        sizeLine.setAccessibilityIdentifier("export.fileSize")
+        status.font = DS.sans(12)
         status.textColor = DS.textMuted
         status.preferredMaxLayoutWidth = 300
-        let preview = NSStackView(views: [previewView, status])
+        let preview = NSStackView(views: [previewView, sizeLine, status])
         preview.orientation = .vertical
         preview.alignment = .leading
-        preview.spacing = 8
+        preview.spacing = 6
 
-        formatRow = row("Format", formatPopup)
-        qualityRow = row("Quality", qualityField)
-        depthRow = row("Bit depth", depthPopup)
-        samplesRow = row("Float samples", samplesPopup)
-        hdrRow = row("HDR encoding", hdrPopup)
-        ditherRow = row("Dither", ditherPopup)
-        var rows: [NSView] = [formatRow, qualityRow, depthRow, samplesRow, hdrRow, ditherRow]
-        rows.append(row("Size", sizePopup))
-        valueRow = row("Value", sizeField)
-        resampleRow = row("Resample", filterPopup)
-        profileRow = row("Profile", profilePopup)
-        rows += [valueRow, resampleRow, profileRow]
+        // A control cell holding several views side by side.
+        let inline = { (views: [NSView], spacing: CGFloat) -> NSStackView in
+            let stack = NSStackView(views: views)
+            stack.spacing = spacing
+            return stack
+        }
+        formatRow = options.addRow(fieldLabel("Format"), formatPopup)
+        qualityRow = options.addRow(fieldLabel("Quality"), inline([qualityField, qualitySlider], 8))
+        depthRow = options.addRow(fieldLabel("Bit depth"), depthPopup)
+        samplesRow = options.addRow(fieldLabel("Float samples"), samplesPopup)
+        hdrRow = options.addRow(fieldLabel("HDR encoding"), hdrPopup)
+        ditherRow = options.addRow(fieldLabel("Dither"), ditherPopup)
+        options.addRow(fieldLabel("Size"), sizePopup)
+        valueRow = options.addRow(valueLabel, inline([sizeField, valueUnit], 4))
+        resampleRow = options.addRow(fieldLabel("Resample"), filterPopup)
+        profileRow = options.addRow(fieldLabel("Profile"), profilePopup)
         if isCmyk {
             let note = NSTextField(wrappingLabelWithString:
                 "Document profile keeps CMYK for JPEG and TIFF (8 or 16 bits, never dithered); "
                     + "other formats convert to sRGB.")
             note.font = DS.sans(11)
             note.textColor = DS.textMuted
-            note.preferredMaxLayoutWidth = 250
+            note.preferredMaxLayoutWidth = 280
             note.setAccessibilityIdentifier("export.cmykNote")
-            cmykNote = note
-            rows.append(note)
+            cmykNoteRow = options.addSpanningRow(note)
         }
-        intentRow = row("Intent", intentPopup)
-        rows += [intentRow, bpcBox, sharpenBox]
-        methodRow = row("Method", sharpenMethodPopup)
-        radiusRow = row("Radius", radiusField)
-        let amountStack = NSStackView(views: [amountLabel, amountField])
-        amountStack.spacing = 8
-        amountRow = amountStack
-        thresholdRow = row("Threshold", thresholdField)
-        rows += [methodRow, radiusRow, amountRow, thresholdRow]
-        let triple: ([NSTextField]) -> NSStackView = { fields in
-            let stack = NSStackView(views: fields)
-            stack.spacing = 4
-            return stack
-        }
-        smartRows = [row("Reduce Noise", noiseField), row("Remove", removePopup),
-                     row("Angle", angleField), row("Shadows", triple(shadowFields)),
-                     row("Highlights", triple(highlightFields))]
-        rows.append(contentsOf: smartRows)
-        rows.append(embedBox)
-        rows.append(stripBox)
-        metadataRow = row("Metadata policy", metadataPopup)
-        rows.append(metadataRow)
-        rows.append(row("Preset", presetPopup))
-        let presetRow = NSStackView(views: [savePreset, managePresets])
-        presetRow.spacing = 8
-        rows.append(presetRow)
-        let options = NSStackView(views: rows)
-        options.orientation = .vertical
-        options.alignment = .leading
-        options.spacing = 8
-        options.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        intentRow = options.addRow(fieldLabel("Intent"), intentPopup)
+        bpcRow = options.addRow(nil, bpcBox)
+        sharpenRow = options.addRow(nil, sharpenBox)
+        methodRow = options.addRow(fieldLabel("Method"), sharpenMethodPopup)
+        radiusRow = options.addRow(fieldLabel("Radius"), radiusField)
+        amountRow = options.addRow(amountLabel, amountField)
+        thresholdRow = options.addRow(fieldLabel("Threshold"), thresholdField)
+        smartRows = [options.addRow(fieldLabel("Reduce Noise"), noiseField),
+                     options.addRow(fieldLabel("Remove"), removePopup),
+                     options.addRow(fieldLabel("Angle"), angleField),
+                     options.addRow(fieldLabel("Shadows"), inline(shadowFields, 4)),
+                     options.addRow(fieldLabel("Highlights"), inline(highlightFields, 4))]
+        embedRow = options.addRow(nil, embedBox)
+        stripRow = options.addRow(nil, stripBox)
+        metadataRow = options.addRow(fieldLabel("Metadata policy"), metadataPopup)
+        options.addRow(fieldLabel("Preset"), presetPopup)
 
-        let columns = NSStackView(views: [preview, options])
+        let columns = NSStackView(views: [preview, options.view])
         columns.orientation = .horizontal
         columns.alignment = .top
         columns.spacing = 24
@@ -298,8 +316,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             content: columns,
             buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
-                apply: save),
-            width: 640)
+                apply: save, leading: [savePreset, managePresets]),
+            width: 680)
         applySettingsToControls()
         // A recorded value a control cannot show (a profile file no longer
         // installed) becomes what the control shows.
@@ -313,18 +331,12 @@ final class ExportWorkspaceSheetController: NSViewController {
         requestPreview()
     }
 
-    private func row(_ label: String, _ control: NSView) -> NSStackView {
-        let row = NSStackView(views: [fieldLabel(label), control])
-        row.orientation = .horizontal
-        row.spacing = 8
-        return row
-    }
-
     // MARK: - Controls <-> settings
 
     private func applySettingsToControls() {
         formatPopup.selectItem(at: formats.firstIndex(of: settings.format) ?? 0)
         qualityField.stringValue = "\(settings.jpegQuality)"
+        qualitySlider.integerValue = settings.jpegQuality
         syncFittedControls()
         ditherPopup.selectItem(at: settings.dither == "ordered" ? 1 : 0)
         switch settings.size {
@@ -346,6 +358,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         embedBox.state = settings.embedProfile ? .on : .off
         stripBox.state = settings.stripMetadata ? .on : .off
         updateVisibility()
+        updatePolicyItemTitle()
     }
 
     /// Sets the controls `fitted` decides: the depth popup holds the current
@@ -401,16 +414,19 @@ final class ExportWorkspaceSheetController: NSViewController {
     /// The sharpen the fields describe; an unreadable number falls back to
     /// the method's default and the core refuses an out-of-range one.
     private func readSharpen() -> OutputSharpen {
-        guard sharpenMethodPopup.indexOfSelectedItem == 1 else {
-            return .unsharpMask(radius: Double(radiusField.stringValue) ?? 0,
-                                amount: Double(amountField.stringValue) ?? 0,
-                                threshold: Double(thresholdField.stringValue) ?? 0)
-        }
-        var smart = SmartSharpenSettings()
+        // "inf" and "nan" parse as Doubles the request's JSON cannot hold, so they are
+        // unreadable too.
         let read = { (field: NSTextField, fallback: Double) -> Double in
             guard let value = Double(field.stringValue), value.isFinite else { return fallback }
             return value
         }
+        if sharpenMethodPopup.indexOfSelectedItem != 1,
+           case let .unsharpMask(radius, amount, threshold) = OutputSharpen.unsharpDefault {
+            return .unsharpMask(radius: read(radiusField, radius),
+                                amount: read(amountField, amount),
+                                threshold: read(thresholdField, threshold))
+        }
+        var smart = SmartSharpenSettings()
         // A whole-pixel radius; the core refuses one out of range.
         let whole = { (field: NSTextField, fallback: Int) -> Int in
             Int(min(max(read(field, Double(fallback)).rounded(), -1e6), 1e6))
@@ -431,54 +447,63 @@ final class ExportWorkspaceSheetController: NSViewController {
     }
 
     /// The visibility pass: a row that does not apply to the current format and
-    /// depth is hidden (a hidden arranged subview collapses), and a hidden
-    /// control keeps its value, so it comes back as it was left.
+    /// depth is hidden (a hidden grid row collapses inside the fixed-height
+    /// options column), and a hidden control keeps its value, so it comes back
+    /// as it was left.
     private func updateVisibility() {
         let source = capture.source
         let format = settings.format
         let depth = settings.bitDepth
         let keeps = keepsCmyk(settings)
-        formatRow.isHidden = formats.count <= 1
+        options.setShown(formats.count > 1, formatRow)
         // JPEG, HEIC and AVIF are lossy and take the quality dial; WebP and
         // JPEG XL are written lossless.
-        qualityRow.isHidden = !format.takesQuality
-        depthRow.isHidden = format.bitDepths(for: source).count <= 1
+        options.setShown(format.takesQuality, qualityRow)
+        options.setShown(format.bitDepths(for: source).count > 1, depthRow)
         // Half samples are a 32-bit TIFF's or OpenEXR's; Radiance has one form.
-        samplesRow.isHidden = !(depth == 32 && (format == .tiff || format == .exr))
+        options.setShown(depth == 32 && (format == .tiff || format == .exr), samplesRow)
         // A 32-bit HEIC is the HDR photo deliverable (v1.x).
-        hdrRow.isHidden = !(depth == 32 && format == .heic)
+        options.setShown(depth == 32 && format == .heic, hdrRow)
         // A kept-CMYK JPEG or TIFF (#1) resizes, sharpens, takes either TIFF depth and follows
         // the metadata policy, but its 16 → 8 step is the save's rounding: the core refuses a
         // dithered 8-bit TIFF of a 16-bit document, so it has no dither row.
-        ditherRow.isHidden = !(isTyped && depth == 8 && !keeps)
-        valueRow.isHidden = settings.size == .none
-        resampleRow.isHidden = settings.size == .none
+        options.setShown(isTyped && depth == 8 && !keeps, ditherRow)
+        options.setShown(settings.size != .none, valueRow)
+        options.setShown(settings.size != .none, resampleRow)
+        // Value is named by its mode, with its unit beside the field.
+        let modes = [1: ("Width", "px"), 2: ("Height", "px"), 3: ("Long edge", "px"),
+                     4: ("Scale", "%")]
+        if let (name, unit) = modes[sizePopup.indexOfSelectedItem] {
+            valueLabel.stringValue = name
+            valueUnit.stringValue = unit
+        }
         // A 32-bit float export writes the document profile unsharpened
         // (`fitted` pins both), so neither the profile nor sharpening is shown.
         let full = depth != 32
-        profileRow.isHidden = !full
-        cmykNote?.isHidden = !full
-        sharpenBox.isHidden = !full
+        options.setShown(full, profileRow)
+        options.setShown(full, cmykNoteRow)
+        options.setShown(full, sharpenRow)
         // "Document profile" never converts, so the core ignores intent and
         // BPC there; their values stay in `settings`.
         let converts = settings.profile != .document || (isCmyk && !keeps)
-        intentRow.isHidden = !(full && converts)
-        bpcBox.isHidden = !(full && converts)
+        options.setShown(full && converts, intentRow)
+        options.setShown(full && converts, bpcRow)
         let sharpening = full && sharpenBox.state == .on
         let smart = sharpenMethodPopup.indexOfSelectedItem == 1
-        for row in [methodRow, radiusRow, amountRow] { row.isHidden = !sharpening }
-        thresholdRow.isHidden = !(sharpening && !smart)
+        for row in [methodRow, radiusRow, amountRow] { options.setShown(sharpening, row) }
+        options.setShown(sharpening && !smart, thresholdRow)
         amountLabel.stringValue = smart ? "Amount (%)" : "Amount"
-        for row in smartRows { row.isHidden = !(sharpening && smart) }
-        embedBox.isHidden = !ExportCapabilities.canEmbedProfile(format)
+        for row in smartRows { options.setShown(sharpening && smart, row) }
+        options.setShown(ExportCapabilities.canEmbedProfile(format), embedRow)
         let carries = ExportCapabilities.canCarryMetadata(format)
-        stripBox.isHidden = !carries
-        metadataRow.isHidden = !carries
+        options.setShown(carries, stripRow)
+        options.setShown(carries, metadataRow)
     }
 
     /// The controls' current value as one settings object, `fitted` to the
-    /// source. Ranges belong to the core, so a nonsense number simply becomes
-    /// the refusal the encode reports in the status line.
+    /// source. The sheet checks Value and Quality itself (`refusal(for:)`);
+    /// every other range is the core's, so a nonsense number there becomes the
+    /// refusal the encode reports in the status line.
     private func readControls() -> ExportSettings {
         var next = settings
         next.format = formats[min(max(formatPopup.indexOfSelectedItem, 0), formats.count - 1)]
@@ -487,11 +512,16 @@ final class ExportWorkspaceSheetController: NSViewController {
         // format just changed; `fitted` takes the nearest one the new format has.
         next.bitDepth = depthPopup.selectedItem?.tag ?? settings.bitDepth
         next.dither = ditherPopup.indexOfSelectedItem == 1 ? "ordered" : "none"
-        let value = Double(sizeField.stringValue) ?? 0
+        // An unreadable Value (empty, "inf", "nan") reads as 0, which the sheet refuses. A pixel
+        // count is clamped before it becomes an Int, which traps on a non-finite or huge Double;
+        // a clamped count past the format's cap is the core's refusal.
+        let typed = Double(sizeField.stringValue) ?? 0
+        let value = typed.isFinite ? typed : 0
+        let pixels = Int(min(max(value, 0), Double(Int32.max)))
         switch sizePopup.indexOfSelectedItem {
-        case 1: next.size = .width(Int(value))
-        case 2: next.size = .height(Int(value))
-        case 3: next.size = .longEdge(Int(value))
+        case 1: next.size = .width(pixels)
+        case 2: next.size = .height(pixels)
+        case 3: next.size = .longEdge(pixels)
         case 4: next.size = .scale(value / 100)
         default: next.size = .none
         }
@@ -517,39 +547,60 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     // MARK: - Metadata policies
 
+    /// Item 0 (None), one row per library policy, then Manage…. A chosen policy row is
+    /// reselected by the policy's NAME and its index, never by a title, so a policy called
+    /// "None" or "Manage…" is its own row.
     private func reloadPolicies() {
-        let chosen = metadataPopup.titleOfSelectedItem
+        let index = metadataPopup.indexOfSelectedItem
+        let chosen = policies.indices.contains(index - 1) ? policies[index - 1].name : nil
         metadataPopup.removeAllItems()
-        metadataPopup.addItem(withTitle: "Custom")
+        metadataPopup.addItem(withTitle: "None")
         do {
             policies = try MetadataPolicyLibrary.entries()
-            metadataPopup.addItems(withTitles: policies.map(\.name))
         } catch {
             policies = []
             status.stringValue = error.localizedDescription
         }
-        metadataPopup.addItem(withTitle: "Manage…")
-        if let chosen, metadataPopup.itemTitles.contains(chosen), chosen != "Manage…" {
-            metadataPopup.selectItem(withTitle: chosen)
-        } else {
-            metadataPopup.selectItem(at: 0)
-        }
+        appendItems(policies.map(\.name) + ["Manage…"], to: metadataPopup)
+        let row = chosen.flatMap { name in policies.firstIndex { $0.name == name } }
+        metadataPopup.selectItem(at: row.map { $0 + 1 } ?? 0)
+        updatePolicyItemTitle()
     }
 
     @objc private func metadataPolicyChosen(_ sender: Any?) {
         let index = metadataPopup.indexOfSelectedItem
-        if metadataPopup.titleOfSelectedItem == "Manage…" {
+        // Manage… is the last item, whatever a policy is called.
+        if index == metadataPopup.numberOfItems - 1 {
             let current = settings.metadata ?? .defaults
             if let chosen = MetadataPolicyManageSheet.run(current: current) {
                 settings.metadata = chosen.isDefault ? nil : chosen
             }
             reloadPolicies()
-            requestPreview()
-            return
+        } else {
+            settings.metadata = policies.indices.contains(index - 1)
+                ? policies[index - 1].policy : nil
+            updatePolicyItemTitle()
         }
-        settings.metadata = policies.indices.contains(index - 1)
-            ? policies[index - 1].policy : nil
         requestPreview()
+    }
+
+    /// Item 0 reads "None" (the export writes the default packets), or "Custom" while it stands
+    /// for a policy no row names: one Manage… returned, or one a record or a preset carried.
+    private func updatePolicyItemTitle() {
+        // Empty before the first `reloadPolicies`, and `item(at:)` raises past the end.
+        guard metadataPopup.numberOfItems > 0 else { return }
+        let custom = metadataPopup.indexOfSelectedItem == 0
+            && settings.metadata.map { !$0.isDefault } == true
+        metadataPopup.item(at: 0)?.title = custom ? "Custom" : "None"
+    }
+
+    /// Appends `titles` to `popup`'s menu as they are. `addItems(withTitles:)` removes an earlier
+    /// item of the same title, so a library entry named "None" would take item 0's place and
+    /// every row after it would choose the wrong entry.
+    private func appendItems(_ titles: [String], to popup: NSPopUpButton) {
+        for title in titles {
+            popup.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        }
     }
 
     @objc private func controlChanged(_ sender: Any?) {
@@ -561,9 +612,11 @@ final class ExportWorkspaceSheetController: NSViewController {
         if let popup = sender as? NSPopUpButton, popup === sizePopup { prefillSizeValue() }
         let next = readControls()
         // A field's end of editing sends its action even when its text did
-        // not change; re-encoding then would only delay a pending write.
-        if sender is NSTextField, next == settings { return }
+        // not change, and so may a slider's last tick; re-encoding then would
+        // only delay a pending write.
+        if sender is NSTextField || sender is NSSlider, next == settings { return }
         settings = next
+        qualitySlider.integerValue = settings.jpegQuality
         // Only what `fitted` decides is written back: the depth (the popup is
         // rebuilt for a new format), the sample width and the HDR encoding.
         // Profile and sharpening are never written back, so while they are
@@ -574,10 +627,20 @@ final class ExportWorkspaceSheetController: NSViewController {
         requestPreview()
     }
 
+    /// Quality's slider writes the rounded value into the field as it moves; a drag
+    /// encodes once, on its mouse-up tick (the opacity slider's rule), and a click or a
+    /// key encodes at once.
+    @objc private func qualitySliderMoved(_ sender: NSSlider) {
+        qualityField.stringValue = "\(Int(sender.doubleValue.rounded()))"
+        let type = NSApp.currentEvent?.type
+        if type == .leftMouseDragged || type == .leftMouseDown { return }
+        controlChanged(sender)
+    }
+
     /// A size mode chosen over an empty Value starts from the picture's own size in that
     /// mode (its width, height or long edge; 100 for Scale %). An empty Value reads as 0,
-    /// which the core refuses, so the preview went blank and the status line showed the
-    /// core's refusal until a number was typed. A Value already there is kept.
+    /// which the sheet refuses, so without this the status line would ask for a number
+    /// until one was typed. A Value already there is kept.
     private func prefillSizeValue() {
         guard (Double(sizeField.stringValue) ?? 0) <= 0 else { return }
         let width = capture.source.width, height = capture.source.height
@@ -594,12 +657,12 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     private func reloadPresets() {
         presetPopup.removeAllItems()
-        presetPopup.addItem(withTitle: "Custom")
+        presetPopup.addItem(withTitle: "None")
         do {
             // Only the presets this sheet's scope can deliver.
             presets = try ExportPresetLibrary.entries()
                 .filter { formats.contains($0.settings.format) }
-            presetPopup.addItems(withTitles: presets.map(\.name))
+            appendItems(presets.map(\.name), to: presetPopup)
         } catch {
             presets = []
             status.stringValue = error.localizedDescription
@@ -645,6 +708,50 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     // MARK: - The encoded preview
 
+    /// The largest Scale % the sheet takes. The core's `MAX_OUTPUT_SCALE` (16,
+    /// `core/src/doc_export.rs`) is the master copy.
+    private static let maxScalePercent: Double = 1600
+
+    /// The sheet's own check of Value and Quality, in its own words, or nil. Checked before
+    /// any encode, so an empty or zero Value never reaches the core's refusal.
+    private static func refusal(for settings: ExportSettings) -> String? {
+        switch settings.size {
+        case .none: break
+        case .width(let value):
+            if value < 1 { return "Enter a width of at least 1 px." }
+        case .height(let value):
+            if value < 1 { return "Enter a height of at least 1 px." }
+        case .longEdge(let value):
+            if value < 1 { return "Enter a long edge of at least 1 px." }
+        case .scale(let scale):
+            if !(scale > 0 && scale <= maxScalePercent / 100) {
+                return String(format: "Enter a scale above 0%% and at most %g%%.", maxScalePercent)
+            }
+        }
+        if settings.format.takesQuality && !(1...100).contains(settings.jpegQuality) {
+            return "Enter a quality from 1 to 100."
+        }
+        return nil
+    }
+
+    /// `message` with its first character capitalised: the core's refusals start in lower case.
+    private static func sentence(_ message: String) -> String {
+        message.prefix(1).uppercased() + message.dropFirst()
+    }
+
+    /// No result to write: Export… is disabled, the size line reads "—" and the status line
+    /// carries `message`. The last preview stays, dimmed, so a refusal never blanks the picture.
+    private func showNoResult(_ message: String) {
+        encoded = nil
+        encoding = false
+        exportPending = false
+        saveButton?.isEnabled = false
+        previewView.alphaValue = 0.4
+        sizeLine.stringValue = "—"
+        sizeLine.textColor = DS.textMuted
+        status.stringValue = message
+    }
+
     private func requestPreview() {
         serial += 1
         encoded = nil
@@ -652,6 +759,10 @@ final class ExportWorkspaceSheetController: NSViewController {
         // An export asked for before this change would no longer be the one asked for.
         exportPending = false
         saveButton?.isEnabled = false
+        if let refusal = Self.refusal(for: settings) {
+            showNoResult(refusal)
+            return
+        }
         renderer.onRender = { [weak self] image in self?.showPreview(image) }
         let settings = self.settings
         let capture = self.capture
@@ -663,11 +774,12 @@ final class ExportWorkspaceSheetController: NSViewController {
                                                  own: capture.ownRetainedBytes,
                                                  remedy: capture.refusalRemedy(for: settings))
         } catch {
-            status.stringValue = error.localizedDescription
-            previewView.image = nil
+            // The core's size and plan refusals arrive here as well as the memory refusal.
+            showNoResult(Self.sentence(error.localizedDescription))
             return
         }
         status.stringValue = "Encoding preview…"
+        sizeLine.textColor = DS.textMuted
         encoding = true
         renderer.request {
             do {
@@ -686,12 +798,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         guard let taken = mailbox.take(serial) else { return }
         switch taken {
         case .failed(let message):
-            encoded = nil
-            encoding = false
-            exportPending = false
-            previewView.image = nil
-            saveButton?.isEnabled = false
-            status.stringValue = message
+            showNoResult(Self.sentence(message))
         case .encoded(let result):
             encoded = result
             encoding = false
@@ -700,14 +807,16 @@ final class ExportWorkspaceSheetController: NSViewController {
                 previewView.image = NSImage(cgImage: image,
                                             size: NSSize(width: image.width, height: image.height))
             }
+            previewView.alphaValue = 1
             let info = (try? result.info()) ?? [:]
             let width = (info["width"] as? NSNumber)?.intValue ?? 0
             let height = (info["height"] as? NSNumber)?.intValue ?? 0
             let bytes = (info["bytes"] as? NSNumber)?.intValue ?? 0
             let depth = (info["bit_depth"] as? NSNumber)?.intValue ?? 8
-            status.stringValue = "\(width)×\(height) px · \(depth)-bit · "
-                + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-                + " encoded"
+            sizeLine.stringValue = ByteCountFormatter.string(fromByteCount: Int64(bytes),
+                                                             countStyle: .file)
+            sizeLine.textColor = DS.textStrong
+            status.stringValue = "\(width)×\(height) px · \(depth)-bit"
             if exportPending {
                 exportPending = false
                 exportClicked(nil)

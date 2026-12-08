@@ -389,6 +389,7 @@ Detail belongs in the source file's own header comment.
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.
 - `PrecisionStrokeCoverage.swift` / `EditorViewController+PrecisionPaint.swift` — typed scalar drawing, shared with MCP.
 - `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export As's scoped sheet, Export Again's prefill (⌥⇧⌘W) and Quick Export (⌥⌘E).
+- `ExportOptionsColumn.swift` — the Export sheet's options: a label/control grid in a fixed-height scroll view, so no row resizes the sheet.
 - `ExportScope.swift` — Export As's scopes: the formats each item lists, `bitDepths(for:)`, the scoped defaults and `ExportSettings.fitted(to:)`, every sheet-side pin.
 - `LastExport.swift` — File ▸ Export Again's record: the last Export As kind, options and folder in the hidden `.last-export`.
 - `ExportAccessoryController.swift` — the export save panel's accessory: format popup, a JPEG-only quality slider and the two colour/metadata checkboxes.

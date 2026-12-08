@@ -297,7 +297,7 @@ private func floatViewExportSheet(_ controller: EditorViewController, _ scope: E
 
 /// The bytes of the result the sheet would write, by reflection over its
 /// private `encoded` slot (`fillReview`'s way): no product-only API.
-private func floatViewEncodedBytes(_ sheet: ExportWorkspaceSheetController) -> Int? {
+func floatViewEncodedBytes(_ sheet: ExportWorkspaceSheetController) -> Int? {
     guard let slot = Mirror(reflecting: sheet).children.first(where: { $0.label == "encoded" })?
             .value,
           let result = Mirror(reflecting: slot).children.first?.value as? RasterExportResult,
@@ -365,21 +365,18 @@ func verifyFloatExportRows() throws {
         func choose(_ sheet: ExportWorkspaceSheetController, _ popup: NSPopUpButton,
                     _ title: String) throws -> (text: String, bytes: Int) {
             let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
-            let status = {
-                uiViews(sheet.view, as: NSTextField.self).map(\.stringValue)
-                    .first { $0.hasSuffix(" encoded") }
-            }
+            let status = try uiControl(sheet.view, id: "export.status", as: NSTextField.self)
             guard popup.itemTitles.contains(title) else {
                 throw ProbeFailure(description: "\(tag) no \"\(title)\" row: \(popup.itemTitles)")
             }
             popup.selectItem(withTitle: title)
             try uiSend(popup, "\(tag) choosing \(title)")
             try require(!save.isEnabled, "\(tag) Export… waits for the \(title) encode")
-            try pumpUntil({ save.isEnabled && status() != nil }, seconds: 60)
-            guard let text = status(), let bytes = floatViewEncodedBytes(sheet) else {
+            try pumpUntil({ save.isEnabled }, seconds: 60)
+            guard let bytes = floatViewEncodedBytes(sheet) else {
                 throw ProbeFailure(description: "\(tag) \(title): no encoded result")
             }
-            return (text, bytes)
+            return (status.stringValue, bytes)
         }
 
         // Other…: four formats, starting at OpenEXR with no depth row.

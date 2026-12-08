@@ -22,11 +22,10 @@ private func againSheet(_ controller: EditorViewController,
     return sheet
 }
 
-/// The sheet's status line once its preview has encoded.
+/// Waits for the sheet's preview to encode: Export… is enabled only then.
 private func againEncoded(_ sheet: ExportWorkspaceSheetController, _ tag: String) throws {
-    try pumpUntil({
-        uiViews(sheet.view, as: NSTextField.self).contains { $0.stringValue.hasSuffix(" encoded") }
-    }, seconds: 60)
+    let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
+    try pumpUntil({ save.isEnabled }, seconds: 60)
 }
 
 /// Clicks the sheet's Export…, answers its save panel with `into/name` through

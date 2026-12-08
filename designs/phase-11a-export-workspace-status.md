@@ -67,6 +67,13 @@ trip on its way out.
   hidden, not disabled, and keeps its value. The depth popup lists only `ExportFormat.bitDepths(for:)` (32 is
   TIFF's from any float document and HEIC's from float RGB; never AVIF's); `ExportSettings.fitted(to:)` holds every
   sheet-side pin. Quick Export's title names its default preset's format ("Quick PNG Export" with none).
+- **The sheet is 680 pt wide at a fixed height**: its options are a label/control grid in a fixed-height scroll
+  view (`ExportOptionsColumn`), so a row that shows or hides never resizes or re-centres it; Save Preset… and
+  Manage… sit in the button row. Under the preview, the encoded size (15 pt) and a muted line with pixels and depth,
+  which carries every refusal; a refusal keeps the last preview, dimmed. The sheet checks Value (at least 1 px; a
+  scale above 0 and at most 1600%, the core's `MAX_OUTPUT_SCALE`) and Quality (1–100) in its own words; the popups'
+  first items read None (Custom while an unsaved policy is in force), and a policy or preset of any name is a row
+  of its own.
 - **File ▸ Export Again (<format>)** sits below Export As once an Export As export has been made (raster sheet,
   PSD… or PDF…) and reopens it prefilled with its options (`LastExport.swift`). The record is a
   hidden `.last-export` (≤ 4 KiB) in the export preset folder, so the listing never shows it; Quick Export, Export

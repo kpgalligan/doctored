@@ -4,14 +4,15 @@ The explainer draws the three ideas (graphics/dr-export.js: the preview decoded 
 Export writes, what pixels and quality weigh, and what Export Again remembers); the app beats
 then do them in Doctored through the demo driver. File > Export As > JPEG...
 (EditorViewController.showExportWorkspace, tag 1) presents ExportWorkspaceSheetController
-scoped to JPEG: the encoded preview (`export.preview`, 300 x 260 pt) with its status line
-under it ("<w>x<h> px · 8-bit · <size> encoded"), and the options column: Quality
-(`export.quality`, a text field committed by Tab or Return, and Return presses Export...),
+scoped to JPEG: the encoded preview (`export.preview`, 300 x 260 pt) with the encoded size
+under it (`export.fileSize`, 15 pt, "<size>") and the status line under that (`export.status`,
+"<w>x<h> px · 8-bit"), and the options column: Quality (`export.quality`, a text field
+committed by Tab or Return, and Return presses Export..., with a 1-100 slider beside it),
 Size (`export.size`: Original size, Width, Height, Long edge, Scale %) with its Value and
 Resample rows hidden until a size is chosen, Profile, Output sharpening (`export.sharpen`; on,
 it shows Method `export.sharpenMethod`, Radius, Amount and Threshold, Unsharp Mask 1 / 0.8 /
-0.02 by default), Embed colour profile, Strip capture metadata, Metadata policy, Preset, Save
-Preset... and Manage..., over Cancel and Export... (`export.save`). Every change re-encodes:
+0.02 by default), Embed colour profile, Strip capture metadata, Metadata policy and Preset,
+over Save Preset..., Manage..., Cancel and Export... (`export.save`). Every change re-encodes:
 Export... is disabled until the new preview lands, so each change waits for the button.
 Export... opens the save panel as a sheet on the sheet (`askDestination`), proposing
 "fjord-cliff-export"; its Save writes the file, the sheet closes with no dialog, and LastExport
@@ -30,7 +31,7 @@ the take wrote there.
 
 Measured over MCP (export_preview) on a background copy of the Release app, 2026-12-06, on
 fjord-cliff.jpg (5000 x 3333, Alexey Topolyanskiy on Unsplash, picsum 1015: Preikestolen over
-the Lysefjord; its EXIF is the one packet it carries). The status line reads the byte count
+the Lysefjord; its EXIF is the one packet it carries). The size line reads the byte count
 through ByteCountFormatter (.file):
 - quality 90 (the default), original size: 3,586,610 bytes, "3.6 MB" (0.9 s an encode);
 - long edge 2048 (2048 x 1365), quality 90: 1,038,179, "1 MB";
@@ -42,16 +43,16 @@ size value must be a positive number of pixels"), blanking the preview until 204
 the sheet now fills Value with the photo's own size in that mode (5000), so the beat selects
 it before typing.
 
-The sheet is 640 pt wide and its rows grow it as they appear: 459 pt as it opens, 511 pt
-with Value and Resample, 645 pt with the sharpening rows (take 2's dialog rows). That fits the default
-1280 x 720 pt of content, but its Cancel and Export... sit where the captions do: every beat
-puts its captions right of the sheet, over the Layers panel. With Smart Sharpen instead it
-would be about 766 pt (reported as too tall). The photo is opaque, so the fit zoom shows no
+The sheet is 680 pt wide at one height whatever rows show (651 pt in the jobs probe's
+"export sheet fit"): its options are a grid in a fixed-height column that scrolls once its rows
+outgrow it, so no row grows or moves the sheet. That fits the default 1280 x 720 pt of content,
+but its Cancel and Export... sit where the captions do: every beat puts its captions right of
+the sheet, over the Layers panel. The photo is opaque, so the fit zoom shows no
 checkerboard (#92).
 """
 
 SIZE = 1000
-# Right of the sheet (x 480-1440 of the 1920 frame), over the Layers panel: a 420 px box
+# Right of the sheet (x 450-1470 of the 1920 frame), over the Layers panel: a 420 px box
 # centred at x 1680.
 SIDE_CAPTION = {"x": 720, "y": 300, "width": 420}
 # The preview beat's focus zoom brings Cancel and Export... under the right-hand box, so its
@@ -112,7 +113,8 @@ def beats(width, height):
             "name": "The preview is the file",
             "zoom": False,  # in the sheet
             "caption": LEFT_CAPTION,
-            # The status line is 11 pt type: zoom on the preview and the line under it.
+            # The size line is 15 pt and the status line under it 12 pt: zoom on the preview
+            # and the lines under it.
             "focus": {"scale": 1.6, "beats": 1, "on": "moves"},
             "say": "The preview is decoded from the file's own bytes. Under it: five thousand "
                    "pixels, 3.6 megabytes.",
@@ -240,7 +242,8 @@ def beats(width, height):
                 {"action": "wait", "until": {"button": EXPORT}, "timeout": 20, "expect": 0.6,
                  "settle": 0.4},
                 {"cue": "every setting", "lead": 0.2},
-                # Long edge 2048, then the status line: 2048x1365 px, 828 KB, as exported.
+                # Long edge 2048, then the size and status lines: 828 KB, 2048x1365 px, as
+                # exported.
                 {"action": "move", "target": {"id": "export.sizeValue"}, "glide": 0.8,
                  "settle": 0.3},
                 {"action": "move", "target": STATUS, "glide": 0.8, "settle": 1.4},

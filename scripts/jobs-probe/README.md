@@ -891,6 +891,25 @@ quality say 77) and Export Again on a second document opens at 77; a deleted
 folder keeps the record with no folder to start in; PDF and PSD records
 round-trip with their titles; 300 bytes of junk load as no record; a BMP record
 opens the Other… sheet at BMP and a JPEG XL preset switches it to JPEG XL.
+The seven "export sheet" cases (`export_sheet.swift`) present File ▸ Export As's
+sheet on a 64 x 48 fixture. "export sheet fit": JPEG through Long edge, Output
+sharpening, Smart Sharpen and Display P3, a 16-bit TIFF at 8 bits (Dither shown)
+through the same four, and a CMYK TIFF with its note keep one `view.fittingSize`
+height and one window frame per sheet, at most 668 pt (the heights are printed).
+"export sheet grid": at JPEG with Long edge and sharpening, the alignment rects of
+thirteen controls start within 1 pt of one x. "export sheet value": Long edge 0
+or empty, Scale 0 % or 1601 % and Quality 0 read the sheet's own sentence with
+Export… disabled and the last preview kept at alpha < 1; 1600 % encodes; Width
+70000 is the core's refusal starting with a capital. "export sheet size line":
+`export.fileSize` is the result's bytes as `ByteCountFormatter` writes them, at
+13 pt or more and larger than `export.status`, which reads "64×48 px · 8-bit".
+"export sheet units": the Metadata policy and Preset pop-ups start at None; Value's
+label and unit read Width, Height, Long edge (px) and Scale (%); the Quality slider
+runs 1…100 from 90 and writes the field; a record carrying a policy shows Custom
+until item 0 is chosen; a policy and a preset named None are rows of their own.
+"export sheet unreadable value" (Long edge "inf", "1e30") and "export sheet
+unreadable radius" (Unsharp Mask's Radius "inf", "nan") end in a refusal or an
+encode, not a crash.
 "hdr export rows" (`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
 HDR encoding row at Gain map; a gain-map and a PQ HEIC each enable Export…;
 choosing 16-bit hides the HDR row; AVIF… offers exactly 8-bit and 16-bit, shows
