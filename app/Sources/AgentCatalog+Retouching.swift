@@ -427,7 +427,7 @@ extension AgentServer {
                  "ring": ringProperty, "seed": seedProperty,
                  "sample": sampleProperty, "ignore_adjustments": ignoreAdjustmentsProperty,
                  "sample_all_layers": ["type": "boolean", "description": "Legacy alias: true=all, false=current. Must agree with sample when both are supplied."],
-                 "output": ["type": "string", "enum": RetouchOutput.vocabulary, "description": "layer (default) or new_layer."],
+                 "output": ["type": "string", "enum": RetouchOutput.vocabulary, "description": "layer (default) or new_layer: a new layer directly above layer, which becomes the active layer."],
                  "source_mask": contentAwareSourceMaskProperty,
                  "preview_id": ["type": "string", "description": "Publish this exact reviewed result. Only document_id may accompany preview_id."],
                  "layer": index, "document_id": docID]),

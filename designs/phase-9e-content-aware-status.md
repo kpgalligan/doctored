@@ -80,6 +80,13 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
   (`content_aware_move`) fills the whole outlined region, then heals its original pixels in at the offset
   with Patch's Destination heal, as one job and one undo step; at 16 bits that heal reads the pre-fill
   picture through `dr_precision_doc_retouch_from`. Extend is the heal alone. Offsets stay whole pixels.
+- **New layer active; the sheet's fit (December 2026).** Output New Layer's layer becomes the one selected layer
+  on every path (the sheet's Apply, `content_aware_fill` direct or with `preview_id`); Undo and Redo carry the
+  selection. The sheet fits a 720 pt window: a one-line hint (the limits stay in the catalog and the feature
+  reference, and a refused Prepare names its limit in a fixed three-line status line). It opens with the preview
+  holding the keyboard and Ignore adjustment layers enabled only for All Layers, opens 100% on the centre of the
+  selection's bounds, and pans at 100% by Space-drag (with the preview or an integer field focused) or scroll in
+  any source mode.
 
 ## Open items (verified 2026-09-26)
 - `DROPPED` (2026-10-30) — large periodic-hole phase accuracy and large-removal photographic qualification: a

@@ -106,6 +106,16 @@ extension ImageDocument {
         setLayerSelection(.single(idx))
     }
 
+    /// Makes `index` (clamped to 0...layerCount-1) the one selected layer after a publication
+    /// that added it, then posts `.imageDocumentImageDidChange` (not live): the publication's own
+    /// post went out before the move. `activeLayerIndex`'s setter refreshes the history's current
+    /// state, so Undo restores the previous selection and Redo this one.
+    func activatePublishedLayer(_ index: Int) {
+        activeLayerIndex = min(max(index, 0), max((doc?.layerCount ?? 0) - 1, 0))
+        NotificationCenter.default.post(name: .imageDocumentImageDidChange, object: self,
+                                        userInfo: ["isLive": false])
+    }
+
     /// ⌘-click: add the entry, or remove it when it is already in the set.
     /// A removal that would empty the selection is ignored.
     func toggleLayerInSelection(_ idx: Int) {

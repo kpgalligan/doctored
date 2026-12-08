@@ -217,7 +217,9 @@ by default. Not recorded into Actions. Commit `d1684ad3`.
 Edit ▸ Auto-Blend Layers… and MCP `auto_blend_layers` (`AutoBlend.swift`, `AgentServer+AutoBlend.swift`,
 `AutoBlendFill.swift`; core `focus_stack.rs`, `doc_auto_blend.rs`, `graph_cut.rs`, `panorama_seam.rs`,
 `panorama_gain.rs`): Stack Images, Panorama and Content-Aware Fill Transparent Areas. One undo step, one job,
-8, 16 and 32 bits; unavailable on CMYK (every method). Commits `6fe82db0`, phases 2a and 2b-1.
+8, 16 and 32 bits; unavailable on CMYK (every method). Commits `6fe82db0`, phases 2a and 2b-1. The layer a
+blend adds (Stack Images' merged layer or the filled layer) becomes the active, only selected layer; Undo
+restores the selection.
 
 ### Merge Panorama
 

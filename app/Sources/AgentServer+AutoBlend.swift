@@ -31,7 +31,8 @@ extension AgentServer {
     /// alignment, the canvas grown and the selection carried as
     /// `auto_align_layers` does). A refusal (a layer that already has a mask,
     /// a layer "align" could not register) returns in-band and leaves no
-    /// history step.
+    /// history step. The layer the blend adds (merged or filled) becomes the
+    /// one selected layer, as in the sheet; undo restores the selection.
     func autoBlendLayers(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let layers = try layerIndices(a, document, minimum: 2)
@@ -72,6 +73,8 @@ extension AgentServer {
             document, AutoBlend.title, changesCanvasGeometry: canvas != nil,
             resultingSelection: carried
         ) { _ in result.prepared.document }
+        // Before the reply, so its `document` reports the added layer as active.
+        if let added = outcome.addedLayer { document.activatePublishedLayer(added) }
         var reply: [String: Any] = [
             "ok": true,
             "changed": true,

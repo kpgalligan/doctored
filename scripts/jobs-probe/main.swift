@@ -397,6 +397,14 @@ do {
         ("export sheet units", verifyExportSheetUnits),
         ("export sheet unreadable value", verifyExportSheetUnreadableValue),
         ("export sheet unreadable radius", verifyExportSheetUnreadableRadius),
+        // Edit ▸ Content-Aware Fill…'s sheet: its fit, focus, 100% centre and pan, and the
+        // active layer after New Layer (caf_sheet.swift); Auto-Blend's added layer (ui_stacks.swift).
+        ("caf sheet fit", verifyCafSheetFit),
+        ("caf sheet focus", verifyCafSheetFocus),
+        ("caf preview centre", verifyCafPreviewCentre),
+        ("caf preview pan", verifyCafPreviewPan),
+        ("caf sheet new layer active", verifyCafSheetNewLayerActive),
+        ("auto-blend added layer", verifyAutoBlendAddedLayer),
         ("presence sheet", verifyPresenceSheet),
         ("smart sharpen sheet", verifySmartSharpenSheet),
         ("develop filter sheet", verifyDevelopFilterSheet),

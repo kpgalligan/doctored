@@ -538,3 +538,37 @@ func verifyReduceNoiseStackSheet() throws {
         + "Mean and Apply add \"\(StackModes.noiseLayerName)\" on top as one entry, one recorded "
         + "reduce_noise_from_stack step with mode mean and one undo, with no alert")
 }
+
+/// "auto-blend added layer": Edit ▸ Auto-Blend Layers' Apply, Stack Images with Seamless over two
+/// 200 x 150 frames, adds the merged layer at 2, which becomes the one selected layer; Undo gives
+/// back the two frames' selection (primary 1) and Redo the merged layer.
+func verifyAutoBlendAddedLayer() throws {
+    let tag = "[auto-blend added layer]"
+    let folder = try uiCaseFolder("ui-auto-blend-added")
+    let first = try uiStackFrame(folder, "first", width: 200, height: 150)
+    let second = try uiStackFrame(folder, "second", width: 200, height: 150, gain: 0.9)
+    let document = try stackDocument([first, second], tag)
+    defer { document.close() }
+    let controller = try editor(document)
+    controller.setSelectedLayers(stackBoth)
+    let alerts = AutomationAlerts.recorded.count
+    controller.commitAutoBlend(method: .stackImages, seamless: true, align: false, fill: false)
+    try require(AutomationAlerts.recorded.count == alerts, "\(tag) no alert: \(uiAlerts())")
+    try require(document.doc?.layerCount == 3, "\(tag) the blend added the merged layer: "
+                + "\(document.doc?.layerCount ?? 0) layers")
+    var problems: [String] = []
+    func state(_ when: String, primary: Int, selected: [Int]) {
+        let now = (document.activeLayerIndex, document.selectedLayerIndices)
+        if now.0 != primary || now.1 != selected {
+            problems.append("\(when): active \(now.0), selected \(now.1) "
+                            + "(want \(primary), \(selected))")
+        }
+    }
+    state("after the blend", primary: 2, selected: [2])
+    document.undoManager?.undo()
+    state("after Undo", primary: 1, selected: [0, 1])
+    document.undoManager?.redo()
+    state("after Redo", primary: 2, selected: [2])
+    try require(problems.isEmpty, "\(tag) \(problems.joined(separator: "; "))")
+    print("PASS: \(tag) the merged layer is active through Undo and Redo")
+}

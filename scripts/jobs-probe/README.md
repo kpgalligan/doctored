@@ -910,6 +910,26 @@ until item 0 is chosen; a policy and a preset named None are rows of their own.
 "export sheet unreadable value" (Long edge "inf", "1e30") and "export sheet
 unreadable radius" (Unsharp Mask's Radius "inf", "nan") end in a refusal or an
 encode, not a crash.
+The five "caf" cases (`caf_sheet.swift`) open Edit ▸ Content-Aware Fill…'s sheet on a
+1200 x 1000 ramp whose selection is a 100 x 100 red square at (1050, 50), with the sheet's
+options at Ring 48 and Seed 0. "caf sheet fit": `view.fittingSize`'s height at open, when
+the candidate is ready and with `caf.status` holding the core's 95-of-80-megapixel refusal is
+one height of at most 668 pt with an unmoved window (the heights are printed); that refusal
+fits the status line's height and the hint is one line. "caf sheet focus": with Current
+Layer the preview is the first responder after 0.2 s and Ignore adjustment layers is
+disabled; with All Layers it is enabled until Current Layer is chosen. "caf preview centre":
+Before at 100% shows the red square at the preview's centre, for the rect and for a byte-100
+mask over the same box, which has no outline. "caf preview pan", Before from a ready
+candidate: a Space-drag of 200 pt at 100% and a 200 px scroll move the centre colour with no
+source operation and the same candidate; a Space-drag at Fit paints nothing; a plain drag at
+100% paints one exclusion and drops the candidate; after Radius 24 is entered and keeps the
+keyboard, a Space-drag pans, Radius stays 24 and nothing is painted. Key events go through
+`NSApp.sendEvent`, so the preview's local Space monitor sees them; mouse and scroll events go
+to the preview's own methods. "caf sheet new layer active": Output New Layer, Prepare and
+Apply leave layer 1 the active, only selected layer; Undo gives back layer 0 and Redo layer 1.
+"auto-blend added layer" (`ui_stacks.swift`): Auto-Blend's Apply, Stack Images with Seamless
+over two 200 x 150 frames, makes the merged layer 2 the only selected layer; Undo gives back
+layers 0 and 1 (primary 1) and Redo layer 2.
 "hdr export rows" (`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
 HDR encoding row at Gain map; a gain-map and a PQ HEIC each enable Export…;
 choosing 16-bit hides the HDR row; AVIF… offers exactly 8-bit and 16-bit, shows

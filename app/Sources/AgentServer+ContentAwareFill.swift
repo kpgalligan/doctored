@@ -46,10 +46,16 @@ extension AgentServer {
         // Admit the native forecast once; its live scratch is reported by the
         // job token, not again as DocumentJobs' separate host allocation.
         _ = try RasterResources.shared.admit(scratch: work.scratch)
+        // New Layer's layer, directly above the target, becomes the active layer as the
+        // sheet's Apply makes it (ContentAwareFillPublication).
+        let activate: ((DocumentJob) -> Void)? = settings.output == .newLayer
+            ? { [weak document] finished in
+                if finished.state == "completed" { document?.activatePublishedLayer(layer + 1) }
+            } : nil
         let job = try DocumentJobs.start(document: document, layer: layer, title: "Content-Aware Fill",
             scratch: 0, record: settings.record(layer: layer), showProgress: false,
             rasterizesTarget: settings.output == .layer,
-            compute: { _, control in try work.compute(control: control) })
+            compute: { _, control in try work.compute(control: control) }, completion: activate)
         job.details = settings.arguments(layer: layer)
         job.details["selected_pixels"] = coverage.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }
         return try finishJobCall(job, tool: "content_aware_fill", arguments: a,

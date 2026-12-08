@@ -26,7 +26,9 @@ extension EditorViewController {
     /// carried as Auto-Align carries it. Otherwise the selection does not
     /// change. `fill` (Panorama only) adds the visible picture above the top
     /// selected layer with its transparent area filled by Content-Aware Fill
-    /// (`AutoBlendFill`), in the same job and undo step.
+    /// (`AutoBlendFill`), in the same job and undo step. The layer the blend
+    /// adds (merged or filled) becomes the one selected layer; Undo restores
+    /// the selection.
     func commitAutoBlend(method: AutoBlend.Method, seamless: Bool, align: Bool, fill: Bool) {
         guard let document, document.doc != nil, commitPendingSessions(),
               let source = document.doc else {
@@ -55,6 +57,9 @@ extension EditorViewController {
                     name, record: record, changesCanvasGeometry: canvas != nil,
                     resultingSelection: carried
                 ) { _ in prepared.document }
+            }
+            if document.doc === prepared.document, let added = outcome.addedLayer {
+                document.activatePublishedLayer(added)
             }
         } catch is JobCancelled {
             SessionCommitRefusal.note(JobCancelled.message)

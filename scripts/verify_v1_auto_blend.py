@@ -40,10 +40,13 @@ CASES
   and shares; `merged_layer` is the index above the top blended layer; the new
   layer is named "Auto-Blend", canvas-sized at (0, 0), unclipped and unmasked;
   both frames have a layer mask; the colour (or float) bound; ONE history
-  step; `undo` removes the layer and both masks.
-- SEAMLESS FALSE (8 bits): no layer is added and the reply has no
-  `merged_layer`; the composite at every interior point is exactly the pixel of
-  the frame that should win there, which is what the two masks must show.
+  step; the merged layer is the active, only selected layer (the reply's
+  `document` and `get_document`); `undo` removes the layer and both masks and
+  gives back the selection, and `redo` selects the merged layer again.
+- SEAMLESS FALSE (8 bits): no layer is added, the selection does not change and
+  the reply has no `merged_layer`; the composite at every interior point is
+  exactly the pixel of the frame that should win there, which is what the two
+  masks must show.
 - ALIGN (8 bits): B is the align scene's frame B moved by (14, -9), a shift
   Vision follows. `align: true` reports `aligned` with the translation back,
   moves the layer, blends, and leaves one history step.
@@ -327,6 +330,13 @@ def close(app, document):
 def cursor(app, document):
     return app.call('list_history', document_id=document)['cursor']
 
+
+def selection(app, document):
+    """The document's active layer and selected layers."""
+    state = app.call('get_document', document_id=document)
+    return state['active_layer'], state['selected_layers']
+
+
 def rows(app, document):
     return app.call('get_document', document_id=document)['layers']
 
@@ -371,6 +381,7 @@ def blend_case(app, paths, sharp, depth):
     names = [Path(paths['a']).stem, Path(paths['b']).stem]
     start = cursor(app, document)
     count = len(rows(app, document))
+    chosen = selection(app, document)
     reply = app.call('auto_blend_layers', document_id=document, layers=layers)
     assert reply['ok'] is True and reply['changed'] is True, reply
     assert 'aligned' not in reply, reply
@@ -406,11 +417,22 @@ def blend_case(app, paths, sharp, depth):
                 error = abs(got[channel] - want) / unit
                 assert error <= COLOUR_LEVELS, (x, y, got, want)
                 worst = max(worst, error)
+    # The merged layer becomes the one selected layer, in the reply and the
+    # document; undo gives back the selection and redo selects it again. Each
+    # (when, got, want) is kept and the list is checked once.
+    selections = [('reply', (reply['document']['active_layer'],
+                             reply['document']['selected_layers']), (merged, [merged])),
+                  ('after', selection(app, document), (merged, [merged]))]
     app.call('undo', document_id=document)
     assert cursor(app, document) == start, 'undo walks the one step back'
     listed = rows(app, document)
     assert len(listed) == count, 'undo removes the merged layer'
     assert not any(row['has_mask'] for row in listed), 'undo removes the masks'
+    selections.append(('undo', selection(app, document), chosen))
+    app.call('redo', document_id=document)
+    selections.append(('redo', selection(app, document), (merged, [merged])))
+    wrong = [entry for entry in selections if entry[1] != entry[2]]
+    assert not wrong, f'(when, (active, selected), want): {wrong}'
     close(app, document)
     return dict(shares=shares, worst=round(worst, 4),
                 plan_bytes=reply['working_memory_plan_bytes'])
@@ -419,9 +441,11 @@ def blend_case(app, paths, sharp, depth):
 def seamless_false(app, paths, frames):
     document = load(app, [paths['a'], paths['b']])
     start = cursor(app, document)
+    chosen = selection(app, document)
     reply = app.call('auto_blend_layers', document_id=document, layers=[0, 1], seamless=False)
     assert reply['ok'] is True and reply['changed'] is True, reply
     assert 'merged_layer' not in reply, reply
+    assert selection(app, document) == chosen, 'no layer is added, so the selection stays'
     shares = check_shares(reply, [0, 1], [Path(paths['a']).stem, Path(paths['b']).stem])
     assert cursor(app, document) == start + 1, 'one history step'
     listed = rows(app, document)

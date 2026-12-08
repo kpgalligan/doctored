@@ -22,6 +22,12 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
     private var initialImage: CGImage?
     private var initialError: String?
     private var closing = false
+    /// The limits stay in the catalog and the feature reference, and a refused Prepare names the
+    /// one it hit in the status line, so the hint is one line.
+    private static let hint = "Paint or drag to include (green) or exclude (red) source areas. "
+        + "Space-drag or scroll pans at 100%. Prepare, compare Before and After, then Apply."
+    /// Leaves the sheet at most 668 pt tall, which a 720 pt window holds.
+    private static let previewHeight: CGFloat = 340
 
     init(editor: EditorViewController) {
         self.editor = editor
@@ -47,6 +53,8 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
     override func loadView() {
         let options = ToolOptionsStore.shared.contentAwareFill
         ring.stringValue = String(Int(options.ring)); seed.stringValue = String(options.seed)
+        ring.toolTip = "Pixels around the selection the fill samples from. "
+            + "A narrow ring is widened automatically."
         for field in [ring, seed, radius] {
             field.widthAnchor.constraint(equalToConstant: 74).isActive = true
             DSField.style(field); field.delegate = self
@@ -55,7 +63,10 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
         radius.identifier = .init("caf.radius"); ring.identifier = .init("caf.ring"); seed.identifier = .init("caf.seed")
         sample.addItems(withTitles: RetouchSampling.allCases.map(\.displayName))
         sample.selectItem(at: RetouchSampling.allCases.firstIndex(of: options.sample) ?? 0)
+        updateIgnoreEnabled()
         output.addItems(withTitles: RetouchOutput.allCases.map(\.displayName))
+        output.toolTip = "New Layer keeps the original pixels. "
+            + "Over a translucent backdrop the result can composite differently."
         sourceMode.addItems(withTitles: ["Pan", "Include Brush", "Exclude Brush", "Include Rectangle", "Exclude Rectangle"])
         for popup in [sample, output, sourceMode] { popup.target = self; popup.action = #selector(changed(_:)); popup.font = DS.sans(12) }
         sample.identifier = .init("caf.sample"); output.identifier = .init("caf.output"); sourceMode.identifier = .init("caf.sourceMode")
@@ -71,12 +82,20 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
         prepare.identifier = .init("caf.prepare")
         preview.identifier = .init("caf.source")
         preview.widthAnchor.constraint(equalToConstant: 970 - sheetInset * 2).isActive = true
-        preview.heightAnchor.constraint(equalToConstant: 430).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: Self.previewHeight).isActive = true
         preview.image = initialImage
         preview.selectionPath = editor?.canvas.selection?.marqueePath?.cgPath
+        preview.selectionBounds = editor?.canvas.selection?.bounds
         preview.onOperation = { [weak self] operation in self?.append(operation) }
+        // Three lines at a fixed height, so a long refusal never moves the sheet's height.
+        status.identifier = .init("caf.status")
         status.font = DS.sans(12); status.textColor = DS.textMuted
-        status.preferredMaxLayoutWidth = 920
+        status.preferredMaxLayoutWidth = 970 - sheetInset * 2
+        status.widthAnchor.constraint(equalToConstant: 970 - sheetInset * 2).isActive = true
+        let statusHeight = ceil(3 * NSLayoutManager().defaultLineHeight(for: DS.sans(12))) + 2
+        status.heightAnchor.constraint(equalToConstant: statusHeight).isActive = true
+        status.maximumNumberOfLines = 3
+        status.cell?.truncatesLastVisibleLine = true
         let controls = stack([
             row([fieldLabel("Sample:"), sample, ignore, fieldLabel("Output:"), output]),
             row([fieldLabel("Ring (px):"), ring, fieldLabel("Seed:"), seed, prepare]),
@@ -85,14 +104,15 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
         let cancel = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let apply = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         cancel.identifier = .init("caf.cancel"); apply.identifier = .init("caf.apply"); applyButton = apply
-        view = makeSheetView(title: "Content-aware fill", hint:
-            "Paint or draw rectangles to include (green) or exclude (red) source areas. The selection remains the fill destination. Prepare the final result, compare Before and After at Fit or 100%, then Apply. A narrow sampling ring is widened automatically. New Layer preserves the original; translucent backdrops may composite differently. A selection over 1 MP is searched at reduced scale: large structure is matched, and fine texture is copied without being matched to the edge. Limits: selection plus ring 4 MP (16 MP for a selection over 1 MP, 64 MP over 4 MP), one part's box 32 MP, 80 MP of component boxes.",
+        view = makeSheetView(title: "Content-aware fill", hint: Self.hint,
             content: controls, buttonRow: makeButtonRow(cancel: cancel, apply: apply), width: 970)
         refresh()
         preview.mode = .excludeBrush
     }
     override func viewDidAppear() {
         super.viewDidAppear()
+        // The preview takes the keyboard, so no field opens focused with its text selected.
+        view.window?.makeFirstResponder(preview)
         if review?.state == "idle" { prepareClicked(nil) }
     }
     override func viewDidDisappear() {
@@ -139,10 +159,14 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
     @objc private func changed(_ sender: Any?) {
         if let value = Double(radius.stringValue), value.isFinite, value > 0, value <= 4096 { preview.radius = value }
         preview.mode = ContentAwareFillCanvasView.Mode(rawValue: sourceMode.indexOfSelectedItem) ?? .pan
-        ignore.isEnabled = sample.indexOfSelectedItem == RetouchSampling.allCases.firstIndex(of: .all)
+        updateIgnoreEnabled()
         if let sender = sender as? NSPopUpButton, sender === sourceMode { return }
         if let sender = sender as? NSTextField, sender === radius { return }
         review?.invalidate(); refresh()
+    }
+    /// Ignore adjustment layers acts only when the fill samples All Layers.
+    private func updateIgnoreEnabled() {
+        ignore.isEnabled = sample.indexOfSelectedItem == RetouchSampling.allCases.firstIndex(of: .all)
     }
     @objc private func displayChanged(_ sender: Any?) { refresh() }
     @objc private func resetAll(_ sender: Any?) { sourceMask = ContentAwareSourceMask(); review?.invalidate(); refresh() }

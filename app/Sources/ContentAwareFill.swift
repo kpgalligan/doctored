@@ -131,5 +131,7 @@ enum ContentAwareFillPublication {
         guard document.doc === candidate.prepared.document else {
             throw DoctoredCoreError(message: "The reviewed fill could not be published.")
         }
+        // The core puts a new layer directly above the raster target.
+        if settings.output == .newLayer { document.activatePublishedLayer(layer + 1) }
     }
 }

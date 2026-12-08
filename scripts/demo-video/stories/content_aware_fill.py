@@ -14,24 +14,27 @@ New Layer); Ring (px) 48 (`caf.ring`), Seed 0, Prepare Final Result; the source 
 (`caf.sourceMode`: Pan, Include/Exclude Brush, Include/Exclude Rectangle; Exclude Brush by
 default), Radius (px), Include All, Exclude All, then the Source Area / Before / After
 (`caf.compare`) and Fit / 100% (`caf.zoom`) segmented controls; the preview (`caf.source`,
-ContentAwareFillCanvasView, 926 x 430 pt) and the status line.
+ContentAwareFillCanvasView, 926 x 340 pt, `PREVIEW_HEIGHT`) and the status line.
 
 The preview is not laid out in image pixels, so `{"canvas"}` does not reach it (DV-15's list
 names the document canvas, Select and Mask's and Liquify's previews only); the story aims with
 `{"id": "caf.source", "at": [x, y]}` (DV-19) instead. At Fit the photo (4022 x 2681) is scaled
-by min(926 / 4022, 430 / 2681) = 0.1604 to 645 x 430 pt, centred with 140.4 pt bars each side,
-so a pixel (px, py) is at ((140.4 + 0.1604 px) / 926, 0.1604 py / 430). The rectangle mode keeps
+by min(926 / 4022, 340 / 2681) = 0.1268 to 510 x 340 pt, centred with 208.0 pt bars each side,
+so a pixel (px, py) is at ((208.0 + 0.1268 px) / 926, 0.1268 py / 340). The rectangle mode keeps
 the press and the release as opposite corners (ContentAwareFillCanvasView.gestureOperation), so
 a `drag` draws it. At 100% one image pixel is one backing pixel (0.5 pt on the Retina display a
-take records), centred on the image's middle (2011, 1340): the kid sits right of centre, about
-78 x 122 pt. Segment centres were read off the docs capture (content-aware-fill.sheet): After at
-0.87 and Before at 0.6 of `caf.compare`, 100% at 0.72 of `caf.zoom`.
+take records), centred on the selection's bounds (the lasso round the kid, about (2249, 1322)):
+the kid sits in the middle, about 78 x 122 pt. Segment centres were read off the docs capture
+(content-aware-fill.sheet): After at 0.87 and Before at 0.6 of `caf.compare`, 100% at 0.72 of
+`caf.zoom`.
 
-The sheet is 970 x 774 pt (take 1's dialog row; its title, a five-line hint, three rows, the
-430 pt preview, the status line and the buttons, with nothing to scroll), taller than the default
-720 pt of content (reported as too tall), so the take records 1440 x 810 pt (`content`). The
-sheet then covers all but 235 pt each side of the window, and its status line, Cancel and Apply
-sit where the captions do, so the sheet's beats move their captions onto the foot of the preview
+Take 1's sheet was 970 x 774 pt (its title, a five-line hint, three rows, a 430 pt preview, the
+status line and the buttons, with nothing to scroll), taller than the default 720 pt of content,
+so the take records 1440 x 810 pt (`content`). The sheet is now about 970 x 659 pt (a one-line
+hint, the 340 pt preview and a three-line status line), which a 720 pt window holds; `content`,
+the captions and the chip below still follow take 1's layout. In take 1 the sheet covered all
+but 235 pt each side of the window, and its status line, Cancel and Apply sat where the captions
+do, so the sheet's beats move their captions onto the foot of the preview
 (`caption`, build.place_captions), and the menu chip goes to the bottom left, below the status
 line and left of Cancel (a menu step's `chip`). Take 1 showed the 100% view drawn over the whole
 sheet (ContentAwareFillCanvasView did not clip to its bounds); the view now sets clipsToBounds.
@@ -66,13 +69,15 @@ LASSO = [(2250, 1195), (2300, 1198), (2322, 1240), (2326, 1300), (2322, 1380), (
          (2215, 1200), (2250, 1195)]
 # The skater, arm to board, in image pixels: the Exclude Rectangle's corners.
 SKATER = ((1560, 930), (2050, 1650))
-FIT_SCALE = min(926 / 4022, 430 / 2681)
+# The preview's height (ContentAwareFillSheetController.previewHeight); its width is 926 pt.
+PREVIEW_HEIGHT = 340
+FIT_SCALE = min(926 / 4022, PREVIEW_HEIGHT / 2681)
 
 
 def fit(px, py):
     """An image pixel's place in the sheet's preview at Fit, as fractions of the preview."""
     bar = (926 - 4022 * FIT_SCALE) / 2
-    return [round((bar + px * FIT_SCALE) / 926, 3), round(py * FIT_SCALE / 430, 3)]
+    return [round((bar + px * FIT_SCALE) / 926, 3), round(py * FIT_SCALE / PREVIEW_HEIGHT, 3)]
 
 
 def beats(width, height):
@@ -207,7 +212,7 @@ STORY = {
     "pages": ["content-aware-fill"],  # the public-docs/screens pages it belongs on
     "photo": "skatepark-sunset.jpg",
     "captions": True,
-    "content": [1440, 810],  # the Content-Aware Fill sheet is 970 x 774 pt
+    "content": [1440, 810],  # sized for take 1's 970 x 774 pt Content-Aware Fill sheet
     # 50% around the skater and the kid: at Fit the kid was about 40 x 66 pt, too small to see
     # the lasso or the eye's before and after at 1080p.
     "view": {"zoom": 0.5, "center": {"x": 1950, "y": 1250}},

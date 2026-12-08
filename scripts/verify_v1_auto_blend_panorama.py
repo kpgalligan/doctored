@@ -45,8 +45,8 @@ CASES
 - STRUCTURE at 8, 16 and 32 bits: `new_document` (transparent) and three
   `place_image` calls at x 0 / 200 / 400; Panorama with the defaults
   (`seamless` true): the reply's `method`, shares, no layer added, every frame
-  masked, ONE history step; `undo` removes the masks and gives back every
-  frame's raw samples.
+  masked, the selection unchanged, ONE history step; `undo` removes the masks
+  and gives back every frame's raw samples.
 - SEAMLESS TONES (8 bits): the exposure case; the gain and tones bounds.
 - SEAMLESS OFF (8 bits): every frame's raw samples are bit-identical after.
 - ALIGN FIRST (8 bits): the two shifted crops by `load_files_into_stack`,
@@ -59,8 +59,10 @@ CASES
   `fill: true` with `stack_images`; `fill: "maybe"`.
 - FILL at 8, 16 and 32 bits: the grey crops, `seamless: false`, `fill: true`:
   `fill.covered_pixels`, the layer count one more with the new layer at
-  `fill.layer` named "grey-b (merged)", the fill bounds, the frames' raw
-  samples unchanged, ONE history step, and `undo` gives back the layer count.
+  `fill.layer` named "grey-b (merged)" and the active, only selected layer
+  (the reply's `document` and `get_document`), the fill bounds, the frames' raw
+  samples unchanged, ONE history step, and `undo` gives back the layer count
+  and the selection.
 - FILL TEXTURED (8 bits): the textured crops, `seamless` on, `fill: true`,
   against a twin blended with `fill: false`.
 - FILL NONE (8 bits): the structure layout covers the canvas, so `fill` is
@@ -86,7 +88,8 @@ import time
 
 sys.dont_write_bytecode = True
 from verify_phase1 import png  # noqa: E402
-from verify_v1_auto_blend import App, close, cursor, level, rect, rows, scene  # noqa: E402
+from verify_v1_auto_blend import (  # noqa: E402
+    App, close, cursor, level, rect, rows, scene, selection)
 
 PLANE = (800, 300)
 CROP = (400, 300)
@@ -193,10 +196,12 @@ def structure(app, paths, depth):
     before = raw_grid(app, document, frames)
     start = cursor(app, document)
     count = len(rows(app, document))
+    chosen = selection(app, document)
     reply = panorama(app, document, frames)
     assert reply['ok'] is True and reply['changed'] is True, reply
     assert reply['method'] == 'panorama', reply
     assert 'merged_layer' not in reply, reply
+    assert selection(app, document) == chosen, 'no layer is added, so the selection stays'
     shares = [entry['share'] for entry in reply['layers']]
     assert [entry['layer'] for entry in reply['layers']] == frames, reply
     assert abs(sum(shares) - 1) <= SHARE_TOLERANCE, shares
@@ -357,11 +362,19 @@ def fill_flat(app, paths, depth):
     before = fill_frames_grid(app, document, frames)
     start = cursor(app, document)
     count = len(rows(app, document))
+    chosen = selection(app, document)
     reply = panorama(app, document, frames, seamless=False, fill=True)
     assert reply['changed'] is True, reply
     fill = reply['fill']
     assert fill['covered_pixels'] == FILL_COVERED, fill
     assert reply['document']['layer_count'] == count + 1, 'one layer is added'
+    # The filled layer becomes the one selected layer, in the reply and the
+    # document; undo gives back the selection. Each (when, got, want) is kept
+    # and the list is checked after the undo.
+    filled = (fill['layer'], [fill['layer']])
+    selections = [('reply', (reply['document']['active_layer'],
+                             reply['document']['selected_layers']), filled),
+                  ('after', selection(app, document), filled)]
     listed = rows(app, document)
     assert listed[fill['layer']]['name'] == 'grey-b (merged)', listed[fill['layer']]
     assert cursor(app, document) == start + 1, 'one history step'
@@ -378,6 +391,9 @@ def fill_flat(app, paths, depth):
     app.call('undo', document_id=document)
     assert cursor(app, document) == start, 'undo walks the one step back'
     assert len(rows(app, document)) == count, 'undo removes the filled layer'
+    selections.append(('undo', selection(app, document), chosen))
+    wrong = [entry for entry in selections if entry[1] != entry[2]]
+    assert not wrong, f'(when, (active, selected), want): {wrong}'
     close(app, document)
     return dict(fill=fill, grey=grey, worst_corner_off=worst,
                 plan_bytes=reply['working_memory_plan_bytes'])

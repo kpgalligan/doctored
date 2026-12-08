@@ -183,15 +183,46 @@ def run_depth(folder, executable, depth):
         assert capture(call, folder, 'refused') == initial
         groups.append('source recipe/version/empty-source, scalar-target and alias refusals are atomic')
 
+        # The new layer directly above the target becomes the one selected
+        # layer, and Undo/Redo carry the selection: each (when, got, want)
+        # is kept and the list is checked once, so both paths report.
+        selections = []
+
+        def selection(when, want):
+            state = call('get_document')
+            selections.append((when, (state['active_layer'], state['selected_layers']), want))
+
         original_layer = call('get_document')['layers'][0]
         call('content_aware_fill', output='new_layer', **parameters)
         layered = capture(call, folder, 'new-layer')
         assert len(call('get_document')['layers']) == 2
         assert call('get_document')['layers'][0] == original_layer
         assert max(abs(a-b) for a, b in zip(layered[3], repaired[3])) <= 2
+        selection('direct', (1, [1]))
         call('undo')
         assert capture(call, folder, 'new-layer-undo') == initial
-        groups.append('new retouch layer preserves original and matches opaque in-place output')
+        selection('direct undo', (0, [0]))
+        call('redo')
+        selection('direct redo', (1, [1]))
+        call('undo')
+        # The reviewed candidate's acceptance (preview_id) does the same.
+        preview = call('preview_content_aware_fill', output='new_layer', **parameters)
+        token = preview['preview_id']
+        review = ready(call, token) if preview.get('state') == 'running' else preview
+        assert review['state'] == 'ready', review
+        call('content_aware_fill', preview_id=token)
+        assert len(call('get_document')['layers']) == 2
+        selection('reviewed', (1, [1]))
+        call('undo')
+        assert capture(call, folder, 'new-layer-review-undo') == initial
+        selection('reviewed undo', (0, [0]))
+        call('redo')
+        selection('reviewed redo', (1, [1]))
+        call('undo')
+        wrong = [entry for entry in selections if entry[1] != entry[2]]
+        assert not wrong, f'(when, (active, selected), want): {wrong}'
+        groups.append('new retouch layer preserves original, matches opaque in-place output and '
+                      'becomes the active layer through Undo/Redo, direct and reviewed')
 
         call('patch_region', layer=0, offset_x=-12, offset_y=0,
              sample='current', points=[[24,16], [40,16], [40,32], [24,32]])

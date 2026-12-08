@@ -66,6 +66,10 @@ enum AutoBlend {
         /// The largest charge the job admitted: the registration plan, a
         /// warp's geometry plan, the blend's plan or the fill's plan.
         let planBytes: UInt64
+
+        /// The layer the blend added, which becomes the active layer: the
+        /// filled layer, else the merged layer; nil when none was added.
+        var addedLayer: Int? { fill?.layer ?? mergedLayer }
     }
 
     /// Checks `layers`: at least two, each a raster layer (not a group, an
