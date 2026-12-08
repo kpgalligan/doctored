@@ -5,7 +5,8 @@ import AppKit
 /// blend mode (Screen by default), opacity and colour. Size is the glow's
 /// extent in px; Choke is the fraction of it that stays hard (the core
 /// dilates the outside — or erodes the shape, for Center — by size × choke
-/// and blurs the rest). No light direction, so the context is unused. The
+/// and blurs the rest). No light direction, so the context gives only its
+/// blend modes and `relayout` (a Fill change re-fits the sheet). The
 /// Fill rows (colour or gradient) and Jitter are `GlowFillRows`,
 /// shared with the Outer Glow pane.
 final class InnerGlowPane: NSObject, LayerStylePane {
@@ -22,7 +23,7 @@ final class InnerGlowPane: NSObject, LayerStylePane {
             "Opacity:",
             get: { binding.read().opacity },
             set: { value in binding.update { $0.opacity = value } })
-        let fill = GlowFillRows(binding: binding)
+        let fill = GlowFillRows(binding: binding, relayout: context.relayout)
         self.fill = fill
         let source = PaneRows.popup(
             "Source:", titles: ["Edge", "Center"], values: InnerGlowEffect.sources,

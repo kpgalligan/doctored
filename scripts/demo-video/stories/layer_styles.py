@@ -25,15 +25,15 @@ What the beats lean on (EditorViewController+LayerStyle.swift, LayerStyleSheetCo
   the layer's own Fill Opacity. Its New Style... (NewStyleSheetController, a sheet on the
   document's window) saves the active layer's style into the library: no undo step.
 
-The sheet's height follows its tallest pane so far: the public-docs captures show 541 pt on
-Drop Shadow and 548 pt on Blending Options, and the takes logged 640 x 981 pt on Bevel & Emboss.
-A taller pane grows the sheet, and it does not shrink back (only a low-priority constraint asks
-for the smaller height): takes 1 and 2 logged the one 981 pt size through Drop Shadow and
-Blending Options. macOS centres a sheet in its window's frame, so the take records 1728 x 972
-pt (`content`, the largest 16:9 window the built-in display's 1728 x 1117 pt holds), where the
-sheet's top meets the content's top edge and its foot reaches 9 pt past the bottom, below
-Apply; at the default 720 pt, 261 pt of it would be outside the content. The story opens the
-sheet on Bevel & Emboss, so it is presented at its full height and never grows under the take.
+The sheet is as tall as the pane it shows, within what its window holds (a content height at
+most the window's less 52 pt), and takes each pane's height about its own centre as the
+checklist switches panes: the jobs probe's "layer style sheet refit" measured 541 pt on Drop
+Shadow, 548 pt on Blending Options and 649 pt on Bevel & Emboss, whose Contour and Texture rows
+show only while their checkbox is on and whose pane scrolls past the room. The takes were
+recorded before this, at 1728 x 972 pt (`content`, the largest 16:9 window the built-in
+display's 1728 x 1117 pt holds), when the sheet was 981 pt tall on Bevel & Emboss and kept that
+height through the other panes; `content` keeps that size. The story still opens the sheet on
+Bevel & Emboss, and the sheet now changes height as the later beats switch panes.
 
 The sheet is 640 pt wide and centred, so at 1728 pt it covers x 544-1184 of the window. The
 title therefore sits in the strip left of it, over the cloud above the pier, where the live
@@ -89,8 +89,8 @@ def beats(width, height):
         {
             "name": "Bevel & Emboss",
             "zoom": False,  # the sheet opens: keep the whole window in the picture
-            # Opened on its tallest pane, so the sheet is presented at its full 945 pt, centred,
-            # and never grows under the take (see the docstring).
+            # Opened on Bevel & Emboss, centred; the sheet re-fits about its centre as the later
+            # beats switch panes (see the docstring).
             "say": "Here's a title on its own text layer. Choose Layer, Layer Style, Bevel and "
                    "Emboss.",
             "steps": [
@@ -210,9 +210,9 @@ def beats(width, height):
                    "title.",
             "steps": [
                 {"cue": "Window, Styles", "lead": 0.3},
-                # No settle: the panel opens at the screen's centre, and `place` (DV-20), which
-                # waits for it, sets it over the pier at once, in the recorded window and clear
-                # of the title, so the jump lasts a frame or two.
+                # No settle: the panel first opens against the document window's right edge,
+                # and `place` (DV-20), which waits for it, sets it over the pier at once, in the
+                # recorded window and clear of the title, so the jump lasts a frame or two.
                 {"action": "menu", "path": ["Window", "Styles"], "settle": 0},
                 {"action": "place", "window": "Styles", "at": [0.03, 0.40], "settle": 0.4},
                 {"cue": "One click", "lead": 0.4},
@@ -263,7 +263,7 @@ STORY = {
               "layer-style-blending-options", "styles-panel"],
     "photo": "west-pier.jpg",
     "captions": True,
-    # The Bevel & Emboss pane makes the sheet 945 pt tall; see the docstring.
+    # The size the takes were recorded at; see the docstring.
     "content": [1728, 972],
     # Run over MCP after the photo opens and before the recording starts (`setup`, DV-20).
     "setup": [{"tool": "add_text_layer", "args": TITLE}],

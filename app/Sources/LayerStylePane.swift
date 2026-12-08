@@ -50,6 +50,8 @@ struct LayerStylePaneContext {
     /// The blend modes an effect's popup offers: nil for all 27, a 32-bit
     /// float document's `FloatDocument.effectModes` there.
     var blendModes: [DrBlendMode]? = nil
+    /// Called by a pane after it showed or hid rows of its own; the sheet re-fits.
+    var relayout: () -> Void = {}
 }
 
 // MARK: - Rows

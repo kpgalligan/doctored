@@ -5,21 +5,29 @@ import AppKit
 /// size, soften), the light (angle and altitude, both
 /// following the document's global light while Use Global Light is on, the
 /// DropShadowPane pattern), and the highlight and shadow halves, each with
-/// its own blend mode, colour and opacity; then the Contour and Texture
-/// sub-panels as sections of the pane. The Texture section is its
-/// checkbox, the Pattern Overlay's rows without Angle (`PatternFillRows`:
-/// Pattern, Scale, Link with Layer, Snap to Origin), Depth −1000…+1000 % and
-/// Invert. Every control writes through the binding; the sheet previews
-/// through the projection.
+/// its own blend mode and colour on one row, then its opacity; then the
+/// Contour and Texture sub-panels as sections of the pane. The Texture
+/// section is its checkbox, the Pattern Overlay's rows without Angle
+/// (`PatternFillRows`: Pattern, Scale, Link with Layer, Snap to Origin),
+/// Depth −1000…+1000 % and Invert. Each section's rows show while its
+/// checkbox is on; switched off, its settings are kept. Every control writes
+/// through the binding; the sheet previews through the projection.
 final class BevelEmbossPane: NSObject, LayerStylePane {
     let view: NSView
     private let rows: [PaneRow]
+    private let binding: EffectBinding<BevelEmbossEffect>
+    private let sections: BevelSectionRows
 
     /// `layerOrigin` and `layerOffset` are the Pattern Overlay pane's (`PatternFillRows`): the
     /// layer content's top left and the layer's offset, for the texture's Snap to Origin.
     init(binding: EffectBinding<BevelEmbossEffect>, context: LayerStylePaneContext,
          layerOrigin: @escaping () -> CGPoint?,
          layerOffset: @escaping () -> (x: Int, y: Int)?) {
+        self.binding = binding
+        // The sections exist before the rows so the two checkboxes' closures
+        // can reach them; they learn the grid once it is built below.
+        let sections = BevelSectionRows()
+        self.sections = sections
         // -- Structure --
         let style = PaneRows.popup(
             "Style:",
@@ -104,7 +112,7 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
                 altitude.reload()
             })
 
-        // -- Highlight and shadow --
+        // -- Highlight and shadow: each mode with its colour on one row --
         let highlightBlend = PaneRows.blendPopup(
             "Highlight Mode:", modes: context.blendModes,
             get: { binding.read().highlightBlend },
@@ -154,10 +162,6 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
             set: { value in binding.update { $0.glossContour = value } },
             antiAliased: { binding.read().glossAntiAliased },
             setAntiAliased: { value in binding.update { $0.glossAntiAliased = value } })
-        let contourEnabled = PaneRows.checkbox(
-            "Contour",
-            get: { binding.read().contourEnabled ?? false },
-            set: { on in binding.update { $0.contourEnabled = on ? true : nil } })
         let contour = PaneRows.contour(
             get: { binding.read().contour },
             set: { value in binding.update { $0.contour = value } },
@@ -166,19 +170,19 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
         let contourRange = PaneRows.range(
             get: { binding.read().contourRange },
             set: { value in binding.update { $0.contourRange = value } })
+        let contourEnabled = PaneRows.checkbox(
+            "Contour",
+            get: { binding.read().contourEnabled ?? false },
+            set: { on in
+                binding.update { $0.contourEnabled = on ? true : nil }
+                sections.apply(binding.read())
+                context.relayout()
+                if on { revealRow(contourRange) }
+            })
 
         // -- The Texture sub-panel: the texture is written
         // whole once the checkbox is first turned on, the defaults until
         // edited; switched off it is kept for the sheet.
-        let textureEnabled = PaneRows.checkbox(
-            "Texture",
-            get: { binding.read().textureEnabled ?? false },
-            set: { on in
-                binding.update {
-                    $0.textureEnabled = on ? true : nil
-                    if on, $0.texture == nil { $0.texture = BevelTexture() }
-                }
-            })
         let texture = EffectBinding<BevelTexture>(
             get: { binding.read().texture ?? BevelTexture() },
             set: { value in binding.update { $0.texture = value } })
@@ -197,16 +201,40 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
             "Invert",
             get: { texture.read().invert },
             set: { value in texture.update { $0.invert = value } })
+        let textureEnabled = PaneRows.checkbox(
+            "Texture",
+            get: { binding.read().textureEnabled ?? false },
+            set: { on in
+                binding.update {
+                    $0.textureEnabled = on ? true : nil
+                    if on, $0.texture == nil { $0.texture = BevelTexture() }
+                }
+                sections.apply(binding.read())
+                context.relayout()
+                if on { revealRow(invert) }
+            })
 
-        rows = [
+        let highlight = ModeColorRow(
+            mode: highlightBlend, color: highlightColor, colorName: "Highlight Color")
+        let shadow = ModeColorRow(mode: shadowBlend, color: shadowColor, colorName: "Shadow Color")
+        let contourRows: [PaneRow] = [contour, contourRange]
+        let textureRows: [PaneRow] = textureFill + [textureDepth, invert]
+        let all: [PaneRow] = [
             style, technique, depth, direction, size, soften,
             angle, altitude, useGlobalLight, glossContour,
-            highlightBlend, highlightColor, highlightOpacity,
-            shadowBlend, shadowColor, shadowOpacity,
-            contourEnabled, contour, contourRange,
-            textureEnabled,
-        ] + textureFill + [textureDepth, invert]
-        let stack = NSStackView(views: [PaneRows.grid(rows)])
+            highlight, highlightOpacity,
+            shadow, shadowOpacity,
+            contourEnabled,
+        ] + contourRows + [textureEnabled] + textureRows
+        rows = all
+        let grid = PaneRows.grid(all)
+        // The grid indices of each section's rows, from the row array.
+        let index = { (row: PaneRow) in all.firstIndex { $0 === row } }
+        sections.grid = grid
+        sections.contourRows = contourRows.compactMap(index)
+        sections.textureRows = textureRows.compactMap(index)
+        sections.apply(binding.read())
+        let stack = NSStackView(views: [grid])
         stack.orientation = .vertical
         stack.alignment = .leading
         view = stack
@@ -215,5 +243,54 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
 
     func reload() {
         rows.forEach { $0.reload() }
+        sections.apply(binding.read())
+    }
+}
+
+/// After a section opened: lays the sheet out, then scrolls the section's
+/// last row into the pane's view.
+private func revealRow(_ row: PaneRow) {
+    guard let last = row.views.last else { return }
+    last.window?.layoutIfNeeded()
+    last.scrollToVisible(last.bounds)
+}
+
+/// Shows the Contour and Texture sections' rows while their checkbox is on and
+/// hides them while it is off (the checkbox rows themselves always show).
+private final class BevelSectionRows {
+    var grid: NSGridView?
+    var contourRows: [Int] = []
+    var textureRows: [Int] = []
+
+    func apply(_ fx: BevelEmbossEffect) {
+        guard let grid = grid else { return }
+        for index in contourRows where index < grid.numberOfRows {
+            grid.row(at: index).isHidden = fx.contourEnabled != true
+        }
+        for index in textureRows where index < grid.numberOfRows {
+            grid.row(at: index).isHidden = fx.textureEnabled != true
+        }
+    }
+}
+
+/// A blend mode popup with its colour swatch beside it, in the readout
+/// column, on one row; the swatch is named for VoiceOver, since the row's
+/// label names the mode.
+private final class ModeColorRow: NSObject, PaneRow {
+    private let mode: PanePopupRow
+    private let color: PaneColorRow
+
+    var views: [NSView] { [mode.views[0], mode.views[1], color.views[1]] }
+
+    init(mode: PanePopupRow, color: PaneColorRow, colorName: String) {
+        self.mode = mode
+        self.color = color
+        super.init()
+        color.views[1].setAccessibilityLabel(colorName)
+    }
+
+    func reload() {
+        mode.reload()
+        color.reload()
     }
 }

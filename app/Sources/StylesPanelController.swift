@@ -17,18 +17,23 @@ final class StylePresetRequest: NSObject {
 
 /// Window ▸ Styles: the Styles panel — a grid of
 /// style presets, one section per group (the built-in "Default Styles"
-/// first), each a swatch (`StylePresetThumbnail`) with its name as the
-/// tooltip. A click applies the preset to the front document's selected
+/// first), each a swatch (`StylePresetThumbnail`) with its name under it,
+/// truncated to one line, and in full as the tooltip. A click applies the
+/// preset to the front document's selected
 /// layers through the responder chain (`applyStylePreset:`), Shift adds it
 /// to their styles; a swatch's menu renames, moves or deletes it, a group
 /// header's renames, deletes or exports the group (the built-in group's
 /// exports only); the bottom bar holds New Style… (`newStylePreset:`), Import
 /// Styles… and Export Styles… (a `.asl`). App-wide like the
-/// Actions window: the library is a preference, not a document's.
+/// Actions window: the library is a preference, not a document's. Its first
+/// show sits against the document window's right edge, over its panels
+/// column (`firstFrame`); later shows keep the autosaved frame.
 final class StylesPanelController: NSWindowController, NSCollectionViewDataSource,
     NSCollectionViewDelegateFlowLayout
 {
     static let shared = StylesPanelController()
+    /// A 52 pt swatch over its one-line caption.
+    static let itemSize = NSSize(width: 64, height: 68)
 
     private let grid = NSCollectionView()
     private let status = NSTextField(labelWithString: "")
@@ -45,10 +50,14 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = true
         panel.minSize = NSSize(width: 220, height: 240)
-        panel.setFrameAutosaveName("RasterizeStylesPanel")
         panel.isReleasedWhenClosed = false
         super.init(window: panel)
-        panel.contentView = makeContent()
+        let content = makeContent()
+        panel.contentView = content
+        // Built as wide as its button bar and margins, so no later layout pass widens it.
+        panel.setContentSize(NSSize(width: max(300, ceil(content.fittingSize.width)), height: 420))
+        // Named after the build size is set, so that size is never saved as a frame.
+        panel.setFrameAutosaveName("RasterizeStylesPanel")
         NotificationCenter.default.addObserver(
             self, selector: #selector(libraryDidChange(_:)), name: StylePresetLibrary.didChange,
             object: nil)
@@ -64,10 +73,48 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
         guard let window else { return }
         if !hasPositioned {
             hasPositioned = true
-            if !window.setFrameUsingName(window.frameAutosaveName) { window.center() }
+            if !window.setFrameUsingName(window.frameAutosaveName) {
+                window.layoutIfNeeded()
+                if let document = Self.documentWindow() {
+                    window.setFrame(
+                        Self.firstFrame(
+                            size: window.frame.size,
+                            beside: document.contentRect(forFrameRect: document.frame),
+                            visible: (document.screen ?? NSScreen.main)?.visibleFrame),
+                        display: false)
+                } else {
+                    window.center()
+                }
+            }
         }
         reload()
         BackgroundLaunch.present(window, makeKey: false)
+    }
+
+    /// The panel's first frame beside a document window whose content is `content`: its right
+    /// edge on the content's right edge and its top on the panels column's top (the content's
+    /// top less the options bar), so it opens over the panels rather than the canvas; then
+    /// moved inside `visible` when given.
+    static func firstFrame(size: NSSize, beside content: NSRect, visible: NSRect?) -> NSRect {
+        var frame = NSRect(
+            x: content.maxX - size.width, y: content.maxY - DS.optionsBarHeight - size.height,
+            width: size.width, height: size.height)
+        if let visible {
+            frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
+            frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
+        }
+        return frame
+    }
+
+    /// The document window the panel first opens beside: the main window when it is an
+    /// editor's, else the frontmost visible editor window.
+    private static func documentWindow() -> NSWindow? {
+        if let main = NSApp.mainWindow, main.windowController is EditorWindowController {
+            return main
+        }
+        return NSApp.orderedWindows.first {
+            $0.isVisible && $0.windowController is EditorWindowController
+        }
     }
 
     // MARK: - Layout
@@ -75,7 +122,7 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
     private func makeContent() -> NSView {
         let root = NSView()
         let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: 52, height: 52)
+        layout.itemSize = Self.itemSize
         layout.minimumInteritemSpacing = 4
         layout.minimumLineSpacing = 4
         layout.sectionInset = NSEdgeInsets(top: 4, left: 8, bottom: 8, right: 8)
@@ -123,6 +170,8 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
             status.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             status.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -4),
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            // Required: the panel is at least as wide as its bar and both margins.
+            bar.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8),
             bar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
         ])
         return root
@@ -368,8 +417,9 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
     }
 }
 
-/// One swatch: the preset's thumbnail, its name as the tooltip; a click
-/// reports whether Shift was held, a right click asks for the menu.
+/// One swatch: the preset's thumbnail over its name, the full name as the
+/// tooltip; a click reports whether Shift was held, a right click asks for
+/// the menu.
 final class StyleSwatchItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("StyleSwatchItem")
 
@@ -394,18 +444,42 @@ final class StyleSwatchItem: NSCollectionViewItem {
     func show(_ preset: StylePreset) {
         guard let swatch = view as? StyleSwatchView else { return }
         swatch.image = StylePresetThumbnail.image(for: preset.style)
+        swatch.caption.stringValue = preset.name
         swatch.toolTip = preset.name
         swatch.setAccessibilityLabel(preset.name)
         swatch.needsDisplay = true
     }
 }
 
+/// The swatch in a 52 pt square at the top, the preset's name in one line
+/// under it; the whole view takes the click and the menu.
 final class StyleSwatchView: NSView {
+    /// The swatch square's side, at the top of the view.
+    static let square: CGFloat = 52
+
     weak var item: StyleSwatchItem?
     var image: NSImage?
+    /// The name, truncated at its tail; the tooltip and the accessibility
+    /// label carry it whole.
+    let caption = NSTextField(labelWithString: "")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        caption.font = DS.sans(10)
+        caption.textColor = DS.textMuted
+        caption.alignment = .center
+        caption.lineBreakMode = .byTruncatingTail
+        caption.maximumNumberOfLines = 1
+        caption.usesSingleLineMode = true
+        caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        caption.setAccessibilityElement(false)
+        caption.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(caption)
+        NSLayoutConstraint.activate([
+            caption.topAnchor.constraint(equalTo: topAnchor, constant: Self.square),
+            caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+        ])
     }
 
     @available(*, unavailable)
@@ -414,10 +488,18 @@ final class StyleSwatchView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let frame = bounds.insetBy(dx: 2, dy: 2)
+        let side = Self.square
+        let square = NSRect(x: (bounds.width - side) / 2, y: isFlipped ? 0 : bounds.height - side,
+                            width: side, height: side)
+        let frame = square.insetBy(dx: 2, dy: 2)
         DS.border.setStroke()
         NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).stroke()
         image?.draw(in: frame.insetBy(dx: 1, dy: 1))
+    }
+
+    /// The caption never takes the click or the menu.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
     }
 
     override func mouseDown(with event: NSEvent) {

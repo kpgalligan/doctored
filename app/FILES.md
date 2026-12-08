@@ -357,7 +357,7 @@ Detail belongs in the source file's own header comment.
 - `StyleGradientStopsRow.swift` — `PaneGradientStopsRow`: the shared stop editor, compact, as one Layer Style pane row (every stop, a preset's Smoothness).
 - `LayerStyleContour.swift` — `ContourValue` / `ContourPointValue`: a contour as the core's style JSON holds it, the ten preset ids and titles.
 - `ContourRow.swift` — the Layer Style Contour row (presets, Custom… popover over `CurveEditorView`, Anti-aliased) and `PaneRows.range`.
-- `LayerStyleSheetController.swift` — Layer ▸ Layer Style's sheet; on a typed document it opens with a `PrecisionEditorCapture` and previews live at 16 bits (`PrecisionStylePreview`).
+- `LayerStyleSheetController.swift` — Layer ▸ Layer Style's sheet, fitted to each pane within its window (the pane scrolls past that); typed documents preview live (`PrecisionStylePreview`).
 - `LayerStylePane.swift` — the Layer Style sheet's pane contract (one pane at a time) and the row builders the nine effect panes and Blending Options compose from.
 - `LayerStyleKnockoutRows.swift` — Blending Options' Knockout popup and Blend Interior Effects as Group checkbox, with their identifiers; the same rows at 8 and 16 bits.
 - `BlendIfPane.swift` — Blending Options ▸ Blend If: a channel popup over two split-slider ramps ("This Layer", "Underlying"), each a four-handle `BlendIfRampView`.
@@ -365,7 +365,7 @@ Detail belongs in the source file's own header comment.
 - `InnerShadowPane.swift` — Layer Style ▸ Inner Shadow: the drop shadow's controls with Choke in place of Spread and no knock-out.
 - `OuterGlowPane.swift` — Layer Style ▸ Outer Glow: a halo outside the shape, every control a `PaneRows` row bound to the effect.
 - `InnerGlowPane.swift` — Layer Style ▸ Inner Glow: a glow inside the shape from the edge or the centre, with its own blend mode (Screen by default), opacity and colour.
-- `BevelEmbossPane.swift` — Layer Style ▸ Bevel & Emboss: structure (style, technique, depth, direction, size, soften) and the light (angle, altitude, Use Global Light).
+- `BevelEmbossPane.swift` — Layer Style ▸ Bevel & Emboss: structure, the light (angle, altitude, Use Global Light), highlight and shadow; Contour and Texture rows show while their checkbox is on.
 - `SatinPane.swift` — Layer Style ▸ Satin: two copies of the blurred shape pushed apart along Angle by Distance, combined where exactly one covers (Invert shows the complement).
 - `ColorOverlayPane.swift` — Layer Style ▸ Color Overlay: the shape filled with one colour at the overlay's own blend mode and opacity, never the layer's.
 - `GradientOverlayPane.swift` — Layer Style ▸ Gradient Overlay: blend mode, opacity, every stop and Reverse, Style with Align with Layer, Angle, Scale.
@@ -770,7 +770,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+ClippingOverlay.swift` / `ImageCanvasView+ClippingOverlay.swift` — View ▸ Show Clipping (⌥⌘J). No MCP twin: an app-wide view preference.
 - `AdjustmentPreset.swift` / `AdjustmentPresetControl.swift` / `AgentServer+AdjustmentPresets.swift` / `AgentCatalog+AdjustmentPresets.swift` — the adjustment-preset user library, Preset popup, MCP.
 - `StylePreset.swift` / `StylePresetThumbnail.swift` — style presets: model, codec, library (built-ins, groups, `.asl` import/export, apply/merge), swatch render + cache.
-- `StylesPanelController.swift` / `NewStyleSheetController.swift` / `EditorViewController+StylePresets.swift` — Window ▸ Styles: the grid panel, New Style…, export, apply.
+- `StylesPanelController.swift` / `NewStyleSheetController.swift` / `EditorViewController+StylePresets.swift` — Window ▸ Styles: the named-swatch grid panel, New Style…, export, apply.
 - `AgentServer+StylePresets.swift` / `AgentCatalog+StylePresets.swift` — the seven style-preset MCP tools and their catalog entries.
 - `AgentServer+BrushPresets.swift` / `AgentCatalog+BrushPresets.swift` — the five brush-preset MCP tools and their catalog entries.
 - `AgentServer+Patterns.swift` / `AgentCatalog+Patterns.swift` — `define_pattern` and the four pattern-library MCP tools, and their catalog entries.

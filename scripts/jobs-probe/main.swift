@@ -613,6 +613,15 @@ do {
         ("zoom ladder steps", verifyZoomLadderSteps),
         ("rulers toggle keeps canvas", verifyRulersToggleKeepsCanvas),
         ("ruler label ink", verifyRulerLabelInk),
+        // The Layer Style sheet's fit and re-fit (layer_style_fit.swift), and the Styles,
+        // Snapshots and Layer Comps panels' widths, captions, first frame and swatch scale
+        // (panel_layout.swift).
+        ("layer style sheet fit", verifyLayerStyleSheetFit),
+        ("layer style sheet refit", verifyLayerStyleSheetRefit),
+        ("styles panel first show", verifyStylesPanelFirstShow),
+        ("styles panel captions", verifyStylesPanelCaptions),
+        ("style swatch scale", verifyStyleSwatchScale),
+        ("panel minimum widths", verifyPanelMinimumWidths),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

@@ -105,8 +105,7 @@ let panels: [String: PanelSpec] = [
     }, window: { $0.document?.historyWindowController?.window }),
     // Opened by `open_command_palette` (actions.swift), which types its query.
     "command_palette": PanelSpec(show: nil, window: { _ in CommandPaletteWindowController.shared.window }),
-    // Window ▸ Snapshots…, widened to its own minimum width: it is built narrower, which cuts
-    // its row of six buttons.
+    // Window ▸ Snapshots….
     "snapshots": PanelSpec(show: { context in
         let editor = try context.requireEditor()
         let document = try context.requireDocument()
@@ -114,9 +113,6 @@ let panels: [String: PanelSpec] = [
         document.snapshotsWindowController = controller
         guard let window = controller.window else { throw ProbeFailure(description: "no Snapshots window") }
         try showBehind(window) { editor.showSnapshots(nil) }
-        var frame = window.frame
-        frame.size.width = max(frame.width, window.minSize.width)
-        window.setFrame(frame, display: true)
     }, window: { $0.document?.snapshotsWindowController?.window }),
     // File ▸ Recover Unsaved Work…, with its first copy chosen as a person would before
     // Recover Copy (the buttons that act on a copy are disabled until one is). The coordinator
@@ -132,8 +128,7 @@ let panels: [String: PanelSpec] = [
         }
         tables[0].selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     }, window: { _ in recoveryWindow() }),
-    // Window ▸ Layer Comps…, widened to its own minimum width: it is built narrower, which cuts
-    // its row of seven buttons.
+    // Window ▸ Layer Comps….
     "layer_comps": PanelSpec(show: { context in
         let editor = try context.requireEditor()
         let document = try context.requireDocument()
@@ -141,14 +136,9 @@ let panels: [String: PanelSpec] = [
         document.layerCompsWindowController = controller
         guard let window = controller.window else { throw ProbeFailure(description: "no Layer Comps window") }
         try showBehind(window) { editor.showLayerComps(nil) }
-        var frame = window.frame
-        frame.size.width = max(frame.width, window.minSize.width)
-        window.setFrame(frame, display: true)
     }, window: { $0.document?.layerCompsWindowController?.window }),
     // Window ▸ Styles. The panel is app-wide and floats; it is shown at the normal level, so it
-    // stays behind every other app's windows, and its level is put back at teardown. It is
-    // widened to hold its button bar with a margin: built at 300 pt, the bar ends flush with its
-    // right edge.
+    // stays behind every other app's windows, and its level is put back at teardown.
     "styles": PanelSpec(show: { context in
         let controller = StylesPanelController.shared
         guard let window = controller.window else { throw ProbeFailure(description: "no Styles panel") }
@@ -161,14 +151,6 @@ let panels: [String: PanelSpec] = [
         window.hidesOnDeactivate = false
         window.level = .normal
         try showBehind(window) { controller.show() }
-        guard let content = window.contentView, let bar = descendants(content).compactMap({ $0 as? NSStackView })
-                .first(where: { buttons($0).contains { $0.title == "Export Styles…" } }) else {
-            throw ProbeFailure(description: "the Styles panel has no button bar")
-        }
-        let wanted = bar.fittingSize.width + 2 * bar.frame.minX
-        var frame = window.frame
-        frame.size.width = max(frame.width, ceil(wanted))
-        window.setFrame(frame, display: true)
     }, window: { _ in StylesPanelController.shared.window }),
     // File ▸ Automate ▸ Actions…: the app-wide library window, on the run's private Actions
     // folder (`save_action` writes into it).

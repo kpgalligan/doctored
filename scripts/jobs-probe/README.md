@@ -1529,6 +1529,23 @@ Levels changed and cancelled at once delivers no preview after Cancel.
 layer, Gaussian Blur, a new Solid Color fill layer and Liquify to carry the card's heading.
 "sheet hugs content" requires the Solid Color fill layer sheet (under 240 pt), Feather and Levels
 (at most 668 pt) to be their content's fitting height.
+"layer style sheet fit" (`layer_style_fit.swift`) opens the Layer Style sheet on Bevel & Emboss
+over a 1280 × 720 pt window and requires its fitting height, at most 668 pt, an unscrolled pane
+and the Contour and Texture rows hidden; Contour on shows Range within 668 pt, Texture on shows
+its rows with the pane scrolling, both off give back the opening height, and over a 1280 × 1000
+pt window both on fit within 948 pt. "layer style sheet refit" requires a sheet opened on Bevel & Emboss
+to take the height of one opened directly on Drop Shadow, then Blending Options, then its own as
+the checklist switches, its centre unmoved and no history entry after Cancel, and a Stroke's and
+an Outer Glow's Gradient fill to grow the sheet unscrolled and Color to give the height back.
+"styles panel first show" (`panel_layout.swift`) requires the Styles panel, with no saved frame,
+to hold its button bar and both margins and to open with its right edge on the document
+content's and its top on the content's top less the options bar, to keep a frame it was moved
+to and save it, and `firstFrame` to stay inside the visible frame; a repeat checks only that the
+frame is kept. "styles panel captions" requires a swatch to name its preset in one truncated
+line under the 52 pt square, the full name as the tooltip. "style swatch scale" requires a style
+reaching 89 px to be drawn within a mean 3 levels of the probe's own render at 24/89 and over 3
+from its own sizes, and Hairline Frame at its own sizes. "panel minimum widths" requires
+Snapshots and Layer Comps to be built at least their minimum width with every button whole.
 
 `view_framing.swift`'s five cases start with the rulers off and restore the view preference.
 "opening fit after frame change" sets a 2400 x 1600 window's frame after its controller's init,

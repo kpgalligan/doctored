@@ -21,6 +21,11 @@ import AppKit
 /// each; only the Blending Options pane lives here. The checklist rows and the
 /// instance bar are `LayerStyleList.swift`'s.
 ///
+/// The sheet is as tall as the pane it shows, up to what its window holds
+/// (`LiquifySheetController.sheetRoom`); past that the pane scrolls. It
+/// re-fits about its own centre whenever its height changes: a pane switch, a
+/// pane showing or hiding rows of its own, a status line (`refitSheet`).
+///
 /// A repeating kind (Drop Shadow, Inner Shadow, Stroke, Color Overlay,
 /// Gradient Overlay) shows one row per instance, TOP first (the instance that
 /// draws on top), or one unchecked row when it has none; its "+" adds a copy
@@ -40,8 +45,9 @@ final class LayerStyleSheetController: NSViewController {
     private static let cardWidth: CGFloat = 640
     private static let listWidth: CGFloat = 176
     private static let paneWidth: CGFloat = 404
-    /// Tall enough for the nine-row Drop Shadow pane, so switching panes
-    /// normally leaves the sheet's height alone; a taller pane still grows it.
+    /// The floor that keeps the short panes at one height (tall enough for the
+    /// nine-row Drop Shadow pane); the pane host is otherwise its pane's
+    /// height, up to the room (`refitSheet`).
     private static let paneMinHeight: CGFloat = 320
 
     private let document: ImageDocument
@@ -86,7 +92,13 @@ final class LayerStyleSheetController: NSViewController {
     private let instanceBar = LayerStyleInstanceBar()
     private var effectPanes: [Row: LayerStylePane] = [:]
     private var blendingPane: BlendingOptionsPane?
-    private let paneHost = NSView()
+    /// The pane host: the visible pane in a flipped document, scrolled only
+    /// when the pane is taller than the room.
+    private let paneScroll = NSScrollView()
+    private let paneDocument = PaneScrollDocument()
+    /// The pane host's height, set by `refitSheet`.
+    private lazy var paneHeight: NSLayoutConstraint =
+        paneScroll.heightAnchor.constraint(equalToConstant: Self.paneMinHeight)
     private var visiblePane: LayerStylePane?
     /// The typed publish path's refusal, shown IN the sheet (the deleted
     /// Blend If sheet's shape): a refused Apply must not tear the sheet down
@@ -159,6 +171,7 @@ final class LayerStyleSheetController: NSViewController {
         let isNote = message == PrecisionStylePreview.reducedStatus
         status.textColor = isNote ? DS.textMuted : .systemRed
         status.stringValue = message
+        refitSheet()
     }
 
     @available(*, unavailable)
@@ -177,17 +190,23 @@ final class LayerStyleSheetController: NSViewController {
         instanceBar.onDown = { [weak self] in self?.moveSelectedInstance(by: -1) }
         instanceBar.onRemove = { [weak self] in self?.removeSelectedInstance() }
 
-        paneHost.translatesAutoresizingMaskIntoConstraints = false
-        paneHost.widthAnchor.constraint(equalToConstant: Self.paneWidth).isActive = true
-        paneHost.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.paneMinHeight)
-            .isActive = true
-        // Low priority: the host settles at the minimum unless a pane needs
-        // more, which keeps the height determinate.
-        let preferred = paneHost.heightAnchor.constraint(equalToConstant: Self.paneMinHeight)
-        preferred.priority = .defaultLow
-        preferred.isActive = true
+        paneScroll.translatesAutoresizingMaskIntoConstraints = false
+        paneScroll.hasVerticalScroller = true
+        paneScroll.autohidesScrollers = true
+        paneScroll.borderType = .noBorder
+        paneScroll.drawsBackground = false
+        paneScroll.setAccessibilityIdentifier("layer-style.pane")
+        paneDocument.translatesAutoresizingMaskIntoConstraints = false
+        paneScroll.documentView = paneDocument
+        NSLayoutConstraint.activate([
+            paneScroll.widthAnchor.constraint(equalToConstant: Self.paneWidth),
+            paneHeight,
+            paneDocument.topAnchor.constraint(equalTo: paneScroll.contentView.topAnchor),
+            paneDocument.leadingAnchor.constraint(equalTo: paneScroll.contentView.leadingAnchor),
+            paneDocument.trailingAnchor.constraint(equalTo: paneScroll.contentView.trailingAnchor),
+        ])
 
-        let right = NSStackView(views: [instanceBar, paneHost])
+        let right = NSStackView(views: [instanceBar, paneScroll])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 8
@@ -426,18 +445,51 @@ final class LayerStyleSheetController: NSViewController {
         }
     }
 
+    /// Shows `pane` from its top, the document exactly its height, then
+    /// re-fits the sheet; a pane taller than the room flashes its scroller.
     private func showPane(_ pane: LayerStylePane) {
         visiblePane?.view.removeFromSuperview()
         visiblePane = pane
         let paneView = pane.view
         paneView.translatesAutoresizingMaskIntoConstraints = false
-        paneHost.addSubview(paneView)
+        paneDocument.addSubview(paneView)
         NSLayoutConstraint.activate([
-            paneView.topAnchor.constraint(equalTo: paneHost.topAnchor),
-            paneView.leadingAnchor.constraint(equalTo: paneHost.leadingAnchor),
-            paneView.trailingAnchor.constraint(lessThanOrEqualTo: paneHost.trailingAnchor),
-            paneView.bottomAnchor.constraint(lessThanOrEqualTo: paneHost.bottomAnchor),
+            paneView.topAnchor.constraint(equalTo: paneDocument.topAnchor),
+            paneView.leadingAnchor.constraint(equalTo: paneDocument.leadingAnchor),
+            paneView.trailingAnchor.constraint(lessThanOrEqualTo: paneDocument.trailingAnchor),
+            paneView.bottomAnchor.constraint(equalTo: paneDocument.bottomAnchor),
         ])
+        paneScroll.contentView.scroll(to: .zero)
+        paneScroll.reflectScrolledClipView(paneScroll.contentView)
+        refitSheet()
+        if paneView.fittingSize.height > paneHeight.constant + 0.5 {
+            paneScroll.flashScrollers()
+        }
+    }
+
+    /// Fits the sheet to its visible pane: the pane host takes the pane's
+    /// fitting height, up to the room the window holds less the rest of the
+    /// sheet (the pane scrolls past that), never under `paneMinHeight`. A sheet
+    /// already on screen takes its new height about its captured centre, so it
+    /// stays centred over its window; one not yet presented only sizes its view.
+    private func refitSheet() {
+        guard isViewLoaded, let pane = visiblePane else { return }
+        let window = view.window
+        let centre = window.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let paneFitting = pane.view.fittingSize.height
+        let chrome = view.fittingSize.height - paneHeight.constant
+        let room = LiquifySheetController.sheetRoom(in: window?.sheetParent ?? canvas?.window).height
+        paneHeight.constant = max(Self.paneMinHeight, min(paneFitting, room - chrome))
+        let fitting = view.fittingSize
+        guard let window, let centre else {
+            view.setFrameSize(NSSize(width: Self.cardWidth, height: fitting.height))
+            return
+        }
+        let content = window.contentRect(forFrameRect: window.frame)
+        guard abs(content.height - fitting.height) > 0.5 else { return }
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: fitting))
+        frame.origin = NSPoint(x: centre.x - frame.width / 2, y: centre.y - frame.height / 2)
+        window.setFrame(frame, display: true, animate: false)
     }
 
     // MARK: - Panes
@@ -597,7 +649,8 @@ final class LayerStyleSheetController: NSViewController {
             globalLight: light, canvasSize: baseDoc?.canvasSize ?? .zero,
             // A Grayscale document's effects take its own list (#1 phase 2d).
             blendModes: isGray ? baseDoc.map { GrayDocument.effectModes(for: $0) }
-                : isFloat ? FloatDocument.effectModes : nil)
+                : isFloat ? FloatDocument.effectModes : nil,
+            relayout: { [weak self] in self?.refitSheet() })
     }
 
     /// A global-light edit from a pane's Angle/Altitude slider. The pane
@@ -722,6 +775,7 @@ final class LayerStyleSheetController: NSViewController {
                 canvas?.previewImage = nil
                 status.textColor = .systemRed
                 status.stringValue = error.localizedDescription
+                refitSheet()
             }
             return
         }
@@ -819,5 +873,20 @@ private final class BlendingOptionsPane: NSObject, LayerStylePane {
     func reload() {
         rows.forEach { $0.reload() }
         blendIfPane.reload()
+    }
+}
+
+/// The pane host's scroll document: flipped, so a pane starts at the top of
+/// the host.
+private final class PaneScrollDocument: NSView {
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("PaneScrollDocument does not support NSCoder")
     }
 }

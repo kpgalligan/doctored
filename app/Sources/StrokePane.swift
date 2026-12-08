@@ -55,6 +55,7 @@ final class StrokePane: NSObject, LayerStylePane {
                     if value == "pattern", $0.patternFill == nil { $0.patternFill = PatternFill() }
                 }
                 fillRows.apply(binding.read())
+                context.relayout()
             })
         let color = PaneRows.slotColor(
             "Color:",

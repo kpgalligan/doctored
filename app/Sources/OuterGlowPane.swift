@@ -3,7 +3,8 @@ import AppKit
 /// Layer Style > Outer Glow: a halo around the shape, outside only. Every
 /// control is a `PaneRows` row bound straight to the effect (the
 /// `DropShadowPane` pattern). A glow has no direction, so there is no Angle
-/// or Use Global Light row and the context goes unread; Spread is the
+/// or Use Global Light row and the context gives only its blend modes and
+/// `relayout` (a Fill change re-fits the sheet); Spread is the
 /// fraction of Size that is hard growth (the rest is blur), as in the
 /// Drop Shadow pane. The Fill rows (colour or gradient) and Jitter are
 /// `GlowFillRows`, shared with the Inner Glow pane.
@@ -21,7 +22,7 @@ final class OuterGlowPane: NSObject, LayerStylePane {
             "Opacity:",
             get: { binding.read().opacity },
             set: { value in binding.update { $0.opacity = value } })
-        let fill = GlowFillRows(binding: binding)
+        let fill = GlowFillRows(binding: binding, relayout: context.relayout)
         self.fill = fill
         let spread = PaneRows.percent(
             "Spread:",

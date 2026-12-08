@@ -19,7 +19,8 @@ extension InnerGlowEffect: GlowFillEffect {}
 /// The editor shows no midpoints and a preset brings no Smoothness: a glow's
 /// gradient keeps its stops alone, the core resetting every other key and
 /// every stop's midpoints. The rows the current fill does not use are hidden
-/// (the `StrokePane` pattern). Jitter only scatters a gradient but stays
+/// (the `StrokePane` pattern), and a Fill change calls `relayout` (the pane
+/// context's) so the sheet re-fits. Jitter only scatters a gradient but stays
 /// visible in both fills, so a colour glow's stored Jitter can be seen and
 /// cleared. Choosing Gradient on a glow that has none seeds Foreground to
 /// Transparent: the glow's colour at 100 % to the same colour at 0 %, which
@@ -30,7 +31,7 @@ final class GlowFillRows<E: GlowFillEffect> {
     private let binding: EffectBinding<E>
     private let toggle: GlowFillSwitch
 
-    init(binding: EffectBinding<E>) {
+    init(binding: EffectBinding<E>, relayout: @escaping () -> Void) {
         self.binding = binding
         // The switch exists before the rows so the Fill popup's closure can
         // reach it; it learns the grid in `attach`.
@@ -51,6 +52,7 @@ final class GlowFillRows<E: GlowFillEffect> {
                 toggle.apply(binding.read())
                 // A gradient just seeded from the colour shows its stops.
                 toggle.stops?.reload()
+                relayout()
             })
         let color = PaneRows.slotColor(
             "Color:",
