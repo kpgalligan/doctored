@@ -8,9 +8,10 @@ Hue/Saturation layer") over the window; it previews the whole stack as each cont
 adds the layer on Apply, named Hue/Saturation, with a reveal-all mask. The Range pop-up
 (`hue-saturation-range`) picks Master or one of six bands; with a band picked, the Hue,
 Saturation and Lightness sliders write that band only, and the band's Center, Inner and Falloff
-rows appear below Colorize (factory: the band's centre, 15 degrees flat each side, a 30 degree
-ramp). The Hue slider spans -180...180 degrees on a 180 pt slider, so -135 is about 60 pt of
-knob travel, far past the driver's 10 pt nudge.
+rows below Colorize, greyed on Master, are enabled (factory: the band's centre, 15 degrees flat
+each side, a 30 degree ramp); the hue strip under Range shows the band on the spectrum. The Hue
+slider spans -180...180 degrees on a 180 pt slider, so -135 is about 60 pt of knob travel, far
+past the driver's 10 pt nudge.
 
 The photo is red-umbrella.jpg (Gabriel Santiago on Unsplash, picsum 797), 5000 x 3333: a red
 umbrella at night, green bokeh in trees behind it, a few red and orange lights. Checked over MCP
@@ -22,11 +23,11 @@ left turn blue with it. An
 edit_adjustment_layer on this photo takes 0.65 s, so the sheet's preview steps rather than
 glides during the drag, and the slide ends with a hold.
 
-The sheet is 420 x 331 pt on Master and 420 x 415 pt with a band picked (take 1's dialog
-record). macOS 26 centres it in the window, so it grows both ways and its top moves up 42 pt
-when Reds is chosen, and a move after the `choose` follows the pop-up. Centred, it covers the
-right part of the umbrella's lit top whatever the window size, and the canvas's clip view
-keeps a fitted photo centred, so no `view` can slide the umbrella clear. The take records
+The sheet's view is 420 x 435 pt on Master and with a band picked alike (the jobs probe's
+"hue saturation layout"), so it neither grows nor moves when Reds is chosen, and the pop-up
+stays under the pointer after the `choose`. macOS 26 centres it in the window. Centred, it
+covers the right part of the umbrella's lit top whatever the window size, and the canvas's clip
+view keeps a fitted photo centred, so no `view` can slide the umbrella clear. The take records
 1600 x 900 pt of content (`content`), where the sheet covers the least of it; the umbrella's
 left half shows the change while the sheet is up, and Apply shows all of it.
 
@@ -90,8 +91,8 @@ def beats(width, height):
                 {"cue": "Set Range", "lead": 0.4},
                 {"action": "choose", "target": {"id": "hue-saturation-range"}, "item": "Reds",
                  "settle": 0.5},
-                # The sheet grows and re-centres, so the pop-up moves up from under the
-                # pointer; follow it, resting right of its title.
+                # The sheet holds still (the band's rows are enabled, not added), so this
+                # only rests the pointer right of the pop-up's title.
                 {"action": "move", "target": {"id": "hue-saturation-range", "at": [0.88, 0.6]},
                  "glide": 0.4, "settle": 0.3},
             ],

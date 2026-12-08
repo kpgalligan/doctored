@@ -178,10 +178,7 @@ final class CurvesAdjustmentSheetController: NSViewController {
         channelPopup.action = #selector(channelChanged(_:))
         channelPopup.setAccessibilityIdentifier("curves-channel")
 
-        let channelRow = NSStackView(views: [fieldLabel("Channel:"), channelPopup])
-        channelRow.orientation = .horizontal
-        channelRow.alignment = .centerY
-        channelRow.spacing = 8
+        let channelRow = cardRow(label: "Channel:", control: channelPopup)
         channelRow.isHidden = scalarTarget || document.doc?.isGray == true
 
         curveView.points = channelPoints[channel] ?? CurvePoint.identity
@@ -222,10 +219,7 @@ final class CurvesAdjustmentSheetController: NSViewController {
         editModeControl.action = #selector(editModeChanged(_:))
         editModeControl.setAccessibilityIdentifier("curves-edit-mode")
         editModeControl.font = DS.sans(12)
-        let modeRow = NSStackView(views: [fieldLabel("Edit:"), editModeControl])
-        modeRow.orientation = .horizontal
-        modeRow.alignment = .centerY
-        modeRow.spacing = 8
+        let modeRow = cardRow(label: "Edit:", control: editModeControl)
         mapNoteLabel.font = DS.sans(NSFont.smallSystemFontSize)
         mapNoteLabel.textColor = DS.textMuted
         // The under-row is pinned to the plot's width; the note wraps in
@@ -241,8 +235,10 @@ final class CurvesAdjustmentSheetController: NSViewController {
         let fineControls = curveView.fineControls(native: document.doc.isHighDepth)
         showMapState(channelMaps != nil)
 
+        // Every channel at identity is empty params: a destructive or new dialog opens there.
         let presets = AdjustmentPresetControl(
-            op: .curves, cmyk: cmyk, current: { [weak self] in self?.currentParams() ?? [:] },
+            op: .curves, cmyk: cmyk, startsCustom: !currentParams().isEmpty,
+            current: { [weak self] in self?.currentParams() ?? [:] },
             load: { [weak self] in self?.loadPreset($0) })
         presetControl = presets
         let targeted = NSButton(

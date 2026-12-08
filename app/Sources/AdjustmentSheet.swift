@@ -51,6 +51,11 @@ class AdjustmentSheet: NSViewController {
     /// chosen in the sheet (`load(_:)`) replaces it, keeping the
     /// sheet's own evaluation; subclasses read it only in `loadState()`.
     private(set) var initial: AdjustmentLayerPayload
+    /// True while `loadState()` reads the payload the sheet opened on: init's load, and
+    /// `opensOffDefault()`'s restore of it. A rule that holds only for the layer the sheet
+    /// opened on reads it (Brightness/Contrast's older layer); every later load, a saved preset
+    /// or Default, runs with it false.
+    private(set) var loadingOpeningPayload = true
     /// The Photoshop preset a `.create` sheet was opened on (Layer ▸ New
     /// Adjustment Layer ▸ From Photoshop Preset…); nil in every other mode
     /// and for a preset of another op.
@@ -144,6 +149,7 @@ class AdjustmentSheet: NSViewController {
             self?.canvas?.previewImage = cgImage
         }
         loadState()
+        loadingOpeningPayload = false
     }
 
     @available(*, unavailable)
@@ -153,9 +159,11 @@ class AdjustmentSheet: NSViewController {
 
     // MARK: - Subclass hooks
 
-    /// Reads every control value from `initial`. The base calls it once at
-    /// the end of `init` and again from `load(_:)`, so it is the ONE place a
-    /// subclass reads `initial` into its state.
+    /// Reads every control value from `initial`. The base calls it at the
+    /// end of `init`, from `load(_:)`, and twice more in `opensOffDefault()`
+    /// (Default's payload, then the opening one again), so it is the ONE
+    /// place a subclass reads `initial` into its state, and it reads nothing
+    /// else but the mode and `loadingOpeningPayload`.
     func loadState() {}
 
     /// The 8-bit destructive op Apply runs and the preview shows. The
@@ -219,15 +227,41 @@ class AdjustmentSheet: NSViewController {
     /// the sheet keeps its own evaluation, re-reads its state,
     /// rebuilds its controls and re-previews.
     func load(_ payload: AdjustmentLayerPayload) {
+        initial = loadable(payload)
+        loadState()
+        installContent()
+        valuesChanged()
+    }
+
+    /// `payload` as `load(_:)` opens it: its params without an evaluation, and for a calibrated
+    /// op the sheet's own.
+    private func loadable(_ payload: AdjustmentLayerPayload) -> AdjustmentLayerPayload {
         var next = AdjustmentLayerPayload(op: op, params: payload.params)
         next.params.removeValue(forKey: "evaluation")
         if CalibratedAdjustment.supports(op.rawValue), let kept = initial.params["evaluation"] {
             next.params["evaluation"] = kept
         }
-        initial = next
+        return next
+    }
+
+    /// Whether the values the sheet opened on differ from what the Preset popup's Default
+    /// entry loads: the Preset row's start state, Custom when they differ. The Default values
+    /// are read by loading Default's payload (`loadable` of empty params) into the state and
+    /// asking `currentParams()`; then the opening payload is loaded back as the opening load,
+    /// so the state is the one the controls were built from. Called once, after the controls
+    /// are built (`currentParams()` may read them).
+    private func opensOffDefault() -> Bool {
+        let opened = currentParams()
+        let opening = initial
+        loadingOpeningPayload = false
+        initial = loadable(AdjustmentLayerPayload(op: op, params: [:]))
         loadState()
-        installContent()
-        valuesChanged()
+        let defaults = currentParams()
+        initial = opening
+        loadingOpeningPayload = true
+        loadState()
+        loadingOpeningPayload = false
+        return !AdjustmentSchema.sameEffect(opened, defaults, for: op)
     }
 
     /// Puts a fresh `makeContent()` into the host. The bound actions of the
@@ -254,7 +288,8 @@ class AdjustmentSheet: NSViewController {
     // MARK: - House rows
 
     /// The house slider row: a 180 pt continuous slider between the 106 pt
-    /// trailing label column and a 52 pt mono readout. `value`, the range
+    /// trailing label column and a 52 pt mono readout, left-aligned so the
+    /// value sits beside its slider. `value`, the range
     /// and what `onChange` receives are all in the SAME space, so a mapped
     /// slider (a log-feel gamma) maps inside its own closures.
     func sliderRow(
@@ -265,7 +300,7 @@ class AdjustmentSheet: NSViewController {
         let readout = NSTextField(labelWithString: format(value))
         readout.font = DS.mono(12)
         readout.textColor = DS.textMuted
-        readout.alignment = .right
+        readout.alignment = .left
         readout.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
         let slider = NSSlider(
@@ -380,14 +415,19 @@ class AdjustmentSheet: NSViewController {
         installContent()
         var body: NSView = contentHost
         if AdjustmentPresetLibrary.supportedOps.contains(op) {
+            // A new dialog opens on the op's defaults, so only a reopened layer or a
+            // Photoshop preset can start off them.
+            let reopened: Bool
+            if case .edit = mode { reopened = true } else { reopened = preset != nil }
             let control = AdjustmentPresetControl(
-                op: op, current: { [weak self] in self?.currentParams() ?? [:] },
+                op: op, startsCustom: reopened && opensOffDefault(),
+                current: { [weak self] in self?.currentParams() ?? [:] },
                 load: { [weak self] in self?.load($0) })
             presetControl = control
             let stack = NSStackView(views: [control.row, contentHost])
             stack.orientation = .vertical
             stack.alignment = .leading
-            stack.spacing = 12
+            stack.spacing = 10
             body = stack
         }
         view = makeSheetView(

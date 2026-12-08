@@ -25,6 +25,8 @@ struct HistogramBins {
     let exactShadow: Double?
     let exactHighlight: Double?
     let completeEndpoints: Bool
+    /// The count a plot scales its bars by (`drawHistogram`): `robustPeak` over the four planes.
+    let plotPeak: Double
 
     init?(flat: [UInt32], total: UInt64, sampled: Bool,
           exactShadow: UInt32? = nil, exactHighlight: UInt32? = nil) {
@@ -43,14 +45,51 @@ struct HistogramBins {
         self.total = total; self.sampled = sampled
         self.exactShadow = exactShadow; self.exactHighlight = exactHighlight
         self.completeEndpoints = completeEndpoints
+        plotPeak = Self.robustPeak([red, green, blue, luma])
     }
 
     var shadowClipped: Double { exactShadow ?? max(red[0], green[0], blue[0]) }
     var highlightClipped: Double { exactHighlight ?? max(red[255], green[255], blue[255]) }
-    var plotPeak: Double {
-        let peak = [red, green, blue, luma].flatMap { $0[1...254] }.max() ?? 0
+
+    /// How far a bin may stand above its neighbourhood before it stops setting the peak.
+    private static let spikeRatio = 3.0
+    /// The neighbourhood's half-width: 4 bins each side, so 8 neighbours.
+    private static let neighbourReach = 4
+
+    /// The tallest inner bin (1...254) of any plane once each is capped at `spikeRatio` times the
+    /// median of its 8 neighbours. A smooth hill keeps its own height (a bin is never far above
+    /// the bins beside it), while a spike or a plateau up to 4 bins wide (a combed level, a
+    /// clipped run pushed inward by a black or white point) has at most 3 of its own bins among
+    /// any member's 8 neighbours, so the median is the ground beside it and the run is capped
+    /// near that ground, and the plot keeps the rest of the tones readable; the run draws to the
+    /// top, clamped. The neighbourhood is the 9 bins from
+    /// `max(1, min(i − 4, 246))`, `i` left out, so a bin near either end still has 8
+    /// neighbours inside 1...254 (the window shifts inward rather than shrinking, and a run
+    /// against bin 254 or bin 1 is capped too). The median of 8 is the mean of the middle two.
+    /// When every capped bin is 0 (a single isolated bin, nothing around it) the raw inner
+    /// maximum is used, and when the inner bins are all empty, the end bins (at least 1), as
+    /// before.
+    private static func robustPeak(_ planes: [[Double]]) -> Double {
+        let span = 2 * neighbourReach
+        var neighbours = [Double](repeating: 0, count: span)
+        var peak = 0.0
+        for plane in planes {
+            for bin in 1...254 {
+                let start = max(1, min(bin - neighbourReach, 254 - span))
+                var count = 0
+                for other in start...(start + span) where other != bin {
+                    neighbours[count] = plane[other]
+                    count += 1
+                }
+                neighbours.sort()
+                let median = (neighbours[span / 2 - 1] + neighbours[span / 2]) / 2
+                peak = max(peak, min(plane[bin], spikeRatio * median))
+            }
+        }
         if peak > 0 { return peak }
-        return max([red, green, blue, luma].flatMap { [$0[0], $0[255]] }.max() ?? 0, 1)
+        let inner = planes.flatMap { $0[1...254] }.max() ?? 0
+        if inner > 0 { return inner }
+        return max(planes.flatMap { [$0[0], $0[255]] }.max() ?? 0, 1)
     }
 }
 

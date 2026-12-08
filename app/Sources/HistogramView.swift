@@ -125,10 +125,14 @@ final class HistogramView: NSView {
 /// The plot itself, so the Curves editor draws the same picture inside its
 /// own `plotRect` without owning a subview.
 ///
-/// Bars scale by `bins.plotPeak` — the peak over bins 1...254, so one spike
-/// at pure black or pure white cannot flatten everything between them — and
-/// are clamped to the rect. The two end bins are instead reported by the
-/// clipping wedges at the top corners, which light when at least 0.1 % of
+/// Bars scale by `bins.plotPeak` and are clamped to the rect. The peak is
+/// robust (`HistogramBins.robustPeak`): a smooth hill draws unchanged, at its
+/// own height; a spike or plateau up to 4 bins wide, mid-range or against
+/// either end, is clipped and draws to the top instead of flattening every
+/// other tone; and bins 0 and 255 set it only when every inner bin is empty,
+/// so one spike at pure black or pure white cannot flatten everything between
+/// them. The two end bins are instead reported by the clipping wedges at the
+/// top corners, which light when at least 0.1 % of
 /// the counted pixels sit there: the same "enough pixels to matter"
 /// threshold Auto Tone clips by, so the warning and the automatic
 /// correction agree about what counts as clipped.

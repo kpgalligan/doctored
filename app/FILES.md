@@ -776,6 +776,7 @@ Detail belongs in the source file's own header comment.
 - `CalibratedAdjustment.swift` — the persisted evaluation choice for Exposure and White Balance; Adjustment Options… offers Switch to Legacy sRGB Evaluation… where the core refuses.
 - `CurveEditor.swift` — Curves' model and graph: `CurvePoint` (the meta schema's [0, 255] space), `CurveChannel`, `CurvesMeta`, `NaturalCurve` (the spline) and `CurveEditorView`.
 - `HueSaturationSheet.swift` — the Hue/Saturation dialog: a range popup (Master and six hue bands) picks which part of the one params object the Hue/Saturation/Lightness trio writes.
+- `HueRangeStrip.swift` — Hue/Saturation's hue strip: the spectrum with the selected band's flat top and ramps, draggable, over the core's own result for each hue.
 - `ColorBalanceSheet.swift` — the Color Balance dialog: a Tone popup (Shadows, Midtones, Highlights) over three opposed-colour sliders, plus Preserve Luminosity.
 - `BlackAndWhiteSheet.swift` — the Black & White dialog: six hue-weight sliders plus a Tint checkbox and swatch, every parameter from `AdjustmentSchema`.
 - `PhotoFilterSheet.swift` — the Photo Filter dialog: the filter presets, the colour they select, Density and Preserve Luminosity.

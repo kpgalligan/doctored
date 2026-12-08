@@ -89,7 +89,7 @@ A tutorial shows the pointer travelling to a control, the menu or sheet opening,
   - A second point pressed at (192, 192) missed: the first drag had moved the curve there too. So a press names its input alone (DV-13).
   - `auto_zoom` over a sheet zoomed the photo out of the picture, and after Apply it followed the click into the canvas's corner. So a beat in a sheet says `zoom: False`, and zooms are planned only over the other beats, with a 1.2 s stay.
 - **macOS dims the window behind a sheet.** The live preview therefore reads darker while the Curves sheet is open, and the photo's change shows in full after Apply.
-- **The reopened sheet's Preset row read Default** for a custom curve: [#91](https://github.com/kpgalligan/doctored/issues/91).
+- **The reopened sheet's Preset row read Default** for a custom curve; it now opens on Custom when the layer's values differ from the op's defaults.
 
 ## Layer Masks segment
 

@@ -40,11 +40,8 @@ final class DevelopFilterPresetControl: NSObject {
         popup.autoenablesItems = false
         popup.setAccessibilityIdentifier("develop-filter-preset-popup")
         popup.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
-        let stack = NSStackView(views: [fieldLabel("Preset:"), popup])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        row = stack
+        // The house label and control columns, as the slider rows below use.
+        row = cardRow(label: "Preset:", control: popup)
         super.init()
         popup.target = self
         popup.action = #selector(popupChanged(_:))

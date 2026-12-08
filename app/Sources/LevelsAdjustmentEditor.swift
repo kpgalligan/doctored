@@ -229,10 +229,7 @@ final class LevelsAdjustmentEditor: NSViewController {
         channelPopup.target = self
         channelPopup.action = #selector(channelChanged(_:))
         channelPopup.setAccessibilityIdentifier("levels-channel")
-        let channelRow = NSStackView(views: [fieldLabel("Channel:"), channelPopup])
-        channelRow.orientation = .horizontal
-        channelRow.alignment = .centerY
-        channelRow.spacing = 8
+        let channelRow = cardRow(label: "Channel:", control: channelPopup)
         channelRow.isHidden = scalarTarget || document.doc?.isGray == true
 
         let tone = toneGrid()
@@ -303,8 +300,11 @@ final class LevelsAdjustmentEditor: NSViewController {
         actionRow.spacing = 8
         actionRow.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
 
+        // A destructive or new dialog opens on the identity; a reopened layer or a Photoshop
+        // preset may not.
         let presets = AdjustmentPresetControl(
-            op: .levels, cmyk: cmyk, current: { [weak self] in self?.params ?? [:] },
+            op: .levels, cmyk: cmyk, startsCustom: !LevelsMeta.sameEffect(params, [:]),
+            current: { [weak self] in self?.params ?? [:] },
             load: { [weak self] in self?.loadPreset($0) })
         presetControl = presets
         // #1 phase 5: a CMYK document's Auto, Options… and eyedroppers, every mode.
@@ -389,7 +389,7 @@ final class LevelsAdjustmentEditor: NSViewController {
             slider.widthAnchor.constraint(equalToConstant: Self.toneSliderWidth).isActive = true
             readout.font = DS.mono(12)
             readout.textColor = DS.textMuted
-            readout.alignment = .right
+            readout.alignment = .left
             readout.widthAnchor.constraint(equalToConstant: 52).isActive = true
             return [fieldLabel(label), slider, readout]
         }

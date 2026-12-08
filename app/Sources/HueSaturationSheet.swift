@@ -3,10 +3,17 @@ import AppKit
 /// The Hue/Saturation dialog — the workhorse of the batch. A range popup
 /// (Master plus the six editable hue bands) chooses which part of the ONE
 /// params object the Hue / Saturation / Lightness trio writes into; a
-/// Colorize checkbox swaps that trio for its own three (hue 0…360,
-/// saturation 0…100, lightness ±100); and a selected band also shows where
-/// it sits on the wheel — Center, Inner and Falloff, the three numbers
-/// behind the core's band ramp.
+/// Colorize checkbox swaps that trio for its own three, Tint hue (0…360),
+/// Tint saturation (0…100) and Tint lightness (±100), named apart because
+/// they set a colour rather than shift one; and a selected band also shows
+/// where it sits on the wheel — Center, Inner and Falloff, the three numbers
+/// behind the core's band ramp. Under the range popup the hue strip
+/// (`HueRangeStrip`) draws the selected band on the spectrum, where it can be
+/// dragged, over the adjustment's result for every hue.
+///
+/// The sheet holds still: the two trios swap one for one, and the placement
+/// rows are always on screen, greyed (and reading "—" on Master) where they
+/// do nothing, so neither Range nor Colorize resizes it.
 ///
 /// Two rules the params follow, both worth stating because they are what
 /// keeps the meta small and a re-commit byte-stable:
@@ -48,15 +55,18 @@ final class HueSaturationSheet: AdjustmentSheet {
         var falloff: Double
     }
 
-    /// The grid rows this dialog shows and hides. `makeContent` builds them
-    /// once, in this order — the range popup (row 0, always shown), the
-    /// shift trio, Colorize's own trio, the Colorize checkbox (row 7, always
-    /// shown), then the selected band's placement — so a row's index is a
+    /// The grid rows this dialog shows, hides and greys. `makeContent` builds
+    /// them once, in this order — the range popup (row 0), the hue strip
+    /// (row 1), the shift trio, Colorize's own trio, the Colorize checkbox
+    /// (row 8), the selected band's placement (always shown, enabled for a
+    /// band), then Targeted Adjustment (row 12) — so a row's index is a
     /// constant.
     private enum Row {
-        static let edits = 1...3
-        static let colorize = 4...6
-        static let placement = 8...10
+        static let range = 0
+        static let strip = 1
+        static let edits = 2...4
+        static let colorize = 5...7
+        static let placement = 9...11
     }
 
     /// The schema's hue range is the half-open [0, 360) — 360 and 0 are the
@@ -78,10 +88,12 @@ final class HueSaturationSheet: AdjustmentSheet {
     /// Greyed rather than hidden while Colorize is on: a disabled control
     /// says "not in effect" without the rows below it jumping.
     private weak var rangePopup: NSPopUpButton?
+    private weak var strip: HueRangeStrip?
     /// The retuners for the six sliders the popup re-points: three edits,
-    /// three placements. Assigned in `makeContent`, in row order.
-    private var showEdit: [(Double) -> Void] = []
-    private var showPlacement: [(Double) -> Void] = []
+    /// three placements. Assigned in `makeContent`, in row order; nil shows
+    /// "—" and leaves the slider where it is.
+    private var showEdit: [(Double?) -> Void] = []
+    private var showPlacement: [(Double?) -> Void] = []
     /// Targeted Adjustment: the canvas monitor while the box is on,
     /// and the range and edits a drag started from (`x` is the press in
     /// window points, `windowX`).
@@ -146,19 +158,30 @@ final class HueSaturationSheet: AdjustmentSheet {
             "Lightness:", range: -100...100, value: edits.lightness * 100, format: percentText
         ) { [weak self] value in self?.edit { $0.lightness = value.rounded() / 100 } }
 
-        // Colorize's own three. They carry the same labels because only one
-        // trio is ever on screen, and they are separate parameters — the
-        // core reads `colorize_*` and ignores the shift controls entirely,
-        // so a user who unchecks the box gets their shift edit back.
+        // Colorize's own three, in the same rows' place: separate parameters
+        // the core reads instead of the shift controls (it ignores those
+        // entirely, so a user who unchecks the box gets their shift edit
+        // back). Their labels say they set the tint rather than shift a hue.
         let colorizeHueRow = sliderRow(
-            "Hue:", range: 0...Self.maxHue, value: colorizeHue, format: degreeText
-        ) { [weak self] value in self?.colorizeHue = value.rounded() }
+            "Tint hue:", range: 0...Self.maxHue, value: colorizeHue, format: degreeText
+        ) { [weak self] value in
+            self?.colorizeHue = value.rounded()
+            self?.refreshStrip()
+        }
         let colorizeSaturationRow = sliderRow(
-            "Saturation:", range: 0...100, value: colorizeSaturation * 100, format: percentText
-        ) { [weak self] value in self?.colorizeSaturation = value.rounded() / 100 }
+            "Tint saturation:", range: 0...100, value: colorizeSaturation * 100,
+            format: percentText
+        ) { [weak self] value in
+            self?.colorizeSaturation = value.rounded() / 100
+            self?.refreshStrip()
+        }
         let colorizeLightnessRow = sliderRow(
-            "Lightness:", range: -100...100, value: colorizeLightness * 100, format: percentText
-        ) { [weak self] value in self?.colorizeLightness = value.rounded() / 100 }
+            "Tint lightness:", range: -100...100, value: colorizeLightness * 100,
+            format: percentText
+        ) { [weak self] value in
+            self?.colorizeLightness = value.rounded() / 100
+            self?.refreshStrip()
+        }
 
         let colorizeRow = checkboxRow("Colorize", value: colorize) { [weak self] on in
             self?.setColorize(on)
@@ -190,13 +213,25 @@ final class HueSaturationSheet: AdjustmentSheet {
             retuner(falloffRow, degreeText),
         ]
 
+        let strip = HueRangeStrip(frame: .zero)
+        strip.onPlacementChanged = { [weak self] in self?.stripPlaced($0) }
+        self.strip = strip
+        let empty = NSGridCell.emptyContentView
         let grid = AdjustmentSheet.grid([
-            rangeRow, hueRow, saturationRow, lightnessRow,
+            rangeRow, [empty, strip, empty], hueRow, saturationRow, lightnessRow,
             colorizeHueRow, colorizeSaturationRow, colorizeLightnessRow,
             colorizeRow, centerRow, innerRow, falloffRow, targetedRow,
         ])
+        // The strip spans the slider and readout columns and fills them, so it
+        // follows their width and never sets it.
+        grid.mergeCells(
+            inHorizontalRange: NSRange(location: 1, length: 2),
+            verticalRange: NSRange(location: Row.strip, length: 1))
+        grid.cell(atColumnIndex: 1, rowIndex: Row.strip).xPlacement = .fill
         self.grid = grid
         updateVisibility()
+        if range == 0 { for show in showPlacement { show(nil) } }
+        refreshStrip()
         return grid
     }
 
@@ -231,12 +266,6 @@ final class HueSaturationSheet: AdjustmentSheet {
         if !bands.isEmpty { params["bands"] = bands }
         return params
     }
-
-    /// Colorize is the one control here whose meaning is not obvious from
-    /// the sliders it leaves on screen: it REPLACES the hue and saturation
-    /// of every pixel rather than shifting them, so the range popup and the
-    /// shift trio have nothing to do while it is on.
-    override var footnote: String { "Colorize replaces, not shifts" }
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
@@ -347,8 +376,8 @@ final class HueSaturationSheet: AdjustmentSheet {
         return bandEdits[range - 1]
     }
 
-    /// Master has no placement of its own; the popup hides those rows for
-    /// it, and this answers with the first band's so the accessor stays
+    /// Master has no placement of its own; its placement rows are greyed and
+    /// read "—", and this answers with the first band's so the accessor stays
     /// total (the factory 15°/30° pair when there is no band at all).
     private func placement(for range: Int) -> Placement {
         let index = max(range - 1, 0)
@@ -359,6 +388,7 @@ final class HueSaturationSheet: AdjustmentSheet {
     }
 
     private func edit(_ change: (inout Edits) -> Void) {
+        defer { refreshStrip() }
         guard range > 0 else {
             change(&master)
             return
@@ -368,6 +398,7 @@ final class HueSaturationSheet: AdjustmentSheet {
     }
 
     private func place(_ change: (inout Placement) -> Void) {
+        defer { refreshStrip() }
         guard range > 0, placements.indices.contains(range - 1) else { return }
         change(&placements[range - 1])
     }
@@ -381,29 +412,80 @@ final class HueSaturationSheet: AdjustmentSheet {
             let placement = self.placement(for: range)
             let values = [placement.center, placement.inner, placement.falloff]
             for (show, value) in zip(showPlacement, values) { show(value) }
+        } else {
+            for show in showPlacement { show(nil) }
         }
         updateVisibility()
+        refreshStrip()
     }
 
     private func setColorize(_ on: Bool) {
         colorize = on
         updateVisibility()
+        refreshStrip()
     }
 
-    /// Colorize takes the shift trio off the sheet and greys the range
-    /// popup: the core ignores both while it is on, so leaving them live
-    /// would promise an edit that does not happen. The placement rows
-    /// belong to a band and appear only when one is selected.
+    /// The strip dragged the selected band to `placement`: the same writer
+    /// the Center, Inner and Falloff sliders use, those sliders retuned, and
+    /// one preview.
+    private func stripPlaced(_ placement: HueRangeStrip.Placement) {
+        place {
+            $0 = Placement(
+                center: placement.center, inner: placement.inner, falloff: placement.falloff)
+        }
+        let values = [placement.center, placement.inner, placement.falloff]
+        for (show, value) in zip(showPlacement, values) { show(value) }
+        valuesChanged()
+    }
+
+    /// The strip shows the selected band (none on Master), dims under
+    /// Colorize, and redraws the adjustment's result for every hue.
+    private func refreshStrip() {
+        guard let strip else { return }
+        if range > 0 {
+            let placement = self.placement(for: range)
+            strip.placement = HueRangeStrip.Placement(
+                center: placement.center, inner: placement.inner, falloff: placement.falloff)
+        } else {
+            strip.placement = nil
+        }
+        strip.dimmed = colorize
+        strip.showAdjustment(currentParams())
+    }
+
+    /// Colorize swaps the shift trio for its own and greys the range popup:
+    /// the core ignores both while it is on, so leaving them live would
+    /// promise an edit that does not happen. The placement rows belong to a
+    /// band, so they are greyed on Master and under Colorize, and stay on
+    /// screen so the sheet never resizes.
     private func updateVisibility() {
         rangePopup?.isEnabled = !colorize
         for index in Row.edits { setRow(index, visible: !colorize) }
         for index in Row.colorize { setRow(index, visible: colorize) }
-        for index in Row.placement { setRow(index, visible: !colorize && range > 0) }
+        for index in Row.placement { setRow(index, enabled: !colorize && range > 0) }
     }
 
     private func setRow(_ index: Int, visible: Bool) {
         guard let grid = grid, index < grid.numberOfRows else { return }
         grid.row(at: index).isHidden = !visible
+    }
+
+    /// Enables or greys a house slider row (`CardControlRow.isEnabled`'s
+    /// colours): the slider, its label and its readout.
+    private func setRow(_ index: Int, enabled: Bool) {
+        guard let grid = grid, index < grid.numberOfRows else { return }
+        let row = grid.row(at: index)
+        for column in 0..<row.numberOfCells {
+            switch row.cell(at: column).contentView {
+            case let slider as NSSlider:
+                slider.isEnabled = enabled
+            case let label as NSTextField:
+                // Column 0 is the label, the last the readout.
+                label.textColor = enabled ? (column == 0 ? DS.textStrong : DS.textMuted) : DS.textFaint
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -421,13 +503,18 @@ private let percentText: (Double) -> String = { String(format: "%.0f%%", $0) }
 /// three sliders when the range popup moves rather than building a set per
 /// range — so it takes the two controls back out of the array. Setting the
 /// slider's value fires no action, which is what the caller wants: it
-/// retunes several rows and previews once at the end.
+/// retunes several rows and previews once at the end. nil (a placement row
+/// on Master, which has none) shows "—" and leaves the slider where it is.
 private func retuner(
     _ row: [NSView], _ format: @escaping (Double) -> String
-) -> (Double) -> Void {
+) -> (Double?) -> Void {
     let slider = row.compactMap { $0 as? NSSlider }.first
     let readout = row.compactMap { $0 as? NSTextField }.last
     return { value in
+        guard let value else {
+            readout?.stringValue = "—"
+            return
+        }
         slider?.doubleValue = value
         readout?.stringValue = format(value)
     }

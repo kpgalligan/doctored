@@ -5,6 +5,12 @@ import AppKit
 /// (shown once the controls move off the chosen entry), then Save Preset…,
 /// Rename Preset… and Delete Preset….
 ///
+/// The row opens on Default, or on Custom when the dialog says the values it
+/// opened on differ from Default's (`startsCustom`: a reopened layer or a
+/// Photoshop preset off the op's defaults); a new dialog opens on Default.
+/// The label and pop-up sit in the house label and control columns
+/// (`cardRow`), so they line up with the rows below.
+///
 /// Choosing Default or a preset hands its payload to `load` — the dialog
 /// replaces its controls and re-previews — and the popup then shows that
 /// entry; the dialog calls `markCustom()` on any later change. Save, Rename
@@ -29,22 +35,20 @@ final class AdjustmentPresetControl: NSObject {
     private enum Tag: Int { case defaults, preset, custom, save, rename, delete }
 
     init(
-        op: AdjustmentLayerOp, cmyk: Bool = false, current: @escaping () -> [String: Any],
+        op: AdjustmentLayerOp, cmyk: Bool = false, startsCustom: Bool = false,
+        current: @escaping () -> [String: Any],
         load: @escaping (AdjustmentLayerPayload) -> Void
     ) {
         self.op = op
         self.cmyk = cmyk
         self.current = current
         self.load = load
+        isCustom = startsCustom
         popup.font = DS.sans(13)
         popup.autoenablesItems = false
         popup.setAccessibilityIdentifier("adjustment-preset-popup")
         popup.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
-        let stack = NSStackView(views: [fieldLabel("Preset:"), popup])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        row = stack
+        row = cardRow(label: "Preset:", control: popup)
         super.init()
         popup.target = self
         popup.action = #selector(popupChanged(_:))

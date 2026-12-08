@@ -24,19 +24,14 @@ final class BrightnessContrastSheet: AdjustmentSheet {
     private var contrast = 0.0
     private var saturation = 0.0
     private var legacy = false
-    /// False until the first `loadState()`, the one that reads the payload
-    /// the sheet opened on.
-    private var didLoadOpeningState = false
 
     override func loadState() {
-        let opening = !didLoadOpeningState
-        didLoadOpeningState = true
         brightness = clamped(initial.number("brightness", default: 0))
         contrast = clamped(initial.number("contrast", default: 0))
         saturation = clamped(initial.number("saturation", default: 0))
         if initial.params["legacy"] != nil {
             legacy = initial.bool("legacy", default: true)
-        } else if opening, case .edit = mode {
+        } else if loadingOpeningPayload, case .edit = mode {
             // Only the layer the sheet opened on can be an older one. A
             // later load with no key is the Preset popup's Default (a saved
             // preset always carries the key), and Default is modern.

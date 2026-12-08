@@ -679,3 +679,13 @@ func cardPopupRow(
     row.addPopUp(titles: titles, selected: selected, onChange: onChange)
     return row
 }
+
+/// A labelled row around a control the caller builds, wires and owns (see `CardControlRow`):
+/// the house 106 pt right-aligned label, 12 pt, then `control` at its own width, so a dialog's
+/// own row (a preset pop-up, a channel pop-up) shares the label and control columns of the
+/// grid rows below it. The row's `isEnabled` reaches only its label.
+func cardRow(label: String, control: NSView) -> CardControlRow {
+    let row = CardControlRow(label: label)
+    row.addArrangedSubview(control)
+    return row
+}

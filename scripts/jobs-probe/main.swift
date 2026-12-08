@@ -479,6 +479,14 @@ do {
         ("levels dialog fit", verifyLevelsDialogFit),
         ("levels dialog sliders", verifyLevelsDialogSliders),
         ("fine entry", verifyFineEntry),
+        // The adjustment dialogs' Preset row on reopen, the histogram plots' peak and the rows'
+        // alignment (ui_adjustment_dialogs.swift); Hue/Saturation's steady layout and hue strip
+        // (ui_hue_saturation.swift).
+        ("adjustment preset reopen", verifyAdjustmentPresetReopen),
+        ("histogram plot peak", verifyHistogramPlotPeak),
+        ("adjustment row alignment", verifyAdjustmentRowAlignment),
+        ("hue saturation layout", verifyHueSaturationLayout),
+        ("hue saturation strip", verifyHueSaturationStrip),
         // #1: the CMYK document's Mode sheet, Channels panel and open routing.
         ("cmyk mode sheet", verifyCmykModeSheet),
         ("cmyk channels panel", verifyCmykChannelsPanel),
