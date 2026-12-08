@@ -278,7 +278,7 @@ The `tag` gives the copy `com.kgalligan.Doctored.demo-video.<tag>`; without one 
 take's own identifier, which a take clears and deletes, so an untagged check copy lost (and
 caused the loss of) another agent's preferences. Make a fresh copy after any Release rebuild,
 and hold the take lock (`with take.take_lock(): ...`) while it runs, so no take records
-beside it (#96). A background run posts no event: it can parse a story's runs (each with a bogus
+beside it. A background run posts no event: it can parse a story's runs (each with a bogus
 last step, so none starts) and resolve targets with `wait {until}`; clicks, menus and sheets
 need a take.
 

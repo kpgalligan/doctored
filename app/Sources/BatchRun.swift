@@ -249,6 +249,13 @@ final class BatchRun {
     /// interval during which files are being processed.
     private(set) static var active: BatchRun?
 
+    /// True only while `tick` is inside one file's `process(url, at:)`: the
+    /// batch's own open, play and deliver. `BackgroundWork.wait` keeps its
+    /// panel hidden then, since the Batch card's run pane (or `batch_status`)
+    /// already says which file is in flight. A wait between files — the
+    /// person's own filter during a headless `run_batch` — is not quiet.
+    private(set) static var processingFile = false
+
     /// The tools a caller may still reach while a batch runs — the ones they
     /// need precisely BECAUSE it is running.
     ///
@@ -354,9 +361,11 @@ final class BatchRun {
         // scoped API gives, and it is the honest scope: the assertion exists
         // to stop App Nap demoting an app that hogs its main thread in the
         // background, and the only main-thread work is inside a file.
+        BatchRun.processingFile = true
         let outcome = AppActivity.userInitiated("running the \(settings.action.name) batch") {
             process(url, at: position)
         }
+        BatchRun.processingFile = false
         report.files.append(outcome.result)
         if let halt = outcome.halt {
             report.stopped = halt

@@ -31,6 +31,12 @@ import AppKit
 // Select and Mask's Apply (`SelectionEssentials.run`) and its layer-mask output at both depths
 // (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`),
 // and HDR Toning's OK (`HdrToningRun.compute`, both of its waits).
+// While `BatchRun.processingFile` (a batch file's own open, play and deliver) a wait is quiet: its
+// panel is checked out hidden with no Cancel and never revealed, and there is no Esc monitor; the
+// run ends at a file boundary (the card's Stop, `cancel_batch`), and the wait's modal session drops
+// a click on the card's Stop ([#277](https://github.com/kpgalligan/doctored/issues/277)). Under
+// `BackgroundLaunch.keepsWindowsBehind`, right after `beginModalSession` (which raised the panel to
+// the modal-panel level and ordered it front) the panel goes back to `.normal` and is ordered back.
 // `JobProgressController`'s panel sets `window.animationBehavior = .none` before it is ordered in,
 // and that line is load-bearing: a titled `NSPanel`'s default appearance animation is a THREADED
 // `NSAnimation`, which parked one `-[NSAnimation _runBlocking]` thread on the user-interactive root
@@ -70,15 +76,27 @@ enum BackgroundWork {
         assert(Thread.isMainThread)
         let entered = ProcessInfo.processInfo.systemUptime
         let previousWaiting = isWaiting
+        // A batch file's own work is quiet: its panel stays hidden, with no
+        // Cancel and no Esc, because the Batch card's run pane (or
+        // `batch_status`) already shows the file in flight, and a run ends at
+        // a file boundary (Stop, `cancel_batch`).
+        let quiet = BatchRun.processingFile
         let panel = JobProgressController.checkout(title: title,
-            cancel: control.map { token in { token.cancel() } }, hidden: revealAfter > 0)
-        var hidden = revealAfter > 0
+            cancel: quiet ? nil : control.map { token in { token.cancel() } },
+            hidden: quiet || revealAfter > 0)
+        var hidden = !quiet && revealAfter > 0
         let session = NSApp.beginModalSession(for: panel.window)
+        // The session raised the panel to the modal-panel level and ordered it
+        // front; a background test instance puts it back behind other apps'.
+        if BackgroundLaunch.keepsWindowsBehind {
+            panel.window.level = .normal
+            panel.window.orderBack(nil)
+        }
         // Esc cancels a cancellable modal wait wherever the key press lands:
         // the panel is never made key, so it cannot take the key equivalent
         // itself. Scoped to this wait; the nonmodal DocumentJobs panel is
         // untouched.
-        let escapeMonitor: Any? = control == nil ? nil :
+        let escapeMonitor: Any? = quiet || control == nil ? nil :
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel] event in
                 guard event.keyCode == 53,
                       event.modifierFlags.intersection([.command, .option, .control]).isEmpty

@@ -10,12 +10,13 @@ import AppKit
 /// full reasoning for the idiom; this is its second user, which is why it
 /// is a shared file rather than the RAW dialog's private detail.
 ///
-/// Batch has **no MCP twin, deliberately**, and that does not violate the
-/// agent-parity rule: it performs no edit of its own — it is
-/// `open_document` + `run_action` + `save_copy` in a loop, and an agent
-/// already has all three. The rules that are Batch's own — the folder walk,
-/// the naming template, containment, the two halves of "stop on error" —
-/// live in `BatchRun` as pure functions and a driver.
+/// Its MCP twin is `run_batch` (`AgentServer+Batch.swift`), which builds the
+/// same `BatchSettings` and starts the same `BatchRun` with no window. The
+/// rules that are Batch's own — the folder walk, the naming template,
+/// containment, the two halves of "stop on error" — live in `BatchRun` as
+/// pure functions and a driver. The window's memory of its last run
+/// (`BatchMemory`, `BatchWindowController+Setup.swift`) is window state, and
+/// `run_batch` neither reads nor writes it.
 final class BatchWindowController: NSObject, NSTextFieldDelegate {
     /// Presents the Batch window, app-modally.
     ///
@@ -67,19 +68,19 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     /// Slider positions for the RAW knobs, whether or not each one is set:
     /// a knob that is switched on has to have somewhere to start from.
     private var rawSliderValues: [Double] = []
-    private var inputFolder: URL?
-    private var outputFolder: URL?
-    private var template = "{name}"
+    var inputFolder: URL?
+    var outputFolder: URL?
+    var template = "{name}"
     /// Phase 11B "Deliver with:": the 11A export preset a run delivers
     /// through, or nil for the flat `save_copy` path this window has always
     /// used. A preset run takes its destination folder, naming pattern and
     /// every delivery option from the preset.
-    private var presets: [ExportPreset] = []
-    private var presetIndex = 0
-    private var policies: [NamedMetadataPolicy] = []
-    private var policyIndex = 0
-    private var overwrite = false
-    private var stopOnError = true
+    var presets: [ExportPreset] = []
+    var presetIndex = 0
+    var policies: [NamedMetadataPolicy] = []
+    var policyIndex = 0
+    var overwrite = false
+    var stopOnError = true
     /// Non-nil when the action's RAW settings could not be written back.
     /// Reported at the top of the run's report rather than as an alert,
     /// which would interrupt a run the user has already started.
@@ -91,7 +92,8 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
 
     // MARK: - Views
 
-    private let exportOptions = ExportAccessoryController()
+    let exportOptions = ExportAccessoryController(
+        labelColumnWidth: BatchWindowController.labelColumnWidth)
     private let rawSummary = NSTextField(labelWithString: "File defaults")
     private let rawDisclosure = NSButton()
     private let rawStack = NSStackView()
@@ -102,15 +104,15 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     private var whiteBalanceRow: CardControlRow?
     private var lensRow: CardControlRow?
     private var highlightRow: CardControlRow?
-    private let inputLabel = BatchWindowController.pathLabel()
+    let inputLabel = BatchWindowController.pathLabel()
     private let outputLabel = BatchWindowController.pathLabel()
     /// The output row's Choose… button, dimmed while a preset supplies the
     /// destination.
     private var outputChooseButton: NSButton?
-    private let templateField = NSTextField()
-    private var presetRow: CardControlRow?
-    private var policyRow: CardControlRow?
-    private var overwriteRow: CardControlRow?
+    let templateField = NSTextField()
+    var presetRow: CardControlRow?
+    var policyRow: CardControlRow?
+    var overwriteRow: CardControlRow?
     private let problemLabel = NSTextField(wrappingLabelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let progressBar = NSProgressIndicator()
@@ -132,6 +134,10 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     /// The content width inside those insets — every row that has to be
     /// pinned rather than sized by its own content uses it.
     private static let contentWidth = cardWidth - sheetInset * 2
+
+    /// The card grid's label column, which the export options share so their
+    /// controls line up with every other row's.
+    private static let labelColumnWidth: CGFloat = 106
 
     /// Room for the title bar plus a margin above and below, since a card
     /// is measured without its window (`fitToScreen`).
@@ -199,7 +205,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     /// must all stay reachable in a window that cannot scroll, and the list
     /// is already inside a scroll view. The Develop dialog's preview yields
     /// the same way for the same reason.
-    private func fitToScreen() {
+    func fitToScreen() {
         guard let card = setupCard else { return }
         if let height = rawScrollHeight, let available = NSScreen.main?.visibleFrame.height {
             card.layoutSubtreeIfNeeded()
@@ -218,9 +224,12 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     /// than silently ignored. The metadata policy is only meaningful for a
     /// preset run: `save_copy` has no policy argument and its bytes are
     /// deliberately unchanged.
-    private func updateDeliveryEnablement() {
+    func updateDeliveryEnablement() {
         let usesPreset = presets.indices.contains(presetIndex - 1)
         policyRow?.isEnabled = usesPreset && !policies.isEmpty
+        // Hidden too, not only dimmed: a flat copy has no use for it, and the
+        // card is shorter without it.
+        policyRow?.isHidden = !usesPreset
         templateField.isEnabled = !usesPreset
         overwriteRow?.isEnabled = !usesPreset
         setExportOptionsEnabled(!usesPreset)
@@ -243,8 +252,8 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    /// The accessory is reused verbatim and owns no enablement switch of its
-    /// own, so a preset run dims its controls in place. Re-enabling runs the
+    /// The card's export options own no enablement switch of their own, so a
+    /// preset run dims their controls in place. Re-enabling runs the
     /// accessory's own sync afterwards, which restores the per-format greys
     /// (JPEG quality, unsupported checkboxes) that the sweep just undid.
     private func setExportOptionsEnabled(_ enabled: Bool) {
@@ -259,6 +268,9 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     }
 
     private func makeSetupCard() -> NSView {
+        presets = (try? ExportPresetLibrary.entries()) ?? []
+        policies = (try? MetadataPolicyLibrary.entries()) ?? []
+        restoreLastRun()
         var rows: [NSView] = []
 
         rows.append(
@@ -279,78 +291,17 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         outputChooseButton = outputRow.choose
         rows.append(outputRow.row)
 
-        // Reused verbatim, capability table and all: it is a plain
-        // NSViewController with no panel dependency, and restating what each
-        // format can carry is exactly the duplication that goes stale. Its
-        // grid centres itself inside its container, so the container is
-        // pinned to the card's content width to centre it in the card.
+        // The Batch card's export options (`ExportAccessoryController`), built
+        // on the card's label column, capability table and all: restating what
+        // each format can carry is exactly the duplication that goes stale. Its
+        // grid takes the card's own label column from the leading edge, and
+        // the container is pinned to the card's content width like the other
+        // full-width rows.
         exportOptions.view.translatesAutoresizingMaskIntoConstraints = false
         exportOptions.view.widthAnchor.constraint(
             equalToConstant: Self.contentWidth).isActive = true
         rows.append(exportOptions.view)
-        rows.append(
-            note(
-                "Every file is written flattened, in one of those formats. The layered .doctored "
-                    + "format is not offered here: a batch produces copies, and a copy of a "
-                    + "document is the picture it makes."))
-
-        presets = (try? ExportPresetLibrary.entries()) ?? []
-        policies = (try? MetadataPolicyLibrary.entries()) ?? []
-        let presetTitles = ["Flat copy (format below)"] + presets.map(\.name)
-        let presetChooser = cardPopupRow(
-            label: "Deliver with:", titles: presetTitles, selected: 0
-        ) { [weak self] index in
-            self?.presetIndex = index
-            self?.updateDeliveryEnablement()
-        }
-        presetRow = presetChooser
-        rows.append(presetChooser)
-        let policyChooser = cardPopupRow(
-            label: "Metadata policy:", titles: ["Preset's own"] + policies.map(\.name),
-            selected: 0
-        ) { [weak self] index in
-            self?.policyIndex = index
-        }
-        policyRow = policyChooser
-        rows.append(policyChooser)
-        rows.append(
-            note(
-                "An export preset supplies the destination folder, the naming pattern and every "
-                    + "delivery option, and never overwrites a file. The format, name and "
-                    + "overwrite controls below apply to a flat copy only."))
-
-        DSField.style(templateField)
-        templateField.stringValue = template
-        templateField.delegate = self
-        templateField.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        let nameRow = NSStackView(views: [labelColumn("Name as:"), templateField])
-        nameRow.orientation = .horizontal
-        nameRow.alignment = .centerY
-        nameRow.spacing = 12
-        rows.append(nameRow)
-        rows.append(
-            note(
-                "Tokens: {name} (the input file's own name) and {n} (1, 2, 3…, zero-padded). "
-                    + "The extension always comes from the format above."))
-
-        let overwriteChooser = cardCheckboxRow(
-            label: "Existing files:", title: "Overwrite existing files", on: overwrite
-        ) { [weak self] on in
-            self?.overwrite = on
-        }
-        overwriteRow = overwriteChooser
-        rows.append(overwriteChooser)
-        rows.append(
-            cardCheckboxRow(
-                label: "On error:", title: "Stop the whole run", on: stopOnError
-            ) { [weak self] on in
-                self?.stopOnError = on
-            })
-        rows.append(
-            note(
-                "On: a failed step halts the run, and the file it was working on is not "
-                    + "written. Off: that file is written as the action left it, and every "
-                    + "failed step is listed against it in the report."))
+        rows.append(contentsOf: makeDeliveryRows())
 
         updateDeliveryEnablement()
 
@@ -381,10 +332,10 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     }
 
     /// A 106 pt right-aligned label: the card grid's first column.
-    private func labelColumn(_ text: String) -> NSTextField {
+    func labelColumn(_ text: String) -> NSTextField {
         let label = fieldLabel(text)
         label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 106).isActive = true
+        label.widthAnchor.constraint(equalToConstant: Self.labelColumnWidth).isActive = true
         return label
     }
 
@@ -785,8 +736,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     @objc private func chooseInput(_ sender: Any?) {
         guard let url = chooseFolder(title: "Choose the folder to read") else { return }
         inputFolder = url
-        let count = BatchRun.imageURLs(in: url).count
-        show(url, in: inputLabel, suffix: " — \(count) image\(count == 1 ? "" : "s")")
+        showInput(url)
         clearProblem()
     }
 
@@ -815,7 +765,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         return DemoDriver.takeForcedOpen(panel) ?? panel.url
     }
 
-    private func show(_ url: URL, in label: NSTextField, suffix: String) {
+    func show(_ url: URL, in label: NSTextField, suffix: String) {
         label.stringValue = url.path + suffix
         label.toolTip = url.path
     }
@@ -930,6 +880,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         // file is opened rather than 200 identical report rows
         // (`ActionParameters`). An action that declares none shows no sheet.
         guard let parameters = ActionParametersSheet.values(for: action) else { return }
+        recordLastRun()
         startRun(
             with: BatchSettings(
                 action: action, inputFolder: input, outputFolder: output,

@@ -470,6 +470,11 @@ do {
         ("develop card fit", verifyDevelopCardFit),
         ("develop temperature scale", verifyDevelopTemperatureScale),
         ("batch raw temperature scale", verifyBatchRawTemperatureScale),
+        // The Batch card's fit, its last-run memory and its hidden per-file job panels
+        // (batch_card.swift).
+        ("batch card fit", verifyBatchCardFit),
+        ("batch remembers settings", verifyBatchRemembersSettings),
+        ("batch hides job panels", verifyBatchHidesJobPanels),
         ("develop control order", verifyDevelopControlOrder),
         ("develop preview keeps frame", verifyDevelopPreviewKeepsFrame),
         ("develop local labels", verifyDevelopLocalLabels),

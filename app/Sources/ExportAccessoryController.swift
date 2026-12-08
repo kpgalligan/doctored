@@ -1,7 +1,11 @@
 import AppKit
 
-/// Accessory view for the export save panel: format popup, a JPEG-only
-/// quality slider, and the two colour/metadata checkboxes.
+/// The Batch card's export options (`BatchWindowController`, its only user): the flat copy's
+/// format pop-up, a JPEG-only quality slider, and the two colour/metadata checkboxes.
+///
+/// It lays out on the card's grid: its label column is the card's own (`labelColumnWidth`,
+/// labels trailing), so the pop-up, the slider and both checkboxes share the left edge of every
+/// other control on the card, and it has no insets of its own.
 ///
 /// Every per-format answer the checkboxes need — greyed or live, and the
 /// tooltip either way — comes from `ExportCapabilities`, which asks the
@@ -10,25 +14,32 @@ final class ExportAccessoryController: NSViewController {
     private let formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let qualitySlider = NSSlider(
         value: 90, minValue: 10, maxValue: 100, target: nil, action: nil)
-    private let qualityLabel = NSTextField(labelWithString: "Quality:")
+    private let qualityLabel = fieldLabel("Quality:")
     private let qualityValueLabel = NSTextField(labelWithString: "90")
     private let profileCheckbox = NSButton(
         checkboxWithTitle: "Embed colour profile", target: nil, action: nil)
     private let metadataCheckbox = NSButton(
         checkboxWithTitle: "Strip metadata", target: nil, action: nil)
-    private let depthPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let ditherPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let precisionNote = NSTextField(wrappingLabelWithString: "")
-    var precisionSource = false
-    var bitDepth = 16
-    var dither = "none"
+    /// The width of the card's label column, which column 0 takes.
+    private let labelColumnWidth: CGFloat
 
-    var onFormatChange: ((ExportFormat) -> Void)?
+    /// The pop-up's and the slider's width: the card grid's control column.
+    private static let controlWidth: CGFloat = 180
 
     private var format: ExportFormat = .png
     private var qualityValue: Int = 90
     private var embed = true
     private var strip = false
+
+    init(labelColumnWidth: CGFloat) {
+        self.labelColumnWidth = labelColumnWidth
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ExportAccessoryController does not support NSCoder")
+    }
 
     /// Embed the document's ICC profile in the exported file. Default on:
     /// an untagged export is the bug colour management exists to prevent.
@@ -69,7 +80,7 @@ final class ExportAccessoryController: NSViewController {
     }
 
     override func loadView() {
-        // Save As writes through `dr_doc_save_image`, which refuses the
+        // A batch writes through `save_copy`, a flat save, which refuses the
         // host-encoded formats; they are reachable from the export workspace
         // only (Phase 11D).
         formatPopup.addItems(withTitles: ExportFormat.flatSaveCases.map { $0.displayName })
@@ -77,62 +88,50 @@ final class ExportAccessoryController: NSViewController {
         formatPopup.font = DS.sans(13)
         formatPopup.target = self
         formatPopup.action = #selector(formatChanged(_:))
+        formatPopup.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
 
         qualitySlider.isContinuous = true
         qualitySlider.target = self
         qualitySlider.action = #selector(qualityChanged(_:))
-        qualitySlider.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        qualitySlider.setAccessibilityIdentifier("export-options.quality")
+        qualitySlider.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
 
-        qualityLabel.font = DS.sans(13)
         qualityValueLabel.font = DS.mono(12)
         qualityValueLabel.alignment = .right
         qualityValueLabel.widthAnchor.constraint(equalToConstant: 32).isActive = true
 
+        profileCheckbox.setAccessibilityIdentifier("export-options.embedProfile")
+        metadataCheckbox.setAccessibilityIdentifier("export-options.stripMetadata")
         for box in [profileCheckbox, metadataCheckbox] {
             box.font = DS.sans(13)
             box.target = self
             box.action = #selector(optionChanged(_:))
         }
 
-        let formatLabel = NSTextField(labelWithString: "Format:")
-        formatLabel.font = DS.sans(13)
         // The checkboxes go in the control column, so the popup, the slider
-        // and both boxes share one left edge; column 0 is the trailing
+        // and both boxes share one left edge; column 0 is the card's trailing
         // label column and a checkbox carries its own title instead.
-        var rows: [[NSView]] = [
-            [formatLabel, formatPopup, NSGridCell.emptyContentView],
+        let grid = NSGridView(views: [
+            [fieldLabel("Format:"), formatPopup, NSGridCell.emptyContentView],
             [qualityLabel, qualitySlider, qualityValueLabel],
             [NSGridCell.emptyContentView, profileCheckbox, NSGridCell.emptyContentView],
             [NSGridCell.emptyContentView, metadataCheckbox, NSGridCell.emptyContentView],
-        ]
-        if precisionSource {
-            depthPopup.addItems(withTitles: ["16-bit", "8-bit"])
-            ditherPopup.addItems(withTitles: ["None", "Ordered"])
-            for popup in [depthPopup, ditherPopup] {
-                popup.target = self
-                popup.action = #selector(precisionChanged(_:))
-            }
-            rows.append([NSTextField(labelWithString: "Depth:"), depthPopup, NSGridCell.emptyContentView])
-            rows.append([NSTextField(labelWithString: "Dither:"), ditherPopup, NSGridCell.emptyContentView])
-            precisionNote.font = DS.sans(11)
-            precisionNote.preferredMaxLayoutWidth = 290
-            rows.append([NSGridCell.emptyContentView, precisionNote, NSGridCell.emptyContentView])
-        }
-        let grid = NSGridView(views: rows)
-        grid.rowSpacing = 8
+        ])
+        grid.rowSpacing = 10
         grid.columnSpacing = 12
+        grid.column(at: 0).width = labelColumnWidth
         grid.column(at: 0).xPlacement = .trailing
         grid.translatesAutoresizingMaskIntoConstraints = false
 
-        // The frame is the panel's opening size; the grid's top and bottom
-        // constraints set the height that is actually used. 84 → 132 leaves
-        // room for the two checkbox rows and the 8pt of spacing above each.
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: precisionSource ? 244 : 132))
+        // No insets: the card's stack spaces this view like any other row, and
+        // the grid's own edges set its size.
+        let container = NSView()
         container.addSubview(grid)
         NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            grid.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            grid.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+            grid.topAnchor.constraint(equalTo: container.topAnchor),
+            grid.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         view = container
         syncControls()
@@ -147,24 +146,10 @@ final class ExportAccessoryController: NSViewController {
         qualityValueLabel.stringValue = "\(qualityValue)"
         let jpegSelected = format == .jpeg
         qualitySlider.isEnabled = jpegSelected
-        qualityLabel.textColor = jpegSelected ? .labelColor : .disabledControlTextColor
-        qualityValueLabel.textColor = jpegSelected ? .labelColor : .disabledControlTextColor
+        qualityLabel.textColor = jpegSelected ? DS.textStrong : DS.textFaint
+        qualityValueLabel.textColor = jpegSelected ? DS.textStrong : DS.textFaint
         syncOption(profileCheckbox, .colorProfile, on: embed)
         syncOption(metadataCheckbox, .metadata, on: strip)
-        if precisionSource {
-            let supports16 = format == .png || format == .tiff
-            depthPopup.item(at: 0)?.isEnabled = supports16
-            depthPopup.autoenablesItems = false
-            if !supports16 { bitDepth = 8 }
-            if bitDepth == 16 { dither = "none" }
-            depthPopup.selectItem(at: bitDepth == 16 ? 0 : 1)
-            ditherPopup.selectItem(at: dither == "ordered" ? 1 : 0)
-            ditherPopup.isEnabled = bitDepth == 8
-            precisionNote.stringValue = "Exports a flattened copy; layers, masks and saved channels remain in your master. "
-                + (bitDepth == 8 ? "8-bit output reduces channels to 256 levels. Dithering applies to RGB only." : "PNG/TIFF retains 16-bit channel precision.")
-                + (format == .jpeg ? " JPEG removes transparency and uses lossy compression." : "")
-                + (format == .gif ? " GIF also reduces colors and transparency to a palette." : "")
-        }
     }
 
     /// One checkbox against the chosen format: its state, whether it has
@@ -190,7 +175,6 @@ final class ExportAccessoryController: NSViewController {
         guard index >= 0, index < all.count else { return }
         format = all[index]
         syncControls()
-        onFormatChange?(format)
     }
 
     @objc private func qualityChanged(_ sender: Any?) {
@@ -203,11 +187,5 @@ final class ExportAccessoryController: NSViewController {
     @objc private func optionChanged(_ sender: Any?) {
         embed = profileCheckbox.state == .on
         strip = metadataCheckbox.state == .on
-    }
-
-    @objc private func precisionChanged(_ sender: Any?) {
-        bitDepth = depthPopup.indexOfSelectedItem == 0 ? 16 : 8
-        dither = ditherPopup.indexOfSelectedItem == 0 ? "none" : "ordered"
-        syncControls()
     }
 }

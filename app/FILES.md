@@ -395,7 +395,7 @@ Detail belongs in the source file's own header comment.
 - `ExportOptionsColumn.swift` — the Export sheet's options: a label/control grid in a fixed-height scroll view, so no row resizes the sheet.
 - `ExportScope.swift` — Export As's scopes: the formats each item lists, `bitDepths(for:)`, the scoped defaults and `ExportSettings.fitted(to:)`, every sheet-side pin.
 - `LastExport.swift` — File ▸ Export Again's record: the last Export As kind, options and folder in the hidden `.last-export`.
-- `ExportAccessoryController.swift` — the export save panel's accessory: format popup, a JPEG-only quality slider and the two colour/metadata checkboxes.
+- `ExportAccessoryController.swift` — the Batch card's export options (Batch its only user): format popup, JPEG-only quality slider, colour/metadata checkboxes on the card's label column.
 - `ExportCapabilities.swift` — what an export format can carry: the Export panel's checkboxes.
 - `ImageDocument+Preservation.swift` — Save routing: ordinary Save keeps editable state; File ▸ Export As and MCP `save_copy` may flatten without retargeting or clearing dirty.
 - `ImageDocument+OpenWork.swift` — `openWork`: a core open on the worker under a control, Cancel and Esc, panel after `panelDelay`; inline when the worker is busy.
@@ -434,6 +434,8 @@ Detail belongs in the source file's own header comment.
 - `ActionGeometry+Retouch.swift` — the retouch steps' geometry kinds: an axis-less length (×√(sx·sy), clamped), red-eye discs, `source_mask`, Remove's `strokes`, a stroke's canonical dabs.
 - `DoctoredCore+Zip.swift` — `ZipArchive`, the zipped Action bundle's container: `dr_zip_pack_dir` and `dr_zip_unpack`.
 - `BatchWindowController.swift` — File ▸ Automate ▸ Batch…: one action over every image in a folder; one app-modal window, Setup then Run/Report.
+- `BatchWindowController+Setup.swift` — the Batch setup pane's delivery rows (rules as tooltips) and its last-run restore and record.
+- `BatchMemory.swift` — Batch's last run: folders, flat-copy options, template and preset name in the hidden `.last-batch` in the actions folder.
 - `EditorViewController+Actions.swift` — the editor's half of Actions: menu validation, transform and one-shot record builders (latched paint records are `+StrokeRecording`'s).
 - `EditorViewController+RepeatLast.swift` — Filters ▸ Repeat Last Filter (⌃F): re-run the last destructive filter or adjustment with the same parameters.
 - `CommandPalette.swift` — the command palette's model: a runnable command, the list (a walk of `NSApp.mainMenu`) and how a query is scored.

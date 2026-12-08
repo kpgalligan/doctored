@@ -2,8 +2,9 @@ import AppKit
 
 // The `DR_BACKGROUND=1` switch sets the `.accessory` activation policy at launch, `present`/`show`
 // order windows behind while the app is inactive, and the two `NSApp.activate` sites
-// (`ModalCardWindowController.runModal`, `ActionsWindowController.show`) are guarded by
-// `keepsWindowsBehind`.
+// (`ModalCardWindowController.runModal`, `ActionsWindowController.show`) and
+// `BackgroundWork.wait`'s order-back of its modal panel (to `.normal`, behind, after
+// `beginModalSession`) are guarded by `keepsWindowsBehind`.
 
 /// The `DR_BACKGROUND=1` test-launch switch: an instance started with it runs
 /// as an `.accessory` app (no Dock icon, no menu bar), never activates itself,

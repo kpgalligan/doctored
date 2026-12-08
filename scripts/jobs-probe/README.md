@@ -1186,6 +1186,24 @@ after a radial is refused on the status line with the frame, Apply and the
 canvas kept) and "develop overlay toggle" (Mask overlay sits in the preview
 toolbar, shown on Local Masks only, and removes and restores the overlay).
 
+Three cases on File ▸ Automate ▸ Batch… (`batch_card.swift`), each on a saved
+empty action, with `.last-batch` (the window's last run, in `DR_ACTIONS_DIR`)
+seeded as raw JSON and removed before and after: "batch card fit" (with no
+memory and no presets the window stands at most 720 pt, the Metadata policy
+row is hidden, every shown control lies within x 22–458 of the 480 pt card,
+"Format:" ends where "Action:" does and the Format pop-up and Quality slider
+start where the Action pop-up does, Deliver with fits its pop-up, and Deliver
+with, Name as and On error carry tooltips; it prints the height), "batch
+remembers settings" (a seeded run reopens with its folders, JPEG 70, embed off,
+strip on, "{name}-copy" and Flat copy; TIFF, Run and Done record it and write
+`tile1-copy.tiff`; a remembered preset is chosen with its policy row shown
+inside 720 pt; with the preset and the input folder deleted it reopens at Flat
+copy and "None chosen") and "batch hides job panels" (with the worker queue
+held, a `run_batch` over one PNG whose first announcing turn runs the probe's
+own wait: no batch file's wait shows its panel, an Esc during "Exporting Copy"
+cancels nothing, the probe's own wait shows its panel, and the report has 1
+written, 0 failed).
+
 "develop lens line" (`ui_develop_lens.swift`, 58f5cc9c, b7114688) runs last,
 on `camera/camera.NEF` from `DR_JOBS_PROBE_FIXTURES` (no decoder lens profile,
 a Lensfun match), with its own copies of the Develop helpers. In Redevelop RAW

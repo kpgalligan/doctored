@@ -89,6 +89,11 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   because the batch's own steps and delivery go through `execute`; `ActionPlayer.dispatchingOwnStep` marks the
   three self-calls; `BatchRun.allowedDuringBatch` = `batch_status`, `cancel_batch`, `job_status`,
   `cancel_job`, `resource_usage`.
+- **Batch window:** its rules are tooltips on Deliver with, Name as and On error, the Metadata policy row hides for a flat
+  copy, and the export options share the 106 pt label column (setup card about 563 pt). Run records the last run in
+  `.last-batch` in the actions folder (`BatchMemory`) and every opening restores it; `run_batch` never touches it. While
+  `BatchRun.processingFile`, `BackgroundWork.wait` keeps its panel hidden, with no Cancel or Esc; the wait's modal
+  session still drops a click on the card's Stop ([#277](https://github.com/kpgalligan/doctored/issues/277)).
 - **12A's layer-set gaps closed:** `reorder_layers {layers, at, depth?}` (`at` is the drop line in PRE-move
   numbering; arithmetic shared with the panel in `LayerReorder`), `auto_select_layer.mode: replace|add`,
   `set_layer_lock {layers}`, `set_layer_clipped {layers}` (FOLDS like the menu twin: unchanged entries go in

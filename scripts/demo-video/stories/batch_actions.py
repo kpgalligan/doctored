@@ -72,11 +72,11 @@ What the story uses that the driver and builder gained for it (DV-22):
   lists.
 
 Layout: the take records 1600 x 900 pt of content (`content`): the Batch card's setup pane is
-about 809 pt tall with its title bar (the public-docs capture, 960 x 1618 px), past the default
-720. The Actions window goes to the window's right edge, over the Layers panel (`ACTIONS_AT`, x
-1080-1600, y 0-588 pt). The photos are zoomed so they end left of it: the canvas is centred at
-about x 677 pt (history.py's quarter-zoom measurement), so blue-van at 0.375 spans about x
-302-1052 and y 252-674 pt, and red-tram at 0.36 about x 308-1046. The photos are opaque, so a
+about 563 pt tall with its title bar (jobs-probe "batch card fit"). The Actions window goes to
+the window's right edge, over the Layers panel (`ACTIONS_AT`, x 1080-1600, y 0-588 pt). The
+photos are zoomed so they end left of it: the canvas is centred at about x 677 pt (history.py's
+quarter-zoom measurement), so blue-van at 0.375 spans about x 302-1052 and y 252-674 pt, and
+red-tram at 0.36 about x 308-1046. The photos are opaque, so a
 fractional zoom shows no checkerboard (#92). Black & White's sheet (420 x 441 pt) is centred in
 the window, over the photo's middle: its preview shows in the strip left of it, and the whole
 photo after Apply. The Batch card is centred over the window (DemoDriver.placeModal), about x
@@ -299,7 +299,8 @@ STORY = {
     # the take, with its own view; the "Play on another photo" beat moves the runs to it.
     "open": [{"path": TRAM, "view": {"zoom": 0.36}}],
     "captions": True,
-    # The Batch card is about 809 pt tall with its title bar, past the default 720 pt.
+    # The size the beats' places are laid out for; the Batch card is about 563 pt tall with its
+    # title bar.
     "content": [1600, 900],
     "view": {"zoom": 0.375},  # the van clear of the Actions window at the right
     "alerts": "show",         # Save Recording's name question shows, rather than "Recording"
