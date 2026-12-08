@@ -10,6 +10,21 @@ final class LiquifySheetController: NSViewController {
     /// The popup's tools, in order. Twirl is one entry (clockwise); ⌥ at
     /// mouse-down turns it, and every other tool, the other way.
     static let tools = LiquifyTool.allCases.filter { $0 != .twirlCounterclockwise }
+    /// The smallest preview, whatever the window.
+    static let previewMinimum = CGSize(width: 400, height: 300)
+    /// The editor window's content size less this is the most the sheet's content may take: macOS 26
+    /// centres a sheet in the window's frame and the sheet window is about 20 pt taller than its
+    /// content, so a 720 pt content height leaves 668 pt.
+    static let windowMargin = CGSize(width: 64, height: 52)
+
+    /// `window.contentLayoutRect.size` less `windowMargin`; a 1280 x 720 pt content size when nil.
+    static func sheetRoom(in window: NSWindow?) -> CGSize {
+        let content = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 720)
+        return CGSize(width: content.width - windowMargin.width, height: content.height - windowMargin.height)
+    }
+
+    /// The magnification as a rounded whole percentage: 0.369 -> "37%".
+    static func zoomText(_ magnification: CGFloat) -> String { "\(Int((magnification * 100).rounded()))%" }
 
     private weak var editor: EditorViewController?
     /// The edit's captured inputs: one of the two, by the document's depth.
@@ -35,6 +50,8 @@ final class LiquifySheetController: NSViewController {
     private var movedSinceTick = false
     /// The pointer in proxy pixels, for the brush outline.
     private var pointer: CGPoint?
+    /// The magnification the readout shows.
+    private var shownMagnification: CGFloat = 0
 
     /// Captures the editor's document, active layer and selection. Throws
     /// when the layer cannot be liquified or the workspace does not fit.
@@ -74,23 +91,33 @@ final class LiquifySheetController: NSViewController {
             canvasView.baseImage = proxy.makeCGImage(in: colorSpace)
             canvasView.clipMask = CanvasSelection.grayImage(mask, proxy.width, proxy.height)
         }
+        // A canvas smaller than the preview floats in its middle, over the void.
+        scroll.contentView = CenteringClipView()
         scroll.documentView = canvasView
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = DS.canvasVoid
         scroll.allowsMagnification = true
         scroll.minMagnification = 0.01
         scroll.maxMagnification = 8
-        scroll.widthAnchor.constraint(equalToConstant: 560).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 380).isActive = true
+        // The size follows the editor window once the rest of the sheet is built.
+        let previewHeight = scroll.heightAnchor.constraint(equalToConstant: Self.previewMinimum.height)
         let fit = StickerButton(title: "Fit", style: .secondary, target: self, action: #selector(fitClicked(_:)))
         fit.identifier = NSUserInterfaceItemIdentifier("liquify.fit")
         let actual = StickerButton(title: "100%", style: .secondary, target: self, action: #selector(actualClicked(_:)))
         actual.identifier = NSUserInterfaceItemIdentifier("liquify.actual")
         zoomLabel.font = DS.mono(11)
-        let toolbar = NSStackView(views: [fit, actual, zoomLabel])
+        zoomLabel.textColor = DS.textMuted
+        let toolbar = NSStackView()
         toolbar.spacing = 8
+        toolbar.addView(fit, in: .leading)
+        toolbar.addView(actual, in: .leading)
+        toolbar.addView(zoomLabel, in: .trailing)
         let preview = NSStackView(views: [scroll, toolbar])
         preview.orientation = .vertical; preview.alignment = .leading; preview.spacing = 10
+        toolbar.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
 
         toolPopup.addItems(withTitles: Self.tools.map { $0 == .twirlClockwise ? "Twirl" : $0.title })
         toolPopup.identifier = NSUserInterfaceItemIdentifier("liquify.tool")
@@ -127,7 +154,7 @@ final class LiquifySheetController: NSViewController {
         showMask.identifier = NSUserInterfaceItemIdentifier("liquify.mask")
         showMask.state = .on
         showMask.target = self; showMask.action = #selector(overlayChanged(_:))
-        showMask.toolTip = "Tint the areas Freeze Mask protects."
+        showMask.toolTip = "Tint and outline the areas Freeze Mask protects."
         // No key equivalent on either: ⌘Z belongs to Edit ▸ Undo.
         undoButton = StickerButton(title: "Undo Stroke", style: .secondary, target: self,
                                    action: #selector(undoStrokeClicked(_:)))
@@ -143,9 +170,17 @@ final class LiquifySheetController: NSViewController {
         options.widthAnchor.constraint(equalToConstant: 220).isActive = true
         let row = NSStackView(views: [preview, options])
         row.orientation = .horizontal; row.alignment = .top; row.spacing = 24
+        // The preview takes the room the editor window leaves beside the options column and
+        // above the rest of the sheet, from `previewMinimum` up to the proxy's own size.
+        let room = Self.sheetRoom(in: editor?.view.window)
+        let chromeWidth = 2 * sheetInset + row.spacing + options.fittingSize.width
+        let previewWidth = max(Self.previewMinimum.width,
+                               min(CGFloat(proxy.width), room.width - chromeWidth)).rounded(.down)
+        scroll.widthAnchor.constraint(equalToConstant: previewWidth).isActive = true
+        previewHeight.isActive = true
         status.identifier = NSUserInterfaceItemIdentifier("liquify.status")
         status.font = DS.sans(11); status.textColor = DS.textMuted
-        status.preferredMaxLayoutWidth = 800
+        status.preferredMaxLayoutWidth = previewWidth + chromeWidth - 2 * sheetInset
         let content = NSStackView(views: [row, status])
         content.orientation = .vertical; content.alignment = .leading; content.spacing = 12
         applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
@@ -154,7 +189,17 @@ final class LiquifySheetController: NSViewController {
         cancel.identifier = NSUserInterfaceItemIdentifier("liquify.cancel")
         view = makeSheetView(title: "Liquify",
             hint: "Drag in the preview to reshape the layer. Freeze Mask protects what you paint over. Apply creates one reversible edit.",
-            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: applyButton), width: 856)
+            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: applyButton),
+            width: previewWidth + chromeWidth)
+        previewHeight.constant = max(Self.previewMinimum.height,
+                                     min(CGFloat(proxy.height),
+                                         Self.previewMinimum.height + room.height - view.fittingSize.height))
+            .rounded(.down)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(magnificationChanged(_:)),
+                                               name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
+        NotificationCenter.default.addObserver(self, selector: #selector(magnificationChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         refresh()
     }
 
@@ -201,35 +246,74 @@ final class LiquifySheetController: NSViewController {
 
     @objc private func overlayChanged(_ sender: Any?) { showOverlays() }
 
+    /// The whole canvas in the preview's content without scrollers, never past 100 %, rounded
+    /// down to 1/10,000 so a rounding error never shows a scroller.
     @objc func fitClicked(_ sender: Any?) {
-        let size = scroll.contentSize
+        let size = NSScrollView.contentSize(forFrameSize: scroll.frame.size, horizontalScrollerClass: nil,
+                                            verticalScrollerClass: nil, borderType: scroll.borderType,
+                                            controlSize: .regular, scrollerStyle: scroll.scrollerStyle)
         let scale = min(size.width / canvasView.bounds.width, size.height / canvasView.bounds.height, 1)
-        scroll.magnification = max(scroll.minMagnification, scale)
-        zoomLabel.stringValue = "\(Int(scroll.magnification * 100))%"
+        setMagnification((scale * 10_000).rounded(.down) / 10_000)
     }
 
-    @objc func actualClicked(_ sender: Any?) {
-        scroll.magnification = 1
-        zoomLabel.stringValue = "100%"
+    @objc func actualClicked(_ sender: Any?) { setMagnification(1) }
+
+    /// The one way the sheet changes the preview's magnification (Fit, 100 %):
+    /// clamped to the scroll view's min/max, set, then `magnificationChanged(nil)`.
+    func setMagnification(_ magnification: CGFloat) {
+        scroll.magnification = min(scroll.maxMagnification, max(scroll.minMagnification, magnification))
+        magnificationChanged(nil)
+    }
+
+    /// Every magnification change, the sheet's own and a pinch alike, ends here: a live magnify's
+    /// end, or the clip view's bounds changing. A scroll leaves the magnification as shown and
+    /// returns; otherwise the readout follows, and the canvas redraws for its sampling and its
+    /// outlines' widths, which follow the magnification.
+    @objc private func magnificationChanged(_ notification: Notification?) {
+        let magnification = scroll.magnification
+        guard magnification != shownMagnification else { return }
+        shownMagnification = magnification
+        zoomLabel.stringValue = Self.zoomText(magnification)
+        canvasView.needsDisplay = true
     }
 
     // MARK: - Display
 
     private func showPreview() { canvasView.image = session.preview.makeCGImage(in: colorSpace) }
 
-    /// The freeze coverage, tinted by the view.
-    private func showFreeze() {
+    /// The freeze coverage, tinted by the view, and with `traced` its edge, outlined by the
+    /// view. The edge is the selection contour adapter's whole-proxy trace, so it is admitted
+    /// first, as every main-thread mask selection is; a refusal keeps the tint without the
+    /// edge, silently, since the edge is a display aid. Untraced, the edge stays as it was.
+    private func showFreeze(traced: Bool) {
         let proxy = session.proxy
-        canvasView.freezeImage = showMask.state == .on
-            ? session.freezeMask().flatMap { CanvasSelection.grayImage($0, proxy.width, proxy.height) } : nil
+        guard showMask.state == .on, let coverage = session.freezeMask() else {
+            canvasView.freezeImage = nil
+            canvasView.freezeOutline = nil
+            return
+        }
+        guard traced else {
+            canvasView.freezeImage = CanvasSelection.grayImage(coverage, proxy.width, proxy.height)
+            return
+        }
+        let construction = UInt64(proxy.width) * UInt64(proxy.height) * 8 + CanvasSelection.contourWorkingBytes
+        guard (try? RasterResources.shared.admit(scratch: construction)) != nil else {
+            canvasView.freezeImage = CanvasSelection.grayImage(coverage, proxy.width, proxy.height)
+            canvasView.freezeOutline = nil
+            return
+        }
+        let selection = CanvasSelection(shape: .mask(coverage), canvasWidth: proxy.width, canvasHeight: proxy.height)
+        canvasView.freezeImage = selection?.maskImage
+        canvasView.freezeOutline = selection?.maskContour
     }
 
-    /// The mesh and the freeze overlay. The mesh is a whole-proxy render, so
-    /// it follows a stroke when the stroke ends, not as it is dragged.
+    /// The mesh and the freeze overlay. The mesh and the freeze edge are
+    /// whole-proxy work, so they follow a stroke when the stroke ends, not as
+    /// it is dragged.
     private func showOverlays() {
         canvasView.meshImage = showMesh.state == .on
             ? (try? session.meshImage())?.makeCGImage(in: ColorProfile.sRGB) : nil
-        showFreeze()
+        showFreeze(traced: true)
     }
 
     private func showBrush() {
@@ -298,7 +382,7 @@ final class LiquifySheetController: NSViewController {
     /// During a drag: the picture, and the mask while it is being painted.
     private func strokeChanged() {
         showPreview()
-        if let tool = session.draft?.tool, tool == .freeze || tool == .thaw { showFreeze() }
+        if let tool = session.draft?.tool, tool == .freeze || tool == .thaw { showFreeze(traced: false) }
     }
 
     /// A tool that dwells keeps working while the pointer rests: fifteen times
@@ -356,6 +440,7 @@ final class LiquifySheetController: NSViewController {
         session.suspend()
         canvasView.meshImage = nil
         canvasView.freezeImage = nil
+        canvasView.freezeOutline = nil
         if editor.commitLiquify(session.strokes, byte: byte, precision: precision, record: .liquify(session.strokes)) {
             dismiss(self)
             return

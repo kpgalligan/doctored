@@ -2,10 +2,10 @@
 
 The explainer draws the tools' shapes on a plaid (graphics/dr-liquify.js); the app beats then
 use them in Doctored through the demo driver. Filters > Liquify... (EditorViewController
-.showLiquify) opens LiquifySheetController as a sheet over the active raster layer: a 560 x 380 pt
-preview (LiquifyCanvasView, in proxy pixels, which are the layer's own pixels for a layer of at
-most 2048 px on its longest side, so this 1400 x 990 photo's) and a column of controls, Tool
-(`liquify.tool`), Size, Pressure and Density (a field above each slider), Show Mesh
+.showLiquify) opens LiquifySheetController as a sheet over the active raster layer: a preview sized
+from the editor window (LiquifyCanvasView, in proxy pixels, which are the layer's own pixels for a
+layer of at most 2048 px on its longest side, so this 1400 x 990 photo's) and a column of controls,
+Tool (`liquify.tool`), Size, Pressure and Density (a field above each slider), Show Mesh
 (`liquify.mesh`), Show Mask (`liquify.mask`, on), Undo Stroke (`liquify.undo`) and Restore All.
 The document is untouched until Apply (`liquify.apply`), which runs every stroke at full size as
 one undo step named Liquify (EditorViewController.commitLiquify).

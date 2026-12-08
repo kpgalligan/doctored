@@ -256,7 +256,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+ModelSelection.swift` / `AgentCatalog+ModelSelection.swift` — `select_sky`, `select_person_parts`, `object_finder_select`, facts, catalog.
 - `DoctoredCore+ModelMask.swift` — the only `dr_model_mask_coverage` call: a model plane over a frame to canvas u16 coverage.
 - `LiquifyStroke.swift` / `LiquifySession.swift` — Filters ▸ Liquify…: the stroke model (parse, validate, kernel params) and the workspace's proxy session over the core's live field.
-- `LiquifyCanvasView.swift` / `LiquifySheetController.swift` — the Liquify workspace: preview, mesh, freeze tint and brush outline; tools, amounts, Undo Stroke, Restore All, Apply.
+- `LiquifyCanvasView.swift` / `LiquifySheetController.swift` — the Liquify workspace: window-sized preview, zoom, mesh, freeze tint and edge, brush; tools, amounts, Undo Stroke, Restore All, Apply.
 - `DoctoredCore+Liquify.swift` / `EditorViewController+Liquify.swift` — `RasterLiquifyField` (`dr_liquify_field_*`); `showLiquify` and `commitLiquify`, the one full-size commit at 8, 16 and 32 bits.
 - `AgentServer+Liquify.swift` — `liquify`, Filters ▸ Liquify…'s MCP mirror: handler and facts, the byte filter at 8 bits and the selected edit at 16 and 32.
 - `AgentCatalog+Liquify.swift` — `liquifyCatalog`, the `liquify` tool's catalog entry (strokes, tools, limits).

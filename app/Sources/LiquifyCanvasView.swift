@@ -1,8 +1,8 @@
 import AppKit
 
 /// The Liquify workspace's picture: one proxy pixel per point at 100%,
-/// with nearest display sampling; scrolling and magnification belong to the
-/// surrounding NSScrollView. It draws what the sheet hands it and forwards
+/// with smooth display sampling below 100 %, nearest at 100 % and above;
+/// scrolling and magnification belong to the surrounding NSScrollView. It draws what the sheet hands it and forwards
 /// drags and pointer moves through the `on*` closures. Points are in proxy
 /// pixels, row 0 at the top.
 final class LiquifyCanvasView: NSView {
@@ -16,8 +16,15 @@ final class LiquifyCanvasView: NSView {
     var meshImage: CGImage? { didSet { needsDisplay = true } }
     /// Show Mask: the freeze coverage as a gray image, white = frozen.
     var freezeImage: CGImage? { didSet { needsDisplay = true } }
-    /// The brush outline at the pointer.
-    var brush: (center: CGPoint, radius: CGFloat)? { didSet { needsDisplay = true } }
+    /// Show Mask: the frozen area's edge (freeze coverage >= 128), proxy pixels, y down.
+    var freezeOutline: NSBezierPath? { didSet { needsDisplay = true } }
+    /// The brush outline at the pointer. A move redraws only the circle's old and new rects.
+    var brush: (center: CGPoint, radius: CGFloat)? {
+        didSet {
+            if let old = brushBounds(oldValue) { setNeedsDisplay(old) }
+            if let new = brushBounds(brush) { setNeedsDisplay(new) }
+        }
+    }
 
     /// A drag began at this point with these modifiers; false leaves it to the view.
     var onStrokeBegin: ((CGPoint, NSEvent.ModifierFlags) -> Bool)?
@@ -76,6 +83,13 @@ final class LiquifyCanvasView: NSView {
         onStrokeEnd?()
     }
 
+    /// Display sampling: `.high` below 1, `.none` at 1 and above. Below 100 % nearest
+    /// sampling drops whole one-pixel lines (the mesh's among them), while smoothing keeps
+    /// every line, fainter; at 100 % and above a zoomed pixel reads as a square.
+    static func interpolation(at magnification: CGFloat) -> CGInterpolationQuality {
+        magnification >= 1 ? .none : .high
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let visible = dirtyRect.intersection(bounds)
         DS.checkerA.setFill(); visible.fill()
@@ -86,7 +100,9 @@ final class LiquifyCanvasView: NSView {
         if firstX < lastX, firstY < lastY {
             for y in firstY..<lastY {
                 for x in firstX..<lastX where (x + y) % 2 == 0 {
-                    NSRect(x: CGFloat(x) * side, y: CGFloat(y) * side, width: side, height: side).fill()
+                    // The last row and column are cut at the bounds: the view does not clip.
+                    NSRect(x: CGFloat(x) * side, y: CGFloat(y) * side, width: side, height: side)
+                        .intersection(visible).fill()
                 }
             }
         }
@@ -96,7 +112,7 @@ final class LiquifyCanvasView: NSView {
         context.saveGState()
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
-        context.interpolationQuality = .none
+        context.interpolationQuality = Self.interpolation(at: enclosingScrollView?.magnification ?? 1)
         let frame = CGRect(origin: .zero, size: bounds.size)
         if let clipMask, let image {
             // base·(1 − coverage) + image·coverage, as the commit writes it, in a
@@ -126,21 +142,37 @@ final class LiquifyCanvasView: NSView {
             context.restoreGState()
         }
         context.restoreGState()
+        if let freezeOutline { strokeOutline(freezeOutline) }
         drawBrush()
     }
 
-    /// The brush as a circle one screen pixel wide at any magnification, dark
-    /// under light so it reads on any picture.
+    /// One screen pixel, in proxy pixels, at the current magnification.
+    private var hairline: CGFloat { 1 / max(enclosingScrollView?.magnification ?? 1, 0.01) }
+
+    /// The brush as a circle one screen pixel wide at any magnification.
     private func drawBrush() {
         guard let brush, brush.radius > 0 else { return }
-        let hairline = 1 / max(enclosingScrollView?.magnification ?? 1, 0.01)
-        let outline = NSBezierPath(ovalIn: NSRect(x: brush.center.x - brush.radius, y: brush.center.y - brush.radius,
-                                                  width: brush.radius * 2, height: brush.radius * 2))
-        outline.lineWidth = hairline * 3
+        strokeOutline(NSBezierPath(ovalIn: NSRect(x: brush.center.x - brush.radius, y: brush.center.y - brush.radius,
+                                                  width: brush.radius * 2, height: brush.radius * 2)))
+    }
+
+    /// A line one screen pixel wide at any magnification, dark under light so
+    /// it reads on any picture and over the freeze tint: black at half
+    /// opacity three hairlines wide, then white one hairline wide.
+    private func strokeOutline(_ path: NSBezierPath) {
+        path.lineWidth = hairline * 3
         NSColor.black.withAlphaComponent(0.5).setStroke()
-        outline.stroke()
-        outline.lineWidth = hairline
+        path.stroke()
+        path.lineWidth = hairline
         NSColor.white.setStroke()
-        outline.stroke()
+        path.stroke()
+    }
+
+    /// The rect a brush circle draws in: the circle's, padded by two hairlines
+    /// and a point for the dark stroke and its antialiasing; nil with no circle.
+    private func brushBounds(_ brush: (center: CGPoint, radius: CGFloat)?) -> NSRect? {
+        guard let brush, brush.radius > 0 else { return nil }
+        let reach = brush.radius + 2 * hairline + 1
+        return NSRect(x: brush.center.x - reach, y: brush.center.y - reach, width: reach * 2, height: reach * 2)
     }
 }

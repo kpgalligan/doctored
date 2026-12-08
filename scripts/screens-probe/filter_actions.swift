@@ -38,7 +38,7 @@ func liquifyStroke(from: CGPoint, to: CGPoint, _ context: Context) throws {
 
 /// `liquify_actual_size`: the preview's 100% button, then a scroll of the preview that centres
 /// `center` (canvas pixels), as a person scrolls to the part they are working on. At Fit the
-/// preview shows the mesh scaled down, where its one-pixel lines drop out.
+/// preview shows the mesh scaled down, where its one-pixel lines thin out.
 func liquifyActualSize(center: CGPoint, _ context: Context) throws {
     let sheet = try liquifySheet(context)
     let point = try liquifyProxyPoint(center, sheet.session)
