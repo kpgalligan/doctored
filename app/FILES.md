@@ -87,6 +87,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+ToolOptions.swift` / `ToolOptions.swift` — the per-tool descriptor lists; the persisted values (`ToolOptionsStore`).
 - `AgentServer+Registry.swift` — `ToolHandler`, `ToolFacts`, `handlerTables` and `factTables` (one each per file), the merged `handlers` / `toolFacts`, and the start check: on a failure, exit 1.
 - `AgentPathGuard.swift` — every MCP/Assistant file argument (`toolPaths`) is resolved and refused in sensitive folders before `execute` runs it; the start check fails an undeclared one.
+- `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool` for a name with no handler, and a `list_*`/`find_*` argument its schema does not declare.
 - `AgentServer+CoreToolFacts.swift` — `coreToolFacts`, the facts table for `coreHandlers`' tools (AgentServer.swift is frozen).
 - `AgentCatalog.swift` — `catalogJSON` (the MCP tool catalog in tool order), the shared `CatalogSchema`, `tool`, `layerList` and `adjustmentOps`; area builders in `AgentCatalog+<Area>.swift`.
 - `AgentCatalog+Document.swift` — `documentCatalog`: open, inspect, render, sample, colour profile, resolution and metadata tools.
@@ -199,6 +200,7 @@ Detail belongs in the source file's own header comment.
 - `ArtworkTextOnPath.swift` — `TextPathPlacement`: a captured glyph placed rigidly on its path's frame, a decoration bent through `mapOutline`; the outline-glyph refusal.
 - `ArtworkTextWarp.swift` — `TextWarpPlacement`: a captured glyph or decoration bent through the envelope (`mapOutline`); `LinearMap.largestScale`.
 - `AdjustmentLayer.swift` — the adjustment ops the app can create and re-edit (the core schema's meta `op` strings); a newer schema's op still composites and round-trips.
+- `FilterMenuTitles.swift` — a filter id's menu title: agent filter edits' History names, Actions rows and Repeat Last read it (`AdjustmentLayerOp`, `FloatDocument.filterNames`).
 - `AdjustmentSchema.swift` — the app-side mirror of the core's meta schema (`core/src/adjust.rs`): every parameter's key, kind, range and default, for the MCP validator, sheets and catalog.
 - `AdjustmentSheet.swift` — which surface opened an adjustment dialog and so what Apply commits; one sheet class per op serves the layer and its destructive twin (`dr_image_adjust_op`).
 - `LivePhotoLayer.swift` — `LivePhotoSource` and `LivePhoto`: a Live Photo's still and clip paired by basename; it places as an ordinary raster layer of its still.

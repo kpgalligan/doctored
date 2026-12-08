@@ -36,13 +36,14 @@ extension AgentServer {
         "discard_content_aware_fill_preview",
     ]
 
-    /// Main thread: false for an exempt tool, a pure read (`get_*` /
+    /// Main thread: false for a name with no handler (`execute` answers it
+    /// as unknown at once), an exempt tool, a pure read (`get_*` /
     /// `list_*` never claim the worker: a read that did would simply refuse
     /// as before), a background request, a nested or modal context, a
     /// replay, a batch, a document job, a running fill review, or a free slot.
     func workerWaitApplies(tool: String, arguments: [String: Any]) -> Bool {
         assert(Thread.isMainThread)
-        return !Self.workerWaitExemptTools.contains(tool)
+        return Self.handlers[tool] != nil && !Self.workerWaitExemptTools.contains(tool)
             && !tool.hasPrefix("get_") && !tool.hasPrefix("list_")
             && boolArg(arguments, "background") != true
             && BackgroundWork.anonymousWaitApplies

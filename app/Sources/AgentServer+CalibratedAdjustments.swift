@@ -14,6 +14,10 @@ extension AgentServer {
         guard ["apply_filter", "add_adjustment_layer", "edit_adjustment_layer"].contains(tool),
               let document = document, let doc = document.doc
         else { return arguments }
+        // An edit with neither op nor params changes nothing, and the handler says so; an
+        // injected evaluation-only params would replace the layer's values with the op's defaults.
+        if tool == "edit_adjustment_layer", stringArg(arguments, "op") == nil,
+           arguments["params"] == nil { return arguments }
         let current: AdjustmentLayerPayload?
         if tool == "edit_adjustment_layer" {
             let index = try paintLayerIndex(arguments, document)

@@ -809,3 +809,80 @@ enum ActionGeometry {
         return Int(exactly: number.doubleValue.rounded())
     }
 }
+
+/// Which steps leave canvas coordinates where they were recorded: the player's size-difference
+/// note (`ActionPlayer.mismatchNote`) is earned only by one of them.
+extension ActionGeometry {
+    /// The canvas-coordinate argument names of the recordable tools outside `fields` and
+    /// `unqualified`, from an audit of the catalog (`straighten_layers`' x0…y1,
+    /// `perspective_crop`'s corners, `select_face_parts`' point) plus the names a tool in a list
+    /// uses: x, y, point, points, region, rect, subpaths, strokes. Literal, not derived from
+    /// `fields`: `sky_replacement`'s `offset_x`/`offset_y` are fractions of the canvas, not the
+    /// positions `set_layer_properties`' keys of that name are.
+    static let coordinateKeys: Set<String> = [
+        "x", "y", "x0", "y0", "x1", "y1", "point", "points", "corners", "region", "rect",
+        "subpaths", "strokes",
+    ]
+
+    /// Canvas-coordinate arguments one tool alone names, from the same audit: Depth Blur's focal
+    /// point, Refine Selection's brush strokes and `put_pixels`' runs or buffer.
+    static let namedCoordinateKeys: [String: Set<String>] = [
+        "depth_blur": ["focal_x", "focal_y"],
+        "refine_selection": ["brush"],
+        "put_pixels": ["runs", "buffer"],
+    ]
+
+    /// Whether `tool` called with `arguments` carries canvas coordinates. An argument counts
+    /// only when it is present and not JSON null; keys are top-level unless named.
+    ///
+    /// (a) A tool in `fields`, except `image_size` and `canvas_size`, whose sizes set the canvas
+    ///     rather than a place on it: one of its own `fields` keys that is not a `.length`; also
+    ///     `subpaths` or `path` for `add_shape_layer` and `edit_shape_layer`; `paste` only with
+    ///     `placement` "at"; `add_text_layer` also an `on_path` object holding `subpaths`.
+    /// (b) A tool in `unqualified`: always, except that `set_path`, `path_to_selection`,
+    ///     `fill_path`, `stroke_path` and `set_vector_mask` carry them only with `subpaths` (one
+    ///     naming its path carries none).
+    /// (c) `warp_layer` and `quick_mask_stroke`: always.
+    /// (d) `apply_filter`: never. Its flat `y` is a CMYK Levels ink stage, `center_x` and
+    ///     `center_y` are fractions, Develop Filter mask coordinates are 0…1, and the canvas
+    ///     region it edits is the selection an earlier step made.
+    /// (e) Any other tool: a key in `coordinateKeys` or in `namedCoordinateKeys[tool]`, or, for
+    ///     `edit_text_layer`, an `on_path` object holding `subpaths` (Layer ▸ Place Text on Path
+    ///     on an unnamed path records one).
+    static func carriesCanvasCoordinates(tool: String, _ arguments: [String: Any]) -> Bool {
+        func has(_ key: String) -> Bool { arguments[key].map { !($0 is NSNull) } ?? false }
+        func onPathSubpaths() -> Bool {
+            guard let onPath = arguments["on_path"] as? [String: Any] else { return false }
+            return onPath["subpaths"].map { !($0 is NSNull) } ?? false
+        }
+        if tool == "apply_filter" || tool == "image_size" || tool == "canvas_size" { return false }
+        if tool == "warp_layer" || tool == "quick_mask_stroke" { return true }
+        if ["set_path", "path_to_selection", "fill_path", "stroke_path", "set_vector_mask"]
+            .contains(tool) {
+            return has("subpaths")
+        }
+        if unqualified.contains(tool) { return true }
+        if let table = fields[tool] {
+            if tool == "paste", arguments["placement"] as? String != "at" { return false }
+            let positioned = table.contains { key, field in
+                if case .length = field { return false }
+                return has(key)
+            }
+            if positioned { return true }
+            if tool == "add_shape_layer" || tool == "edit_shape_layer" {
+                return has("subpaths") || has("path")
+            }
+            return tool == "add_text_layer" && onPathSubpaths()
+        }
+        if tool == "edit_text_layer", onPathSubpaths() { return true }
+        return coordinateKeys.union(namedCoordinateKeys[tool] ?? []).contains(where: has)
+    }
+
+    /// True for an ENABLED step whose geometry is absolute and whose arguments carry canvas
+    /// coordinates: a relative or anchored step was remapped, a disabled one never runs, and a
+    /// step with no coordinate lands the same on any canvas.
+    static func leavesCoordinatesUnremapped(_ step: ActionStep) -> Bool {
+        step.enabled && step.geometry == .absolute
+            && carriesCanvasCoordinates(tool: step.tool, step.arguments)
+    }
+}

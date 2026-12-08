@@ -794,10 +794,16 @@ enum ActionPlayer {
 
     /// The one-line warning a size difference earns. Absolute coordinates
     /// are NOT remapped (see `ActionSymbol`), so saying so is the honest
-    /// alternative to guessing.
+    /// alternative to guessing — but only when some step has any: an
+    /// enabled, absolute step whose arguments carry canvas coordinates
+    /// (`ActionGeometry.leavesCoordinatesUnremapped`). An action of
+    /// whole-image adjustments lands the same on any size and says nothing.
     private static func mismatchNote(_ action: Action, _ document: ImageDocument) -> String? {
         guard let recorded = action.recordedCanvas, let doc = document.doc else { return nil }
         guard recorded.width != doc.width || recorded.height != doc.height else { return nil }
+        guard action.steps.contains(where: ActionGeometry.leavesCoordinatesUnremapped) else {
+            return nil
+        }
         return "recorded at \(recorded.width) × \(recorded.height), played on "
             + "\(doc.width) × \(doc.height) — absolute coordinates were not remapped"
     }

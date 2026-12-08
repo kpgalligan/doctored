@@ -89,7 +89,7 @@ extension AgentServer {
         }
         return try commitScopedResult(
             document, capture: capture, updated: capture.writing(result, selection: capture.selection),
-            actionName: "Apply \(filter)", extra: ["filter": filter])
+            actionName: FilterMenuTitles.historyName(for: filter), extra: ["filter": filter])
     }
 
     /// `apply_filter filter:"invert"` on an 8-bit layer mask: mirrors
@@ -104,7 +104,7 @@ extension AgentServer {
         return try commitScopedResult(
             document, capture: capture,
             updated: capture.doc.invertingLayerMask(layer, selection: capture.selection),
-            actionName: "Apply invert", extra: ["filter": "invert"])
+            actionName: FilterMenuTitles.historyName(for: "invert"), extra: ["filter": "invert"])
     }
 
     /// A refused write after a valid source/result means no covered byte

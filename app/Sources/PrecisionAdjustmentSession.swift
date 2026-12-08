@@ -357,7 +357,10 @@ final class PrecisionAdjustmentSession {
     /// is presented as before. `name` is the step's name; without one it is
     /// taken from the filter key.
     func commit(filter: String, params: [String: Any], name: String? = nil, onLateBusy: (() -> Void)? = nil) {
-        if let scalar { scalar.commit(filter: filter, params: params, onLateBusy: onLateBusy); return }
+        if let scalar {
+            scalar.commit(filter: filter, params: params, name: name, onLateBusy: onLateBusy)
+            return
+        }
         drainForCommit()
         guard let document else { return }
         do {
@@ -366,7 +369,7 @@ final class PrecisionAdjustmentSession {
             try capture.requireCurrent(document)
             BackgroundWork.waitForAnonymousOccupant()
             let edit = try SelectedAdjustment.edit(capture, layer: capture.layer, filter: filter, params: params)
-            let name = name ?? filter.replacingOccurrences(of: "_", with: " ").capitalized
+            let name = name ?? FilterMenuTitles.historyName(for: filter)
             let result = try edit.run(title: name)
             _ = try capture.publish(result, to: document, name: name,
                 record: SelectedAdjustment.record(filter: filter, params: params))

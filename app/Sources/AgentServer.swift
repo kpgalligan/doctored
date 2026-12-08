@@ -56,6 +56,7 @@ final class AgentServer {
     /// in-band (isError: true) so the model can read and correct them.
     func execute(tool: String, argumentsJSON: String, waitsForWorker: Bool = true) -> String {
         assert(Thread.isMainThread)
+        if let unknown = unknownToolResult(tool) { return unknown }
         // A replay owns the app for the length of its run: a call that
         // landed inside one would be folded into the action's single undo
         // entry and silently reverted with it (ActionPlayer.replayRefusal).
@@ -65,6 +66,7 @@ final class AgentServer {
             as? [String: Any] ?? [:]
         if waitsForWorker { waitForIdleWorker(tool: tool, arguments: arguments) }
         do {
+            try refuseUndeclaredArguments(tool: tool, arguments: arguments)
             try AgentPathGuard.shared.check(tool: tool, arguments: arguments)
             // The canvas this call was WRITTEN against, sampled before it
             // runs: a crop, a rotate or a resize has replaced the handle by
@@ -1333,6 +1335,7 @@ final class AgentServer {
     /// handle committed through performGroupedEdit = one undo step; the new layer
     /// becomes active, like the UI's post-commit selection.
     private func addAdjustmentLayer(_ a: [String: Any]) throws -> String {
+        try refuseStrayAdjustmentLayerArguments(a, tool: "add_adjustment_layer")
         let document = try target(a)
         guard document.doc != nil else { throw ToolError(message: "Document has no image") }
         let op = try adjustmentOp(requiredString(a, "op"))
@@ -1384,6 +1387,7 @@ final class AgentServer {
     /// op requires a parameter, i.e. posterize). Pixels, mask, properties
     /// and stacking are untouched; one undo step.
     private func editAdjustmentLayer(_ a: [String: Any]) throws -> String {
+        try refuseStrayAdjustmentLayerArguments(a, tool: "edit_adjustment_layer")
         let document = try target(a)
         let index = try paintLayerIndex(a, document)
         guard let doc = document.doc else { throw ToolError(message: "Document has no image") }

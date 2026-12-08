@@ -14,7 +14,8 @@ extension AgentServer {
         let params = SelectedAdjustment.numericParameters(params)
         let edit = try SelectedAdjustment.edit(capture, layer: index, filter: filter, params: params, target: target)
         let result = try edit.run(title: "Applying \(filter)")
-        let changed = try capture.publish(result, to: document, name: "Apply \(filter)")
+        let changed = try capture.publish(result, to: document,
+                                          name: FilterMenuTitles.historyName(for: filter))
         return try jsonResult(["ok": true, "changed": changed, "layer": index, "target": "layer",
             "filter": filter, "storage": capture.facade.isFloat ? "rgba32_float" : "rgba16_unorm", "write_scope": capture.selection == nil ? "whole_target" : "selection"])
     }

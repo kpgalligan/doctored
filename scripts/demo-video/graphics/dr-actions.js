@@ -17,7 +17,7 @@ export const schema = {
   footer:   { type: "string", default: "" },
   marks:    { type: "string", default: "" },
   action:   { type: "string", default: "Sepia Look" },
-  steps:    { type: "string", default: "Auto Tone|WHOLE IMAGE;Apply Filter: sharpen|AMOUNT 1.5;Apply Filter: black and white|TINT #998A66" },
+  steps:    { type: "string", default: "Auto Tone|WHOLE IMAGE;Sharpen|AMOUNT 1.5;Black & White|TINT #998A66" },
   x:        { type: "number", default: 434 },
   y:        { type: "number", default: 175 },
   size:     { type: "number", default: 1000, min: 320, max: 1400 },

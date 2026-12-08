@@ -1631,6 +1631,13 @@ the end of an edit of 200 to zoom to 200 %, and at 16.67 % Return or the end of 
 untouched field to change nothing. "contact sheet end editing" requires a cell width of 300 to
 change the summary when the edit ends.
 
+`step_titles.swift`'s "step titles" requires an Actions row to name a step by its command:
+`apply_filter` by the filter's menu title (Sharpen, Black & White, Gaussian Blur,
+Brightness/Contrast/Saturation for `adjust`, Dust & Scratches), an adjustment-layer step by its
+History name (New Hue/Saturation Layer, Edit Levels Layer), and an unmapped filter, an edit with
+no op and Auto Tone as before (Apply Filter: nonesuch, Edit Adjustment Layer, Auto Tone); Repeat
+Last over Black & White must read `Repeat “Black & White”`. No window or document is opened.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

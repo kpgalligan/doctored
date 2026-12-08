@@ -137,21 +137,9 @@ extension EditorViewController {
         return "Repeat “\(repeatName(for: step))”"
     }
 
-    /// What the repeated command is CALLED, the way its own menu spells it.
-    ///
-    /// Deliberately not `ActionCatalogFacts.displayName` for `apply_filter`:
-    /// that names the TOOL and its argument ("Apply Filter: edge_detect"),
-    /// which is right in the Actions window — a reader there is looking at
-    /// MCP steps — and wrong in a menu, where the user picked an item called
-    /// "Edge Detect" and expects to see it again. The other three repeatable
-    /// tools (`auto_tone`, `auto_contrast`, `auto_color`) already carry their
-    /// own name, so they take the shared spelling unchanged.
+    /// What the repeated command is CALLED, the way its own menu spells it:
+    /// the Actions window's name for the step (`ActionCatalogFacts.displayName`).
     private static func repeatName(for step: ActionStep) -> String {
-        if step.tool == "apply_filter", let filter = step.arguments["filter"] as? String,
-           !filter.isEmpty
-        {
-            return filter.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-        return ActionCatalogFacts.displayName(for: step.tool, arguments: step.arguments)
+        ActionCatalogFacts.displayName(for: step.tool, arguments: step.arguments)
     }
 }

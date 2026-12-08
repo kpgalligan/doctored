@@ -2797,7 +2797,7 @@ Lists the saved Actions — named, replayable sequences of these tools. Mirrors 
 
 ## `run_action`
 
-Plays a saved Action on a document, as ONE undo step for the whole run. Mirrors the Actions window's Play button. Steps that reference "the active layer" or "the current selection" resolve against THIS document. A step's coordinates are absolute canvas pixels unless it carries a "geometry" mode, so a size difference on an absolute step is reported in canvas_mismatch rather than guessed at. Values for the action's declared parameters go in `parameters`; a missing required one, an unknown name or a wrong-typed value refuses the whole call with NOTHING applied — list_actions {name} reports what it declares. It never asks: a failed step follows its own on_error, or stop_on_error when given; the Continue / Stop prompt belongs to the Actions window's Play.
+Plays a saved Action on a document, as ONE undo step for the whole run. Mirrors the Actions window's Play button. Steps that reference "the active layer" or "the current selection" resolve against THIS document. A step's coordinates are absolute canvas pixels unless it carries a "geometry" mode, so a size difference is reported in canvas_mismatch when an enabled absolute step carries canvas coordinates, rather than guessed at. Values for the action's declared parameters go in `parameters`; a missing required one, an unknown name or a wrong-typed value refuses the whole call with NOTHING applied — list_actions {name} reports what it declares. It never asks: a failed step follows its own on_error, or stop_on_error when given; the Continue / Stop prompt belongs to the Actions window's Play.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |

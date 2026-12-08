@@ -65,9 +65,6 @@ extension AgentServer {
 
     /// list_models — mirrors Settings ▸ Models: every catalogue model with its state.
     func listModels(_ a: [String: Any]) throws -> String {
-        if let unexpected = a.keys.sorted().first(where: { $0 != "document_id" }) {
-            throw ToolError(message: "Unknown list_models parameter: \(unexpected).")
-        }
         let store = ModelStore.shared
         let models: [[String: Any]] = store.catalog.map { entry in
             let state = store.state(entry.id)

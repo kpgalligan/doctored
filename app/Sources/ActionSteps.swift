@@ -1829,12 +1829,23 @@ enum ActionCatalogFacts {
             ? "pastes the clipboard at replay" : "pastes its saved payload"
     }
 
-    /// A one-line human name for a step: the tool, plus the one argument
-    /// that says WHICH one it is. Shown in the Actions window's rows and in
-    /// the Repeat Last menu item's title.
+    /// A one-line human name for a step, shown in the Actions window's rows
+    /// (over the mono line naming its tool) and in the Repeat Last menu
+    /// item's title. A filter is its menu command's title (Sharpen, Black &
+    /// White) and an adjustment layer step its History name (New Hue/Saturation
+    /// Layer); any other step, and a filter or op neither table knows, is the
+    /// tool plus the one argument that says WHICH one it is.
     static func displayName(for tool: String, arguments: [String: Any]) -> String {
         if tool == ActionStep.unrecordedTool {
             return arguments["action"] as? String ?? "an unrecorded command"
+        }
+        if tool == "apply_filter", let filter = arguments["filter"] as? String,
+           let title = FilterMenuTitles.title(for: filter) {
+            return title
+        }
+        if tool == "add_adjustment_layer" || tool == "edit_adjustment_layer",
+           let op = (arguments["op"] as? String).flatMap(AdjustmentLayerOp.init(rawValue:)) {
+            return "\(tool == "add_adjustment_layer" ? "New" : "Edit") \(op.displayName) Layer"
         }
         // The tools whose identity lives in an argument rather than in their
         // name — a bare "apply_filter" tells a reader nothing.

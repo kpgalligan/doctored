@@ -542,7 +542,8 @@ enum FloatDocument {
     ]
 
     /// What the limitation sentence calls each of `filterOps` (and a CMYK refusal each filter,
-    /// `CmykAdjustFilter.displayName`).
+    /// `CmykAdjustFilter.displayName`): the Filter menu's titles, which `FilterMenuTitles` reads
+    /// for History names, Actions rows and Repeat Last.
     static let filterNames: [String: String] = [
         "blur": "Gaussian Blur",
         "box_blur": "Box Blur",

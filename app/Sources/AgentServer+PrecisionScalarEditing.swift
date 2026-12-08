@@ -90,7 +90,8 @@ extension AgentServer {
             doc: capture.facade, layer: layer) { throw ToolError(message: reason) }
         let edit = try PrecisionScalarOperations.filter(capture, target: target, layer: layer,
             filter: filter, params: SelectedAdjustment.numericParameters(params))
-        let changed = try capture.publish(edit.run(title: "Apply \(filter)"), to: document, name: "Apply \(filter)")
+        let changed = try capture.publish(edit.run(title: "Apply \(filter)"), to: document,
+                                          name: FilterMenuTitles.historyName(for: filter))
         // A float layer's Red/Green/Blue/Alpha plane is written as f32; a mask
         // or channel keeps its u16 storage at every depth.
         let storage = capture.facade.isFloat && target.isPlane ? "rgba32_float" : "u16"

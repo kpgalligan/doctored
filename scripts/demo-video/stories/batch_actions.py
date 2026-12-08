@@ -14,10 +14,10 @@ What the beats follow:
   step's name over a mono line naming its tool) and the list scrolls to it.
 - The edits, in order: Image > Auto Tone (EditorViewController.autoTone, no dialog, recorded
   as auto_tone, "Auto Tone"); Filters > Sharpen > Sharpen (applySharpen, no dialog, amount
-  1.5), "Apply Filter: sharpen"; Image > Adjustments > Black & White... (BlackAndWhiteSheet,
+  1.5), "Sharpen"; Image > Adjustments > Black & White... (BlackAndWhiteSheet,
   Tint `{"button": "Tint"}` turns on the factory #998a66, Apply), recorded as apply_filter
-  black_and_white with {tint, tint_color}, "Apply Filter: black and white". The rows name the
-  tool, not the menu command (reported).
+  black_and_white with {tint, tint_color}, "Black & White". Each row names the menu command
+  over the mono line naming its tool.
 - The footer's icon buttons (GhostButton: no title, a tooltip) are Start/Stop Recording, Save
   Recording as an Action..., Play on the front document, New, Duplicate, Delete, Edit JSON,
   Parameters, Package and Import. Stop ends the session (the pop-up reads "Unsaved recording —
@@ -43,10 +43,9 @@ apply_filter sharpen amount 1.5; the story records Sharpen second, before the Bl
 sheet, which changes nothing visible at the fit zoom). Played on
 red-tram.jpg (2048 x 1367) in 0.21 s, the red tram turns the same warm black and white. The
 batch over photos/batch-demo (four 1500 x 1000 JPEGs) to JPEG wrote all four in 1.43 s,
-"Finished — 4 written". Both the play and the batch warn "recorded at 2000 x 1125, played on
-... — absolute coordinates were not remapped" although none of the three steps has a coordinate
-(ActionPlayer.mismatchNote compares only the canvas sizes): the Actions window's status line and
-the Batch report show it, and the narration does not mention it.
+"Finished — 4 written". Neither the play nor the batch warns about the size difference: none of
+the three steps carries a canvas coordinate, and ActionPlayer.mismatchNote speaks only for an
+enabled absolute step that does.
 
 What the story uses that the driver and builder gained for it (DV-22):
 - The Actions window as a window the run searches, accepts as key and keeps above the

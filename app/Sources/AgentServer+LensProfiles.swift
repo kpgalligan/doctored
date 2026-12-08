@@ -20,10 +20,6 @@ extension AgentServer {
     /// family, the automatic match and its profile or the reason there is none, the database
     /// credit, the EXIF identity it read and the sheet's one-sentence summary.
     func listLensProfiles(_ a: [String: Any]) throws -> String {
-        let unknown = a.keys.filter { !["document_id", "all", "layer"].contains($0) }.sorted()
-        guard unknown.isEmpty else {
-            throw ToolError(message: "list_lens_profiles does not take \(unknown.joined(separator: ", ")).")
-        }
         let document = try target(a)
         let all = boolArg(a, "all") ?? false
         let identity = document.doc.lensIdentity

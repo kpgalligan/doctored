@@ -646,6 +646,8 @@ do {
         ("color picker hex live", verifyColorPickerHexLive),
         ("navigator percent return", verifyNavigatorPercentReturn),
         ("contact sheet end editing", verifyContactSheetEndEditing),
+        // Actions rows and Repeat Last name a step by its command (step_titles.swift).
+        ("step titles", verifyStepTitles),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

@@ -2861,8 +2861,8 @@ The design record behind each area is in the repository's
   can be set — in the Actions window's row menu — to **relative**, which scales
   it with the canvas, or to one of nine **anchors**, which keeps its distance
   from that corner or edge, so "20 px in from the bottom-right" stays 20 px in
-  on any size. An absolute step on a differently sized document still reports
-  the difference rather than guessing at it, and Select All is a
+  on any size. An absolute step that carries canvas coordinates still reports a
+  size difference rather than guessing at it, and Select All is a
   canvas-relative step rather than a literal rectangle so it batches correctly.
   A Quick Mask stroke refuses a Geometry by name. Select
   Objects' point or region remaps like any other coordinate, and the matrix of

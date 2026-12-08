@@ -55,8 +55,13 @@ final class PrecisionScalarAdjustmentSession {
         } catch { canvas?.previewImage = nil; status.stringValue = error.localizedDescription }
     }
 
-    /// `onLateBusy`: as in `PrecisionAdjustmentSession.commit(filter:params:onLateBusy:)`.
-    func commit(filter: String, params: [String: Any], onLateBusy: (() -> Void)? = nil) {
+    /// `name` and `onLateBusy`: as in
+    /// `PrecisionAdjustmentSession.commit(filter:params:name:onLateBusy:)`; without a name the
+    /// step is the filter's menu title (`FilterMenuTitles.historyName`).
+    func commit(
+        filter: String, params: [String: Any], name: String? = nil,
+        onLateBusy: (() -> Void)? = nil
+    ) {
         stop()
         guard let document else { return }
         do {
@@ -67,7 +72,8 @@ final class PrecisionScalarAdjustmentSession {
             let edit = try PrecisionScalarOperations.filter(capture, filter: filter, params: params)
             var steps = SelectedAdjustment.record(filter: filter, params: params)
             for i in steps.indices { steps[i].arguments["target"] = capture.target.agentName(in: capture.facade) }
-            _ = try capture.publish(edit.run(title: "Apply \(filter)"), to: document, name: "Apply \(filter)", record: steps)
+            let name = name ?? FilterMenuTitles.historyName(for: filter)
+            _ = try capture.publish(edit.run(title: name), to: document, name: name, record: steps)
         } catch {
             if let onLateBusy, BackgroundWork.isBusyRefusal(error) {
                 NSSound.beep()

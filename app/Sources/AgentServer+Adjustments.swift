@@ -111,6 +111,36 @@ extension AgentServer {
         "filter", "layer", "index", "target", "params", "document_id",
     ]
 
+    /// `add_adjustment_layer`'s and `edit_adjustment_layer`'s own arguments:
+    /// an adjustment's values go inside `params`, so any other key is refused
+    /// rather than dropped (a flat `hue` used to add an identity layer).
+    /// `index` is `layer`'s older spelling (`structuralLayerIndex`); `auto`
+    /// is resolved into `params` before the handler runs.
+    static let adjustmentLayerArguments: [String: Set<String>] = [
+        "add_adjustment_layer": [
+            "document_id", "op", "params", "name", "position", "layer", "index", "auto",
+        ],
+        "edit_adjustment_layer": ["document_id", "layer", "index", "op", "params", "auto"],
+    ]
+
+    /// The adjustment-layer tools' strict-keys check, their handlers' first
+    /// line: a key outside the tool's envelope is refused by name, saying
+    /// that an adjustment's values go inside `params`, and nothing changes.
+    func refuseStrayAdjustmentLayerArguments(_ a: [String: Any], tool: String) throws {
+        guard let envelope = Self.adjustmentLayerArguments[tool] else { return }
+        let stray = a.keys.filter { !envelope.contains($0) }.sorted()
+        guard !stray.isEmpty else { return }
+        let adding = tool == "add_adjustment_layer"
+        let takes = adding
+            ? ["op", "params", "name", "position", "layer", "auto"]
+            : ["layer", "op", "params", "auto"]
+        let values = stray.map { "\"\($0)\": …" }.joined(separator: ", ")
+        let op = stringArg(a, "op").map { "\"op\": \"\($0)\", " } ?? ""
+        let hint = "An adjustment's own values go inside params: {\(op)\"params\": {\(values)}}. "
+            + (adding ? "Nothing was added." : "Nothing was changed.")
+        throw undeclaredArgumentError(tool: tool, unknown: stray, takes: takes, hint: hint)
+    }
+
     /// The flat filter arguments that are NOT numbers — a boolean, a
     /// method/quality/edge-mode name, a colour, or levels' per-channel
     /// objects — so `refuseUnknownFilterArguments` leaves their JSON type to
@@ -151,11 +181,10 @@ extension AgentServer {
     }
 
     /// `"a", "b" and "c"` — the offending keys of a refusal, in the wording
-    /// both directions of the params/flat mismatch use.
-    private func quoted(_ keys: [String]) -> String {
-        let names = keys.map { "\"\($0)\"" }
-        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + last
+    /// both directions of the params/flat mismatch and the strict-argument
+    /// refusals use.
+    func quoted(_ keys: [String]) -> String {
+        Self.joinedWithAnd(keys.map { "\"\($0)\"" })
     }
 
     /// The whole of `apply_filter`'s params story, so the frozen file holds

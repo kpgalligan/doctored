@@ -166,7 +166,7 @@ enum CmykAdjustFilter {
         case "auto_color": return "Auto Color"
         case "red_eye": return "Remove Red Eye"
         default:
-            return AdjustmentLayerOp(rawValue: op)?.displayName ?? FloatDocument.filterNames[op] ?? op
+            return FilterMenuTitles.title(for: op) ?? op
         }
     }
 
