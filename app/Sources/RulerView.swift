@@ -84,6 +84,14 @@ final class RulerView: NSView {
     /// runs the same direction as the canvas's.
     override var isFlipped: Bool { true }
 
+    /// Apps linked against macOS 14+ no longer clip a view to its bounds by
+    /// default, and the vertical strip ends on the status bar: its ink stays
+    /// inside the strip.
+    override var clipsToBounds: Bool {
+        get { true }
+        set {}
+    }
+
     // MARK: - The pointer mark
 
     /// Moves the pointer mark, redrawing only the two small rectangles it
@@ -281,14 +289,19 @@ final class RulerView: NSView {
             let coordinate = unit.canvas(
                 value: value, origin: origin, pixelsPerUnit: pixelsPerUnit)
             let position = (map.offset + coordinate * map.scale).rounded()
-            guard position >= -1, position <= extent + 1 else { continue }
+            // A tick's 1 pt of ink lies inside the strip.
+            guard position >= 0, position <= extent - 1 else { continue }
             let isMajor = index % divisions == 0
             let isMedium = divisions % 2 == 0 && index % (divisions / 2) == 0
             let length = isMajor ? major : (isMedium ? medium : small)
             fillTick(at: position, length: length, thickness: thickness)
             guard isMajor else { continue }
             let text = unit.label(value, step: schedule.step) as NSString
-            drawLabel(text, at: position, attributes: attributes)
+            let width = text.size(withAttributes: attributes).width
+            // Judged against the whole strip, never the dirty band, so a marker-only repaint
+            // and a full redraw agree on which labels show.
+            guard position + 2 + width <= extent else { continue }
+            drawLabel(text, at: position, width: width, attributes: attributes)
         }
     }
 
@@ -322,8 +335,13 @@ final class RulerView: NSView {
     /// label's own WIDTH: without it the number would run UP from its tick
     /// (the mirror image of the horizontal strip, and the ruler's first
     /// label would be clipped off the top of the strip).
+    ///
+    /// A label must end inside the strip (`drawTicks` skips one that would
+    /// not): `width` is its measured width, the run from position + 2 to
+    /// position + 2 + width on either strip.
     private func drawLabel(
-        _ text: NSString, at position: CGFloat, attributes: [NSAttributedString.Key: Any]
+        _ text: NSString, at position: CGFloat, width: CGFloat,
+        attributes: [NSAttributedString.Key: Any]
     ) {
         switch orientation {
         case .horizontal:
@@ -331,7 +349,6 @@ final class RulerView: NSView {
         case .vertical:
             guard let context = NSGraphicsContext.current else { return }
             context.saveGraphicsState()
-            let width = text.size(withAttributes: attributes).width
             let transform = NSAffineTransform()
             transform.translateX(by: 1, yBy: position + 2 + width)
             transform.rotate(byDegrees: -90)
@@ -424,6 +441,12 @@ final class RulerCornerView: NSView {
     private var dragged = false
 
     override var isFlipped: Bool { true }
+
+    /// The strips' rule: ink stays inside the box.
+    override var clipsToBounds: Bool {
+        get { true }
+        set {}
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         DS.chromeBackground.setFill()

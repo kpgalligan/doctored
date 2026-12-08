@@ -597,6 +597,12 @@ do {
         ("preview kept through apply", verifyPreviewKeptThroughApply),
         ("sheet window titles", verifySheetWindowTitles),
         ("sheet hugs content", verifySheetHugsContent),
+        // The opening zoom, Fit beside the zoom pill, the ladder, the rulers' toggle and their ink (view_framing.swift).
+        ("opening fit after frame change", verifyOpeningFitAfterFrameChange),
+        ("fit clears zoom pill", verifyFitClearsZoomPill),
+        ("zoom ladder steps", verifyZoomLadderSteps),
+        ("rulers toggle keeps canvas", verifyRulersToggleKeepsCanvas),
+        ("ruler label ink", verifyRulerLabelInk),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

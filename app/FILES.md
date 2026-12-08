@@ -482,6 +482,7 @@ Detail belongs in the source file's own header comment.
 - `PreferenceLibrary.swift` — THE bounded preference-library contract every library speaks.
 - `PreferenceLibraryBrokenSection.swift` — `BrokenLibraryFilesSection`, the ONE UI for broken library rows.
 - `NavigatorPanelViewController.swift` / `EditorViewController+Navigator.swift` — Phase 12C-2's Navigator, the right panel's fifth tab, which only reads.
+- `EditorViewController+Zoom.swift` — Fit (16 pt margins, clear of the zoom pill on one axis), the opening zoom measured on the window's final layout, a new window's default clearance.
 - `Workspace.swift` / `EditorViewController+Workspace.swift` / `WorkspaceSheets.swift` / `AppDelegate+Workspaces.swift` — Phase 12C-2's saved workspace LAYOUTS.
 - `EditorWindowMemory.swift` — the frame and panel layout a new editor window reopens with (`UserDefaults`; never read or written under automation).
 - `Shortcuts.swift` / `ShortcutsSheetController.swift` / `AppDelegate+Shortcuts.swift` / `AgentServer+Workspace.swift` — customizable SHORTCUTS; the workspace and view MCP tools.

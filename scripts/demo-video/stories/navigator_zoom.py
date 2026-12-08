@@ -6,8 +6,9 @@ No explainer graphic: the canvas and the Navigator explain themselves. The paths
 - View > Zoom In (the menu shows ⌘+; a hidden twin takes plain ⌘=, which is what the run
   presses), Zoom Out (⌘-), Actual Size (⌘1) and Zoom to Fit (⌘0) (AppDelegate+ViewMenu.swift;
   EditorViewController.zoomIn, zoomOut, zoomActual, zoomToFit). In and out step a fixed ladder
-  (EditorViewController.zoomLadder: ... 0.1, 0.25, 0.33, 0.5, 0.67, 1, 1.5, 2 ...) around the
-  middle of the window; Fit fits the photo inside a 16 pt margin. The zoom HUD at the well's
+  (EditorViewController.zoomLadder: ... 0.1, 0.125, 0.1667, 0.2, 0.25, 0.33, 0.5, 0.67, 1, 1.5,
+  2 ...) around the middle of the window; Fit fits the photo inside a 16 pt margin, clear of the
+  zoom HUD. The zoom HUD at the well's
   bottom left (ZoomPillView, its steppers titled "−" and "+") reads the percentage.
 - The Zoom tool (Z; ImageCanvasView's .zoom cases): a click steps the ladder in keeping the
   clicked pixel under the pointer (EditorViewController.zoomStep, Option steps out), and a drag
@@ -30,15 +31,17 @@ the hikers are about 50 pt tall; at 100 % they are sharp.
 
 Checked in a background instance of a renamed copy of the Release app, 2026-12-06, with the
 window set through a workspace to the take's 1280 x 720 pt of content: the well's clip view is
-892 x 619 pt and the fit 17.6 % (17.9 % at a second Fit, once the scroll bars have gone);
+892 x 619 pt and the fit 17.6 % (17.9 % at a second Fit, once the scroll bars have gone)
+(before Fit cleared the zoom HUD);
 set_view took 0.01-0.07 s for every state below, so no beat waits for work. Every run parses
 (each sent with a bogus last step), every id, tab and canvas point the story names resolved
 (`wait {until}`) at the states below, and the Zoom tool's options bar reports `view.fit`,
 `view.actual`, `view.fill` and `view.zoom`.
-- Beat 1: the fit -> ⌘= 25 % -> ⌘= 33 % -> ⌘- 25 % -> ⌘0 the fit.
-- Beat 2: two clicks on the hikers step to 25 % and 33 % with them held under the pointer
-  (their place at the fit, about (597, 501) pt into the well, stays inside the scroll range at
-  both), and the box (2980, 2470)-(3600, 2930) fits at min(892/620, 619/460) = 1.35, the two
+- Beat 1: the fit -> ⌘= the stop above the fit -> ⌘= the next -> ⌘- back one -> ⌘0 the fit.
+- Beat 2: two clicks on the hikers step to the stop above the fit and the next with them held
+  under the pointer (their place at the fit, about (597, 501) pt into the well, stays inside the
+  scroll range at both), and the box (2980, 2470)-(3600, 2930) fits at min(892/620, 619/460) =
+  1.35, the two
   hikers filling the window from their heads to the grass.
 - Beat 3: the box is then 38 x 26 pt on the thumbnail; the drag carries its middle from the
   hikers to the peak (1920, 600), 80 pt left and 120 pt up, and the window shows the summit and
@@ -95,12 +98,12 @@ def beats(width, height):
                 {"cue": "Command-plus", "lead": 0.2},
                 {"action": "key", "keys": "cmd+=", "settle": 0.9,
                  "chip": {"text": "⌘+  ·  View ▸ Zoom In"}},
-                # A second step, to 33 %, under the first press's chip.
+                # A second step, to the next stop, under the first press's chip.
                 {"action": "key", "keys": "cmd+=", "settle": 0.3},
                 {"cue": "Command-minus", "lead": 0.2},
                 {"action": "key", "keys": "cmd+-", "settle": 0.3,
                  "chip": {"text": "⌘−  ·  View ▸ Zoom Out"}},
-                # To the zoom HUD at the bottom left, which reads 25 %.
+                # To the zoom HUD at the bottom left, which reads the stop above the fit.
                 {"cue": "The corner", "lead": 0.4},
                 {"action": "move", "target": {"button": "+"}, "glide": 0.9, "settle": 0.3},
                 {"cue": "Command-zero", "lead": 0.2},
@@ -123,8 +126,8 @@ def beats(width, height):
                 {"cue": "Each click", "lead": 0.2},
                 {"action": "click", "target": {"canvas": hikers}, "glide": 0.2, "settle": 1.0},
                 {"action": "click", "target": {"canvas": hikers}, "glide": 0.2, "settle": 0.3},
-                # To the box's top-left corner, above the woman's head; it is on screen at 33 %
-                # whichever way the clicks held the hikers.
+                # To the box's top-left corner, above the woman's head; it is on screen at the
+                # second stop above the fit whichever way the clicks held the hikers.
                 {"action": "move", "target": {"canvas": box_from}, "glide": 0.6, "settle": 0.2},
                 {"cue": "Drag a box", "lead": 0.2},
                 {"action": "drag", "from": {"canvas": box_from}, "to": {"canvas": box_to},

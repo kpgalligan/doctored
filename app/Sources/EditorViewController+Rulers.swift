@@ -154,6 +154,44 @@ extension EditorViewController {
         refreshRulers()
     }
 
+    /// Runs `change`, a change to the strips' visibility, keeping the picture where it is on
+    /// screen while the well's top and leading edges move by a strip's thickness.
+    ///
+    /// On an axis where the canvas overflows the well, every screen spot keeps the canvas point
+    /// under it. On a centred axis the canvas keeps its screen position, moving only as far as
+    /// staying inside the well needs (at most the strip's thickness less the canvas's margin),
+    /// held by `CenteringClipView.hold(origin:)` until the next zoom command (`applyZoom`
+    /// releases it), zoom gesture, resize, rotation or canvas-size change, after which it
+    /// centres again.
+    ///
+    /// The whole body runs with the document's `isPropagatingViewSync` set (the
+    /// `ViewMatch.match` pattern), so the re-layout and the re-anchor push nothing at a synced
+    /// sibling view, whose `applyViewState` would release its hold: the toggle broadcasts to
+    /// `applyViewChrome`, so every window anchors itself. Rotation and canvas changes keep the
+    /// plain `updateRulerVisibility` (`layoutCanvasHost`; `setViewRotation` centres itself).
+    func keepingCanvasInPlace(_ change: () -> Void) {
+        let wasPropagating = document?.isPropagatingViewSync ?? false
+        document?.isPropagatingViewSync = true
+        defer { document?.isPropagatingViewSync = wasPropagating }
+        guard view.window?.isVisible == true, hRuler.isHidden == rulersVisible,
+              let clip = scrollView.contentView as? CenteringClipView else {
+            change()
+            return
+        }
+        let before = clip.bounds.origin
+        let spot = clip.convert(before, to: nil)
+        change()
+        view.layoutSubtreeIfNeeded()
+        let now = clip.convert(spot, from: nil)
+        let origin = clip.bounds.origin
+        let target = NSPoint(x: origin.x + before.x - now.x, y: origin.y + before.y - now.y)
+        clip.hold(origin: target)
+        // Through the clip's own constraint: `scroll(to:)` takes the point as given, and the
+        // held origin must still keep the canvas inside the well.
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     /// Pushes the unit, the origin and the per-axis pixels-per-unit into both
     /// strips and marks them for display IF anything they draw moved. Called
     /// on every zoom, scroll, document change and preference change —
@@ -470,7 +508,7 @@ extension EditorViewController {
     /// made it, so there is exactly one path and no window can be the
     /// exception.
     func applyViewChrome() {
-        updateRulerVisibility()
+        keepingCanvasInPlace { updateRulerVisibility() }
         // The panel's width is a view preference too (12C-2), so it follows
         // the same ONE change path every other one does.
         panelWidthConstraint.constant = CGFloat(ToolOptionsStore.shared.view.panelWidth)

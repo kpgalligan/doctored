@@ -66,7 +66,8 @@ final class EditorViewController: NSViewController {
     // bar's descriptor clusters and the rail mirrors its swatches.
     var toolRail: ToolRailView!
     let optionsBar = ToolOptionsBar()
-    private let zoomPill = ZoomPillView(frame: .zero)
+    // Internal: the fit measures it (EditorViewController+Zoom.swift).
+    let zoomPill = ZoomPillView(frame: .zero)
     private let statusDims = StatusSegment(separator: false)
     private let statusMode = StatusSegment(separator: true)
     private let statusSelection = StatusSegment(separator: true)
@@ -238,10 +239,12 @@ final class EditorViewController: NSViewController {
         }
     }
 
-    /// The zoom stops of View ▸ Zoom In and Zoom Out and the zoom tool; also Liquify's zoom items
+    /// The zoom stops of View ▸ Zoom In and Zoom Out and the zoom tool, neighbours at most about
+    /// 1.5× apart, from `viewZoomRange`'s floor to its ceiling; also Liquify's zoom items
     /// (`LiquifySheetController+Keys.swift`).
     static let zoomLadder: [CGFloat] = [
-        0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32,
+        0.02, 0.03, 0.04, 0.05, 0.0625, 0.0833, 0.1, 0.125, 0.1667, 0.2, 0.25, 0.33, 0.5, 0.67,
+        1.0, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32,
     ]
 
     init(document: ImageDocument) {
@@ -655,9 +658,9 @@ final class EditorViewController: NSViewController {
             scrollView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
 
             zoomPill.leadingAnchor.constraint(
-                equalTo: scrollView.leadingAnchor, constant: 16),
+                equalTo: scrollView.leadingAnchor, constant: Self.zoomPillInset),
             zoomPill.bottomAnchor.constraint(
-                equalTo: scrollView.bottomAnchor, constant: -16),
+                equalTo: scrollView.bottomAnchor, constant: -Self.zoomPillInset),
 
             // The four panels and the separator pin to the OPTIONS BAR,
             // not to the well's top: the rulers push the well down, and
@@ -776,14 +779,8 @@ final class EditorViewController: NSViewController {
         super.viewDidAppear()
         guard !didRunInitialZoom else { return }
         didRunInitialZoom = true
-        guard let doc = document?.doc else { return }
-        layoutCanvasHost(canvasSize: doc.canvasSize)
-        let visible = scrollView.contentSize
-        if doc.canvasSize.width > visible.width || doc.canvasSize.height > visible.height {
-            zoomToFit()
-        } else {
-            applyZoom(1.0)
-        }
+        guard let zoom = openingZoom() else { return }
+        applyZoom(zoom)
         updateStatus()
     }
 
@@ -1247,6 +1244,7 @@ final class EditorViewController: NSViewController {
     }
 
     private func applyZoom(_ magnification: CGFloat) {
+        (scrollView.contentView as? CenteringClipView)?.releaseHold()
         let clamped = min(max(magnification, scrollView.minMagnification), scrollView.maxMagnification)
         scrollView.setMagnification(clamped, centeredAt: visibleCenterInCanvas)
         updateZoomLabel()
@@ -1295,22 +1293,7 @@ final class EditorViewController: NSViewController {
     }
 
     func zoomToFit() {
-        guard document?.doc != nil else { return }
-        let size = canvasHost.frame.size
-        guard size.width > 0, size.height > 0 else { return }
-        let margin: CGFloat = 16
-        // The viewport as it is once the canvas fits: legacy scrollers a larger zoom showed
-        // take their width out of `contentSize` and hide after the fit, so measuring with them
-        // fitted short (30.1 % from 100 %, 30.6 % from fit, for a 5000 px photo) and a second
-        // Fit, or the first after an open, reframed the canvas.
-        let viewport = NSScrollView.contentSize(
-            forFrameSize: scrollView.frame.size, horizontalScrollerClass: nil,
-            verticalScrollerClass: nil, borderType: scrollView.borderType,
-            controlSize: .regular, scrollerStyle: scrollView.scrollerStyle)
-        let available = NSSize(
-            width: max(viewport.width - margin * 2, 1),
-            height: max(viewport.height - margin * 2, 1))
-        let scale = min(available.width / size.width, available.height / size.height)
+        guard let scale = fitZoom() else { return }
         applyZoom(min(scale, 8)) // fit may exceed 100% for small images, capped at 8
     }
 

@@ -27,19 +27,23 @@ final class EditorWindowController: NSWindowController {
         // frame (the key window's screen, so a new document opens on the
         // display the user is working on), minimum 560x360. The store rather
         // than DS.panelWidth since 12C-2: the panel is draggable, and the
-        // 1:1-vs-fit decision in viewDidAppear has to see the well this
-        // window will actually have.
+        // 100 %-vs-fit decision in EditorViewController.openingZoom() has to
+        // see the well this window will actually have.
         var contentSize = document.doc?.canvasSize ?? NSSize(width: 480, height: 320)
         contentSize.width += CGFloat(ToolOptionsStore.shared.view.panelWidth) + 1 + DS.railWidth
         contentSize.height += DS.optionsBarHeight + DS.statusBarHeight
-        // …and the two ruler strips when they are on, or a document that
-        // exactly fits at 100 % opens zoomed-to-fit instead:
-        // EditorViewController.viewDidAppear decides 1:1-vs-fit from
-        // scrollView.contentSize, which the strips take a bite out of.
+        // …and the two ruler strips when they are on, and the fit's margins
+        // and the zoom pill's band (EditorViewController.openingClearance), or
+        // a document the screen holds opens zoomed-to-fit instead:
+        // openingZoom() opens at 100 % only when the canvas fits the well
+        // inside those margins and clear of the pill, and the strips take a
+        // bite out of the well.
         if ToolOptionsStore.shared.view.rulers {
             contentSize.width += DS.rulerThickness
             contentSize.height += DS.rulerThickness
         }
+        contentSize.width += EditorViewController.openingClearance.width
+        contentSize.height += EditorViewController.openingClearance.height
         let screen = Self.placementScreen()
         if let screen {
             let limit = screen.visibleFrame

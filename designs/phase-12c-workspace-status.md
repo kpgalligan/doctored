@@ -67,6 +67,12 @@ library.
   cached by CGImage identity and rebuilt only when visible and not live. MCP `get_view` / `set_view`
   (`AgentServer+Workspace.swift`; 12D's view arguments in `AgentServer+Views.swift`) are `nonRecordable`; zoom outside
   0.02…32 and an off-canvas centre are refused by name, not clamped; replies are read-back state.
+- **Opening zoom, Fit and the rulers' toggle (2026-12)** — `EditorViewController+Zoom.swift`: a window opens
+  at min(Fit, 100 %) measured after a window layout pass, so a frame set before it shows is the one fitted; Fit
+  keeps 16 pt margins and, when the centred canvas would reach the zoom pill, takes the largest scale that clears
+  it by 8 pt below or beside it; a new window's default size adds that clearance (32 × 108 pt); the zoom ladder
+  steps at most about 1.5× from 2 % to 3200 %; View ▸ Rulers keeps the canvas in place in every window, synced
+  views included (`CenteringClipView.hold`, released by the next zoom or resize).
 - **Draggable right panel**: `DS.panelWidthRange` 240…560, `ViewToolOptions.panelWidth` (default 304),
   `PanelDividerView` (7 pt grab band, 1 px line at x=3, added last to hit-test first). One
   `panelWidthConstraint` drives all tabs; `applyViewChrome()` is the single change path.

@@ -104,6 +104,15 @@ final class PanelDividerView: NSView {
 /// Centers the document view inside the scroll area when it is smaller than
 /// the visible rect, so the canvas floats in the middle of the well.
 ///
+/// A HOLD (`hold(origin:)`) replaces the centring on such an axis with a held
+/// origin, clamped so the document stays inside the viewport: View ▸ Rulers
+/// takes one so the canvas keeps its place on screen when the well's top and
+/// leading edges move (`EditorViewController.keepingCanvasInPlace`). The hold
+/// lasts until the viewport's size or the document's size changes (a zoom, a
+/// resize, a rotation, a canvas-size change) or `releaseHold()` (every zoom
+/// command); then the axis centres again. With no hold the rule is the plain
+/// centring, which is all the Liquify sheet's clip ever uses.
+///
 /// It also forwards a selection DRAG that begins on the pasteboard to the hosted
 /// canvas. The press is held until the first drag tick, so a click on
 /// the void stays inert for every tool.
@@ -116,17 +125,47 @@ final class CenteringClipView: NSClipView {
     /// Hover tracking for an open Magnetic Lasso outline over the margin.
     private var marginTracking: NSTrackingArea?
 
+    /// The held origin, with the viewport (bounds) size and the document's frame size it was
+    /// taken at; nil when the small axes centre.
+    private var held: (origin: NSPoint, viewport: NSSize, document: NSSize)?
+
     private var hostedCanvas: ImageCanvasView? { (documentView as? CanvasHostView)?.canvas }
+
+    /// Holds `origin` on every axis where the document is smaller than the viewport, until the
+    /// viewport's or the document's size changes or `releaseHold()`.
+    func hold(origin: NSPoint) {
+        held = (origin, bounds.size, documentView?.frame.size ?? .zero)
+    }
+
+    func releaseHold() {
+        held = nil
+    }
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
         guard let doc = documentView else { return rect }
         let docFrame = doc.frame
+        // 0.01: a size that moved is a zoom or a resize, never a rounding of the same one.
+        if let taken = held,
+           abs(rect.width - taken.viewport.width) > 0.01
+            || abs(rect.height - taken.viewport.height) > 0.01
+            || abs(docFrame.width - taken.document.width) > 0.01
+            || abs(docFrame.height - taken.document.height) > 0.01 {
+            held = nil
+        }
         if docFrame.width < rect.width {
-            rect.origin.x = docFrame.minX - (rect.width - docFrame.width) / 2
+            if let held {
+                rect.origin.x = min(max(held.origin.x, docFrame.maxX - rect.width), docFrame.minX)
+            } else {
+                rect.origin.x = docFrame.minX - (rect.width - docFrame.width) / 2
+            }
         }
         if docFrame.height < rect.height {
-            rect.origin.y = docFrame.minY - (rect.height - docFrame.height) / 2
+            if let held {
+                rect.origin.y = min(max(held.origin.y, docFrame.maxY - rect.height), docFrame.minY)
+            } else {
+                rect.origin.y = docFrame.minY - (rect.height - docFrame.height) / 2
+            }
         }
         return rect
     }

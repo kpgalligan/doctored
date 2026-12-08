@@ -1508,6 +1508,21 @@ layer, Gaussian Blur, a new Solid Color fill layer and Liquify to carry the card
 "sheet hugs content" requires the Solid Color fill layer sheet (under 240 pt), Feather and Levels
 (at most 668 pt) to be their content's fitting height.
 
+`view_framing.swift`'s five cases start with the rulers off and restore the view preference.
+"opening fit after frame change" sets a 2400 x 1600 window's frame after its controller's init,
+inside the primary screen, and requires the opening zoom under 1 and equal to a later Fit, with
+the window ordered in before its `viewDidAppear` and with the opening run before it is ordered in.
+"fit clears zoom pill" fits 1600 x 1000 in an 800 x 500 well 8 pt above the pill at the below-pill
+scale, 1000 x 1600 at the plain 16 pt fit, and opens 600 x 360 at 100 % clear of the pill.
+"zoom ladder steps" requires the ladder to run from 2 % to 3200 % with neighbours at most 1.52x
+apart, and Zoom Out, Zoom In and the Zoom tool's Option-click from 18 % to land on 16.67 %, 20 %
+and 16.67 %. "rulers toggle keeps canvas" toggles View ▸ Rulers: in two windows at 50 % the canvas
+point under a fixed spot stays; a centred canvas at Fit, and at 30 % with a 10 pt top margin,
+moves only as far as staying inside the well needs, and back not at all; Fit then centres it; two
+synced views of one document each anchor themselves. "ruler label ink" requires both strips and
+the corner box to clip to their bounds, and no strip to draw ink past either end over 150
+one-point scroll steps.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under
