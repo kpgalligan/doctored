@@ -33,8 +33,11 @@ final class ProcessTests: XCTestCase {
     }
 
     /// Writes `lines`, then plays the app: each tool_request is answered with `answer`'s
-    /// result JSON. After `turn_finished` it closes stdin and waits for the exit.
-    private func run(_ lines: [String], answer: (String) -> String = { _ in "null" }) throws -> Run {
+    /// result JSON. After the event `until` names (`turn_finished` by default) it closes
+    /// stdin and waits for the exit.
+    private func run(_ lines: [String], answer: (String) -> String = { _ in "null" },
+                     until: (HelperEvent) -> Bool = { $0 == .turnFinished }) throws -> Run
+    {
         let process = Process()
         process.executableURL = try helper
         process.environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin"]
@@ -51,7 +54,7 @@ final class ProcessTests: XCTestCase {
         lines.forEach(write)
         var events: [HelperEvent] = []
         let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline, !events.contains(.turnFinished) {
+        while Date() < deadline, !events.contains(where: until) {
             let complete = stdout.data.split(separator: 0x0A, omittingEmptySubsequences: false).dropLast()
             for line in complete.dropFirst(events.count) {
                 // stdout is the protocol only: every line one event.
@@ -87,7 +90,7 @@ final class ProcessTests: XCTestCase {
             defer { server.stop() }
             let run = try run(["{not json", configureLine(server), HostMessage.send(text: "Hi").json.serializedString])
             XCTAssertEqual(run.status, 0)
-            guard case .error(let bad) = run.events.first else { return XCTFail("\(run.events)") }
+            guard case .error(let bad, _) = run.events.first else { return XCTFail("\(run.events)") }
             XCTAssertTrue(bad.hasPrefix("Bad message from the app: "), bad)
             XCTAssertEqual(run.events.dropFirst().first, .ready)
             // The 404 from the Models API leaves the limit unknown.
@@ -127,5 +130,27 @@ final class ProcessTests: XCTestCase {
         let result = body["messages"]?[2]?["content"]?[0]
         XCTAssertEqual(result?["content"]?[0]?["source"]?["data"]?.stringValue?.count, image.count)
         print("multi-megabyte round trip: \(posts.last?.body.count ?? 0) byte body, \(String(format: "%.2f", elapsed)) s (debug)")
+    }
+
+    private func isKeyCheck(_ event: HelperEvent) -> Bool {
+        if case .keyCheck = event { true } else { false }
+    }
+
+    func testAKeyCheckAnswersTheModelsAPIsStatusOverTheRealTransport() throws {
+        let server = try LoopbackServer([SSE.reply(SSE.text(0, "unused")).joined()])
+        defer { server.stop() }
+        let check = HostMessage.checkKey(apiKey: "sk-ant-dummy-check", apiBase: server.baseURL).json.serializedString
+        let run = try run([check], until: isKeyCheck)
+        XCTAssertEqual(run.status, 0)
+        XCTAssertEqual(run.events, [.keyCheck(.failed(status: 404, message: "API error 404: no such model"))])
+        XCTAssertEqual(server.requests.map(\.line), ["GET /v1/models?limit=1 HTTP/1.1"])
+    }
+
+    func testAKeyCheckThatReachesNothingHasNoStatus() throws {
+        // Port 9 on loopback: nothing listens, so the connection is refused at once.
+        let check = HostMessage.checkKey(apiKey: "sk-ant-dummy-check", apiBase: "http://127.0.0.1:9").json.serializedString
+        let run = try run([check], until: isKeyCheck)
+        XCTAssertEqual(run.status, 0)
+        XCTAssertEqual(run.events, [.keyCheck(.failed(status: nil, message: "API error: Connection error."))])
     }
 }

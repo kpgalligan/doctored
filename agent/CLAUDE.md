@@ -20,14 +20,14 @@ One line per file; each file's doc comments hold its detail.
   stdout writer, Slaude's diagnostics routed to `Log`, exit 0 at stdin EOF.
 - `Protocol.swift` — `HostMessage` (app → helper), `HelperEvent` (helper → app), `Configure`, `EventSink`.
 - `LineSplitter.swift` — the LF-only line framing.
-- `Session.swift` — `AgentSession`, the actor: configure, send, cancel, settings, tool answers, error wording.
+- `Session.swift` — `AgentSession`, the actor: configure, send, cancel, settings, tool answers, key checks, error wording.
 - `Turn.swift` — the turn loop: one streamed request per round, the tool round trip, stop reasons.
 - `Compaction.swift` — the end-of-turn summary request and its events.
 - `Request.swift` — the request bodies and betas, built once per configure.
 - `History.swift` — the verbatim, append-only history and the `pushUserText` merge.
 - `ContextUsage.swift` — the context-meter arithmetic, cleared tool results and the per-response usage line.
 - `ToolResults.swift` — MCP CallToolResult → tool_result blocks and the panel's summary.
-- `ClientFactory.swift` — the Slaude client per configure, behind the `MessagesAPI` seam.
+- `ClientFactory.swift` — the Slaude client per configure and per key check, behind the `MessagesAPI` seam.
 - `Log.swift` — stderr diagnostics.
 - `Tests/DoctoredAgentKitTests/` — XCTest; `Support/` holds the scripted transport, SSE builders, loopback server.
 

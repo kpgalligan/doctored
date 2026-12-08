@@ -54,11 +54,16 @@ struct AssistantChatSettingsChange {
     /// The stored API key was replaced or removed; a session keeps the key
     /// it opened with, so the conversation has to start over.
     var keyChanged: Bool
+    /// What the check of a newly saved key found (`.accepted` or `.unchecked`);
+    /// nil when the key was removed or left as it was.
+    var keyCheck: AssistantKeyCheckOutcome? = nil
 }
 
 /// The Assistant panel's Chat Settings… sheet: the Anthropic API key and the
 /// conversation's context management. The home for future assistant
-/// settings (model choice, other providers' keys).
+/// settings (model choice, other providers' keys). A typed key is checked
+/// before it is saved (`AssistantKeyCheck`): a key Anthropic refuses is not
+/// saved, and one that could not be checked (offline) is.
 final class ChatSettingsSheetController: NSViewController {
     private let onSave: (AssistantChatSettingsChange) -> Void
     private let initial = AssistantChatSettings.load()
@@ -66,6 +71,11 @@ final class ChatSettingsSheetController: NSViewController {
     private let keyField = NSSecureTextField()
     private let removeKeyBox = NSButton(
         checkboxWithTitle: "Remove the stored key", target: nil, action: nil)
+    /// "Checking…" while a key check runs, then a refusal; hidden otherwise.
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private var statusRow: NSGridRow?
+    private var saveButton: NSButton?
+    private var check: AssistantKeyCheck?
     private let autoCompactBox = NSButton(
         checkboxWithTitle: "Compact when context reaches", target: nil, action: nil)
     private let compactTokensField = NSTextField()
@@ -114,6 +124,12 @@ final class ChatSettingsSheetController: NSViewController {
         clearToolResultsBox.font = DS.sans(13)
         clearToolResultsBox.state = initial.clearToolResults ? .on : .off
 
+        statusLabel.font = DS.sans(11)
+        statusLabel.preferredMaxLayoutWidth = 250
+        keyField.setAccessibilityIdentifier("chat-settings.key")
+        removeKeyBox.setAccessibilityIdentifier("chat-settings.remove")
+        statusLabel.setAccessibilityIdentifier("chat-settings.status")
+
         var rows: [[NSView]] = [
             [fieldLabel("API key:"), keyField],
             [NSGridCell.emptyContentView, removeKeyBox],
@@ -124,6 +140,7 @@ final class ChatSettingsSheetController: NSViewController {
                 note("ANTHROPIC_API_KEY is set for this launch and is used instead."),
             ])
         }
+        rows.append([NSGridCell.emptyContentView, statusLabel])
         rows += [
             [fieldLabel("Compaction:"), compactRow],
             [
@@ -145,9 +162,12 @@ final class ChatSettingsSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 106
+        statusRow = grid.cell(for: statusLabel)?.row
+        statusRow?.isHidden = true
 
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let saveButton = sheetApplyButton(target: self, action: #selector(saveClicked(_:)))
+        self.saveButton = saveButton
         view = makeSheetView(
             title: "Chat Settings",
             hint: "For the assistant in every window. Changes apply from the next message.",
@@ -180,6 +200,7 @@ final class ChatSettingsSheetController: NSViewController {
     }
 
     @objc private func saveClicked(_ sender: Any?) {
+        guard check == nil else { return }
         var settings = initial
         settings.autoCompact = autoCompactBox.state == .on
         settings.clearToolResults = clearToolResultsBox.state == .on
@@ -192,28 +213,74 @@ final class ChatSettingsSheetController: NSViewController {
             settings.autoCompactTokens = tokens
         }
 
-        var keyChanged = false
         let newKey = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if removeKeyBox.state == .on {
             guard APIKeyStore.remove() else {
                 NSSound.beep()
                 return
             }
-            keyChanged = true
+            finish(settings, keyChanged: true, keyCheck: nil)
         } else if !newKey.isEmpty {
-            guard APIKeyStore.save(newKey) else {
+            // The key is checked first; the sheet stays until the check answers.
+            showStatus("Checking…", color: DS.textMuted)
+            setKeyControlsEnabled(false)
+            check = AssistantKeyCheck.start(apiKey: newKey) { [weak self] outcome in
+                self?.keyChecked(outcome, key: newKey, settings: settings)
+            }
+        } else {
+            finish(settings, keyChanged: false, keyCheck: nil)
+        }
+    }
+
+    /// A refused key is not saved and the sheet stays; an accepted one, or one
+    /// that could not be checked, is saved and the sheet closes.
+    private func keyChecked(
+        _ outcome: AssistantKeyCheckOutcome, key: String, settings: AssistantChatSettings
+    ) {
+        check = nil
+        switch outcome {
+        case .refused(let message):
+            showStatus(
+                "Anthropic refused this key (\(message)). Nothing was saved.", color: .systemRed)
+            setKeyControlsEnabled(true)
+        case .accepted, .unchecked:
+            guard APIKeyStore.save(key) else {
                 NSSound.beep()
+                statusRow?.isHidden = true
+                setKeyControlsEnabled(true)
                 return
             }
-            keyChanged = true
+            finish(settings, keyChanged: true, keyCheck: outcome)
         }
+    }
 
+    private func finish(
+        _ settings: AssistantChatSettings, keyChanged: Bool, keyCheck: AssistantKeyCheckOutcome?
+    ) {
         settings.save()
         dismiss(self)
-        onSave(AssistantChatSettingsChange(settings: settings, keyChanged: keyChanged))
+        onSave(
+            AssistantChatSettingsChange(
+                settings: settings, keyChanged: keyChanged, keyCheck: keyCheck))
+    }
+
+    private func showStatus(_ text: String, color: NSColor) {
+        statusLabel.stringValue = text
+        statusLabel.textColor = color
+        statusRow?.isHidden = false
+    }
+
+    /// Save, the key field and the remove box wait while a check runs.
+    private func setKeyControlsEnabled(_ enabled: Bool) {
+        saveButton?.isEnabled = enabled
+        removeKeyBox.isEnabled = enabled
+        keyField.isEnabled = enabled
+        if enabled { controlsChanged(nil) }
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        check?.cancel()
+        check = nil
         dismiss(self)
     }
 }

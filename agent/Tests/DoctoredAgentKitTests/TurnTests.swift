@@ -89,7 +89,7 @@ final class TurnTests: XCTestCase {
         await h.configure()
         await h.turn("Hi")
         XCTAssertEqual(h.api.requests.count, 4)
-        XCTAssertEqual(Array(h.sink.lastTurn.suffix(2)), [.error("API error 529: Overloaded"), .turnFinished])
+        XCTAssertEqual(Array(h.sink.lastTurn.suffix(2)), [.error("API error 529: Overloaded", status: 529), .turnFinished])
     }
 
     func testAMidStreamErrorEventIsReportedNotRetried() async {
@@ -100,11 +100,13 @@ final class TurnTests: XCTestCase {
         ]))
         await h.configure()
         await h.turn("Hi")
-        XCTAssertEqual(h.sink.lastTurn, [.turnStarted, .textDelta("Hel"), .error("API error 529: Overloaded"), .turnFinished])
+        XCTAssertEqual(h.sink.lastTurn, [
+            .turnStarted, .textDelta("Hel"), .error("API error 529: Overloaded", status: 529), .turnFinished,
+        ])
         XCTAssertEqual(h.api.requests.count, 1)
-        // An error type with no status of its own never reads "API error 200".
+        // An error type with no status of its own never reads "API error 200", nor carries one.
         await h.turn("Again")
-        XCTAssertEqual(h.sink.errors.last, "API error: Something odd")
+        XCTAssertEqual(h.sink.events.last { if case .error = $0 { true } else { false } }, .error("API error: Something odd"))
         // Neither partial reply reached the history; the texts merged.
         let history = await h.history
         XCTAssertEqual(RawJSON.array(history).serializedString,

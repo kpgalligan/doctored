@@ -4,14 +4,14 @@ photo, then the steps in History. A long feature video (issue #90).
 The explainer draws the three ideas (graphics/dr-assistant.js). The app beats follow View >
 Assistant (EditorViewController.showAssistant: the right panel's Assistant tab,
 AssistantPanelViewController). The request is typed into the message field
-(`assistant.input`, an NSTextField whose action is Send) and sent with Send
-(`assistant.send`, a StickerButton). The first Send starts the panel's helper
+(`assistant.input`, the text view of AssistantInputField, where Return sends) and sent with
+Send (`assistant.send`, a StickerButton). The first Send starts the panel's helper
 (AssistantHelperSession: the bundled doctored-agent, given the key APIKeyStore resolves and
 the model in AssistantModel, claude-opus-5-5 by default), which streams one request per round
-straight to https://api.anthropic.com; no Doctored server is between. Its `turn_started` event
-sets the panel busy (the button reads Stop, a spinner shows) and `turn_finished`, always the
-turn's last event, sets it back to Send, so each request is waited for in two steps: until
-Stop is on screen, then until Send is back (`wait {until: {"button": …}}`), the second cut
+straight to https://api.anthropic.com; no Doctored server is between. An accepted Send sets
+the panel busy (the button reads Stop, a spinner shows) and the helper's `turn_finished`,
+always the turn's last event, sets it back to Send, so each request is waited for in two steps:
+until Stop is on screen, then until Send is back (`wait {until: {"button": …}}`), the second cut
 down by the builder to a few seconds with a chip naming how long the turn took. Each tool the
 model calls runs in the app through AgentServer.execute on the panel's own document (the
 system prompt pins its document_id), every edit through performGroupedEdit, which gives each
@@ -57,8 +57,8 @@ def card(stage, title, footer, words):
 
 
 def send(seconds_chip):
-    """Send, then the turn: Stop shows once the helper's turn starts, and Send is back after
-    its last event. The second wait is cut to `keep` seconds once the line is spoken."""
+    """Send, then the turn: Stop shows as soon as Send is accepted, and Send is back after the
+    turn's last event. The second wait is cut to `keep` seconds once the line is spoken."""
     return [
         {"action": "click", "target": {"id": "assistant.send"}, "glide": 0.7, "settle": 0},
         {"action": "wait", "until": {"button": "Stop"}, "timeout": 30, "settle": 0},
@@ -72,8 +72,8 @@ def send(seconds_chip):
 
 def ask(text, cue):
     """Click into the message field, move off it so the arrow does not cover the words, and
-    type one key a character from the narration's `cue` on. Never Return: it would send, and
-    while a turn runs it stops it."""
+    type one key a character from the narration's `cue` on. Never Return: it would send before
+    the beat's Send click shows it."""
     return [
         {"action": "click", "target": {"id": "assistant.input"}, "glide": 0.9, "settle": 0.2},
         {"action": "move", "target": {"id": "assistant.transcript", "at": [0.55, 0.8]},

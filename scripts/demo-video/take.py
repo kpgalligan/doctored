@@ -366,8 +366,9 @@ def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, a
     with SIGTERM, so no close review can hold the teardown. `background` (the earlier session
     `seed_recovery` runs beside the take's instance) sets DR_BACKGROUND=1 and keeps recorded
     alerts, and `log_name` is its log in the take's folder. `assistant` (a story's
-    `"assistant": True`) leaves ANTHROPIC_API_KEY out, and any Assistant helper or base-URL
-    override, so the app resolves the person's own saved key (OWNER_ASSISTANT_KEY) and its
+    `"assistant": True`) leaves ANTHROPIC_API_KEY out, and any Assistant helper, base-URL or
+    key-folder override (`preset_environment`'s DR_ASSISTANT_BASE_URL and DR_ASSISTANT_DIR
+    among them), so the app resolves the person's own saved key (OWNER_ASSISTANT_KEY) and its
     bundled helper calls the Anthropic API directly: the key never passes through this script.
     The helper's per-response usage lines land in the log (`assistant_usage`)."""
     socket = scratch_socket()
@@ -390,7 +391,8 @@ def launch_doctored(folder, exe, live=(), working_limit=2 << 30, models=False, a
     for name in live:
         env.pop(name, None)
     if assistant:
-        for name in ("ANTHROPIC_API_KEY", "DR_ASSISTANT_BASE_URL", "DR_ASSISTANT_HELPER"):
+        for name in ("ANTHROPIC_API_KEY", "DR_ASSISTANT_BASE_URL", "DR_ASSISTANT_HELPER",
+                     "DR_ASSISTANT_DIR"):
             env.pop(name, None)
     out = open(folder / log_name, "w")
     app = subprocess.Popen([str(exe), "-ApplePersistenceIgnoreState", "YES"], env=env,

@@ -588,11 +588,14 @@ Detail belongs in the source file's own header comment.
 - `PDFExport.swift` / `PDFExportAccessoryController.swift` / `AgentServer+FormatAdditions.swift` — Phase 11D's PDF export and the four flows' MCP tools.
 - `AppActivity.swift` — the `NSProcessInfo` activity assertion both agent tool paths (the MCP trampoline and `AssistantHelperSession.runTool`) hold around a tool call.
 - `AssistantHelperSession.swift` / `AssistantHelperPrompt.swift` — the Assistant's helper process and the app-specific `configure` message (prompt, tools, search guide).
-- `Assistant.swift` — `APIKeyStore`: the Anthropic API key from `ANTHROPIC_API_KEY`, else a 0600 file under Application Support (the legacy keychain read once, to migrate).
+- `Assistant.swift` — `APIKeyStore`: the key from `ANTHROPIC_API_KEY`, else a 0600 file under Application Support or `DR_ASSISTANT_DIR` (without it, the legacy keychain read once, to migrate).
 - `AssistantPanelViewController.swift` — the right panel's Assistant tab: a chat with the built-in agent over the shared tool dispatcher; one session per document window.
 - `AssistantChatSettings.swift` — the assistant's Chat Settings, app-wide in user defaults, sent to the helper in `configure` and on save; a change applies from the next turn.
 - `AssistantContextMeter.swift` — how full the assistant's context is: tokens in play against the model's context window, both reported by the helper (`context_usage`).
 - `AssistantActionAuthoring.swift` — the assistant's half of Actions: one paragraph spliced into the panel's system prompt.
+- `AssistantInputField.swift` — the Assistant's message field: a plain text view that grows to five lines, then scrolls; Return submits, Shift- or Option-Return inserts a line.
+- `AssistantKeyCheck.swift` — Chat Settings' key check: a short-lived helper asked `check_key`, its `key_check` answer (accepted, refused, unchecked) on main, a 20 s bound.
+- `AssistantToolCallText.swift` — the transcript's one-line summary of a tool call's arguments (cut at a word with "…") and the pretty JSON of all of them for its tooltip.
 - `AgentServer+ServeThread.swift` — how a socket MCP call reaches main. Nothing on the serve thread may block on main except through `AgentServeGate.hop`.
 - `AgentServer+Socket.swift` — the agent socket: its path (`DR_AGENT_SOCKET`), `bindSocket` at launch, `unbindSocket` at quit, `mcpHelperURL`, `mcpCommand`.
 - `AgentCatalogSnapshot.swift` — `-DRWriteCatalog <path>`: the build writes the bundle's `agent-catalog.json` for `doctored-mcp`; main.swift's first statement.

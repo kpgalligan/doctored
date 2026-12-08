@@ -94,7 +94,7 @@ extension AgentSession {
             default: break
             }
         } catch {
-            if !isCancelled { emit(.error(Self.describe(error))) }
+            if !isCancelled { emit(.error(Self.describe(error), status: Self.status(of: error))) }
         }
     }
 

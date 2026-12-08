@@ -29,10 +29,22 @@ final class ProtocolTests: XCTestCase {
             .settings(ChatSettings(autoCompactTokens: nil, clearToolResults: false)),
             .toolResult(callID: "7", result: .null),
             .toolResult(callID: "8", result: try RawJSON.parse(#"{"content":[{"type":"text","text":"ok"}],"isError":false}"#)),
+            .checkKey(apiKey: "sk-ant-typed", apiBase: "http://127.0.0.1:9"),
+            .checkKey(apiKey: "sk-ant-typed", apiBase: nil),
             .other(type: "reset"),
         ]
         for message in messages {
             XCTAssertEqual(try HostMessage.decode(message.json.serialized()), message)
+        }
+        XCTAssertEqual(HostMessage.checkKey(apiKey: "k", apiBase: "b").json.serializedString,
+                       #"{"type":"check_key","api_key":"k","api_base":"b"}"#)
+        XCTAssertEqual(HostMessage.checkKey(apiKey: "k", apiBase: nil).json.serializedString,
+                       #"{"type":"check_key","api_key":"k"}"#)
+    }
+
+    func testACheckKeyWithoutAKeyIsABadLine() {
+        XCTAssertThrowsError(try HostMessage.decode(Data(#"{"type":"check_key","api_base":"b"}"#.utf8))) { error in
+            XCTAssertEqual(error as? ProtocolError, ProtocolError("check_key needs a string api_key"))
         }
     }
 
@@ -57,10 +69,12 @@ final class ProtocolTests: XCTestCase {
             .contextUsage(used: 12, limit: nil), .contextUsage(used: 12, limit: 1_000_000),
             .toolCall(name: "render", arguments: try RawJSON.parse(#"{"zoom":2,"document_id":"d"}"#)),
             .toolRequest(callID: "1", name: "render", argumentsJSON: #"{"zoom":2}"#),
-            .toolResult(name: "render", isError: true, summary: "bad"), .error("API error 529: Overloaded"),
+            .toolResult(name: "render", isError: true, summary: "bad"), .error("API error 529: Overloaded", status: 529),
+            .error("The assistant is busy."),
             .compactionStarted(used: 300_000), .compacted(before: 300_000, after: 2_000),
             .compactionFailed(reason: "the summary stopped with end_turn"), .toolResultsCleared(toolUses: 3, tokens: 60_000),
-            .turnFinished,
+            .turnFinished, .keyCheck(.accepted), .keyCheck(.failed(status: 401, message: "API error 401: invalid x-api-key")),
+            .keyCheck(.failed(status: nil, message: "API error: Connection error.")),
         ]
         for event in events {
             let line = event.line
@@ -80,6 +94,16 @@ final class ProtocolTests: XCTestCase {
                        #"{"type":"tool_result","name":"x","is_error":false,"summary":"(image)"}"#)
         XCTAssertEqual(HelperEvent.toolResultsCleared(toolUses: 2, tokens: 9).json.serializedString,
                        #"{"type":"tool_results_cleared","tool_uses":2,"tokens":9}"#)
+        // `status` only when the error has one: the app compares the not-configured event as an exact object.
+        XCTAssertEqual(HelperEvent.error("The assistant helper was not configured.").json.serializedString,
+                       #"{"type":"error","message":"The assistant helper was not configured."}"#)
+        XCTAssertEqual(HelperEvent.error("API error 401: invalid x-api-key", status: 401).json.serializedString,
+                       #"{"type":"error","message":"API error 401: invalid x-api-key","status":401}"#)
+        XCTAssertEqual(HelperEvent.keyCheck(.accepted).json.serializedString, #"{"type":"key_check","ok":true}"#)
+        XCTAssertEqual(HelperEvent.keyCheck(.failed(status: 403, message: "m")).json.serializedString,
+                       #"{"type":"key_check","ok":false,"status":403,"message":"m"}"#)
+        XCTAssertEqual(HelperEvent.keyCheck(.failed(status: nil, message: "m")).json.serializedString,
+                       #"{"type":"key_check","ok":false,"message":"m"}"#)
     }
 
     func testLineSplitterFramesOnLineFeedOnly() {

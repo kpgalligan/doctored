@@ -1,6 +1,7 @@
 import AppKit
 
-/// One Assistant panel conversation, run by the agent helper in
+/// One Assistant panel conversation (or one Chat Settings key check,
+/// `startKeyCheck`), run by the agent helper in
 /// Contents/Helpers — `doctored-agent`, a Swift executable on the Slaude
 /// Claude API client (`agent/`) that runs the agent loop. JSON lines over the
 /// helper's stdin/stdout (the protocol in designs/assistant-helper.md): the
@@ -18,11 +19,30 @@ final class AssistantHelperSession {
     private let writeQueue = DispatchQueue(label: "doctored.assistant-helper.write")
     /// Touched only on the helper's readability handler thread.
     private var lineBuffer = Data()
+    /// From an accepted `send` to its `turn_finished` (or to the error that refused it).
     private var busy = false
+    /// From an accepted `send` until the helper's `turn_started`: an `error` in this window
+    /// is a refusal that starts no turn, so it also ends the wait.
+    private var awaitingTurn = false
+    /// Stop was pressed during this send's turn (or before it started).
     private var cancelRequested = false
     private var closed = false
 
+    /// What the panel shows once the helper has exited on its own.
+    static let stoppedMessage =
+        "The assistant helper stopped. Clear the conversation to start a new one."
+
     private init() {}
+
+    /// Closed by `close()` or because the helper exited: nothing more is sent.
+    var isClosed: Bool { closed }
+
+    /// `DR_ASSISTANT_BASE_URL` when set and non-empty: a test server in place of the API.
+    static var apiBase: String? {
+        guard let base = ProcessInfo.processInfo.environment["DR_ASSISTANT_BASE_URL"], !base.isEmpty
+        else { return nil }
+        return base
+    }
 
     /// The bundled helper, or `DR_ASSISTANT_HELPER` for a development build.
     static var executableURL: URL? {
@@ -47,9 +67,6 @@ final class AssistantHelperSession {
         apiKey: String, model: String, system: String, settings: AssistantChatSettings
     ) -> Result<AssistantHelperSession, OpenError>
     {
-        guard let executable = executableURL else {
-            return .failure(.init(message: "The assistant helper is not in this build."))
-        }
         let tools: Any
         do {
             let catalog = try AgentServer.shared.catalogJSON()
@@ -72,10 +89,33 @@ final class AssistantHelperSession {
             "search_guide": AssistantHelperPrompt.searchGuide,
             "compaction_instructions": AssistantHelperPrompt.compactionInstructions,
         ]
-        if let base = ProcessInfo.processInfo.environment["DR_ASSISTANT_BASE_URL"], !base.isEmpty {
+        if let base = apiBase {
             configure["api_base"] = base
         }
+        return launch().map { session in
+            session.write(configure)
+            return session
+        }
+    }
 
+    /// Chat Settings' key check: a helper of its own, asked `check_key` (no `configure`), whose
+    /// one answer is a `key_check` event (`AssistantKeyCheck` reads it and closes the session).
+    static func startKeyCheck(apiKey: String) -> Result<AssistantHelperSession, OpenError> {
+        var message: [String: Any] = ["type": "check_key", "api_key": apiKey]
+        if let base = apiBase {
+            message["api_base"] = base
+        }
+        return launch().map { session in
+            session.write(message)
+            return session
+        }
+    }
+
+    /// Starts the helper with its pipes and the scrubbed environment; nothing is written yet.
+    private static func launch() -> Result<AssistantHelperSession, OpenError> {
+        guard let executable = executableURL else {
+            return .failure(.init(message: "The assistant helper is not in this build."))
+        }
         let session = AssistantHelperSession()
         session.process.executableURL = executable
         session.process.standardInput = session.toHelper
@@ -102,14 +142,17 @@ final class AssistantHelperSession {
                     message:
                         "Could not start the assistant helper: \(error.localizedDescription)"))
         }
-        session.write(configure)
         return .success(session)
     }
 
+    /// False, sending nothing, while closed or busy. From true until `turn_finished` the
+    /// session is busy, so Stop (`cancel`) works before the helper's `turn_started`.
     @discardableResult
     func send(_ text: String) -> Bool {
         guard !closed, process.isRunning, !busy else { return false }
         busy = true
+        awaitingTurn = true
+        cancelRequested = false
         write(["type": "send", "text": text])
         return true
     }
@@ -121,7 +164,8 @@ final class AssistantHelperSession {
     }
 
     /// Stops the turn: the helper aborts its request, and tool calls it
-    /// already asked for answer "Cancelled" instead of running.
+    /// already asked for answer "Cancelled" instead of running. Written
+    /// before `turn_started`, it cancels the turn that send starts.
     func cancel() {
         guard busy else { return }
         cancelRequested = true
@@ -171,9 +215,17 @@ final class AssistantHelperSession {
             return
         case "turn_started":
             busy = true
-            cancelRequested = false
+            awaitingTurn = false
         case "turn_finished":
             busy = false
+            awaitingTurn = false
+        case "error" where awaitingTurn:
+            // A refusal that starts no turn ("not configured", "busy"): the send is over.
+            awaitingTurn = false
+            busy = false
+            onEvent?(event)
+            onEvent?(["type": "turn_finished"])
+            return
         default:
             break
         }
@@ -209,12 +261,10 @@ final class AssistantHelperSession {
         guard !closed else { return }
         closed = true
         fromHelper.fileHandleForReading.readabilityHandler = nil
-        onEvent?([
-            "type": "error",
-            "message": "The assistant helper stopped. Clear the conversation to start a new one.",
-        ])
+        onEvent?(["type": "error", "message": Self.stoppedMessage])
         if busy {
             busy = false
+            awaitingTurn = false
             onEvent?(["type": "turn_finished"])
         }
     }

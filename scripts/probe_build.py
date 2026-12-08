@@ -123,6 +123,7 @@ PROBE_SETS: dict[str, ProbeSet] = {
         (*_listed("artwork-text-probe", "main.swift", "host.swift", "comparison.swift", "glyph_windows.swift"),
          "artwork-workflow-probe/ui.swift"),
         defines=("ARTWORK_WORKFLOW_UI",)),
+    "assistant-probe": ProbeSet(None),
     "color-metadata-probe": ProbeSet(None),
     "content-aware-probe": ProbeSet(_listed("content-aware-probe", "main.swift", "patch.swift")),
     "data-migration-probe": ProbeSet(_listed("data-migration-probe", "main.swift")),

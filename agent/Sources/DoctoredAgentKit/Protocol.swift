@@ -78,6 +78,14 @@ public struct Configure: Sendable, Equatable {
     }
 }
 
+/// What a `check_key` found: the API took the key, or it did not answer 2xx.
+public enum KeyCheck: Sendable, Equatable {
+    case accepted
+    /// `status` is the HTTP status when the API answered, nil when it never did (offline, timed
+    /// out); `message` is the error as the panel shows it (`AgentSession.describe`).
+    case failed(status: Int?, message: String)
+}
+
 /// A line the app sent that this helper cannot use.
 public struct ProtocolError: Error, Equatable, CustomStringConvertible {
     public let message: String
@@ -95,6 +103,9 @@ public enum HostMessage: Sendable, Equatable {
     /// The answer to a tool_request; `result` is the MCP CallToolResult, nil when absent
     /// (a JSON null is `.null`: the app could not run the tool).
     case toolResult(callID: String, result: RawJSON?)
+    /// Chat Settings' Save: check a typed key with one cheap request, answered `key_check`.
+    /// It needs no `configure` and changes nothing of the conversation.
+    case checkKey(apiKey: String, apiBase: String?)
     /// A type this helper does not handle (`reset` among them: the app never sends it); ignored.
     case other(type: String?)
 
@@ -114,6 +125,8 @@ public enum HostMessage: Sendable, Equatable {
             return .settings(ChatSettings(json: json["settings"]))
         case "tool_result":
             return .toolResult(callID: try string(json, "call_id", in: "tool_result"), result: json["result"])
+        case "check_key":
+            return .checkKey(apiKey: try string(json, "api_key", in: "check_key"), apiBase: json["api_base"]?.stringValue)
         default:
             return .other(type: type)
         }
@@ -171,6 +184,10 @@ public enum HostMessage: Sendable, Equatable {
             var o: RawJSONObject = ["type": "tool_result", "call_id": .string(id)]
             if let result { o["result"] = result }
             return .object(o)
+        case .checkKey(let key, let base):
+            var o: RawJSONObject = ["type": "check_key", "api_key": .string(key)]
+            if let base { o["api_base"] = .string(base) }
+            return .object(o)
         case .other(let type): return ["type": type.map { .string($0) } ?? .null]
         }
     }
@@ -191,7 +208,11 @@ public enum HelperEvent: Sendable, Equatable {
     /// Run a tool and answer with tool_result. The arguments stay a JSON string, as the dispatcher takes them.
     case toolRequest(callID: String, name: String, argumentsJSON: String)
     case toolResult(name: String, isError: Bool, summary: String)
-    case error(String)
+    /// `status` is the HTTP status of a turn's failed API request (401: the key was refused);
+    /// nil for every other error, and then the line has no `status` key.
+    case error(String, status: Int? = nil)
+    /// The answer to `check_key`.
+    case keyCheck(KeyCheck)
     /// The turn's final reply pushed context past the auto-compact limit; a summary is being written.
     case compactionStarted(used: Int)
     /// The history is now the summary block; before/after are tokens in context.
@@ -217,7 +238,16 @@ public enum HelperEvent: Sendable, Equatable {
             return ["type": "tool_request", "call_id": .string(id), "name": .string(name), "arguments_json": .string(args)]
         case .toolResult(let name, let isError, let summary):
             return ["type": "tool_result", "name": .string(name), "is_error": .bool(isError), "summary": .string(summary)]
-        case .error(let message): return ["type": "error", "message": .string(message)]
+        case .error(let message, let status):
+            var o: RawJSONObject = ["type": "error", "message": .string(message)]
+            if let status { o["status"] = .number(.init(status)) }
+            return .object(o)
+        case .keyCheck(.accepted): return ["type": "key_check", "ok": .bool(true)]
+        case .keyCheck(.failed(let status, let message)):
+            var o: RawJSONObject = ["type": "key_check", "ok": .bool(false)]
+            if let status { o["status"] = .number(.init(status)) }
+            o["message"] = .string(message)
+            return .object(o)
         case .compactionStarted(let used): return ["type": "compaction_started", "used": .number(.init(used))]
         case .compacted(let before, let after):
             return ["type": "compacted", "before": .number(.init(before)), "after": .number(.init(after))]
@@ -257,7 +287,15 @@ public enum HelperEvent: Sendable, Equatable {
             guard let name = str("name"), let isError = json["is_error"]?.boolValue, let summary = str("summary")
             else { return nil }
             self = .toolResult(name: name, isError: isError, summary: summary)
-        case "error": guard let m = str("message") else { return nil }; self = .error(m)
+        case "error": guard let m = str("message") else { return nil }; self = .error(m, status: int("status"))
+        case "key_check":
+            guard let ok = json["ok"]?.boolValue else { return nil }
+            if ok {
+                self = .keyCheck(.accepted)
+            } else {
+                guard let m = str("message") else { return nil }
+                self = .keyCheck(.failed(status: int("status"), message: m))
+            }
         case "compaction_started": guard let u = int("used") else { return nil }; self = .compactionStarted(used: u)
         case "compacted":
             guard let b = int("before"), let a = int("after") else { return nil }

@@ -77,6 +77,7 @@ public actor AgentSession {
         case .cancel: cancelTurn()
         case .toolResult(let callID, let result): answer(callID, result)
         case .settings(let settings): self.settings = settings
+        case .checkKey(let apiKey, let apiBase): checkKey(apiKey, apiBase: apiBase)
         case .other: break
         }
     }
@@ -121,6 +122,26 @@ public actor AgentSession {
             guard generation == self.generation else { return }
             contextLimit = limit
             emit(.contextUsage(used: contextUsed, limit: contextLimit))
+        }
+    }
+
+    // MARK: - check_key
+
+    /// Checks a key with a client of its own (no retries: the app waits on the answer) and
+    /// answers exactly one `key_check`. It needs no `configure` and touches nothing of the
+    /// conversation, so a check runs beside a turn.
+    private func checkKey(_ apiKey: String, apiBase: String?) {
+        let api: any MessagesAPI
+        do {
+            api = try factory.make(apiKey: apiKey, baseURL: apiBase, maxRetries: 0)
+        } catch {
+            emit(.keyCheck(.failed(status: nil, message: Self.describe(error))))
+            return
+        }
+        Task {
+            let outcome = await api.checkKey()
+            emit(.keyCheck(outcome))
+            await api.close()
         }
     }
 
@@ -199,6 +220,16 @@ public actor AgentSession {
     }
 
     // MARK: - errors
+
+    /// How long a key check waits for the API.
+    public static let keyCheckTimeout: TimeInterval = 10
+
+    /// The status `describe` prints in `API error <status>: …`: an API error's HTTP status
+    /// outside 2xx; nil for every other error.
+    public static func status(of error: any Error) -> Int? {
+        guard let error = error as? APIStatusError, !(200..<300).contains(error.statusCode) else { return nil }
+        return error.statusCode
+    }
 
     /// An error as the panel shows it: `API error <status>: <error.message>` for an API
     /// error, `API error: <message>` for one with no status (a connection that failed or

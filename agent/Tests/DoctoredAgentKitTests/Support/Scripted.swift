@@ -25,7 +25,7 @@ final class RecordingSink: EventSink, @unchecked Sendable {
     }
 
     var errors: [String] {
-        events.compactMap { if case .error(let m) = $0 { return m } else { return nil } }
+        events.compactMap { if case .error(let m, _) = $0 { return m } else { return nil } }
     }
 
     var toolRequests: [(callID: String, name: String, arguments: String)] {
@@ -49,9 +49,9 @@ final class RecordingSink: EventSink, @unchecked Sendable {
     func count(of event: HelperEvent) -> Int { events.filter { $0 == event }.count }
 }
 
-/// The API, scripted: each `POST /v1/messages` takes the next reply; `GET /v1/models/…`
-/// answers `models`. Every request is recorded, and retry sleeps are recorded instead
-/// of slept.
+/// The API, scripted: each `POST /v1/messages` takes the next reply; every `GET` (the
+/// Models API: `/v1/models/{model}` and a key check's `/v1/models?limit=1`) answers
+/// `models`. Every request is recorded, and retry sleeps are recorded instead of slept.
 final class ScriptedAPI: @unchecked Sendable {
     enum Reply: Sendable {
         /// A `200` event stream: each event a chunk; with `hang`, the body never ends
@@ -59,11 +59,14 @@ final class ScriptedAPI: @unchecked Sendable {
         case sse([String], hang: Bool = false)
         /// A JSON response with this status.
         case status(Int, headers: [String: String] = [:], body: String)
+        /// No answer: the transport fails as an unreachable host does.
+        case unreachable
     }
 
     private let lock = NSLock()
     private var replies: [Reply]
     private var recorded: [HTTPRequest] = []
+    private var recordedGets: [HTTPRequest] = []
     private var slept: [TimeInterval] = []
     let models: Reply
 
@@ -76,6 +79,8 @@ final class ScriptedAPI: @unchecked Sendable {
 
     /// The Messages requests, in order.
     var requests: [HTTPRequest] { lock.withLock { recorded } }
+    /// The Models API requests, in order.
+    var gets: [HTTPRequest] { lock.withLock { recordedGets } }
     var sleeps: [TimeInterval] { lock.withLock { slept } }
 
     /// The body of Messages request `index`, parsed in its own key order.
@@ -96,6 +101,7 @@ final class ScriptedAPI: @unchecked Sendable {
     private func handle(_ request: HTTPRequest) async throws -> HTTPResponse {
         let reply: Reply
         if request.method.uppercased() == "GET" {
+            lock.withLock { recordedGets.append(request) }
             reply = models
         } else {
             reply = try lock.withLock {
@@ -105,6 +111,8 @@ final class ScriptedAPI: @unchecked Sendable {
             }
         }
         switch reply {
+        case .unreachable:
+            throw URLError(.cannotConnectToHost)
         case .status(let code, let headers, let body):
             var h = HTTPHeaders(headers)
             h["content-type"] = "application/json"

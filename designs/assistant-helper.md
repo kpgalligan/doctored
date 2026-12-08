@@ -18,7 +18,7 @@
   - C or C++: nothing supports thinking.
 - **Slaude** (`kpgalligan/Slaude`, Apache-2.0, Foundation only) is a source transformation of the official Python SDK, version for version (anthropic 2.3.0, API version `2026-10-21`), with about 3,800 tests. Its owner is Doctored's. For this helper it gained order-preserving `RawJSON`, `beta.messages.stream(body:)` with a raw-JSON message accumulator, lenient stream decoding, typed mid-stream errors, `CancellationError` on a cancelled stream, and the case-collision renames that macOS's case-insensitive APFS needs (revision `4c6c2ca435350741796c3d461720a61e7149b378`).
 
-## Decisions (AH-1..AH-7)
+## Decisions (AH-1..AH-8)
 
 - **AH-1 — The process boundary and the stdio protocol stay.** The helper is a separate executable, and the protocol below is the TypeScript helper's, minus the dead messages (AH-4). The app side does not change except to delete code that only served removed features. Why:
   - Slaude is async/await throughout, and `app/` forbids async/await and Combine (app/CLAUDE.md, "Hygiene").
@@ -58,6 +58,12 @@
   - The helper is signed before Write Agent Catalog seals the bundle.
   - `com.apple.security.cs.allow-jit` was for Bun's JavaScriptCore alone, so `agent/entitlements.plist` is deleted. A leftover entitlement would be a needless hardening regression, and the gate fails on one.
 - **AH-7 — async/await is allowed in `agent/` only** (`agent/CLAUDE.md`). `app/Sources` keeps its rule, because nothing of the helper enters the app process.
+- **AH-8 — A refused key is guided, and Chat Settings checks a typed key in the helper** (2026-12-08).
+  - **The check stays in the helper**, so the app still makes no Anthropic call of its own and the key still reaches the API only through the helper's scrubbed client. Save starts a short-lived helper that is sent `check_key` (no `configure`) and closes after its one `key_check`.
+  - **The request** is `GET /v1/models?limit=1` with the typed key: the cheapest authenticated call, and independent of `AssistantModel`, so a model the key cannot use does not read as a bad key. Any 2xx accepts. The helper gives it 10 s (`AgentSession.keyCheckTimeout`) and no retries; the app bounds the whole check, launch included, at 20 s (`AssistantKeyCheck.timeout`).
+  - **On Save:** the sheet shows "Checking…" with Save, the key field and the remove box disabled. Accepted: the key is saved and the sheet closes ("API key accepted and saved."). Refused (401 or 403): nothing is saved and the sheet stays, showing "Anthropic refused this key (<message>). Nothing was saved." Any other answer, no answer, or the helper gone (offline, timed out, another status): the key is saved and the panel says it could not be checked, so an outage never blocks entering a key. Removing the key checks nothing.
+  - **In a turn**, `error` carries the HTTP `status` of a failed API request, so the panel does not match English text. A 401 swaps the input row for the key box and holds sends until a Chat Settings save: "Anthropic rejected the saved API key. Check it in Chat Settings.", or, while `ANTHROPIC_API_KEY` supplies the key (Chat Settings cannot change it), a sentence naming the variable and no button. A 403 (`permission_error`) can be about a model or an organization, so it adds guidance under the red line without holding sends.
+  - **Isolation.** `DR_ASSISTANT_DIR` (in `PRESET_DIRECTORIES`) moves the key file, and with it set the app never reads or deletes the legacy keychain item; `DR_ASSISTANT_BASE_URL` is in `PROVIDER_BASE_URLS`, so an owned instance's check or turn never leaves the machine.
 
 ## Protocol
 
@@ -75,9 +81,9 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - Each object is handled on main.
 - **App, writing.** Writes go through a serial queue off main, because a render can be megabytes. The write end has `F_SETNOSIGPIPE`. The helper's stderr is not redirected, so it reaches the app's.
 - **Launch.**
-  - The app starts the helper lazily on the first Send, one process per Assistant panel.
+  - The app starts the helper lazily on the first Send, one process per Assistant panel. A Chat Settings key check starts one more, short-lived (`AssistantHelperSession.startKeyCheck`, AH-8).
   - The executable is `DR_ASSISTANT_HELPER` if set, else `Contents/Helpers/doctored-agent`. With neither, the app shows "The assistant helper is not in this build."
-  - The environment is exactly `HOME`, `TMPDIR` and `PATH=/usr/bin:/bin`, and there are no arguments. `configure` is written straight after launch.
+  - The environment is exactly `HOME`, `TMPDIR` and `PATH=/usr/bin:/bin`, and there are no arguments. `configure` (a key check's: `check_key`) is written straight after launch.
   - The helper reads no environment variable. Its Slaude client gets the key and base URL from `configure` and an empty `environment`, so `ANTHROPIC_*`, credential profiles and OpenTelemetry settings never apply.
 - **Shutdown.**
   - The app's `close()` (on Clear, on a key change, or when the panel goes away) clears its event handler and closes stdin. It sends SIGTERM if the process is still running 2 s later.
@@ -89,10 +95,11 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
 | Message | Fields | Sent when |
 | :--- | :--- | :--- |
 | `configure` | `api_key`; `model`; `system`; `tools`; `core_tools`; `search_guide`; `compaction_instructions`; `settings`; `api_base`? | once, straight after launch |
-| `send` | `text` | the user sends while the session is not busy (the app then counts itself busy) |
-| `cancel` | — | Stop, only while busy (the app also sets its own cancel flag) |
+| `send` | `text` | the user sends while the session is not busy (the app then counts itself busy, clears its cancel flag, and the panel shows Stop) |
+| `cancel` | — | Stop, only while busy, which starts at the `send` (the app also sets its own cancel flag) |
 | `settings` | `settings` | a Chat Settings save; applies from the next turn |
 | `tool_result` | `call_id` (string); `result`: CallToolResult or `null` | the answer to each `tool_request` |
+| `check_key` | `api_key`; `api_base`? | Chat Settings' Save with a typed key, to a helper of its own (AH-8); needs no `configure` |
 
 - **`configure`'s fields:**
   - `api_key` is `APIKeyStore.resolve()`.
@@ -112,25 +119,27 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
 | Event | Fields | The app |
 | :--- | :--- | :--- |
 | `ready` | — | ignores it; sent after `configure` |
-| `turn_started` | — | counts itself busy, clears its cancel flag; the panel shows Stop |
+| `turn_started` | — | counts itself busy (it already is from the `send`) |
 | `text_delta` | `text` | streams the reply |
 | `progress_delta` | `text` | streams a progress note (a thinking delta under display `updates`) |
 | `context_usage` | `used` (int); `limit` (int or `null`) | updates the context meter |
-| `tool_call` | `name`; `arguments` (object) | prints a meta line |
+| `tool_call` | `name`; `arguments` (object) | prints one meta line, `⚙ <name> (<key: value, …>)`: keys sorted, `document_id` left out, nested values as `{…}`/`[…]`, cut at a word with "…" past 70 characters; the line's tooltip is every argument as pretty JSON (`AssistantToolCallText`) |
 | `tool_request` | `call_id` (string, an increasing integer per process); `name`; `arguments_json` (string) | runs the tool on main and answers `tool_result` |
 | `tool_result` | `name`; `is_error`; `summary` | prints `✗ <summary>` when `is_error` |
-| `error` | `message` | prints it in red |
+| `error` | `message`; `status`? (a turn's failed API request's HTTP status) | prints it in red; 401 holds sends behind the key box, 403 adds guidance (AH-8); one that comes before `turn_started` ends the send (below) |
 | `compaction_started` | `used` | prints a meta line |
 | `compacted` | `before`; `after` | prints a meta line |
 | `compaction_failed` | `reason` | prints a meta line |
 | `tool_results_cleared` | `tool_uses`; `tokens` | prints a meta line |
 | `turn_finished` | — | clears busy; always a turn's last event |
+| `key_check` | `ok`; `status`? and `message` when not `ok` | the answer to `check_key`: `ok` true for any 2xx; else `status` when the API answered and `message` as the panel words errors (AH-8) |
 
 ### A turn
 
 - **Refusals with no turn events.**
   - A `send` before `configure` is answered `error` "The assistant helper was not configured."
   - A `send` during a turn is answered `error` "The assistant is busy."
+  - The app counts itself busy from the `send`, so an `error` that arrives before `turn_started` ends that send: it prints the error, clears busy and emits a local `turn_finished`, and the panel shows Send again.
 - **The turn.**
   - `turn_started` comes first, then the text is appended to history.
   - Each round streams one request.
@@ -157,6 +166,7 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - The summary is the first text's first 200 UTF-16 code units, or "(image)".
   - A `tool_use` naming a tool not in `configure` is answered `Error: Tool '<name>' not found` (`is_error`) without a request.
 - **Cancel.**
+  - Stop works from the moment the panel's Send is accepted. A `cancel` written before `turn_started` reaches the app follows the `send` on stdin, so it cancels the turn that `send` starts: `turn_started`, then `turn_finished`, with no request sent once it is read and nothing added but the user's text.
   - The in-flight stream is closed. Its partial reply is discarded and never enters history, and no `error` is emitted for it.
   - A pending tool wait is never resumed or cancelled. The app answers each request that arrives after the cancel with "Cancelled by the user.", so every `tool_use` in history keeps its `tool_result`.
   - No further request is sent. History may end with a user message of tool results the API never answered. The next `send` merges its text into that message instead of adding a second user message.
@@ -165,6 +175,7 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - A mid-stream SSE `error` event of a type Slaude maps reads the same with that type's status, from its own `error.message`, never `API error 200`.
   - An API error with no status reads `API error: <message>`: a connection that failed or timed out ("API error: Connection error."), a stream that ended before `message_stop` ("API error: The stream ended before its `message_stop` event."), and an `error` event of a type Slaude does not map.
   - Any other error reads its description.
+  - The turn's `error` carries `status`, the status the message prints (`AgentSession.status(of:)`), only for an API error outside 2xx; every other `error` has no `status` key, so the refusals above keep their exact bytes.
 
 ### History, requests and context
 
@@ -252,7 +263,8 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - the `send` merge, the compaction accounting and the context arithmetic;
   - the busy and unconfigured refusals;
   - full turns: deltas; a multi-tool round trip with an image; a cancel mid-stream and one with tools pending; `refusal`, `max_tokens` and `model_context_window_exceeded`; a final reply's unrun tool calls answered, and the next request valid; 429/529 with `retry-after`; a mid-stream error event; `pause_turn`; compaction success, failure and an empty summary; settings changed mid-turn applying from the next turn;
-  - byte-identical replay of thinking, signature and tool-search blocks in the next request body.
+  - byte-identical replay of thinking, signature and tool-search blocks in the next request body;
+  - AH-8 (`KeyTests`, `ProcessTests`): a 401 or 403 turn error with its `status`; `check_key` accepted (one `GET /v1/models?limit=1` with the typed key, no Messages request), refused with 401 or 403, a 529 not retried, an unreachable API with no status, a check before `configure`; a `cancel` written straight after a `send`; and over the real transport, a check answered 404 by the loopback server and one to a closed port.
 - **`make gate`:**
   - The `agent-tests` step runs `make agent-test`. Its inputs are `agent/Package.swift`, `Package.resolved`, `Sources` and `Tests`, the Makefile, the module cache check (`scripts/agent_module_cache.py` and `scripts/probe_build.py`, which the app leg's inputs also hold) and `scripts/gate.py`. It needs no core, so it starts beside both legs. It shares `build/agent-swift` with the app build's Build Agent Helper phase, and SwiftPM's lock on a scratch path serializes the two: whichever starts second waits for the first.
   - `launch`'s bundle check requires an executable `Contents/Helpers/doctored-agent` whose code directory has the `runtime` flag and that carries no entitlements (`gate.signing_failure`).
@@ -261,6 +273,7 @@ Newline-delimited JSON, one object per line in each direction. The type name `to
   - `wait` waits for this checkout's `swift-build` and `swift-test` processes.
 - **Freshness.** `scripts/app_under_test.py` refuses an app older than `agent/Sources`, `Package.swift` or `Package.resolved`.
 - **`scripts/verify_agent_helper.py`**, the stdio conformance drive: it runs a built helper (the Debug bundle's by default, `--helper` for another) as the app does, under the app's scrubbed environment, against a loopback Messages API, with the bundle's catalog. Its 13 cases are text-turn, settings, tool-round-trip, cancel-stream, cancel-tools, refusal, max-tokens, context-window, rate-limit-retry, retries-exhausted, stream-error, two-processes and framing. The gate runs only text-turn and framing (above); the whole drive is the loop's check after a helper change.
+- **`scripts/assistant-probe/verify.py`**, the app side of the protocol: the real `AssistantPanelViewController` and Chat Settings sheet in an off-screen window of a probe build, their key file in `DR_ASSISTANT_DIR` (a case that would touch the key store fails first when the build ignores the variable). `--suite panel` runs against `fake-agent.sh`, which records each line the app writes and answers from the case's scripted lines: the tool-call line and its tooltip, busy from Send and released by a no-turn `error`, Stop before `turn_started`, the growing message field and its Return keys, and the 401 (from `ANTHROPIC_API_KEY` and from a stored key) and 403 states. `--suite key-check` runs the built helper against a loopback Models API stub: Save accepted, refused with 401 and 403, offline, and a removal that checks nothing.
 
 - **`scripts/live_assistant_acceptance.py --live --yes-spend`**, the owner-approved acceptance run against the real API (it spends money; `--budget-usd`, default $5, stops it). A recording proxy between the helper and the API keeps every body and its usage, never a header; an owned instance runs the tools. Six scenarios: three tool turns, a relaunch, a cancel mid-stream, a cancel with tools pending, eight turns, and compaction at the app's 20,000-token minimum; `--self-test` runs them against the loopback stub. Refusal and `max_tokens` are left to the scripted cases. Run 2026-11-04 on the Release build (`build/live-acceptance/20261104T012253Z`), all six PASS, 36 requests, all 200, no error event, $1.18 at Opus 5.5 rates:
   - every request after a conversation's first read the cache, growing across turns (S1's turn-opening reads 0 → 23,006 → 34,724, the larger figures summing the API's tool-search iterations); eight turns read 82.3% of their input from it;

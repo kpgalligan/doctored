@@ -56,7 +56,10 @@ PRESET_DIRECTORIES = {"DR_RAW_PRESETS_DIR": "raw-presets",
                       # Edit ▸ Define Pattern…: the user's pattern library.
                       "DR_PATTERNS_DIR": "patterns",
                       # The stop editor's Preset popup: the user's gradient library.
-                      "DR_GRADIENTS_DIR": "gradients"}
+                      "DR_GRADIENTS_DIR": "gradients",
+                      # The Assistant's API key file (`APIKeyStore`); with it set the app
+                      # never reads or deletes the legacy keychain item either.
+                      "DR_ASSISTANT_DIR": "assistant"}
 
 # Every cloud provider's base URL, pointed at port 9 on loopback (nothing listens there:
 # the connection is refused at once), so an owned instance that reaches a provider by
@@ -65,6 +68,8 @@ PROVIDER_BASE_URLS = {
     "DR_OPENAI_BASE_URL": "http://127.0.0.1:9/v1",
     "DR_GEMINI_BASE_URL": "http://127.0.0.1:9/v1beta",
     "DR_FAL_BASE_URL": "http://127.0.0.1:9",
+    # The Assistant helper's Anthropic API base (`configure` and `check_key`'s `api_base`).
+    "DR_ASSISTANT_BASE_URL": "http://127.0.0.1:9",
 }
 
 

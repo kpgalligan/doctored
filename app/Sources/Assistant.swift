@@ -8,10 +8,12 @@ import Security
 /// signature and every rebuild is ad-hoc signed afresh, so each launch
 /// re-prompted for keychain access. The keychain is now read at most
 /// once — to migrate an existing key into the file — and the legacy item
-/// is deleted once the file holds it.
+/// is deleted once the file holds it. `DR_ASSISTANT_DIR` (an owned test
+/// instance's private folder) moves the file and leaves the keychain alone.
 enum APIKeyStore {
     private static let service = "com.kgalligan.Rasterize"
     private static let account = "AnthropicAPIKey"
+    static let directoryEnvironment = "DR_ASSISTANT_DIR"
 
     static func resolve() -> String? {
         if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"],
@@ -20,6 +22,7 @@ enum APIKeyStore {
             return env
         }
         if let stored = loadFile() { return stored }
+        guard directoryOverride == nil else { return nil }
         // Migration: this keychain read is the last prompt an existing
         // install ever sees. Denying it just falls back to the panel's
         // key-entry field.
@@ -31,7 +34,8 @@ enum APIKeyStore {
     @discardableResult
     static func save(_ key: String) -> Bool {
         guard saveFile(key) else { return false }
-        deleteKeychainItem()  // never leave a second, stale copy behind
+        // Never leave a second, stale copy behind.
+        if directoryOverride == nil { deleteKeychainItem() }
         return true
     }
 
@@ -47,7 +51,7 @@ enum APIKeyStore {
     /// `resolve()` would migrate it straight back into the file.
     @discardableResult
     static func remove() -> Bool {
-        deleteKeychainItem()
+        if directoryOverride == nil { deleteKeychainItem() }
         guard let url = keyFileURL else { return false }
         do {
             try FileManager.default.removeItem(at: url)
@@ -61,13 +65,22 @@ enum APIKeyStore {
 
     // MARK: Key file
 
-    /// ~/Library/Application Support/Doctored/anthropic_api_key, written
-    /// 0600. Hand-placing a key there works too — loads trim whitespace.
+    /// ~/Library/Application Support/Doctored/anthropic_api_key, or
+    /// `<DR_ASSISTANT_DIR>/anthropic_api_key`, written 0600. Hand-placing a
+    /// key there works too — loads trim whitespace.
     static var keyFileURL: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("Doctored", isDirectory: true)
-            .appendingPathComponent("anthropic_api_key", isDirectory: false)
+        let folder = directoryOverride
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+                .first?
+                .appendingPathComponent("Doctored", isDirectory: true)
+        return folder?.appendingPathComponent("anthropic_api_key", isDirectory: false)
+    }
+
+    /// `DR_ASSISTANT_DIR` when set and non-empty, read on every use.
+    private static var directoryOverride: URL? {
+        guard let value = ProcessInfo.processInfo.environment[directoryEnvironment], !value.isEmpty
+        else { return nil }
+        return URL(fileURLWithPath: (value as NSString).expandingTildeInPath, isDirectory: true)
     }
 
     private static func loadFile() -> String? {

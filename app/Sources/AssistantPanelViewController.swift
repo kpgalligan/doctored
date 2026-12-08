@@ -22,19 +22,30 @@ final class AssistantPanelViewController: NSViewController {
     var onShowPaths: (() -> Void)?
 
     private var session: AssistantHelperSession?
+    /// From an accepted Send until the turn ends (or the helper refuses the send):
+    /// the button reads Stop.
     private var busy = false
+    /// Anthropic refused the key (a 401): sends are held until Chat Settings is saved.
+    private var keyRejected = false
     /// The delta event type ("text_delta" / "progress_delta") currently
     /// extending the newest paragraph; any other event ends it.
     private var streamingType: String?
 
     private let transcript = NSTextView()
     private let transcriptScroll = NSScrollView()
-    private let inputField = NSTextField()
+    private let inputField = AssistantInputField(placeholder: "Ask about or edit this image…")
     private var sendButton: StickerButton!
     private let spinner = NSProgressIndicator()
     private var inputRow: NSStackView!
-    /// Shown instead of the input row while no API key is available.
+    /// Shown instead of the input row while no API key is available or the
+    /// key was refused.
     private var noKeyBox: NSStackView!
+    private var keyMessage: NSTextField!
+    private var keySettingsButton: StickerButton!
+    /// The transcript ends above whichever of the input row and the key box
+    /// shows; `refreshKeyState` keeps exactly one of the two active.
+    private var transcriptAboveInput: NSLayoutConstraint?
+    private var transcriptAboveKeyBox: NSLayoutConstraint?
 
     private var overflowButton: GhostButton!
     private var contextButton: GhostButton!
@@ -101,11 +112,7 @@ final class AssistantPanelViewController: NSViewController {
         transcript.autoresizingMask = [.width]
         transcript.textContainer?.widthTracksTextView = true
 
-        inputField.placeholderString = "Ask about or edit this image…"
-        inputField.target = self
-        inputField.action = #selector(sendClicked(_:))
-        DSField.style(inputField)
-        inputField.font = DS.sans(13)
+        inputField.onSubmit = { [weak self] in self?.submit() }
         inputField.translatesAutoresizingMaskIntoConstraints = false
 
         sendButton = StickerButton(
@@ -121,19 +128,19 @@ final class AssistantPanelViewController: NSViewController {
         inputRow.translatesAutoresizingMaskIntoConstraints = false
         inputRow.orientation = .horizontal
         inputRow.spacing = 8
-        inputRow.alignment = .centerY
+        // Send stays by the field's last line as the field grows.
+        inputRow.alignment = .bottom
 
-        // Without a key, the input row gives way to a pointer at Chat
-        // Settings, where the key is entered, changed and removed.
-        let noKeyMessage = NSTextField(
-            wrappingLabelWithString:
-                "Add your Anthropic API key in Chat Settings to use the assistant.")
-        noKeyMessage.font = DS.sans(12)
-        noKeyMessage.textColor = DS.textMuted
-        let settingsButton = StickerButton(
+        // Without a key, or with a key Anthropic refused, the input row gives
+        // way to a pointer at Chat Settings, where the key is entered, changed
+        // and removed (`refreshKeyState` words it).
+        keyMessage = NSTextField(wrappingLabelWithString: Self.noKeySentence)
+        keyMessage.font = DS.sans(12)
+        keyMessage.textColor = DS.textMuted
+        keySettingsButton = StickerButton(
             title: "Chat Settings…", style: .primary, target: self,
             action: #selector(showChatSettings(_:)))
-        noKeyBox = NSStackView(views: [noKeyMessage, settingsButton])
+        noKeyBox = NSStackView(views: [keyMessage, keySettingsButton])
         noKeyBox.translatesAutoresizingMaskIntoConstraints = false
         noKeyBox.orientation = .vertical
         noKeyBox.alignment = .leading
@@ -142,8 +149,9 @@ final class AssistantPanelViewController: NSViewController {
         // Ids for the demo driver's `{"id"}` targets (designs/demo-video-driver.md, DV-24):
         // the field has no title, and the header's three buttons show only a glyph.
         let named: [(NSView, String)] = [
-            (inputField, "input"), (sendButton, "send"), (transcriptScroll, "transcript"),
+            (inputField.textView, "input"), (sendButton, "send"), (transcriptScroll, "transcript"),
             (clearButton, "clear"), (overflowButton, "more"), (contextButton, "context"),
+            (noKeyBox, "key"), (keyMessage, "key-message"), (keySettingsButton, "key-settings"),
         ]
         for (view, id) in named { view.setAccessibilityIdentifier("assistant.\(id)") }
 
@@ -176,7 +184,6 @@ final class AssistantPanelViewController: NSViewController {
                 equalTo: overflowButton.bottomAnchor, constant: 4),
             transcriptScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             transcriptScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            transcriptScroll.bottomAnchor.constraint(equalTo: inputRow.topAnchor, constant: -10),
 
             contextButton.centerYAnchor.constraint(equalTo: overflowButton.centerYAnchor),
             contextButton.trailingAnchor.constraint(
@@ -193,14 +200,43 @@ final class AssistantPanelViewController: NSViewController {
             noKeyBox.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             noKeyBox.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
         ])
+        transcriptAboveInput = transcriptScroll.bottomAnchor.constraint(
+            equalTo: inputRow.topAnchor, constant: -10)
+        transcriptAboveKeyBox = transcriptScroll.bottomAnchor.constraint(
+            equalTo: noKeyBox.topAnchor, constant: -10)
         view = root
         refreshKeyState()
     }
 
+    private static let noKeySentence =
+        "Add your Anthropic API key in Chat Settings to use the assistant."
+    private static let rejectedStoredKeySentence =
+        "Anthropic rejected the saved API key. Check it in Chat Settings."
+    private static let rejectedEnvironmentKeySentence =
+        "Anthropic rejected the API key in ANTHROPIC_API_KEY, which this launch uses instead "
+        + "of the saved one. Relaunch with a valid key."
+    private static let forbiddenSentence =
+        "Anthropic refused this request for the current API key: it may not have access to "
+        + "this model. Check the key in Chat Settings."
+
+    /// The input row while a key is available and not refused, else the key
+    /// box: no key yet, or a refused key (from ANTHROPIC_API_KEY, which Chat
+    /// Settings cannot change, so then without the button).
     private func refreshKeyState() {
-        let hasKey = APIKeyStore.resolve() != nil
-        inputRow.isHidden = !hasKey
-        noKeyBox.isHidden = hasKey
+        let showsInput = !keyRejected && APIKeyStore.resolve() != nil
+        let fromEnvironment = keyRejected && APIKeyStore.environmentOverrides
+        if keyRejected {
+            keyMessage.stringValue = fromEnvironment
+                ? Self.rejectedEnvironmentKeySentence : Self.rejectedStoredKeySentence
+        } else {
+            keyMessage.stringValue = Self.noKeySentence
+        }
+        keySettingsButton.isHidden = fromEnvironment
+        inputRow.isHidden = !showsInput
+        noKeyBox.isHidden = showsInput
+        // Deactivate before activating, so the two never pull at once.
+        (showsInput ? transcriptAboveKeyBox : transcriptAboveInput)?.isActive = false
+        (showsInput ? transcriptAboveInput : transcriptAboveKeyBox)?.isActive = true
     }
 
     // MARK: - Actions
@@ -250,10 +286,22 @@ final class AssistantPanelViewController: NSViewController {
             })
     }
 
+    /// A save releases a refused key's hold, so the next message tries again
+    /// in a new conversation.
     private func chatSettingsSaved(_ change: AssistantChatSettingsChange) {
+        let released = keyRejected
+        keyRejected = false
         refreshKeyState()
         if change.keyChanged {
-            appendMeta(APIKeyStore.hasStoredKey ? "API key saved." : "API key removed.")
+            switch change.keyCheck {
+            case .accepted?: appendMeta("API key accepted and saved.")
+            case .unchecked(let reason)?:
+                appendMeta("API key saved. It could not be checked: \(reason)")
+            case .refused?: break  // the sheet saves nothing then
+            case nil: appendMeta("API key removed.")
+            }
+        }
+        if change.keyChanged || released {
             endConversationForKeyChange()
         }
         session?.updateSettings(change.settings)
@@ -288,14 +336,29 @@ final class AssistantPanelViewController: NSViewController {
             session?.cancel()
             return
         }
-        let text = inputField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard ensureSession() else { return }
-        appendUser(text)
-        inputField.stringValue = ""
-        if session?.send(text) != true {
-            appendError("The assistant is busy.")
+        submit()
+    }
+
+    /// Send, or Return in the field. Refused (a beep, the text kept) while a
+    /// turn runs or the key is held; the panel is busy from the moment the
+    /// session takes the text.
+    private func submit() {
+        guard !busy, !keyRejected else {
+            NSSound.beep()
+            return
         }
+        let text = inputField.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard ensureSession(), let session else { return }
+        guard session.send(text) else {
+            NSSound.beep()
+            appendError(
+                session.isClosed ? AssistantHelperSession.stoppedMessage : "The assistant is busy.")
+            return
+        }
+        appendUser(text)
+        inputField.string = ""
+        setBusy(true)
     }
 
     /// Creates the session on first use (needs the key and the document).
@@ -387,13 +450,17 @@ final class AssistantPanelViewController: NSViewController {
             setBusy(true)
         case "tool_call":
             let name = event["name"] as? String ?? "?"
-            appendMeta("⚙ \(name)\(argsSummary(event["arguments"]))")
+            let arguments = event["arguments"]
+            appendMeta(
+                "⚙ \(name)\(AssistantToolCallText.summary(arguments))",
+                toolTip: AssistantToolCallText.detail(arguments))
         case "tool_result":
             if event["is_error"] as? Bool == true {
                 appendMeta("   ✗ \(event["summary"] as? String ?? "failed")")
             }
         case "error":
             appendError(event["message"] as? String ?? "Unknown error.")
+            refusedKey(status: event["status"] as? Int)
         case "turn_finished":
             setBusy(false)
         default:
@@ -401,17 +468,19 @@ final class AssistantPanelViewController: NSViewController {
         }
     }
 
-    private func argsSummary(_ arguments: Any?) -> String {
-        guard let arguments = arguments as? [String: Any], !arguments.isEmpty else {
-            return ""
+    /// A 401 holds sends until Chat Settings is saved (every send would be
+    /// refused the same way); a 403 can be about the model or the
+    /// organization, so it only adds guidance.
+    private func refusedKey(status: Int?) {
+        switch status {
+        case 401:
+            keyRejected = true
+            refreshKeyState()
+        case 403:
+            appendMeta(Self.forbiddenSentence)
+        default:
+            break
         }
-        let parts = arguments
-            .filter { $0.key != "document_id" }
-            .map { "\($0.key): \($0.value)" }
-            .sorted()
-            .joined(separator: ", ")
-        guard !parts.isEmpty else { return "" }
-        return " (\(String(parts.prefix(70))))"
     }
 
     private func setBusy(_ value: Bool) {
@@ -427,14 +496,19 @@ final class AssistantPanelViewController: NSViewController {
 
     // MARK: - Transcript
 
-    private func append(_ text: String, font: NSFont, color: NSColor, spacingAbove: CGFloat) {
+    private func append(
+        _ text: String, font: NSFont, color: NSColor, spacingAbove: CGFloat, toolTip: String? = nil
+    ) {
         guard let storage = transcript.textStorage else { return }
         let paragraph = NSMutableParagraphStyle()
         paragraph.paragraphSpacingBefore = spacingAbove
         paragraph.lineSpacing = 2
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+        ]
+        if let toolTip { attributes[.toolTip] = toolTip }
         let line = NSAttributedString(
-            string: (storage.length > 0 ? "\n" : "") + text,
-            attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+            string: (storage.length > 0 ? "\n" : "") + text, attributes: attributes)
         storage.append(line)
         transcript.scrollToEndOfDocument(nil)
     }
@@ -463,8 +537,8 @@ final class AssistantPanelViewController: NSViewController {
         transcript.scrollToEndOfDocument(nil)
     }
 
-    private func appendMeta(_ text: String) {
-        append(text, font: DS.mono(11), color: DS.textFaint, spacingAbove: 4)
+    private func appendMeta(_ text: String, toolTip: String? = nil) {
+        append(text, font: DS.mono(11), color: DS.textFaint, spacingAbove: 4, toolTip: toolTip)
     }
 
     private func appendError(_ text: String) {

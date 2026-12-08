@@ -111,6 +111,7 @@ do {
 // 5. The default paths sit under Doctored (path computation only, no file I/O).
 do {
     unsetenv("DR_ACTIONS_DIR")
+    unsetenv("DR_ASSISTANT_DIR")
     let actions = ActionLibrary.directory.path
     let key = APIKeyStore.keyFileURL?.path ?? ""
     let socket = AgentServer.defaultSocketPath ?? ""
