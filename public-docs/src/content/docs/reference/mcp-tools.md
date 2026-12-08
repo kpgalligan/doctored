@@ -3109,7 +3109,7 @@ Checkpoint the current complete editing state and session snapshots in private n
 
 ## `recover_document`
 
-Open an abandoned recovery as a dirty native untitled copy. Original or moved source files remain unchanged. Returns a warning if only the previous checkpoint is readable.
+Open an abandoned recovery as a dirty native untitled copy. Original or moved source files remain unchanged. Returns a warning if only the previous checkpoint is readable. The copy's undo history is not kept: its History starts at the recovered state.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |

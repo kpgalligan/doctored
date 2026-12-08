@@ -290,6 +290,9 @@ do {
         ("recovery off notice", verifyRecoveryOffNotice),
         ("recovery discovery failures", verifyRecoveryDiscoveryErrors),
         ("recovery discard all", verifyRecoveryDiscardAll),
+        ("recovery window opens on newest", verifyRecoveryWindowOpensOnNewest),
+        ("recovery window status line", verifyRecoveryWindowStatusLine),
+        ("recovery window closes when emptied", verifyRecoveryWindowClosesWhenEmptied),
     ]
     for (name, check) in checks {
         do { try check() }

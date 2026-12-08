@@ -26,7 +26,7 @@ private func recoveryEntry(_ document: ImageDocument) throws -> URL {
     return try RecoveryStore.directory(root: RecoveryCoordinator.shared.root, id: id)
 }
 
-private func recoveryButton(_ title: String, in view: NSView) -> NSButton? {
+func recoveryButton(_ title: String, in view: NSView) -> NSButton? {
     if let button = view as? NSButton, button.title == title { return button }
     for child in view.subviews {
         if let button = recoveryButton(title, in: child) { return button }
@@ -34,7 +34,7 @@ private func recoveryButton(_ title: String, in view: NSView) -> NSButton? {
     return nil
 }
 
-private func abandonedRecovery(from document: ImageDocument, title: String) throws -> String {
+func abandonedRecovery(from document: ImageDocument, title: String) throws -> String {
     guard let state = document.captureEditingState() else { throw ProbeFailure(description: "No abandoned editing state") }
     let id = UUID().uuidString
     let directory = try RecoveryStore.directory(root: RecoveryCoordinator.shared.root, id: id)
@@ -248,7 +248,7 @@ func verifyRecoveryDiscoveryErrors() throws {
     print("PASS: failed initial lease/write discovery is isolated per entry; valid recovery remains available and incomplete entries stay discardable")
 }
 
-private func recoveryLabels(_ view: NSView) -> [NSTextField] {
+func recoveryLabels(_ view: NSView) -> [NSTextField] {
     (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(recoveryLabels)
 }
 
@@ -338,9 +338,21 @@ private func recoveryRefusal(_ document: ImageDocument) throws -> RecoveryCapaci
     throw ProbeFailure(description: "Recovery checkpoint was admitted beside a crowding preview reservation")
 }
 
-/// A refused capture reports `failed` with memory figures, the editor's
-/// status notice says "Recovery off", the Recover Unsaved Work panel names the
-/// document, and the notice clears once a checkpoint is written.
+/// The status segment under `view` whose accessibility identifier is `id`. A hidden segment is
+/// detached from its stack view, so only a shown one is found.
+private func statusSegment(_ id: String, in view: NSView) -> StatusSegment? {
+    if let segment = view as? StatusSegment, segment.accessibilityIdentifier() == id { return segment }
+    for child in view.subviews {
+        if let found = statusSegment(id, in: child) { return found }
+    }
+    return nil
+}
+
+/// A refused capture reports `failed` with memory figures and leaves Recover Unsaved Work closed,
+/// even with discovery unsuppressed; the editor's own status segment says "Recovery off" with the
+/// reason as its tooltip, and a click on it (a direct `mouseDown`, nothing posted) opens the
+/// window, which names the document and says undo history is not kept. The segment hides once a
+/// checkpoint is written.
 func verifyRecoveryOffNotice() throws {
     UserDefaults.standard.set(true, forKey: "RecoveryDiscoverySuppressed")
     let coordinator = RecoveryCoordinator.shared
@@ -349,11 +361,33 @@ func verifyRecoveryOffNotice() throws {
     defer { document.close() }
     rename(document, "Recovery off probe")
     let title = document.displayName ?? "Untitled"
+    guard let editorWindow = document.windowControllers.first?.window,
+          let editorContent = editorWindow.contentView else {
+        throw ProbeFailure(description: "Recovery off probe editor window missing")
+    }
+
+    // The panel exists before the refusal and stays up while the never-active probe is inactive,
+    // so a failure that ordered it in would leave it visible.
+    coordinator.showRecoveryWindow(nil)
+    guard let window = NSApp.windows.first(where: { $0.title == "Recover Unsaved Work" }),
+          let content = window.contentView else {
+        throw ProbeFailure(description: "Recovery panel missing")
+    }
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    let hides = window.hidesOnDeactivate
+    window.hidesOnDeactivate = false
+    UserDefaults.standard.set(false, forKey: "RecoveryDiscoverySuppressed")
+    defer {
+        window.hidesOnDeactivate = hides
+        UserDefaults.standard.set(true, forKey: "RecoveryDiscoverySuppressed")
+    }
+    window.orderOut(nil)
 
     var reservation: SelectionWorkBudget.Reservation? = try recoveryCrowdOut()
     let refusal = try recoveryRefusal(document)
     try require(refusal.stage == .capture && refusal.message.hasPrefix(RecoveryCapacity.offPrefix),
                 "A crowded-out capture refuses as a .capture Refusal starting with the off prefix: \(refusal.message)")
+    try require(!window.isVisible, "A failed checkpoint leaves Recover Unsaved Work closed")
     let status = coordinator.status(for: document)
     try require(status["state"] as? String == "failed"
                 && (status["memory"] as? [String: Any])?["stage"] as? String == "capture",
@@ -363,20 +397,37 @@ func verifyRecoveryOffNotice() throws {
     }
     try require(notice.text == "Recovery off" && notice.detail.contains("It has no recovery copy."),
                 "The first refusal says Recovery off and that no copy exists: \(notice.detail)")
-    coordinator.showRecoveryWindow(nil)
-    guard let window = NSApp.windows.first(where: { $0.title == "Recover Unsaved Work" }),
-          let content = window.contentView else {
-        throw ProbeFailure(description: "Recovery panel missing")
+    guard let segment = statusSegment("status-recovery", in: editorContent) else {
+        throw ProbeFailure(description: "The editor shows no status-recovery segment")
     }
-    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-    try require(recoveryLabels(content).contains { $0.stringValue.contains("\(title): \(RecoveryCapacity.offPrefix)") },
-                "The panel names the unprotected document")
+    try require(segment.text == "Recovery off" && !segment.isHidden
+                && segment.toolTip?.contains(notice.detail) == true,
+                "The segment says Recovery off with the reason as its tooltip: \(segment.text), \(segment.toolTip ?? "none")")
+    try require(segment.accessibilityRole() == .button && segment.accessibilityLabel() == "Recovery off",
+                "Accessibility reads the segment as a button named Recovery off: \(segment.accessibilityRole()?.rawValue ?? "none"), \(segment.accessibilityLabel() ?? "none")")
+    editorContent.layoutSubtreeIfNeeded()
+    let middle = NSPoint(x: segment.bounds.midX, y: segment.bounds.midY)
+    let hit = editorContent.hitTest(segment.convert(middle, to: editorContent.superview))
+    try require(hit === segment, "A click on Recovery off lands on its segment, not \(hit.map { "\(type(of: $0))" } ?? "nothing")")
+    guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: segment.convert(middle, to: nil),
+                                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: editorWindow.windowNumber, context: nil, eventNumber: 0,
+                                         clickCount: 1, pressure: 1) else {
+        throw ProbeFailure(description: "Could not make the Recovery off click")
+    }
+    segment.mouseDown(with: click)
+    try require(window.isVisible, "A click on Recovery off opens Recover Unsaved Work")
+    try require(recoveryLabels(content).contains {
+        $0.stringValue.contains("\(title): \(RecoveryCapacity.offPrefix)")
+            && $0.stringValue.contains("Undo history is not kept")
+    }, "The panel names the unprotected document and says undo history is not kept")
 
     reservation = nil
     try coordinator.checkpoint(document, wait: true)
     try require(coordinator.offNotice(for: document) == nil
                 && coordinator.status(for: document)["state"] as? String == "protected",
                 "A written checkpoint turns the notice off")
+    try require(segment.isHidden, "A written checkpoint hides the Recovery off segment")
 
     rename(document, "Recovery off probe again")
     reservation = try recoveryCrowdOut()
@@ -387,5 +438,5 @@ func verifyRecoveryOffNotice() throws {
     reservation = nil
     _ = reservation
     window.orderOut(nil)
-    print("PASS: a refused recovery capture reports memory figures, shows Recovery off in the editor and panel, and clears after a written checkpoint")
+    print("PASS: a refused recovery capture reports memory figures, leaves Recover Unsaved Work closed, shows a clickable Recovery off that opens it naming the document with the undo-history note, and clears after a written checkpoint")
 }

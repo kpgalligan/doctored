@@ -37,7 +37,6 @@ final class RecoveryCoordinator {
         var error: String?
         /// Set only by `fail`, from a working-memory `RecoveryCapacity.Refusal`.
         var refusal: RecoveryCapacity.Refusal?
-        var notifiedError = false
         var completions: [(Error?) -> Void] = []
 
         init(document: ImageDocument, id: String = UUID().uuidString) {
@@ -457,7 +456,6 @@ final class RecoveryCoordinator {
                 record.neededSince = ProcessInfo.processInfo.systemUptime
                 record.error = nil
                 record.refusal = nil
-                record.notifiedError = false
             }
             let completions = record.completions; record.completions.removeAll()
             completions.forEach { $0(nil) }
@@ -472,10 +470,6 @@ final class RecoveryCoordinator {
         record.nextAttempt = ProcessInfo.processInfo.systemUptime + interval
         let completions = record.completions; record.completions.removeAll()
         completions.forEach { $0(error) }
-        if !record.notifiedError && !UserDefaults.standard.bool(forKey: "RecoveryDiscoverySuppressed") {
-            record.notifiedError = true
-            showRecoveryWindow(nil)
-        }
         if let document = record.document { changed(document) }
     }
 

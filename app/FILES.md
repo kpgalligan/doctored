@@ -323,9 +323,9 @@ Detail belongs in the source file's own header comment.
 - `CanvasGeometryJob.swift` — the one canvas geometry job: Crop straighten and filtered Rotate Canvas at both depths as one cancellable compound job (geometry, artwork, display).
 - `EditingResourceReport.swift` — `EditingResourceReport`: per-document history/snapshot unions and selection estimates beside the core's buffer inventory; they overlap, so never sum them.
 - `SnapshotsWindowController.swift` — Window ▸ Snapshots…: session captures kept apart from their portable Save/Load files, with the persistence policy shown beside them.
-- `RecoveryWindowController.swift` — File ▸ Recover Unsaved Work…: nonmodal discovery and failure status that never lock the photograph behind an alert.
+- `RecoveryWindowController.swift` — File ▸ Recover Unsaved Work…: nonmodal list opening on its newest copy; Recover Copy (default, double-click) closes it once empty; says undo history is not kept.
 - `RecoveryCapacity.swift` — `RecoveryCapacity`: a recovery reopen's decode and projection charged as max(), not a sum; a refused checkpoint shows "Recovery off".
-- `EditorViewController+Recovery.swift` — the status bar's "Recovery off" segment: shown while this document's latest crash-recovery attempt failed, the reason as its tooltip.
+- `EditorViewController+Recovery.swift` — the status bar's "Recovery off" segment: shown while this document's latest recovery attempt failed, reason as tooltip; a click opens Recover Unsaved Work.
 - `DurableFile.swift` — the app's one flush policy for published files, the twin of the core's `durable_file.rs`; `publish` is the only way a save, export, snapshot or package is published.
 - `StagedFile.swift` — the hidden staged names beside a save's destination (`<prefix><pid>-<UUID>`) and the sweep of a killed process's.
 - `DataMigration.swift` — first ordinary launch: Rasterize → Doctored folder, old defaults copied once, Camera Raw Filter Presets → Develop Filter Presets; never under automation (`AutomationLaunch`).

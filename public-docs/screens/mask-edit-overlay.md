@@ -23,7 +23,7 @@ The editor with two layers: a black-and-white copy of the photo above the origin
 mask that hides the copy inside a large circle in the middle. The mask is the edit target and is
 shown, so a translucent red wash covers the circle, the area the mask hides. The Brush is chosen,
 its options bar showing Hard Round, a Size of 24 px, Hardness, Opacity and Flow at 100% and the
-Normal mode, and the status bar ends with Brush · B · Mask.
+Normal mode, and the status bar ends with Brush (B) · Mask.
 
 ## panel
 
@@ -34,5 +34,5 @@ rather than the picture. Background is below it, and the count at the bottom rea
 ## status
 
 The status bar along the bottom of the window: 2048 × 1366 px · 72 ppi, RGB · 8-bit · sRGB
-IEC61966-2.1 and Selection: none at the left, and Brush · B · Mask at the right end, naming the
+IEC61966-2.1 and Selection: none at the left, and Brush (B) · Mask at the right end, naming the
 tool, its key and the edit target.

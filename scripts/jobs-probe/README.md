@@ -1467,6 +1467,11 @@ status bar's `status-mode` segment to start with the row's literal mode and samp
 checked Bits/Channel item to be the row's literal depth (none on float RGB, Indexed and
 Bitmap). Every row is checked before the case fails.
 
+"status tool key" (`status_mode.swift`) selects Dodge / Burn and then the Brush on a 64 × 48
+fixture and requires the status bar's `status-tool` segment to read the literal "Dodge / Burn
+(O)" and "Brush (B)", the name with its key in parentheses, so O never reads as a zero; it
+first requires Dodge / Burn's key to be the default O. No event and no window on screen.
+
 "float spot view" and "hdr spot view" (`ui_float_spot.swift`, #1) add a spot channel (black,
 Solidity 100, the left half) to a uniform float window with its Channels panel loaded. The first,
 on 0.25, reads the canvas's overprint base: the ink half 0, the other half the sRGB code of 0.25

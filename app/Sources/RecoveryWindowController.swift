@@ -2,7 +2,23 @@ import AppKit
 
 /// Nonmodal discovery and failure status; recovery errors must not lock the
 /// photograph behind an automatic autosave alert or repeatedly interrupt edits.
+/// It opens by itself only at launch (abandoned copies or a discovery error); a
+/// failed checkpoint never opens it, and the editor's "Recovery off" status
+/// segment opens it on a click.
 final class RecoveryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+    /// The status line's last sentence, also shown under the off-notices.
+    static let historyNote =
+        "Undo history is not kept, so the recovered document's History starts at the recovered state."
+
+    /// The status line with no off-notices; `interval` is `RecoveryCoordinator.interval`.
+    static func introText(interval: TimeInterval) -> String {
+        let seconds = Int(interval.rounded())
+        return "Recovery copies keep unsaved edits, layers and session snapshots; one is written about every "
+            + "\(seconds) \(seconds == 1 ? "second" : "seconds") while a document has unsaved changes. "
+            + "Recover Copy opens the chosen copy as a new, unsaved document and leaves the original file "
+            + "unchanged. " + historyNote
+    }
+
     private weak var coordinator: RecoveryCoordinator?
     private let table = NSTableView()
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -18,6 +34,9 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
         super.init(window: window)
         window.title = "Recover Unsaved Work"
         window.isReleasedWhenClosed = false
+        // Still a panel (the demo driver finds it as one), but it stays up like a document
+        // window while the app is inactive.
+        window.hidesOnDeactivate = false
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("recovery"))
         column.title = "Recovery Copies"
         column.width = 590
@@ -26,6 +45,8 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
         table.rowHeight = 44
         table.dataSource = self
         table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(recoverClickedRow(_:))
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -34,6 +55,7 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
         status.font = DS.sans(12)
         status.textColor = DS.textMuted
         recoverButton.target = self; recoverButton.action = #selector(recover(_:))
+        recoverButton.keyEquivalent = "\r"
         discardButton.target = self; discardButton.action = #selector(discard(_:))
         discardAllButton.target = self; discardAllButton.action = #selector(discardAll(_:))
         let checkpoint = NSButton(title: "Save Recovery Now", target: self, action: #selector(checkpoint(_:)))
@@ -65,11 +87,14 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
             entries = try coordinator.available()
             let notices = coordinator.offNotices
             status.stringValue = notices.isEmpty
-                ? "Recovery copies preserve unsaved native editing state. Recover opens a new copy; original files stay unchanged."
+                ? Self.introText(interval: coordinator.interval)
                 : "These open documents are not protected against a crash:\n" + notices.joined(separator: "\n")
+                    + "\n" + Self.historyNote
         } catch { entries = []; status.stringValue = error.localizedDescription }
         table.reloadData()
-        if let selectedID, let row = entries.firstIndex(where: { $0.id == selectedID }) {
+        // The chosen copy stays chosen; otherwise the newest, which discovery lists first.
+        let kept = selectedID.flatMap { id in entries.firstIndex(where: { $0.id == id }) }
+        if let row = kept ?? (entries.isEmpty ? nil : 0) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
         updateButtons()
@@ -105,12 +130,28 @@ final class RecoveryWindowController: NSWindowController, NSTableViewDataSource,
         catch { NSApp.presentError(error) }
     }
 
-    @objc private func recover(_ sender: Any?) {
-        guard entries.indices.contains(table.selectedRow) else { return }
+    @objc private func recover(_ sender: Any?) { recover(row: table.selectedRow) }
+
+    /// The list's double-click: the copy under the pointer. The header, empty space and a
+    /// damaged copy (no manifest, which Recover Copy cannot open either) do nothing.
+    @objc private func recoverClickedRow(_ sender: Any?) {
+        let row = table.clickedRow
+        guard entries.indices.contains(row), entries[row].manifest != nil else { return }
+        recover(row: row)
+    }
+
+    /// A copy that came back with a warning keeps the window up to show it; otherwise a recover
+    /// that empties the list closes the window (`showRecoveryWindow` shows it again).
+    private func recover(row: Int) {
+        guard entries.indices.contains(row) else { return }
         do {
-            let result = try coordinator?.recover(id: entries[table.selectedRow].id, show: true)
+            let result = try coordinator?.recover(id: entries[row].id, show: true)
             reload()
-            if let warning = result?.1 { status.stringValue = warning; window?.orderFront(nil) }
+            if let warning = result?.1 {
+                status.stringValue = warning; window?.orderFront(nil)
+            } else if entries.isEmpty {
+                close()
+            }
         } catch { NSApp.presentError(error) }
     }
 

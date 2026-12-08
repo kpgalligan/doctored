@@ -367,9 +367,13 @@ enum EditorTool: Int, CaseIterable {
     /// source for both directions of the mapping.
     var keyCharacter: String { ToolKeys.shared.key(for: self) }
 
-    /// The key as the rail's tooltip, the status line and a hint print it —
-    /// "B" — or nil for a tool the user left without one.
+    /// The key as a hint and `displayNameWithKey` print it — "B" — or nil for
+    /// a tool the user left without one.
     var keyLabel: String? { keyCharacter.isEmpty ? nil : keyCharacter.uppercased() }
+
+    /// The name with its key in parentheses, "Dodge / Burn (O)", as the rail's
+    /// tooltip and the status bar show it; the bare name for a tool without a key.
+    var displayNameWithKey: String { keyLabel.map { "\(displayName) (\($0))" } ?? displayName }
 
     /// The key this build gives the tool: what `ToolKeys` falls back to and
     /// the Shortcuts tab's Reset restores.

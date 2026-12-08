@@ -156,7 +156,7 @@ function partsStage(frame, props, ctx, u, gx, gy, w, h) {
     <rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" fill="${BAR}"/>
     <path d="M ${sx} ${sy} h ${sw}" stroke="${LINE}" stroke-width="${u}"/>
     ${mono(sx + 14 * u, sy + sh / 2 + 4 * u, "2048 × 1367 px · 72 ppi  |  RGB · 8-bit · sRGB", 11 * u, TEXT, 0.7)}
-    ${mono(sx + sw - 14 * u, sy + sh / 2 + 4 * u, "Rectangle Select · M", 11 * u, TEXT, 0.7, "end")}`;
+    ${mono(sx + sw - 14 * u, sy + sh / 2 + 4 * u, "Rectangle Select (M)", 11 * u, TEXT, 0.7, "end")}`;
   // Each part lights up at its mark: a flash that settles to an outline, and its label.
   const parts = [
     [L.rail, "TOOL RAIL", [rx + rw + 74 * u, ry + rh * 0.42]],

@@ -594,6 +594,8 @@ do {
         ("indexed background key", verifyIndexedBackgroundKey),
         // The status bar's mode segment on every colour mode and depth.
         ("status mode segment", verifyStatusModeSegment),
+        // The status bar's tool segment names the key as "Name (K)".
+        ("status tool key", verifyStatusToolKey),
         // get_precision's mode and the summary's precision on every colour mode and depth.
         ("precision reply modes", verifyPrecisionReplyModes),
         // Image ▸ Apply Image…'s Scale and Offset typed without Return and applied.

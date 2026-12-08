@@ -70,6 +70,7 @@ final class EditorViewController: NSViewController {
     let zoomPill = ZoomPillView(frame: .zero)
     private let statusDims = StatusSegment(separator: false)
     private let statusMode = StatusSegment(separator: true)
+    private let statusRecovery = StatusSegment(separator: true)
     private let statusSelection = StatusSegment(separator: true)
     private let statusTool = StatusSegment(separator: false)
 
@@ -476,9 +477,11 @@ final class EditorViewController: NSViewController {
         statusBar.translatesAutoresizingMaskIntoConstraints = false
         statusMode.setAccessibilityIdentifier("status-mode")
         statusDims.setAccessibilityIdentifier("status-dims")
+        statusRecovery.setAccessibilityIdentifier("status-recovery")
+        statusRecovery.onClick = { [weak self] in self?.showRecoveryFromStatusBar() }
         statusSelection.setAccessibilityIdentifier("status-selection")
         statusTool.setAccessibilityIdentifier("status-tool")
-        let statusLeft = NSStackView(views: [statusDims, statusMode, statusSelection])
+        let statusLeft = NSStackView(views: [statusDims, statusMode, statusRecovery, statusSelection])
         statusLeft.translatesAutoresizingMaskIntoConstraints = false
         statusLeft.orientation = .horizontal
         statusLeft.spacing = 14
@@ -1382,6 +1385,7 @@ final class EditorViewController: NSViewController {
     // mode, opacity and the zoom percentage were deliberately dropped —
     // all visible in the Layers panel or the zoom pill.
     func updateStatus() {
+        updateRecoveryStatus(statusRecovery)
         // The Channels panel's Load and Save Selection buttons are nil-target
         // actions, which AppKit never validates: they take their menu twins'
         // own rules from here, where every selection change and every Quick
@@ -1401,7 +1405,9 @@ final class EditorViewController: NSViewController {
             return
         }
         // Folded into the two existing segments rather than adding a sixth:
-        // the redesign deliberately reduced the set.
+        // the redesign deliberately reduced the set. Recovery off is the one
+        // exception, its own segment because a click on it opens Recover
+        // Unsaved Work (EditorViewController+Recovery).
         statusDims.text =
             "\(doc.width) × \(doc.height) px · \(PrintSize.resolutionText(doc.resolution))"
         statusMode.text = document.projectionError == nil
@@ -1409,10 +1415,8 @@ final class EditorViewController: NSViewController {
         // The soft proof's state, or why it turned itself off.
         if let proof = proofStatusText { statusMode.text += " · \(proof)" }
         if let exposure = viewExposureStatusText { statusMode.text += " · \(exposure)" }
-        if let recovery = recoveryStatus { statusMode.text += " · \(recovery.text)" }
         if let warning = historyWarningStatus { statusMode.text += " · \(warning.text)" }
-        statusMode.toolTip = document.projectionError ?? recoveryStatus?.detail
-            ?? historyWarningStatus?.detail
+        statusMode.toolTip = document.projectionError ?? historyWarningStatus?.detail
         statusSelection.toolTip = canvas.selection?.outlineNotice
         if canvas.quickMaskActive {
             // The selection segment's slot: the mode holds the selection as
@@ -1430,7 +1434,7 @@ final class EditorViewController: NSViewController {
         let maskSuffix = paintTarget.statusSuffix(in: document.doc)
         statusTool.text = isTransforming
             ? transformStatusText
-            : currentTool.displayName + (currentTool.keyLabel.map { " · \($0)" } ?? "") + maskSuffix
+            : currentTool.displayNameWithKey + maskSuffix
         updateZoomLabel()
     }
 

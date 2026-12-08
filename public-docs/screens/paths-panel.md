@@ -21,7 +21,7 @@
 The editor zoomed to 91% on the sun, with the Pen chosen and its options bar showing Rubber Band
 checked. The path Sun circles the sun: four square anchors at its top, bottom, left and right, each
 with a straight handle line running out to a small round handle on both sides, the mark of a smooth
-anchor. The Paths tab is open on the right, and the status bar ends with Pen · P.
+anchor. The Paths tab is open on the right, and the status bar ends with Pen (P).
 
 ## panel
 

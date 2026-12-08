@@ -384,8 +384,8 @@ final class StatusSegment: NSView {
                 equalTo: leadingAnchor, constant: separator ? 14 : 0),
             label.trailingAnchor.constraint(equalTo: trailingAnchor),
             // Top and bottom, not only the centre: a segment with no height of its own was
-            // 0 pt tall, and its tooltip (the mode's recovery or projection note, the
-            // selection's outline notice) could never show.
+            // 0 pt tall, and its tooltip (the Recovery off reason, the mode's projection
+            // note, the selection's outline notice) could never show.
             label.topAnchor.constraint(equalTo: topAnchor),
             label.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -404,6 +404,43 @@ final class StatusSegment: NSView {
             label.stringValue = newValue
             isHidden = newValue.isEmpty
         }
+    }
+
+    /// A click on the segment. While set, the whole segment takes the click (never its label),
+    /// shows the pointing hand and is an accessibility button.
+    var onClick: (() -> Void)? {
+        didSet {
+            setAccessibilityElement(onClick != nil)
+            setAccessibilityRole(onClick != nil ? .button : nil)
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard onClick != nil, !isHidden else { return super.hitTest(point) }
+        return frame.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let onClick else { super.mouseDown(with: event); return }
+        onClick()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if onClick != nil { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onClick else { return false }
+        onClick()
+        return true
+    }
+
+    /// The button's name is the segment's text ("Recovery off"), so it is never read as a
+    /// nameless button.
+    override func accessibilityLabel() -> String? {
+        onClick != nil ? label.stringValue : super.accessibilityLabel()
     }
 
     override func draw(_ dirtyRect: NSRect) {

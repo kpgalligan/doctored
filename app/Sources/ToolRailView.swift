@@ -213,8 +213,7 @@ final class ToolRailView: NSView {
         toolTipOwners.removeAll()
         for index in groups.indices {
             let tool = currentMember[index]
-            addToolTip(tool.keyLabel.map { "\(tool.displayName) (\($0))" } ?? tool.displayName,
-                in: slotRect(index))
+            addToolTip(tool.displayNameWithKey, in: slotRect(index))
         }
         guard swatchesFit else { return }
         // Background first: the foreground swatch overlaps it on top, so it

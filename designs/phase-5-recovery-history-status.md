@@ -39,6 +39,11 @@ and untitled documents, an enumerable memory-budgeted history, and named snapsho
 - **Discard All** (Recover Unsaved Work ▸ Discard All…, MCP discard_recovery all): one confirmation, then every
   listed copy; a copy an open document claimed since listing, or one that cannot be removed, is left and counted
   in the status line (named in the MCP reply).
+- **Recover Unsaved Work window** (`app/Sources/RecoveryWindowController.swift`): opens by itself only at launch
+  (abandoned copies or a discovery error). A failed checkpoint never opens it; the editor's status bar shows
+  "Recovery off", whose click opens it. It opens with the newest copy chosen; Recover Copy is the default button
+  and a double-click recovers; a recover that empties the list closes it unless the copy came back with a
+  warning. Its status line says undo history is not kept, also beside the off-notices.
 - **Shared host archive** (`app/Sources/EditingStateArchive.swift`) wraps an unchanged native `.doctored` image plus
   selection, layer targeting and export settings; its schema is independent of DRDC (v1 then; now v4, adding
   typed/float storage and the linear-light tag). Names, geometry, indices, targets, versions and metadata sizes

@@ -134,3 +134,22 @@ func verifyStatusModeSegment() throws {
         + "8, 16 and 32-bit float, Duotone at 8 and 16, Lab and CMYK at 8 and 16, Indexed at 8 and Bitmap "
         + "at 1 bit, each followed by its profile; Image ▸ Mode checks the declared Bits/Channel item")
 }
+
+/// "status tool key": the status bar's tool segment (identifier `status-tool`) names the tool
+/// with its key in parentheses, the rail tooltip's form, so Dodge / Burn's O never reads as a
+/// zero. The expected strings are literals, not built from the property under test. No window is
+/// shown on screen and no event is synthesized.
+func verifyStatusToolKey() throws {
+    let tag = "[status tool key]"
+    let document = try fixture(width: 64, height: 48)
+    defer { document.close() }
+    let controller = try editor(document)
+    let segment = try uiControl(controller.view, id: "status-tool", as: StatusSegment.self)
+    try require(EditorTool.dodge.keyCharacter == "o",
+                "\(tag) Dodge / Burn's key is \"\(EditorTool.dodge.keyCharacter)\" here, not the default O")
+    controller.selectTool(.dodge)
+    try require(segment.text == "Dodge / Burn (O)", "\(tag) Dodge / Burn reads \"\(segment.text)\"")
+    controller.selectTool(.brush)
+    try require(segment.text == "Brush (B)", "\(tag) Brush reads \"\(segment.text)\"")
+    print("PASS: status tool key — the status bar reads \"Dodge / Burn (O)\" and \"Brush (B)\"")
+}

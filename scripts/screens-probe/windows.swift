@@ -114,9 +114,8 @@ let panels: [String: PanelSpec] = [
         guard let window = controller.window else { throw ProbeFailure(description: "no Snapshots window") }
         try showBehind(window) { editor.showSnapshots(nil) }
     }, window: { $0.document?.snapshotsWindowController?.window }),
-    // File ▸ Recover Unsaved Work…, with its first copy chosen as a person would before
-    // Recover Copy (the buttons that act on a copy are disabled until one is). The coordinator
-    // is never started, so it lists only the copies `seed_recovery_copy` left.
+    // File ▸ Recover Unsaved Work…, which opens with its newest copy (the first row) chosen.
+    // The coordinator is never started, so it lists only the copies `seed_recovery_copy` left.
     "recovery": PanelSpec(show: { context in
         RecoveryCoordinator.shared.showRecoveryWindow(nil)
         guard let window = recoveryWindow(), let content = window.contentView else {
@@ -126,7 +125,10 @@ let panels: [String: PanelSpec] = [
         guard tables.count == 1, tables[0].numberOfRows > 0 else {
             throw ProbeFailure(description: "the recovery list is empty (seed_recovery_copy first)")
         }
-        tables[0].selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        guard tables[0].selectedRow == 0 else {
+            throw ProbeFailure(description: "Recover Unsaved Work opened with row "
+                + "\(tables[0].selectedRow) chosen, not its newest copy")
+        }
     }, window: { _ in recoveryWindow() }),
     // Window ▸ Layer Comps….
     "layer_comps": PanelSpec(show: { context in

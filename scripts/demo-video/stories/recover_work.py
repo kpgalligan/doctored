@@ -11,14 +11,17 @@ document holds. A normal close or a clean save removes the copy; a quit that clo
 Unsaved Work window by itself when the folder holds a copy no live instance leases; File >
 Recover Unsaved Work... (showRecoveryWindow) shows it any time. The window
 (RecoveryWindowController) is a 640 x 360 pt NSPanel with its title bar, centred on the screen:
-a status line ("Recovery copies preserve unsaved native editing state. Recover opens a new copy;
-original files stay unchanged."), a table with one wrapping label per copy (its title, then the
-date and time it was written), and Refresh, Save Recovery Now, Discard All..., Discard... and
-Recover Copy. No row is selected when it opens, so Recover Copy is disabled until a row is
-clicked. Recover Copy (`recover(id:show:)`) reads the copy on the worker ("Opening Recovery"),
-installs its editing state in a new untitled native document titled "<name> (Recovered)",
-unsaved, with every layer and session snapshot but not the undo history (its History shows
-Initial State), and leases the copy, so the list empties.
+a status line ("Recovery copies keep unsaved edits, layers and session snapshots; one is written
+about every 30 seconds while a document has unsaved changes. Recover Copy opens the chosen copy as
+a new, unsaved document and leaves the original file unchanged. Undo history is not kept, so the
+recovered document's History starts at the recovered state."), a table with one wrapping label
+per copy (its title, then the date and time it was written), and Refresh, Save Recovery Now,
+Discard All..., Discard... and Recover Copy. The newest copy is selected when it opens; Recover
+Copy is the default button and a double-click recovers. Recover Copy (`recover(id:show:)`) reads
+the copy on the worker ("Opening Recovery"), installs its editing state in a new untitled native
+document titled "<name> (Recovered)", unsaved, with every layer and session snapshot but not the
+undo history (its History shows Initial State), and leases the copy, so the list empties and the
+window closes.
 
 How the take shows it honestly: the copy must come from an earlier launch that quit without
 closing. The story's `unsaved_session` (DV-23, `take.seed_recovery`) runs, before each attempt, a background
@@ -148,7 +151,7 @@ def beats(width, height):
             "say": "Select it, and click Recover Copy.",
             "steps": [
                 {"cue": "Select it", "lead": 0.2},
-                # No row is selected when the window opens; Recover Copy waits for one.
+                # The newest copy is already selected; the click shows the choice.
                 {"action": "click", "target": {"row": PHOTO_TITLE}, "glide": 0.4, "settle": 0.3},
                 {"cue": "click Recover Copy", "lead": 0.3},
                 {"action": "click", "target": {"button": "Recover Copy"}, "glide": 0.7,
