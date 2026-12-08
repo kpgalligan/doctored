@@ -588,6 +588,15 @@ do {
         ("precision reply modes", verifyPrecisionReplyModes),
         // Image ▸ Apply Image…'s Scale and Offset typed without Return and applied.
         ("apply image typed scale", verifyApplyImageTypedScale),
+        // Previews during a stream of requests (preview_drags.swift), previews kept through
+        // Apply (preview_through_apply.swift), and the sheet card's title and height
+        // (sheet_chrome.swift).
+        ("preview renderer throttle", verifyPreviewRendererThrottle),
+        ("adjustment preview drag", verifyAdjustmentPreviewDrag),
+        ("view exposure drag", verifyViewExposureDrag),
+        ("preview kept through apply", verifyPreviewKeptThroughApply),
+        ("sheet window titles", verifySheetWindowTitles),
+        ("sheet hugs content", verifySheetHugsContent),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

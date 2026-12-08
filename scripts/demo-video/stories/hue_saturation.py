@@ -31,10 +31,10 @@ view keeps a fitted photo centred, so no `view` can slide the umbrella clear. Th
 1600 x 900 pt of content (`content`), where the sheet covers the least of it; the umbrella's
 left half shows the change while the sheet is up, and Apply shows all of it.
 
-The sheet's preview waits for the knob to rest 60 ms (`PreviewRenderer`'s debounce) and then
-takes about 1.2 s on this photo, so the umbrella stays red during the drag and turns blue
-after it. The slide is therefore short (1.2 s) and starts early, so the blue lands on "turns
-blue".
+The sheet's preview follows the drag at reduced size (`PreviewRenderer`'s maximum wait shows a
+reduced render while the knob moves), and the full-resolution render, about 1.2 s on this
+photo, lands after the knob rests 60 ms (its debounce). The slide is therefore short (1.2 s)
+and starts early, so the full-resolution blue lands on "turns blue".
 """
 
 HUE = -135  # degrees, on the Reds band

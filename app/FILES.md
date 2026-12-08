@@ -77,6 +77,8 @@ Detail belongs in the source file's own header comment.
 - `EditorWindowController.swift` — the document window: `EditorWindowController` (which view of its document it is: 1, or 2 for New View) and `EditorWindow` (unconsumed Esc goes to `JobEscape`).
 - `FileDropView.swift` — the editor and welcome windows' root view: image files dragged in from Finder open as documents.
 - `ModalCardWindowController.swift` — an app-modal window hosting one `makeSheetView` card, for a dialog that runs with no window to hang a sheet from.
+- `SheetCardView.swift` — the card `makeSheetView` builds: sized to its content, it titles its sheet's window (the sheet controller's `title`) with its heading.
+- `PreviewRenderer.swift` — the live-preview sheets' background renderer: trailing debounce with a maximum wait, an optional interim render, `cancel`/`dropPending`.
 - `UndoGrouping.swift` — `withUndoGroup`: runs a body in an explicit undo group and closes only groups above the caller's level (app/CLAUDE.md, "Undo and dirty tracking").
 - `Bitmap.swift` — the CoreGraphics ⇄ core-buffer seam: the ONE unpremultiply, CGImage→straight-RGBA8, the ImageIO decode for formats the core lacks. AppKit/CG pixel rendering converts here.
 - `Tools.swift` — the single `EditorTool` enum plus per-tool facts (name, SF Symbol, glyph, cursor, bare key, selector, `planned`) as computed properties, and `railGroups`, the rail's slots.

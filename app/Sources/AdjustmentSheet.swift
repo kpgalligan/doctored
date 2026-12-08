@@ -35,12 +35,14 @@ enum AdjustmentSheetMode {
 /// and params; they never touch the document, the renderer or the canvas.
 ///
 /// The five-step contract is `SliderSheetController`'s and
-/// `AdjustmentLayerSheetController`'s, verbatim: handles captured in `init`
-/// (so an agent edit mid-sheet cannot move the ground under the preview), a
-/// 60 ms-debounced `PreviewRenderer` whose closure captures VALUES only,
-/// first paint in `viewDidAppear` behind `didRequestInitialPreview`, and the
-/// fixed teardown `renderer.cancel()` → `canvas?.previewImage = nil` →
-/// `dismiss(self)` → commit.
+/// `AdjustmentLayerSheetController`'s: handles captured in `init` (so an
+/// agent edit mid-sheet cannot move the ground under the preview), a
+/// `PreviewRenderer` debounced with a maximum wait (so a drag still renders;
+/// an 8-bit layer's create and edit previews show a reduced render of the
+/// same stack while it lasts) whose closures capture VALUES only, first paint
+/// in `viewDidAppear` behind `didRequestInitialPreview`, and the fixed
+/// teardown `renderer.cancel()` → `dismiss(self)` → commit, the preview kept
+/// until the publication replaces it and cleared when nothing was published.
 class AdjustmentSheet: NSViewController {
     let op: AdjustmentLayerOp
     let document: ImageDocument
@@ -78,6 +80,9 @@ class AdjustmentSheet: NSViewController {
     let aboveIndex: Int
     private let renderer = PreviewRenderer()
     private let precisionSession: PrecisionAdjustmentSession?
+    /// The 8-bit create and edit previews' reduced-render divisor
+    /// (`ProxyScale`'s), nil where the sheet previews at full size only.
+    private let interimDivisor: Int?
     private var didRequestInitialPreview = false
     /// Retained so a row's closure outlives the call that built it —
     /// AppKit targets are unowned.
@@ -144,6 +149,13 @@ class AdjustmentSheet: NSViewController {
                     op: op, mode: mode, target: document.planeEditTarget))
         }
         precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: mode)
+        let flattensStack: Bool
+        if case .destructive = mode { flattensStack = false } else { flattensStack = true }
+        if precisionSession == nil, flattensStack, let base = baseDoc, !base.isHighDepth {
+            interimDivisor = ProxyScale(width: base.width, height: base.height)?.divisor
+        } else {
+            interimDivisor = nil
+        }
         super.init(nibName: nil, bundle: nil)
         renderer.onRender = { [weak self] cgImage in
             self?.canvas?.previewImage = cgImage
@@ -480,18 +492,40 @@ class AdjustmentSheet: NSViewController {
             guard let meta = metaJSON(params) else { return }
             let above = aboveIndex
             let layerName = op.displayName
-            renderer.request {
+            let compose = {
                 baseDoc.addingAdjustmentLayer(
-                    active: above, name: layerName, meta: meta, selection: selection)?
-                    .flattened()?.makeCGImage(in: baseDoc.colorSpace)
+                    active: above, name: layerName, meta: meta, selection: selection)
             }
+            renderer.request({ compose()?.flattened()?.makeCGImage(in: baseDoc.colorSpace) },
+                             interim: interim(compose))
         case .edit(let idx, _):
             guard let meta = metaJSON(params) else { return }
-            renderer.request {
-                baseDoc.withLayerMeta(idx, meta)?.flattened()?
-                    .makeCGImage(in: baseDoc.colorSpace)
-            }
+            let compose = { baseDoc.withLayerMeta(idx, meta) }
+            renderer.request({ compose()?.flattened()?.makeCGImage(in: baseDoc.colorSpace) },
+                             interim: interim(compose))
         }
+    }
+
+    /// What a drag shows before the full render (`PreviewRenderer`'s interim): a reduced render
+    /// of the same composed stack, or nil where the sheet previews at full size only.
+    private func interim(_ compose: @escaping () -> RasterDocument?) -> (() -> CGImage?)? {
+        guard let divisor = interimDivisor else { return nil }
+        let limit = RasterResources.shared.workingLimit
+        return { Self.interimPreview(compose(), divisor: divisor, maxOutputBytes: limit) }
+    }
+
+    /// `doc`'s whole canvas through the regional compositor at `divisor` (a preview only). A
+    /// stack the core does not evaluate regionally refuses by name, and then the full flattened
+    /// image is shown instead, so the interim is never nil for a document the full path renders.
+    private static func interimPreview(_ doc: RasterDocument?, divisor: Int,
+                                       maxOutputBytes: UInt64) -> CGImage? {
+        guard let doc else { return nil }
+        let region = RegionRenderRequest(x: 0, y: 0, width: doc.width, height: doc.height,
+                                         previewDivisor: divisor)
+        if let reduced = try? doc.renderRegion(region, maxOutputBytes: maxOutputBytes) {
+            return reduced.makeCGImage(in: doc.colorSpace)
+        }
+        return doc.flattened()?.makeCGImage(in: doc.colorSpace)
     }
 
     @objc private func applyClicked(_ sender: Any?) {
@@ -509,17 +543,15 @@ class AdjustmentSheet: NSViewController {
         let operation = capture.map { destructiveOperation(capture: $0, params: params) }
         let record = destructiveRecord(params: params, target: capture?.agentTarget ?? "layer")
         renderer.cancel()
-        // A destructive apply and a new or edited adjustment layer publish synchronously, and
-        // the publication swaps the canvas's image and clears this preview in one pass.
-        // Cleared first, the canvas showed the image without the adjustment while the edit
-        // ran (about 0.8 s for a new layer's composite on a 17-megapixel photo; about 0.3 s
+        // A destructive apply and a new or edited adjustment layer publish synchronously, at
+        // every depth, and the publication swaps the canvas's image and clears this preview in
+        // one pass. Cleared first, the canvas showed the image without the adjustment while the
+        // edit ran (about 0.8 s for a new layer's composite on a 17-megapixel photo; about 0.3 s
         // for Image ▸ Adjustments ▸ Black & White on a 7-megapixel one, which a feature-video
-        // take caught as a flash of colour), so all three keep the preview until then and
-        // clear it here only when nothing was published.
-        let keepsPreview = precisionSession == nil
-        if !keepsPreview { canvas?.previewImage = nil }
+        // take caught as a flash of colour), so every path keeps the preview until then and
+        // clears it here only when nothing was published.
         let docBeforeApply = document.doc
-        defer { if keepsPreview, document.doc === docBeforeApply { canvas?.previewImage = nil } }
+        defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let precisionSession { precisionSession.commit(op: op, params: params, onCommitted: onCommitted); return }
         switch mode {

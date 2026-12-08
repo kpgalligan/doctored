@@ -315,7 +315,7 @@ enum Histogram {
 }
 
 /// Debounced, coalescing background scanner for the LIVE panel: the same
-/// shape as `PreviewRenderer` (Sheets.swift) — which is frozen and typed to
+/// shape as `PreviewRenderer` (PreviewRenderer.swift) — which is typed to
 /// `CGImage`, so it cannot be reused directly — hopping back to main with
 /// the bins.
 ///

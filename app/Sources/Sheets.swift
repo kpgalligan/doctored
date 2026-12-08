@@ -29,12 +29,13 @@ let sheetInset: CGFloat = 22
 
 /// Assembles a design-system sheet: 420px card by default (`width:` for a
 /// wider one — the Layer Style sheet's two panes), 15px/700 title, optional
-/// 12px muted hint, content, then the button row.
+/// 12px muted hint, content, then the button row; a `SheetCardView` as tall
+/// as its content, which titles its sheet's window with `title`.
 func makeSheetView(
     title: String? = nil, hint: String? = nil, content: NSView, buttonRow: NSStackView,
     width: CGFloat = sheetWidth
 ) -> NSView {
-    let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 240))
+    let container = SheetCardView(width: width, title: title)
     container.wantsLayer = true
     container.layer?.backgroundColor = DS.chromeBackground.cgColor
 
@@ -75,6 +76,8 @@ func makeSheetView(
         buttonRow.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -sheetInset),
         buttonRow.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -sheetInset),
     ])
+    // As tall as its content: a fixed height left a short sheet's slack above its buttons.
+    container.setFrameSize(NSSize(width: width, height: container.fittingSize.height))
     return container
 }
 
@@ -1139,7 +1142,9 @@ final class AdjustmentLayerSheetController: NSViewController {
         guard fineControls?.accept() != false else { return }
         let values = mappedValues()
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = document.doc
+        defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let precisionSession { precisionSession.commit(meta: metaJSON(values), onCommitted: onCommitted); return }
         guard let meta = metaJSON(values) else {

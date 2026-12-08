@@ -44,6 +44,7 @@ final class EditorViewController: NSViewController {
     /// same terms. `EditorViewController+ViewExposure.swift` owns every rule.
     var viewExposure = ViewExposureState()
     let viewExposureRenderer = PreviewRenderer()
+    let viewExposureLanding = ViewExposureLanding()
     /// View ▸ Show Clipping's overlay renders.
     let clippingRenderer = PreviewRenderer()
 

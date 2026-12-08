@@ -624,7 +624,9 @@ final class LevelsAdjustmentEditor: NSViewController {
         guard fineControls?.accept() != false else { return }
         let params = self.params
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = document.doc
+        defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         // Closing the dialog with an unchanged adjustment must not register
         // an undo step or dirty the file, at either depth.

@@ -57,7 +57,7 @@ final class PrecisionScalarAdjustmentSession {
 
     /// `onLateBusy`: as in `PrecisionAdjustmentSession.commit(filter:params:onLateBusy:)`.
     func commit(filter: String, params: [String: Any], onLateBusy: (() -> Void)? = nil) {
-        cancel()
+        stop()
         guard let document else { return }
         do {
             try capture.requireCurrent(document)
@@ -76,8 +76,14 @@ final class PrecisionScalarAdjustmentSession {
         }
     }
 
+    /// Stops the preview without clearing it, so a commit keeps it up until the publication
+    /// replaces it. `PrecisionAdjustmentSession.stop()` calls it first.
+    func stop() {
+        generation &+= 1; control?.cancel(); renderer.cancel()
+    }
+
     func cancel() {
-        generation &+= 1; control?.cancel(); renderer.cancel(); canvas?.previewImage = nil
+        stop(); canvas?.previewImage = nil
     }
 }
 

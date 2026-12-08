@@ -38,6 +38,8 @@ struct ProxyScale {
     static let minCanvasPixels = 4_194_304
     static let targetPixels = 262_144
     let factor: Double
+    /// `k`: `width` is the source width divided by it.
+    let divisor: Int
     let width: Int
     let height: Int
 
@@ -46,6 +48,7 @@ struct ProxyScale {
               width * height > Self.minCanvasPixels else { return nil }
         let k = Int((Double(width * height) / Double(Self.targetPixels)).squareRoot().rounded(.up))
         guard k > 1, width / k > 0, height / k > 0 else { return nil }
+        divisor = k
         self.width = width / k
         self.height = height / k
         factor = Double(width) / Double(self.width)

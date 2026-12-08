@@ -445,7 +445,9 @@ final class ConvertProfileSheetController: NSViewController {
         let choice = self.choice
         let options = self.options
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = editor?.document?.doc
+        defer { if editor?.document?.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let precisionCapture, let document = editor?.document {
             do {

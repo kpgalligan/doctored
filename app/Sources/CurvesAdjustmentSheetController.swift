@@ -582,7 +582,9 @@ final class CurvesAdjustmentSheetController: NSViewController {
     @objc private func applyClicked(_ sender: Any?) {
         guard channelMaps != nil || curveView.acceptFineEntry() else { return }
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = document.doc
+        defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let precisionSession { precisionSession.commit(meta: metaJSON(), onCommitted: onCommitted); return }
         if case .destructive = mode {

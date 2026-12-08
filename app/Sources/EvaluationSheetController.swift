@@ -267,7 +267,9 @@ final class EvaluationSheetController: NSViewController {
         }
         let policy = choice
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = editor?.document?.doc
+        defer { if editor?.document?.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         // The commit lives in the editor's extension, not here: the sheet
         // chooses, `commitEvaluation` re-runs the switch on the document's

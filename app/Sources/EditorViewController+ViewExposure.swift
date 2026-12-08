@@ -117,10 +117,12 @@ extension EditorViewController {
     /// dropped at once, before the projection is asked for, so it never
     /// outlives a pending projection refresh; a same-size one stays up while
     /// the next renders. A landing is accepted only when the document handle,
-    /// the view and the canvas size are still the ones it was requested for
-    /// (`viewExposureDidRender`), and a render that FAILED for that still
-    /// current request clears the slot: the image of the previous exposure
-    /// is not left up under the new one's name.
+    /// the canvas size and the extended-range choice are still the ones it
+    /// was requested for (`viewExposureDidRender`); an earlier view's image
+    /// lands while the next renders, unless the current view's own image is
+    /// already up, so a drag follows the slider; and a render that FAILED for
+    /// the current view clears the slot: the image of the previous exposure is
+    /// not left up under the new one's name.
     func refreshViewExposureImage() {
         guard let document, let doc = document.doc, doc.isFloat else { return }
         // A slot nothing describes holds a soft proof from before a Redo into
@@ -131,7 +133,7 @@ extension EditorViewController {
         }
         let view = requestedFloatView
         guard view != .document else {
-            viewExposureRenderer.cancel()
+            cancelViewExposureRender()
             canvas.proofImage = nil
             viewExposure.shown = nil
             endExtendedRange()
@@ -145,7 +147,7 @@ extension EditorViewController {
             endExtendedRange()
         }
         guard let projection = document.retainedPrecisionProjection else {
-            viewExposureRenderer.cancel()
+            cancelViewExposureRender()
             if document.precisionProjectionTimer == nil {
                 canvas.proofImage = nil
                 viewExposure.shown = nil
@@ -154,19 +156,23 @@ extension EditorViewController {
             return
         }
         // `PreviewRenderer` delivers every finished render to its CURRENT
-        // `onRender`, so a render requested for an earlier view can arrive
-        // here. Each request's compute keeps its own outcome in its own box
-        // and the landing reads THAT box, never the delivered image, so only
-        // this request's own render can land or clear.
-        let own = ViewExposureRender()
+        // `onRender`, and during a drag its maximum wait starts renders for
+        // views the window has already moved past. Each compute stores what
+        // it rendered, and for which request, in `viewExposureLanding`; the
+        // landing reads that record, never the delivered image.
+        let ticket = viewExposureLanding.issue()
+        let landing = viewExposureLanding
         let space = doc.colorSpace
-        viewExposureRenderer.onRender = { [weak self] _ in
-            self?.viewExposureDidRender(own, document: doc, view: view, size: size)
-        }
+        viewExposureRenderer.onRender = { [weak self] _ in self?.viewExposureDidRender() }
         viewExposureRenderer.request {
+            func store(_ image: CGImage?, peak: Float? = nil) -> CGImage? {
+                landing.store(ViewExposureLanding.Landed(
+                    image: image, peak: peak, view: view, document: doc, size: size),
+                    ticket: ticket)
+                return image
+            }
             guard let context = try? PrecisionWorkContext(image: projection) else {
-                own.store(nil)
-                return nil
+                return store(nil)
             }
             // The EDR view: the core's binary16 linear buffer wrapped in the
             // document space's extended-linearized twin. A refusal (its plan
@@ -178,44 +184,54 @@ extension EditorViewController {
                    workingLimit: context.limit, otherRetained: context.otherRetained),
                let image = EDRDisplay.image(halfFloat: extended.pixels, width: projection.width,
                                             height: projection.height, documentSpace: space) {
-                own.store(image, peak: extended.peak)
-                return image
+                return store(image, peak: extended.peak)
             }
             var sdr = view
             sdr.extendedRange = false
             guard let rendered = try? doc.display(of: projection, context: context, view: sdr)
-            else {
-                own.store(nil)
-                return nil
-            }
-            let image = rendered.makeCGImage(in: space)
-            own.store(image)
-            return image
+            else { return store(nil) }
+            return store(rendered.makeCGImage(in: space))
         }
     }
 
-    /// One exposure request's landing, on the main thread. `own` holds an
-    /// outcome only once that request's own compute has returned, so a
-    /// delivery that belongs to an earlier request finds it empty and does
-    /// nothing. While `doc`, `view` and `size` are still the window's, a
-    /// rendered image of that size is installed, and a failed render clears
-    /// the slot and `shown`.
-    private func viewExposureDidRender(_ own: ViewExposureRender, document doc: RasterDocument,
-                                       view: FloatDisplayView, size: NSSize?) {
-        guard let (outcome, peak) = own.take(), document?.doc === doc, requestedFloatView == view,
-              canvas.image.map({ NSSize(width: $0.width, height: $0.height) }) == size
+    /// Stops the exposure render and drops what it stored: nothing requested
+    /// before this call can land afterwards.
+    func cancelViewExposureRender() {
+        viewExposureRenderer.cancel()
+        viewExposureLanding.discard()
+    }
+
+    /// The newest stored render's landing, on the main thread. It is dropped
+    /// unless the document handle, the canvas size and the extended-range
+    /// choice are still the ones it was rendered for. A rendered image of
+    /// that size is installed even when the view has moved on since (a drag
+    /// shows the exposures it passes; `viewExposureDisplayed` stays false
+    /// until the current view's own render lands), unless the current view's
+    /// own image is already up, and `shown` names the view it was rendered
+    /// for. A failed render clears the slot and `shown`
+    /// only when it was the current view's; an earlier view's failure is
+    /// ignored.
+    private func viewExposureDidRender() {
+        guard let landed = viewExposureLanding.take(), document?.doc === landed.document,
+              canvas.image.map({ NSSize(width: $0.width, height: $0.height) }) == landed.size,
+              landed.view.extendedRange == requestedFloatView.extendedRange
         else { return }
-        guard let image = outcome else {
+        guard let image = landed.image else {
+            guard landed.view == requestedFloatView else { return }
             canvas.proofImage = nil
             viewExposure.shown = nil
             endExtendedRange()
             return
         }
-        guard size == nil || NSSize(width: image.width, height: image.height) == size
+        guard landed.size.map({ NSSize(width: image.width, height: image.height) == $0 }) ?? true
         else { return }
+        // The current view's own image is already up (a Cancel back to the
+        // exposure the sheet opened on, a candidate switched A→B→A): an
+        // earlier view's render must not replace it.
+        if landed.view != requestedFloatView && viewExposure.shown == requestedFloatView { return }
         canvas.proofImage = image
-        viewExposure.shown = view
-        if let peak { beginExtendedRange(peak: peak) } else { endExtendedRange() }
+        viewExposure.shown = landed.view
+        if let peak = landed.peak { beginExtendedRange(peak: peak) } else { endExtendedRange() }
     }
 
     // MARK: - Menu commands
@@ -248,28 +264,59 @@ extension EditorViewController {
     }
 }
 
-/// One exposure request's own outcome, stored on the renderer's queue and
-/// taken on the main thread: its rendered image, or nil for a render that
-/// failed, and the extended-range peak when the image is the EDR view.
-private final class ViewExposureRender {
-    private let lock = NSLock()
-    /// nil until the compute returns; then the image, or `.some(nil)` for a
-    /// failure, with the peak of an extended-range image.
-    private var outcome: (CGImage?, Float?)?
+/// The newest finished exposure render, stored on the renderer's queue and
+/// taken on the main thread. Each request takes a ticket on main; a render
+/// whose ticket was issued before the last `discard()` never stores, so a
+/// cancelled request cannot land after the cancel.
+final class ViewExposureLanding {
+    /// What one render made, and for which request.
+    struct Landed {
+        /// nil = the render failed.
+        let image: CGImage?
+        /// The largest RGB component of an extended-range image.
+        let peak: Float?
+        let view: FloatDisplayView
+        let document: RasterDocument
+        /// The canvas image's size when the request was made.
+        let size: NSSize?
+    }
 
-    func store(_ image: CGImage?, peak: Float? = nil) {
+    private let lock = NSLock()
+    private var issued: UInt64 = 0
+    /// Tickets at or below this never store.
+    private var discardedThrough: UInt64 = 0
+    private var stored: Landed?
+
+    /// Main: a new request's ticket.
+    func issue() -> UInt64 {
         lock.lock()
-        outcome = (image, peak)
+        defer { lock.unlock() }
+        issued &+= 1
+        return issued
+    }
+
+    /// Main: drops the stored record; no ticket issued so far stores again.
+    func discard() {
+        lock.lock()
+        stored = nil
+        discardedThrough = issued
         lock.unlock()
     }
 
-    /// This request's outcome, once, after its compute has stored one: nil
-    /// means "not this request's delivery".
-    func take() -> (CGImage?, Float?)? {
+    /// Render queue: replaces a record not yet taken. Renders run in request
+    /// order, so the stored record is always the newest finished one.
+    func store(_ landed: Landed, ticket: UInt64) {
+        lock.lock()
+        if ticket > discardedThrough { stored = landed }
+        lock.unlock()
+    }
+
+    /// Main: the stored record, once.
+    func take() -> Landed? {
         lock.lock()
         defer { lock.unlock() }
-        let own = outcome
-        outcome = nil
-        return own
+        let landed = stored
+        stored = nil
+        return landed
     }
 }

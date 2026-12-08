@@ -678,7 +678,9 @@ final class LayerStyleSheetController: NSViewController {
         // the publish below admits its own display preparation.
         renderer.cancel()
         typedPreview?.drain()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule):
+        // each path below clears it where the sheet goes with the document unchanged.
+        let docBeforeApply = document.doc
         // An identity style clears (the core's rule; normalized here so the
         // "nothing changed" compare is exact for an unstyled layer).
         let target: LayerStyle? = style.isIdentity ? nil : style
@@ -692,7 +694,11 @@ final class LayerStyleSheetController: NSViewController {
             // included — keeps the sheet up with the authored style intact
             // and reports itself here, so nothing is lost; only success
             // dismisses.
-            guard target != original || light != originalLight else { dismiss(self); return }
+            guard target != original || light != originalLight else {
+                canvas?.previewImage = nil
+                dismiss(self)
+                return
+            }
             do {
                 try capture.requireCurrent(document)
                 var next = capture.facade
@@ -710,13 +716,16 @@ final class LayerStyleSheetController: NSViewController {
                 }
                 try capture.publish(next === capture.facade ? nil : next.precision, to: document,
                     name: "Layer Style", record: record)
+                if document.doc === docBeforeApply { canvas?.previewImage = nil }
                 dismiss(self)
             } catch {
+                canvas?.previewImage = nil
                 status.textColor = .systemRed
                 status.stringValue = error.localizedDescription
             }
             return
         }
+        defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         guard target != original || light != originalLight else { return }
         // Two tools, one commit: the sheet writes the layer's style and the

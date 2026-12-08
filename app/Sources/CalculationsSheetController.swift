@@ -276,7 +276,9 @@ final class CalculationsSheetController: NSViewController {
         let parameters = self.parameters()
         let result = selectedResult
         renderer.cancel()
-        canvas?.previewImage = nil
+        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        let docBeforeApply = editor?.document?.doc
+        defer { if editor?.document?.doc === docBeforeApply { canvas?.previewImage = nil } }
         dismiss(self)
         if let nativeSession {
             do { try nativeSession.calculate(parameters, result: result,

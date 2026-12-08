@@ -430,19 +430,26 @@ final class PrecisionAdjustmentSession {
     }
 
     func cancel() {
-        scalar?.cancel()
+        stop()
+        canvas?.previewImage = nil
+    }
+
+    /// Stops every preview stage, the scalar session's first, without clearing the canvas.
+    private func stop() {
+        scalar?.stop()
         finished = true
         control?.cancel()
         renderer.cancel()
-        canvas?.previewImage = nil
     }
 
     /// Apply admits only after this session's own preview work has
     /// returned — the exact and proxy stages and the proxy source build — and
     /// with no sampler projection held for the preview. Depth Blur's sheet calls it before its
     /// own Apply (`DepthBlurSheetController`), which records the settings, not the request.
+    /// The preview stays up: the publication replaces it, and the sheet clears it when nothing
+    /// was published.
     func drainForCommit() {
-        cancel()
+        stop()
         renderer.waitUntilIdle()
         proxyLoader?.waitUntilBuilt()
         previewFailure.set(generation: generation, message: nil)

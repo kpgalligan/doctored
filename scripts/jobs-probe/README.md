@@ -1482,6 +1482,32 @@ warp. (c) The codec: hand-written payloads at versions 1 to 7 decode and re-enco
 an 8 (and an 8 with `ink_outset`) round-trips, ten malformed 8s are refused (a 7 or a 3 carrying
 `warp` among them), and a version 6 whose subpath has one anchor is refused while two decode.
 
+"preview renderer throttle" (`preview_drags.swift`) sends a bare `PreviewRenderer` 30 requests
+16 ms apart, each render sleeping 30 ms, and requires a delivery before the last request, the
+deliveries in request order and the last request's full render last; the same stream with
+interims shows an interim before the last request and still ends on the last full render, a
+lone request runs no interim, `cancel()` lets nothing deliver or run that was waiting, and
+`dropPending()` lets only the render in flight deliver.
+"adjustment preview drag" opens New Adjustment Layer ▸ Hue/Saturation on an 8-bit 2400 × 1800
+document and requires one full-width opening preview, a narrower preview and no nil one during
+40 Hue values 16 ms apart, and a full-width preview at rest equal byte for byte to what Apply
+publishes.
+"view exposure drag" sets 40 exposures from −4 to +2 stops 16 ms apart on the float fixture and
+requires an earlier exposure landed before the last change, the landed stops increasing, +2 not
+displayed right after the last change and, once displayed, equal to a direct render of +2; a
+request followed at once by 0 stops leaves the slot empty; with +1 displayed, a +1.5 render still
+in flight when +1 is asked for again leaves +1 shown after every landing.
+"preview kept through apply" (`preview_through_apply.swift`) presses Apply with a preview up on
+Levels, Curves, a new Posterize layer, a 16-bit new Hue/Saturation layer, 16-bit Gaussian Blur,
+Apply Image, Calculations, Convert to Profile, Evaluation and Layer Style, and requires no nil
+preview while the document still holds its pre-Apply handle, a publication and no preview left
+up; an unchanged Levels layer edit clears the preview and publishes nothing, and a 16-bit mask
+Levels changed and cancelled at once delivers no preview after Cancel.
+"sheet window titles" (`sheet_chrome.swift`) requires the window of Levels, a new Hue/Saturation
+layer, Gaussian Blur, a new Solid Color fill layer and Liquify to carry the card's heading.
+"sheet hugs content" requires the Solid Color fill layer sheet (under 240 pt), Feather and Levels
+(at most 668 pt) to be their content's fitting height.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

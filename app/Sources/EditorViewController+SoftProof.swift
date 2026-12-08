@@ -117,7 +117,7 @@ extension EditorViewController {
         // Off a float document nothing in the slot is an exposure image: one
         // left from before a Convert or Redo out of float is dropped here, so
         // it is never drawn as this document's proof.
-        viewExposureRenderer.cancel()
+        cancelViewExposureRender()
         if viewExposure.shown != nil { canvas.proofImage = nil }
         viewExposure.shown = nil
         endExtendedRange()
