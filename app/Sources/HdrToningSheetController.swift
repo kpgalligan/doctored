@@ -6,7 +6,12 @@ import AppKit
 /// histogram), and Mode (8 or 16 Bits/Channel) for a 32-bit source — on the shared
 /// `makeSheetView` / `makeButtonRow` builders, with a live preview of the flattened, toned
 /// result through `PreviewRenderer`
-/// (`ConvertProfileSheetController.requestPreview`'s lease).
+/// (`ConvertProfileSheetController.requestPreview`'s lease). Two columns, so the tallest case (a
+/// 32-bit document, a look chosen) fits a 720 pt window: the sheet's rows over the pane's Edge
+/// Glow and Tone and Detail on the left, the pane's Advanced and Toning Curve on the right, the
+/// sheet as wide as both. The hint is one line; what each method does is its Method item's
+/// tooltip. A control sent its own value (a knob clicked where it sits) is no edit: the chosen
+/// preset stays chosen.
 ///
 /// The histogram is read ONCE, on open, through a `HistogramLoader` under a preview reservation of
 /// the Local Adaptation plan. The histogram's reservation and a preview's are never held at once:
@@ -64,6 +69,9 @@ final class HdrToningSheetController: NSViewController {
             selected: methods.firstIndex(of: settings.method) ?? 0
         ) { [weak self] index in self?.methodChanged(index) }
         methodRow.popUp?.setAccessibilityIdentifier("hdr-toning-method")
+        for (item, method) in zip(methodRow.popUp?.itemArray ?? [], methods) {
+            item.toolTip = Self.methodTip(method)
+        }
         exposureRow = cardSliderRow(
             label: "Exposure:", min: -20, max: 20, value: settings.exposure,
             format: { String(format: "%+.2f", $0) }
@@ -86,12 +94,19 @@ final class HdrToningSheetController: NSViewController {
         }
         note.font = DS.sans(12)
         note.textColor = DS.textMuted
-        note.preferredMaxLayoutWidth = 380
+        note.preferredMaxLayoutWidth = 374
         rows.append(note)
-        let content = NSStackView(views: rows)
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 10
+        let left = NSStackView(views: rows)
+        left.orientation = .vertical
+        left.alignment = .leading
+        left.spacing = 10
+        let content = NSStackView(views: [left, localPane.trailingView])
+        content.orientation = .horizontal
+        content.alignment = .top
+        content.spacing = 20
+        // Measured with every row shown, before `syncControls` hides any, so the sheet is as wide
+        // as both columns whatever the method.
+        let width = content.fittingSize.width + 2 * sheetInset
 
         let cancel = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let apply = StickerButton(title: "OK", style: .primary, target: self,
@@ -99,15 +114,22 @@ final class HdrToningSheetController: NSViewController {
         syncControls()
         view = makeSheetView(
             title: HdrToning.title,
-            hint: "Tone maps the document's composite into an 8- or 16-bit image and flattens it. "
-                + "Local Adaptation compresses the tones region by region and keeps their detail, "
-                + "Exposure and Gamma sets the brightness "
-                + "and contrast by hand, Highlight Compression rolls the brightest value down to "
-                + "white, and Equalize Histogram spreads the image's tones over the whole range.",
+            hint: "Tone maps the document's composite into an 8- or 16-bit image and flattens it.",
             content: content,
             buttonRow: makeButtonRow(cancel: cancel, apply: apply,
-                                     leading: [sheetFootnote("flattens · one undo step")]))
+                                     leading: [sheetFootnote("flattens · one undo step")]),
+            width: width)
         loadHistogram()
+    }
+
+    /// What `method` does: its Method item's tooltip, and the pop-up's while it is chosen.
+    private static func methodTip(_ method: HdrToningMethod) -> String {
+        switch method {
+        case .localAdaptation: return "Compresses the tones region by region and keeps their detail."
+        case .equalizeHistogram: return "Spreads the image's tones over the whole range."
+        case .exposureGamma: return "Sets the brightness and contrast by hand."
+        case .highlightCompression: return "Rolls the brightest value down to white."
+        }
     }
 
     // MARK: - State
@@ -117,6 +139,8 @@ final class HdrToningSheetController: NSViewController {
         exposureRow.isHidden = !manual
         gammaRow.isHidden = !manual
         localPane.view.isHidden = settings.method != .localAdaptation
+        localPane.trailingView.isHidden = localPane.view.isHidden
+        methodRow.popUp?.toolTip = Self.methodTip(settings.method)
         let depth = settings.bitDepth == 8 ? "8" : "16"
         note.stringValue = baseDoc.isFloat
             ? "The 32-bit document becomes \(depth) bits per channel."
@@ -126,6 +150,9 @@ final class HdrToningSheetController: NSViewController {
     private func methodChanged(_ index: Int) {
         let methods = HdrToningMethod.allCases
         guard methods.indices.contains(index) else { NSSound.beep(); return }
+        // An unchanged value (a knob sent where it was, the chosen item chosen again) is no edit:
+        // the preset stays chosen and nothing previews again.
+        guard methods[index] != settings.method else { return }
         settings.method = methods[index]
         presetControl.markCustom()
         syncControls()
@@ -133,18 +160,21 @@ final class HdrToningSheetController: NSViewController {
     }
 
     private func exposureChanged(_ value: Double) {
+        guard value != settings.exposure else { return }
         settings.exposure = value
         presetControl.markCustom()
         settingsChanged()
     }
 
     private func gammaChanged(_ value: Double) {
+        guard value != settings.gamma else { return }
         settings.gamma = value
         presetControl.markCustom()
         settingsChanged()
     }
 
     private func localChanged(_ values: HdrLocalAdaptation) {
+        guard values != settings.local else { return }
         settings.local = values
         presetControl.markCustom()
         settingsChanged()

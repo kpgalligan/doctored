@@ -6,10 +6,11 @@ import UniformTypeIdentifiers
 /// the looks), the user's presets, Custom (shown once the controls move off the chosen entry),
 /// Save Preset…, Import Preset… (a `.hdt` file, `HdrToningPresetImport.swift`) and Delete
 /// Preset… (a user preset only). The label and pop-up sit in the house label and control columns
-/// (`cardRow`), as the Method row below does. A look's purpose is its menu item's tooltip and,
-/// while it is the chosen entry, a muted caption under the pop-up, in the control column; with
-/// Default, a user preset or Custom chosen the caption's row is hidden and takes no space, so the
-/// dialog opens as it always has.
+/// (`cardRow`), as the Method row below does. A look's purpose is its menu item's tooltip; the
+/// chosen entry's line is a muted caption under the pop-up, in the control column, and the
+/// pop-up's tooltip: the look's purpose, or a line of its own for Default, a user preset and
+/// Custom. The caption never hides and is as tall as the tallest of those lines, so no choice
+/// changes the dialog's height.
 ///
 /// Choosing an entry hands the preset to `load`, and the sheet calls `markCustom()` on any later
 /// change. Save, Import and Delete write the library at once, independent of OK/Cancel: they are
@@ -20,12 +21,18 @@ final class HdrToningPresetControl: NSObject {
     private let current: () -> HdrToningSettings
     private let load: (HdrToningPreset) -> Void
     private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-    /// The chosen look's purpose, under the popup.
+    /// The chosen entry's line, under the popup.
     private let caption = NSTextField(wrappingLabelWithString: "")
-    /// The caption after a spacer the label column's width: what is hidden and shown, so a
-    /// hidden caption leaves no row and no gap.
+    /// The caption after a spacer the label column's width.
     private let captionRow: NSStackView
     private var presets: [HdrToningPreset] = []
+
+    /// The house row's 180 pt control, 12 pt gap and 64 pt readout: the 374 pt column less the
+    /// label column and its 12 pt gap.
+    private static let captionWidth: CGFloat = 256
+    private static let defaultLine = "Local Adaptation at its defaults."
+    private static let libraryLine = "A preset from your library."
+    private static let customLine = "Your own values; Save Preset… keeps them."
     /// The built-in the controls were loaded from (Default when the sheet opens).
     private var selectedBuiltIn: String? = HdrToningPreset.defaultName
     /// The user preset the controls were loaded from.
@@ -45,8 +52,11 @@ final class HdrToningPresetControl: NSObject {
         let line = cardRow(label: "Preset:", control: popup)
         caption.font = DS.sans(12)
         caption.textColor = DS.textMuted
-        // The content's 376 pt less the label column and its 12 pt gap: 258 pt.
-        caption.preferredMaxLayoutWidth = sheetWidth - 2 * sheetInset - 106 - 12
+        let width = HdrToningPresetControl.captionWidth
+        caption.preferredMaxLayoutWidth = width
+        caption.widthAnchor.constraint(equalToConstant: width).isActive = true
+        caption.heightAnchor.constraint(
+            equalToConstant: HdrToningPresetControl.captionHeight()).isActive = true
         caption.setAccessibilityIdentifier("hdr-toning-preset-purpose")
         let spacer = NSView()
         spacer.widthAnchor.constraint(equalToConstant: 106).isActive = true
@@ -54,7 +64,6 @@ final class HdrToningPresetControl: NSObject {
         captionRow.orientation = .horizontal
         captionRow.alignment = .top
         captionRow.spacing = 12
-        captionRow.isHidden = true
         let stack = NSStackView(views: [line, captionRow])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -133,10 +142,30 @@ final class HdrToningPresetControl: NSObject {
                 && entry.representedObject as? String == selectedBuiltIn
         }
         if let target { popup.select(target) }
-        let look = isCustom || selectedName != nil ? nil
-            : HdrToningPreset.builtIns.first { $0.name == selectedBuiltIn }
-        caption.stringValue = look?.purpose ?? ""
-        captionRow.isHidden = look?.purpose == nil
+        let line: String
+        if isCustom {
+            line = Self.customLine
+        } else if selectedName != nil {
+            line = Self.libraryLine
+        } else {
+            line = HdrToningPreset.builtIns.first { $0.name == selectedBuiltIn }?.purpose
+                ?? Self.defaultLine
+        }
+        caption.stringValue = line
+        popup.toolTip = line
+    }
+
+    /// The caption's one height: the tallest of every built-in's purpose and the three lines of
+    /// its own, each in a scratch label of the caption's font wrapped at `captionWidth`.
+    private static func captionHeight() -> CGFloat {
+        let lines = HdrToningPreset.builtIns.compactMap(\.purpose)
+            + [defaultLine, libraryLine, customLine]
+        return lines.map { line -> CGFloat in
+            let field = NSTextField(wrappingLabelWithString: line)
+            field.font = DS.sans(12)
+            field.preferredMaxLayoutWidth = captionWidth
+            return field.fittingSize.height
+        }.max() ?? 0
     }
 
     @objc private func popupChanged(_ sender: Any?) {

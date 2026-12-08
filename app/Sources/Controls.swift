@@ -515,11 +515,17 @@ enum SliderScale: Equatable {
     /// colour; a linear 2000–50000 K track crowds tungsten to daylight into
     /// its first fifth (`WhiteBalanceSheet`'s axis). Positive ranges only.
     case reciprocal
+    /// Travel is ln(value), so equal knob steps are equal ratios. A size or strength whose
+    /// useful values sit near the bottom of a wide range needs it: Radius 1–500 px puts 16 px
+    /// near the track's middle, where a linear track keeps it in the first thirtieth.
+    /// Positive ranges only.
+    case logarithmic
 
     func travel(_ value: Double) -> Double {
         switch self {
         case .linear: return value
         case .reciprocal: return -1e6 / Swift.max(value, 1e-6)
+        case .logarithmic: return log(Swift.max(value, 1e-6))
         }
     }
 
@@ -527,6 +533,7 @@ enum SliderScale: Equatable {
         switch self {
         case .linear: return travel
         case .reciprocal: return -1e6 / Swift.min(travel, -1e-6)
+        case .logarithmic: return exp(travel)
         }
     }
 }
@@ -563,6 +570,9 @@ final class CardControlRow: NSStackView {
     /// The slider row's value, on its own scale: as seeded or set
     /// (`setValue`), or as last dragged.
     private(set) var sliderValue: Double = 0
+    /// The value range `addSlider` was given, which the track's ends report exactly. Two
+    /// numbers, not a `ClosedRange`, so a caller's min above max cannot trap.
+    private var sliderMinimum: Double = 0, sliderMaximum: Double = 0
 
     /// House metrics, in points.
     private static let labelWidth: CGFloat = 106
@@ -609,6 +619,8 @@ final class CardControlRow: NSStackView {
     ) {
         sliderScale = scale
         sliderValue = value
+        sliderMinimum = min
+        sliderMaximum = max
         let slider = NSSlider(
             value: scale.travel(value), minValue: scale.travel(min), maxValue: scale.travel(max),
             target: self, action: #selector(sliderChanged(_:)))
@@ -675,9 +687,22 @@ final class CardControlRow: NSStackView {
     /// A knob still where `sliderValue` put it (a click that did not drag)
     /// reports that value exactly: mapping its travel back can land an ulp
     /// away, and a seeded value that came back different would read as an edit.
+    /// A knob at either end reports that end of the range exactly, and one
+    /// between reports its mapped value clamped into the range: ln and exp (or
+    /// a reciprocal) can land an ulp outside the bounds, which the core refuses
+    /// by name (`hdr_local_adaptation.rs` takes no radius over 500 and no
+    /// strength under 0.1).
     @objc private func sliderChanged(_ sender: NSSlider) {
-        if sender.doubleValue != sliderScale.travel(sliderValue) {
-            sliderValue = sliderScale.value(atTravel: sender.doubleValue)
+        let travel = sender.doubleValue
+        if travel != sliderScale.travel(sliderValue) {
+            if travel == sender.minValue {
+                sliderValue = sliderMinimum
+            } else if travel == sender.maxValue {
+                sliderValue = sliderMaximum
+            } else {
+                let mapped = sliderScale.value(atTravel: travel)
+                sliderValue = Swift.min(Swift.max(mapped, sliderMinimum), sliderMaximum)
+            }
         }
         if let format = format { readout?.stringValue = format(sliderValue) }
         onSlide?(sliderValue)

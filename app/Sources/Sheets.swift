@@ -572,6 +572,7 @@ final class SliderSheetController: NSViewController {
     private let actionName: String
     private let descriptors: [FilterSliderDescriptor]
     private let accessories: [FilterSheetAccessory]
+    private let cardWidth: CGFloat
     private let compute: (RasterImage, [Double], RasterJobControl?) -> RasterImage?
     /// Proxy values from the mapped values and the proxy factor (nil: none).
     private let proxy: (([Double], Double) -> [Double])?
@@ -602,7 +603,7 @@ final class SliderSheetController: NSViewController {
         document: ImageDocument, canvas: ImageCanvasView,
         title: String, actionName: String,
         sliders: [FilterSliderDescriptor],
-        accessories: [FilterSheetAccessory] = [],
+        accessories: [FilterSheetAccessory] = [], width: CGFloat = sheetWidth,
         willChange: ((Int, inout [Double]) -> Void)? = nil,
         step: @escaping ([Double]) -> [ActionStep],
         proxy: (([Double], Double) -> [Double])? = nil,
@@ -616,6 +617,7 @@ final class SliderSheetController: NSViewController {
         self.actionName = actionName
         self.descriptors = sliders
         self.accessories = accessories
+        cardWidth = width
         self.willChange = willChange
         self.step = step
         self.compute = compute
@@ -678,7 +680,7 @@ final class SliderSheetController: NSViewController {
             title: sheetTitle, content: precisionSession?.content(content) ?? (request == nil ? content : withPreviewStatus(content)),
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton,
-                leading: [sheetFootnote("one undo step")]))
+                leading: [sheetFootnote("one undo step")]), width: cardWidth)
     }
 
     override func viewDidAppear() {
@@ -710,11 +712,12 @@ final class SliderSheetController: NSViewController {
         }
         let document = document, title = sheetTitle, actionName = actionName, accessories = accessories
         let willChange = willChange, step = step, proxy = proxy, request = request, compute = compute
+        let width = cardWidth
         return { [weak presenter, weak canvas] in
             guard let presenter, let canvas else { return }
             let sheet = SliderSheetController(document: document, canvas: canvas, title: title,
-                actionName: actionName, sliders: rows, accessories: accessories, willChange: willChange,
-                step: step, proxy: proxy, request: request, compute: compute)
+                actionName: actionName, sliders: rows, accessories: accessories, width: width,
+                willChange: willChange, step: step, proxy: proxy, request: request, compute: compute)
             sheet.lateBusyStatus = BackgroundWork.busyMessage
             presenter.presentAsSheet(sheet)
         }

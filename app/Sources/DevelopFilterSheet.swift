@@ -52,11 +52,14 @@ extension SliderSheetController {
             let revision = values.count > count ? Int(values[count]) : 0
             return store.params(globals, revision: revision, proxy: values.count > count + 1)
         }
+        // The card is as wide as the panel (its controls beside the Masks section), so the rows
+        // keep their columns.
+        let panel = DevelopFilterPanel(masks: masks)
         return SliderSheetController(
             document: document, canvas: canvas,
             title: "Develop Filter", actionName: "Develop Filter",
             sliders: [],
-            accessories: [DevelopFilterPanel(masks: masks)],
+            accessories: [panel], width: panel.view.fittingSize.width + 2 * sheetInset,
             step: { values in .filter("develop_filter", params(values), target: target) },
             proxy: { values, _ in values + [1] },
             request: { ByteFilterRequest(op: "develop_filter", params: params($0)) },
@@ -78,7 +81,10 @@ extension EditorViewController {
 }
 
 /// The sheet's one accessory: the preset row, the not-re-editable note, the thirteen controls in
-/// Develop-style groups (White Balance, Tone, Presence) and Reset, beside the Masks section. Its
+/// Develop-style groups (White Balance, Tone, Presence) and Reset, beside the Masks section, whose
+/// scroll is as tall as this column. Reset carries the chosen preset's status beside it (a Develop
+/// preset's: what it took and what it ignored), at most two lines with the whole sentence on hover,
+/// in a line of one height that never hides, so no choice changes the sheet's height. Its
 /// `values` are the thirteen in `DevelopFilterControls.keys` order, then the masks' revision.
 final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
     let view: NSView
@@ -100,6 +106,9 @@ final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
                       ("vibrance", "Vibrance:"), ("saturation", "Saturation:")]),
     ]
 
+    /// A slider row's width: 106 pt label, 12, 180 pt slider, 12, 64 pt readout.
+    private static let rowWidth: CGFloat = 374
+
     init(masks: DevelopFilterMaskPanel) {
         let stack = NSStackView()
         self.stack = stack
@@ -112,7 +121,8 @@ final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
         super.init()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 8
+        masks.view.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
         let presets = DevelopFilterPresetControl(
             current: { [weak self] in self?.controls ?? DevelopFilterControls() },
             load: { [weak self] in self?.presetChosen($0, status: $1) })
@@ -142,13 +152,37 @@ final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
                 stack.addArrangedSubview(row)
             }
         }
+        let reset = StickerButton(
+            title: "Reset", style: .secondary, target: self, action: #selector(resetClicked(_:)))
         status.font = DS.sans(11)
         status.textColor = DS.textMuted
-        status.preferredMaxLayoutWidth = 380
-        status.isHidden = true
-        stack.addArrangedSubview(status)
-        let reset = StickerButton(title: "Reset", style: .secondary, target: self, action: #selector(resetClicked(_:)))
-        stack.addArrangedSubview(reset)
+        status.maximumNumberOfLines = 2
+        status.lineBreakMode = .byWordWrapping
+        status.cell?.truncatesLastVisibleLine = true
+        let statusWidth = Self.rowWidth - reset.intrinsicContentSize.width - 12
+        status.preferredMaxLayoutWidth = statusWidth
+        status.widthAnchor.constraint(equalToConstant: statusWidth).isActive = true
+        status.heightAnchor.constraint(equalToConstant: Self.statusHeight()).isActive = true
+        let footer = NSStackView(views: [reset, status])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 12
+        stack.addArrangedSubview(footer)
+    }
+
+    /// The status line's one height: two lines of its font, measured in a scratch label.
+    private static func statusHeight() -> CGFloat {
+        let field = NSTextField(wrappingLabelWithString: "One\nTwo")
+        field.font = DS.sans(11)
+        field.maximumNumberOfLines = 2
+        return field.fittingSize.height
+    }
+
+    /// The status line's sentence, which is also its tooltip, since two lines may cut it short;
+    /// nil clears both.
+    private func showStatus(_ message: String?) {
+        status.stringValue = message ?? ""
+        status.toolTip = message
     }
 
     var values: [Double] { DevelopFilterControls.keys.map { controls.value($0) } + masks.values }
@@ -171,19 +205,18 @@ final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
         let recorded = DevelopFilterControls.recorded(key, value)
         guard recorded != controls.value(key) else { return }
         controls.values[key] = recorded
-        status.isHidden = true
+        showStatus(nil)
         presetControl?.markCustom()
         onChange?()
     }
 
     private func presetChosen(_ controls: DevelopFilterControls, status message: String?) {
-        status.stringValue = message ?? ""
-        status.isHidden = message == nil
+        showStatus(message)
         load(controls)
     }
 
     @objc private func resetClicked(_ sender: Any?) {
-        status.isHidden = true
+        showStatus(nil)
         masks.reset()
         load(DevelopFilterControls())
         presetControl?.selectDefault()

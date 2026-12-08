@@ -61,7 +61,8 @@ EDR display shipped in v1.x.
   Crisp Detail, Soft, Vivid, Black and White, Open Shadows, Hold Highlights and Grading Base are Local Adaptation
   values chosen from the kernel's map and checked on renders of openly licensed fixtures, never from another
   application's presets. Each look carries a one-line purpose (`HdrToningPreset.builtIns`), the popup item's
-  tooltip and a caption under the row once chosen, and the catalog builds its `preset` text from the same list. A
+  tooltip and a caption under the row that never hides (Default, a user preset and Custom have their own
+  line), and the catalog builds its `preset` text from the same list. A
   built-in's name is reserved: a user preset file of that name lists as invalid. User presets are saved from the
   Preset popup. A recorded call keeps the preset's explicit values, never its name
   (`HdrToningPreset.recordedArguments` in `ActionRecorder.recordAgentCall`).
@@ -310,6 +311,9 @@ load the preset's curve, and a file loaded by `Usng` returns no values). The rea
 2026-11-14: MCP `list_hdr_toning_presets`, `save_hdr_toning_preset` and `delete_hdr_toning_preset` mirror the
 popup's rows, Save Preset… and Delete Preset… (`nonRecordable`, `documentFree`); a built-in's name refuses to
 delete before the library is asked, and `file` clears a broken row. Case (t) pins them.
+2026-12-08: the dialog is two columns as wide as its rows (a one-line hint; the method descriptions are the
+Method items' tooltips) and fits 668 pt on a 32-bit document with a look chosen; Radius and Strength travel on
+`SliderScale.logarithmic`. The jobs probe's "hdr toning sheet fit" and "hdr toning slider scale" pin both.
 
 ## Open items
 

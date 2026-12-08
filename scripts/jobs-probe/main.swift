@@ -503,6 +503,9 @@ do {
         ("adjustment preset reopen", verifyAdjustmentPresetReopen),
         ("histogram plot peak", verifyHistogramPlotPeak),
         ("adjustment row alignment", verifyAdjustmentRowAlignment),
+        // HDR Toning's sheet fit and its log-scale sliders (ui_hdr_toning_sheet.swift).
+        ("hdr toning sheet fit", verifyHdrToningSheetFit),
+        ("hdr toning slider scale", verifyHdrToningSliderScale),
         ("hue saturation layout", verifyHueSaturationLayout),
         ("hue saturation strip", verifyHueSaturationStrip),
         // #1: the CMYK document's Mode sheet, Channels panel and open routing.

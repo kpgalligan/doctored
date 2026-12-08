@@ -86,7 +86,6 @@ final class DevelopFilterMaskPanel: NSObject {
             stack.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             stack.topAnchor.constraint(equalTo: clip.topAnchor),
             scroll.widthAnchor.constraint(equalToConstant: Self.width + 20),
-            scroll.heightAnchor.constraint(equalToConstant: 620),
         ])
         refresh()
     }

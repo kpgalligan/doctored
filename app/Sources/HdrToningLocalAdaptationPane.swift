@@ -1,13 +1,18 @@
 import AppKit
 
-/// HDR Toning's Local Adaptation rows, in the dialog's groups: Edge Glow
-/// (Radius, Strength, Smooth Edges), Tone and Detail (Gamma, Exposure, Detail), Advanced (Shadow,
-/// Highlight, Vibrance, Saturation), then the Toning Curve — the Curves dialog's
-/// `CurveEditorView` over the image's log-luminance histogram (`HdrToningRun.histogram`, loaded
-/// once by the sheet). It decides nothing: every edit hands the new values to `onChange`, and
-/// `load(_:)` (a chosen preset, phase 4c) sets every row silently.
+/// HDR Toning's Local Adaptation rows, in the dialog's groups and its two columns: `view` holds
+/// Edge Glow (Radius, Strength, Smooth Edges) and Tone and Detail (Gamma, Exposure, Detail), under
+/// the sheet's own rows; `trailingView` holds Advanced (Shadow, Highlight, Vibrance, Saturation),
+/// then the Toning Curve — the Curves dialog's `CurveEditorView` over the image's log-luminance
+/// histogram (`HdrToningRun.histogram`, loaded once by the sheet). Radius and Strength travel on a
+/// logarithmic track (`SliderScale.logarithmic`), so their small values get most of it. It decides
+/// nothing: every edit hands the new values to `onChange`, and `load(_:)` (a chosen preset, phase
+/// 4c) sets every row silently.
 final class HdrToningLocalAdaptationPane {
+    /// Edge Glow and Tone and Detail: the sheet's left column.
     let view: NSView
+    /// Advanced, then the Toning Curve and its histogram: the sheet's right column.
+    let trailingView: NSView
     /// The Toning Curve's histogram, shown behind the curve.
     var histogram: HistogramBins? {
         didSet { curve.histogram = histogram }
@@ -25,11 +30,10 @@ final class HdrToningLocalAdaptationPane {
     private let vibranceRow: CardControlRow, saturationRow: CardControlRow
 
     init(values: HdrLocalAdaptation, onChange: @escaping (HdrLocalAdaptation) -> Void) {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
+        let stack = HdrToningLocalAdaptationPane.column()
+        let trailing = HdrToningLocalAdaptationPane.column()
         view = stack
+        trailingView = trailing
         self.values = values
         self.onChange = onChange
         let percent: (Double) -> String = { String(format: "%+.0f%%", $0) }
@@ -37,10 +41,10 @@ final class HdrToningLocalAdaptationPane {
         // reach it through a weak box filled once it is.
         let box = WeakPaneBox()
         radiusRow = cardSliderRow(label: "Radius:", min: 1, max: 500, value: values.radius,
-                                  format: { String(format: "%.0f px", $0) }
+                                  scale: .logarithmic, format: { String(format: "%.0f px", $0) }
         ) { value in box.pane?.set(\.radius, value) }
         strengthRow = cardSliderRow(label: "Strength:", min: 0.1, max: 4, value: values.strength,
-                                    format: { String(format: "%.2f", $0) }
+                                    scale: .logarithmic, format: { String(format: "%.2f", $0) }
         ) { value in box.pane?.set(\.strength, value) }
         smoothRow = cardCheckboxRow(label: "", title: "Smooth Edges", on: values.smoothEdges
         ) { on in box.pane?.set(\.smoothEdges, on) }
@@ -68,12 +72,15 @@ final class HdrToningLocalAdaptationPane {
         let rows: [NSView] = [
             Self.groupTitle("Edge Glow"), radiusRow, strengthRow, smoothRow,
             Self.groupTitle("Tone and Detail"), gammaRow, exposureRow, detailRow,
+        ]
+        let trailingRows: [NSView] = [
             Self.groupTitle("Advanced"), shadowRow, highlightRow, vibranceRow, saturationRow,
             Self.groupTitle("Toning Curve and Histogram"),
             curve,
         ]
         box.pane = self
         for row in rows { stack.addArrangedSubview(row) }
+        for row in trailingRows { trailing.addArrangedSubview(row) }
         curve.points = values.toningCurve
         curve.setAccessibilityIdentifier("hdr-toning-curve")
         curve.onPointsChanged = { [weak self] points in self?.set(\.toningCurve, points) }
@@ -99,6 +106,15 @@ final class HdrToningLocalAdaptationPane {
     private func set<Value>(_ key: WritableKeyPath<HdrLocalAdaptation, Value>, _ value: Value) {
         values[keyPath: key] = value
         onChange(values)
+    }
+
+    /// One of the pane's two columns: rows stacked 8 pt apart on their leading edge.
+    private static func column() -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        return stack
     }
 
     private static func groupTitle(_ text: String) -> NSTextField {

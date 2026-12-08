@@ -4,14 +4,16 @@ import AppKit
 // dialog reopened on a layer whose values differ from the op's defaults shows its Preset row on
 // Custom (an older Brightness/Contrast layer keeps Use Legacy), a histogram plot scales to a peak
 // that one spike or narrow plateau cannot set, and the Preset rows line up with the label and
-// control columns below them. Controls are found by identifier and title and the sheets' members
-// by their existing names or reflection, so the file names no product API made for it.
+// control columns below them; the Develop Filter's slider rows keep their columns, the sheet fits
+// a 1280 x 720 window, and a Develop preset's status never changes its height. Controls are found
+// by identifier and title and the sheets' members by their existing names or reflection, so the
+// file names no product API made for it. `ui_hdr_toning_sheet.swift` shares the helpers below.
 
 /// The tallest sheet content that keeps a sheet inside a 1280 x 720 window.
-private let dialogsFitHeight: CGFloat = 668
+let dialogsFitHeight: CGFloat = 668
 
 /// A case's failed checks, collected so one run names every one of them.
-private final class DialogFindings {
+final class DialogFindings {
     private let tag: String
     private var failures: [String] = []
 
@@ -29,8 +31,8 @@ private final class DialogFindings {
 }
 
 /// Opens a sheet through `open` and answers the new `T` once its window shows.
-private func dialogsPresent<T: NSViewController>(_ controller: EditorViewController, _ type: T.Type,
-                                                 _ tag: String, _ open: () -> Void) throws -> T {
+func dialogsPresent<T: NSViewController>(_ controller: EditorViewController, _ type: T.Type,
+                                         _ tag: String, _ open: () -> Void) throws -> T {
     let known = (controller.presentedViewControllers ?? []).map(ObjectIdentifier.init)
     open()
     let opened = {
@@ -42,7 +44,7 @@ private func dialogsPresent<T: NSViewController>(_ controller: EditorViewControl
     return sheet
 }
 
-private func dialogsDismiss(_ sheet: NSViewController, _ tag: String) throws {
+func dialogsDismiss(_ sheet: NSViewController, _ tag: String) throws {
     if let cancel = buttons(sheet.view).first(where: { $0.keyEquivalent == "\u{1b}" }) {
         try uiSend(cancel, "\(tag) Cancel")
     } else { sheet.dismiss(nil) }
@@ -60,12 +62,18 @@ private func dialogsItem(_ op: AdjustmentLayerOp, _ tag: String) throws -> NSMen
 }
 
 /// `view`'s frame in `root`'s coordinates.
-private func dialogsFrame(_ view: NSView, in root: NSView) -> NSRect {
+func dialogsFrame(_ view: NSView, in root: NSView) -> NSRect {
     view.convert(view.bounds, to: root)
 }
 
+/// `view`'s laid-out width: its alignment rect's, which a width constraint holds (a label's
+/// frame is a few points wider than the column it fills).
+func dialogsWidth(_ view: NSView) -> CGFloat {
+    view.alignmentRect(forFrame: view.frame).width
+}
+
 /// The visible, non-editable label reading `text` under `root`.
-private func dialogsLabel(_ text: String, in root: NSView) -> NSTextField? {
+func dialogsLabel(_ text: String, in root: NSView) -> NSTextField? {
     uiViews(root, as: NSTextField.self).first {
         !$0.isEditable && $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor
     }
@@ -332,16 +340,13 @@ private func dialogsHdrAlignment(_ findings: DialogFindings) throws {
     let caption = try uiControl(view, id: "hdr-toning-preset-purpose", as: NSTextField.self)
     findings.check(popup.titleOfSelectedItem == HdrToningPreset.defaultName,
                    "[\(form)] the preset opens on \(popup.titleOfSelectedItem ?? "nil")")
-    findings.check(caption.isHiddenOrHasHiddenAncestor, "[\(form)] the purpose shows with Default")
-    if let line = popup.superview, let row = line.superview {
-        let rowHeight = row.fittingSize.height, lineHeight = line.fittingSize.height
-        print("INFO: adjustment row alignment [\(form)]: preset row \(rowHeight) pt, its line "
-            + "\(lineHeight) pt with Default chosen")
-        findings.check(abs(rowHeight - lineHeight) <= 0.5,
-                       "[\(form)] with Default the preset row is \(rowHeight) pt, its line \(lineHeight) pt")
-    } else {
-        findings.check(false, "[\(form)] the preset pop-up has no row")
-    }
+    let defaultLine = "Local Adaptation at its defaults."
+    print("INFO: adjustment row alignment [\(form)]: with Default the caption is "
+        + (caption.isHiddenOrHasHiddenAncestor ? "hidden" : "shown") + ", \"\(caption.stringValue)\"")
+    findings.check(!caption.isHiddenOrHasHiddenAncestor, "[\(form)] the caption is hidden with Default")
+    findings.check(caption.stringValue == defaultLine,
+                   "[\(form)] with Default the caption reads \"\(caption.stringValue)\", not "
+                   + "\"\(defaultLine)\"")
     popup.selectItem(at: 1)
     try uiSend(popup, "\(tag) the first built-in look")
     view.layoutSubtreeIfNeeded()
@@ -358,9 +363,31 @@ private func dialogsHdrAlignment(_ findings: DialogFindings) throws {
     try dialogsDismiss(sheet, tag)
 }
 
+/// The Develop RAW preset the Develop Filter's status step chooses: Exposure, which the filter
+/// takes, and twelve controls it ignores by name, so its status sentence runs past two lines.
+private let dialogsStatusPreset = "Probe Status Bound"
+
 private func dialogsDevelopAlignment(_ findings: DialogFindings) throws {
     let form = "Develop Filter"
     let tag = "[adjustment row alignment] [\(form)]"
+    // Into the run's private RAW library (`verify.py`'s `preset_environment`), every value inside
+    // `RawSettingsPatch.validated`'s ranges.
+    var raw = RawDevelopSettings()
+    raw.exposure = 0.5
+    raw.temperature = 5000
+    raw.tint = 10
+    raw.toneCurve = 0.5
+    raw.shadows = 0.5
+    raw.contrast = 0.5
+    raw.sharpness = 0.5
+    raw.detail = 1
+    raw.luminanceNoise = 0.3
+    raw.colorNoise = 0.3
+    raw.texture = 10
+    raw.clarity = 10
+    raw.dehaze = 10
+    try RawPresetLibrary.save(name: dialogsStatusPreset, settings: raw)
+    defer { try? RawPresetLibrary.delete(name: dialogsStatusPreset) }
     let document = try fixture(width: 160, height: 120)
     defer { document.close() }
     let controller = try editor(document)
@@ -369,21 +396,111 @@ private func dialogsDevelopAlignment(_ findings: DialogFindings) throws {
     }
     let view = sheet.view
     view.layoutSubtreeIfNeeded()
-    // The slider sheet's card is 420 pt wide while this panel needs about 814 pt (the controls
-    // beside the Masks section), so its rows are squeezed and their frames say nothing about
-    // the columns. The preset row is checked by kind instead: the same house card row as the
-    // slider rows, whose label and control columns it then shares.
-    let first = try uiControl(view, id: "develop-filter-temperature", as: CardControlRow.self)
-    let popup = try uiControl(view, id: "develop-filter-preset-popup", as: NSPopUpButton.self)
-    let row = popup.superview
-    print("INFO: adjustment row alignment [\(form)]: the preset row is "
-        + (row.map { "\(type(of: $0))" } ?? "missing") + ", the Temp row \(type(of: first)); "
-        + "the panel needs \(view.subviews.map(\.fittingSize.width).max() ?? 0) pt of a "
-        + "\(view.bounds.width) pt card")
-    findings.check(row is CardControlRow && dialogsLabel("Preset:", in: row ?? popup) != nil,
-                   "[\(form)] the preset row is \(row.map { "\(type(of: $0))" } ?? "missing"), "
-                   + "not a card row labelled \"Preset:\" like the Temp row")
+    for key in DevelopFilterControls.keys {
+        let row = try uiControl(view, id: "develop-filter-\(key)", as: CardControlRow.self)
+        let label = row.arrangedSubviews.first.map(dialogsWidth) ?? 0
+        let slider = row.slider.map(dialogsWidth) ?? 0
+        print("INFO: adjustment row alignment [\(form)]: the \(key) row's label is \(label) pt, "
+            + "its slider \(slider) pt")
+        findings.check(abs(label - 106) <= 0.5,
+                       "[\(form)] the \(key) row's label is \(label) pt wide, not 106")
+        findings.check(abs(slider - 180) <= 0.5,
+                       "[\(form)] the \(key) row's slider is \(slider) pt wide, not 180")
+    }
+    let temp = try uiControl(view, id: "develop-filter-temperature", as: CardControlRow.self)
+    dialogsAligned([dialogsPresetRow(view, id: "develop-filter-preset-popup")],
+                   to: DialogRow(name: "Temp", label: temp.arrangedSubviews.first,
+                                 control: temp.slider),
+                   in: view, form, findings)
+    let fitting = view.fittingSize
+    print("INFO: adjustment row alignment [\(form)]: content \(fitting.width) x "
+        + "\(fitting.height) pt")
+    findings.check(fitting.height <= dialogsFitHeight,
+                   "[\(form)] content \(fitting.height) pt tall, over \(dialogsFitHeight)")
+    findings.check(fitting.width <= 1280, "[\(form)] content \(fitting.width) pt wide, over 1280")
+    dialogsDevelopStatus(sheet, findings)
     try dialogsDismiss(sheet, tag)
+}
+
+/// The Develop Filter's preset status, through the `dialogsStatusPreset` Develop preset: shown,
+/// its whole sentence its tooltip, longer than the line's two-line bound, and neither the line's
+/// height nor the sheet's moves; Reset clears it and the sheet's height still does not move.
+private func dialogsDevelopStatus(_ sheet: SliderSheetController, _ findings: DialogFindings) {
+    let form = "Develop Filter"
+    let tag = "[adjustment row alignment] [\(form)]"
+    let view = sheet.view
+    guard let accessories = Mirror(reflecting: sheet).children
+            .first(where: { $0.label == "accessories" })?.value as? [FilterSheetAccessory],
+          let panel = accessories.first,
+          let status = Mirror(reflecting: panel).children
+            .first(where: { $0.label == "status" })?.value as? NSTextField
+    else {
+        findings.check(false, "[\(form)] the sheet's panel has no status line")
+        return
+    }
+    func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.window?.layoutIfNeeded()
+        view.layoutSubtreeIfNeeded()
+    }
+    settle()
+    let lineBefore = status.frame.height, fitBefore = view.fittingSize.height
+    do {
+        let popup = try uiControl(view, id: "develop-filter-preset-popup", as: NSPopUpButton.self)
+        guard let item = popup.itemArray.first(where: { $0.title == dialogsStatusPreset }) else {
+            findings.check(false, "[\(form)] the preset pop-up lists no \(dialogsStatusPreset)")
+            return
+        }
+        popup.select(item)
+        try uiSend(popup, "\(tag) the Develop preset \(dialogsStatusPreset)")
+        settle()
+        let sentence = status.stringValue
+        let prefix = "Develop preset “\(dialogsStatusPreset)” took exposure; ignored "
+        let scratch = NSTextField(wrappingLabelWithString: sentence)
+        scratch.font = status.font
+        scratch.preferredMaxLayoutWidth = dialogsWidth(status)
+        let needed = scratch.fittingSize.height
+        let lineAfter = status.frame.height, fitAfter = view.fittingSize.height
+        print("INFO: adjustment row alignment [\(form)]: status \"\(sentence)\" in "
+            + "\(dialogsWidth(status)) x \(lineAfter) pt (\(lineBefore) pt before; the sentence "
+            + "needs \(needed) pt); content \(fitBefore) pt before, \(fitAfter) pt after")
+        findings.check(!status.isHiddenOrHasHiddenAncestor,
+                       "[\(form)] the status is hidden with \(dialogsStatusPreset) chosen")
+        findings.check(sentence.hasPrefix(prefix),
+                       "[\(form)] the status reads \"\(sentence)\", not \"\(prefix)…\"")
+        findings.check(status.toolTip == sentence,
+                       "[\(form)] the status's tooltip is \"\(status.toolTip ?? "nil")\", not "
+                       + "its sentence")
+        findings.check(needed > lineAfter,
+                       "[\(form)] the sentence needs \(needed) pt of the status's \(lineAfter) "
+                       + "pt: the two-line bound is not exercised")
+        findings.check(abs(lineAfter - lineBefore) <= 0.5,
+                       "[\(form)] the status is \(lineAfter) pt tall with the preset, "
+                       + "\(lineBefore) pt before")
+        findings.check(abs(fitAfter - fitBefore) <= 0.5,
+                       "[\(form)] content \(fitAfter) pt with the preset's status, \(fitBefore) "
+                       + "pt before")
+        findings.check(fitAfter <= dialogsFitHeight,
+                       "[\(form)] content \(fitAfter) pt with the preset's status, over "
+                       + "\(dialogsFitHeight)")
+        guard let reset = buttons(view).first(where: { $0.title == "Reset" }) else {
+            findings.check(false, "[\(form)] no Reset button")
+            return
+        }
+        try uiSend(reset, "\(tag) Reset")
+        settle()
+        let fitReset = view.fittingSize.height
+        print("INFO: adjustment row alignment [\(form)]: after Reset the status reads "
+            + "\"\(status.stringValue)\", tooltip \(status.toolTip ?? "nil"); content "
+            + "\(fitReset) pt")
+        findings.check(status.stringValue.isEmpty && status.toolTip == nil,
+                       "[\(form)] after Reset the status reads \"\(status.stringValue)\", tooltip "
+                       + "\(status.toolTip ?? "nil")")
+        findings.check(abs(fitReset - fitBefore) <= 0.5,
+                       "[\(form)] content \(fitReset) pt after Reset, \(fitBefore) pt before")
+    } catch {
+        findings.check(false, "[\(form)] the status step: \(error)")
+    }
 }
 
 private func dialogsColorLookup(_ findings: DialogFindings) throws {
@@ -406,11 +523,13 @@ private func dialogsColorLookup(_ findings: DialogFindings) throws {
     try dialogsDismiss(sheet, tag)
 }
 
-/// "adjustment row alignment": the Preset rows of Hue/Saturation, Levels, Curves and HDR Toning
-/// end their label and start their control where the rows below do (the Develop Filter's is the
-/// same card row as its slider rows), HDR Toning's purpose caption sits under the control column
-/// and takes no space while hidden, Hue/Saturation's readouts sit left-aligned beside their
-/// sliders, and Color Lookup (no preset row) still opens inside the fit target.
+/// "adjustment row alignment": the Preset rows of Hue/Saturation, Levels, Curves, HDR Toning and
+/// the Develop Filter end their label and start their control where the rows below do, HDR
+/// Toning's caption shows its Default line and sits under the control column, the Develop
+/// Filter's slider rows keep their 106 pt label and 180 pt slider, its sheet fits 668 x 1280 pt
+/// and a Develop preset's status moves neither its line's height nor the sheet's (nor does Reset),
+/// Hue/Saturation's readouts sit left-aligned beside their sliders, and Color Lookup (no preset
+/// row) still opens inside the fit target.
 func verifyAdjustmentRowAlignment() throws {
     let findings = DialogFindings("[adjustment row alignment]")
     try dialogsHueSaturationAlignment(findings)
@@ -420,10 +539,11 @@ func verifyAdjustmentRowAlignment() throws {
     try dialogsDevelopAlignment(findings)
     try dialogsColorLookup(findings)
     try findings.finish()
-    print("PASS: adjustment row alignment — the Preset rows of Hue/Saturation, Levels, Curves and "
-        + "HDR Toning share the label and control columns of the rows below, and the Develop "
-        + "Filter's is the card row its slider rows are; "
-        + "HDR Toning's purpose sits under the control column and leaves no gap while hidden; "
-        + "Hue/Saturation's readouts are left-aligned beside their sliders; Color Lookup opens "
-        + "with no Preset row inside \(dialogsFitHeight) pt")
+    print("PASS: adjustment row alignment — the Preset rows of Hue/Saturation, Levels, Curves, "
+        + "HDR Toning and the Develop Filter share the label and control columns of the rows "
+        + "below; HDR Toning's caption shows its Default line under the control column; the "
+        + "Develop Filter's sliders are 180 pt beside 106 pt labels, its sheet fits "
+        + "\(dialogsFitHeight) x 1280 pt and keeps its height through a Develop preset's status "
+        + "and Reset; Hue/Saturation's readouts are left-aligned beside their sliders; Color "
+        + "Lookup opens with no Preset row inside \(dialogsFitHeight) pt")
 }
