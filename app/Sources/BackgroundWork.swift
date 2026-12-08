@@ -27,10 +27,16 @@ import AppKit
 // `PrecisionGeometryGesture.finishOutcome` (every typed Move, ⌘T, ⌥⌘T and Crop commit, UI and MCP)
 // and `TransformWork.wait` (8-bit ⌘T and ⌥⌘T, `transform_layers` at both depths,
 // `AgentServer+TransformJobs` and both Warp callers), `MeshWarpWork` (Puppet and Perspective Warp
-// commits, both forms) pass `DocumentJobs.panelDelay`, and so do
+// commits, both forms) and `PersistedWarpWork` pass `DocumentJobs.panelDelay`, and so do
 // Select and Mask's Apply (`SelectionEssentials.run`) and its layer-mask output at both depths
 // (`SelectionRefinement`'s wait and `NativeSelectionRefinement` through `PrecisionPixelEdit.run`),
-// and HDR Toning's OK (`HdrToningRun.compute`, both of its waits).
+// a typed pixel edit run from main (`performingPrecisionPixelEdit`), every display preparation
+// (`BackgroundWork.prepareDisplay`, WaitAction.swift: `applyEdit`'s, `refreshProjection`'s, a
+// prepared precision edit's, a RAW or image-source publication's), and the RAW redevelop's open.
+// A job of several waits (a Mode conversion, Color Table, Duotone, HDR Toning's OK) runs as ONE
+// action (`BackgroundWork.oneAction`): one panel, revealed `DocumentJobs.panelDelay` after the
+// action began, whose bar never moves back (`JobProgressController.update` keeps the furthest
+// progress since checkout; a display stage after a job reads `finishingLine`).
 // While `BatchRun.processingFile` (a batch file's own open, play and deliver) a wait is quiet: its
 // panel is checked out hidden with no Cancel and never revealed, and there is no Esc monitor; the
 // run ends at a file boundary (the card's Stop, `cancel_batch`), and the wait's modal session drops
@@ -74,17 +80,38 @@ enum BackgroundWork {
                         revealAfter: TimeInterval = 0,
                         makeTask: () throws -> WorkerTask<T>) throws -> T {
         assert(Thread.isMainThread)
-        let entered = ProcessInfo.processInfo.systemUptime
         let previousWaiting = isWaiting
         // A batch file's own work is quiet: its panel stays hidden, with no
         // Cancel and no Esc, because the Batch card's run pane (or
         // `batch_status`) already shows the file in flight, and a run ends at
         // a file boundary (Stop, `cancel_batch`).
         let quiet = BatchRun.processingFile
-        let panel = JobProgressController.checkout(title: title,
-            cancel: quiet ? nil : control.map { token in { token.cancel() } },
-            hidden: quiet || revealAfter > 0)
-        var hidden = !quiet && revealAfter > 0
+        let cancel: (() -> Void)? = quiet ? nil : control.map { token in { token.cancel() } }
+        // Inside `oneAction` (WaitAction.swift) the wait shares the action's
+        // panel, title and reveal clock, and leaves the panel checked out.
+        let joined = quiet || previousWaiting ? nil : action
+        let panel: JobProgressController
+        let entered: TimeInterval
+        let delay: TimeInterval
+        var hidden: Bool
+        if let joined {
+            entered = joined.started
+            delay = joined.revealAfter
+            hidden = delay > 0 && !joined.revealed
+            if let shared = joined.panel {
+                shared.adopt(cancel: cancel)
+                panel = shared
+            } else {
+                panel = JobProgressController.checkout(title: joined.title, cancel: cancel, hidden: hidden)
+                joined.panel = panel
+            }
+        } else {
+            entered = ProcessInfo.processInfo.systemUptime
+            delay = revealAfter
+            panel = JobProgressController.checkout(title: title, cancel: cancel,
+                                                   hidden: quiet || revealAfter > 0)
+            hidden = !quiet && revealAfter > 0
+        }
         let session = NSApp.beginModalSession(for: panel.window)
         // The session raised the panel to the modal-panel level and ordered it
         // front; a background test instance puts it back behind other apps'.
@@ -109,7 +136,7 @@ enum BackgroundWork {
             if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
             isWaiting = previousWaiting
             NSApp.endModalSession(session)
-            JobProgressController.checkin(panel)
+            if joined == nil { JobProgressController.checkin(panel) }
         }
         let task = try makeTask()
         while true {
@@ -127,8 +154,9 @@ enum BackgroundWork {
                 return try result.get()
             }
             panel.update(control: control)
-            if hidden, ProcessInfo.processInfo.systemUptime - entered >= revealAfter {
+            if hidden, ProcessInfo.processInfo.systemUptime - entered >= delay {
                 hidden = false
+                joined?.revealed = true
                 panel.reveal()
             }
             if NSApp.runModalSession(session) != .continue { control?.cancel() }
@@ -224,10 +252,27 @@ final class JobProgressController: NSObject {
     private var cancelled = false
     /// The title and cancellability the card was last built for.
     private var cardKey: (title: String, cancellable: Bool)?
+    /// The furthest the bar has shown since this panel was checked out: a later
+    /// control of the same action never moves it back.
+    private var shownProgress: Double = 0
 
     /// `BackgroundWork.wait`'s idle panels, at most `poolLimit`.
     private static var idle: [JobProgressController] = []
     private static let poolLimit = 2
+
+    /// The stage line for each core `stage`, in the core's order.
+    static let stageLines = ["Preparing…", "Reading pixels…", "Planning…", "Filling…", "Blending…",
+                             finishingLine, "Rendering…"]
+    /// The line of a job's last step: a display preparation after its job
+    /// (`RasterJobControl.hostStage`), or a stage with no control after one with progress.
+    static let finishingLine = "Finishing…"
+
+    /// How many times `checkout` handed a panel out, and the latest
+    /// `checkoutRecordLimit` of them: each title and whether the panel was
+    /// shown at once (`hidden` false). The progress probes count panels with these.
+    private(set) static var checkoutCount = 0
+    private(set) static var recentCheckouts: [(title: String, immediate: Bool)] = []
+    static let checkoutRecordLimit = 16
 
     /// `hidden` builds the panel invisible and click-through; `reveal()`
     /// shows it (`BackgroundWork.wait`'s `revealAfter`).
@@ -259,6 +304,11 @@ final class JobProgressController: NSObject {
     /// for one `BackgroundWork.wait` exactly as `init` would build it.
     static func checkout(title: String, cancel: (() -> Void)?, hidden: Bool) -> JobProgressController {
         assert(Thread.isMainThread)
+        checkoutCount += 1
+        recentCheckouts.append((title: title, immediate: !hidden))
+        if recentCheckouts.count > checkoutRecordLimit {
+            recentCheckouts.removeFirst(recentCheckouts.count - checkoutRecordLimit)
+        }
         guard let panel = idle.popLast() else {
             return JobProgressController(title: title, cancel: cancel, hidden: hidden)
         }
@@ -267,12 +317,23 @@ final class JobProgressController: NSObject {
         }
         panel.cancelAction = cancel
         panel.cancelled = false
+        panel.shownProgress = 0
+        panel.button?.isEnabled = true
         panel.label.stringValue = "Preparing…"
         panel.bar.stopAnimation(nil)
         panel.bar.isIndeterminate = false
         panel.bar.doubleValue = 0
         panel.present(hidden: hidden)
         return panel
+    }
+
+    /// Main thread: a later wait of the same action takes this checked-out
+    /// panel over. Its Cancel runs `cancel`, and is disabled when the wait has
+    /// none; the card, its title and the bar stay as they are.
+    func adopt(cancel: (() -> Void)?) {
+        assert(Thread.isMainThread)
+        cancelAction = cancel
+        button?.isEnabled = cancel != nil
     }
 
     /// Main thread: orders `panel` out and keeps it for the next
@@ -301,7 +362,7 @@ final class JobProgressController: NSObject {
         let buttons = NSStackView(views: [NSView(), button])
         buttons.orientation = .horizontal
         let card = makeSheetView(title: title,
-            hint: cancellable ? "You can cancel before the result is applied." : "Processing the captured revision…",
+            hint: cancellable ? "You can cancel before the result is applied." : "This step cannot be cancelled.",
             content: content, buttonRow: buttons, width: 360)
         window.title = title
         window.contentView = card
@@ -321,12 +382,33 @@ final class JobProgressController: NSObject {
         window.ignoresMouseEvents = false
     }
 
+    /// One frame. The bar shows the furthest progress any control has reached
+    /// since checkout, so it never moves back across one action's stages. A
+    /// wait with no control shows an indeterminate bar, except after progress,
+    /// when the bar holds and the line reads `finishingLine`.
     func update(control: RasterJobControl?) {
-        guard let control else { bar.isIndeterminate = true; bar.startAnimation(nil); return }
-        bar.doubleValue = control.progress
-        let stages = ["Preparing…", "Reading pixels…", "Planning…", "Filling…", "Blending…", "Finishing…", "Rendering…"]
+        guard let control else {
+            if shownProgress > 0 {
+                showDeterminate()
+                label.stringValue = Self.finishingLine
+            } else {
+                bar.isIndeterminate = true
+                bar.startAnimation(nil)
+            }
+            return
+        }
+        shownProgress = max(shownProgress, control.progress)
+        showDeterminate()
         label.stringValue = cancelled || control.isCancelled ? "Cancelling…" :
-            control.hostStage ?? stages[min(Int(control.stage), stages.count - 1)]
+            control.hostStage ?? Self.stageLines[min(Int(control.stage), Self.stageLines.count - 1)]
+    }
+
+    private func showDeterminate() {
+        if bar.isIndeterminate {
+            bar.stopAnimation(nil)
+            bar.isIndeterminate = false
+        }
+        bar.doubleValue = shownProgress
     }
 
     func close() { window.orderOut(nil) }

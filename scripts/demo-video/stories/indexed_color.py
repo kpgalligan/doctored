@@ -58,8 +58,9 @@ Takes (2026-12-07, Release app). Take 1 chose Adaptive while Colors held its sel
 blank glass panel (about 330 x 263 pt) stood at the field's bottom-right corner until "8" was
 typed, so beat 1 now types Colors first. Take 1 also showed a progress panel for a frame after
 Apply ("Preparing Converted Preview") and after OK ("Preparing Indexed Color Display"), and the
-near-black entry 4 as a gap in the swatch grid; the app now reveals those panels only past
-DocumentJobs.panelDelay and edges every swatch. Take 2 (its second attempt; input spoiled the
+near-black entry 4 as a gap in the swatch grid; the app now edges every swatch, and each job
+shows one panel ("Converting to Indexed Color", "Color Table"), revealed only past
+DocumentJobs.panelDelay (0.75 s) from the job's start. Take 2 (its second attempt; input spoiled the
 first) is the cut: 57.8 s at -14.0 LUFS, peaks -1.9 dBTP, no limiting, the history Initial State
 -> Convert to Indexed Color -> Color Table, no dialog overflow.
 """

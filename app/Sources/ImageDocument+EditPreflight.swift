@@ -20,6 +20,28 @@ struct SilentEditRefusal: LocalizedError {
 }
 
 extension ImageDocument {
+    /// `awaitWorkerSlotForEdit`'s refusal: the document moved while the edit waited.
+    static let slotWaitChangedMessage =
+        "The document changed while this edit waited for a background operation. Nothing changed."
+
+    /// Main thread, the first step of `applyEdit` and `applyGroupExpanded`: a 16/32-bit edit made
+    /// while an anonymous occupant (recovery autosave, RAW local develop) holds the worker slot
+    /// waits for it here, before the document is read, instead of failing in its typed op
+    /// (`BackgroundWork.preparingBusyMessage`). Only at rest: a live edit, a prepared edit
+    /// awaiting publication, an open or deferred undo group, a replay or a publication in flight
+    /// (`historyAtRest`), and every context `BackgroundWork.anonymousWaitApplies` excludes, answer
+    /// true at once and keep the immediate refusal. False only when the document or its revision
+    /// changed during the wait; a slot still held at the limit answers true, and the typed op
+    /// refuses as before.
+    func awaitWorkerSlotForEdit() -> Bool {
+        guard doc?.isHighDepth == true, !isLiveEditing, preparedEdit == nil, historyAtRest,
+              BackgroundWork.anonymousWaitApplies else { return true }
+        let capturedDocument = doc
+        let capturedRevision = revision
+        BackgroundWork.waitForAnonymousOccupant()
+        return doc === capturedDocument && revision == capturedRevision
+    }
+
     /// A UI catch site that presents a precision-publication error through
     /// its document answers a `SilentEditRefusal` the way `applyEdit` does:
     /// a beep and no alert. Everything else is presented as before.
@@ -104,8 +126,7 @@ extension ImageDocument {
             } else if updated.precision != nil {
                 let capturedRevision = revision
                 let capturedState = captureEditingState()
-                let prepared = try BackgroundWork.wait(try WorkerTask { PreparedDocumentEdit(updated) },
-                                                      title: "Preparing 16-bit Display")
+                let prepared = try BackgroundWork.prepareDisplay(of: updated, cancellable: false)
                 guard doc === current, revision == capturedRevision, !isLiveEditing,
                       isCurrentEditingState(capturedState) else {
                     throw SilentEditRefusal(message: "The document changed while this edit's display "

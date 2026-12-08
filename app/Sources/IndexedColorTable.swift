@@ -131,26 +131,26 @@ struct IndexedColorTableEdit {
         guard let typed = source.precision else {
             throw DoctoredCoreError(message: "The document is not an Indexed Color document.")
         }
-        let table = table, title = title
-        // Both waits reveal their panel only past `DocumentJobs.panelDelay`: a table edit of a
-        // 2000 px photo takes under 0.1 s, and an immediate panel flashed over the window.
-        let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { control in
-            let context = try PrecisionWorkContext(source: typed)
-            guard let edited = try typed.setColorTable(table, workingLimit: context.limit,
-                                                       otherRetained: context.otherRetained,
-                                                       control: control) else {
-                throw DoctoredCoreError(message: "\(title) changed nothing.")
+        let table = table, title = title, scratch = scratch
+        // One action, one panel past `DocumentJobs.panelDelay`: a table edit of a 2000 px photo
+        // takes under 0.1 s, and an immediate panel flashed over the window.
+        return try BackgroundWork.oneAction(title: title) {
+            let result: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { control in
+                let context = try PrecisionWorkContext(source: typed)
+                guard let edited = try typed.setColorTable(table, workingLimit: context.limit,
+                                                           otherRetained: context.otherRetained,
+                                                           control: control) else {
+                    throw DoctoredCoreError(message: "\(title) changed nothing.")
+                }
+                return try RasterDocument(precision: edited)
             }
-            return try RasterDocument(precision: edited)
+            let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Indexed Color display.")
+            }
+            return prepared
         }
-        let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Indexed Color Display",
-                                               revealAfter: DocumentJobs.panelDelay)
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Indexed Color display.")
-        }
-        return prepared
     }
 
     /// ONE undo step.

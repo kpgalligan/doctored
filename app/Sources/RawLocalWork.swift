@@ -475,7 +475,7 @@ enum RawLocalWork {
         let snapshot = try BackgroundWork.wait(try WorkerTask(scratchEstimate: budget) {
             try RawSourceSnapshot.restore(source, layer: layer, descriptor: descriptor,
                                           control: control)
-        }, title: "Opening Retained RAW", control: control)
+        }, title: "Opening RAW", control: control, revealAfter: DocumentJobs.panelDelay)
         // Compatibility is checked before opening the controls. Their
         // preview and commit use the same private source and recipe.
         _ = try RetainedRawDecoder.filter(url: snapshot.url, descriptor: descriptor)

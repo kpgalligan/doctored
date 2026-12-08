@@ -105,27 +105,30 @@ struct CmykProfileEdit {
         guard let typed = source.precision else {
             throw DoctoredCoreError(message: "The document is not a CMYK document.")
         }
-        let kind = kind, profile = profile, request = Self.request(kind, options)
-        let pixels: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: Self.title(kind)) { control in
-            let context = try PrecisionWorkContext(source: typed)
-            guard let result = try typed.cmykProfileEdit(profile: profile, request: request,
-                                                         workingLimit: context.limit,
-                                                         otherRetained: context.otherRetained,
-                                                         control: control) else {
-                throw DoctoredCoreError(message: "\(Self.title(kind)) changed nothing.")
+        let kind = kind, profile = profile, request = Self.request(kind, options), scratch = scratch
+        // One action, one panel past `DocumentJobs.panelDelay`: the edit, the re-inked artwork
+        // and the display.
+        return try BackgroundWork.oneAction(title: Self.title(kind)) {
+            let pixels: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: Self.title(kind)) { control in
+                let context = try PrecisionWorkContext(source: typed)
+                guard let result = try typed.cmykProfileEdit(profile: profile, request: request,
+                                                             workingLimit: context.limit,
+                                                             otherRetained: context.otherRetained,
+                                                             control: control) else {
+                    throw DoctoredCoreError(message: "\(Self.title(kind)) changed nothing.")
+                }
+                return try RasterDocument(precision: result)
             }
-            return try RasterDocument(precision: result)
+            // The captured type, shape and fill layers, re-inked into the new profile (main thread).
+            let edited = captures.isEmpty ? pixels
+                : try pixels.reinkingArtwork(captures, from: sourceEnd, options: options)
+            let prepared = try BackgroundWork.prepareDisplay(of: edited, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the CMYK display.")
+            }
+            return prepared
         }
-        // The captured type, shape and fill layers, re-inked into the new profile (main thread).
-        let edited = captures.isEmpty ? pixels
-            : try pixels.reinkingArtwork(captures, from: sourceEnd, options: options)
-        let task = try WorkerTask { PreparedDocumentEdit(edited) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing CMYK Display")
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the CMYK display.")
-        }
-        return prepared
     }
 
     /// ONE undo step.

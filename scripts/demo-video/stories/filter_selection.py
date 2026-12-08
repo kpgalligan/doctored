@@ -20,8 +20,8 @@ the selection's coverage, and Apply runs the same kernel as one undo step.
 
 The photo is road-turbines-1800.jpg (Andrea Boldizsar on Unsplash), road-turbines.jpg resized to
 1800 x 1208. Take 1 (2026-12-07) ran on the 2400 x 1611 copy (road-turbines-2400.jpg): its Apply
-took about 0.3 s, just past the progress panel's 0.25 s reveal (`DocumentJobs.panelDelay`), so
-"Reading pixels..." flashed over the turbine for two frames. Over MCP the apply took 0.24-0.29 s
+took about 0.3 s, just past the progress panel's then 0.25 s reveal (`DocumentJobs.panelDelay`,
+now 0.75 s), so "Reading pixels..." flashed over the turbine for two frames. Over MCP the apply took 0.24-0.29 s
 at 2400 px, 0.18-0.20 s at 2000 and 0.14-0.17 s at 1800, so the take runs on the 1800 copy,
 which is also under the sheet previews' 4.19 MP proxy threshold (ProxyScale.minCanvasPixels).
 The strokes below are designed in the 2400 copy's pixels and scaled: a road curving through pale

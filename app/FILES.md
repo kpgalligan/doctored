@@ -306,6 +306,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+DuplicateToNewDocument.swift` / `AgentServer+DuplicateToNewDocument.swift` — Duplicate to Document's menu (new or open destination) and MCP halves.
 - `RedEye.swift` — Vision face landmarks behind Filters > Remove Red Eye and the agent's `red_eye_auto`, and the **second** platform-model seam.
 - `BackgroundWork.swift` / `DocumentJobs.swift` — the bounded final-operation worker seam: one immutable operation runs app-wide on a serial queue; main-thread timers poll a locked result mailbox.
+- `WaitAction.swift` — `BackgroundWork.oneAction`: a job's waits share one delayed progress panel; `prepareDisplay`, the display-preparation wait.
 - `EditorViewController+JobKeys.swift` / `JobEscape.swift` — the job key seam: Esc and ⌘Z/⇧⌘Z cancel the document's running UI-started job.
 - `PrecisionStrokeJob.swift` / `ImageCanvasView+StrokeGhost.swift` / `WorkerSlotWait.swift` / `AgentServer+WorkerWait.swift` — 16-bit stroke jobs, the stroke ghost pin, the worker slot wait.
 - `JobEscape.swift` — Esc outside the canvas: `JobEscape` and the `JobEscapePanel` / `JobEscapeWindow` subclasses History, Snapshots, Layer Comps and Actions are built from.

@@ -280,21 +280,23 @@ struct HdrToningRun {
     }
 
     func compute() throws -> PreparedDocumentEdit {
-        let source = source, request = request, bitDepth = settings.bitDepth
-        // Both panels wait `DocumentJobs.panelDelay`, as the other commits' do, so a short
-        // toning or display preparation never flashes one over the dialog's preview.
-        let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: HdrToning.title, revealAfter: DocumentJobs.panelDelay
-        ) { control in
-            try Self.toned(source, request: request, bitDepth: bitDepth, control: control)
+        let source = source, request = request, bitDepth = settings.bitDepth, scratch = scratch
+        // One action, one "HDR Toning" panel past `DocumentJobs.panelDelay`: the toning job, then
+        // its display as the last stage. OK tones once, here: the sheet's preview document is
+        // not reused, since keeping it past its preview lease would hold a full-size document
+        // the admission budget no longer charges.
+        return try BackgroundWork.oneAction(title: HdrToning.title) {
+            let result: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: HdrToning.title, revealAfter: DocumentJobs.panelDelay
+            ) { control in
+                try Self.toned(source, request: request, bitDepth: bitDepth, control: control)
+            }
+            let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the HDR Toning preview.")
+            }
+            return prepared
         }
-        let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing HDR Toning Preview",
-                                               revealAfter: DocumentJobs.panelDelay)
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the HDR Toning preview.")
-        }
-        return prepared
     }
 
     /// ONE undo step, "HDR Toning", through Convert Precision's publication; layer 0 selected.

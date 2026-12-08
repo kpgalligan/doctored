@@ -101,27 +101,31 @@ struct GrayProfileEdit {
             throw DoctoredCoreError(message: "The document is not a Grayscale document.")
         }
         let kind = kind, profile = profile, request = Self.request(kind, space: space, options: options)
-        let pixels: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: Self.title(kind)) { control in
-            let context = try PrecisionWorkContext(source: typed)
-            guard let result = try typed.grayProfileEdit(profile: profile, request: request,
-                                                         workingLimit: context.limit,
-                                                         otherRetained: context.otherRetained,
-                                                         control: control) else {
-                throw DoctoredCoreError(message: "\(Self.title(kind)) changed nothing.")
+        let scratch = scratch
+        // One action, one panel past `DocumentJobs.panelDelay`: the edit, the re-rendered
+        // artwork and the display.
+        return try BackgroundWork.oneAction(title: Self.title(kind)) {
+            let pixels: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: Self.title(kind)) { control in
+                let context = try PrecisionWorkContext(source: typed)
+                guard let result = try typed.grayProfileEdit(profile: profile, request: request,
+                                                             workingLimit: context.limit,
+                                                             otherRetained: context.otherRetained,
+                                                             control: control) else {
+                    throw DoctoredCoreError(message: "\(Self.title(kind)) changed nothing.")
+                }
+                return try RasterDocument(precision: result)
             }
-            return try RasterDocument(precision: result)
+            // The captured type, shape and fill layers, re-rendered on the edited document (main
+            // thread).
+            let edited = captures.isEmpty ? pixels
+                : try pixels.reinkingArtwork(captures, from: .srgb, options: options)
+            let prepared = try BackgroundWork.prepareDisplay(of: edited, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Grayscale display.")
+            }
+            return prepared
         }
-        // The captured type, shape and fill layers, re-rendered on the edited document (main
-        // thread).
-        let edited = captures.isEmpty ? pixels
-            : try pixels.reinkingArtwork(captures, from: .srgb, options: options)
-        let task = try WorkerTask { PreparedDocumentEdit(edited) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Grayscale Display")
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Grayscale display.")
-        }
-        return prepared
     }
 
     /// ONE undo step.

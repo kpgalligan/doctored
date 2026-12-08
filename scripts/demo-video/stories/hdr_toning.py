@@ -42,8 +42,9 @@ slide is held at least 2 s past that.
 Each beat's run parsed in that instance (each with a bogus last step, so none started); the
 menu, sheet and slides need a take. OK tones the document again under a progress panel
 (HdrToningRun.compute, about 1.3 s here); take 1 showed the untoned street under it, because
-OK cleared the preview first, so the preview now stays until the result publishes and the
-panels wait DocumentJobs.panelDelay. `wait {until: "idle"}` follows it, and the result holds
+OK cleared the preview first, so the preview now stays until the result publishes, and the
+toning and its display are one "HDR Toning" panel revealed past DocumentJobs.panelDelay
+(0.75 s). `wait {until: "idle"}` follows it, and the result holds
 about 3.5 s before Undo.
 
 Slides (180 pt sliders, about 160 pt of knob travel): Detail 30 -> 120 is about 36 pt, Radius

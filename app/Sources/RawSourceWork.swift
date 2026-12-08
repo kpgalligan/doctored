@@ -425,7 +425,7 @@ enum RawSourceWork {
     static func publish(_ result: RasterDocument, in document: ImageDocument, capture: ImageSourceCapture,
                         title: String, record: [ActionStep], landing: Int? = nil) throws {
         try capture.requireCurrent(document)
-        let prepared = try BackgroundWork.wait(try WorkerTask { PreparedDocumentEdit(result) }, title: "Preparing RAW Display")
+        let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: false)
         try capture.requireCurrent(document)
         if let error = prepared.error { throw DoctoredCoreError(message: error) }
         document.preparedEdit = prepared

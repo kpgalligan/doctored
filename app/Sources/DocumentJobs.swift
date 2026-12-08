@@ -5,7 +5,7 @@ import AppKit
 // carry an owned Rust `RasterJobControl` for cooperative cancellation/progress. Their MCP twins
 // `heal_stroke`/`patch_region` run as jobs too.
 //
-// A nonmodal job's panel appears only after `DocumentJobs.panelDelay` (0.25 s), and
+// A nonmodal job's panel appears only after `DocumentJobs.panelDelay` (0.75 s), and
 // `DocumentJobs.refusesGesture` — settle-poll first, then refuse a worker-bound gesture while any
 // job/worker runs and any other while a job runs on the same document — guards byte and 16-bit
 // stroke begins and the Patch commit; completion checks monotonic document revision, immutable
@@ -117,8 +117,10 @@ final class DocumentJob {
 
 enum DocumentJobs {
     /// How long a job runs before its progress panel appears: a heal dab that
-    /// solves in a frame or two never flashes a panel.
-    static let panelDelay: TimeInterval = 0.25
+    /// solves in a frame or two, or a job of under a second (a Warp or Color
+    /// Range commit), never flashes a panel. There is no minimum time on
+    /// screen, which would only delay the result.
+    static let panelDelay: TimeInterval = 0.75
     private(set) static var active: DocumentJob?
     private static var recent: [DocumentJob] = []
 

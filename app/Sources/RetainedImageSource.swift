@@ -85,8 +85,7 @@ enum RetainedImageWork {
         }
         guard current !== source else { return false }
         let result = current
-        let prepared = try BackgroundWork.wait(try WorkerTask { PreparedDocumentEdit(result) },
-                                                title: "Preparing Image Source Display")
+        let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: false)
         try requireCurrent(document, source: source, revision: revision, state: state)
         if let error = prepared.error { throw failure(error) }
         document.preparedEdit = prepared

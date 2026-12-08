@@ -52,23 +52,25 @@ struct LabDepthEdit {
         guard let typed = source.precision else {
             throw DoctoredCoreError(message: "The document is not a Lab Color document.")
         }
-        let bits = bits, title = title
-        let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: title) { control in
-            let context = try PrecisionWorkContext(source: typed)
-            guard let edited = try typed.labDepthEdit(bits: bits, workingLimit: context.limit,
-                                                      otherRetained: context.otherRetained,
-                                                      control: control) else {
-                throw DoctoredCoreError(message: "\(title) changed nothing.")
+        let bits = bits, title = title, scratch = scratch
+        // One action, one panel past `DocumentJobs.panelDelay`: the edit, then its display.
+        return try BackgroundWork.oneAction(title: title) {
+            let result: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: title) { control in
+                let context = try PrecisionWorkContext(source: typed)
+                guard let edited = try typed.labDepthEdit(bits: bits, workingLimit: context.limit,
+                                                          otherRetained: context.otherRetained,
+                                                          control: control) else {
+                    throw DoctoredCoreError(message: "\(title) changed nothing.")
+                }
+                return try RasterDocument(precision: edited)
             }
-            return try RasterDocument(precision: edited)
+            let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Lab Color display.")
+            }
+            return prepared
         }
-        let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Lab Color Display")
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Lab Color display.")
-        }
-        return prepared
     }
 
     /// ONE undo step.

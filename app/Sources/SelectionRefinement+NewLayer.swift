@@ -111,7 +111,8 @@ extension SelectionRefinementCapture {
         let task = try WorkerTask(scratchEstimate: scratch) {
             PreparedDocumentEdit(baked, scratch: reservation)
         }
-        let edit = try BackgroundWork.wait(task, title: "Preparing Layer Display")
+        let edit = try BackgroundWork.wait(task, title: baked.displayPreparationTitle,
+                                           revealAfter: DocumentJobs.panelDelay)
         if let error = edit.error { throw DoctoredCoreError(message: error) }
         try PreparedRefinementCutout(capture: prepared.capture, edit: edit, control: prepared.control)
             .commit(in: document, session: session, name: "Refine to New Layer", record: record)

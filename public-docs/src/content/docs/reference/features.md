@@ -125,7 +125,7 @@ The design record behind each area is in the repository's
   A drag over no opaque selected pixel refuses on its first tick rather than
   at release, and once the float is measured the drag snaps on its opaque
   bounds; the 8-bit commit's short wait panel appears only if it lasts past
-  0.25 s. Only one layer moves: a multi-layer panel selection refuses by name,
+  0.75 s. Only one layer moves: a multi-layer panel selection refuses by name,
   links are ignored, consecutive drags and nudges over one selection move ONE
   float, so pixels it passes over come back (one undo step each, and
   Deselect, a selection or layer change, Save or any other edit commits it), Lock
@@ -1667,7 +1667,7 @@ The design record behind each area is in the repository's
   until the size is back, and MCP
   `transform_again` is the twin. Every 16-bit
   Move, ⌘T, ⌥⌘T and Crop commit and every 8-bit layer transform shows its wait
-  panel only after 0.25 s. At 16 bits, raster, group and multi-layer affine and perspective
+  panel only after 0.75 s. At 16 bits, raster, group and multi-layer affine and perspective
   handles use one native set request and one commit. Linked masks follow;
   independently placed masks keep their own position. RAW masters
   remain bound through both map types. True perspective of editable text or
@@ -2365,7 +2365,7 @@ The design record behind each area is in the repository's
   The drag previews the raw clone, which stays on the canvas while the
   blend runs on the background worker; the healed result replaces it when
   it lands. A progress panel with Cancel appears only if the blend takes
-  longer than a quarter second; Esc anywhere in the window outside a text
+  longer than three quarters of a second; Esc anywhere in the window outside a text
   field — or in the document's History, Snapshots or Layer Comps window, or
   the Actions window — and ⌘Z/⇧⌘Z cancel it
   too (the Undo and Redo items read "Cancel Healing Brush" while it runs,

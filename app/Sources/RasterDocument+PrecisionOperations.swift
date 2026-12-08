@@ -11,7 +11,11 @@ import AppKit
 // true`. The typed LOCK, LINK and UNLINK (`precisionLayerLock` / `precisionLinkLayers` /
 // `precisionUnlinkLayers`) and the channel NAME and OVERLAY (`renamingChannel` /
 // `settingChannelOverlay`) take it too, every UI and MCP call site passes `renderNeutral: true`,
-// and `set_layer_properties` at depth publishes render-neutral when only the name changed.
+// and `set_layer_properties` at depth publishes render-neutral when only the name changed. Its
+// refusal while the slot is held stays: these callers run inside `applyEdit` transforms, so the wait
+// for an anonymous occupant (recovery autosave) is `applyEdit`'s own entry step
+// (`ImageDocument.awaitWorkerSlotForEdit`), before the document is captured, and
+// `applyGroupExpanded`'s for the disclosure.
 
 extension RasterDocument {
     /// Translate the expanded set as one captured operation. Keep artwork's
@@ -29,13 +33,16 @@ extension RasterDocument {
     }
 
     /// Same captured command from a UI/MCP call or an already-owned final
-    /// worker. The latter executes directly and never nests BackgroundWork.
+    /// worker. The latter executes directly and never nests BackgroundWork;
+    /// the former's panel waits `DocumentJobs.panelDelay`, so a layer's eye or
+    /// arrangement never flashes one.
     func performingPrecisionPixelEdit(_ command: PrecisionPixelCommand,
                                       input: PrecisionScalarBuffer? = nil) throws -> RasterDocument? {
         guard let precision else { throw DoctoredCoreError(message: "A high-depth document is required.") }
         let result: RasterPrecisionDocument?
         if Thread.isMainThread {
-            result = try PrecisionPixelEdit(precision, command: command, input: input).run()
+            result = try PrecisionPixelEdit(precision, command: command, input: input)
+                .run(revealAfter: DocumentJobs.panelDelay)
         } else {
             let budget = try PrecisionWorkContext(source: precision)
             let plan = try precision.pixelEditPlan(request: command.request, workingLimit: budget.limit,

@@ -44,12 +44,17 @@ struct PersistedWarpWork {
         let scratch = try PrecisionDocumentDescriptor.sum(coreScratch, projection)
         _ = try RasterResources.shared.admit(scratch: scratch)
         let control = try RasterJobControl()
-        let prepared = try BackgroundWork.wait(title: title, control: control) {
+        // One panel past `DocumentJobs.panelDelay`, so a warp of about a second never flashes
+        // one, and one bar: the warp fills 0…0.75 and the display 0.75…1 under the stage line
+        // `finishingLine`, never the display's own restarted stages.
+        let prepared = try BackgroundWork.wait(title: title, control: control,
+                                               revealAfter: DocumentJobs.panelDelay) {
             try WorkerTask(scratchEstimate: scratch) {
                 try control.beginCompoundOperation()
                 guard let next = try control.withChildOperation(from: 0, to: 0.75, { child in
                     try source.editingWarp(request: text, control: child)
                 }) else { return nil as PreparedDocumentEdit? }
+                control.hostStage = JobProgressController.finishingLine
                 let prepared = try control.withChildOperation(from: 0.75, to: 1) { child in
                     PreparedDocumentEdit(next, scratch: BackgroundWork.scratch, control: child)
                 }

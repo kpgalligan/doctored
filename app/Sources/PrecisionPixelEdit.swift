@@ -148,7 +148,7 @@ struct PrecisionPixelEdit {
     }
 
     /// `revealAfter` as `BackgroundWork.wait` takes it: 0, the immediate panel, by default.
-    func run(title: String = "Processing Captured High-Depth Pixels",
+    func run(title: String = "Updating Document",
              revealAfter: TimeInterval = 0) throws -> RasterPrecisionDocument? {
         try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: title,
                                       revealAfter: revealAfter) {
@@ -187,7 +187,7 @@ struct PrecisionPlaneRead {
     }
 
     func run() throws -> PrecisionScalarBuffer {
-        try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: "Reading Captured High-Depth Plane") { control in
+        try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: "Reading Pixels") { control in
             let context = try PrecisionWorkContext(source: source)
             let samples = try source.readingPlane(request: command.request, workingLimit: context.limit,
                                                  otherRetained: context.otherRetained, control: control)

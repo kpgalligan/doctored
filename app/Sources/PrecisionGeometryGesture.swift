@@ -221,7 +221,7 @@ final class PrecisionGeometryGesture {
     /// when there is selection work), the transformed selection (0.45…0.8)
     /// and then the 16-bit display preparation (0.8…1, skipped when the
     /// geometry changed nothing), published through `capture.publish(prepared:)`
-    /// with no second "Preparing 16-bit Display" wait.
+    /// with no second display-preparation wait.
     ///
     /// Per-stage admission (`CanvasGeometryJob`'s model): the parent is
     /// admitted at the largest of the geometry (core, artwork) and selection

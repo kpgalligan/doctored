@@ -201,8 +201,9 @@ def beats(width, height):
                 # step that posts would bring this one back to the front.
                 {"action": "wait", "until": "idle", "timeout": 30, "expect": 1.2, "settle": 0.1},
             ],
-            # "Preparing 16-bit Display" stays up for a moment after the job, and the beat's
-            # late still landed on it (take 3). The hold is the tail, not a `wait {seconds}`:
+            # "Preparing 16-bit Display" stayed up for a moment after the job, and the beat's
+            # late still landed on it (take 3); it now waits DocumentJobs.panelDelay (0.75 s)
+            # before it shows. The hold is the tail, not a `wait {seconds}`:
             # a timed wait runs the front check and re-keyed the source window over the new
             # one for 1.2 s (take 4).
             "tail": 2.0,

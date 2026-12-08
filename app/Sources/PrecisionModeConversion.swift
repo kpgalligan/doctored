@@ -155,9 +155,29 @@ struct PrecisionModeConversion {
         }
     }
 
+    /// The action's title: "Converting to 8 Bits/Channel", 16 or 32.
+    var title: String {
+        "Converting to \(mode == .rgba8 ? 8 : mode == .rgba16 ? 16 : 32) Bits/Channel"
+    }
+
+    /// `compute` and `previewDelta` as ONE action: the sheet's Prepare and `convert_precision`
+    /// show one panel for the conversion, its display and its measurement.
+    func prepare() throws -> (prepared: PreparedDocumentEdit, delta: [String: Any]?) {
+        try BackgroundWork.oneAction(title: title) {
+            let prepared = try compute()
+            return (prepared, try previewDelta(prepared))
+        }
+    }
+
+    /// The conversion and its display as ONE action (`BackgroundWork.oneAction`): one panel,
+    /// revealed only past `DocumentJobs.panelDelay` from the start.
     func compute() throws -> PreparedDocumentEdit {
+        try BackgroundWork.oneAction(title: title) { try convertAndPrepare() }
+    }
+
+    private func convertAndPrepare() throws -> PreparedDocumentEdit {
         let source = source, mode = mode, dither = dither, structure = structure
-        let converted: RasterDocument = try PrecisionCapturedWork.run(scratchEstimate: scratch, title: "Preparing Precision Conversion") { control in
+        let converted: RasterDocument = try PrecisionCapturedWork.run(scratchEstimate: scratch, title: title) { control in
             if mode == .rgba32 {
                 guard let typed = source.precision else {
                     return try RasterDocument(precision: source.promotedToFloat(control: control))
@@ -192,8 +212,7 @@ struct PrecisionModeConversion {
             return try typed.downconverted(dither: dither.rawValue, workingLimit: context.limit,
                 otherRetained: context.otherRetained, control: control)
         }
-        let task = try WorkerTask { PreparedDocumentEdit(converted) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Converted Preview")
+        let prepared = try BackgroundWork.prepareDisplay(of: converted, cancellable: true)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the converted preview.")
         }
@@ -345,8 +364,7 @@ extension AgentServer {
             return try jsonResult(["ok": true, "dry_run": true, "structure": structure.rawValue,
                                    "conversion": capture.plan, "would_refuse": refusal])
         }
-        let prepared = try capture.compute()
-        let delta = try capture.previewDelta(prepared)
+        let (prepared, delta) = try capture.prepare()
         try capture.publish(prepared, to: document, record: .notACommand)
         let losses = mode == .rgba32 ? PrecisionModeConversion.floatLosses
             : structure == .preserve ? PrecisionModeConversion.preserveLosses : PrecisionModeConversion.losses

@@ -370,6 +370,12 @@ do {
         ("action failure prompt", verifyActionFailurePrompt),
         ("inverse no selection", verifyInverseNoSelection),
         ("progress panel reuse", verifyProgressPanelReuse),
+        // The panel's waits (panel_waits.swift).
+        ("high depth edit waits for worker", verifyHighDepthEditWaitsForWorker),
+        ("display waits reveal late", verifyDisplayWaitsRevealLate),
+        ("one panel per action", verifyOnePanelPerAction),
+        ("warp panel forward", verifyWarpPanelForward),
+        ("panel bar forward", verifyPanelBarForward),
         ("agent document ids", verifyAgentDocumentIDs),
         ("agent stroke jobs", verifyAgentStrokeJobs),
         ("crop delete cropped", verifyCropDeleteCropped),

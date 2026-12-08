@@ -5,12 +5,16 @@ import AppKit
 // `BackgroundWork.busyMessage`; an 8-bit exact bypass, plan 0, skips it), `ByteFilterAdmission.run`
 // (the sheets' Apply; `apply_filter` passes `waitForSlot: false`, since `execute` already waited)
 // and the three 16-bit commits `PrecisionAdjustmentSession.commit(filter:)`, `commit(op:)` and
-// `PrecisionScalarAdjustmentSession.commit` also use; a cancellable occupant (a `DocumentJobs`
-// job, a fill review) or a replay/⌃F/batch context gets no wait, so those callers refuse at once.
+// `PrecisionScalarAdjustmentSession.commit` also use, and so does every 16/32-bit edit through
+// `ImageDocument.applyEdit` or `applyGroupExpanded` made at rest (`awaitWorkerSlotForEdit`: the
+// Layers panel's eye, lock, link, rename, label, style and disclosure among them); a cancellable
+// occupant (a `DocumentJobs` job, a fill review) or a replay/⌃F/batch context gets no wait, so
+// those callers refuse at once.
 
 /// The bounded wait for an anonymous worker-slot occupant, shared by
-/// MCP calls (`AgentServer+WorkerWait.swift`), the slider filter sheets' Apply
-/// and `ByteFilterAdmission.run`. A nonmodal owner (recovery autosave,
+/// MCP calls (`AgentServer+WorkerWait.swift`), the slider filter sheets' Apply,
+/// `ByteFilterAdmission.run` and a high-depth edit's entry into `ImageDocument`
+/// (`awaitWorkerSlotForEdit`). A nonmodal owner (recovery autosave,
 /// RAW local develop) can hold the one app-wide worker
 /// slot for a moment; a caller waits for it to leave, bounded, and if the slot
 /// is still held at the limit the caller refuses exactly as before.
@@ -77,7 +81,9 @@ extension BackgroundWork {
 
     /// Main thread. When `anonymousWaitApplies`, pumps the main run loop until
     /// the occupant leaves, a cancellable owner takes over, or the limit
-    /// passes. Returns true when the slot is free.
+    /// passes. Returns true when the slot is free. Callers pump only before
+    /// they read the document (`ImageDocument.awaitWorkerSlotForEdit` runs
+    /// before `applyEdit` captures it), never inside an edit's transform.
     @discardableResult
     static func waitForAnonymousOccupant() -> Bool {
         assert(Thread.isMainThread)

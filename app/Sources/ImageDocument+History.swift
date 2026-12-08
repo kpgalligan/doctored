@@ -225,15 +225,7 @@ extension ImageDocument {
     func withUndoGroupDiscardingEmpty<T>(_ body: () -> T) -> T {
         let historyManager = undoManager as? HistoryUndoManager
         if historyManager?.defersOuterGroup == true { return body() }
-        let discardable: Bool
-        if let manager = undoManager {
-            discardable = manager.groupingLevel == 0 && manager.isUndoRegistrationEnabled
-                && !manager.isUndoing && !manager.isRedoing && history.suspended == 0
-                && !history.navigating && !history.rebuilding && !isPublishingEditingState
-        } else {
-            discardable = false
-        }
-        if discardable, let historyManager {
+        if historyAtRest, let historyManager {
             let groupedByEvent = historyManager.groupsByEvent
             historyManager.groupsByEvent = false
             historyManager.defersOuterGroup = true
@@ -244,6 +236,21 @@ extension ImageDocument {
             return body()
         }
         return withUndoGroup(undoManager, body)
+    }
+
+    /// True when no undo group is open or deferred and history is recording at its
+    /// rest: a manager with no group open, registration enabled, not undoing or
+    /// redoing, no deferred outer group, history not suspended, navigating or
+    /// rebuilding, and no editing state being published. A body run now starts its
+    /// own outermost step (`withUndoGroupDiscardingEmpty`), and an edit entry may
+    /// still pump the run loop before it reads the document (`awaitWorkerSlotForEdit`).
+    var historyAtRest: Bool {
+        guard let manager = undoManager else { return false }
+        return manager.groupingLevel == 0 && manager.isUndoRegistrationEnabled
+            && !manager.isUndoing && !manager.isRedoing
+            && (manager as? HistoryUndoManager)?.defersOuterGroup != true
+            && history.suspended == 0 && !history.navigating && !history.rebuilding
+            && !isPublishingEditingState
     }
 
     func navigateHistory(toID id: String) throws {

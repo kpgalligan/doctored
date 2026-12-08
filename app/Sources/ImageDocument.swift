@@ -936,6 +936,11 @@ final class ImageDocument: NSDocument {
     /// recorded, and there is no beep. Undo restores the exact prior
     /// handle (whole-document snapshots stay cheap: handles are copy-on-write).
     ///
+    /// Before the document is read, a 16/32-bit edit at rest waits, bounded, for an anonymous
+    /// worker-slot occupant such as recovery autosave (`awaitWorkerSlotForEdit`), so its typed op
+    /// does not refuse; a document that changed during the wait beeps and nothing changes. No
+    /// transform runs while the run loop is pumped.
+    ///
     /// After the transform, the remaining refusals, the depth guard and the
     /// 16-bit display preparation are `admitsPublication`
     /// (ImageDocument+EditPreflight.swift). A caller that wraps this call in
@@ -957,6 +962,10 @@ final class ImageDocument: NSDocument {
         _ transform: (RasterDocument) throws -> RasterDocument?
     ) {
         defer { fadeHint = nil }
+        guard awaitWorkerSlotForEdit() else {
+            SessionCommitRefusal.beep(Self.slotWaitChangedMessage)
+            return
+        }
         guard !isLiveEditing, !isPublishingEditingState, let current = doc else {
             SessionCommitRefusal.beep("Finish the current gesture or edit first. Nothing changed.")
             return
@@ -1196,9 +1205,11 @@ final class ImageDocument: NSDocument {
     ///
     /// `applyGroupExpanded` is the throwing body MCP `set_layer_properties
     /// open` shares, so the agent's disclosure is the triangle's: saved,
-    /// dirtying, render-neutral and no undo step. It refuses a live gesture or
-    /// a publication in flight with `SilentEditRefusal` and rethrows the typed
-    /// edit's named refusal; false when the disclosure would change nothing.
+    /// dirtying, render-neutral and no undo step. At 16/32 bits it first waits for
+    /// an anonymous worker occupant as `applyEdit` does (`awaitWorkerSlotForEdit`).
+    /// It refuses a live gesture, a publication in flight or a document that changed
+    /// during that wait with `SilentEditRefusal` and rethrows the typed edit's named
+    /// refusal; false when the disclosure would change nothing.
     /// Only this UI wrapper presents (a `SilentEditRefusal` beeps).
     func setGroupExpanded(_ idx: Int, _ open: Bool, record: [ActionStep]) {
         guard !isLiveEditing else { return }
@@ -1207,6 +1218,9 @@ final class ImageDocument: NSDocument {
 
     @discardableResult
     func applyGroupExpanded(_ idx: Int, _ open: Bool, record: [ActionStep]) throws -> Bool {
+        guard awaitWorkerSlotForEdit() else {
+            throw SilentEditRefusal(message: Self.slotWaitChangedMessage)
+        }
         guard !isLiveEditing, !isPublishingEditingState, let current = doc else {
             throw SilentEditRefusal(message: "Finish the current gesture or edit first. Nothing changed.")
         }
@@ -1475,14 +1489,13 @@ final class ImageDocument: NSDocument {
                 projection = nil
                 precisionProjection = nil
                 projectionDocument = nil
-                projectionError = "The 16-bit display will refresh when the current background operation finishes."
+                projectionError = "The display will refresh when the current background operation finishes."
                 schedulePrecisionProjectionRefresh()
                 return
             }
             let prepared: PreparedDocumentEdit
             do {
-                prepared = try BackgroundWork.wait(try WorkerTask { PreparedDocumentEdit(doc) },
-                                                  title: "Preparing 16-bit Display")
+                prepared = try BackgroundWork.prepareDisplay(of: doc, cancellable: false)
             } catch {
                 guard self.doc === doc else { return }
                 projection = nil

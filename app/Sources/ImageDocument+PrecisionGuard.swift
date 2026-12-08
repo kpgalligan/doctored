@@ -112,10 +112,8 @@ extension ImageDocument {
             throw DoctoredCoreError(message: "The document changed while this edit was being prepared.")
         }
         let state = captureEditingState()
-        let task = try WorkerTask {
-            PreparedDocumentEdit(try RasterDocument(precision: result))
-        }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing 16-bit Display")
+        let prepared = try BackgroundWork.prepareDisplay(of: try RasterDocument(precision: result),
+                                                         cancellable: false)
         guard revision == capturedRevision, doc === captured, !isLiveEditing, !hasClosed,
               isCurrentEditingState(state) else {
             throw DoctoredCoreError(message: "The document, target or selection changed while this edit was being prepared.")

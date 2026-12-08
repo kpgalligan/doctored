@@ -63,4 +63,13 @@ extension RasterDocument {
         guard let bits = bitsPerChannel else { return colorMode.statusName }
         return "\(colorMode.statusName) · \(LayerPastePlan.depthPhrase(bits))"
     }
+
+    /// The progress panel title of a wait that prepares this document's display
+    /// (`BackgroundWork.prepareDisplay`): "Preparing 16-bit Display", "Preparing 32-bit
+    /// Display", named by the depth the document declares, and "Preparing Display" when it
+    /// declares none.
+    var displayPreparationTitle: String {
+        guard let bits = bitsPerChannel else { return "Preparing Display" }
+        return "Preparing \(bits)-bit Display"
+    }
 }

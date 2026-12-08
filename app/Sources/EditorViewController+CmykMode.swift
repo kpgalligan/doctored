@@ -367,12 +367,18 @@ struct CmykModeConversion {
         }
     }
 
+    /// The conversion and its display as ONE action (`BackgroundWork.oneAction`): one panel,
+    /// revealed only past `DocumentJobs.panelDelay` from the start (a 2000 px photo converts in
+    /// 0.1-0.25 s, and an immediate panel flashed over the window for a frame), whose display
+    /// stage keeps the conversion's title.
     func compute() throws -> PreparedDocumentEdit {
+        try BackgroundWork.oneAction(title: "Converting to \(target.title)") { try convertAndPrepare() }
+    }
+
+    private func convertAndPrepare() throws -> PreparedDocumentEdit {
         let source = source, target = target, profile = profile, options = options, eightBit = eightBit
         let graySpace = graySpace, indexedOptions = indexedOptions, bitmapOptions = bitmapOptions
         let title = "Converting to \(target.title)"
-        // Both waits reveal their panel only past `DocumentJobs.panelDelay`: a 2000 px photo
-        // converts in 0.1-0.25 s, and an immediate panel flashed over the window for a frame.
         let pixels: RasterDocument = try PrecisionCapturedWork.run(
             scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { control in
             try control.beginCompoundOperation()
@@ -469,9 +475,7 @@ struct CmykModeConversion {
             ? Self.rgbStageOptions : options
         let converted = captures.isEmpty ? pixels
             : try pixels.reinkingArtwork(captures, from: sourceEnd, options: inkOptions)
-        let task = try WorkerTask { PreparedDocumentEdit(converted) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Converted Preview",
-                                               revealAfter: DocumentJobs.panelDelay)
+        let prepared = try BackgroundWork.prepareDisplay(of: converted, cancellable: true)
         guard prepared.preview != nil, prepared.error == nil else {
             throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the converted preview.")
         }

@@ -400,8 +400,7 @@ func verifyLazyPanel() throws {
     defer { document.close() }
     let job = try heldJob(document, showProgress: true)
     try require(job.panel == nil, "No panel at start")
-    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-    try require(job.panel != nil, "Panel appears after the delay")
+    try pumpUntil({ job.panel != nil }, seconds: DocumentJobs.panelDelay + 5)
     job.control.cancel()
     try pumpUntil({ job.state != "running" })
     try require(job.panel == nil && job.state == "cancelled", "Panel closed on cancel: \(job.report)")

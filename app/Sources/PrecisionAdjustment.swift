@@ -171,7 +171,7 @@ struct PrecisionCapturedEdit {
         }
     }
 
-    func run(title: String = "Processing Captured High-Depth Source") throws -> RasterPrecisionDocument? {
+    func run(title: String = "Updating Document") throws -> RasterPrecisionDocument? {
         try PrecisionCapturedWork.run(scratchEstimate: scratchEstimate, title: title) {
             try compute(control: $0)
         }

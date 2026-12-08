@@ -170,23 +170,23 @@ struct DuotoneEdit {
         guard let typed = source.precision else {
             throw DoctoredCoreError(message: "The document is not a Grayscale document.")
         }
-        let options = options, title = title
-        // Both panels wait `DocumentJobs.panelDelay`, as the other commits' do: a short edit
-        // or display preparation never flashes one over the sheet's preview.
-        let result: RasterDocument = try PrecisionCapturedWork.run(
-            scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { _ in
-            guard let edited = try typed.settingDuotone(options) else {
-                throw DoctoredCoreError(message: "\(title) changed nothing.")
+        let options = options, title = title, scratch = scratch
+        // One action, one panel past `DocumentJobs.panelDelay`, as the other commits' do: a
+        // short edit and its display never flash one over the sheet's preview.
+        return try BackgroundWork.oneAction(title: title) {
+            let result: RasterDocument = try PrecisionCapturedWork.run(
+                scratchEstimate: scratch, title: title, revealAfter: DocumentJobs.panelDelay) { _ in
+                guard let edited = try typed.settingDuotone(options) else {
+                    throw DoctoredCoreError(message: "\(title) changed nothing.")
+                }
+                return try RasterDocument(precision: edited)
             }
-            return try RasterDocument(precision: edited)
+            let prepared = try BackgroundWork.prepareDisplay(of: result, cancellable: true)
+            guard prepared.preview != nil, prepared.error == nil else {
+                throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Duotone display.")
+            }
+            return prepared
         }
-        let task = try WorkerTask { PreparedDocumentEdit(result) }
-        let prepared = try BackgroundWork.wait(task, title: "Preparing Duotone Display",
-                                               revealAfter: DocumentJobs.panelDelay)
-        guard prepared.preview != nil, prepared.error == nil else {
-            throw DoctoredCoreError(message: prepared.error ?? "Could not prepare the Duotone display.")
-        }
-        return prepared
     }
 
     /// ONE undo step.

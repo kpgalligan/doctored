@@ -21,7 +21,7 @@ Designed on road-turbines.jpg, 2896 x 1944 (Andrea Boldizsar on Unsplash, picsum
 checked over MCP in a background instance on the Release app (2026-12-06): the small turbine's
 stroke (40 px) and the big turbine's three held strokes (40-44 px) left clean sky; each job took
 0.22-0.33 s, and the first in a launch 1.4 s while Core ML loads the model, so the first stroke's
-progress panel (DocumentJobs.panelDelay, 0.25 s) shows for about a second. The road sign was left
+progress panel (DocumentJobs.panelDelay, 0.75 s) shows for under a second. The road sign was left
 alone: removing it means rebuilding the bush behind it, and both modes smeared it.
 
 Take 1 (2026-12-06): the first job ran about 2 s under a panel that read "Reading pixels…" (it

@@ -11,7 +11,8 @@ Coated (SWOP) v2 (working)" on this Mac with Color Settings untouched), Intent
 (`cmyk-mode-intent`, Relative Colorimetric), Black point compensation (on) and Flatten image
 (off, disabled: a one-layer photo needs no flatten), above Cancel and Apply (`cmyk-mode-apply`,
 whose key equivalent is Return, makeButtonRow). Apply runs commitColorMode: the conversion job
-(PrecisionCapturedWork, "Converting to CMYK Color", then "Preparing Converted Preview") and one
+(PrecisionCapturedWork, then the display, as one "Converting to CMYK Color" panel revealed past
+DocumentJobs.panelDelay, 0.75 s) and one
 undo step. The status bar's mode segment (`status-mode`, updateStatus) then reads CMYK and the
 profile's name, "U.S. Web Coated (SWOP) v2".
 

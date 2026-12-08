@@ -324,8 +324,7 @@ final class ConvertPrecisionSheetController: NSViewController {
         do {
             let capture = try PrecisionModeConversion(document, mode: mode, dither: dither,
                                                       structure: structure)
-            let prepared = try capture.compute()
-            let delta = try capture.previewDelta(prepared)
+            let (prepared, delta) = try capture.prepare()
             self.capture = capture
             self.prepared = prepared
             if let cg = prepared.preview {

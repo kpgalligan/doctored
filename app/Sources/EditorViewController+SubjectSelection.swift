@@ -25,8 +25,8 @@ extension EditorViewController {
             guard let image = capture.source?.makeCGImage(in: doc.colorSpace) else { throw SubjectSelection.Failure.noComposite }
             _ = try RasterResources.shared.admit(scratch: SubjectTargeting.scratchBytes(capture))
             let task = try WorkerTask(scratchEstimate: SubjectTargeting.scratchBytes(capture)) { try SubjectSelection.mask(in: image) }
-            // Vision answers in about a quarter of a second, so the panel waits that long
-            // before it shows, as Select Sky's does, rather than flashing.
+            // Vision answers in about a quarter of a second, well inside
+            // DocumentJobs.panelDelay, so the panel never flashes, as Select Sky's does not.
             let subjects = try BackgroundWork.wait(task, title: "Select Subject",
                                                    revealAfter: DocumentJobs.panelDelay)
             try capture.requireCurrent(in: document)

@@ -58,7 +58,24 @@ transform panel's Cancel on the UI Free Transform commit, MCP
 dirtied, recorded or alerted, and each session stays open and re-arms.
 "agent worker wait" checks that an MCP call waits, bounded, for a
 transient worker instead of refusing (an observer, or an edit during a job,
-answers well inside the wait limit), and "commit during preview" that
+answers well inside the wait limit). `panel_waits.swift`'s five cases count
+panels (`JobProgressController.checkoutCount` and `recentCheckouts`) and read
+flags, titles and the bar, never a time: "high depth edit waits for worker"
+requires the eye and a lock on a 16-bit document, made at rest in a click's
+grouping state while a `WorkerHolder` holds the slot, and a group's disclosure
+(`setGroupExpanded`), to wait for the holder and land with no alert, and the
+same eye inside an open undo group to be refused at once with the busy sentence
+and no slot request; "display waits reveal late" that the eye, an arrangement
+and an Undo on two-layer 16-bit and 32-bit documents check out only delayed
+panels, the three display preparations reading "Preparing 16-bit Display" and
+"Preparing 32-bit Display", with no title naming a captured revision; "one
+panel per action" that Grayscale, Convert Precision's preserve to 16 bits, a
+swapped Color Table, Duotone, a Grayscale 16 Bits/Channel and HDR Toning each
+check out one delayed panel titled for the action (computed, never published);
+"warp panel forward" that Layer ▸ Warp's job checks out one delayed "Warp
+Layer" panel whose last frame is the whole bar reading `finishingLine`; and
+"panel bar forward" that a 0…0.2 control after a 0…0.75 one, then a frame with
+no control, keep the bar at 0.75, the last reading `finishingLine`. "commit during preview" checks that
 a Free Transform or 16-bit ⌘T commit releases its own in-flight preview
 reservation before admission. "agent serve-thread wait" checks that an
 MCP call waits for that worker on the serve thread while main keeps
@@ -88,7 +105,8 @@ layer) and Patch commit as nonmodal jobs equal to the direct `healJob` /
 `healToNewLayerJob` heal / MCP `patch_region` replay with one undo, a display pin (none over a channel display),
 cancel and stale endings; that a stroke whose target moved mid-gesture leaks no
 live edit; that the gesture guard refuses and settles as designed and a refused
-Patch commit keeps its region; and that a job's panel appears only after 0.25 s.
+Patch commit keeps its region; and that a job's panel appears only after
+`DocumentJobs.panelDelay` (0.75 s).
 "agent heal jobs" checks that MCP `heal_stroke` (8-bit) and
 `patch_region` wait by default and with `background: true` return a running job
 that `cancel_job` stops, with equal pixels, one undo, one recorded step naming
@@ -557,7 +575,7 @@ the Crop, the probe checks that the job's largest stage fits the free working
 budget (the summed core + artwork + W·H·24 estimate fits too, so
 "transform admission" carries the discriminating case); an uncancelled 13 MP Crop is then admitted, keeps the description and shows only
 the "Crop" panel. A 16-bit 3000×2000 Rotate Canvas 17° cancels, then runs showing only the
-"Rotate Canvas" panel (no "Preparing 16-bit Display"). Finally a whole-canvas
+"Rotate Canvas" panel (no display-preparation panel). Finally a whole-canvas
 `crop` at angle 1e-10, a whole-canvas zero-angle `crop` and a same-size
 `canvas_size` answer `changed:false` and record no step, and a straighten
 window over 100 MP refuses with "The canvas cannot exceed 100 megapixels" (a

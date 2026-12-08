@@ -20,8 +20,9 @@ What the beats lean on:
   (PrecisionModeConversion.swift `convertToFloatPrecision`). Structure opens on Preserve Layers
   when the core's plan allows it, which keeps the adjustment layers; the plan text lists them as
   rendering differently ("adjustment evaluates typed f32 math instead of the byte LUT"). Apply
-  Conversion stays disabled until Prepare Preview has run `compute` + `previewDelta`, behind the
-  modal "Preparing Converted Preview" and "Measuring Converted Preview" panels: 1.1-2.1 s for
+  Conversion stays disabled until Prepare Preview has run `compute` + `previewDelta`
+  (`PrecisionModeConversion.prepare`), behind one modal "Converting to 16 Bits/Channel" (or 32)
+  panel revealed past DocumentJobs.panelDelay (0.75 s): 1.1-2.1 s for
   this 2400 x 1600 photo with its two layers in take 1 (2.2 s into 16 bits and 1.9 s into 32
   over MCP), so a `wait {until: {"button": "Apply Conversion"}}` follows the click.
 - At 8 bits each adjustment layer's result is rounded to 256 levels before the next one runs:
@@ -103,9 +104,10 @@ def card(stage, title, footer, words):
 
 
 # Recovery autosave holds the app's one worker slot for a moment while it writes (about every
-# 30 s once the document needs it), and a high-depth edit started meanwhile refuses with "Wait for
+# 30 s once the document needs it), and a high-depth edit started meanwhile refused with "Wait for
 # the current background operation before preparing a high-depth edit." (take 2's last eye click).
-# Each high-depth edit's press therefore waits for the slot first; the wait posts nothing.
+# The app's eye and other layer edits now wait for the slot themselves
+# (`ImageDocument.awaitWorkerSlotForEdit`); each press still waits for it first, which posts nothing.
 SLOT = {"action": "wait", "until": "idle", "timeout": 15, "settle": 0}
 
 
@@ -248,8 +250,9 @@ def beats(width, height):
                 {"cue": "red marks", "lead": 0.2},
                 {"action": "move", "target": {"canvas": at(GLOW)}, "glide": 1.2, "settle": 0.3},
             ],
-            # Hold the red. Each edit of a 16-bit document puts up "Preparing 16-bit Display" for
-            # about 0.4 s, and with a 2.0 s tail take 1's middle still landed on the hide's panel.
+            # Hold the red. Each edit of a 16-bit document put up "Preparing 16-bit Display" for
+            # about 0.4 s, and with a 2.0 s tail take 1's middle still landed on the hide's panel;
+            # that panel now waits DocumentJobs.panelDelay (0.75 s), so a short one shows none.
             "tail": 3.0,
         },
         {

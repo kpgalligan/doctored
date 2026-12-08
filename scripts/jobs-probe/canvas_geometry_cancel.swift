@@ -3,7 +3,7 @@ import AppKit
 // The Crop straighten and the filtered Rotate Canvas are ONE cancellable
 // job at both depths — core geometry, then the described-artwork re-render,
 // then the display preparation — with no second "Rendering … Artwork" or
-// "Preparing 16-bit Display" wait. Every Cancel leaves the document, undo,
+// display-preparation wait. Every Cancel leaves the document, undo,
 // Actions and the alert log untouched. The cancelled 8-bit Rotate Canvas of
 // (b) is 3000×2000; the text-layer one of (d) is 4000×3000, whose 12 MP plan
 // (≈ 404 MB of scratch, down from ≈ 692 MB) fits the 2 GiB
@@ -16,7 +16,7 @@ import AppKit
 /// The panel titles a canvas geometry commit could show, old and new.
 private let geometryTitles: Set<String> = [
     "Crop", "Rotate Canvas", "Rendering Straightened Artwork", "Rendering Rotated Artwork",
-    "Preparing 16-bit Display", "Processing Captured High-Depth Pixels",
+    "Preparing 16-bit Display", "Updating Document",
 ]
 
 /// Records, in first-seen order, every `geometryTitles` panel that is ordered
