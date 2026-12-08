@@ -91,7 +91,11 @@ are checked. The test does not bypass AppKit saving or disable event grouping.
 Actual controller-created byte and typed windows also close through the window
 button path; normal AppKit event turns have a fixed two-second bound to release
 their document and every tracked pixel owner. Closed views may remain cached by
-AppKit, so the check measures pixel ownership independently of view lifetime.
+AppKit, so the check measures pixel ownership independently of view lifetime:
+the close's threaded `_NSWindowTransformAnimation` holds the window until display
+frames advance it, which never happens while the display sleeps, and the bound
+holds then too because the will-close handler drops every display image the
+closed view tree holds (canvas, Layers and Channels cells and thumbnail sources).
 Preserving public export reuses its captured authoritative projection. An old
 capture exported after a later opacity edit must retain its exact u16 pixels;
 independent PNG/TIFF readers verify both revisions and their original metadata.

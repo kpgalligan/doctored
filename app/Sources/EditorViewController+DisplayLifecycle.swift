@@ -1,14 +1,17 @@
 import AppKit
 
-// AppKit may retain closed windows beyond document teardown; no model/history or captured worker
+// AppKit may retain closed windows beyond document teardown (the close's threaded
+// `_NSWindowTransformAnimation` holds its window until display frames advance it, so for as long
+// as the display sleeps); no model/history or captured worker
 // inputs are cleared, and cancelled closes keep their display. This file is also where a typed
 // opacity drag interrupted mid-gesture is cancelled (`precisionOpacityDrag?.cancel()`, then nil) —
 // `cancel()` publishes nothing, so this releases the gesture's capture and preview without touching
 // the model. The will-close handling also calls the Layers, Channels, Info and Paths panels'
 // `releaseForWindowClose()`: each
 // removes its `.imageDocumentImageDidChange` observer (the Layers panel also empties its thumbnail
-// cache), so a closed view's panels stop rebuilding rows, plane thumbnails and histograms on every
-// edit of a document that stays open. Each `deinit` is unchanged, and the Info panel's
+// cache and table, the Channels panel its fitted thumbnail sources and table), so a closed view's
+// panels stop rebuilding rows, plane thumbnails and histograms on every edit of a document that
+// stays open. Each `deinit` is unchanged, and the Info panel's
 // `loader.cancel()` is deliberately NOT called at close — it blocks until an in-flight scan
 // finishes.
 //

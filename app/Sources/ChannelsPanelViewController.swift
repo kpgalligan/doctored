@@ -247,10 +247,18 @@ final class ChannelsPanelViewController: NSViewController {
     }
 
     /// The window closed (`EditorViewController.releaseDisplayForWindowClose`):
-    /// stop observing the document.
+    /// stop observing the document, and drop the fitted thumbnail sources
+    /// and the rows' cells, whose plane thumbnails' zero-copy providers
+    /// retain `RasterImage`s while AppKit retains the closed window.
     func releaseForWindowClose() {
         NotificationCenter.default.removeObserver(
             self, name: .imageDocumentImageDidChange, object: nil)
+        thumbnailComposite = nil
+        thumbnailLabCodes = nil
+        isReloading = true
+        rows = []
+        tableView.reloadData()
+        isReloading = false
     }
 
     @objc private func documentDidChange(_ note: Notification) {

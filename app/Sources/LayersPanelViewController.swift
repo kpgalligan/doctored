@@ -541,10 +541,18 @@ final class LayersPanelViewController: NSViewController {
     /// stop observing the document and drop every cached thumbnail and
     /// the document they retain, because AppKit can retain a closed
     /// window and this panel with it while the document stays open.
+    /// Emptying the table drops the cells too: each holds its thumbnail
+    /// NSImage (its image view and the closures' captured model), whose
+    /// zero-copy provider retains a `RasterImage`.
     func releaseForWindowClose() {
         NotificationCenter.default.removeObserver(
             self, name: .imageDocumentImageDidChange, object: nil)
         thumbnails.removeAll()
+        isReloading = true
+        rows = []
+        tree = LayerTree([])
+        tableView.reloadData()
+        isReloading = false
     }
 
     /// The one place a row exists: the tree's visible rows, top-first, with

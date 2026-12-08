@@ -95,7 +95,7 @@ private func verifyPublicWindowClose() throws {
             let keys = ["host_document_handles", "host_image_handles", "host_precision_document_handles",
                         "host_precision_image_handles", "unique_retained_bytes", "transient_estimate_bytes"]
             let counts = Dictionary(uniqueKeysWithValues: try keys.map { ($0, try value(report, $0)) })
-            throw ProbeFailure(description: "Closing public \(filename) window exceeded two-second bound: documentReleased=\(closed == nil), windowReleased=\(closedWindow == nil), editorReleased=\(closedEditor == nil), canvasReleased=\(closedCanvas == nil), live=\(counts)")
+            throw ProbeFailure(description: "Closing public \(filename) window exceeded two-second bound: documentReleased=\(closed == nil), windowReleased=\(closedWindow == nil), editorReleased=\(closedEditor == nil), canvasReleased=\(closedCanvas == nil), live=\(counts), handles=\(RasterResources.shared.liveHandleSummary())")
         }
     }
 }
