@@ -756,7 +756,7 @@ Adds a NON-DESTRUCTIVE adjustment layer above the active layer and selects it: w
 | `auto` | `object` | no | — | levels only, instead of params: {"mode": "tone" or "color", "clip": fraction 0…0.1 dropped at each end, default 0.001}. Derives per-channel r/g/b stages from the BACKDROP below the layer (see the tool description); refused at 32-bit float. On a CMYK document levels and curves take {"algorithm": "per_channel" or "monochromatic", "shadows", "highlights": clip percent 0–9.99} (Auto Options; every key optional, the saved defaults otherwise, 0.10 %): the ink stages (or the composite's) from the histogram of L = 1 − ink. |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
 | `layer` | `integer` | no | — | The ANCHOR the position is relative to (default: the active layer). A group is a legal anchor, and into_group requires one; ignored for top. |
-| `name` | `string` | no | — | Layer name (default: the op's display name). |
+| `name` | `string` | no | — | Layer name, kept as given. Default: the op's display name, or "<name> 2", "<name> 3"… when a layer already carries it. |
 | `op` | `string` | yes | one of `bcs`, `curves`, `levels`, `hue_rotate`, `posterize`, `threshold`, `invert`, `grayscale`, `sepia`, `exposure`, `vibrance`, `hue_saturation`, `color_balance`, `black_and_white`, `photo_filter`, `channel_mixer`, `selective_color`, `shadows_highlights`, `white_balance`, `gradient_map`, `color_lookup`, `replace_color` | The adjustment operation. |
 | `params` | `object` | no | — | Parameters for op (see the tool description); omit for that op's defaults. posterize has no default: its levels is required, and color_lookup needs file or a complete table. |
 | `position` | `string` | no | one of `above`, `top`, `into_group` | Where the new layer lands relative to the anchor (default above). |
@@ -1913,7 +1913,7 @@ Adds a FILL layer and selects it: one color (kind solid), one gradient (kind gra
 | `ink` | `array<number>` | no | 4–4 items; items: 0–100 | CMYK document only: a solid fill's colour as ink, C, M, Y, K in percent 0–100, stored exactly (a colour argument instead separates through the document's profile; its alpha still applies). Replies report ink beside the appearance hex. An RGB document refuses it. |
 | `kind` | `string` | yes | one of `solid`, `gradient`, `pattern` | solid takes color; gradient takes gradient; pattern takes pattern. |
 | `layer` | `integer` | no | — | Anchor layer index (default: the active layer). A group is a legal anchor. |
-| `name` | `string` | no | — | The layer's name (default Color Fill, Gradient Fill or Pattern Fill). |
+| `name` | `string` | no | — | Layer name, kept as given. Default: Color Fill, Gradient Fill or Pattern Fill, or "<name> 2", "<name> 3"… when a layer already carries it. |
 | `pattern` | `object` | no | — | Pattern only (default: checkerboard, angle 0, scale 1, linked, phase [0, 0]). The tile repeats over the whole canvas. Linked (link_with_layer true), its origin is the canvas origin + phase + the layer's reference point (where it was made, moved by canvas edits); unlinked, the canvas origin + phase. Unknown keys, anchor included, are refused. Replies echo the tile as {preset} or {name, width, height} without rgba. At 32 bits tile codes / 255 are linear values. |
 | `pattern.angle` | `number` | no | — | The Angle in degrees; turns the tile about its origin. |
 | `pattern.link_with_layer` | `boolean` | no | — | — |
@@ -2550,7 +2550,7 @@ Wraps the given layers in a new GROUP and selects it. They must all sit in the s
 | :--- | :--- | :---: | :--- | :--- |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
 | `layers` | `array<integer>` | yes | 1–unbounded items | The layers to group. |
-| `name` | `string` | no | — | Group name; default "Group N". |
+| `name` | `string` | no | — | Group name; default "Group N", the lowest N no layer's name already uses. |
 
 ## `ungroup_layers`
 
@@ -4031,7 +4031,7 @@ The layers panel's filter bar: find entries by name substring (case- and diacrit
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
-| `kind` | `string` | no | one of `raster`, `adjustment`, `text`, `shape`, `group`, `embedded` | raster, adjustment, text, shape, group, or embedded (a camera RAW layer). |
+| `kind` | `string` | no | one of `raster`, `adjustment`, `text`, `shape`, `fill`, `group`, `embedded` | raster, adjustment, text, shape, fill (a solid colour, gradient or pattern fill layer), group, or embedded (an image source or a camera RAW layer). |
 | `label` | `string` | no | one of `none`, `red`, `orange`, `yellow`, `green`, `blue`, `violet`, `gray` | A colour label. Photoshop's palette and its `lclr` codes, so a label survives export to PSD and back. "none" clears it. |
 | `name` | `string` | no | — | Name substring. |
 

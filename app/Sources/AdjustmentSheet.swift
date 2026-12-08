@@ -571,13 +571,13 @@ class AdjustmentSheet: NSViewController {
             // The revision guard above keeps the preview's document and
             // colour profile current; use its captured insertion point too.
             let below = aboveIndex
-            let layerName = op.displayName
             let before = document.doc
+            let layerName = before?.unusedLayerName(op.displayName) ?? op.displayName
             // An active GROUP takes the new entry as its top child,
             // so the core answers where it went (§4.5).
             let landing = before?.newEntryLandingIndex(active: below) ?? below + 1
             document.applyEdit(
-                "New \(layerName) Layer",
+                "New \(op.displayName) Layer",
                 record: .addAdjustmentLayer(
                     meta: meta, name: layerName,
                     position: before?.newEntryPosition(active: below) ?? .above)

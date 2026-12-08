@@ -657,6 +657,13 @@ do {
         ("contact sheet end editing", verifyContactSheetEndEditing),
         // Actions rows and Repeat Last name a step by its command (step_titles.swift).
         ("step titles", verifyStepTitles),
+        // Default names of new groups, adjustment and fill layers and their recorded replay
+        // (layer_default_names.swift); the Layers panel's count, Fill kind and filter row
+        // (layers_panel_filter.swift).
+        ("layer default names", verifyLayerDefaultNames),
+        ("layers panel count", verifyLayersPanelCount),
+        ("layers panel fill kind", verifyLayersPanelFillKind),
+        ("layers panel filter row", verifyLayersPanelFilterRow),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

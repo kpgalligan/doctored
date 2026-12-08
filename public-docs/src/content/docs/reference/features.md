@@ -187,7 +187,7 @@ The design record behind each area is in the repository's
   Photoshop's own palette and its own `lclr` codes, so a label travels to a
   layered PSD and back. The panel tints the visibility gutter of a marked row,
   and the filter bar above the stack narrows it by name substring, by kind
-  (raster, adjustment, text, shape, group, embedded) and by label. The filter
+  (raster, adjustment, text, shape, fill, group, embedded) and by label. The filter
   changes nothing in the document: while it is on, a match inside a CLOSED
   group gets a row of its own so it can be clicked, and clearing the filter
   puts the collapsed stack back. A label is exempt from the layer locks, like

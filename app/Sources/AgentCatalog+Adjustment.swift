@@ -224,7 +224,9 @@ extension AgentServer {
                     "auto": levelsAuto,
                     "name": [
                         "type": "string",
-                        "description": "Layer name (default: the op's display name).",
+                        "description": "Layer name, kept as given. Default: the op's display "
+                            + "name, or \"<name> 2\", \"<name> 3\"… when a layer already "
+                            + "carries it.",
                     ],
                     "document_id": docID,
                 ], required: ["op"]),

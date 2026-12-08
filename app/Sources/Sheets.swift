@@ -1162,13 +1162,13 @@ final class AdjustmentLayerSheetController: NSViewController {
             // the captured preview base, so any edit that slipped in while
             // the sheet was open (an agent's) survives.
             let below = document.activeLayerIndex
-            let name = op.displayName
+            let name = document.doc?.unusedLayerName(op.displayName) ?? op.displayName
             let before = document.doc
             // An active GROUP takes the new entry as its top child,
             // so the core answers where it went (§4.5).
             let landing = before?.newEntryLandingIndex(active: below) ?? below + 1
             document.applyEdit(
-                "New \(name) Layer", record: .addAdjustmentLayer(
+                "New \(op.displayName) Layer", record: .addAdjustmentLayer(
                     meta: meta, name: name,
                     position: before?.newEntryPosition(active: below) ?? .above)
             ) {

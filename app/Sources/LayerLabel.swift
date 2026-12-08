@@ -66,14 +66,14 @@ enum LayerLabel: UInt8, CaseIterable {
 }
 
 /// What KIND a row is, for the panel's popup and `find_layers`. The order of
-/// the cases is the order the decision is made in, and it matters: a group is
-/// a group whatever it contains, an adjustment layer's pixels are ignored, a
-/// text or shape layer is the rendering of its description, and "embedded" is
-/// every layer whose pixels come from a retained original — a RAW master,
-/// embedded or linked. Everything else is a plain
-/// raster.
+/// the cases is the popup's. `kind(of:)` decides in its own order, and that
+/// order matters: a group is a group whatever it contains, an adjustment
+/// layer's pixels are ignored, a text, shape or fill layer is the rendering of
+/// its description, and "embedded" is every layer whose pixels come from a
+/// retained original — an image source or a RAW master, embedded or linked.
+/// Everything else is a plain raster.
 enum LayerKindFilter: String, CaseIterable {
-    case raster, adjustment, text, shape, group, embedded
+    case raster, adjustment, text, shape, fill, group, embedded
 
     var displayName: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 
@@ -82,6 +82,7 @@ enum LayerKindFilter: String, CaseIterable {
         if doc.layerIsAdjustment(idx) { return .adjustment }
         if doc.textPayload(idx) != nil { return .text }
         if doc.shapePayload(idx) != nil { return .shape }
+        if doc.fillPayload(idx) != nil { return .fill }
         if doc.hasRetainedSource(idx) { return .embedded }
         return .raster
     }

@@ -492,8 +492,9 @@ extension AgentServer {
                     ],
                     "name": [
                         "type": "string",
-                        "description": "The layer's name (default Color Fill, Gradient Fill or "
-                            + "Pattern Fill).",
+                        "description": "Layer name, kept as given. Default: Color Fill, "
+                            + "Gradient Fill or Pattern Fill, or \"<name> 2\", \"<name> 3\"… "
+                            + "when a layer already carries it.",
                     ],
                     "document_id": docID,
                 ].merging(LayerInsertPosition.catalogProperties) { current, _ in current },

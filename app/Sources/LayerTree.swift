@@ -34,6 +34,9 @@ struct LayerRowModel {
     let isEmbeddedImage: Bool
     let isRawSource: Bool
     let isShape: Bool
+    /// A fill layer's kind as its meta line reads it ("color fill",
+    /// "gradient fill", "pattern fill"); nil on every other row.
+    let fillKind: String?
     let clipped: Bool
     let hasStyle: Bool
     let locks: LockFlags

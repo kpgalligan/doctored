@@ -95,25 +95,29 @@ extension EditorViewController {
         // The dialog was sized for the canvas it opened on; the commit's own
         // canvas is what the layer covers (`nativeArtwork` fits it).
         let below = document.activeLayerIndex
-        let name = FillLayer.layerName(for: payload)
+        let kind = FillLayer.layerName(for: payload)
         // Where the new entry lands is the CORE's answer, at both depths.
         let landing = LayerInsertPosition.above.landingIndex(in: doc, anchor: below)
         let masks = canvas.selection != nil
         guard let committed = inkedFill(payload, in: doc, replacing: nil) else { return }
         document.withUndoGroupDiscardingEmpty {
             let before = document.doc
-            document.applyEdit("New \(name) Layer", record: .addFillLayer(committed)) {
+            // Recorded as given, so the replayed layer carries the same name.
+            let name = before?.unusedLayerName(kind) ?? kind
+            document.applyEdit(
+                "New \(kind) Layer", record: .addFillLayer(committed, name: name)
+            ) {
                 try $0.addingArtworkLayer(above: below, .fill(committed), anchor: .zero, name: name)
             }
             guard document.doc !== before else { return }
             setActiveLayer(min(landing, document.doc.layerCount - 1))
             guard masks else { return }
-            addLayerMaskFromSelection(actionName: "New \(name) Layer")
+            addLayerMaskFromSelection(actionName: "New \(kind) Layer")
             guard committed.gradient?.alignWithLayer == true else { return }
             let idx = document.activeLayerIndex
+            // The layer just made is the active one, on replay too.
             document.applyEdit(
-                "New \(name) Layer",
-                record: .editFillLayer(committed, layer: document.doc.layerRef(idx))
+                "New \(kind) Layer", record: .editFillLayer(committed, layer: nil)
             ) {
                 try $0.rerenderingArtworkLayer(idx, .fill(committed), anchor: .zero)
             }

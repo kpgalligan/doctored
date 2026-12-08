@@ -124,7 +124,8 @@ final class PrecisionAdjustmentSession {
             guard !capture.quickMask else {
                 throw DoctoredCoreError(message: "Exit Quick Mask before adding a 16-bit adjustment layer.")
             }
-            operation = .add(name: op.displayName, adjustment: adjustment, opacity: 1,
+            operation = .add(name: capture.facade.unusedLayerName(op.displayName),
+                             adjustment: adjustment, opacity: 1,
                              anchor: capture.layer,
                              position: capture.facade.newEntryPosition(active: capture.layer))
         case .edit(let index, _): operation = .set(index: index, adjustment: adjustment)
@@ -427,7 +428,7 @@ final class PrecisionAdjustmentSession {
             case .destructive: record = SelectedAdjustment.record(filter: op.rawValue, params: params); index = nil
             case .create:
                 record = .addAdjustmentLayer(
-                    meta: meta, name: op.displayName,
+                    meta: meta, name: capture.facade.unusedLayerName(op.displayName),
                     position: capture.facade.newEntryPosition(active: capture.layer))
                 index = landing
             case .edit(let layer, _):

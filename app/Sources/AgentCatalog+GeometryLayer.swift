@@ -256,7 +256,11 @@ extension AgentServer {
                     + "left between them change their relative order).",
                 [
                     "layers": layerList("The layers to group."),
-                    "name": ["type": "string", "description": "Group name; default \"Group N\"."],
+                    "name": [
+                        "type": "string",
+                        "description": "Group name; default \"Group N\", the lowest N no "
+                            + "layer's name already uses.",
+                    ],
                     "document_id": docID,
                 ], required: ["layers"]),
             tool(

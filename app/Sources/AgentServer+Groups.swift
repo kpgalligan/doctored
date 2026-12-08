@@ -427,7 +427,7 @@ extension AgentServer {
         let document = try target(a)
         guard let doc = document.doc else { throw ToolError(message: "Document has no image") }
         let indices = try layerIndices(a, document)
-        let name = stringArg(a, "name") ?? "Group \(doc.layerTree.topLevel().count + 1)"
+        let name = stringArg(a, "name") ?? doc.unusedGroupName()
         let tree = doc.layerTree
         guard Set(indices.map { tree.parent(of: $0) }).count <= 1 else {
             throw ToolError(message: Self.groupingRefusal)

@@ -755,6 +755,8 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
             metaLabel.stringValue = "text"
         } else if isShape {
             metaLabel.stringValue = "shape"
+        } else if let fill = model.fillKind {
+            metaLabel.stringValue = fill
         } else if model.isGroup {
             // A group has no pixel rect of its own, so it reports what it
             // holds instead — which is what a COLLAPSED group most needs to

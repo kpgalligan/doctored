@@ -1343,7 +1343,7 @@ final class AgentServer {
         guard let meta = AdjustmentLayerPayload(op: op, params: params).json() else {
             throw ToolError(message: "Could not encode the adjustment parameters")
         }
-        let name = stringArg(a, "name") ?? op.displayName
+        let name = stringArg(a, "name") ?? document.doc?.unusedLayerName(op.displayName) ?? op.displayName
         // `position` / `layer` (AgentServer+Adjustments.insertionArguments),
         // passed to BOTH depths: the core owns the slot rule.
         let placement = try insertionArguments(a, document: document)

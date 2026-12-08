@@ -392,6 +392,7 @@ Detail belongs in the source file's own header comment.
 - `PrecisionLayerVia.swift` — Layer Via Copy/Cut at 16 bits and 32-bit float: the typed `layer_via` request, the ⌘J/⇧⌘J canvas action and the MCP branch.
 - `PrecisionOpacityDrag.swift` / `EditorViewController+OpacityDrag.swift` — the Layers panel's opacity drag on a typed document: one capture, one builder for preview and commit; the controller half.
 - `LayerInsertion.swift` — `LayerInsertPosition` is the host side of the CORE's one slot rule (`core/src/layer_insert.rs`, whose module doc IS the rule).
+- `LayerNaming.swift` — a new group's default name ("Group N") and an adjustment or fill layer's (its kind, then "<kind> 2"…): the lowest number no entry carries, for UI and MCP.
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.
 - `PrecisionStrokeCoverage.swift` / `EditorViewController+PrecisionPaint.swift` — typed scalar drawing, shared with MCP.
 - `ExportWorkspace.swift` / `ExportWorkspaceSheetController.swift` / `ExportPresetSheets.swift` — File ▸ Export As's scoped sheet, Export Again's prefill (⌥⇧⌘W) and Quick Export (⌥⌘E).

@@ -153,8 +153,9 @@ extension AgentServer {
                  + "index, id, name, kind, label and depth.",
                  ["name": ["type": "string", "description": "Name substring."],
                   "kind": ["type": "string", "enum": LayerKindFilter.allCases.map(\.rawValue),
-                           "description": "raster, adjustment, text, shape, group, or embedded "
-                               + "(a camera RAW layer)."],
+                           "description": "raster, adjustment, text, shape, fill (a solid "
+                               + "colour, gradient or pattern fill layer), group, or embedded "
+                               + "(an image source or a camera RAW layer)."],
                   "label": label, "document_id": Self.docIDProperty]),
         ]
     }

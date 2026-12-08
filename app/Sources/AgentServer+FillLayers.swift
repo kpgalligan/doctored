@@ -63,7 +63,7 @@ extension AgentServer {
         default:
             throw ToolError(message: "kind must be solid, gradient or pattern (got \"\(kind)\")")
         }
-        let name = stringArg(a, "name") ?? FillLayer.layerName(for: payload)
+        let name = stringArg(a, "name") ?? doc.unusedLayerName(FillLayer.layerName(for: payload))
         let placement = try insertionArguments(a, document: document)
         let below = placement.anchor
         let landing = placement.position.landingIndex(in: doc, anchor: below)
@@ -499,10 +499,12 @@ extension AgentServer {
 
 extension Array where Element == ActionStep {
     /// Layer ▸ New Fill Layer's commit, from the payload the layer renders
-    /// from: `add_fill_layer` above the active layer.
-    static func addFillLayer(_ payload: FillLayerPayload) -> [ActionStep] {
+    /// from: `add_fill_layer` above the active layer, under the name the
+    /// commit gave it, so a later step naming the layer finds it on replay.
+    static func addFillLayer(_ payload: FillLayerPayload, name: String) -> [ActionStep] {
         var arguments = fillArguments(payload)
         arguments["kind"] = payload.fill
+        arguments["name"] = name
         return [ActionStep(tool: "add_fill_layer", arguments: arguments,
                            note: "Layer ▸ New Fill Layer")]
     }

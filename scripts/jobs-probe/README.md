@@ -1656,6 +1656,40 @@ History name (New Hue/Saturation Layer, Edit Levels Layer), and an unmapped filt
 no op and Auto Tone as before (Apply Filter: nonesuch, Edit Adjustment Layer, Auto Tone); Repeat
 Last over Black & White must read `Repeat “Black & White”`. No window or document is opened.
 
+`layer_default_names.swift`'s "layer default names" requires, on a five-leaf byte document, UI
+New Group to name the first group Group 1, MCP `group_layers` with no name Group 2, and New Group
+after Group 1 is renamed Group 1 again; UI New Invert Layer and the Hue/Saturation, Curves, Levels
+and Posterize sheets' Apply, each twice, to name the second layer "<name> 2"; MCP
+`add_adjustment_layer` beside two Hue/Saturation layers to reply Hue/Saturation 3, an explicit
+name to be kept verbatim, and New Invert Layer after Invert is renamed to take Invert; MCP
+`add_fill_layer` solid twice to give Color Fill and Color Fill 2 and New Fill Layer ▸ Solid Color's
+Apply Color Fill 3. On a 16-bit document and a byte document converted to Grayscale, the groups
+(16-bit), MCP Levels twice (the reply's `name` too) and UI New Invert Layer twice must give the base
+name, then "<name> 2". Recorded on a byte document already holding Hue/Saturation, Group 1 and
+Gradient Fill with a selection, the Hue/Saturation sheet's Apply, a click on another row and on the
+new layer's row, New Group and an aligned New Gradient Fill Layer must record
+`add_adjustment_layer` named Hue/Saturation 2, `set_active_layer` naming it, `group_layers` named
+Group 2, `add_fill_layer` named Gradient Fill 2 and `edit_fill_layer` on the active layer, and
+`ActionPlayer.run` of those steps on a fresh document with the same selection must fail no step
+and leave Hue/Saturation 2, Group 2 and Gradient Fill 2 in it.
+
+`layers_panel_filter.swift` reads the Layers panel's private count label by reflection and its
+controls by accessibility identifier. "layers panel count" requires, on a byte document with three
+grouped ellipse shape layers and a text layer MATCH DAY on top and active, the count "5 layers"
+with no tooltip; the Shape kind "Filtered 3 of 5" over "editing MATCH DAY", its tooltip naming
+MATCH DAY as the layer the blend mode, Opacity and the Layer menu act on; after a click on a shape
+row "Filtered 3 of 5" alone; the Group kind "Filtered 0 of 5" over "1 group · editing <that
+shape>"; and All Kinds "5 layers" with no tooltip. "layers panel fill kind" requires
+`find_layers` kind fill to list exactly a solid and a gradient fill layer, each `"kind": "fill"`,
+and kind raster neither; the kind pop-up to read All Kinds, Raster, Adjustment, Text, Shape, Fill,
+Group, Embedded; its Fill to list exactly those two rows, whose meta lines read color fill and
+gradient fill; and `find_layers` kind fill on a 16-bit document to list its one fill layer.
+"layers panel filter row" requires, of a standalone panel as the content of a never-shown
+borderless window at content widths 304 and 240 with the Shape kind on, the name field's text
+rect to be at least as wide as Filter by name in its font, both pop-ups at their fitting width,
+the field and pop-ups inside the panel without overlapping, every footer button at least 29.5 pt
+wide, and at 304 the count's first line to fit its label, which stands at most 36 pt tall.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

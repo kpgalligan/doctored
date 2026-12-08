@@ -21,8 +21,8 @@ EditorViewController+Groups.swift, +Arrange.swift, +Locks.swift, +ToolOptions.sw
   union's edge or centre; Distribute keeps the outer two and makes the gaps equal (3+ layers).
   The bar spans the window, so at 1280 pt both clusters show before More.
 - The footer's folder button, New Group (`groupLayers`, also Layer > New Group, ⌘G), wraps the
-  selected layers in a group named "Group N", N one more than the panel's top-level entries
-  (so this document's first group is Group 6), and makes the group active; a contiguous
+  selected layers in a group named "Group N", N the lowest number no layer's name uses
+  (so this document's first group is Group 1), and makes the group active; a contiguous
   selection is grouped without a note. The group's chevron (`DisclosureView`) folds its rows
   away; the panel's Opacity slider (`{"slider": "OPACITY"}`, 0-1) acts on the whole selection,
   here the group, so its children fade together.
@@ -30,10 +30,11 @@ EditorViewController+Groups.swift, +Arrange.swift, +Locks.swift, +ToolOptions.sw
   open padlock (a closed one for Lock All). A Move drag on a position-locked layer is refused at
   the press with an app-modal alert naming the layer (`refuseLockedEdit`: "Layer “MATCH DAY” has
   its position locked."), so the story shows alerts (`alerts: show`) and clicks its OK.
-- The filter bar under Opacity: a name field ("Filter by name"), a kind pop-up (All Kinds,
-  Raster, Adjustment, Text, Shape, Group, Embedded) and a label pop-up. A filter never changes
-  the document: while one is active the panel lists every match, a closed group's children
-  included, and the count reads "Filtered N of M" (entries, the group counted).
+- The filter bar under Opacity: a name field ("Filter by name") over a kind pop-up (All Kinds,
+  Raster, Adjustment, Text, Shape, Fill, Group, Embedded) and a label pop-up. A filter never
+  changes the document: while one is active the panel lists every match, a closed group's
+  children included, and the count reads "Filtered N of M" (layers; matching group rows and
+  the active layer, when the filter hides its row, on a second line).
 
 Four targets this story names came with it (DV-22): `{"disclosure": name}`, the chevron of
 the group row with that name, and the ids `layers.group` (the footer's New Group button),
@@ -45,7 +46,7 @@ above y 1450, where the circles and the title sit. Checked over MCP in a backgro
 a renamed copy of the Release app (2026-12-06): the setup takes about 1 s (the title 0.45 s; it
 lands at x 896-2296, y 238-418); align_layers vertical_center puts the three circles at y
 730-1170 (0.13 s), distribute_layers horizontal moves Yellow from x 1020 to 1400 (0.07 s),
-group_layers names the group Group 6 (0.07 s), each opacity write on the group re-composites in
+group_layers groups the circles (0.07 s), each opacity write on the group re-composites in
 0.09-0.14 s, and move_layers on the position-locked title is refused by name.
 """
 
@@ -58,7 +59,7 @@ CIRCLES = [("Red", "#E63946", 420, 560), ("Yellow", "#F4C430", 1020, 900),
            ("Teal", "#2A9D8F", 2380, 640)]
 TITLE = {"text": "MATCH DAY", "font": "Helvetica Neue", "weight": 9, "size": 240,
          "color": "#1D3557", "x": 880, "y": 180}
-GROUP = "Group 6"  # New Group's name: five entries at the top level before it
+GROUP = "Group 1"  # New Group's name: the document's first group
 
 
 def setup():

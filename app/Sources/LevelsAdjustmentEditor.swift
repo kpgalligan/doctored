@@ -661,16 +661,17 @@ final class LevelsAdjustmentEditor: NSViewController {
             // dialog was open (an agent's) survives.
             let below = document.activeLayerIndex
             let before = document.doc
+            let layerName = before?.unusedLayerName(name) ?? name
             // An active GROUP takes the new entry as its top child,
             // so the core answers where it went (§4.5).
             let landing = before?.newEntryLandingIndex(active: below) ?? below + 1
             document.applyEdit(
                 "New \(name) Layer", record: .addAdjustmentLayer(
-                    meta: meta, name: name,
+                    meta: meta, name: layerName,
                     position: before?.newEntryPosition(active: below) ?? .above)
             ) {
                 $0.addingAdjustmentLayer(
-                    active: below, name: name, meta: meta, selection: selection)
+                    active: below, name: layerName, meta: meta, selection: selection)
             }
             guard document.doc !== before, let doc = document.doc else { return }
             onCommitted?(min(landing, doc.layerCount - 1))

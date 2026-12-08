@@ -146,10 +146,15 @@ extension AgentServer {
         }
         let changed = try capture.publish(result, to: document, name: "\(op.displayName) (16-bit)")
         if index == nil, changed { document.activeLayerIndex = min(landing, document.doc.layerCount - 1) }
-        return try jsonResult(["ok": true, "changed": changed, "layer": index ?? document.activeLayerIndex,
-                               "op": op.rawValue, "position": position.rawValue,
-                               "evaluation": PrecisionAdjustment.evaluation,
-                               // #1: a CMYK document's Levels/Curves layer acts on ink.
-                               "storage": capture.source.isCmyk ? "cmyka16_unorm" : "rgba16_unorm"])
+        var reply: [String: Any] = [
+            "ok": true, "changed": changed, "layer": index ?? document.activeLayerIndex,
+            "op": op.rawValue, "position": position.rawValue,
+            "evaluation": PrecisionAdjustment.evaluation,
+            // #1: a CMYK document's Levels/Curves layer acts on ink.
+            "storage": capture.source.isCmyk ? "cmyka16_unorm" : "rgba16_unorm",
+        ]
+        // The name the added layer took, as the byte reply carries it.
+        if index == nil { reply["name"] = name ?? op.displayName }
+        return try jsonResult(reply)
     }
 }

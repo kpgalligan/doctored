@@ -35,10 +35,10 @@ extension EditorViewController {
             return
         }
         let indices = document.selectedLayerIndices
-        // The same default `group_layers` uses, and the same shape
-        // `newLayer` names a layer with: a count of what the panel shows at
-        // the top level, so the number reads as "the next one".
-        let name = "Group \(doc.layerTree.topLevel().count + 1)"
+        // The same default `group_layers` uses: the lowest "Group N" no
+        // entry's name already carries (`LayerNaming.swift`). It is recorded
+        // as is, so a later step naming the group finds it on replay.
+        let name = doc.unusedGroupName()
         var report: (group: Int, cleared: [Int], reordered: [Int])?
         document.applyEdit("Group Layers", record: .groupLayers(name: name)) { doc in
             guard let result = try doc.groupLayers(indices, name: name) else { return nil }

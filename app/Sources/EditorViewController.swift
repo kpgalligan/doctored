@@ -1911,14 +1911,15 @@ final class EditorViewController: NSViewController {
         }
         let below = document.activeLayerIndex
         let before = document.doc
+        let name = before?.unusedLayerName(op.displayName) ?? op.displayName
         let landing = before?.newEntryLandingIndex(active: below) ?? below + 1
         document.applyEdit(
             "New \(op.displayName) Layer",
-            record: .addAdjustmentLayer(meta: meta, name: op.displayName,
+            record: .addAdjustmentLayer(meta: meta, name: name,
                                         position: before?.newEntryPosition(active: below) ?? .above)
         ) {
             $0.addingAdjustmentLayer(
-                active: below, name: op.displayName, meta: meta, selection: selection)
+                active: below, name: name, meta: meta, selection: selection)
         }
         guard document.doc !== before else { return }
         didCommitAdjustmentLayer(min(landing, document.doc.layerCount - 1))

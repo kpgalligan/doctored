@@ -321,19 +321,33 @@ final class LayersPanelViewController: NSViewController {
         labelPopup.target = self
         labelPopup.action = #selector(filterChanged(_:))
 
-        let filterRow = NSStackView(views: [searchField, kindPopup, labelPopup])
+        // Two rows: the name field on its own over the two pop-ups sharing
+        // the width, so a narrow panel never cuts the field's placeholder
+        // and each pop-up keeps room for its longest item.
+        let popupRow = NSStackView(views: [kindPopup, labelPopup])
+        popupRow.orientation = .horizontal
+        popupRow.spacing = 4
+        popupRow.distribution = .fillEqually
+        let filterRow = NSStackView(views: [searchField, popupRow])
         filterRow.translatesAutoresizingMaskIntoConstraints = false
-        filterRow.orientation = .horizontal
+        filterRow.orientation = .vertical
+        filterRow.alignment = .leading
         filterRow.spacing = 4
         filterRow.distribution = .fill
-        searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        kindPopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        labelPopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        for row in [searchField, popupRow] as [NSView] {
+            row.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            row.widthAnchor.constraint(equalTo: filterRow.widthAnchor).isActive = true
+        }
 
         layerCountLabel.translatesAutoresizingMaskIntoConstraints = false
         layerCountLabel.font = DS.mono(10)
         layerCountLabel.textColor = DS.textFaint
         layerCountLabel.alignment = .right
+        // Two lines at most: the count, then what a filter leaves unsaid
+        // (`updateLayerCount`). It gives way before the footer's buttons do.
+        layerCountLabel.maximumNumberOfLines = 2
+        layerCountLabel.lineBreakMode = .byTruncatingTail
+        layerCountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let footerSeparator = NSView()
         footerSeparator.translatesAutoresizingMaskIntoConstraints = false
@@ -394,7 +408,6 @@ final class LayersPanelViewController: NSViewController {
             filterRow.topAnchor.constraint(equalTo: opacitySlider.bottomAnchor, constant: 10),
             filterRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             filterRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            filterRow.heightAnchor.constraint(equalToConstant: 22),
 
             tableScroll.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: 8),
             tableScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -617,6 +630,7 @@ final class LayersPanelViewController: NSViewController {
                 isEmbeddedImage: doc.hasRetainedSource(idx),
                 isRawSource: doc.hasRetainedRawSource(idx),
                 isShape: doc.shapePayload(idx) != nil,
+                fillKind: doc.fillPayload(idx).map { FillLayer.layerName(for: $0).lowercased() },
                 clipped: doc.layerClipped(idx),
                 // One bool FFI call per row — no style JSON copy or decode
                 // on the reload path.
@@ -723,20 +737,45 @@ final class LayersPanelViewController: NSViewController {
         }
     }
 
-    /// Counts LEAF layers, not entries: a group is a container, and telling
-    /// the user a two-layer document has three "layers" because one of them
-    /// is a folder would be wrong.
+    /// Counts LEAF layers, not entries, filtered or not: a group is a
+    /// container, and telling the user a two-layer document has three
+    /// "layers" because one of them is a folder would be wrong.
+    ///
+    /// A filtered panel says so, as "Filtered S of N": S the leaf rows it
+    /// shows, N the document's leaves, the same total the unfiltered count
+    /// reads, so S can never pass N. Group rows are counted apart on a second
+    /// line, which also names the active layer when the filter hides its row:
+    /// the header and the Layer menu still act on it, and nothing else on
+    /// screen would say which layer that is.
     private func updateLayerCount() {
         let count = tree.pixelLayerCount
+        let total = count == 1 ? "1 layer" : "\(count) layers"
         guard filter.isActive else {
-            layerCountLabel.stringValue = count == 1 ? "1 layer" : "\(count) layers"
+            layerCountLabel.stringValue = total
+            layerCountLabel.toolTip = nil
             return
         }
-        // A filtered panel says so: a count that looked like the document's
-        // would read as "layers disappeared". Both halves count ENTRIES, not
-        // leaves — `rows` holds group rows too, so `pixelLayerCount` as the
-        // denominator could print "3 of 1".
-        layerCountLabel.stringValue = "Filtered \(rows.count) of \(tree.count)"
+        let groups = rows.filter(\.isGroup).count
+        let shown = rows.count - groups
+        var hidden: String?
+        if let document, row(forLayerIndex: document.activeLayerIndex) == nil {
+            hidden = document.doc?.layerInfo(document.activeLayerIndex)?.name
+        }
+        let groupText = groups == 1 ? "1 group" : "\(groups) groups"
+        var extras: [String] = []
+        if groups > 0 { extras.append(groupText) }
+        if let hidden { extras.append("editing \(hidden)") }
+        var text = "Filtered \(shown) of \(count)"
+        if !extras.isEmpty { text += "\n" + extras.joined(separator: " · ") }
+        layerCountLabel.stringValue = text
+        var tip = "\(shown) of the document's \(total) match the filter"
+        if groups > 0 { tip += ", and \(groupText)" }
+        tip += "."
+        if let hidden {
+            tip += " The blend mode, Opacity and the Layer menu act on “\(hidden)”, which the "
+                + "filter hides."
+        }
+        layerCountLabel.toolTip = tip
     }
 
     /// The filter bar's one action. It changes no document — only which rows

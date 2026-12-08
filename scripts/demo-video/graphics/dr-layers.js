@@ -133,7 +133,7 @@ const ROW = {
   Yellow: { name: "Yellow", kind: "shape", thumb: "circle", colour: "#F4C430" },
   Red:    { name: "Red", kind: "shape", thumb: "circle", colour: "#E63946" },
   back:   { name: "Background", kind: "3264 × 2448", thumb: "photo" },
-  group:  { name: "Group 6", kind: "group · 3 items", thumb: "group" },
+  group:  { name: "Group 1", kind: "group · 3 items", thumb: "group" },
 };
 const mk = (base, over) => Object.assign({ depth: 0, selected: 0, opacity: 1, chevron: null }, base, over);
 
@@ -195,7 +195,7 @@ function filterStage(T, ease, frame) {
       mk(ROW.Yellow, { slot: 1, depth: 1, opacity: k * (1 - n) }),
       mk(ROW.Red, { slot: lerp(2, 0, n), depth: 1, opacity: k }),
     ];
-    const count = n > 0.5 ? "Filtered 1 of 6" : k > 0.5 ? "Filtered 3 of 6" : "5 layers";
+    const count = n > 0.5 ? "Filtered 1 of 5" : k > 0.5 ? "Filtered 3 of 5" : "5 layers";
     return { spots, title: 1, rows, count, header: "filter", kind: k > 0.5 ? "Shape" : "All Kinds",
              kindLit: ease(mKind - 0.02, mKind) * (1 - ease(mKind + 0.12, mKind + 0.16)),
              query: "red".slice(0, typed), same: ease(mSame, mSame + 0.05) };
