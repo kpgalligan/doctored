@@ -17,7 +17,9 @@ extension AgentServer {
             "disc whose radius grows with their distance from the focal plane. The focus is the ",
             "subject (focus_subject, Vision's subject mask, the default), a focal point (focal_x, ",
             "focal_y in canvas px, which turns focus_subject off unless it is given), or ",
-            "focal_distance. focal_range keeps a band of depth sharp; haze lightens far pixels; ",
+            "focal_distance. focal_range keeps a share of the depth on each side of the focus sharp, ",
+            "and the nearest and farthest depth blur at full blur_strength; with focus_subject the ",
+            "subject is left out of the blur around it; haze lightens far pixels; ",
             "warmth, brightness and saturation grade the result; grain adds film grain; ",
             "depth_map_only writes the depth map as grey (near is white) instead. output new_layer ",
             "writes a copy of the layer above it, named \"<name> Depth Blur\". One undo step; writes ",
@@ -41,7 +43,7 @@ extension AgentServer {
         ]
         let notes: [String: String] = [
             "focal_distance": "The focal depth when there is no subject or point, 0 nearest",
-            "focal_range": "The band of depth around the focus kept sharp",
+            "focal_range": "The share of the depth on each side of the focus kept sharp",
             "blur_strength": "How strong the blur is",
             "haze": "Lightens pixels by their depth",
             "warmth": "Warms (positive) or cools the result",

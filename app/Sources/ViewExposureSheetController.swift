@@ -62,6 +62,7 @@ final class ViewExposureSheetController: NSObject {
 
         slider.minValue = ViewExposure.sliderRange.lowerBound
         slider.maxValue = ViewExposure.sliderRange.upperBound
+        zeroCentred(slider)
         slider.doubleValue = start
         slider.target = self
         slider.action = #selector(sliderChanged(_:))

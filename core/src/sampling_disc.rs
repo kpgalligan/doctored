@@ -11,13 +11,18 @@
 //! `2R + 1` rows (`R` the largest radius), each extended `R` columns past both
 //! plane edges with the edge pixel, so a span never needs a clamp of its own.
 //!
-//! Each pixel `q` carries a weight `w(q)`, and the mean is `Σ w·P / Σ w` with
-//! `P` the premultiplied sample. Without a highlight `w = 1`: a plain disc
-//! mean, which is all Tilt-Shift uses. Lens Blur's specular highlights are
-//! `w = 1 + (brightness/100) · LENS_HIGHLIGHT_GAIN · clamp((Y − t) / max(1 − t,
-//! 1/255), 0, 1)`, `t = threshold/255`, `Y` the luma (`blend::LUMA_*`) of the
-//! PREMULTIPLIED colour: for an opaque pixel that is its own luma, and a
-//! transparent pixel, whose stored colour is latent, weighs exactly 1.
+//! Each pixel `q` carries a weight `w(q)` ([`DiscWeight`]), and the mean is
+//! `Σ w·P / Σ w` with `P` the premultiplied sample. `Even` is `w = 1`: a plain
+//! disc mean, which is all Tilt-Shift uses. Lens Blur's specular highlights
+//! (`Highlight`) are `w = 1 + (brightness/100) · LENS_HIGHLIGHT_GAIN ·
+//! clamp((Y − t) / max(1 − t, 1/255), 0, 1)`, `t = threshold/255`, `Y` the luma
+//! (`blend::LUMA_*`) of the PREMULTIPLIED colour: for an opaque pixel that is its
+//! own luma, and a transparent pixel, whose stored colour is latent, weighs
+//! exactly 1. Depth Blur's held subject (`Held`) is the caller's per-pixel
+//! weight in 0…1, so a held pixel adds nothing to its neighbours' discs. A disc
+//! (`r ≥ 1`) whose weights sum below [`HELD_WEIGHT_FLOOR`] (only `Held` can
+//! weigh that little) gives the centre's own premultiplied sample, as `r = 0`
+//! does, rather than dividing by nothing.
 //!
 //! A fractional radius `ρ` is `lerp(mean(D_⌊ρ⌋), mean(D_⌈ρ⌉), frac ρ)`, so a
 //! radius field that varies smoothly (Tilt-Shift's transition) gives a result
@@ -48,6 +53,22 @@ pub(crate) const LENS_HIGHLIGHT_GAIN: f64 = 8.0;
 ///   8-bit: E 852,771,440 / 843,301,464 / 843,203,160 against 1,020,000,000 +
 ///   71,427,794 retained (1.280×; the focus band's tiles stay shared).
 const DISC_BYTES_PER_PIXEL: u64 = 16;
+
+/// The summed weight below which a disc has nothing to average (module doc):
+/// far below one pixel at full weight, and far above the rounding a prefix
+/// difference of exact zeros could leave.
+const HELD_WEIGHT_FLOOR: f64 = 1e-6;
+
+/// How each source pixel weighs in the disc mean (module doc).
+pub(crate) enum DiscWeight<'a> {
+    /// Every pixel 1: the plain disc mean.
+    Even,
+    /// Lens Blur's specular highlights: `brightness` 0..=100, `threshold` in
+    /// 8-bit levels 0..=255.
+    Highlight { brightness: f64, threshold: f64 },
+    /// Plane pixel `i`'s weight, clamped to 0…1 (NaN weighs 0).
+    Held(&'a dyn Fn(usize) -> f64),
+}
 
 /// One prefix-sum entry: the four weighted premultiplied channels, then the
 /// weight.
@@ -89,10 +110,9 @@ pub(crate) fn disc_plan(
 /// radius `radius_at(x, y)` (clamped to `0..=max_radius`; a non-finite radius
 /// is 0), below `alpha_floor` of alpha transparent black (`box_plane`'s
 /// floor: half a 16-bit code at 8 and 16 bits, 2^-24 in a float layer;
-/// `filter_kernels::SampleRange::alpha_floor`). `highlight` is Lens Blur's
-/// `(brightness 0..=100, threshold in 8-bit
-/// levels 0..=255)`, or `None` for the unweighted mean. `ops_spatial`'s Box
-/// Blur combine turns the result back to straight samples.
+/// `filter_kernels::SampleRange::alpha_floor`). `weight` is each source
+/// pixel's [`DiscWeight`]. `ops_spatial`'s Box Blur combine turns the result
+/// back to straight samples.
 ///
 /// In a float layer the highlight weight keeps its formula on the stored
 /// LINEAR luma with `t = threshold / 255`: the ramp is clamped to 0…1, so a
@@ -104,7 +124,7 @@ pub(crate) fn disc_plane(
     dimensions: (u32, u32),
     radius_at: impl Fn(usize, usize) -> f64,
     max_radius: u32,
-    highlight: Option<(f64, f64)>,
+    weight: DiscWeight<'_>,
     alpha_floor: f64,
     job: JobContext<'_>,
 ) -> Result<Vec<[f32; 4]>, String> {
@@ -126,17 +146,33 @@ pub(crate) fn disc_plane(
             });
         }
     }
-    let weight = |p: [f32; 4]| -> f64 {
-        let Some((brightness, threshold)) = highlight else {
-            return 1.0;
-        };
-        let y = f64::from(LUMA_R) * f64::from(p[0])
-            + f64::from(LUMA_G) * f64::from(p[1])
-            + f64::from(LUMA_B) * f64::from(p[2]);
-        let t = threshold / 255.0;
-        1.0 + brightness / 100.0
-            * LENS_HIGHLIGHT_GAIN
-            * ((y - t) / (1.0 - t).max(1.0 / 255.0)).clamp(0.0, 1.0)
+    // Source pixel `i`'s weight, its premultiplied sample `p`.
+    let weigh = |i: usize, p: [f32; 4]| -> f64 {
+        match weight {
+            DiscWeight::Even => 1.0,
+            DiscWeight::Highlight {
+                brightness,
+                threshold,
+            } => {
+                let y = f64::from(LUMA_R) * f64::from(p[0])
+                    + f64::from(LUMA_G) * f64::from(p[1])
+                    + f64::from(LUMA_B) * f64::from(p[2]);
+                let t = threshold / 255.0;
+                1.0 + brightness / 100.0
+                    * LENS_HIGHLIGHT_GAIN
+                    * ((y - t) / (1.0 - t).max(1.0 / 255.0)).clamp(0.0, 1.0)
+            }
+            DiscWeight::Held(held) => {
+                let k = held(i);
+                // A NaN weighs 0 rather than poisoning the rest of its row's
+                // prefix sums.
+                if k.is_nan() {
+                    0.0
+                } else {
+                    k.clamp(0.0, 1.0)
+                }
+            }
+        }
     };
     let mut ring: Vec<Sums> = reserved_vec(rows * stride)?;
     ring.resize(rows * stride, [0.0; 5]);
@@ -152,7 +188,7 @@ pub(crate) fn disc_plane(
             for j in 0..stride - 1 {
                 let x = (j as i64 - reach as i64).clamp(0, w as i64 - 1) as usize;
                 let p = premultiplied(read(loaded * w + x));
-                let k = weight(p);
+                let k = weigh(loaded * w + x, p);
                 for c in 0..4 {
                     running[c] += k * f64::from(p[c]);
                 }
@@ -174,6 +210,9 @@ pub(crate) fn disc_plane(
                 for c in 0..5 {
                     acc[c] += high[c] - low[c];
                 }
+            }
+            if acc[4] < HELD_WEIGHT_FLOOR {
+                return premultiplied(read(y * w + x)).map(f64::from);
             }
             std::array::from_fn(|c| acc[c] / acc[4])
         };

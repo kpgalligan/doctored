@@ -73,13 +73,18 @@ final class PrecisionAdjustmentSession {
         }
     }
 
+    /// Whether `prepareProxy` set up a proxy stage.
+    var isProxied: Bool { proxyLoader != nil }
+
     /// Builds the downscaled proxy source once, off main. A no-op unless
     /// this is a destructive edit of a raster layer's pixels (not a scalar
-    /// target, not Quick Mask, not 32-bit float) on a canvas above 4 MP.
-    func prepareProxy() {
+    /// target, not Quick Mask, not 32-bit float) on a canvas above
+    /// `minCanvasPixels` (4 MP unless a costlier kernel passes its own).
+    func prepareProxy(minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
         guard proxyLoader == nil, case .destructive = mode, scalar == nil, capture.target == .layer,
               !capture.quickMask, !capture.facade.isFloat, !capture.source.isCmyk,
-              let scale = ProxyScale(width: capture.facade.width, height: capture.facade.height) else { return }
+              let scale = ProxyScale(width: capture.facade.width, height: capture.facade.height,
+                                     minCanvasPixels: minCanvasPixels) else { return }
         let capture = capture
         proxyLoader = ProxySourceLoader(build: { try PrecisionProxySource(capture, scale: scale) },
                                         onReady: { [weak self] in self?.proxyReady() })

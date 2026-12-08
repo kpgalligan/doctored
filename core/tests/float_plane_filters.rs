@@ -582,7 +582,9 @@ fn the_layer_only_filters_refuse_by_name_on_every_plane() {
     let d = subject();
     let stroke = json!({"tool": "forward_warp", "size": 8.0, "strength": 1.0, "density": 1,
         "points": [[6, 6], [12, 9]]});
-    let samples: Vec<f64> = (0..W * H).map(|i| f64::from(i % 97) / 96.0).collect();
+    // Base64 of the little-endian binary32 values 0, 1, 0, 1, 0, 1 (24 bytes,
+    // so copies concatenate), repeated over W × H.
+    let samples = "AAAAAAAAgD8AAAAAAACAPwAAAAAAAIA/".repeat((W * H / 6) as usize);
     let depth = json!({"width": W, "height": H, "samples": samples, "frame": [0, 0, W, H]});
     let cases = [
         ("liquify", json!({"strokes": [stroke]}), LIQUIFY),

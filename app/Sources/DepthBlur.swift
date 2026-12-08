@@ -132,12 +132,27 @@ struct DepthBlurSettings: Equatable {
 }
 
 /// The model's answer for one capture: the depth over `frame` and, when asked, Vision's subject
-/// at the depth's size.
+/// at the depth's size, each encoded once for the core request.
 struct DepthBlurInput {
     /// Canvas pixels: the selection's bounds on the layer, else the layer on the canvas.
     let frame: CGRect
     let depth: DepthMap
     let subject: [UInt8]?
+    /// The request's `depth.samples`: base64 of each sample's little-endian binary32, the raw
+    /// model output (the kernel normalizes it), made once per capture so a preview request
+    /// re-sends the same string.
+    let encodedSamples: String
+    /// The request's `depth.subject`: base64 of the mask's bytes, made once per capture.
+    let encodedSubject: String?
+
+    init(frame: CGRect, depth: DepthMap, subject: [UInt8]?) {
+        self.frame = frame
+        self.depth = depth
+        self.subject = subject
+        encodedSamples = depth.samples.map { $0.bitPattern.littleEndian }
+            .withUnsafeBytes { Data($0) }.base64EncodedString()
+        encodedSubject = subject.map { Data($0).base64EncodedString() }
+    }
 
     /// The depth `D = 1 − n` at depth-map index `i`, `n` the min/max-normalized sample.
     private func depthValue(_ i: Int, low: Float, span: Float) -> Double {
@@ -184,6 +199,11 @@ enum DepthBlurRun {
     /// canvas-sized 8-bit display and its `CGImage` (4 + 4), both held while the model runs.
     /// The record is on `ModelCatalogEntry.inferenceBytes`.
     static let captureBytesPerPixel: UInt64 = 8
+    /// The sheet's preview gets a proxy stage above 1 MP rather than the shared 4 MP
+    /// (`ProxyScale.minCanvasPixels`): the exact stage runs two full-resolution guided-filter
+    /// passes (the depth and the subject) and a disc whose radius grows with the long side,
+    /// far costlier per pixel than the other proxied filters, so a 3–4 MP photo needs one too.
+    static let proxyMinCanvasPixels = 1_048_576
 
     /// The catalogue's depth model, when it is ready in the store.
     static var readyModel: (entry: ModelCatalogEntry, compiled: URL)? {
@@ -262,20 +282,13 @@ enum DepthBlurRun {
         let bottom = Double(input.frame.maxY - layerOrigin.y) / factor
         let x0 = max(0, Int(x.rounded(.up))), y0 = max(0, Int(y.rounded(.up)))
         let w = max(1, Int(right.rounded(.down)) - x0), h = max(1, Int(bottom.rounded(.down)) - y0)
-        let samples = input.depth.samples
-        let low = samples.min() ?? 0, high = samples.max() ?? 0
-        // Normalized here and written at five decimals, so a 518 × 392 map stays about 1.6 MB
-        // of JSON; the kernel normalizes again and refuses a map with no range.
-        let span = high - low
-        let normalized: [Double] = span > 1e-6
-            ? samples.map { (Double(($0 - low) / span) * 100_000).rounded() / 100_000 } : samples.map(Double.init)
         var depth: [String: Any] = [
             "width": input.depth.width, "height": input.depth.height,
-            "samples": normalized, "frame": [x0, y0, w, h],
+            "samples": input.encodedSamples, "frame": [x0, y0, w, h],
         ]
         // Only when the settings use it: the kernel holds every masked pixel sharp, so a mask
         // sent with Focus Subject off would differ from the recorded step's replay, which sends none.
-        if s.focusSubject, let subject = input.subject { depth["subject"] = subject.map(Int.init) }
+        if s.focusSubject, let subject = input.encodedSubject { depth["subject"] = subject }
         var params: [String: Any] = [
             "focus_subject": s.focusSubject, "depth_map_only": s.depthMapOnly, "depth": depth,
         ]

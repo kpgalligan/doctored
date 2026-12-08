@@ -1,6 +1,7 @@
 import AppKit
 
-// This file holds `ProxyScale` (over 4 MP: `k = ceil(sqrt(W·H / 262,144))`, proxy `W/k × H/k`),
+// This file holds `ProxyScale` (over 4 MP, or a costlier kernel's own `minCanvasPixels`, such as
+// Depth Blur's 1 MP: `k = ceil(sqrt(W·H / 262,144))`, proxy `W/k × H/k`),
 // `StagedPreview` (a proxy and an exact `PreviewRenderer` under one generation counter: the proxy
 // runs first, its generation's exact is queued only once it lands, any older delivery is dropped,
 // `lateProxy` serves a source that arrived after the request), `ProxySourceLoader` (built once per
@@ -28,12 +29,13 @@ import AppKit
 // The decisions and the before/after latency are in
 // designs/phase-9f-selected-tone-status.md.
 
-/// The proxy's integer reduction. A canvas at or below 4 MP is previewed at
-/// full resolution only; above it the factor `k = ceil(sqrt(W·H / 262,144))`
-/// makes a proxy of about a quarter of a megapixel (`W/k × H/k`, integer
-/// division), so a 6000 × 4000 layer previews at 600 × 400 first, with about
-/// 100× less kernel work. `factor` is the exact width ratio, which radius-like
-/// parameters are divided by so the proxy looks like the full-size result.
+/// The proxy's integer reduction. A canvas at or below `minCanvasPixels` (4 MP
+/// unless a costlier kernel passes its own) is previewed at full resolution
+/// only; above it the factor `k = ceil(sqrt(W·H / 262,144))` makes a proxy of
+/// about a quarter of a megapixel (`W/k × H/k`, integer division), so a
+/// 6000 × 4000 layer previews at 600 × 400 first, with about 100× less kernel
+/// work. `factor` is the exact width ratio, which radius-like parameters are
+/// divided by so the proxy looks like the full-size result.
 struct ProxyScale {
     static let minCanvasPixels = 4_194_304
     static let targetPixels = 262_144
@@ -43,9 +45,9 @@ struct ProxyScale {
     let width: Int
     let height: Int
 
-    init?(width: Int, height: Int) {
+    init?(width: Int, height: Int, minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
         guard width > 0, height > 0, width <= Int.max / height,
-              width * height > Self.minCanvasPixels else { return nil }
+              width * height > minCanvasPixels else { return nil }
         let k = Int((Double(width * height) / Double(Self.targetPixels)).squareRoot().rounded(.up))
         guard k > 1, width / k > 0, height / k > 0 else { return nil }
         divisor = k
@@ -308,12 +310,17 @@ final class ByteFilterPreview {
     /// The current request's exact was refused; a late proxy is not shown over it.
     private var refused = false
 
-    init(capture: OperationCapture?, proxied: Bool) {
+    /// Whether a proxy stage runs: the sheet is proxied and the canvas is above
+    /// `minCanvasPixels`.
+    var isProxied: Bool { scale != nil }
+
+    init(capture: OperationCapture?, proxied: Bool, minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
         self.capture = capture
         staged.onRender = { [weak self] image in self?.onRender?(image) }
         staged.onProxy = { [weak self] image in self?.onRender?(image) }
         guard proxied, let capture,
-              let scale = ProxyScale(width: capture.doc.width, height: capture.doc.height) else { return }
+              let scale = ProxyScale(width: capture.doc.width, height: capture.doc.height,
+                                     minCanvasPixels: minCanvasPixels) else { return }
         self.scale = scale
         loader = ProxySourceLoader(build: { try capture.proxy(scale) },
                                    onReady: { [weak self] in self?.proxyReady() })

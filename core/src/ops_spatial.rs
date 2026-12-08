@@ -106,7 +106,7 @@ use crate::rng::SplitMix64;
 use crate::sampling::Unorm;
 use crate::sampling_box::{box_sum, BoxRows};
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_disc::{disc_plan, disc_plane};
+use crate::sampling_disc::{disc_plan, disc_plane, DiscWeight};
 use crate::sampling_gaussian::{destructive_work_cap, gaussian_taps, CONTROLLED_JOB_WORK};
 use crate::sampling_gaussian_fast::MAX_SIGMA;
 use crate::sampling_lens::LensCorrection;
@@ -485,7 +485,14 @@ impl SpatialKernel {
                 dimensions,
                 |_, _| f64::from(radius),
                 radius,
-                (brightness > 0.0).then_some((brightness, threshold)),
+                if brightness > 0.0 {
+                    DiscWeight::Highlight {
+                        brightness,
+                        threshold,
+                    }
+                } else {
+                    DiscWeight::Even
+                },
                 alpha_floor,
                 job,
             ),
@@ -500,7 +507,7 @@ impl SpatialKernel {
                 dimensions,
                 tilt_shift_radius(dimensions, (radius, center, angle, focus, transition)),
                 radius,
-                None,
+                DiscWeight::Even,
                 alpha_floor,
                 job,
             ),

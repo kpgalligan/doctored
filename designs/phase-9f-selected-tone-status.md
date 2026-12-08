@@ -147,7 +147,9 @@ superseded exact render is **cancelled**, at 8 and 16 bits. Apply and MCP `apply
   controlled output equals uncontrolled (`core/tests/filter_preview_cancel.rs`). At 16 bits
   `PrecisionAdjustmentSession.requestEdit` already cancelled. The 8-bit Gaussian preview is now cancelled the
   same way (`dr_image_filter_op` `blur`).
-- **Proxy scale.** Only above 4,194,304 px: `k = ceil(sqrt(W·H / 262,144))`, the proxy `W/k × H/k`, the factor
+- **Proxy scale.** Only above 4,194,304 px (Depth Blur's sheet above 1,048,576, `DepthBlurRun.proxyMinCanvasPixels`:
+  its exact stage runs two full-resolution guided-filter passes and a disc that grows with the long side, so a
+  3–4 MP photo needs a proxy too): `k = ceil(sqrt(W·H / 262,144))`, the proxy `W/k × H/k`, the factor
   `W / proxyWidth`; `dr_doc_resize` (bilinear) reduces the document and `dr_selection_resize` the selection.
 - **Parameters.** Radius-like values divide by the factor (Gaussian, Unsharp Mask, High Pass, Reduce Noise, Dust
   & Scratches `r/f`; Box and Surface Blur `max(1, round(r/f))`); amounts and thresholds are kept.

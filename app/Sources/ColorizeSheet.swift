@@ -75,6 +75,7 @@ final class ColorizeSheetController: NSViewController {
             let control = NSSlider(value: 0, minValue: slider.range.lowerBound, maxValue: slider.range.upperBound,
                                    target: self, action: #selector(controlChanged(_:)))
             control.isContinuous = true
+            zeroCentred(control)
             control.widthAnchor.constraint(equalToConstant: 180).isActive = true
             control.setAccessibilityIdentifier("colorize-" + slider.key)
             let label = NSTextField(labelWithString: "0")

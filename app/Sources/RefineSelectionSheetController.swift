@@ -90,6 +90,7 @@ final class RefineSelectionSheetController: NSViewController {
             let slider = NSSlider(value: 0, minValue: ranges[index].0, maxValue: ranges[index].1,
                                   target: self, action: #selector(sliderChanged(_:)))
             slider.tag = index; slider.isContinuous = true
+            zeroCentred(slider)
             slider.identifier = NSUserInterfaceItemIdentifier("refine.\(name.lowercased()).slider")
             slider.widthAnchor.constraint(equalToConstant: 210).isActive = true
             fields.append(field); sliders.append(slider)

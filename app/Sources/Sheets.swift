@@ -649,6 +649,7 @@ final class SliderSheetController: NSViewController {
                 value: descriptor.sliderInitial, minValue: descriptor.sliderMin,
                 maxValue: descriptor.sliderMax, target: self, action: #selector(sliderChanged(_:)))
             slider.isContinuous = true
+            zeroCentred(slider)
             slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
 
             let label = NSTextField(
@@ -1027,6 +1028,7 @@ final class AdjustmentLayerSheetController: NSViewController {
                 maxValue: descriptor.sliderMax, target: self,
                 action: #selector(sliderChanged(_:)))
             slider.isContinuous = true
+            zeroCentred(slider)
             slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
 
             let label = NSTextField(

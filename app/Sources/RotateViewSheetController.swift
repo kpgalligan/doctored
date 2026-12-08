@@ -52,6 +52,7 @@ final class RotateViewSheetController: NSObject {
 
         slider.minValue = -180
         slider.maxValue = 180
+        zeroCentred(slider)
         slider.doubleValue = start
         slider.target = self
         slider.action = #selector(sliderChanged(_:))

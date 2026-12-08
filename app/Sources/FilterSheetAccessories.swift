@@ -95,13 +95,22 @@ final class FilterIntegerFieldAccessory: NSObject, FilterSheetAccessory, NSTextF
 /// selection's bounds on the target, or the target's extent) fills the well,
 /// and a click or drag places the centre. Values are `[x, y]` fractions of
 /// the frame with a top-left origin, which is what the kernel reads. It shows
-/// the image rather than a wireframe (a recorded decision).
+/// the image rather than a wireframe (a recorded decision). `label` and
+/// `toolTip` name what the point does (Depth Blur's is its Focal Point).
 final class RadialBlurCenterAccessory: FilterSheetAccessory {
     let view: NSView
     var onChange: (() -> Void)?
     private let well: CenterWell
 
-    init(image: CGImage?, canvas: CGSize, frame: CGRect, initial: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+    /// Whether the well draws its cross at the point; Depth Blur hides it while no picked
+    /// point drives the focus.
+    var showsPoint: Bool {
+        get { well.showsCross }
+        set { well.showsCross = newValue }
+    }
+
+    init(image: CGImage?, canvas: CGSize, frame: CGRect, initial: CGPoint = CGPoint(x: 0.5, y: 0.5),
+         label: String = "Blur Center:", toolTip: String = "Click or drag to place the blur centre") {
         // The well keeps the frame's aspect inside 180 pt.
         let side: CGFloat = 180
         let aspect = frame.height > 0 ? frame.width / frame.height : 1
@@ -123,14 +132,15 @@ final class RadialBlurCenterAccessory: FilterSheetAccessory {
                                width: visible.width / frame.width, height: visible.height / frame.height)
         }
         well = CenterWell(image: crop, placement: placement,
-                          center: CGPoint(x: min(1, max(0, initial.x)), y: min(1, max(0, initial.y))))
+                          center: CGPoint(x: min(1, max(0, initial.x)), y: min(1, max(0, initial.y))),
+                          toolTip: toolTip)
         well.translatesAutoresizingMaskIntoConstraints = false
         // One sheet at a time shows the well (Radial, Motion/Lens and Depth Blur), so one id
         // serves the demo driver's `{"id": "blur-center", "at": …}` in all of them.
         well.setAccessibilityIdentifier("blur-center")
         well.widthAnchor.constraint(equalToConstant: size.width).isActive = true
         well.heightAnchor.constraint(equalToConstant: size.height).isActive = true
-        view = accessoryRow("Blur Center:", well)
+        view = accessoryRow(label, well)
         well.onMove = { [weak self] in self?.onChange?() }
     }
 
@@ -145,13 +155,17 @@ private final class CenterWell: NSView {
     private let placement: CGRect
     var center: CGPoint
     var onMove: (() -> Void)?
+    /// Whether the cross is drawn at `center`.
+    var showsCross = true {
+        didSet { needsDisplay = true }
+    }
 
-    init(image: NSImage?, placement: CGRect, center: CGPoint) {
+    init(image: NSImage?, placement: CGRect, center: CGPoint, toolTip: String) {
         self.image = image
         self.placement = placement
         self.center = center
         super.init(frame: .zero)
-        toolTip = "Click or drag to place the blur centre"
+        self.toolTip = toolTip
     }
 
     @available(*, unavailable)
@@ -167,16 +181,18 @@ private final class CenterWell: NSView {
                             width: placement.width * bounds.width, height: placement.height * bounds.height)
         image?.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
                     respectFlipped: true, hints: nil)
-        let point = CGPoint(x: bounds.minX + center.x * bounds.width, y: bounds.minY + center.y * bounds.height)
-        let cross = NSBezierPath()
-        cross.move(to: CGPoint(x: point.x - 8, y: point.y)); cross.line(to: CGPoint(x: point.x + 8, y: point.y))
-        cross.move(to: CGPoint(x: point.x, y: point.y - 8)); cross.line(to: CGPoint(x: point.x, y: point.y + 8))
-        cross.lineWidth = 3
-        NSColor.black.withAlphaComponent(0.6).setStroke()
-        cross.stroke()
-        cross.lineWidth = 1
-        NSColor.white.setStroke()
-        cross.stroke()
+        if showsCross {
+            let point = CGPoint(x: bounds.minX + center.x * bounds.width, y: bounds.minY + center.y * bounds.height)
+            let cross = NSBezierPath()
+            cross.move(to: CGPoint(x: point.x - 8, y: point.y)); cross.line(to: CGPoint(x: point.x + 8, y: point.y))
+            cross.move(to: CGPoint(x: point.x, y: point.y - 8)); cross.line(to: CGPoint(x: point.x, y: point.y + 8))
+            cross.lineWidth = 3
+            NSColor.black.withAlphaComponent(0.6).setStroke()
+            cross.stroke()
+            cross.lineWidth = 1
+            NSColor.white.setStroke()
+            cross.stroke()
+        }
         DS.border.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
     }

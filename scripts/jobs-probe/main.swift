@@ -601,6 +601,9 @@ do {
         ("model catalog release urls", verifyModelCatalogReleaseURLs),
         ("model store legacy id", verifyModelStoreLegacyID),
         ("depth blur sheet", verifyDepthBlurSheet),
+        ("depth blur focus controls", verifyDepthBlurFocusControls),
+        ("depth blur preview proxy", verifyDepthBlurPreviewProxy),
+        ("zero centred sliders", verifyZeroCentredSliders),
         // Select ▸ Sky, Person Parts… and the Object Finder (fixture model store;
         // SKIP without it) and the Models pane's five entries.
         ("model selection entries", verifyModelSelectionEntries),

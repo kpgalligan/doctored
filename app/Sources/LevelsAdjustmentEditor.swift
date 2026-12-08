@@ -382,6 +382,7 @@ final class LevelsAdjustmentEditor: NSViewController {
             ("Output black:", outputBlackSlider, outputBlackLabel),
             ("Output white:", outputWhiteSlider, outputWhiteLabel),
         ]
+        zeroCentred(gammaSlider)
         let sliderRows = sliders.map { label, slider, readout -> [NSView] in
             slider.isContinuous = true
             slider.target = self

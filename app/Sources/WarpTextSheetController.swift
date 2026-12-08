@@ -78,6 +78,7 @@ final class WarpTextSheetController: NSViewController {
             slider.identifier = NSUserInterfaceItemIdentifier(
                 "warpText." + ["bend", "horizontal", "vertical"][index])
             slider.isContinuous = false
+            zeroCentred(slider)
             slider.doubleValue = (values[index] * 100).rounded()
             slider.target = self
             slider.action = #selector(controlChanged(_:))

@@ -52,18 +52,52 @@ fn noise() -> Vec<u8> {
     out
 }
 
-/// A depth map the plane's size over the whole plane, sample `f(x, y)`.
-fn depth(f: impl Fn(u32, u32) -> f64) -> Value {
-    let samples: Vec<f64> = (0..H)
-        .flat_map(|y| (0..W).map(move |x| (x, y)))
-        .map(|(x, y)| f(x, y))
+/// RFC 4648 base64 with padding, written here rather than borrowed from the
+/// core, whose decoder is what the request is read with.
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The request's `depth.samples`: base64 of little-endian binary32 values.
+fn float_samples(samples: &[f32]) -> String {
+    let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+    base64(&bytes)
+}
+
+/// The request's `depth.subject`: base64 of one byte per sample.
+fn mask(values: &[u8]) -> String {
+    base64(values)
+}
+
+/// A depth map the plane's size `(w, h)` over the whole plane, sample `f(x, y)`.
+fn depth((w, h): (u32, u32), f: impl Fn(u32, u32) -> f64) -> Value {
+    let samples: Vec<f32> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| f(x, y) as f32)
         .collect();
-    json!({"width": W, "height": H, "samples": samples, "frame": [0, 0, W, H]})
+    json!({"width": w, "height": h, "samples": float_samples(&samples), "frame": [0, 0, w, h]})
 }
 
 /// Near (1) left of column 60, far (0) from it on.
 fn two_planes() -> Value {
-    depth(|x, _| if x < 60 { 1.0 } else { 0.0 })
+    depth((W, H), |x, _| if x < 60 { 1.0 } else { 0.0 })
 }
 
 fn with(mut params: Value, depth: Value) -> Value {
@@ -71,9 +105,9 @@ fn with(mut params: Value, depth: Value) -> Value {
     params
 }
 
-/// `dr_image_filter_op` `depth_blur`: `(pixels, message)`.
-fn byte_run(pixels: &[u8], params: &str) -> (Option<Vec<u8>>, String) {
-    let img: *mut DrImage = unsafe { dr_image_from_rgba(pixels.as_ptr(), W, H) };
+/// `dr_image_filter_op` `depth_blur` on a `(w, h)` plane: `(pixels, message)`.
+fn byte_run(pixels: &[u8], (w, h): (u32, u32), params: &str) -> (Option<Vec<u8>>, String) {
+    let img: *mut DrImage = unsafe { dr_image_from_rgba(pixels.as_ptr(), w, h) };
     assert!(!img.is_null());
     let op = CString::new("depth_blur").unwrap();
     let params = CString::new(params).unwrap();
@@ -182,7 +216,7 @@ fn zero_strength_and_an_infinite_focal_range_change_nothing_at_every_depth() {
         json!({"blur_strength": 80, "focal_range": 100}),
     ] {
         let params = with(params, two_planes());
-        let (out, error) = byte_run(&pixels, &params.to_string());
+        let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
         assert!(out.is_none() && error.is_empty(), "8-bit {params}: {error}");
         assert!(matches!(selected(&doc16(&pixels), &params), Ok(None)));
         assert!(matches!(selected(&doc32(&pixels), &params), Ok(None)));
@@ -199,7 +233,7 @@ fn a_pixel_at_the_focal_depth_keeps_its_sample_at_8_16_and_32_bits() {
     );
     let i = (20 * W + 20) as usize;
     let far = (20 * W + 150) as usize;
-    let (out, error) = byte_run(&pixels, &params.to_string());
+    let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
     let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
     assert_eq!(out[i * 4..i * 4 + 4], pixels[i * 4..i * 4 + 4]);
     assert_ne!(out[far * 4..far * 4 + 3], pixels[far * 4..far * 4 + 3]);
@@ -223,9 +257,9 @@ fn the_blur_grows_as_the_depth_leaves_the_focus() {
     // (the left edge) with no range, so ρ = 5 · x / 199 grows with x.
     let params = with(
         json!({"focal_distance": 100, "focal_range": 0, "blur_strength": 100}),
-        depth(|x, _| f64::from(x)),
+        depth((W, H), |x, _| f64::from(x)),
     );
-    let (out, error) = byte_run(&pixels, &params.to_string());
+    let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
     let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
     // Mean absolute change per band of 25 columns.
     let band = |b: u32| -> f64 {
@@ -263,7 +297,7 @@ fn a_pixel_at_a_known_radius_is_the_disc_mean_at_every_depth() {
     let i = (y * W + x) as usize;
     let byte = |sx: u32, sy: u32, c: usize| f64::from(pixels[((sy * W + sx) * 4) as usize + c]);
 
-    let (out, error) = byte_run(&pixels, &params.to_string());
+    let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
     let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
     let expected = disc_mean(|sx, sy, c| byte(sx, sy, c) / 255.0, 3, x.into(), y.into());
     for c in 0..3 {
@@ -308,8 +342,162 @@ fn a_pixel_at_a_known_radius_is_the_disc_mean_at_every_depth() {
     }
 }
 
+/// The 8-bit output at `(x, y)` against the disc mean of radius `r` over the
+/// noise, within one level per channel.
+fn assert_disc_mean_at(out: &[u8], pixels: &[u8], (x, y): (u32, u32), r: i64) {
+    let byte = |sx: u32, sy: u32, c: usize| f64::from(pixels[((sy * W + sx) * 4) as usize + c]);
+    let expected = disc_mean(|sx, sy, c| byte(sx, sy, c) / 255.0, r, x.into(), y.into());
+    let i = (y * W + x) as usize;
+    for c in 0..3 {
+        let got = f64::from(out[i * 4 + c]);
+        assert!(
+            (got - expected[c] * 255.0).abs() <= 1.0,
+            "({x}, {y}) r {r} c{c}: {got} vs {}",
+            expected[c] * 255.0
+        );
+    }
+}
+
+#[test]
+fn the_farthest_and_nearest_depth_blur_fully_whatever_the_focus() {
+    let pixels = noise();
+    // Nearness 1 (D = 0) left of 60, 0.3 (D = 0.7) over 60..140, 0 (D = 1)
+    // beyond. The focus is D = 0.7 with a 20 % band: in front of it the side
+    // is 0.7 wide and behind it 0.3, so D = 0 and D = 1 are each a whole side
+    // away (t = 1) and blur at ρ = 5 · (1 − 0.2) / 0.8 = 5.
+    let params = with(
+        json!({"focal_distance": 70, "focal_range": 20, "blur_strength": 100}),
+        depth((W, H), |x, _| match x {
+            0..=59 => 1.0,
+            60..=139 => 0.3,
+            _ => 0.0,
+        }),
+    );
+    let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
+    let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
+    assert_disc_mean_at(&out, &pixels, (25, 20), 5);
+    assert_disc_mean_at(&out, &pixels, (170, 20), 5);
+    let i = (20 * W + 100) as usize;
+    assert_eq!(out[i * 4..i * 4 + 4], pixels[i * 4..i * 4 + 4]);
+}
+
+#[test]
+fn a_side_narrower_than_the_minimum_span_is_measured_as_that_span() {
+    let pixels = noise();
+    // The focus is D = 0.95 with no band and strength 80 (4 px at full blur).
+    // Behind it the side is 0.05 wide, measured as the 0.1 minimum, so the far
+    // plane (D = 1) is half a side away: ρ = 4 · 0.05 / 0.1 = 2. In front, the
+    // near plane (D = 0) is the whole 0.95 side away: ρ = 4.
+    let params = with(
+        json!({"focal_distance": 95, "focal_range": 0, "blur_strength": 80}),
+        two_planes(),
+    );
+    let (out, error) = byte_run(&pixels, (W, H), &params.to_string());
+    let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
+    assert_disc_mean_at(&out, &pixels, (150, 20), 2);
+    assert_disc_mean_at(&out, &pixels, (20, 20), 4);
+}
+
+/// Opaque grey `value(x)` on every row of a `w × h` plane.
+fn grey_columns((w, h): (u32, u32), value: impl Fn(u32) -> u8) -> Vec<u8> {
+    (0..w * h)
+        .flat_map(|i| {
+            let v = value(i % w);
+            [v, v, v, 255]
+        })
+        .collect()
+}
+
+#[test]
+fn the_held_subject_stays_out_of_the_background_blur() {
+    // 400 × 80, so R = 10: a dark subject block over columns 150..250 on a
+    // light background, near (D = 0) and masked; the background is far
+    // (D = 1). Focus Subject puts the focus at D = 0, so a background pixel
+    // blurs at ρ = 10 and its disc reaches into the block. The subject is held
+    // out of that disc, so the background beside it keeps its own value. Six
+    // to ten pixels out is past the guided field's 4-pixel window, where the
+    // field's subject is 0.
+    let size = (400_u32, 80_u32);
+    let inside = |x: u32| (150..250).contains(&x);
+    let pixels = grey_columns(size, |x| if inside(x) { 20 } else { 220 });
+    let mut map = depth(size, |x, _| if inside(x) { 1.0 } else { 0.0 });
+    let subject: Vec<u8> = (0..size.0 * size.1)
+        .map(|i| if inside(i % size.0) { 255 } else { 0 })
+        .collect();
+    map["subject"] = json!(mask(&subject));
+    let params = with(
+        json!({"focus_subject": true, "focal_range": 0, "blur_strength": 100}),
+        map,
+    );
+    let (out, error) = byte_run(&pixels, size, &params.to_string());
+    let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
+    let y = 40;
+    for d in 6..=10 {
+        for x in [150 - d, 249 + d] {
+            let i = ((y * size.0 + x) * 4) as usize;
+            for c in 0..3 {
+                assert!(
+                    (i32::from(out[i + c]) - 220).abs() <= 2,
+                    "({x}, {y}) c{c}: {} next to the subject",
+                    out[i + c]
+                );
+            }
+            assert_eq!(out[i + 3], 255, "({x}, {y}) alpha");
+        }
+    }
+    let i = ((y * size.0 + 200) * 4) as usize;
+    assert_eq!(out[i..i + 4], pixels[i..i + 4]);
+}
+
+#[test]
+fn a_held_subject_keeps_its_soft_edge() {
+    // 1600 × 40, so R = 40. The subject covers columns 600..1000 with 8-pixel
+    // ramps on both sides, in the picture (220 − 200·c) and in the mask
+    // (255·c) alike. The depth is flat at D = 1 over the edge (the near strip
+    // at 1560.. only gives the map a range) and the focus is D = 0, so a ramp
+    // pixel blurs at ρ = 40 · (1 − c), the widest a band pixel gets. Its held
+    // disc is mostly background, which alone would turn the soft edge to
+    // background; mixed back toward its own sample by c, each pixel of the
+    // outer half's subject side (c ≥ 0.5) stays within 50 levels of its own
+    // value.
+    let size = (1600_u32, 40_u32);
+    let coverage = |x: u32| -> f64 {
+        let v = f64::from(x);
+        match x {
+            592..=599 => (v - 591.5) / 8.0,
+            600..=999 => 1.0,
+            1000..=1007 => (1007.5 - v) / 8.0,
+            _ => 0.0,
+        }
+    };
+    let pixels = grey_columns(size, |x| (220.0 - 200.0 * coverage(x)).round() as u8);
+    let mut map = depth(size, |x, _| if x >= 1560 { 1.0 } else { 0.0 });
+    let subject: Vec<u8> = (0..size.0 * size.1)
+        .map(|i| (255.0 * coverage(i % size.0)).round() as u8)
+        .collect();
+    map["subject"] = json!(mask(&subject));
+    let params = with(
+        json!({"focus_subject": false, "focal_distance": 0, "focal_range": 0,
+            "blur_strength": 100}),
+        map,
+    );
+    let (out, error) = byte_run(&pixels, size, &params.to_string());
+    let out = out.unwrap_or_else(|| panic!("8-bit: {error}"));
+    let y = 20;
+    for x in 596..=599 {
+        let i = ((y * size.0 + x) * 4) as usize;
+        for c in 0..3 {
+            let (got, own) = (i32::from(out[i + c]), i32::from(pixels[i + c]));
+            assert!(
+                (got - own).abs() <= 50,
+                "({x}, {y}) c{c}: {got} against its own {own}"
+            );
+        }
+    }
+}
+
 fn refusal(params: &str) -> String {
-    let (out, error) = byte_run(&noise(), params);
+    let (out, error) = byte_run(&noise(), (W, H), params);
     assert!(out.is_none(), "{params} was accepted");
     error
 }
@@ -319,15 +507,31 @@ fn refusals_name_what_they_refuse() {
     let base = json!({"blur_strength": 50});
     assert_eq!(refusal(&base.to_string()), "depth blur needs a depth map");
     assert_eq!(
-        refusal(&with(base.clone(), depth(|_, _| 0.5)).to_string()),
+        refusal(&with(base.clone(), depth((W, H), |_, _| 0.5)).to_string()),
         "depth map has no range"
     );
+    // Binary32 infinity: the one non-finite value a decoded sample can hold
+    // besides NaN.
+    let infinite = depth((W, H), |x, _| if x == 7 { f64::INFINITY } else { 0.0 });
     assert_eq!(
-        refusal(&with(base.clone(), depth(|x, _| if x == 7 { 1e39 } else { 0.0 })).to_string()),
+        refusal(&with(base.clone(), infinite).to_string()),
         "depth map samples must be finite"
     );
+    let count = W * H;
+    let mut numbers = two_planes();
+    numbers["samples"] = json!(vec![0.5; count as usize]);
+    assert_eq!(
+        refusal(&with(base.clone(), numbers).to_string()),
+        format!("depth samples must be base64 of {count} little-endian float32 values")
+    );
+    let mut short = two_planes();
+    short["subject"] = json!(mask(&vec![255; count as usize - 1]));
+    assert_eq!(
+        refusal(&with(base.clone(), short).to_string()),
+        format!("depth subject must be base64 of {count} bytes")
+    );
     let mut no_subject = two_planes();
-    no_subject["subject"] = json!(vec![0; (W * H) as usize]);
+    no_subject["subject"] = json!(mask(&vec![0; count as usize]));
     assert_eq!(
         refusal(&with(json!({"focus_subject": true}), no_subject).to_string()),
         "focus subject found no subject in the depth input"

@@ -141,6 +141,7 @@ final class SkyReplacementSheetController: NSViewController {
                                    maxValue: slider.range.upperBound, target: self,
                                    action: #selector(sliderChanged(_:)))
             control.isContinuous = true
+            zeroCentred(control)
             control.widthAnchor.constraint(equalToConstant: 180).isActive = true
             control.setAccessibilityIdentifier("sky-replacement-\(slider.key)")
             let label = NSTextField(labelWithString: String(format: "%.0f", slider.initial))

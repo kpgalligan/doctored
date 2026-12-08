@@ -473,9 +473,10 @@ fn a_destructive_apply_lerps_by_the_selection() {
             );
         }
     }
-    // A filter a CMYK document does not offer refuses by name.
+    // A filter a CMYK document does not offer refuses by name; the samples are
+    // base64 of the little-endian binary32 values 0 and 1.
     let blur = CString::new(
-        r#"{"layer":0,"op":"depth_blur","params":{"depth":{"width":2,"height":1,"samples":[0,1],"frame":[0,0,2,2]}}}"#,
+        r#"{"layer":0,"op":"depth_blur","params":{"depth":{"width":2,"height":1,"samples":"AAAAAAAAgD8=","frame":[0,0,2,2]}}}"#,
     )
     .unwrap();
     let refused = unsafe {

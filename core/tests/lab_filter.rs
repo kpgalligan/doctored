@@ -270,10 +270,13 @@ fn refused_filters_name_their_reason() {
         ("difference_clouds", json!({"seed":5}), unavailable("Difference Clouds")),
         ("presence", json!({"clarity":40}), raw("Presence")),
         ("add_grain", json!({"amount":40,"seed":3}), raw("Add Grain")),
+        // The samples are base64 of the little-endian binary32 values 0, 1, 0,
+        // 1, 0, 1 (24 bytes, so copies concatenate), repeated over W × H.
         (
             "depth_blur",
             json!({"blur_strength":60,"depth":{"width":W,"height":H,
-                "samples":(0..W * H).map(|i| f64::from(i % W) / f64::from(W - 1)).collect::<Vec<f64>>(),"frame":[0, 0, W, H]}}),
+                "samples":"AAAAAAAAgD8AAAAAAACAPwAAAAAAAIA/".repeat((W * H / 6) as usize),
+                "frame":[0, 0, W, H]}}),
             "Depth Blur is unavailable in a Lab Color document: Doctored offers it on RGB documents only."
                 .to_string(),
         ),

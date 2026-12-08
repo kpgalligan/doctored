@@ -12,12 +12,14 @@
 //! combine (`ops_spatial::SpatialKernel::AddGrain`).
 //!
 //! THE DEPTH INPUT. The host runs the depth model (Depth Anything V2 Small)
-//! and sends its map in the params as `depth`: `width × height` samples,
-//! larger = nearer as the model emits them, over `frame` (`[x, y, w, h]` in
-//! the target plane's pixels: the selection's float, else the layer on the
-//! canvas), with an optional subject mask of the same size. The samples are
-//! normalized by their min and max to the nearness `n` in 0…1; the depth is
-//! `D = 1 − n` (0 nearest).
+//! and sends its map in the params as `depth`: `samples`, the base64 of
+//! `width × height` little-endian binary32 values, larger = nearer as the model
+//! emits them, over `frame` (`[x, y, w, h]` in the target plane's pixels: the
+//! selection's float, else the layer on the canvas), with an optional
+//! `subject` mask, the base64 of `width × height` bytes (255 = subject). The
+//! host encodes both once per capture, so a preview request re-sends the same
+//! strings. The samples are normalized by their min and max to the nearness
+//! `n` in 0…1; the depth is `D = 1 − n` (0 nearest).
 //!
 //! THE FIELD. `n` is resampled bilinearly (`sampling_radial::sample_exact`,
 //! the master bilinear read) to a field over the frame at the frame's size
@@ -35,11 +37,23 @@
 //! THE RADIUS. With the focus `f` (the subject-weighted median of `D` for
 //! Focus Subject, `D` at the focal point, else Focal Distance / 100) and `h =`
 //! Focal Range / 100, a pixel's radius is `ρ = R · (strength / 100) ·
-//! clamp((|D − f| − h) / (1 − h), 0, 1) · (1 − subject)`, `R` =
-//! [`DepthBlur::max_radius`]. Outside the frame `ρ = 0` and there is no haze.
+//! clamp((t − h) / (1 − h), 0, 1) · (1 − subject)`, `R` =
+//! [`DepthBlur::max_radius`], where `t = min(1, |D − f| / max(side,
+//! MIN_SIDE_SPAN))` is the distance from the focus as a share of the depth on
+//! its side (`side = 1 − f` behind the focus, `D ≥ f`, else `f`). So the band
+//! keeps a share of each side sharp, and the nearest and farthest depth blur at
+//! full strength wherever the focus sits: a subject at mid-depth still throws
+//! the far background fully out of focus. Outside the frame `ρ = 0` and there
+//! is no haze.
 //!
 //! THE ORDER. Blur (the disc mean, Box Blur's straight combine; a pixel at
-//! `ρ = 0` keeps its source sample exactly), then Haze (RGB lerped toward 1.0
+//! `ρ = 0` keeps its source sample exactly). With a subject mask the disc
+//! weighs each source pixel `1 − subject` (`DiscWeight::Held`), so the held
+//! subject does not darken or tint the blur around it, and after the combine a
+//! pixel with `ρ > 0` and subject `s > 0` is mixed back toward its own sample
+//! by `s` (`style_composite::mix_premultiplied_in`, premultiplied, unclamped at
+//! 32 bits): the held mean of a soft-edge pixel is mostly background, which
+//! alone would wash the subject's outline out. Then Haze (RGB lerped toward 1.0
 //! by `haze / 100 · HAZE_MAX · D`), then the grade (`DevelopFilter { temperature:
 //! warmth, exposure: brightness / 50, saturation: 2 · saturation }`), then the
 //! grain (Add Grain at `amount: grain`, its parse-default size 1 and roughness
@@ -51,6 +65,7 @@
 //! decoded back. Output Depth Map Only writes the grey `n` with the source
 //! alpha inside the frame (at 32 bits the linear value whose display encoding
 //! is `n`) and leaves the rest alone.
+use crate::adjust_lut::base64_decode;
 use crate::display_encoding::DisplayEncoding;
 use crate::edge_refine::{refine, EdgeRefine, AREA_INCLUDE};
 use crate::filter_kernels::SampleRange;
@@ -58,16 +73,18 @@ use crate::job_control::JobContext;
 use crate::ops_spatial::SpatialKernel;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_disc::{disc_plan, disc_plane};
+use crate::sampling_disc::{disc_plan, disc_plane, DiscWeight};
 use crate::sampling_radial::sample_exact;
+use crate::style_composite::mix_premultiplied_in;
 use crate::thumbnail_reduce::box_reduced;
 use serde_json::{Map, Value};
 
 /// The byte cap of a `depth_blur` request's JSON text (the `params_json` of
 /// `dr_image_filter_op`). The model's map is at most [`MAX_DEPTH_PIXELS`]
-/// samples; Depth Anything V2 Small's own is 518 × 392 (203,056), which at
-/// the host's six significant digits is about 2 MB with its subject mask, so
-/// 8 MiB holds the map and leaves room for a larger model's.
+/// samples; Depth Anything V2 Small's own is 518 × 392 (203,056), which as
+/// base64 float32 is about 1.1 MB and about 1.4 MB with its subject mask. The
+/// largest map, 2^20 samples, is about 5.6 MB and 7 MB with its mask, so
+/// 8 MiB holds any map the request admits.
 pub(crate) const MAX_REQUEST_BYTES: usize = 8 << 20;
 /// The most depth samples a request may carry (a 1024 × 1024 map).
 pub(crate) const MAX_DEPTH_PIXELS: u64 = 1 << 20;
@@ -81,6 +98,11 @@ pub(crate) const FIELD_MAX_PIXELS: u64 = 1 << 22;
 /// white. Fully white would erase the background entirely, which no real
 /// atmosphere does at portrait distances; 0.6 is our own shaping, not a fit.
 const HAZE_MAX: f64 = 0.6;
+/// The narrowest a side of the focus is measured as (module doc, THE RADIUS):
+/// a focus within a tenth of either end leaves a side too thin to divide by,
+/// where the model's noise of a few hundredths in `D` would swing a pixel from
+/// sharp to fully blurred. Our own shaping, not a fit.
+const MIN_SIDE_SPAN: f64 = 0.1;
 /// The grain's fixed seed, so a replayed step draws the same grain.
 const DEPTH_GRAIN_SEED: u64 = 0x5EED_DE97;
 /// The largest radius is the plane's longer side over this: a 6000-pixel
@@ -197,18 +219,22 @@ impl DepthPlane {
             ));
         }
         let count = count as usize;
-        let samples = field("samples")?
-            .as_array()
-            .filter(|a| a.len() == count)
-            .ok_or_else(|| format!("depth samples must be {count} numbers"))?;
+        let bytes = field("samples")?
+            .as_str()
+            .and_then(base64_decode)
+            .filter(|b| b.len() == count * 4)
+            .ok_or_else(|| {
+                format!("depth samples must be base64 of {count} little-endian float32 values")
+            })?;
         let mut raw: Vec<f32> = reserved_vec(count)?;
-        for v in samples {
-            let n = v.as_f64().ok_or("depth samples must be numbers")? as f32;
+        for b in bytes.chunks_exact(4) {
+            let n = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             if !n.is_finite() {
                 return Err("depth map samples must be finite".into());
             }
             raw.push(n);
         }
+        drop(bytes);
         let (min, max) = raw
             .iter()
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
@@ -237,21 +263,12 @@ impl DepthPlane {
         }
         let subject = match object.get("subject") {
             None => None,
-            Some(v) => {
-                let values = v
-                    .as_array()
-                    .filter(|a| a.len() == count)
-                    .ok_or_else(|| format!("depth subject must be {count} values"))?;
-                let mut mask: Vec<u8> = reserved_vec(count)?;
-                for v in values {
-                    mask.push(
-                        v.as_u64()
-                            .and_then(|v| u8::try_from(v).ok())
-                            .ok_or("depth subject values must be integers in [0,255]")?,
-                    );
-                }
-                Some(mask)
-            }
+            Some(v) => Some(
+                v.as_str()
+                    .and_then(base64_decode)
+                    .filter(|b| b.len() == count)
+                    .ok_or_else(|| format!("depth subject must be base64 of {count} bytes"))?,
+            ),
         };
         Ok(Self {
             width,
@@ -687,15 +704,16 @@ impl DepthBlur {
         };
         let strength = Self::max_radius(dimensions) as f64 * self.blur_strength / 100.0;
         let band = self.focal_range / 100.0;
-        let radius = |x: usize, y: usize| -> f64 {
-            let Some((d, subject)) = depth_at(x, y) else {
-                return 0.0;
-            };
+        // ρ for a pixel at depth `d` and field subject `subject` (THE RADIUS).
+        let rho = |d: f64, subject: f64| -> f64 {
             if band >= 1.0 {
                 return 0.0;
             }
-            strength * (((d - focus).abs() - band) / (1.0 - band)).clamp(0.0, 1.0) * (1.0 - subject)
+            let side = if d >= focus { 1.0 - focus } else { focus };
+            let t = ((d - focus).abs() / side.max(MIN_SIDE_SPAN)).min(1.0);
+            strength * ((t - band) / (1.0 - band)).clamp(0.0, 1.0) * (1.0 - subject)
         };
+        let radius = |x: usize, y: usize| -> f64 { depth_at(x, y).map_or(0.0, |(d, s)| rho(d, s)) };
         let stage = job.range(0.3, 0.8);
         let mut out: Vec<[f32; 4]> = if self.depth_only {
             let mut out = reserved_vec(n)?;
@@ -716,24 +734,40 @@ impl DepthBlur {
             }
             return Ok(out);
         } else if self.blurs() {
+            // A held pixel weighs `1 − subject` in its neighbours' discs, so the
+            // subject stays out of the blur around it (THE ORDER).
+            let held = |i: usize| -> f64 { depth_at(i % w, i / w).map_or(1.0, |(_, s)| 1.0 - s) };
+            let weight = match field.subject {
+                Some(_) => DiscWeight::Held(&held),
+                None => DiscWeight::Even,
+            };
             let disc = disc_plane(
                 &read,
                 dimensions,
                 radius,
                 Self::max_radius(dimensions),
-                None,
+                weight,
                 range.alpha_floor(),
                 stage,
             )?;
-            // Box Blur's straight combine, through the one implementation.
+            // Box Blur's straight combine, through the one implementation,
+            // then the soft-edge mix back toward the pixel's own sample by its
+            // subject (THE ORDER), through the one premultiplied mix.
             let combine = SpatialKernel::BoxBlur { radius: 1 };
             let mut disc = disc;
             for (i, sample) in disc.iter_mut().enumerate() {
                 stage.every(i)?;
-                *sample = if radius(i % w, i / w) > 0.0 {
-                    combine.combine_in(read(i), *sample, range)
-                } else {
-                    read(i)
+                let own = read(i);
+                *sample = match depth_at(i % w, i / w) {
+                    Some((d, s)) if rho(d, s) > 0.0 => {
+                        let blurred = combine.combine_in(own, *sample, range);
+                        if s > 0.0 {
+                            mix_premultiplied_in(blurred, own, s as f32, !extended)
+                        } else {
+                            blurred
+                        }
+                    }
+                    _ => own,
                 };
             }
             disc

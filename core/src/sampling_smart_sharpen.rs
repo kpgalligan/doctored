@@ -68,7 +68,7 @@ use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::sampling_box::BoxRows;
 use crate::sampling_denoise::applied_in;
-use crate::sampling_disc::{disc_plan, disc_plane};
+use crate::sampling_disc::{disc_plan, disc_plane, DiscWeight};
 use crate::sampling_motion::{motion_plan, motion_plane};
 use crate::sampling_presence::{base_delta_in, base_plan};
 
@@ -404,7 +404,7 @@ impl SmartSharpen {
                 dimensions,
                 |_, _| self.radius,
                 lens_reach(self.radius),
-                None,
+                DiscWeight::Even,
                 range.alpha_floor(),
                 job_low,
             )?,

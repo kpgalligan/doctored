@@ -4,9 +4,13 @@ import AppKit
 /// (`DepthBlurRun.capture`), then every control previews through the core kernel — the 8-bit
 /// `ByteFilterPreview` or the 16/32-bit `PrecisionAdjustmentSession`, as `SliderSheetController`
 /// drives them — with one proxy map (`DepthBlurRun.params(…, scale:)`) dividing the frame and the
-/// focal point by the proxy factor at both depths. The focal-point picker is Tilt-Shift's centre
-/// well (`RadialBlurCenterAccessory`) over the captured frame; picking a point turns Focus Subject
-/// off. Apply runs `DepthBlurRun.apply` and records `depth_blur` with the settings only.
+/// focal point by the proxy factor at both depths, the proxy stage starting above 1 MP
+/// (`DepthBlurRun.proxyMinCanvasPixels`). The Focal Point picker is Tilt-Shift's centre well
+/// (`RadialBlurCenterAccessory`) over the captured frame; picking a point turns Focus Subject off.
+/// The focus comes from one control at a time (`syncFocusControls`): the well's cross shows only
+/// while a picked point drives it, Focal Distance is disabled while Focus Subject is on, and moving
+/// Focal Distance clears a picked point. Apply runs `DepthBlurRun.apply` and records `depth_blur`
+/// with the settings only.
 final class DepthBlurSheetController: NSViewController {
     private let document: ImageDocument
     private weak var canvas: ImageCanvasView?
@@ -23,8 +27,11 @@ final class DepthBlurSheetController: NSViewController {
     private let focusSubject = NSButton(checkboxWithTitle: "Focus Subject", target: nil, action: nil)
     private let depthOnly = NSButton(checkboxWithTitle: "Output Depth Map Only", target: nil, action: nil)
     private let output = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let picker: RadialBlurCenterAccessory
+    let picker: RadialBlurCenterAccessory
     private var didRequestInitialPreview = false
+
+    /// Whether the preview runs a proxy stage before the exact one, at either depth.
+    var previewIsProxied: Bool { renderer?.isProxied ?? precisionSession?.isProxied ?? false }
 
     init(document: ImageDocument, canvas: ImageCanvasView, layer: Int, input: DepthBlurInput) {
         self.document = document
@@ -35,10 +42,13 @@ final class DepthBlurSheetController: NSViewController {
         origin = CGPoint(x: placement?.x ?? 0, y: placement?.y ?? 0)
         settings.focusSubject = input.subject != nil
         let size = CGSize(width: document.doc?.width ?? 0, height: document.doc?.height ?? 0)
-        picker = RadialBlurCenterAccessory(image: canvas.image, canvas: size, frame: input.frame)
+        picker = RadialBlurCenterAccessory(image: canvas.image, canvas: size, frame: input.frame,
+                                           label: "Focal Point:",
+                                           toolTip: "Click or drag to choose the point that stays sharp")
+        picker.showsPoint = false
         if document.doc?.isHighDepth == true {
             precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: .destructive)
-            precisionSession?.prepareProxy()
+            precisionSession?.prepareProxy(minCanvasPixels: DepthBlurRun.proxyMinCanvasPixels)
             byteCapture = nil
             renderer = nil
         } else {
@@ -47,7 +57,8 @@ final class DepthBlurSheetController: NSViewController {
                 OperationCapture(doc: $0, layerIndex: layer, target: .layer,
                                  selection: document.canvasSelection?.maskBytes())
             }
-            renderer = ByteFilterPreview(capture: byteCapture, proxied: true)
+            renderer = ByteFilterPreview(capture: byteCapture, proxied: true,
+                                         minCanvasPixels: DepthBlurRun.proxyMinCanvasPixels)
         }
         super.init(nibName: nil, bundle: nil)
         renderer?.onRender = { [weak self] image in self?.canvas?.previewImage = image }
@@ -67,6 +78,7 @@ final class DepthBlurSheetController: NSViewController {
                                    maxValue: slider.range.upperBound, target: self,
                                    action: #selector(sliderChanged(_:)))
             control.isContinuous = true
+            zeroCentred(control)
             control.widthAnchor.constraint(equalToConstant: 180).isActive = true
             control.setAccessibilityIdentifier("depth-blur-\(slider.key)")
             let label = NSTextField(labelWithString: String(format: "%.0f", slider.initial))
@@ -88,6 +100,9 @@ final class DepthBlurSheetController: NSViewController {
         focusSubject.action = #selector(focusSubjectChanged(_:))
         focusSubject.state = settings.focusSubject ? .on : .off
         focusSubject.isEnabled = input.subject != nil
+        if input.subject == nil {
+            focusSubject.toolTip = "No subject found: pick a focal point or set Focal Distance"
+        }
         focusSubject.setAccessibilityIdentifier("depth-blur-focus-subject")
         depthOnly.target = self
         depthOnly.action = #selector(depthOnlyChanged(_:))
@@ -108,9 +123,20 @@ final class DepthBlurSheetController: NSViewController {
         let apply = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
             title: "Depth Blur",
-            hint: "Pick a focal point on the image, or let Focus Subject keep the subject sharp.",
+            hint: "Click Focal Point to choose what stays sharp, or let Focus Subject keep the subject sharp.",
             content: precisionSession?.content(content) ?? withPreviewStatus(content),
             buttonRow: makeButtonRow(cancel: cancel, apply: apply, leading: [sheetFootnote("one undo step")]))
+        syncFocusControls()
+    }
+
+    /// Shows which control sets the focus (type comment): the cross only while a picked point
+    /// drives it, and Focal Distance only while Focus Subject is off.
+    private func syncFocusControls() {
+        picker.showsPoint = settings.focalPoint != nil && !settings.focusSubject
+        if let index = DepthBlurSettings.sliders.firstIndex(where: { $0.key == "focal_distance" }),
+           index < sliders.count {
+            sliders[index].isEnabled = !settings.focusSubject
+        }
     }
 
     override func viewDidAppear() {
@@ -182,19 +208,25 @@ final class DepthBlurSheetController: NSViewController {
                                       y: input.frame.minY + CGFloat(values[1]) * input.frame.height)
         settings.focusSubject = false
         focusSubject.state = .off
+        syncFocusControls()
         requestPreview()
     }
 
     @objc private func sliderChanged(_ sender: Any?) {
         guard let slider = sender as? NSSlider, let index = sliders.firstIndex(where: { $0 === slider }) else { return }
         slider.doubleValue = slider.doubleValue.rounded()
-        settings.set(DepthBlurSettings.sliders[index].key, slider.doubleValue)
+        let key = DepthBlurSettings.sliders[index].key
+        // Focal Distance takes the focus back from a picked point, so the slider is never inert.
+        if key == "focal_distance" { settings.focalPoint = nil }
+        settings.set(key, slider.doubleValue)
         valueLabels[index].stringValue = String(format: "%.0f", slider.doubleValue)
+        syncFocusControls()
         requestPreview()
     }
 
     @objc private func focusSubjectChanged(_ sender: Any?) {
         settings.focusSubject = focusSubject.state == .on
+        syncFocusControls()
         requestPreview()
     }
 

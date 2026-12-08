@@ -32,11 +32,35 @@ const W: u32 = 24;
 const H: u32 = 16;
 
 /// A depth map over the whole plane: near on the left, far on the right.
+/// The samples travel as base64 of little-endian binary32 values.
 fn depth_map() -> Value {
-    let samples: Vec<f64> = (0..W * H)
-        .map(|i| f64::from(W - 1 - i % W) / f64::from(W - 1))
+    let bytes: Vec<u8> = (0..W * H)
+        .map(|i| (W - 1 - i % W) as f32 / (W - 1) as f32)
+        .flat_map(f32::to_le_bytes)
         .collect();
-    json!({"width": W, "height": H, "samples": samples, "frame": [0, 0, W, H]})
+    json!({"width": W, "height": H, "samples": base64(&bytes), "frame": [0, 0, W, H]})
+}
+
+/// RFC 4648 base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Every selected filter but `liquify` and `levels_channels`, with

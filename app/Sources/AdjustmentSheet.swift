@@ -319,6 +319,7 @@ class AdjustmentSheet: NSViewController {
             value: value, minValue: range.lowerBound, maxValue: range.upperBound,
             target: nil, action: nil)
         slider.isContinuous = true
+        zeroCentred(slider)
         slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
         bind(slider) { [weak self] sender in
             guard let slider = sender as? NSSlider else { return }

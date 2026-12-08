@@ -291,10 +291,20 @@ final class BlockSlider: NSSlider {
     }
 }
 
+/// Fills `slider` from 0 rather than from its minimum when its range straddles 0, so a value
+/// of 0 shows no fill: `NSSlider.neutralValue` on macOS 26 (`BlockSliderCell` draws its own,
+/// `accentRect`). A no-op for any other range, and on macOS 15, whose system slider draws no
+/// accent fill.
+func zeroCentred(_ slider: NSSlider) {
+    guard slider.minValue < 0, slider.maxValue > 0 else { return }
+    if #available(macOS 26, *) { slider.neutralValue = 0 }
+}
+
 /// The block slider's cell: a 3pt track (border colour, accent up to the
 /// knob) and a plain rectangular knob. The knob's x comes from AppKit's own
 /// `knobRect(flipped:)`, so drawing, the accent fill and pointer tracking
-/// share one value mapping.
+/// share one value mapping. A range that straddles 0 fills from 0
+/// (`accentRect`).
 final class BlockSliderCell: NSSliderCell {
     private static let knobSize = NSSize(width: 7, height: 11)
     private static let trackHeight: CGFloat = 3
@@ -340,13 +350,24 @@ final class BlockSliderCell: NSSliderCell {
         context?.setAlpha(isEnabled ? 1 : 0.42)
         DS.border.setFill()
         track.fill(using: .sourceOver)
-        let knobMidX = knobRect(flipped: flipped).midX
-        let filled = NSRect(
-            x: track.minX, y: track.minY,
-            width: max(0, min(knobMidX, track.maxX) - track.minX), height: track.height)
         DS.accent.setFill()
-        filled.fill(using: .sourceOver)
+        accentRect(inTrack: track, flipped: flipped).fill(using: .sourceOver)
         context?.restoreGState()
+    }
+
+    /// The accent fill inside `track`: from the position of 0 to the knob's centre when the
+    /// range straddles 0, else from the track's start, as an unsigned slider fills. Under half a
+    /// point wide it is empty, so a knob at 0 shows no sliver.
+    func accentRect(inTrack track: NSRect, flipped: Bool) -> NSRect {
+        let knobMidX = min(knobRect(flipped: flipped).midX, track.maxX)
+        var start = track.minX
+        if minValue < 0, maxValue > 0 {
+            start = track.minX + knobThickness / 2
+                + (0 - minValue) / (maxValue - minValue) * (track.width - knobThickness)
+        }
+        let low = min(start, knobMidX), high = max(start, knobMidX)
+        guard high - low >= 0.5 else { return .zero }
+        return NSRect(x: low, y: track.minY, width: high - low, height: track.height)
     }
 
     override func drawKnob(_ knobRect: NSRect) {
@@ -625,6 +646,8 @@ final class CardControlRow: NSStackView {
             value: scale.travel(value), minValue: scale.travel(min), maxValue: scale.travel(max),
             target: self, action: #selector(sliderChanged(_:)))
         slider.isContinuous = true
+        // Only a linear track's travel 0 is the value 0.
+        if scale == .linear { zeroCentred(slider) }
         slider.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
         let readout = NSTextField(labelWithString: format(value))
         readout.font = DS.mono(12)

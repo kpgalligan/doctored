@@ -269,6 +269,7 @@ final class PaneSliderRow: NSObject, PaneRow {
         self.set = set
         super.init()
         slider.isContinuous = true
+        zeroCentred(slider)
         slider.target = self
         slider.action = #selector(changed(_:))
         slider.widthAnchor.constraint(equalToConstant: PaneRows.sliderWidth).isActive = true
