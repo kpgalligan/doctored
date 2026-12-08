@@ -31,7 +31,10 @@ func runCurvesDestructive(depth: Int, fixtures: URL, output: URL) throws -> [Str
     let nativeValue = depth == 16 ? 61003.0 : 240.25
     outputField.stringValue = String(nativeValue); try activate(outputField)
     units.selectItem(at:0); try activate(units)
-    try require(abs(outputField.doubleValue-nativeValue/(depth == 16 ? 65535 : 255)) < 1e-14,"Curve units changed normalized value")
+    guard let curve = member(sheet,"curveView") as? CurveEditorView, curve.points.indices.contains(curve.selectedPointIndex) else {
+        throw DoctoredCoreError(message:"Destructive Curves point missing")
+    }
+    try require(abs(curve.points[curve.selectedPointIndex].y/255-nativeValue/(depth == 16 ? 65535 : 255)) < 1e-14,"Curve units changed normalized value")
     try waitUntil({ idle(previewRenderer) && editor.canvas.previewImage != nil },"Fine destructive Curves preview failed")
     guard let preview = editor.canvas.previewImage else { throw DoctoredCoreError(message:"Destructive Curves preview missing") }
     let previewBytes = try displayed(preview)

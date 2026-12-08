@@ -466,6 +466,11 @@ do {
         ("fade sheet", verifyFadeSheets),
         ("curves sheet", verifyCurvesSheets),
         ("curves pencil", verifyCurvesPencil),
+        // The Levels dialog's fit, its sliders on the plot's scale, and Fine entry's focus,
+        // display and refusals in Levels, Curves and Threshold (ui_levels_dialog.swift).
+        ("levels dialog fit", verifyLevelsDialogFit),
+        ("levels dialog sliders", verifyLevelsDialogSliders),
+        ("fine entry", verifyFineEntry),
         // #1: the CMYK document's Mode sheet, Channels panel and open routing.
         ("cmyk mode sheet", verifyCmykModeSheet),
         ("cmyk channels panel", verifyCmykChannelsPanel),

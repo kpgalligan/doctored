@@ -30,6 +30,8 @@ byte-depth results.
 - **Fine entry:** Levels/Threshold have normalized and native-code fields (scale 255 or 65,535; gamma
   dimensionless); Curves keeps fractional coordinates through reopen. Stored values never change on a unit
   switch; old normalized arguments and Curves' 0–255 meaning are unchanged; new Actions keep full values.
+  Fields show rounded text (`%.4f` normalized, `%.2f` codes, `%.3f` gamma); an unedited field keeps the
+  exact stored value.
 - **Scoped statistics.** `histogram`/`sample_pixel` take `source: composite|layer|backdrop`; backdrop needs
   `below` in 0…layer_count and is a visible-contribution cut (enclosing group gates stay in effect), not an
   isolated group's internal backdrop. Adjustment entries refuse layer scope. Layer scope uses canvas

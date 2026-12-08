@@ -303,6 +303,7 @@ final class CurvesAdjustmentSheetController: NSViewController {
         // user sees is what Apply produces.
         guard !didRequestInitialPreview else { return }
         didRequestInitialPreview = true
+        FineToneControls.releaseInitialFocus(in: view.window)
         requestPreview()
     }
 

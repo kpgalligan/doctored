@@ -148,6 +148,11 @@ func runTone(depth: Int, kind: String, fixtures: URL, output: URL) throws -> [St
         guard let slider = descendants(sheet.view).compactMap({ $0 as? NSSlider }).first else { throw DoctoredCoreError(message: "Blur slider missing") }
         slider.doubleValue = 1.3; try activate(slider)
     } else {
+        if kind == "levels" {
+            // Levels' Fine entry opens closed, behind its disclosure.
+            let disclosure = try find(sheet.view, "tone.levels.disclosure", NSButton.self)
+            disclosure.state = .on; try activate(disclosure)
+        }
         let units = try find(sheet.view, "tone.\(kind).units", NSPopUpButton.self)
         units.selectItem(at: 1); try activate(units)
         let entries = kind == "levels" ? [("black",black*maximum),("white",white*maximum),("gamma",1.13)] : [("level",threshold*maximum)]
@@ -157,9 +162,16 @@ func runTone(depth: Int, kind: String, fixtures: URL, output: URL) throws -> [St
         }
         units.selectItem(at: 0); try activate(units)
         let fine = try find(sheet.view, "tone.\(kind).\(kind == "levels" ? "black" : "level")", NSTextField.self)
-        try require(abs(fine.doubleValue - (kind == "levels" ? black : threshold)) < 1e-14, "Units changed stored fine value")
+        // The field shows rounded text; the exact value is the stored one.
+        let stored = kind == "levels"
+            ? (member(sheet, "stages") as? [LevelsChannel: LevelsStage])?[.rgb]?.black
+            : (member(sheet, "sliders") as? [NSSlider])?.first?.doubleValue
+        guard let stored else { throw DoctoredCoreError(message: "Stored fine value missing") }
+        try require(abs(stored - (kind == "levels" ? black : threshold)) < 1e-14, "Units changed stored fine value")
+        try require(fine.stringValue == String(format: "%.4f", stored), "Fine field shows \(fine.stringValue), not the stored value rounded")
         sheet.view.layoutSubtreeIfNeeded()
-        try require(fine.bounds.width >= 185, "Fine field clips ordinary normalized precision")
+        let widest = ("65535.00" as NSString).size(withAttributes: [.font: fine.font ?? DS.mono(12)]).width
+        try require(widest + 10 <= fine.bounds.width, "Fine field clips a native 16-bit code")
         if kind == "levels" {
             for (key, value) in [("blackLabel",black),("whiteLabel",white),("gammaLabel",1.13)] {
                 guard let label = member(sheet,key) as? NSTextField else { throw DoctoredCoreError(message:"Legacy Levels readout missing") }

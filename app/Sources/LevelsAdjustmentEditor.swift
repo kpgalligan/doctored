@@ -4,20 +4,25 @@ import AppKit
 // Adjustments ▸ Levels… (⌘L, `showLevels`) and the adjustment layer's create/edit
 // (`AdjustmentLayerSheetController.make` routes `.levels` there; `opHasDialog` names it) — on
 // `CurvesAdjustmentSheetController`'s lifecycle and per-mode commit: a Channel popup (hidden for a
-// destructive scalar target), the histogram whose display follows the channel, input Black/White
-// (`ClipTrackingSlider`, ⌥-drag clipping) and log-feel Gamma, Output Black/White,
-// `FineToneControls(id: "levels")` over the current stage, the Auto row (create/edit only: Auto
-// Tone / Auto Color, ids `levels-auto-tone`, `levels-auto-color`, `levels-auto-status`, disabled at
-// float; on a Lab Color layer Auto Tone stretches Lightness alone and Auto Color is disabled,
-// #1 Lab phase 2f — `LevelsAuto` over the scoped-analysis `auto`, whose scope the editor captures
-// at init beside `Histogram.sheetPlan`) and Reset; the 8-bit destructive commit is
+// destructive scalar target), then one tone grid — the input histogram (its display follows the
+// channel; Black, White and midtone markers from the stage), the After plot, input Black/White
+// (`ClipTrackingSlider`, ⌥-drag clipping, 0…1 so each knob sits on the plot's x for its value)
+// and Gamma (`LevelsGammaScale`: fine around 1; an unmoved knob never rewrites the gamma), Output
+// Black/White — then `FineToneControls(id: "levels")` over the current stage, closed behind its
+// disclosure (`tone.levels.disclosure`), then one action row: the Auto buttons (create/edit only:
+// Auto Tone / Auto Color, ids `levels-auto-tone`, `levels-auto-color`, disabled at float; on a Lab
+// Color layer Auto Tone stretches Lightness alone and Auto Color is disabled, #1 Lab phase 2f —
+// `LevelsAuto` over the scoped-analysis `auto`, whose scope the editor captures at init beside
+// `Histogram.sheetPlan`) with Reset at its trailing end, and under it the Auto status on its own
+// wrapping line (`levels-auto-status`, hidden while empty); the 8-bit destructive commit is
 // `capture.adjustmentImage(op: "levels")` recorded as the flat `apply_filter` levels step, 16 bits
 // the precision session.
 //
 // The editor's members `plot`, `precisionSession`, `renderer`, `blackLabel`, `whiteLabel`,
-// `gammaLabel` and the ids `levels-black`, `levels-white`, `levels-after-histogram`,
-// `tone.levels.*` are what `scripts/selected-tone-probe` and `native-selection-probe` read;
-// `levels-histogram` (the input plot) is the demo driver's.
+// `gammaLabel`, `stages`, `gammaSlider`, `feedback` and the ids `levels-*` and `tone.levels.*` are
+// what `scripts/selected-tone-probe`, `native-selection-probe` and
+// `jobs-probe/ui_levels_dialog.swift` read; `levels-histogram` (the input plot) is the demo
+// driver's.
 
 /// The Levels dialog, in all three of `AdjustmentSheetMode`'s modes: Image ▸
 /// Adjustments ▸ Levels… (`.destructive`) and the adjustment layer's create
@@ -84,13 +89,20 @@ final class LevelsAdjustmentEditor: NSViewController {
 
     private let channelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let plot = HistogramView(frame: .zero)
-    private let blackSlider = ClipTrackingSlider(value: 0, minValue: 0, maxValue: 0.99,
+    // Black and White run 0…1, the plot's own input scale, so each knob sits
+    // over the plot's x for its value; `sliderChanged` stops Black at 0.99
+    // and White at 0.01.
+    private let blackSlider = ClipTrackingSlider(value: 0, minValue: 0, maxValue: 1,
                                                  target: nil, action: nil)
-    private let whiteSlider = ClipTrackingSlider(value: 1, minValue: 0.01, maxValue: 1,
+    private let whiteSlider = ClipTrackingSlider(value: 1, minValue: 0, maxValue: 1,
                                                  target: nil, action: nil)
-    // Log-feel gamma: the slider runs -1…1 and maps to 10^x, so 0.1, 1 and
-    // 10 sit at the left edge, the centre and the right edge.
+    // Gamma's position, −1…1 through `LevelsGammaScale`: 0.1, 1 and 10 at
+    // the left edge, the centre and the right edge, most travel near 1.
     private let gammaSlider = NSSlider(value: 0, minValue: -1, maxValue: 1, target: nil, action: nil)
+    /// The position `showStage` last put on `gammaSlider`: a slider action at
+    /// that position is a click that moved nothing, so it never rewrites a
+    /// gamma the scale cannot show exactly.
+    private var shownGammaPosition: Double = 0
     private let outputBlackSlider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let outputWhiteSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let blackLabel = NSTextField(labelWithString: "0.00")
@@ -108,7 +120,15 @@ final class LevelsAdjustmentEditor: NSViewController {
     private lazy var autoColorButton = StickerButton(
         title: LevelsAutoMode.color.displayName, style: .secondary, target: self,
         action: #selector(autoClicked(_:)))
-    private let autoStatus = NSTextField(labelWithString: "")
+    /// Auto Tone and Auto Color, at the leading end of the action row.
+    private let autoGroup = NSStackView()
+    private let autoStatus = NSTextField(wrappingLabelWithString: "")
+
+    /// The content's width: the sheet less its insets, which the tone grid fills.
+    private static let contentWidth = sheetWidth - 2 * sheetInset
+    /// The tone grid's slider column: the content less the 106 pt label
+    /// column, the 52 pt readouts and the grid's two 12 pt column gaps.
+    private static let toneSliderWidth = contentWidth - 106 - 52 - 2 * 12
 
     /// `preset` prefills a `.create` dialog (Layer ▸ New Adjustment Layer ▸
     /// From Photoshop Preset…); it is ignored in every other mode and when it
@@ -215,21 +235,7 @@ final class LevelsAdjustmentEditor: NSViewController {
         channelRow.spacing = 8
         channelRow.isHidden = scalarTarget || document.doc?.isGray == true
 
-        plot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            plot.widthAnchor.constraint(equalToConstant: 256),
-            plot.heightAnchor.constraint(equalToConstant: 72),
-        ])
-
-        let input = sliderGrid([
-            ("Black:", blackSlider, blackLabel),
-            ("White:", whiteSlider, whiteLabel),
-            ("Gamma:", gammaSlider, gammaLabel),
-        ])
-        let output = sliderGrid([
-            ("Output black:", outputBlackSlider, outputBlackLabel),
-            ("Output white:", outputWhiteSlider, outputWhiteLabel),
-        ])
+        let tone = toneGrid()
         for slider in [blackSlider, whiteSlider] {
             slider.onTrackingEnded = { [weak self] in self?.clipTrackingEnded() }
             if feedback.isActive { slider.toolTip = "⌥-drag to see clipped pixels" }
@@ -250,6 +256,8 @@ final class LevelsAdjustmentEditor: NSViewController {
                 .init(key: "output_black", title: "Output black", range: 0...1),
                 .init(key: "output_white", title: "Output white", range: 0...1),
             ],
+            rows: [.init(title: "Input", count: 3), .init(title: "Output", count: 2)],
+            collapsible: true,
             read: { [weak self] in self?.fineValues() ?? [] },
             write: { [weak self] in self?.fineEntered($0) ?? false })
         fineControls = fine
@@ -262,6 +270,8 @@ final class LevelsAdjustmentEditor: NSViewController {
         autoStatus.setAccessibilityIdentifier("levels-auto-status")
         autoStatus.font = DS.sans(12)
         autoStatus.textColor = DS.textMuted
+        autoStatus.preferredMaxLayoutWidth = Self.contentWidth
+        autoStatus.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
         let canAuto = document.doc?.isFloat != true && !cmyk
         // A Lab Color layer (#1 Lab phase 2f, `scoped_auto`): Auto Tone stretches Lightness
         // alone; Auto Color refuses.
@@ -277,11 +287,21 @@ final class LevelsAdjustmentEditor: NSViewController {
         autoColorButton.toolTip = lab
             ? "Auto Color is unavailable in a Lab Color document."
             : canAuto ? "Auto Tone plus neutral midtones, from \(what)" : autoToneButton.toolTip
-        let autoRow = NSStackView(views: [autoToneButton, autoColorButton, autoStatus])
-        autoRow.orientation = .horizontal
-        autoRow.alignment = .centerY
-        autoRow.spacing = 8
-        autoRow.isHidden = autoScope == nil || cmyk
+        for button in [autoToneButton, autoColorButton] { autoGroup.addArrangedSubview(button) }
+        autoGroup.orientation = .horizontal
+        autoGroup.alignment = .centerY
+        autoGroup.spacing = 8
+        autoGroup.isHidden = autoScope == nil || cmyk
+        showAutoStatus("")
+        // Reset shares the Auto row, at its trailing end; with the Auto
+        // buttons hidden it stands alone there.
+        let actionSpacer = NSView()
+        actionSpacer.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        let actionRow = NSStackView(views: [autoGroup, actionSpacer, resetButton])
+        actionRow.orientation = .horizontal
+        actionRow.alignment = .centerY
+        actionRow.spacing = 8
+        actionRow.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
 
         let presets = AdjustmentPresetControl(
             op: .levels, cmyk: cmyk, current: { [weak self] in self?.params ?? [:] },
@@ -294,12 +314,8 @@ final class LevelsAdjustmentEditor: NSViewController {
         let cmykStatus = cmykTools?.statusLabel ?? NSTextField(labelWithString: "")
         cmykRow.isHidden = !cmyk
         cmykStatus.isHidden = !cmyk
-        // No After plot on a CMYK document: its ⌥ display is the ink's own clipping.
-        let after = feedback.afterView()
-        if cmyk { after.isHidden = true }
         let content = NSStackView(views: [
-            presets.row, channelRow, plot, after, input, output, fine, autoRow,
-            cmykRow, cmykStatus, resetButton,
+            presets.row, channelRow, tone, fine, cmykRow, cmykStatus, actionRow, autoStatus,
         ])
         content.orientation = .vertical
         content.alignment = .leading
@@ -318,13 +334,15 @@ final class LevelsAdjustmentEditor: NSViewController {
         }
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
+        // The ⌥ hint is a line of its own: the footnote has about 210 pt beside
+        // Cancel and Apply, too little for it.
         view = makeSheetView(
-            title: title, content: precisionSession?.content(content) ?? content,
+            title: title,
+            hint: feedback.isActive ? "⌥-drag Black or White to see clipping." : nil,
+            content: precisionSession?.content(content) ?? content,
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton,
-                leading: [sheetFootnote(feedback.isActive
-                    ? "gamma > 1 brightens · ⌥-drag Black/White shows clipping · one undo"
-                    : "gamma > 1 brightens · one undo")]))
+                leading: [sheetFootnote("gamma > 1 brightens · one undo")]))
     }
 
     override func viewDidAppear() {
@@ -333,21 +351,68 @@ final class LevelsAdjustmentEditor: NSViewController {
         // plane target shows its plane and an edited layer its own result.
         guard !didRequestInitialPreview else { return }
         didRequestInitialPreview = true
+        FineToneControls.releaseInitialFocus(in: view.window)
         requestPreview()
     }
 
-    private func sliderGrid(_ rows: [(String, NSSlider, NSTextField)]) -> NSView {
-        AdjustmentSheet.grid(rows.map { label, slider, readout in
+    /// The input plot, the After plot and the five sliders in one grid. The
+    /// plots sit centred in the slider column, `knobThickness` − 2 narrower
+    /// than the sliders, so the plot's bars rect (`markerX`) spans exactly the
+    /// knob centre's travel: a knob at v sits over the plot's x for v.
+    private func toneGrid() -> NSGridView {
+        let plotWidth = Self.toneSliderWidth - blackSlider.knobThickness + 2
+        let afterPlot = feedback.afterPlot
+        for histogram in [plot, afterPlot] {
+            histogram.translatesAutoresizingMaskIntoConstraints = false
+        }
+        NSLayoutConstraint.activate([
+            plot.widthAnchor.constraint(equalToConstant: plotWidth),
+            plot.heightAnchor.constraint(equalToConstant: 72),
+            afterPlot.widthAnchor.constraint(equalToConstant: plotWidth),
+            afterPlot.heightAnchor.constraint(equalToConstant: 48),
+        ])
+        let afterCaption = NSTextField(labelWithString: "After")
+        afterCaption.font = DS.sans(11)
+        afterCaption.textColor = DS.textMuted
+        let empty = NSGridCell.emptyContentView
+        let sliders: [(String, NSSlider, NSTextField)] = [
+            ("Black:", blackSlider, blackLabel),
+            ("White:", whiteSlider, whiteLabel),
+            ("Gamma:", gammaSlider, gammaLabel),
+            ("Output black:", outputBlackSlider, outputBlackLabel),
+            ("Output white:", outputWhiteSlider, outputWhiteLabel),
+        ]
+        let sliderRows = sliders.map { label, slider, readout -> [NSView] in
             slider.isContinuous = true
             slider.target = self
             slider.action = #selector(sliderChanged(_:))
-            slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            slider.widthAnchor.constraint(equalToConstant: Self.toneSliderWidth).isActive = true
             readout.font = DS.mono(12)
             readout.textColor = DS.textMuted
             readout.alignment = .right
             readout.widthAnchor.constraint(equalToConstant: 52).isActive = true
             return [fieldLabel(label), slider, readout]
-        })
+        }
+        let plotRows: [[NSView]] = [[empty, plot, empty], [afterCaption, afterPlot, empty]]
+        let grid = AdjustmentSheet.grid(plotRows + sliderRows)
+        for row in 0...1 { grid.cell(atColumnIndex: 1, rowIndex: row).xPlacement = .center }
+        // No After plot on a CMYK document: its ⌥ display is the ink's own clipping.
+        grid.row(at: 1).isHidden = !feedback.isActive || cmyk
+        return grid
+    }
+
+    /// The input plot's markers for `stage`: Black, White, and the input its
+    /// gamma maps to 0.5 (output = ((x − black) / (white − black))^(1/gamma)).
+    private static func markers(_ stage: LevelsStage) -> HistogramView.LevelMarkers {
+        HistogramView.LevelMarkers(
+            black: stage.black, white: stage.white,
+            midtone: stage.black + (stage.white - stage.black) * pow(0.5, stage.gamma))
+    }
+
+    /// The Auto status line: hidden while empty, and whenever the Auto buttons are.
+    private func showAutoStatus(_ text: String) {
+        autoStatus.stringValue = text
+        autoStatus.isHidden = text.isEmpty || autoGroup.isHidden
     }
 
     private var stage: LevelsStage {
@@ -373,9 +438,11 @@ final class LevelsAdjustmentEditor: NSViewController {
         let stage = self.stage
         blackSlider.doubleValue = stage.black
         whiteSlider.doubleValue = stage.white
-        gammaSlider.doubleValue = log10(stage.gamma)
+        gammaSlider.doubleValue = LevelsGammaScale.position(ofGamma: stage.gamma)
+        shownGammaPosition = gammaSlider.doubleValue
         outputBlackSlider.doubleValue = stage.outputBlack
         outputWhiteSlider.doubleValue = stage.outputWhite
+        plot.levelMarkers = Self.markers(stage)
         // A Lab layer plots the plane of the codes that holds the stage (Lightness red, a green,
         // b blue); a mask keeps its gray plot.
         plot.display = labLayer && channel == .rgb ? .red : channel.histogramDisplay
@@ -452,14 +519,19 @@ final class LevelsAdjustmentEditor: NSViewController {
         let source = sender as AnyObject
         var stage = self.stage
         if source === blackSlider {
-            stage.black = blackSlider.doubleValue
+            stage.black = min(blackSlider.doubleValue, 0.99)
             // Keep black < white by pushing the OTHER point along.
             if stage.white <= stage.black { stage.white = min(stage.black + 0.01, 1) }
         } else if source === whiteSlider {
-            stage.white = whiteSlider.doubleValue
+            stage.white = max(whiteSlider.doubleValue, 0.01)
             if stage.black >= stage.white { stage.black = max(stage.white - 0.01, 0) }
         } else if source === gammaSlider {
-            stage.gamma = pow(10, gammaSlider.doubleValue)
+            // Only a moved knob writes: a click where `showStage` left it keeps
+            // the exact gamma (one outside 0.1…10 included).
+            if gammaSlider.doubleValue != shownGammaPosition {
+                stage.gamma = LevelsGammaScale.gamma(atPosition: gammaSlider.doubleValue)
+                shownGammaPosition = gammaSlider.doubleValue
+            }
         } else if source === outputBlackSlider {
             stage.outputBlack = outputBlackSlider.doubleValue
         } else if source === outputWhiteSlider {
@@ -468,6 +540,7 @@ final class LevelsAdjustmentEditor: NSViewController {
         self.stage = stage
         blackSlider.doubleValue = stage.black
         whiteSlider.doubleValue = stage.white
+        plot.levelMarkers = Self.markers(stage)
         // White ⌥-drag shows highlights, Black shadows; the rest none.
         let event = NSApp.currentEvent
         feedback.setClip(source === whiteSlider ? ClippingDrag.active(.highlights, event: event)
@@ -502,10 +575,10 @@ final class LevelsAdjustmentEditor: NSViewController {
                 selection: scope.selection, coverage: scope.coverage, mode: mode)
             else {
                 NSSound.beep()
-                autoStatus.stringValue = LevelsAuto.nothingToMeasure
+                showAutoStatus(LevelsAuto.nothingToMeasure)
                 return
             }
-            autoStatus.stringValue = ""
+            showAutoStatus("")
             stages = derived
             showStage()
             presetControl?.markCustom()
@@ -513,7 +586,7 @@ final class LevelsAdjustmentEditor: NSViewController {
         } catch is JobCancelled {
             return
         } catch {
-            autoStatus.stringValue = error.localizedDescription
+            showAutoStatus(error.localizedDescription)
         }
     }
 

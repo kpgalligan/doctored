@@ -615,7 +615,7 @@ Detail belongs in the source file's own header comment.
 - `PixelReadout.swift` — everything the Info panel and its agent twin `sample_pixel` say about one pixel of the flattened composite.
 - `PrecisionReadout.swift` — readout values from the authoritative typed projection (never display bins or hex strings): the sample at one canvas point.
 - `Histogram.swift` — `HistogramLoader`, both coalescing histogram read seams; a read failure shows "Histogram unavailable" with the sentence as its tooltip.
-- `HistogramView.swift` — the one histogram plot (per channel or luminosity, a clipping wedge at each end) for the Info panel, Levels and the Curves editor.
+- `HistogramView.swift` — the one histogram plot (per channel or luminosity, a clipping wedge at each end) for the Info panel, Levels and the Curves editor; optional Levels markers.
 - `NativeSelection.swift` / `NativeSelectionMorphSheetController.swift` — bounded native source and standalone coverage work.
 - `PrecisionScalarOperations.swift` / `PrecisionScalarAdjustmentSession.swift` / `ScalarMorphology.swift` — captured native mask/channel/RGBA/CMYK-plate fill, brush, filtering and morphology.
 - `OperationScope.swift` — the shared UI/MCP operation policy: scalar targets run the image operators as opaque grayscale; analysis reads the whole source, writes are selection-gated.
@@ -761,6 +761,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+PhotoshopPresets.swift` / `AgentServer+PhotoshopPresets.swift` — From Photoshop Preset… and its MCP twin `read_photoshop_adjustment_preset`.
 - `LevelsMeta.swift` / `LevelsAdjustmentEditor.swift` / `AgentServer+Levels.swift` / `LevelsAuto.swift` — Levels.
 - `LevelsMeta.swift` — `LevelsChannel` / `LevelsStage` are the dialog's values, and `LevelsMeta` the ONE params ↔ stages mapping.
+- `LevelsGammaScale.swift` — the Levels Gamma slider's position ↔ gamma scale: 0.1, 1 and 10 at the left, centre and right, fine around 1.
 - `ClippingDisplay.swift` — the ⌥-drag clipping display and the "After" histogram for the Levels/Curves sheets. No MCP twin: transient display, no state or undo.
 - `EditorViewController+ClippingOverlay.swift` / `ImageCanvasView+ClippingOverlay.swift` — View ▸ Show Clipping (⌥⌘J). No MCP twin: an app-wide view preference.
 - `AdjustmentPreset.swift` / `AdjustmentPresetControl.swift` / `AgentServer+AdjustmentPresets.swift` / `AgentCatalog+AdjustmentPresets.swift` — the adjustment-preset user library, Preset popup, MCP.

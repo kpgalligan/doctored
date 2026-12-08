@@ -86,10 +86,10 @@ final class ExposureSheet: AdjustmentSheet {
 
     // MARK: - The reversed, log-feel gamma axis
 
-    /// What the gamma handle carries: −log10(gamma). The logarithm is the
-    /// Levels dialog's log feel (a constant RATIO per handle step, so 0.5
-    /// and 2 sit the same distance from 1), and the negation is what
-    /// reverses the axis, so 9.99 sits at the left.
+    /// What the gamma handle carries: −log10(gamma). The logarithm gives a
+    /// log feel (a constant RATIO per handle step, so 0.5 and 2 sit the same
+    /// distance from 1), and the negation is what reverses the axis, so 9.99
+    /// sits at the left.
     /// Since gamma is the reciprocal power, the value rising as the
     /// handle moves right lowers gamma, raises the exponent 1/gamma and
     /// darkens the picture.

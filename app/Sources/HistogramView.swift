@@ -45,10 +45,27 @@ final class HistogramView: NSView {
         }
     }
 
+    /// The Levels input points, on the plot's own 0…1 input axis.
+    struct LevelMarkers: Equatable {
+        var black: Double
+        var white: Double
+        /// The input that maps to output 0.5 at the stage's gamma.
+        var midtone: Double
+    }
+
+    /// Levels' input plot draws a line at each point (Black and White
+    /// solid, the midtone dashed); nil, the default, draws none, so the
+    /// other plots are unchanged.
+    var levelMarkers: LevelMarkers? {
+        didSet { needsDisplay = true }
+    }
+
     /// What an adjustment sheet's plot says when its read failed.
     static let unavailableTitle = "Histogram unavailable"
 
-    /// 256 bins at 1 pt each, so a bar is a bar and nothing is resampled.
+    /// 256 bins at 1 pt each, so a bar is a bar and nothing is resampled. A
+    /// caller that pins a narrower width resamples the bars (Levels does, so its
+    /// plot lines up with its sliders).
     override var intrinsicContentSize: NSSize { NSSize(width: 256, height: 72) }
 
     override init(frame frameRect: NSRect) {
@@ -72,10 +89,36 @@ final class HistogramView: NSView {
         } else if unavailableReason != nil {
             drawHistogramUnavailable(in: rect)
         }
+        if let levelMarkers { drawMarkers(levelMarkers) }
         let frame = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
         frame.lineWidth = 1
         DS.border.setStroke()
         frame.stroke()
+    }
+
+    /// x of normalized input `value` (clamped 0…1): the bars' rect,
+    /// `bounds.insetBy(dx: 1, dy: 1)`, spans 0…1 left to right.
+    func markerX(_ value: Double) -> CGFloat {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        return r.minX + CGFloat(min(max(value, 0), 1)) * r.width
+    }
+
+    /// 1 pt lines over the bars' rect, each on the pixel column holding its
+    /// x (kept inside the rect, so 1 never lands on the frame).
+    private func drawMarkers(_ markers: LevelMarkers) {
+        let inner = bounds.insetBy(dx: 1, dy: 1)
+        guard inner.width >= 1, inner.height > 0 else { return }
+        DS.textStrong.withAlphaComponent(0.85).setStroke()
+        let lines = [(markers.black, false), (markers.white, false), (markers.midtone, true)]
+        for (value, dashed) in lines {
+            let x = min(markerX(value).rounded(.down), inner.maxX - 1) + 0.5
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: x, y: inner.minY))
+            line.line(to: NSPoint(x: x, y: inner.maxY))
+            line.lineWidth = 1
+            if dashed { line.setLineDash([3, 2], count: 2, phase: 0) }
+            line.stroke()
+        }
     }
 }
 

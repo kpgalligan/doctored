@@ -762,6 +762,7 @@ final class SliderSheetController: NSViewController {
         // immediately so what the user sees is what Apply produces.
         guard !didRequestInitialPreview else { return }
         didRequestInitialPreview = true
+        FineToneControls.releaseInitialFocus(in: view.window)
         if let lateBusyStatus {
             let status = precisionSession?.previewStatus ?? previewStatus
             status.stringValue = lateBusyStatus
@@ -1144,6 +1145,7 @@ final class AdjustmentLayerSheetController: NSViewController {
         // Apply produces.
         guard !didRequestInitialPreview else { return }
         didRequestInitialPreview = true
+        FineToneControls.releaseInitialFocus(in: view.window)
         requestPreview()
     }
 
