@@ -1107,21 +1107,7 @@ final class ImageCanvasView: NSView {
         // about to change that wash (drawStrokeGhost picks the colour).
         drawStrokeGhost(in: context)
 
-        // Paint can only land inside the active layer's extent; when that is
-        // smaller than the canvas, show the boundary so strokes and text
-        // outside it don't silently vanish. Gated on the TARGET, not on what
-        // is being displayed: a layer, its mask and its colour planes are all
-        // clipped to that extent, while a Quick Mask stroke and a channel
-        // stroke land on a canvas-sized buffer the layer says nothing about,
-        // so the boundary would mislead there. Nothing else can reach a
-        // channel: clone and dodge strokes are refused by `onStrokeBegin` and
-        // a text session by `refuseChannelTargetEdit`, so there is no edit
-        // left for the guide to place.
-        if tool.usesBrushTip || [.text, .patch, .contentAwareMove, .redEye].contains(tool),
-           !isTransforming,
-           !quickMaskActive, !paintTarget.isChannel,
-           let layerRect = activeLayerRect,
-           layerRect != CGRect(origin: .zero, size: bounds.size) {
+        if let layerRect = activeLayerBoundsGuide {
             drawActiveLayerBounds(layerRect)
         }
 

@@ -121,6 +121,28 @@ extension ImageCanvasView {
     /// The session's anchor in canvas space; nil without a session.
     var textSessionOrigin: CGPoint? { textSessionHost?.sessionOrigin }
 
+    /// The active layer's extent, for `draw` to outline; nil when no guide shows.
+    ///
+    /// Paint can only land inside the active layer's extent; when that is
+    /// smaller than the canvas, show the boundary so strokes and text
+    /// outside it don't silently vanish. Gated on the TARGET, not on what
+    /// is being displayed: a layer, its mask and its colour planes are all
+    /// clipped to that extent, while a Quick Mask stroke and a channel
+    /// stroke land on a canvas-sized buffer the layer says nothing about,
+    /// so the boundary would mislead there. Nothing else can reach a
+    /// channel: clone and dodge strokes are refused by `onStrokeBegin` and
+    /// a text session by `refuseChannelTargetEdit`, so there is no edit
+    /// left for the guide to place.
+    var activeLayerBoundsGuide: CGRect? {
+        guard tool.usesBrushTip || [.text, .patch, .contentAwareMove, .redEye].contains(tool),
+              !isTransforming,
+              !quickMaskActive, !paintTarget.isChannel,
+              let layerRect = activeLayerRect,
+              layerRect != CGRect(origin: .zero, size: bounds.size)
+        else { return nil }
+        return layerRect
+    }
+
     /// The session border's corners (TL, TR, BR, BL) in canvas space: the
     /// text view's bounds outset by 2 canvas pixels, through the host.
     func textSessionBorderQuad() -> [CGPoint]? {
