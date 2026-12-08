@@ -6,7 +6,11 @@ import AppKit
 
 // The Crop tool (C): an interactive box over the canvas with aspect
 // presets, a thirds grid and straighten, committed with Return or a
-// double-click. The box starts as the whole canvas; the commit is
+// double-click. The box opens over the whole canvas when the tool is chosen,
+// and again at the first press or box control after a commit or a
+// size-changing Undo or Redo, which leave the result showing with no box
+// (`ensureCropSession`). Ratio and Orientation re-shape the box about its
+// centre (`CropSession.reshaped`). The commit is
 // dr_doc_crop — which only moves the canvas window, so a plain crop is
 // non-destructive — preceded, when straightening, by the same per-layer
 // affine rotate Free Transform uses, about the box's center, applied to
@@ -31,7 +35,8 @@ extension EditorViewController {
         ("4 : 3", 4.0 / 3), ("3 : 2", 1.5), ("16 : 9", 16.0 / 9),
     ]
 
-    /// Entering the crop tool: the box opens over the whole canvas.
+    /// Entering the crop tool, or the first press or box control after a commit
+    /// closed the box (`ensureCropSession`): the box opens over the whole canvas.
     func beginCropSession() {
         guard let doc = document?.doc else { return }
         cropSession?.precisionGesture?.cancel()
@@ -59,6 +64,15 @@ extension EditorViewController {
         canvas.precisionCropWindow = nil
     }
 
+    /// A press or a box control with no box (a commit or a size-changing Undo
+    /// closed it) opens one over the whole canvas while the Crop tool is
+    /// current. True when a session is open after.
+    @discardableResult
+    func ensureCropSession() -> Bool {
+        if cropSession == nil, currentTool == .crop { beginCropSession() }
+        return cropSession != nil
+    }
+
     /// Escape: back to the full canvas, angle zeroed.
     func resetCropSession() {
         guard cropSession != nil else { return }
@@ -70,14 +84,17 @@ extension EditorViewController {
     }
 
     /// The active ratio preset as an aspect (width / height); "Original"
-    /// reads the document, "Free" is nil.
+    /// reads the document, "Free" is nil. Orientation's portrait
+    /// (`ratioSwapped`) turns it tall: 3 : 2 reads as 2 : 3.
     private func currentCropAspect() -> Double? {
-        let index = min(max(ToolOptionsStore.shared.crop.ratioIndex, 0),
-                        Self.cropRatios.count - 1)
+        let options = ToolOptionsStore.shared.crop
+        let index = min(max(options.ratioIndex, 0), Self.cropRatios.count - 1)
+        var aspect = Self.cropRatios[index].aspect
         if index == 0, let doc = document?.doc, doc.height > 0 {
-            return Double(doc.width) / Double(doc.height)
+            aspect = Double(doc.width) / Double(doc.height)
         }
-        return Self.cropRatios[index].aspect
+        guard let aspect else { return nil }
+        return options.ratioSwapped ? 1 / aspect : aspect
     }
 
     /// `refreshPreview` false redraws the overlay only: a Straighten line
@@ -105,7 +122,7 @@ extension EditorViewController {
 
     /// The options bar's Draw line checkbox.
     func setCropStraightenLineMode(_ on: Bool) {
-        guard cropSession != nil else { return }
+        guard ensureCropSession() else { return }
         cropSession?.drawsStraightenLine = on
         cropSession?.straightenLine = nil
         pushCropOverlay(refreshPreview: false)
@@ -115,7 +132,16 @@ extension EditorViewController {
     // MARK: - Gesture
 
     func cropMouseDown(_ point: CGPoint) {
-        guard var session = cropSession else { return }
+        let opening = cropSession == nil
+        guard ensureCropSession(), var session = cropSession else { return }
+        if opening {
+            // The press that opens the box rubber-bands a new one: it never
+            // moves the fresh whole-canvas box, which a click without a drag
+            // leaves as it is.
+            session.drag = .draw(anchor: point)
+            cropSession = session
+            return
+        }
         if session.drawsStraightenLine {
             // Straighten line mode: the press starts a line, never a drag.
             session.drag = nil
@@ -373,17 +399,20 @@ extension EditorViewController {
                 width: doc.width, height: doc.height, angle: angle))
         }
         guard document.doc !== before else { return }
-        // The canvas is a new size; reopen the box over all of it.
-        beginCropSession()
+        // The result shows with no box until the next press on the canvas or
+        // box control (`ensureCropSession`).
+        endCropSession()
         optionsBar.refreshValues()
     }
 
     // MARK: - Options bar bindings
 
+    /// W and H read the canvas while no box is open (after a commit).
     var cropRectWidth: Double {
-        get { Double(cropSession?.rect.width ?? 0) }
+        get { Double(cropSession?.rect.width ?? cropCanvasSize?.width ?? 0) }
         set {
-            guard var session = cropSession, let size = cropCanvasSize, newValue >= 1
+            guard newValue >= 1, ensureCropSession(), var session = cropSession,
+                  let size = cropCanvasSize
             else { return }
             var rect = session.rect
             rect.size.width = CGFloat(newValue)
@@ -399,9 +428,10 @@ extension EditorViewController {
     }
 
     var cropRectHeight: Double {
-        get { Double(cropSession?.rect.height ?? 0) }
+        get { Double(cropSession?.rect.height ?? cropCanvasSize?.height ?? 0) }
         set {
-            guard var session = cropSession, let size = cropCanvasSize, newValue >= 1
+            guard newValue >= 1, ensureCropSession(), var session = cropSession,
+                  let size = cropCanvasSize
             else { return }
             var rect = session.rect
             rect.size.height = CGFloat(newValue)
@@ -421,7 +451,8 @@ extension EditorViewController {
     var cropStraightenDegrees: Double {
         get { cropSession?.angle ?? 0 }
         set {
-            guard var session = cropSession, let size = cropCanvasSize else { return }
+            guard ensureCropSession(), var session = cropSession, let size = cropCanvasSize
+            else { return }
             session.angle = min(max(newValue, -45), 45)
             session.refit(canvas: size)
             cropSession = session
@@ -430,19 +461,71 @@ extension EditorViewController {
         }
     }
 
-    /// The ratio popup changed: re-constrain the current box to it.
-    /// "Free" keeps the box as it is, aspect included.
+    /// The ratio popup changed: re-shape the current box to it
+    /// (`CropSession.reshaped`). The box keeps its centre and width; a box
+    /// inside the canvas stays inside, shrinking only where a side would
+    /// exceed the canvas and then moving the least; a box past the canvas
+    /// keeps its centre and stays past it; `refit` then fits it inside the
+    /// turned picture about that centre. "Free" keeps the box as it is,
+    /// aspect included.
     func cropRatioChanged() {
         guard var session = cropSession, let size = cropCanvasSize else { return }
         session.ratio = currentCropAspect()
         if let ratio = session.ratio, ratio > 0 {
-            var rect = session.rect
-            rect.size.height = rect.width / CGFloat(ratio)
-            session.requested = CropSession.bounded(rect, ratio: session.ratio)
+            session.requested = CropSession.bounded(
+                CropSession.reshaped(session.rect, aspect: ratio, canvas: size), ratio: ratio)
             session.refit(canvas: size)
         }
         cropSession = session
         pushCropOverlay()
+        optionsBar.refreshValues()
+    }
+
+    // MARK: - Orientation
+
+    /// The options bar's Orientation: 1 portrait, 0 landscape. A fixed ratio
+    /// reads its aspect (tall under `ratioSwapped`); Free reads the box, or the
+    /// canvas while no box is open.
+    var cropOrientationIndex: Int {
+        if let aspect = currentCropAspect() { return aspect < 1 ? 1 : 0 }
+        let size = cropSession?.rect.size ?? cropCanvasSize ?? .zero
+        return size.height > size.width ? 1 : 0
+    }
+
+    /// A square ratio has no orientation; Free swaps the box, so it needs one.
+    var cropOrientationEnabled: Bool {
+        currentCropAspect().map { abs($0 - 1) > 1e-9 } ?? (cropSession != nil)
+    }
+
+    /// The Orientation control: the orientation already shown changes nothing.
+    func setCropOrientation(_ index: Int) {
+        guard index != cropOrientationIndex else {
+            optionsBar.refreshValues()
+            return
+        }
+        swapCropOrientation()
+    }
+
+    /// Turns the box tall or wide about its centre. A fixed ratio flips the
+    /// stored choice (`ratioSwapped`), so a later box keeps it; Free exchanges
+    /// only the open box's width and height. Either way the swapped box is
+    /// written to `requested` and fitted, as every box edit is, so at an angle
+    /// it lies inside the turned picture and a later angle re-fits the swapped
+    /// shape. Opens no box.
+    func swapCropOrientation() {
+        if currentCropAspect() != nil {
+            ToolOptionsStore.shared.crop.ratioSwapped.toggle()
+            cropSession?.ratio = currentCropAspect()
+        }
+        if var session = cropSession, let size = cropCanvasSize {
+            session.requested = CropSession.bounded(
+                CropSession.reshaped(session.rect, aspect: session.ratio, transposed: true,
+                                     canvas: size),
+                ratio: session.ratio)
+            session.refit(canvas: size)
+            cropSession = session
+            pushCropOverlay()
+        }
         optionsBar.refreshValues()
     }
 

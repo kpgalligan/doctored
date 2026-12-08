@@ -16,21 +16,31 @@ extension AgentServer {
                 "Rotates layers so a line you name becomes level or plumb — the Ruler "
                     + "tool's Straighten Layer. (x0, y0)–(x1, y1) are the two ends of "
                     + "something in the picture that should be horizontal or vertical (a "
-                    + "horizon, a wall edge), in canvas px. The layers turn about the canvas "
-                    + "centre by the SMALLEST angle that lays the line along an axis (never "
-                    + "more than 45°), so a nearly vertical line is made vertical. Applies to "
-                    + "`layers` (default: the selected layers), with their groups' "
-                    + "descendants and linked partners, as one undo step; the canvas size "
-                    + "does not change (crop afterwards if the corners matter). The reply "
-                    + "adds `rotation`, the degrees turned, counter-clockwise on screen. A "
-                    + "line already along an axis changes nothing. Follows "
-                    + "transform_layers' rules for locks and described layers. Works at 8 "
-                    + "and 16 bits and in 32-bit float.",
+                    + "horizon, a wall edge), in canvas px. The turn is the SMALLEST angle "
+                    + "that lays the line along an axis (never more than 45°), so a nearly "
+                    + "vertical line is made vertical. Without crop, `layers` (default: the "
+                    + "selected layers), with their groups' descendants and linked partners, "
+                    + "turn about the canvas centre as one undo step; the canvas keeps its "
+                    + "size, so the turned corners are transparent, and transform_layers' "
+                    + "rules for locks and described layers apply. With `crop: true` (the "
+                    + "Ruler's Crop option) the whole picture is straightened and cropped as "
+                    + "the Crop tool's straighten commits it: every layer, mask and alpha "
+                    + "channel turns about the centre of fit_crop's box for this line and the "
+                    + "canvas becomes that box, as one undo step; text and shape layers are "
+                    + "regenerated, no lock is checked, and `layers` is refused. The reply "
+                    + "adds `rotation`, the degrees turned, counter-clockwise on screen; with "
+                    + "crop it is crop's reply plus `rotation`. A line already along an axis "
+                    + "changes nothing. Works at 8 and 16 bits and in 32-bit float.",
                 [
                     "x0": number, "y0": number, "x1": number, "y1": number,
                     "layers": [
                         "type": "array", "items": ["type": "integer"],
                         "description": "Layer indices to rotate (default: the selected layers).",
+                    ],
+                    "crop": [
+                        "type": "boolean",
+                        "description": "Straighten and crop the whole picture to fit_crop's box "
+                            + "for the line (default false; a Bitmap document always crops).",
                     ],
                     "sampler": sampler,
                     "document_id": AgentServer.docIDProperty,

@@ -1,7 +1,7 @@
 import AppKit
 
-/// The MCP twins of the Ruler's Straighten Layer and of Perspective
-/// Crop, Image ▸ Trim… and Image ▸ Reveal All: `straighten_layers`,
+/// The MCP twins of the Ruler's Straighten Layer (with its Crop option) and of
+/// Perspective Crop, Image ▸ Trim… and Image ▸ Reveal All: `straighten_layers`,
 /// `perspective_crop`, `trim` and `reveal_canvas`. Each is one undo step, and
 /// each answers a call that would change nothing as the house `changed:
 /// false` no-op rather than an error.
@@ -25,12 +25,22 @@ extension AgentServer {
         "reveal_canvas": [.typedTool, .floatTool, .cmykTool],
     ]
 
+    /// `straighten_layers` with `crop` and `layers` together: the crop turns the whole picture.
+    static let straightenCropLayersRefusal = "straighten_layers with crop turns every layer, as "
+        + "the Crop tool's straighten does; leave out layers."
+    /// `straighten_layers` with `crop: false` on a Bitmap document.
+    static let bitmapStraightenCropsRefusal = "A Bitmap document's Straighten Layer always crops: "
+        + "its one layer cannot turn inside the canvas without corners no bit describes."
+
     /// `straighten_layers` — mirrors the Ruler tool's Straighten Layer
     /// (EditorViewController+Ruler.swift): the line (x0, y0)–(x1, y1) gives
     /// the smallest rotation that lays it along an axis
     /// (`RulerMeasurement.straightenMatrix`, about the canvas centre), applied
     /// to `layers` (default: the selected layers) through `transform_layers`'
-    /// own commit.
+    /// own commit. With `crop` (the Ruler's Crop option, and always on a
+    /// Bitmap document) it is `straightenCropWithRuler`'s twin: `crop` at the
+    /// window `RulerMeasurement.straightenCropWindow` fits and the line's
+    /// angle, every layer turning, named "Straighten Layer".
     func straightenLayers(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         guard let doc = document.doc else { throw ToolError(message: "Document has no image") }
@@ -42,11 +52,19 @@ extension AgentServer {
                 + "(the two ends of the line that should be level or plumb, canvas px).")
         }
         let line = RulerMeasurement(start: CGPoint(x: x0, y: y0), end: CGPoint(x: x1, y: y1))
-        // #1 Bitmap phase 3: the straightened crop (`straightenBitmapWithRuler`'s twin): `crop`
-        // at the window `BitmapDocument.straightenWindow` fits and the line's angle.
-        if doc.isBitmap {
-            guard let window = BitmapDocument.straightenWindow(line, width: doc.width,
-                                                               height: doc.height) else {
+        let cropArgument = DocumentPrecision.straightenCrop(a)
+        if a["crop"] != nil, cropArgument == nil {
+            throw ToolError(message: "crop must be true or false.")
+        }
+        if doc.isBitmap, cropArgument == false {
+            throw ToolError(message: Self.bitmapStraightenCropsRefusal)
+        }
+        if doc.isBitmap || cropArgument == true {
+            guard a["layers"] == nil else {
+                throw ToolError(message: Self.straightenCropLayersRefusal)
+            }
+            guard let window = line.straightenCropWindow(canvasWidth: doc.width,
+                                                         canvasHeight: doc.height) else {
                 return try structureNoOp(
                     ["rotation": 0],
                     why: line.length == 0 ? "the line has no length."
@@ -59,7 +77,7 @@ extension AgentServer {
                 "angle": window.angle,
             ]
             if let sampler = a["sampler"] { arguments["sampler"] = sampler }
-            let reply = try crop(arguments)
+            let reply = try commitCrop(arguments, stepName: "Straighten Layer")
             guard let data = reply.data(using: .utf8),
                   let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let content = result["content"] as? [[String: Any]],

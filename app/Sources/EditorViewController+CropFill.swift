@@ -78,9 +78,9 @@ extension EditorViewController {
     }
 
     /// Cancels the box's 16-bit gesture, starts the run and settles its outcome: `completed`
-    /// reopens the box over the new canvas; anything else keeps the box, re-armed at 16 bits,
-    /// after presenting a failure or a stale document. A box the user has since closed (another
-    /// tool) is neither reopened nor re-armed.
+    /// closes the box, so the result shows with none; anything else keeps the box, re-armed at
+    /// 16 bits, after presenting a failure or a stale document. A box the user has since closed
+    /// (another tool) is not re-armed.
     private func startCropFill(_ start: () throws -> DocumentJob) {
         guard let document, let session = cropSession else { return }
         let precision = session.precisionGesture != nil
@@ -106,7 +106,7 @@ extension EditorViewController {
         if job.state == "completed" {
             presentGenerativeShortfall(job)
             guard open else { return }
-            beginCropSession()
+            endCropSession()
             optionsBar.refreshValues()
             return
         }

@@ -395,7 +395,7 @@ extension EditorViewController {
                     width: Int(rect.width), height: Int(rect.height)))
             switch outcome {
             case .published:
-                beginCropSession()
+                endCropSession()
                 optionsBar.refreshValues()
             case .unchanged, .refused:
                 // Only a full window turned by a nonzero angle answers

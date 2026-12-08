@@ -3,8 +3,9 @@ import AppKit
 /// The controller half of the Ruler tool (RulerTool.swift): the tool
 /// action, the options bar's readouts (X and Y of the start point, W and H
 /// the signed run to the end point, A the angle and L the length) with
-/// Straighten Layer and Clear, and the Straighten Layer commit. MCP
-/// `straighten_layers` is the twin of that commit.
+/// Straighten Layer, its Crop option and Clear, and the Straighten Layer
+/// commit, which with Crop straightens and crops the whole picture. MCP
+/// `straighten_layers` (with `crop`) is the twin of that commit.
 extension EditorViewController {
     @objc func selectRulerTool(_ sender: Any?) { selectTool(.ruler) }
 
@@ -43,7 +44,9 @@ extension EditorViewController {
     /// Straighten Layer: rotates the layer selection about the canvas centre
     /// by the smallest angle that lays the ruler line along an axis, through
     /// the sessionless set transform ⇧⌘T uses (`commitLayerSetTransform`),
-    /// as ONE "Straighten Layer" step. The line is cleared once it commits:
+    /// as ONE "Straighten Layer" step. With Crop (`rulerStraightenCrops`) it
+    /// straightens and crops the whole picture instead
+    /// (`straightenCropWithRuler`). The line is cleared once it commits:
     /// it described the picture as it was.
     func straightenLayerWithRuler() {
         // Never leave a text or shape session under the edit, as ⌘T does.
@@ -55,10 +58,9 @@ extension EditorViewController {
             NSSound.beep()
             return
         }
-        // #1 Bitmap phase 3: the straightened crop (EditorViewController+BitmapMode.swift).
-        if doc.isBitmap {
+        if rulerStraightenCrops {
             // The line stays when the straighten was refused or changed nothing.
-            if straightenBitmapWithRuler(line) { clearRuler() }
+            if straightenCropWithRuler(line) { clearRuler() }
             return
         }
         let sampler = transformSampler
@@ -73,6 +75,61 @@ extension EditorViewController {
             record: record, name: "Straighten Layer") else { return }
         document.lastFreeTransform = RepeatableTransform(matrix: matrix, sampler: sampler)
         clearRuler()
+    }
+
+    /// Whether Straighten Layer crops: the Ruler's Crop option, and always on
+    /// a Bitmap document, whose one layer cannot turn inside the canvas
+    /// without corners no bit describes.
+    var rulerStraightenCrops: Bool {
+        document?.doc?.isBitmap == true || ToolOptionsStore.shared.ruler.crop
+    }
+
+    /// Straighten Layer with Crop: the whole picture straightened and cropped
+    /// to the Crop tool's fit of the canvas at the line's angle
+    /// (`RulerMeasurement.straightenCropWindow`), through the Crop tool's one
+    /// straighten-and-crop path (`RasterDocument.straightenedCrop`): every
+    /// layer, mask and alpha channel turns about the window's centre, text and
+    /// shape layers are regenerated and no lock is asked, as ONE "Straighten
+    /// Layer" step recorded as the `straighten_layers` step with `crop`.
+    /// True when it published, so the caller clears the ruler only then.
+    @discardableResult
+    func straightenCropWithRuler(_ line: RulerMeasurement) -> Bool {
+        guard let document, let doc = document.doc,
+              let window = line.straightenCropWindow(canvasWidth: doc.width,
+                                                     canvasHeight: doc.height)
+        else {
+            NSSound.beep()
+            return false
+        }
+        let rect = window.rect
+        let angle = window.angle
+        let sampler = transformSampler
+        let described = (0..<doc.layerCount).filter { document.layerDescribesSource($0) }
+        let record: [ActionStep] = .step(
+            "straighten_layers",
+            ["x0": Double(line.start.x), "y0": Double(line.start.y),
+             "x1": Double(line.end.x), "y1": Double(line.end.y),
+             "sampler": Self.samplerAgentName(sampler), "crop": true],
+            note: "Ruler tool: Straighten Layer")
+        defer { document.preparedEdit = nil }
+        document.applyEdit(
+            "Straighten Layer", record: record, changesCanvasGeometry: true,
+            resultingSelection: document.selectionCarried(
+                by: CropSession.canvasMap(window: rect, angle: angle),
+                width: Int(rect.width), height: Int(rect.height))
+        ) { doc in
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let matrix = CGAffineTransform(translationX: center.x, y: center.y)
+                .rotated(by: CGFloat(-angle) * .pi / 180)
+                .translatedBy(x: -center.x, y: -center.y)
+            guard let prepared = try doc.straightenedCrop(
+                matrix, sampler: sampler,
+                x: Int(rect.minX), y: Int(rect.minY), w: Int(rect.width), h: Int(rect.height),
+                described: described, deleteCropped: false, background: nil) else { return nil }
+            document.preparedEdit = prepared
+            return prepared.document
+        }
+        return document.doc !== doc
     }
 
     /// The Ruler's options bar.
@@ -111,6 +168,13 @@ extension EditorViewController {
                         title: "Straighten Layer",
                         action: { [weak self] in self?.straightenLayerWithRuler() }),
                     isEnabled: { line()?.straightenRotation() != nil }),
+                OptionDescriptor(
+                    id: "ruler.crop", overflowLabel: "Crop to the straightened picture",
+                    kind: .checkbox(
+                        label: "Crop",
+                        get: { [weak self] in self?.rulerStraightenCrops ?? false },
+                        set: { ToolOptionsStore.shared.ruler.crop = $0 }),
+                    isEnabled: { [weak self] in self?.document?.doc?.isBitmap != true }),
                 OptionDescriptor(
                     id: "ruler.clear", overflowLabel: "Clear",
                     kind: .button(title: "Clear", action: { [weak self] in self?.clearRuler() }),

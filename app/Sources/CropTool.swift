@@ -189,6 +189,33 @@ extension CropSession {
         return map
     }
 
+    /// The box a Ratio change or an orientation swap asks for, about `rect`'s centre: width and
+    /// height exchanged first when `transposed`, then `aspect` (width / height; nil or ≤ 0 keeps
+    /// the shape) by keeping the width (height = width / aspect, both ≥ 1). When `rect`'s rounded
+    /// window (`roundedWindow`) does not extend past the canvas (`extends`), the result lies on
+    /// the canvas: scaled uniformly by min(1, W/w, H/h), then its origin clamped to
+    /// [0, W − w] × [0, H − h] (it moves only as far as that needs). A `rect` already past the
+    /// canvas keeps its centre, unclamped.
+    static func reshaped(_ rect: CGRect, aspect: Double?, transposed: Bool = false,
+                         canvas: CGSize) -> CGRect {
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        var width = transposed ? rect.height : rect.width
+        var height = transposed ? rect.width : rect.height
+        if let aspect, aspect > 0 { height = width / CGFloat(aspect) }
+        width = max(width, 1)
+        height = max(height, 1)
+        guard !extends(roundedWindow(rect, canvas: canvas), canvas: canvas) else {
+            return CGRect(x: centre.x - width / 2, y: centre.y - height / 2,
+                          width: width, height: height)
+        }
+        let scale = min(1, canvas.width / width, canvas.height / height)
+        width *= scale
+        height *= scale
+        return CGRect(x: min(max(centre.x - width / 2, 0), canvas.width - width),
+                      y: min(max(centre.y - height / 2, 0), canvas.height - height),
+                      width: width, height: height)
+    }
+
     /// Why a straighten over the whole canvas is a no-op: the core
     /// answers nil for it, and both depths and the agent's `crop` say this.
     static func unchangedStraighten(width: Int, height: Int, angle: Double) -> String {

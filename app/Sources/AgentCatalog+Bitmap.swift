@@ -116,7 +116,8 @@ extension AgentServer {
         let straightenNote = phase3 + "Straighten Layer is the straightened crop, as the one layer "
             + "cannot turn inside the canvas: crop at the Crop tool's fit of the whole canvas at "
             + "the line's angle (fit_crop's box for that line), so the canvas shrinks to the "
-            + "window; the reply is crop's with rotation."
+            + "window; the reply is crop's with rotation. crop false refuses: "
+            + AgentServer.bitmapStraightenCropsRefusal
         let renderNote = phase3 + "channel composite or bitmap draws the composite, with no layer; "
             + "any other channel, or a channel with layer, refuses: " + BitmapDocument.renderRefusal
         let propertiesNote = phase3 + "the one layer takes name only; any other change refuses: "

@@ -42,8 +42,8 @@ private func samples16(_ doc: RasterDocument?, _ layer: Int) throws -> [UInt16] 
 // MARK: - Crop delete cropped
 
 /// The Crop tool's commit over `rect` with Delete Cropped Pixels set to
-/// `delete`; returns the steps it recorded, once the session it reopened is
-/// closed and its preview worker has gone.
+/// `delete`; returns the steps it recorded, once the session is closed (a
+/// commit leaves none) and its preview worker has gone.
 private func cropCommit(_ controller: EditorViewController, rect: CGRect,
                         delete: Bool, angle: Double = 0) throws -> [ActionStep] {
     let saved = ToolOptionsStore.shared.crop

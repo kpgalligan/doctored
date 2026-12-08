@@ -116,7 +116,7 @@ is admitted or refused for good by name; no refusal names a phase.
   their coverage is full. Inverse, Modify and Transform Selection change the host's selection only.
 - **What moves no bit.** Copy reads the Gray storage (a Gray payload of 0 and 255). Quick Mask, Quick Selection,
   the Magnetic Lasso and the source selections edit the selection only. `render` draws the composite for
-  `composite` or `bitmap`. Straighten Layer is the straightened crop (`BitmapDocument.straightenWindow`: the Crop
+  `composite` or `bitmap`. Straighten Layer is the straightened crop (`RulerMeasurement.straightenCropWindow`: the Crop
   tool's `CropFit.fitted` of the canvas at the line's `straightenRotation`, `fit_crop`'s angle), one step whose
   reply is `crop`'s with `rotation`. The layer row takes its name, label and lock, kept in `.doctored`. Info reads K
   (0 % white, 100 % black), as Grayscale's.

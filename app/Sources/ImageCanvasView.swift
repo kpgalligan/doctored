@@ -906,8 +906,11 @@ final class ImageCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     // Text sessions must never display glyphs the image-sized commit overlay
-    // will discard (apps linked against macOS 14+ stop clipping subviews by
-    // default).
+    // will discard: apps linked against macOS 14+ stop clipping subviews by
+    // default. Nothing relies on this override to clip `draw(_:)`: the layer is
+    // unmasked for the canvas shadow (`EditorViewController.loadView`), so
+    // drawing that must stay inside, such as the crop straighten preview,
+    // clips itself.
     override var clipsToBounds: Bool {
         get { true }
         set {}
@@ -1052,6 +1055,8 @@ final class ImageCanvasView: NSView {
                 // box's center while the box stays axis-aligned — the same
                 // matrix (sign included) the commit hands the core.
                 context.saveGState()
+                // The turned corners stay inside the canvas and the box, never past both.
+                context.clip(to: [bounds, crop.rect])
                 let center = CGPoint(x: crop.rect.midX, y: crop.rect.midY)
                 context.translateBy(x: center.x, y: center.y)
                 context.rotate(by: -crop.angle * .pi / 180)

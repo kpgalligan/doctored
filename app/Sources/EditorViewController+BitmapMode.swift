@@ -54,51 +54,6 @@ extension EditorViewController {
         presentAsSheet(BitmapToGraySheetController(editor: self, document: document))
     }
 
-    /// The Ruler's Straighten Layer on a Bitmap document (#1 Bitmap phase 3): the straightened
-    /// crop of `BitmapDocument.straightenWindow`, as the Crop tool commits a turned box
-    /// (`commitCropSession`'s angle branch, `RasterDocument.straightenedCrop`), as ONE "Straighten
-    /// Layer" step recorded as the `straighten_layers` step, whose MCP twin runs `crop` with the
-    /// same window and angle on a Bitmap document.
-    /// True when the straightened crop committed, so the caller clears the ruler only then.
-    @discardableResult
-    func straightenBitmapWithRuler(_ line: RulerMeasurement) -> Bool {
-        guard let document, let doc = document.doc,
-              let window = BitmapDocument.straightenWindow(line, width: doc.width, height: doc.height)
-        else {
-            NSSound.beep()
-            return false
-        }
-        let rect = window.rect
-        let angle = window.angle
-        let sampler = transformSampler
-        let deleteCropped = ToolOptionsStore.shared.crop.deleteCroppedPixels
-        let record: [ActionStep] = .step(
-            "straighten_layers",
-            ["x0": Double(line.start.x), "y0": Double(line.start.y),
-             "x1": Double(line.end.x), "y1": Double(line.end.y),
-             "sampler": Self.samplerAgentName(sampler)],
-            note: "Ruler tool: Straighten Layer")
-        defer { document.preparedEdit = nil }
-        document.applyEdit(
-            "Straighten Layer", record: record, changesCanvasGeometry: true,
-            resultingSelection: document.selectionCarried(
-                by: CropSession.canvasMap(window: rect, angle: angle),
-                width: Int(rect.width), height: Int(rect.height))
-        ) { doc in
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            let matrix = CGAffineTransform(translationX: center.x, y: center.y)
-                .rotated(by: CGFloat(-angle) * .pi / 180)
-                .translatedBy(x: -center.x, y: -center.y)
-            guard let prepared = try doc.straightenedCrop(
-                matrix, sampler: sampler,
-                x: Int(rect.minX), y: Int(rect.minY), w: Int(rect.width), h: Int(rect.height),
-                described: [], deleteCropped: deleteCropped, background: nil) else { return nil }
-            document.preparedEdit = prepared
-            return prepared.document
-        }
-        return document.doc !== doc
-    }
-
     /// Bitmap → Grayscale at `sizeRatio`, one undo step.
     func commitBitmapToGray(document: ImageDocument, sizeRatio: Int) {
         do {

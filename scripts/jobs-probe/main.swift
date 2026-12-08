@@ -405,6 +405,14 @@ do {
         ("caf preview pan", verifyCafPreviewPan),
         ("caf sheet new layer active", verifyCafSheetNewLayerActive),
         ("auto-blend added layer", verifyAutoBlendAddedLayer),
+        // The Crop tool's box, Ratio, Orientation and straighten preview, the Ruler's Crop
+        // option and the options bar's tool name (crop_tool.swift).
+        ("crop commit closes box", verifyCropCommitClosesBox),
+        ("crop ratio centre", verifyCropRatioCentre),
+        ("crop orientation swap", verifyCropOrientationSwap),
+        ("crop straighten preview clip", verifyCropStraightenPreviewClip),
+        ("ruler straighten crop", verifyRulerStraightenCrop),
+        ("options bar title ink", verifyOptionsBarTitleInk),
         ("presence sheet", verifyPresenceSheet),
         ("smart sharpen sheet", verifySmartSharpenSheet),
         ("develop filter sheet", verifyDevelopFilterSheet),

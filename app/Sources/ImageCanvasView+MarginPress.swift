@@ -6,9 +6,10 @@ import AppKit
 // `mouseDown`/`mouseDragged`/`mouseUp`, which hold a void press until the first drag tick and then
 // forward the ORIGINAL press and the drag to the canvas, whose own clamping lands the anchor on the
 // nearest image edge. A tick-less void press forwards nothing, so a click there stays inert for
-// every tool. The Crop tool with an open box is admitted too, so a box can be drawn or
-// a handle dragged from outside the image; crop's point is unclamped (`onCropMouse*`), so the
-// press lands where it was made and the box may reach past the canvas.
+// every tool. The Crop tool is admitted too, so a box can be drawn or a handle dragged from
+// outside the image, with or without an open box (a press with none opens one,
+// `ensureCropSession`); crop's point is unclamped (`onCropMouse*`), so the press lands where it
+// was made and the box may reach past the canvas.
 
 /// A marquee, freehand-lasso or Quick Selection DRAG may begin on the pasteboard
 /// around the image. The canvas is exactly image-sized, so such a press reaches the
@@ -20,7 +21,7 @@ extension ImageCanvasView {
     /// press is an unclamped handle grab, and the marquee tools are inert in Quick Mask, so
     /// both stay inert on the void too.
     var acceptsMarginPress: Bool {
-        (tool.acceptsMarginPress || (tool == .crop && cropOverlay != nil))
+        (tool.acceptsMarginPress || tool == .crop)
             && !isTransforming && !quickMaskActive
     }
 }

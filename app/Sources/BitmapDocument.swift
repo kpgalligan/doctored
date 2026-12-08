@@ -31,10 +31,11 @@ import AppKit
 // through the same adapter: the Gradient (its gray ramp thresholded), the Clone Stamp, the History Brush, Liquify,
 // Perspective Crop, Copy, Quick Mask, Quick Selection and the Magnetic Lasso, the layer row's name,
 // label and lock, the render of the Bitmap channel, and Straighten Layer as the straightened crop
-// (`straightenWindow`). Every other tool refuses for good in three tiers, none naming a phase: what
-// Bitmap mode disables (`disabledTools`), what needs a second layer (`oneLayer`), and what
-// Doctored offers on Grayscale and colour documents only (`unoffered`); the alpha-channel tools and
-// Save Selection name the alpha channel a Bitmap document does not hold (`designs/bitmap-mode.md`).
+// (`RulerMeasurement.straightenCropWindow`). Every other tool refuses for good in three tiers,
+// none naming a phase: what Bitmap mode disables (`disabledTools`), what needs a second layer
+// (`oneLayer`), and what Doctored offers on Grayscale and colour documents only (`unoffered`); the
+// alpha-channel tools and Save Selection name the alpha channel a Bitmap document does not hold
+// (`designs/bitmap-mode.md`).
 
 extension RasterDocument {
     /// True for a Bitmap document — read off the captured descriptor (`color_mode`), so a per-row
@@ -387,21 +388,6 @@ enum BitmapDocument {
         default:
             return false
         }
-    }
-
-    /// Straighten Layer on a Bitmap document (phase 3): the straightened crop, since the one layer
-    /// cannot turn inside the canvas without leaving corners no bit describes. The angle is the
-    /// line's `straightenRotation` (nil when the line has no length or lies along an axis, so
-    /// nothing turns) and the window the Crop tool's fit of the whole canvas at that angle
-    /// (`CropFit.fitted`), so the crop's matrix, `rotated(by: −angle)` about the window's centre,
-    /// turns the picture by the angle `straightenMatrix` turns it and shows no wedge.
-    static func straightenWindow(_ line: RulerMeasurement, width: Int,
-                                 height: Int) -> (rect: CGRect, angle: Double)? {
-        guard let angle = line.straightenRotation() else { return nil }
-        let canvas = CGSize(width: width, height: height)
-        let rect = CropFit.fitted(CGRect(x: 0, y: 0, width: width, height: height), angle: angle,
-                                  canvas: canvas)
-        return (rect, angle)
     }
 
     /// Why `doc` cannot become Bitmap, or nil: Bitmap converts 8-bit Grayscale only (the core's

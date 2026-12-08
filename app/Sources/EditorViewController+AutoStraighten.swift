@@ -7,7 +7,7 @@ import AppKit
 /// no recordable "auto" Action step. MCP twin: `detect_horizon`.
 extension EditorViewController {
     func autoStraightenCrop() {
-        guard cropSession != nil, let document, let doc = document.doc else {
+        guard ensureCropSession(), let document, let doc = document.doc else {
             NSSound.beep()
             return
         }

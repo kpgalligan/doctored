@@ -1359,12 +1359,8 @@ final class EditorViewController: NSViewController {
         layoutCanvasHost(canvasSize: newSize)
         if dimensionsChanged {
             zoomToFit()
-            // A crop box measured against the old canvas is meaningless:
-            // reopen it over the new one.
-            if currentTool == .crop,
-               cropSession?.precisionGesture == nil || isCommittingPrecisionCrop {
-                beginCropSession()
-            }
+            // A box measured against the old canvas is meaningless: the result shows with none.
+            if currentTool == .crop { endCropSession() }
         }
         syncSelectionHistory()
         canvas.needsDisplay = true

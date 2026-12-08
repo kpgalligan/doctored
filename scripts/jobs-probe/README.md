@@ -930,6 +930,24 @@ Apply leave layer 1 the active, only selected layer; Undo gives back layer 0 and
 "auto-blend added layer" (`ui_stacks.swift`): Auto-Blend's Apply, Stack Images with Seamless
 over two 200 x 150 frames, makes the merged layer 2 the only selected layer; Undo gives back
 layers 0 and 1 (primary 1) and Redo layer 2.
+The six crop cases (`crop_tool.swift`) run on 300 x 200 byte documents with the window at
+2600 x 700 where the bar is read. "crop commit closes box": a Free crop to (30, 20, 200, 120),
+its Undo and Redo, and a straighten-only commit at 3° leave no session and no overlay with the
+Crop tool still chosen and a drag from the pasteboard still admitted; a press and ⌃-drag then draw (20, 20, 100, 60), the Straighten field opens
+a box at 2°, and a 16-bit 64 x 48 crop to 40 x 30 and its Undo leave no box. "crop ratio centre":
+16 : 9 on the fitted box at 4° keeps its centre (0.5 px) and width (1 px), wedge-free; 1 : 1 on
+the whole canvas is (50, 0, 200, 200); (-50, -20, 400, 240) becomes 400 x 225 about (150, 100);
+(0, 0, 120, 60) becomes (0, 0, 120, 120). "crop orientation swap": `crop.orientation` turns 3 : 2
+into 2 : 3 about the centre (kept by a new box) and back to 200 x 133.3; a Free (20, 40, 100, 50)
+becomes (45, 15, 50, 100); a Free box at 10° swapped is tall, centred and wedge-free at 10° and
+at 11°; 1 : 1 ignores the click. "crop straighten preview clip": a green picture at 10° drawn
+into an sRGB context 60 px larger leaves no green outside the canvas; with the box at (-40, -40,
+380, 280) none outside the canvas and the box, dimmed green in the box past the canvas, and
+`cropExtentLayer` showing the box. "ruler straighten crop": with `ruler.crop` on, Straighten
+Layer along (20, 40)-(280, 66) gives `CropFit`'s box and the `straightenedCrop` bytes at it as
+one step recorded with `crop` true; off, the canvas keeps 300 x 200 and the step has no `crop`.
+"options bar title ink": the tool name of Gradient, Rectangle Select, Ruler and Color Sampler,
+drawn 24 pt wider, inks inside its laid-out label and matches it column for column.
 "hdr export rows" (`ui_hdr.swift`): HEIC… on a float document starts at 32-bit float with the
 HDR encoding row at Gain map; a gain-map and a PQ HEIC each enable Export…;
 choosing 16-bit hides the HDR row; AVIF… offers exactly 8-bit and 16-bit, shows

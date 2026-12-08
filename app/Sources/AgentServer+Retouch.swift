@@ -583,6 +583,13 @@ extension AgentServer {
     /// `background` runs `cropFill` (AgentServer+CropFill.swift). Every other
     /// route is unchanged.
     func crop(_ a: [String: Any]) throws -> String {
+        try commitCrop(a, stepName: "Crop")
+    }
+
+    /// `crop`'s body. `stepName` is the History and Undo name:
+    /// `straighten_layers` with `crop` passes "Straighten Layer", the Ruler
+    /// tool's own.
+    func commitCrop(_ a: [String: Any], stepName: String) throws -> String {
         let document = try target(a)
         guard let doc = document.doc else { throw ToolError(message: "Document has no image") }
         guard let x = intArg(a, "x"), let y = intArg(a, "y"),
@@ -664,7 +671,7 @@ extension AgentServer {
         }
         if extended, angle == 0, let background {
             try performGroupedEdit(
-                document, "Crop", changesCanvasGeometry: true,
+                document, stepName, changesCanvasGeometry: true,
                 resultingSelection: document.selectionCarried(croppedToX: x, y: y, width: w, height: h)
             ) {
                 try $0.extendedCrop(x: x, y: y, w: w, h: h, deleteCropped: deleteCropped,
@@ -676,7 +683,7 @@ extension AgentServer {
         guard angle != 0 else {
             // The plain rectangle crop: a canvas-window move only.
             try performGroupedEdit(
-                document, "Crop", changesCanvasGeometry: true,
+                document, stepName, changesCanvasGeometry: true,
                 resultingSelection: document.selectionCarried(croppedToX: x, y: y, width: w, height: h)
             ) { try $0.cropped(x: x, y: y, w: w, h: h, deleteCropped: deleteCropped) }
             return try jsonResult(["ok": true, "document": summary(document)])
@@ -707,7 +714,7 @@ extension AgentServer {
                 by: CropSession.canvasMap(
                     window: CGRect(x: x, y: y, width: w, height: h), angle: angle),
                 width: w, height: h)
-            try performGroupedEdit(document, "Crop", changesCanvasGeometry: true,
+            try performGroupedEdit(document, stepName, changesCanvasGeometry: true,
                                    resultingSelection: carried) { base in
                 do {
                     guard let prepared = try base.straightenedCrop(

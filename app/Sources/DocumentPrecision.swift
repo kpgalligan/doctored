@@ -89,6 +89,19 @@ enum DocumentPrecision {
             ?? .nan
     }
 
+    /// `straighten_layers`' `crop`, and the ONE parser for it: nil when absent
+    /// or unreadable, which the handler refuses by name; `boolArg`'s spellings
+    /// (a number, "true"/"1", "false"/"0"). The family choice
+    /// (`geometryFamily`) and the handler both read it.
+    static func straightenCrop(_ arguments: [String: Any]) -> Bool? {
+        if let number = arguments["crop"] as? NSNumber { return number.boolValue }
+        switch arguments["crop"] as? String {
+        case "true", "1": return true
+        case "false", "0": return false
+        default: return nil
+        }
+    }
+
     /// `rotate`'s angle, and the ONE parser for it (Phase 12F-1b3): 90 when
     /// the caller named none — today's default, so an argument-less `rotate`
     /// is unchanged — and `.nan` when a value is present but unreadable.
@@ -510,8 +523,10 @@ enum DocumentPrecision {
         // Auto-Align warps each layer through `perspective_set`.
         case "auto_align_layers": return "geometry_perspective_set"
         case "transform_mask": return "mask_transform"
-        // Straighten Layer is `transform_layers`' affine set.
-        case "straighten_layers": return "geometry_affine_set"
+        // Straighten Layer is `transform_layers`' affine set; with crop it is
+        // the Crop tool's straighten.
+        case "straighten_layers":
+            return straightenCrop(arguments) == true ? "geometry_straighten" : "geometry_affine_set"
         // Trim commits a crop, Reveal All a canvas resize, and
         // Perspective Crop is a filtered whole-canvas resample like a straighten.
         case "trim": return "geometry_crop"

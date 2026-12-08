@@ -55,6 +55,17 @@ struct CropToolOptions: Codable, Equatable {
     /// 0 none, 1 thirds.
     var gridIndex = 1
     var snapToGuides = true
+    /// Orientation's portrait: a preset reads tall (3 : 2 as 2 : 3), Original
+    /// as the document turned; Free and 1 : 1 ignore it.
+    var ratioSwapped = false
+}
+
+/// The Ruler's options bar.
+struct RulerToolOptions: Codable, Equatable {
+    /// Straighten Layer straightens and crops the whole picture (the Crop
+    /// tool's fit of the canvas at the line's angle); a Bitmap document
+    /// always crops.
+    var crop = false
 }
 
 struct MoveToolOptions: Codable, Equatable {
@@ -591,6 +602,7 @@ final class ToolOptionsStore {
     var shape: ShapeToolOptions { didSet { save(shape, "shape") } }
     var text: TextToolOptions { didSet { save(text, "text") } }
     var sample: SampleToolOptions { didSet { save(sample, "sample") } }
+    var ruler: RulerToolOptions { didSet { save(ruler, "ruler") } }
     var view: ViewToolOptions { didSet { save(view, "view") } }
     var sharedState: SharedToolState { didSet { save(sharedState, "shared") } }
 
@@ -764,6 +776,7 @@ final class ToolOptionsStore {
         shape = Self.load("shape", default: ShapeToolOptions())
         text = Self.load("text", default: TextToolOptions())
         sample = Self.load("sample", default: SampleToolOptions())
+        ruler = Self.load("ruler", default: RulerToolOptions())
         view = Self.load("view", default: ViewToolOptions(), droppingStale: Self.viewStale)
         sharedState = Self.load("shared", default: SharedToolState())
     }

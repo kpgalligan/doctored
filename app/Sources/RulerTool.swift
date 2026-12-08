@@ -50,6 +50,21 @@ struct RulerMeasurement: Equatable {
             .rotated(by: CGFloat(-rotation * .pi / 180))
             .translatedBy(x: -center.x, y: -center.y)
     }
+
+    /// Straighten Layer with Crop, and always on a Bitmap document, whose one layer cannot turn
+    /// inside the canvas without leaving corners no bit describes: the straightened crop. The
+    /// angle is `straightenRotation` (nil when the line has no length or lies along an axis, so
+    /// nothing turns) and the window the Crop tool's fit of the whole canvas at that angle
+    /// (`CropFit.fitted`), so the crop's matrix, `rotated(by: −angle)` about the window's centre,
+    /// turns the picture by the angle `straightenMatrix` turns it and shows no wedge.
+    func straightenCropWindow(canvasWidth: Int,
+                              canvasHeight: Int) -> (rect: CGRect, angle: Double)? {
+        guard let angle = straightenRotation() else { return nil }
+        let canvas = CGSize(width: canvasWidth, height: canvasHeight)
+        let rect = CropFit.fitted(CGRect(origin: .zero, size: canvas), angle: angle,
+                                  canvas: canvas)
+        return (rect, angle)
+    }
 }
 
 /// The canvas's ruler state: the line, the canvas size it was drawn on (a

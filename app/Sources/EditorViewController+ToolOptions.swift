@@ -283,6 +283,17 @@ extension EditorViewController {
                             ToolOptionsStore.shared.crop.ratioIndex = index
                             self?.cropRatioChanged()
                         })),
+                OptionDescriptor(
+                    id: "crop.orientation", overflowLabel: "Orientation",
+                    kind: .segmented(
+                        segments: [
+                            ("rectangle", "L", "Landscape"),
+                            ("rectangle.portrait", "P", "Portrait"),
+                        ],
+                        get: { [weak self] in self?.cropOrientationIndex ?? 0 },
+                        set: { [weak self] index in self?.setCropOrientation(index) },
+                        segmentEnabled: nil),
+                    isEnabled: { [weak self] in self?.cropOrientationEnabled ?? false }),
             ]),
             OptionCluster([
                 OptionDescriptor(
@@ -313,13 +324,11 @@ extension EditorViewController {
                     kind: .checkbox(
                         label: "Draw line",
                         get: { [weak self] in self?.cropSession?.drawsStraightenLine ?? false },
-                        set: { [weak self] in self?.setCropStraightenLineMode($0) }),
-                    isEnabled: { [weak self] in self?.cropSession != nil }),
+                        set: { [weak self] in self?.setCropStraightenLineMode($0) })),
                 OptionDescriptor(
                     id: "crop.straighten.auto", overflowLabel: "Auto straighten",
                     kind: .button(
-                        title: "Auto", action: { [weak self] in self?.autoStraightenCrop() }),
-                    isEnabled: { [weak self] in self?.cropSession != nil }),
+                        title: "Auto", action: { [weak self] in self?.autoStraightenCrop() })),
             ]),
             OptionCluster([
                 OptionDescriptor(

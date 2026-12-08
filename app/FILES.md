@@ -681,9 +681,9 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+DuotoneMode.swift` — `convertToDuotoneMode:`, its commit; `duotonePlan`, the render routes, `duotoneToGray`, `duotoneToBitmap`.
 - `AgentServer+Duotone.swift` — `get_duotone` / `set_duotone` handlers and facts, `convert_mode`'s duotone route and Duotone → gray's argument checks.
 - `AgentCatalog+Duotone.swift` — `duotoneCatalog`, `annotateDuotoneCatalog` (`convert_mode` duotone with inks/overprints, document/save/export notes).
-- `BitmapDocument.swift` — `isBitmap`, the gate (tools, selectors, refusal tiers, `straightenWindow`), `keptFormats`/`saveLosses`/`grayRouteLoss`, MCP options, `sizeRatio`.
+- `BitmapDocument.swift` — `isBitmap`, the gate (tools, selectors, refusal tiers), `keptFormats`/`saveLosses`/`grayRouteLoss`, MCP options, `sizeRatio`.
 - `BitmapModeSheetController.swift` — Mode ▸ Bitmap…'s sheet (Output and unit, Method, Halftone rows, Pattern) and `BitmapToGraySheetController` (Size Ratio).
-- `EditorViewController+BitmapMode.swift` — Bitmap's commit, "Flatten layers?", Size Ratio back to Grayscale, the Ruler's straightened crop; `CmykModeConversion`'s bitmap arms.
+- `EditorViewController+BitmapMode.swift` — Bitmap's commit, "Flatten layers?", Size Ratio back to Grayscale; `CmykModeConversion`'s bitmap arms.
 - `AgentCatalog+Bitmap.swift` — `annotateBitmapCatalog` (mode options, size_ratio), document, save, export, PSD, open, paint, geometry, resample and cut notes.
 - `AgentServer+CmykMode.swift` / `AgentCatalog+CmykMode.swift` — `convert_mode`, the CMYK route ahead of `dispatchPrecision` and the CMYK catalog notes.
 - `CmykEdit.swift` — `CmykInk`, the `CmykPaint` ink request builders and sentences, the `CmykTone` namespace.
@@ -794,12 +794,12 @@ Detail belongs in the source file's own header comment.
 - `TargetedAdjustment.swift` — the canvas pointer monitor and input sample (Lab: `kernelRGB`, the kernel's space) for Curves, Hue/Saturation, Replace Color. No MCP twin.
 - `CropFit.swift` / `EditorViewController+AutoStraighten.swift` / `HorizonDetection.swift` / `AgentServer+Horizon.swift` — the straighten aids for the Crop tool.
 - `CropTool.swift` — `CropOverlay` (the box, straighten angle and thirds the canvas draws) and `CropSession` (the box, the drag and its ratio, pure math); the straightened crop.
-- `EditorViewController+Crop.swift` — the Crop tool (C): box, aspect presets, thirds and straighten, committed with Return or a double-click; Delete Cropped Pixels.
+- `EditorViewController+Crop.swift` — the Crop tool (C): box, aspect presets, Ratio and its Orientation swap, thirds and straighten, committed with Return or a double-click; Delete Cropped Pixels.
 - `CropExtension.swift` / `ImageCanvasView+CropExtent.swift` — crop past the canvas: `CropBackground`, `extends`/`bounded`, `extendedCrop`; the extended box drawn past the image.
 - `CropFill.swift` — Crop Fill: `CropFill`, `CropFillRequest`, `CropFillRun` (unpublished crop, new-area coverage, the two fill jobs).
 - `EditorViewController+CropFill.swift` — the Crop tool's commit with Fill set to Generative Expand or Content-Aware Fill; the 16-bit box re-arms.
 - `AgentServer+CropFill.swift` — MCP `crop`'s `fill` branch (`cropFill`): its refusals, the fill job, the waited report. No tool of its own.
-- `RulerTool.swift` / `ImageCanvasView+Ruler.swift` / `EditorViewController+Ruler.swift` — the Ruler tool: the measuring line, its readouts and Straighten Layer.
+- `RulerTool.swift` / `ImageCanvasView+Ruler.swift` / `EditorViewController+Ruler.swift` — the Ruler tool: the line, its readouts, Straighten Layer and its Crop option (`straightenCropWindow`).
 - `PerspectiveCrop.swift` / `ImageCanvasView+PerspectiveCrop.swift` / `EditorViewController+PerspectiveCrop.swift` — the Perspective Crop tool, session to commit.
 - `CanvasTrim.swift` / `DoctoredCore+Trim.swift` / `TrimSheetController.swift` / `EditorViewController+CanvasFraming.swift` — Image ▸ Trim… and Reveal All; CMYK trims ink.
 - `AgentServer+CanvasFraming.swift` / `AgentCatalog+CanvasFraming.swift` — MCP `straighten_layers`, `perspective_crop`, `trim` and `reveal_canvas`.
