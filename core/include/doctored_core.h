@@ -11153,25 +11153,32 @@ uint64_t dr_feature_register_scratch_bytes(uint32_t width, uint32_t height);
  * harmonized toward it, composited once. params_json is strict, <=4 KiB:
  * {"shift_edge":-100..100 (0),"fade_edge":0..100 (3),"brightness":-100..100
  * (0),"temperature":-100..100 (0),"scale":25..400 (100),"flip":bool (false),
- * "offset":[fx,fy] each -1..1 ([0,0]),"lighting_mode":"multiply"|"screen"
+ * "offset":[fx,fy] each -1..1 ([0,0]; placed at dr_sky_clamp_offset's
+ * pair),"lighting_mode":"multiply"|"screen"
  * ("multiply"),"lighting":0..100 (50),"color_adjustment":0..100 (50),
  * "edge_lighting":0..100 (0),"output":"duplicate_layer"|"new_layers"
  * ("duplicate_layer"),"name":string <=255 bytes ("Sky Replacement" for
  * duplicate_layer, "Sky Replacement Group" for new_layers),"decontaminate":
  * bool (false)}; an unknown key or out-of-range value is an error naming the
  * key. decontaminate solves the old sky's colour out of the horizon's
- * edge pixels before compositing, in both outputs and the preview.
+ * edge pixels before compositing, in both outputs.
  * dr_sky_replace_scratch_bytes: the plan. output 0 Duplicate Layer: bits
  * 8|16|32 (4|8|16 B/px written), decontaminate ignored; output 1 New Layers:
  * bits 8|16 (7|14 B/px written, 12|24 with decontaminate); 0 for a zero
  * size, an unknown output or other bits.
- * dr_image_sky_replace: the dialog's preview, any foreground size; the
- * coverage (coverage_width x coverage_height) is read bilinearly and the
- * edge widths come from the coverage size; output is accepted and ignored
- * (both outputs composite to this picture). Free with dr_image_free.
- * dr_doc_sky_replace / dr_precision_doc_sky_replace: canvas-sized coverage
- * (count == w*h); ONE canvas-sized raster layer at (0,0), Normal, opacity 1,
- * named params.name, directly above layer. "new_layers" instead adds a Pass
+ * dr_sky_clamp_offset: the one placement rule. With s = max(W/sw, H/sh) *
+ * scale/100 and r = min(1, |sw*s - W|/(2W)), offset_x is clamped to -r..r
+ * (the sky's sides stay outside the canvas's, inside them when scale leaves
+ * the sky narrower) and offset_y to -1..0 (the sky's top never comes below
+ * the canvas's); writes the pair to offset_out[0..2]. false, nothing
+ * written, for NULL offset_out, a zero size, a non-finite or <= 0 scale or
+ * a non-finite offset. The doc ops place at this pair.
+ * dr_doc_sky_replace / dr_precision_doc_sky_replace: the coverage is
+ * coverage_width x coverage_height (count == coverage_width*coverage_height),
+ * any size (the canvas's in the app), read bilinearly at each canvas pixel
+ * centre, the edge widths from the coverage size, so a reduced copy of the
+ * document previews the commit's widths; ONE canvas-sized raster layer at
+ * (0,0), Normal, opacity 1, named params.name, directly above layer. "new_layers" instead adds a Pass
  * Through group named params.name above layer's clip run (never clipped),
  * holding bottom-first, with decontaminate only, "Foreground Edge" (canvas
  * raster at (0,0), Normal, opacity 1, the decontaminated edge colour, masked
@@ -11187,17 +11194,16 @@ uint64_t dr_feature_register_scratch_bytes(uint32_t width, uint32_t height);
  * NULL byte doc, which returns NULL with err_out untouched. */
 uint64_t dr_sky_replace_scratch_bytes(uint32_t width, uint32_t height, uint32_t sky_width,
     uint32_t sky_height, uint32_t bits, uint32_t output, bool decontaminate);
-DrImage *dr_image_sky_replace(const DrImage *foreground, const DrImage *sky,
+bool dr_sky_clamp_offset(uint32_t width, uint32_t height, uint32_t sky_width, uint32_t sky_height,
+    double scale, double offset_x, double offset_y, double *offset_out);
+DrDocument *dr_doc_sky_replace(const DrDocument *doc, size_t layer, const DrImage *sky,
     const uint16_t *coverage, size_t coverage_count, uint32_t coverage_width,
     uint32_t coverage_height, const char *params_json, uint64_t limit, uint64_t other,
     const DrJobControl *control, char **err_out);
-DrDocument *dr_doc_sky_replace(const DrDocument *doc, size_t layer, const DrImage *sky,
-    const uint16_t *coverage, size_t coverage_count, const char *params_json, uint64_t limit,
-    uint64_t other, const DrJobControl *control, char **err_out);
 DrPrecisionDocument *dr_precision_doc_sky_replace(const DrPrecisionDocument *doc, size_t layer,
-    const DrImage *sky, const uint16_t *coverage, size_t coverage_count,
-    const char *params_json, uint64_t limit, uint64_t other, const DrJobControl *control,
-    char **err_out);
+    const DrImage *sky, const uint16_t *coverage, size_t coverage_count, uint32_t coverage_width,
+    uint32_t coverage_height, const char *params_json, uint64_t limit, uint64_t other,
+    const DrJobControl *control, char **err_out);
 
 /* ---- Remove tool, model engine ------------------------------------------
  * The Remove tool's Model mode (remove_model.rs, doc_remove_model.rs): a local

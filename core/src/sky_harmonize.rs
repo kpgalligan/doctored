@@ -29,8 +29,13 @@
 //!    size ([`adjusted_sky`]); both 0 skips the pass.
 //! 4. **Placement.** The sky covers the canvas at `s = max(W/sw, H/sh)` times
 //!    Scale, centred horizontally and anchored at the top, moved by `offset`
-//!    in canvas fractions, mirrored under Flip ([`SkyPlacement`]). Framing
-//!    depends only on canvas fractions, so a reduced sky frames identically.
+//!    in canvas fractions, mirrored under Flip ([`SkyPlacement`]). The offset
+//!    is first clamped ([`clamp_offset`]): `x` to `±r` with `r = min(1,
+//!    |sw·s − W|/(2W))`, so the sky's sides stay outside the canvas's (inside
+//!    them when Scale leaves the sky narrower), and `y` to `−1…0`, so the
+//!    sky's top never comes below the canvas's top and no band above it
+//!    repeats its top row. Framing depends only on canvas fractions, so a
+//!    reduced sky frames identically.
 //! 5. **Statistics.** With weights `w = m·a`, `K̄` is the placed sky's mean and
 //!    `Ō` the replaced sky's (the foreground under the mask). The cast shift
 //!    is `d = (K̄ − Y(K̄)) − (Ō − Y(Ō))`: the change in the sky's chroma, with
@@ -295,7 +300,8 @@ impl SkyParams {
 /// `(shift, fade, edge light)` radii in pixels of the `dimensions` grid
 /// (module doc, steps 1 and 2): `R = clamp(Lc/64, 2, 64)·L/Lc` and `R_e =
 /// clamp(Lc/32, 2, 64)·L/Lc` with `Lc` the coverage's long side and `L` the
-/// grid's. The doc ops pass the canvas for both. Each radius is held within
+/// grid's. The doc ops pass the canvas and the coverage's own size, so a
+/// reduced document gets the commit's widths. Each radius is held within
 /// refine's ±64 so a grid LARGER than its coverage (never the case in the
 /// app) cannot ask for a refused width.
 pub(crate) fn edge_radii(
@@ -416,6 +422,29 @@ pub(crate) fn adjusted_sky(
     raw.plane_in(read, dims, u64::MAX, &SampleRange::Unit, job)
 }
 
+/// The offset a `sky_dims` sky is placed at over a `dimensions` canvas at
+/// `scale` percent (module doc, step 4): `x` within `±r`, `r = min(1,
+/// |sw·s − W|/(2W))` with `s = max(W/sw, H/sh)·scale/100`, and `y` within
+/// `−1…0`. `r` is the travel that keeps the sky's sides outside the canvas's
+/// when the sky is wider, and inside them when Scale leaves it narrower, so a
+/// sideways move never uncovers a column the edge clamp would fill. A
+/// negative `y` uncovers rows only below the sky's bottom, under the horizon,
+/// where the clamped read stays. The one copy: the doc ops place at it, and
+/// the app clamps the sheet's drag and MCP's offset through
+/// `dr_sky_clamp_offset`. Callers pass non-zero sizes and a positive scale.
+pub(crate) fn clamp_offset(
+    dimensions: (u32, u32),
+    sky_dims: (u32, u32),
+    scale: f64,
+    offset: [f64; 2],
+) -> [f64; 2] {
+    let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
+    let (sw, sh) = (f64::from(sky_dims.0), f64::from(sky_dims.1));
+    let s = (w / sw).max(h / sh) * scale / 100.0;
+    let r = ((sw * s - w).abs() / (2.0 * w)).min(1.0);
+    [offset[0].clamp(-r, r), offset[1].clamp(-1.0, 0.0)]
+}
+
 /// The adjusted sky placed over a `dimensions` canvas (module doc, step 4).
 pub(crate) struct SkyPlacement {
     sky: Vec<[f32; 4]>,
@@ -436,11 +465,10 @@ impl SkyPlacement {
     ) -> Self {
         let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
         let (sw, sh) = (f64::from(sky_dims.0), f64::from(sky_dims.1));
-        let s = (w / sw).max(h / sh) * f64::from(p.scale) / 100.0;
-        let origin = (
-            w / 2.0 + f64::from(p.offset[0]) * w,
-            f64::from(p.offset[1]) * h,
-        );
+        let scale = f64::from(p.scale);
+        let s = (w / sw).max(h / sh) * scale / 100.0;
+        let offset = clamp_offset(dimensions, sky_dims, scale, p.offset.map(f64::from));
+        let origin = (w / 2.0 + offset[0] * w, offset[1] * h);
         Self {
             sky,
             sky_dims,

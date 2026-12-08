@@ -105,13 +105,14 @@ impl DrDocument {
     /// for a nesting past the depth's ceiling, growth past native capacity, a
     /// refused plan, no sky weight, a cancel and a result the `.rz` writer
     /// would refuse. The caller (`sky_replace`) has checked the layer, the
-    /// coverage's length and the sky's size.
+    /// coverage's length against `coverage_dims` and the sky's size.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sky_replace_group(
         &self,
         layer: usize,
         sky: &RgbaImage,
         coverage: &[u16],
+        coverage_dims: (u32, u32),
         p: &SkyParams,
         limit: u64,
         other: u64,
@@ -154,12 +155,12 @@ impl DrDocument {
         let canvas = self
             .layer_canvas_image(layer)
             .ok_or_else(|| not_raster(layer))?;
-        let m0 = coverage_at(coverage, dims, dims, job.checkpoints_only())?;
+        let m0 = coverage_at(coverage, coverage_dims, dims, job.checkpoints_only())?;
         let prepared = prepare(
             byte_read(canvas.as_raw()),
             dims,
             &m0,
-            dims,
+            coverage_dims,
             sky.as_raw(),
             sky.dimensions(),
             p,
@@ -288,6 +289,7 @@ impl PrecisionDocument {
         layer: usize,
         sky: &RgbaImage,
         coverage: &[u16],
+        coverage_dims: (u32, u32),
         p: &SkyParams,
         limit: u64,
         other: u64,
@@ -329,7 +331,7 @@ impl PrecisionDocument {
         let job = control.map_or(JobContext::NONE, JobContext::new);
         admit(self.retained_bytes(), scratch, other, limit)?;
         job.reserve(scratch)?;
-        let m0 = coverage_at(coverage, dims, dims, job.checkpoints_only())?;
+        let m0 = coverage_at(coverage, coverage_dims, dims, job.checkpoints_only())?;
         let (offset, (sw, sh)) = (record.offset(), source.dimensions());
         let width = dims.0 as usize;
         let read = |i: usize| {
@@ -344,7 +346,7 @@ impl PrecisionDocument {
             read,
             dims,
             &m0,
-            dims,
+            coverage_dims,
             sky.as_raw(),
             sky.dimensions(),
             p,

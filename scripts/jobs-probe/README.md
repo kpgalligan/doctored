@@ -1351,14 +1351,30 @@ stages), which is why `verify.py`'s run bound is
 Replacement… on the phase-6 `sky.jpg` at 8 and 16 bits with the sky model and the
 sky library from the fixture store (`$DR_JOBS_PROBE_FIXTURES/models`, filled by
 `scripts/fill_model_fixtures.py --release-dir ~/devel/doctored-fixtures/models-release`;
-SKIP when either is not ready there). It asserts the ≤1024 px proxy and that the
-preview's sky is no larger than f = min(1, 4·max(proxyW/sw, proxyH/sh)) allows, that
-Lighting Adjustment and a second library sky re-render with the document untouched,
-that Decontaminate Edge is on by default, and that OK is one "Sky Replacement"
-step adding one active layer, one recorded `sky_replacement` step naming the sky with
-`decontaminate` true and a note naming the model, and one undo; at 8 bits it keeps
-Output To's default New Layers (the active Sky Replacement Group, five new entries,
-"Foreground Edge" first), at 16 bits it picks Duplicate Layer in the popup.
+SKIP when either is not ready there). It asserts the ≤1024 px preview document, that
+the preview's sky is no larger than f = min(1, 4·max(proxyW/sw, proxyH/sh)) allows,
+that the canvas previews the thumbnail's picture, that every library sky is titled by
+its name at indentation 1, that Lighting Adjustment and a second library sky re-render
+with the document untouched, that Decontaminate Edge is on by default, and that OK is
+one "Sky Replacement" step adding one active layer with the canvas preview cleared, one
+recorded `sky_replacement` step naming the sky with `decontaminate` true and a note
+naming the model, and one undo; at 8 bits it keeps Output To's default New Layers (the
+active Sky Replacement Group, five new entries, "Foreground Edge" first), at 16 bits it
+picks Duplicate Layer in the popup.
+
+"sky replacement sheet synthetic" (`ui_sky_replacement.swift`) needs no model: it
+writes a 600×300 gradient PNG, adds it as a user sky (`SkyLibrary.addUserSky`, in the
+runner's isolated `DR_SKIES_DIR`) and builds the sheet directly over a 320×240
+document at 8 and 16 bits with a coverage of its own (the top 120 rows sky). It
+collects every check, so one run names each that fails: the content's fitting height
+at most 668 pt (a 720 pt window), each slider's readout left-aligned one column gap
+from it on one shared edge in an unambiguous grid, the user sky titled by its name at
+indentation 1 under the level-0 "Your Skies" header, the canvas preview the
+thumbnail's 320×240 picture and replaced by a slider and by Output To, the drag
+stopping at the canvas top and at the placement rule's travel (0.25 at Scale 100, 1 at
+200, back to 0.25), and the document untouched. The 8-bit pass ends with Cancel and
+the 16-bit pass first picks Remove User Sky, which leaves no sky row: both previews
+clear and OK disables; each ends with the canvas preview cleared and no alert.
 "model selection entries" lists the catalogue's ten entries in order, each Not downloaded
 with its licence link, tier and training-data note.
 

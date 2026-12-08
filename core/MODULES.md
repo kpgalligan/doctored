@@ -671,11 +671,11 @@ Detail belongs in the source file's own header comment.
 - `doc_panorama_blend.rs` / `precision_panorama_blend.rs` — Panorama write-back: each frame's blend where its mask reveals, gained RGB elsewhere.
 - `ffi_auto_blend.rs` — the exports: `dr_doc_auto_blend_plan` / `dr_doc_auto_blend` and their `dr_precision_doc_*` twins.
 - `sky_harmonize.rs` — KERNEL of Sky Replacement: params, Shift/Fade/edge radii, sky adjust + placement, harmony statistics, per-pixel composite, plan.
-- `doc_sky_replace.rs` — the adapters: byte and 16-bit `sky_replace` (Duplicate Layer above the source; New Layers dispatches to `doc_sky_group`; 32-bit/CMYK refuse), preview.
+- `doc_sky_replace.rs` — the adapters: byte and 16-bit `sky_replace` over coverage of any size (Duplicate Layer above the source; New Layers to `doc_sky_group`; 32-bit/CMYK refuse).
 - `sky_group.rs` — KERNEL of the New Layers output: child names, the sky mask, sky and Foreground Edge planes from `prepare`, the Curves points, planned bytes.
 - `doc_sky_group.rs` — the adapters: byte and 16-bit `sky_replace_group` (Pass Through group: Foreground Edge if on, two Curves layers, masked Sky).
 - `sky_decontaminate.rs` — KERNEL of Sky Replacement's edge decontamination: old-sky and foreground cell grids, the per-pixel solve and its band.
-- `ffi_sky.rs` — the exports: `dr_sky_replace_scratch_bytes`, `dr_image_sky_replace`, `dr_doc_sky_replace`, `dr_precision_doc_sky_replace`.
+- `ffi_sky.rs` — the exports: `dr_sky_replace_scratch_bytes`, `dr_sky_clamp_offset`, `dr_doc_sky_replace`, `dr_precision_doc_sky_replace`.
 - `remove_model.rs` (KERNEL) / `doc_remove_model.rs` / `ffi_remove_model.rs` — Remove tool Model mode: crop, native mask/image, fill composite 8/16 bit (Gray fold, Lab view); plan, input, apply.
 - `gen_fill.rs` (KERNEL) / `doc_gen_fill.rs` / `ffi_gen_fill.rs` — Generative Fill: native size, crop, RGBA8 input, read-back onto a new masked tagged layer at 8/16 bits.
 - `doc_gen_expand.rs` / `ffi_gen_expand.rs` — Generative Expand: coverage 65535 − composite alpha at 8/16/32 bits and CMYK 8, fed to Fill's frame, input and apply.

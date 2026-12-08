@@ -1,19 +1,18 @@
-//! The Sky Replacement bridge (M2a; New Layers M2b): the plan, the dialog's image
-//! preview and the edit at both depths, over `doc_sky_replace`. The params
-//! are the strict JSON `sky_harmonize::SkyParams::parse` reads, borrowed
-//! under its 4 KiB cap; every coverage length is recomputed from the core's
-//! own dimensions before the slice is formed.
+//! The Sky Replacement bridge (M2a; New Layers M2b): the plan, the offset
+//! rule and the edit at both depths, over `doc_sky_replace`. The params are
+//! the strict JSON `sky_harmonize::SkyParams::parse` reads, borrowed under its
+//! 4 KiB cap; every coverage length is checked against the coverage's own
+//! `coverage_width × coverage_height` before the slice is formed.
 
 use std::ffi::c_char;
 use std::ptr;
 
 use crate::doc::DrDocument;
-use crate::doc_sky_replace::sky_replace_image;
 use crate::ffi_util::{borrow_cstr_bounded, boxed, fallible_doc_op, fallible_op, required_handle};
 use crate::job_control::DrJobControl;
 use crate::precision_document::PrecisionDocument;
 use crate::sky_group::new_layers_bytes;
-use crate::sky_harmonize::{scratch_bytes, MAX_PARAMS_BYTES};
+use crate::sky_harmonize::{clamp_offset, scratch_bytes, MAX_PARAMS_BYTES};
 use crate::DrImage;
 
 /// The coverage as a slice of exactly `expected` samples.
@@ -28,7 +27,7 @@ unsafe fn coverage_slice<'a>(
     if coverage.is_null() || count as u64 != expected || count == 0 {
         return Err("invalid sky replacement coverage buffer".into());
     }
-    // The length is the caller's grid, checked against the core's own size.
+    // The length is the coverage's own grid, `width × height`, checked above.
     Ok(unsafe { std::slice::from_raw_parts(coverage, count) })
 }
 
@@ -77,67 +76,75 @@ pub unsafe extern "C" fn dr_sky_replace_scratch_bytes(
     }
 }
 
-/// The dialog's preview: `foreground` (any size) with its sky replaced by
-/// `sky`, the `coverage_width` × `coverage_height` coverage
-/// (`coverage_count` u16s) read bilinearly at each foreground pixel centre
-/// and the edge widths taken from the coverage's size. NULL with `err_out`
-/// for a NULL handle, bad params or coverage, a plan over `limit` beside
-/// `other`, no sky weight or a cancel.
+/// The offset Sky Replacement places a `sky_width` × `sky_height` sky at over
+/// a `width` × `height` canvas at `scale` percent
+/// (`sky_harmonize::clamp_offset`, the one rule): `offset_x` within ±r, r =
+/// min(1, |sw·s − W|/(2W)) with s = max(W/sw, H/sh)·scale/100, and
+/// `offset_y` within −1…0. Writes the pair to `offset_out[0..2]` and returns
+/// true; false with nothing written for NULL `offset_out`, a zero size, a
+/// non-finite or non-positive `scale` or a non-finite offset.
 ///
 /// # Safety
-/// `foreground` and `sky` must be NULL or live `DrImage`s; `coverage` NULL or
-/// readable for `coverage_count` u16s; `params_json` NULL or NUL-terminated;
-/// `control` NULL or live until the call returns; `err_out` NULL or
-/// writable. Free the result with `dr_image_free`.
+/// `offset_out` must be NULL or writable for two doubles.
 #[no_mangle]
-pub unsafe extern "C" fn dr_image_sky_replace(
-    foreground: *const DrImage,
-    sky: *const DrImage,
-    coverage: *const u16,
-    coverage_count: usize,
-    coverage_width: u32,
-    coverage_height: u32,
-    params_json: *const c_char,
-    limit: u64,
-    other: u64,
-    control: *const DrJobControl,
-    err_out: *mut *mut c_char,
-) -> *mut DrImage {
-    unsafe {
-        fallible_op(
-            err_out,
-            "replacing the sky",
-            ptr::null_mut(),
-            || {
-                let foreground = required_handle(foreground)?;
-                let sky = required_handle(sky)?;
-                let params = borrow_cstr_bounded(params_json, "params_json", MAX_PARAMS_BYTES)?;
-                let expected = u64::from(coverage_width) * u64::from(coverage_height);
-                let coverage = coverage_slice(coverage, coverage_count, expected)?;
-                sky_replace_image(
-                    &foreground.pixels,
-                    &sky.pixels,
-                    coverage,
-                    (coverage_width, coverage_height),
-                    params,
-                    limit,
-                    other,
-                    control.as_ref(),
-                )
-                .map(|pixels| DrImage { pixels })
-            },
-            boxed,
-        )
+pub unsafe extern "C" fn dr_sky_clamp_offset(
+    width: u32,
+    height: u32,
+    sky_width: u32,
+    sky_height: u32,
+    scale: f64,
+    offset_x: f64,
+    offset_y: f64,
+    offset_out: *mut f64,
+) -> bool {
+    if offset_out.is_null() {
+        return false;
     }
+    let clamped = unsafe {
+        fallible_op(
+            ptr::null_mut(),
+            "clamping the sky offset",
+            None,
+            || {
+                if width == 0 || height == 0 || sky_width == 0 || sky_height == 0 {
+                    return Err("sky offset needs non-zero sizes".to_string());
+                }
+                if !scale.is_finite()
+                    || scale <= 0.0
+                    || !offset_x.is_finite()
+                    || !offset_y.is_finite()
+                {
+                    return Err("sky offset needs a positive scale and a finite offset".into());
+                }
+                Ok(clamp_offset(
+                    (width, height),
+                    (sky_width, sky_height),
+                    scale,
+                    [offset_x, offset_y],
+                ))
+            },
+            Some,
+        )
+    };
+    let Some([x, y]) = clamped else {
+        return false;
+    };
+    unsafe {
+        *offset_out = x;
+        *offset_out.add(1) = y;
+    }
+    true
 }
 
 /// Sky Replacement on byte document layer `layer`: a new document with ONE
 /// canvas-sized raster layer named `params.name` directly above it, or for
 /// `"output": "new_layers"` the Sky Replacement Group above its clip run. The
-/// coverage is canvas-sized (`coverage_count == width·height`). NULL with
-/// `err_out` for a refusal (a group or adjustment layer, bad params or
-/// coverage, growth past native capacity, a plan over `limit`, no sky
-/// weight) or a cancel; NULL `doc` returns NULL with `err_out` untouched.
+/// coverage is `coverage_width` × `coverage_height` (`coverage_count` u16s),
+/// any size (the canvas's in the app), read bilinearly at each canvas pixel
+/// centre, the edge widths taken from its size. NULL with `err_out` for a
+/// refusal (a group or adjustment layer, bad params or coverage, growth past
+/// native capacity, a plan over `limit`, no sky weight) or a cancel; NULL
+/// `doc` returns NULL with `err_out` untouched.
 ///
 /// # Safety
 /// `doc` must be NULL or a live `DrDocument`; `sky` NULL or a live
@@ -151,6 +158,8 @@ pub unsafe extern "C" fn dr_doc_sky_replace(
     sky: *const DrImage,
     coverage: *const u16,
     coverage_count: usize,
+    coverage_width: u32,
+    coverage_height: u32,
     params_json: *const c_char,
     limit: u64,
     other: u64,
@@ -161,13 +170,14 @@ pub unsafe extern "C" fn dr_doc_sky_replace(
         fallible_doc_op(doc, err_out, "replacing the sky", |document| {
             let sky = required_handle(sky)?;
             let params = borrow_cstr_bounded(params_json, "params_json", MAX_PARAMS_BYTES)?;
-            let expected = u64::from(document.width) * u64::from(document.height);
+            let expected = u64::from(coverage_width) * u64::from(coverage_height);
             let coverage = coverage_slice(coverage, coverage_count, expected)?;
             document
                 .sky_replace(
                     layer,
                     &sky.pixels,
                     coverage,
+                    (coverage_width, coverage_height),
                     params,
                     limit,
                     other,
@@ -192,6 +202,8 @@ pub unsafe extern "C" fn dr_precision_doc_sky_replace(
     sky: *const DrImage,
     coverage: *const u16,
     coverage_count: usize,
+    coverage_width: u32,
+    coverage_height: u32,
     params_json: *const c_char,
     limit: u64,
     other: u64,
@@ -207,13 +219,13 @@ pub unsafe extern "C" fn dr_precision_doc_sky_replace(
                 let document = required_handle(doc)?;
                 let sky = required_handle(sky)?;
                 let params = borrow_cstr_bounded(params_json, "params_json", MAX_PARAMS_BYTES)?;
-                let (w, h) = document.dimensions();
-                let coverage =
-                    coverage_slice(coverage, coverage_count, u64::from(w) * u64::from(h))?;
+                let expected = u64::from(coverage_width) * u64::from(coverage_height);
+                let coverage = coverage_slice(coverage, coverage_count, expected)?;
                 document.sky_replace(
                     layer,
                     &sky.pixels,
                     coverage,
+                    (coverage_width, coverage_height),
                     params,
                     limit,
                     other,

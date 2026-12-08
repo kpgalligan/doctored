@@ -1,8 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The dialog's preview: the proxy with its sky replaced, drawn aspect-fit. Dragging it moves the
-/// sky; `onDrag` hands the move over in canvas fractions.
+/// The dialog's thumbnail: the reduced document with its sky replaced, the picture the canvas
+/// previews too, drawn aspect-fit. Dragging it moves the sky; `onDrag` hands the move over in
+/// canvas fractions.
 final class SkyPreviewView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
     var onDrag: ((CGFloat, CGFloat) -> Void)?
@@ -50,27 +51,33 @@ final class SkyPreviewView: NSView {
 }
 
 /// Edit ▸ Sky Replacement…: the sky model runs once when the sheet opens
-/// (`SkyReplacementRun.mask`); the proxy is the layer's 8-bit display at most 1024 px. Each sky
-/// pick makes one reduced copy (`SkyLibrary.previewImage`), and every change renders the proxy
-/// through `RasterImage.skyReplaced` with that copy, synchronously, into `SkyPreviewView`. OK
-/// runs `SkyReplacementRun.apply` with the full sky and records `sky_replacement`.
+/// (`SkyReplacementRun.mask`); `previewDocument` is the document reduced to at most
+/// `proxyLongSide` px (the document itself when smaller). Each sky pick makes one reduced copy
+/// (`SkyLibrary.previewImage`), and every change runs the commit's own edit
+/// (`RasterDocument.skyReplacing`, with the chosen Output To) on the reduced document with that
+/// copy and the canvas's coverage, synchronously, and shows its composite on the canvas and in
+/// `SkyPreviewView`, the thumbnail the sky is dragged in (`showPreview`). The offset is clamped to
+/// where the core places the sky (`SkyReplacementSettings.clampOffset`). OK runs
+/// `SkyReplacementRun.apply` with the full sky and records `sky_replacement`.
 final class SkyReplacementSheetController: NSViewController {
-    /// The longest side of the preview's proxy.
+    /// The longest side of the preview's reduced document.
     static let proxyLongSide = 1024
 
     private let document: ImageDocument
+    private weak var canvas: ImageCanvasView?
     private let layer: Int
     private let coverage: [UInt16]
     private let entry: ModelCatalogEntry
     private let canvasSize: (width: Int, height: Int)
-    private let colorSpace: CGColorSpace
-    /// The layer's 8-bit display, reduced to `proxyLongSide`.
-    let proxy: RasterImage
+    /// The document reduced to `proxyLongSide`, the one every preview renders.
+    let previewDocument: RasterDocument
     private(set) var settings = SkyReplacementSettings()
     /// The picked sky, and the reduced copy the preview renders with.
     private(set) var choice: SkyChoice?
     private(set) var previewSky: RasterImage?
-    let preview = SkyPreviewView(frame: NSRect(x: 0, y: 0, width: 420, height: 260))
+    /// The picked sky's full size, which the offset is clamped against.
+    private var skySize: (width: Int, height: Int)?
+    let preview = SkyPreviewView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
     private let skyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// One row per popup item: a sky, Add from File, Remove, or nil for a header or separator.
     private var popupRows: [PopupRow?] = []
@@ -90,28 +97,24 @@ final class SkyReplacementSheetController: NSViewController {
         case removeUser
     }
 
-    init(document: ImageDocument, layer: Int, coverage: [UInt16], entry: ModelCatalogEntry) throws {
+    init(document: ImageDocument, canvas: ImageCanvasView, layer: Int, coverage: [UInt16],
+         entry: ModelCatalogEntry) throws {
         guard let doc = document.doc else { throw DoctoredCoreError(message: "Document has no image") }
         self.document = document
+        self.canvas = canvas
         self.layer = layer
         self.coverage = coverage
         self.entry = entry
         canvasSize = (doc.width, doc.height)
-        colorSpace = doc.colorSpace
-        let display: RasterImage = try autoreleasepool {
-            if doc.isHighDepth { return try doc.nativeDisplay(layer: layer) }
-            guard let image = doc.layerCanvasImage(layer) else {
-                throw DoctoredCoreError(message: "The layer could not be prepared for Sky Replacement.")
-            }
-            return image
-        }
-        let scale = min(1, Double(Self.proxyLongSide) / Double(max(display.width, display.height)))
+        let scale = min(1, Double(Self.proxyLongSide) / Double(max(doc.width, doc.height)))
         if scale < 1 {
-            let w = max(1, Int((Double(display.width) * scale).rounded()))
-            let h = max(1, Int((Double(display.height) * scale).rounded()))
-            proxy = display.resized(w: w, h: h, filter: DR_FILTER_LANCZOS3) ?? display
+            let w = max(1, Int((Double(doc.width) * scale).rounded()))
+            let h = max(1, Int((Double(doc.height) * scale).rounded()))
+            previewDocument = try autoreleasepool {
+                try doc.resized(w: w, h: h, filter: DR_FILTER_LANCZOS3)
+            } ?? doc
         } else {
-            proxy = display
+            previewDocument = doc
         }
         super.init(nibName: nil, bundle: nil)
         preview.onDrag = { [weak self] dx, dy in self?.dragged(dx, dy) }
@@ -143,17 +146,24 @@ final class SkyReplacementSheetController: NSViewController {
             let label = NSTextField(labelWithString: String(format: "%.0f", slider.initial))
             label.font = DS.mono(12)
             label.textColor = DS.textMuted
-            label.alignment = .right
-            label.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            label.alignment = .left
+            label.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            label.setAccessibilityIdentifier("sky-replacement-\(slider.key)-value")
             sliders.append(control)
             valueLabels.append(label)
             rows.append([fieldLabel(slider.label), control, label])
         }
+        // Fixed columns, the readouts leading in theirs, and a grid that hugs them, so each
+        // value sits one column gap from its slider and the column never moves.
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 8
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 140
+        grid.column(at: 1).width = 180
+        grid.column(at: 2).xPlacement = .leading
+        grid.column(at: 2).width = 40
+        grid.setContentHuggingPriority(.required, for: .horizontal)
 
         flip.target = self
         flip.action = #selector(flipChanged(_:))
@@ -167,20 +177,20 @@ final class SkyReplacementSheetController: NSViewController {
         output.target = self
         output.action = #selector(outputChanged(_:))
         output.setAccessibilityIdentifier("sky-replacement-output")
-        let modeRow = NSStackView(views: [flip, fieldLabel("Lighting Mode:"), lightingMode])
-        modeRow.orientation = .horizontal
-        modeRow.spacing = 12
         decontaminate.state = settings.decontaminate ? .on : .off
         decontaminate.target = self
         decontaminate.action = #selector(decontaminateChanged(_:))
         decontaminate.setAccessibilityIdentifier("sky-replacement-decontaminate")
+        let modeRow = NSStackView(views: [flip, fieldLabel("Lighting Mode:"), lightingMode, decontaminate])
+        modeRow.orientation = .horizontal
+        modeRow.spacing = 12
         let outputRow = NSStackView(views: [fieldLabel("Output To:"), output])
         outputRow.orientation = .horizontal
         outputRow.spacing = 12
 
         preview.translatesAutoresizingMaskIntoConstraints = false
         preview.widthAnchor.constraint(equalToConstant: 420).isActive = true
-        preview.heightAnchor.constraint(equalToConstant: 260).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 180).isActive = true
         status.textColor = .systemRed
         status.font = DS.sans(11)
         status.lineBreakMode = .byWordWrapping
@@ -188,8 +198,7 @@ final class SkyReplacementSheetController: NSViewController {
         status.isHidden = true
         status.setAccessibilityIdentifier("sky-replacement-status")
 
-        let content = NSStackView(views: [skyRow, preview, grid, modeRow, decontaminate, outputRow,
-                                          status])
+        let content = NSStackView(views: [skyRow, preview, grid, modeRow, outputRow, status])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -212,7 +221,8 @@ final class SkyReplacementSheetController: NSViewController {
     // MARK: - The sky popup
 
     /// The popup: the library by category, the user's skies, then Add Sky from File… and Remove
-    /// User Sky. With no sky at all it offers Add from File and shows the download note.
+    /// User Sky. Each sky is titled by its name and indented one level under its header. With no
+    /// sky at all it offers Add from File and shows the download note.
     private func rebuildPopup(selecting selected: SkyChoice?) {
         skyPopup.removeAllItems()
         popupRows = []
@@ -224,9 +234,10 @@ final class SkyReplacementSheetController: NSViewController {
             menu.addItem(item)
             popupRows.append(nil)
         }
-        func add(_ title: String, _ row: PopupRow, enabled: Bool = true) {
+        func add(_ title: String, _ row: PopupRow, indented: Bool = false, enabled: Bool = true) {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.isEnabled = enabled
+            item.indentationLevel = indented ? 1 : 0
             menu.addItem(item)
             popupRows.append(row)
         }
@@ -236,11 +247,11 @@ final class SkyReplacementSheetController: NSViewController {
             let members = presets.filter { $0.category == category }
             guard !members.isEmpty else { continue }
             header(category.prefix(1).uppercased() + category.dropFirst())
-            for preset in members { add("   " + preset.name, .sky(.library(preset))) }
+            for preset in members { add(preset.name, .sky(.library(preset)), indented: true) }
         }
         if !users.isEmpty {
             header("Your Skies")
-            for sky in users { add("   " + sky.name, .sky(.user(sky))) }
+            for sky in users { add(sky.name, .sky(.user(sky)), indented: true) }
         }
         if !popupRows.isEmpty {
             menu.addItem(.separator())
@@ -300,22 +311,27 @@ final class SkyReplacementSheetController: NSViewController {
         }
         choice = nil
         previewSky = nil
+        skySize = nil
         rebuildPopup(selecting: nil)
         if let index = popupRows.firstIndex(where: { if case .sky? = $0 { return true }; return false }),
            case .sky(let next)? = popupRows[index] {
             select(next)
-        } else {
-            preview.image = nil
         }
+        // No sky row left, or the next one could not be read: the removed sky's composite goes.
+        if choice == nil { showPreview(nil) }
         updateOK()
     }
 
-    /// Picks `picked`: its full image is read once and reduced for the preview, then dropped.
+    /// Picks `picked`: its full image is read once, its size kept for the offset's clamp and a
+    /// reduced copy made for the preview, then the full image is dropped.
     func select(_ picked: SkyChoice) {
         do {
             let full = try SkyLibrary.image(picked)
-            previewSky = SkyLibrary.previewImage(full, proxyWidth: proxy.width, proxyHeight: proxy.height)
+            previewSky = SkyLibrary.previewImage(full, proxyWidth: previewDocument.width,
+                                                 proxyHeight: previewDocument.height)
+            skySize = (full.width, full.height)
             choice = picked
+            clampOffset()
             showStatus(nil)
             render()
         } catch {
@@ -334,6 +350,8 @@ final class SkyReplacementSheetController: NSViewController {
         slider.doubleValue = slider.doubleValue.rounded()
         settings.set(SkyReplacementSettings.sliders[index].key, slider.doubleValue)
         valueLabels[index].stringValue = String(format: "%.0f", slider.doubleValue)
+        // Scale changes how far the sky may move.
+        clampOffset()
         render()
     }
 
@@ -353,17 +371,28 @@ final class SkyReplacementSheetController: NSViewController {
         render()
     }
 
-    /// Output To: the preview is the same picture either way, so nothing re-renders.
+    /// Output To: the preview runs the output OK will write, so it re-renders (around a clip
+    /// run the two outputs land differently).
     @objc private func outputChanged(_ sender: Any?) {
         let cases = SkyReplacementOutput.allCases
         settings.output = cases.indices.contains(output.indexOfSelectedItem)
             ? cases[output.indexOfSelectedItem] : .newLayers
+        render()
     }
 
+    /// A drag on the thumbnail moves the sky, within the clamp; nothing without a sky.
     private func dragged(_ dx: CGFloat, _ dy: CGFloat) {
-        settings.offset = CGPoint(x: min(1, max(-1, settings.offset.x + dx)),
-                                  y: min(1, max(-1, settings.offset.y + dy)))
+        guard skySize != nil else { return }
+        settings.offset = CGPoint(x: settings.offset.x + dx, y: settings.offset.y + dy)
+        clampOffset()
         render()
+    }
+
+    /// Clamps the offset to where the core places the picked sky on the full canvas.
+    private func clampOffset() {
+        guard let skySize else { return }
+        settings.clampOffset(canvasWidth: canvasSize.width, canvasHeight: canvasSize.height,
+                             skyWidth: skySize.width, skyHeight: skySize.height)
     }
 
     private func updateOK() { okButton?.isEnabled = choice != nil }
@@ -373,14 +402,28 @@ final class SkyReplacementSheetController: NSViewController {
         status.isHidden = message == nil
     }
 
-    /// One synchronous preview of the current settings with the reduced sky.
+    /// The one writer of the thumbnail and the canvas preview while the sheet is up.
+    private func showPreview(_ image: CGImage?) {
+        preview.image = image
+        canvas?.previewImage = image
+    }
+
+    /// One synchronous preview of the current settings: the commit's edit on the reduced
+    /// document with the reduced sky, its composite shown on the canvas and in the thumbnail. A
+    /// refusal shows the status and keeps the last picture.
     private func render() {
         guard let previewSky else { return }
         do {
-            let rendered = try proxy.skyReplaced(
-                sky: previewSky, coverage: coverage, coverageWidth: canvasSize.width,
-                coverageHeight: canvasSize.height, params: settings.coreParams, control: nil)
-            preview.image = rendered.makeCGImage(in: colorSpace)
+            let result = try previewDocument.skyReplacing(
+                layer: layer, sky: previewSky, coverage: coverage, coverageWidth: canvasSize.width,
+                coverageHeight: canvasSize.height, params: settings.coreParams, budget: nil,
+                control: nil)
+            let prepared = PreparedDocumentEdit(result)
+            guard let image = prepared.preview else {
+                showStatus(prepared.error ?? "The Sky Replacement preview could not be drawn.")
+                return
+            }
+            showPreview(image)
             showStatus(nil)
         } catch {
             showStatus(error.localizedDescription)
@@ -393,6 +436,9 @@ final class SkyReplacementSheetController: NSViewController {
         guard let choice else { NSSound.beep(); return }
         let settings = settings
         dismiss(self)
+        // The canvas preview stays up through the full-size apply, so the canvas does not drop
+        // back to the old sky under the progress panel; the publication replaces it, and a
+        // refusal, a cancel or an apply that published nothing clears it here.
         do {
             let sky = try SkyLibrary.image(choice)
             _ = try SkyReplacementRun.apply(
@@ -401,11 +447,16 @@ final class SkyReplacementSheetController: NSViewController {
                                         note: ModelGate.note(SkyReplacementRun.menuPath, entry)))
         } catch is JobCancelled {
         } catch {
+            canvas?.previewImage = nil
             document.presentError(error)
         }
+        canvas?.previewImage = nil
     }
 
-    @objc private func cancelClicked(_ sender: Any?) { dismiss(self) }
+    @objc private func cancelClicked(_ sender: Any?) {
+        canvas?.previewImage = nil
+        dismiss(self)
+    }
 }
 
 extension EditorViewController {
@@ -426,8 +477,9 @@ extension EditorViewController {
         }
         do {
             let mask = try SkyReplacementRun.mask(document: document)
-            presentAsSheet(try SkyReplacementSheetController(document: document, layer: layer,
-                                                             coverage: mask.coverage, entry: mask.entry))
+            presentAsSheet(try SkyReplacementSheetController(
+                document: document, canvas: canvas, layer: layer, coverage: mask.coverage,
+                entry: mask.entry))
         } catch is JobCancelled {
         } catch {
             document.presentError(error)

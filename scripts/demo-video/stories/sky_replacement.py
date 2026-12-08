@@ -9,12 +9,13 @@ SkyReplacementSheetController; on misty-hills.jpg the model and the sheet togeth
 cold over MCP), when the model's progress panel (titled "Sky Replacement" since take 2; it
 said "Select Sky" before) may show for a moment. So the run waits for the preview
 (`sky-replacement-preview`) rather than guessing. The Sky pop-up (`sky-replacement-sky`) lists
-the library by category, its items indented with three spaces in their titles, so `choose`
-names the item with them. Dragging the preview moves the sky (`SkyPreviewView.onDrag`, canvas
-fractions of the drawn image: the 1400 x 990 proxy is drawn 368 x 260 pt in the 420 x 260 pt
-preview, so 110 pt right is +0.30 and 39 pt up is -0.15). The sky is anchored at the canvas top
-(sky_harmonize.rs, Placement), so the drag goes up and sideways only: a downward move uncovers
-the canvas top, which fills with the sky's top row smeared down (reported). Lighting Adjustment
+the library by category, each item titled by its name and indented by the menu, so `choose`
+names the item by its name. The canvas previews the replacement as the controls change, and
+the thumbnail above the sliders is where the sky is dragged (`SkyPreviewView.onDrag`, canvas
+fractions of the drawn image: the 1400 x 990 photo is drawn 255 x 180 pt in the 420 x 180 pt
+thumbnail, so 76 pt right is +0.30 and 27 pt up is -0.15). The sky is anchored at the canvas top
+(sky_harmonize.rs, Placement), and a downward drag stops there, so the drag goes up and
+sideways. Lighting Adjustment
 is the opacity of the group's Multiply curve at the new sky's mean colour; 50 -> 85 darkens and
 blues the valley. OK runs `SkyReplacementRun.apply` (about 0.15 s here) and writes the Sky
 Replacement Group above the photo: Sky (masked), Foreground Lighting, Foreground Color and,
@@ -22,23 +23,23 @@ with Decontaminate Edge on (the dialog's default), Foreground Edge. The run wait
 group's row in the Layers panel, then points at its rows and hides and shows the group. The
 group is the active layer once OK lands (take 1 still highlighted Background; fixed for take 2).
 
-The sheet is 520 x 758 pt and macOS centres it in the window, so at the default 1280 x 720 pt
-of content its title and buttons fall outside the recording (reported as too tall). The take
-records 1440 x 810 pt (`content`), and the sheet's beats move their captions beside it
-(`caption`), since its Cancel and OK sit where the captions do. The models store holds the sky model and the sky library
+The sheet is 520 pt wide and macOS centres it in the window. Take 1's sheet was too tall for
+the default 1280 x 720 pt of content, so the take records 1440 x 810 pt (`content`), and the
+sheet's beats move their captions beside it (`caption`), since its Cancel and OK sat where the
+captions do. The models store holds the sky model and the sky library
 (`models`). The photo is opaque throughout, so the fit zoom shows no checkerboard (#92).
 """
 
 SKY = "Kloofendal 48d Partly Cloudy"
-# The pop-up's library items are indented with three spaces in their titles
+# The pop-up's library items are titled by their names and indented by the menu
 # (`SkyReplacementSheetController.rebuildPopup`); `choose` matches the title exactly.
-SKY_ITEM = "   " + SKY
+SKY_ITEM = SKY
 GROUP = "Sky Replacement Group"
 SIZE = 760
-# The sheet runs down to 1022 of the 1080 lines, and its Cancel and OK sit under the
-# captions' bar (911-990), so the sheet's beats put their captions beside it, over the
-# dimmed canvas: a 500 px wide box centred at x 310, left of the sheet's edge at 615 (take 1,
-# 2026-12-06; build.place_captions).
+# Take 1's sheet ran down to 1022 of the 1080 lines, its Cancel and OK under the captions'
+# bar (911-990), so the sheet's beats put their captions beside it, over the dimmed canvas:
+# a 500 px wide box centred at x 310, left of the sheet's edge at 615 (take 1, 2026-12-06;
+# build.place_captions).
 SHEET_CAPTION = {"x": -650, "y": 350, "width": 500}
 
 
@@ -104,9 +105,9 @@ def beats(width, height):
             "say": "Drag the preview to move the sky, until a cloud sits beside the far peak.",
             "steps": [
                 {"cue": "Drag the preview", "lead": 0.3},
-                # Up and to the right only: the sky is anchored at the canvas top, and a
-                # downward move smears its top row over the uncovered band (2026-12-06).
-                {"action": "drag", "from": {"id": "sky-replacement-preview"}, "by": [110, -39],
+                # Up and to the right: the sky is anchored at the canvas top, where a downward
+                # drag stops. +0.30 and -0.15 of the 255 x 180 pt drawn thumbnail.
+                {"action": "drag", "from": {"id": "sky-replacement-preview"}, "by": [76, -27],
                  "seconds": 1.6, "settle": 0.4},
             ],
             "tail": 1.6,
@@ -182,7 +183,7 @@ STORY = {
     "pages": ["sky-replacement"],
     "photo": "misty-hills.jpg",
     "models": True,            # the sky model and the sky library, from the read-only store
-    "content": [1440, 810],    # the Sky Replacement sheet is 520 x 758 pt, centred in the window
+    "content": [1440, 810],    # the Sky Replacement sheet is 520 pt wide, centred in the window
     "captions": True,
     "title": {
         "kicker": "SKY",

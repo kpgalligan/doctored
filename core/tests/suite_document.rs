@@ -240,6 +240,8 @@ mod save_leftovers;
 mod save_open_cancel;
 #[path = "sky_decontaminate.rs"]
 mod sky_decontaminate;
+#[path = "sky_placement.rs"]
+mod sky_placement;
 #[path = "sky_replacement.rs"]
 mod sky_replacement;
 #[path = "sky_replacement_group.rs"]

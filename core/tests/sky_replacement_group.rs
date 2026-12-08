@@ -735,6 +735,8 @@ fn new_layers_refusals_name_their_reason() {
             sky,
             cov.as_ptr(),
             cov.len(),
+            W,
+            H,
             text.as_ptr(),
             LIMIT,
             0,

@@ -33,6 +33,12 @@ The gates are FIXED here BEFORE anything is measured; a failed gate IS the recei
 - **GP8 / GP16** `export_psd` (layers), then `open_document` of it: the same five rows.
 - **GU** one undo after G8 leaves one layer.
 - **U2** the user sky by name: sky {kind user, name}.
+- **O1** (8 bits, the user sky, output duplicate_layer) `offset_x` 0.9 and `offset_y` 0.15
+  answer `offset` [r, 0], r = min(1, |sw·s − W|/(2W)) with s = max(W/sw, H/sh) (Scale 100) for
+  the 320 × 120 sky on the 2048 × 1366 photo, within 1e-6: the sky's sides stay outside the
+  canvas's and its top never comes below the canvas's; the new layer's top row equals a run at
+  `offset_x` r and `offset_y` 0.
+- **O2** `offset_y` -0.1 answers `offset` [0, -0.1] (an upward move is placed as given).
 - **P1** `sky_path` (a generated gradient PNG): sky {kind file, path}.
 - **D8 / D16** `sky_replacement` with `decontaminate: true` and no `output` answers
   decontaminate true, output new_layers and output_layer 5; the document has 6 rows: the group
@@ -87,6 +93,8 @@ LIBRARY = 'doctored/sky-library'
 VERSION = 'sky-library-1'
 CATEGORIES = ['blue', 'sunset', 'dramatic', 'night']
 USER_SKY = 'Drive Gradient'
+USER_SKY_SIZE = (320, 120)
+PHOTO_SIZE = (2048, 1366)
 GENERIC = Path('/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc')
 NOT_RASTER = 'sky replacement needs a raster layer; layer {} is not one'
 NOT_INSTALLED = 'the sky library is not installed; download it in Settings ▸ Models'
@@ -107,11 +115,12 @@ def write_user_sky(skies):
     images = skies / 'Images'
     images.mkdir(parents=True)
     source = skies.parent / 'user-sky.png'
-    gradient(source, 320, 120)
+    gradient(source, *USER_SKY_SIZE)
     data = source.read_bytes()
     image = hashlib.sha256(data).hexdigest() + '.png'
     (images / image).write_bytes(data)
-    entry = dict(schema_version=1, name=USER_SKY, image=image, width=320, height=120)
+    entry = dict(schema_version=1, name=USER_SKY, image=image, width=USER_SKY_SIZE[0],
+                 height=USER_SKY_SIZE[1])
     name = hashlib.sha256(USER_SKY.lower().encode()).hexdigest() + '.json'
     (skies / name).write_text(json.dumps(entry, sort_keys=True))
 
@@ -213,6 +222,37 @@ def luma(p):
     return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 
 
+def travel(canvas, sky, scale=100):
+    """The placement rule's sideways travel: r = min(1, |sw·s − W|/(2W)), s = max(W/sw,
+    H/sh)·scale/100."""
+    (w, h), (sw, sh) = canvas, sky
+    s = max(w / sw, h / sh) * scale / 100
+    return min(1, abs(sw * s - w) / (2 * w))
+
+
+def offset_cases(app, folder, receipts, gates):
+    """O1 and O2 (module doc) at 8 bits with the user sky."""
+    r = travel(PHOTO_SIZE, USER_SKY_SIZE)
+    clamped = open_at(app, folder, 'sky-offset-clamped', 8)
+    reply = app.call('sky_replacement', document_id=clamped, layer=0, sky=USER_SKY,
+                     output='duplicate_layer', offset_x=0.9, offset_y=0.15)
+    offset = reply.get('offset') or [None, None]
+    placed = open_at(app, folder, 'sky-offset-placed', 8)
+    twin = app.call('sky_replacement', document_id=placed, layer=0, sky=USER_SKY,
+                    output='duplicate_layer', offset_x=offset[0] if offset[0] is not None else r,
+                    offset_y=0)
+    same_row = top_row(app, clamped, 1) == top_row(app, placed, 1)
+    receipts['O1'] = dict(reply=reply, twin=twin, r=r, same_row=same_row)
+    gates['O1'] = (reply.get('changed') is True and offset[0] is not None
+                   and abs(offset[0] - r) <= 1e-6 and offset[1] == 0
+                   and twin.get('changed') is True and same_row)
+    upward = open_at(app, folder, 'sky-offset-up', 8)
+    reply = app.call('sky_replacement', document_id=upward, layer=0, sky=USER_SKY,
+                     output='duplicate_layer', offset_y=-0.1)
+    receipts['O2'] = reply
+    gates['O2'] = reply.get('changed') is True and reply.get('offset') == [0, -0.1]
+
+
 def layer_pixels(app, doc, layer):
     response = app.client.rpc('tools/call', {
         'name': 'render', 'arguments': {'document_id': doc, 'max_side': 1024, 'layer': layer}})
@@ -284,7 +324,7 @@ def replace_cases(app, folder, receipts, gates):
     gates['L1'] = (listed.get('library') == {'state': 'ready', 'version': VERSION} and len(skies) == 24
                    and all(n == 6 for n in counts.values())
                    and all(s.get('license') == 'CC0-1.0' and s.get('source_url') for s in skies)
-                   and {'name': USER_SKY, 'width': 320, 'height': 120} in users)
+                   and {'name': USER_SKY, 'width': USER_SKY_SIZE[0], 'height': USER_SKY_SIZE[1]} in users)
     first = skies[0]['id'] if skies else 'missing'
     night = next((s['id'] for s in skies if s.get('category') == 'night'), 'missing')
     for depth in (8, 16):
@@ -310,6 +350,7 @@ def replace_cases(app, folder, receipts, gates):
             reply = app.call('sky_replacement', document_id=doc, sky=USER_SKY)
             receipts['U2'] = reply
             gates['U2'] = reply.get('sky') == {'kind': 'user', 'name': USER_SKY} and reply.get('changed') is True
+            offset_cases(app, folder, receipts, gates)
             path = folder / 'path-sky.png'
             gradient(path, 400, 160)
             reply = app.call('sky_replacement', document_id=doc, layer=0, sky_path=str(path))

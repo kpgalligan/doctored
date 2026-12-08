@@ -48,7 +48,8 @@ struct SkyReplacementSettings: Equatable {
     var colorAdjustment = 50.0
     var edgeLighting = 0.0
     var flip = false
-    /// The sky's offset in canvas fractions, each −1…1.
+    /// The sky's offset in canvas fractions, each −1…1; the core places the sky at its clamp
+    /// (`clampOffset`), which the sheet and `sky_replacement` apply before they run.
     var offset = CGPoint.zero
     var lightingMode: SkyLightingMode = .multiply
     var output: SkyReplacementOutput = .newLayers
@@ -93,6 +94,15 @@ struct SkyReplacementSettings: Equatable {
         case "color_adjustment": colorAdjustment = value
         default: edgeLighting = value
         }
+    }
+
+    /// Clamps `offset` to where the core places a `skyWidth × skyHeight` sky over a
+    /// `canvasWidth × canvasHeight` canvas at this `scale` (`RasterDocument.skyClampedOffset`):
+    /// the sky's sides stay outside the canvas's (inside them when Scale leaves it narrower) and
+    /// its top never comes below the canvas's.
+    mutating func clampOffset(canvasWidth: Int, canvasHeight: Int, skyWidth: Int, skyHeight: Int) {
+        offset = RasterDocument.skyClampedOffset(offset, width: canvasWidth, height: canvasHeight,
+                                                 skyWidth: skyWidth, skyHeight: skyHeight, scale: scale)
     }
 
     /// The core's `params_json` for these settings (the name stays the core's default for the
@@ -256,8 +266,8 @@ enum SkyReplacementRun {
                         throw DoctoredCoreError(message: "Could not bound Sky Replacement work.")
                     }
                     return try source.skyReplacing(
-                        layer: layer, sky: sky, coverage: coverage, params: params,
-                        budget: budget, control: child)
+                        layer: layer, sky: sky, coverage: coverage, coverageWidth: source.width,
+                        coverageHeight: source.height, params: params, budget: budget, control: child)
                 }
                 return try control.withChildOperation(from: 0.85, to: 1) { child in
                     PreparedDocumentEdit(replaced, scratch: BackgroundWork.scratch, control: child)

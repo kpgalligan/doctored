@@ -63,6 +63,8 @@ fn sky_replacement_error() -> String {
             sky,
             cover.as_ptr(),
             cover.len(),
+            W,
+            H,
             params.as_ptr(),
             LIMIT,
             0,

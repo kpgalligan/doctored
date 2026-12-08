@@ -1,6 +1,8 @@
-//! Edit ▸ Sky Replacement (M2a) through the FFI: `dr_doc_sky_replace`,
-//! `dr_precision_doc_sky_replace`, the preview `dr_image_sky_replace` and the
-//! plan `dr_sky_replace_scratch_bytes`, at 8 and 16 bits.
+//! Edit ▸ Sky Replacement (M2a) through the FFI: `dr_doc_sky_replace` and
+//! `dr_precision_doc_sky_replace` (on the canvas's coverage, and on a reduced
+//! document as the dialog previews) and the plan
+//! `dr_sky_replace_scratch_bytes`, at 8 and 16 bits. The placement rule's
+//! own oracles are `sky_placement.rs`.
 //!
 //! # The oracles
 //!
@@ -25,6 +27,8 @@
 //!   the oracle's own resolution.
 //! * Shift/Fade: exact codes against `refine`.
 //! * A quarter-size sky frames the same within ±2 codes on a smooth sky.
+//! * A reduced document's alpha against `refine` at the canvas's widths:
+//!   exact at 8 bits, ±1 code at 16.
 #![allow(clippy::needless_range_loop)]
 
 use std::ffi::CString;
@@ -38,8 +42,7 @@ use doctored_core::ffi_filters::dr_image_filter_op;
 use doctored_core::ffi_jobs::{dr_job_control_cancel, dr_job_control_create, dr_job_control_free};
 use doctored_core::ffi_precision::dr_precision_doc_free;
 use doctored_core::ffi_sky::{
-    dr_doc_sky_replace, dr_image_sky_replace, dr_precision_doc_sky_replace,
-    dr_sky_replace_scratch_bytes,
+    dr_doc_sky_replace, dr_precision_doc_sky_replace, dr_sky_replace_scratch_bytes,
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::layer_insert::InsertPosition;
@@ -159,6 +162,26 @@ pub(crate) fn replace_with(
     limit: u64,
     control: *const doctored_core::job_control::DrJobControl,
 ) -> Result<Doc, String> {
+    let grid = match doc {
+        Doc::Byte(d) => (d.width, d.height),
+        Doc::Typed(d) => d.dimensions(),
+    };
+    replace_on_grid(doc, layer, sky, coverage, grid, p, limit, control)
+}
+
+/// [`replace_with`] with a `grid`-sized coverage (any size), as the dialog
+/// previews a reduced document with the canvas's coverage.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn replace_on_grid(
+    doc: &Doc,
+    layer: usize,
+    sky: &RgbaImage,
+    coverage: &[u16],
+    grid: (u32, u32),
+    p: &Value,
+    limit: u64,
+    control: *const doctored_core::job_control::DrJobControl,
+) -> Result<Doc, String> {
     let sky = sky_handle(sky);
     let text = params(p);
     let mut err = ptr::null_mut();
@@ -172,6 +195,8 @@ pub(crate) fn replace_with(
                     sky,
                     coverage.as_ptr(),
                     coverage.len(),
+                    grid.0,
+                    grid.1,
                     text.as_ptr(),
                     limit,
                     0,
@@ -190,6 +215,8 @@ pub(crate) fn replace_with(
                     sky,
                     coverage.as_ptr(),
                     coverage.len(),
+                    grid.0,
+                    grid.1,
                     text.as_ptr(),
                     limit,
                     0,
@@ -221,7 +248,7 @@ pub(crate) fn replace(
 }
 
 /// Layer `idx`'s samples as unit floats (each canvas-sized at (0, 0)).
-fn unit_layer(doc: &Doc, idx: usize) -> Vec<[f64; 4]> {
+pub(crate) fn unit_layer(doc: &Doc, idx: usize) -> Vec<[f64; 4]> {
     match doc {
         Doc::Byte(d) => layer_bytes(d, idx)
             .chunks(4)
@@ -454,7 +481,7 @@ fn the_placement_is_the_bilinear_read_of_the_sky_at_canvas_fractions() {
     let sky = RgbaImage::from_fn(256, 16, |x, _| Rgba([x as u8, 0, 0, 255]));
     let coverage = vec![65535u16; (W * H) as usize];
     for flip in [false, true] {
-        let p = json!({"fade_edge": 0, "scale": 200, "offset": [0.1, 0.2], "flip": flip,
+        let p = json!({"fade_edge": 0, "scale": 200, "offset": [0.1, -0.2], "flip": flip,
                        "lighting": 0, "color_adjustment": 0});
         for depth in [Depth::Byte, Depth::Sixteen] {
             let doc = build(depth, W, H, &[two_band(W, H, OLD, FORE)]);
@@ -526,6 +553,9 @@ fn shift_and_fade_are_refine_sample_for_sample() {
 
 // ------------------------------------------------------------ the preview --
 
+/// The dialog's preview of `foreground`: the byte doc op on a one-layer
+/// document of it with the `grid`-sized coverage, Duplicate Layer forced (both
+/// outputs composite to it); the new layer's bytes.
 pub(crate) fn preview(
     foreground: &RgbaImage,
     sky: &RgbaImage,
@@ -533,39 +563,18 @@ pub(crate) fn preview(
     grid: (u32, u32),
     p: &Value,
 ) -> Result<Vec<u8>, String> {
-    let fg = sky_handle(foreground);
-    let sky = sky_handle(sky);
-    let text = params(p);
-    let mut err = ptr::null_mut();
-    let out = unsafe {
-        dr_image_sky_replace(
-            fg,
-            sky,
-            coverage.as_ptr(),
-            coverage.len(),
-            grid.0,
-            grid.1,
-            text.as_ptr(),
-            LIMIT,
-            0,
-            ptr::null(),
-            &mut err,
-        )
+    let mut p = p.clone();
+    p["output"] = json!("duplicate_layer");
+    let doc = Doc::Byte(DrDocument::from_pixels(foreground.clone()));
+    let Doc::Byte(out) = replace_on_grid(&doc, 0, sky, coverage, grid, &p, LIMIT, ptr::null())?
+    else {
+        unreachable!()
     };
-    unsafe {
-        dr_image_free(fg);
-        dr_image_free(sky);
-    }
-    if out.is_null() {
-        return Err(take_err_string(err));
-    }
-    let bytes = img_pixels(out);
-    unsafe { dr_image_free(out) };
-    Ok(bytes)
+    Ok(layer_bytes(&out, 1))
 }
 
 #[test]
-fn the_byte_doc_op_is_the_image_op_on_the_canvas_image() {
+fn the_byte_doc_op_reads_the_layer_on_the_canvas() {
     let (w, h) = (80u32, 60u32);
     let plasma: Vec<[f64; 4]> = (0..w * h)
         .map(|i| {
@@ -608,9 +617,9 @@ fn the_byte_doc_op_is_the_image_op_on_the_canvas_image() {
 }
 
 #[test]
-fn a_reduced_preview_takes_the_canvas_edge_widths() {
-    // An 8192-wide coverage: R = 64 canvas px; on a 1024-wide foreground that
-    // is 64·1024/8192 = 8 px, not the 16 the foreground's own size gives.
+fn a_reduced_document_takes_the_canvas_edge_widths() {
+    // An 8192-wide coverage: R = 64 canvas px; on a 1024-wide document that
+    // is 64·1024/8192 = 8 px, not the 16 the document's own size gives.
     let (cw, ch) = (8192u32, 64u32);
     let coverage: Vec<u16> = (0..cw * ch)
         .map(|i| if i % cw < 4096 { 65535 } else { 0 })
@@ -632,6 +641,22 @@ fn a_reduced_preview_takes_the_canvas_edge_widths() {
     for i in 1..(w * h) as usize {
         let want = (f32::from(at8[i]) / 65535.0 * 255.0).round() as u8;
         assert_eq!(got[i * 4 + 3], want, "alpha at {i}");
+    }
+    // The same reduced document at 16 bits: transparent but one opaque pixel,
+    // so the new layer's alpha is the refined mask.
+    let mut pixels = vec![[0.0; 4]; (w * h) as usize];
+    pixels[0] = [10.0 / 255.0, 10.0 / 255.0, 10.0 / 255.0, 1.0];
+    let doc = build(Depth::Sixteen, w, h, &[pixels]);
+    let out = replace_on_grid(&doc, 0, &sky, &coverage, (cw, ch), &p, LIMIT, ptr::null()).unwrap();
+    let typed = unit_layer(&out, 1);
+    for i in 1..(w * h) as usize {
+        assert_within(
+            Depth::Sixteen,
+            typed[i][3],
+            f64::from(at8[i]) / 65535.0,
+            1.0,
+            &format!("16-bit alpha at {i}"),
+        );
     }
 }
 
@@ -837,6 +862,8 @@ fn refusals_name_their_reason() {
             sky,
             cov.as_ptr(),
             cov.len(),
+            W,
+            H,
             text.as_ptr(),
             LIMIT,
             0,

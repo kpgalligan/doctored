@@ -41,7 +41,7 @@ extension AgentServer {
         try refuseNullOrBooleanNumbers(
             a, ["layer", "offset_x", "offset_y"] + SkyReplacementSettings.sliders.map(\.key),
             in: "sky_replacement")
-        let settings: SkyReplacementSettings
+        var settings: SkyReplacementSettings
         do { settings = try SkyReplacementSettings.parse(a) } catch {
             throw ToolError(message: error.localizedDescription)
         }
@@ -69,6 +69,10 @@ extension AgentServer {
                 ?? .file(URL(fileURLWithPath: ((path ?? "") as NSString).expandingTildeInPath))
             let mask = try SkyReplacementRun.mask(document: document)
             let sky = try SkyLibrary.image(choice)
+            // The sheet's drag stops at the same place: the core's clamp for this canvas, sky
+            // and scale.
+            settings.clampOffset(canvasWidth: doc.width, canvasHeight: doc.height,
+                                 skyWidth: sky.width, skyHeight: sky.height)
             let planned = RasterDocument.skyReplaceScratchBytes(
                 width: doc.width, height: doc.height, skyWidth: sky.width, skyHeight: sky.height,
                 bits: doc.isHighDepth ? 16 : 8, output: settings.output,
@@ -80,6 +84,7 @@ extension AgentServer {
             reply = [
                 "ok": true, "changed": written != nil, "layer": index,
                 "output": settings.output.rawValue, "decontaminate": settings.decontaminate,
+                "offset": [Double(settings.offset.x), Double(settings.offset.y)],
                 "output_layer": written.map { $0 as Any } ?? NSNull(),
                 "sky": SkyLibrary.identifier(choice),
                 "model": ["id": mask.entry.id, "version": mask.entry.version],

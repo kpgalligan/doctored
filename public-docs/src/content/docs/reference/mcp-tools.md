@@ -20,7 +20,7 @@ The helper reaches the app over a Unix socket the app binds at every launch,
 owner can open; `DR_AGENT_SOCKET` names another path for both. There is no TCP
 endpoint.
 
-This build exposes **367 tools**. The reference is generated from the app's
+This build exposes **370 tools**. The reference is generated from the app's
 `tools/list` catalog (live, or the snapshot the build writes from the same code),
 which is authoritative. Tool results are MCP
 content blocks; most calls return a JSON object in a text block, while `render` and
@@ -271,6 +271,9 @@ Add `--check` to either to verify that the checked-in page matches the catalog.
 - [`assisted_session_state`](#assisted_session_state)
 - [`assisted_synthetic_stroke`](#assisted_synthetic_stroke)
 - [`assisted_finalize_case`](#assisted_finalize_case)
+- [`demo_prepare`](#demo_prepare)
+- [`demo_run`](#demo_run)
+- [`demo_status`](#demo_status)
 - [`get_proof_setup`](#get_proof_setup)
 - [`set_proof_setup`](#set_proof_setup)
 - [`render_proof`](#render_proof)
@@ -1594,7 +1597,7 @@ Colors a layer from its luminance — the app's Filter ▸ Neural Filters ▸ Co
 
 ## `sky_replacement`
 
-Replaces the sky of a raster layer — the app's Edit ▸ Sky Replacement…. The local sky model (Select ▸ Sky's) finds the sky of the document; shift_edge grows (positive) or shrinks the mask and fade_edge softens it. The new sky is a library sky or one of the user's own skies (sky: an id or name from list_skies), or an image file (sky_path); brightness and temperature adjust it, scale, offset_x and offset_y (canvas fractions, -1 to 1) and flip place it. The foreground is harmonized toward the sky: lighting_mode (multiply or screen) with lighting, color_adjustment and edge_lighting (the sky's light spilling over the horizon). output new_layers (the default) adds an editable Pass Through group "Sky Replacement Group" above the layer holding, bottom first, "Foreground Edge" (only with decontaminate: the edge's decontaminated colour, masked to the edge), "Foreground Color" and "Foreground Lighting" Curves adjustment layers (the lighting one in lighting_mode's blend mode) and the masked "Sky" layer; decontaminate removes the old sky's colour from the horizon's edge in either output; output duplicate_layer adds ONE flattened layer named "Sky Replacement" directly above the layer. The output entry becomes active; the layer itself is not changed. One undo step. The reply carries changed, output, decontaminate, output_layer (the group or the new layer), the sky used (kind library, user or file), the model's id and version, sky_share (the share of the canvas the model found sky) and planned_bytes. 8- and 16-bit RGB documents only. Refused by name when the sky model or the sky library is not installed (the user downloads them in Settings ▸ Models), for a group or adjustment layer, an unknown sky, and when the model finds no sky. A Grayscale document refuses it for good: Doctored offers Sky Replacement on RGB documents only. A Lab Color document refuses it for good: Doctored offers Sky Replacement on RGB documents only.
+Replaces the sky of a raster layer — the app's Edit ▸ Sky Replacement…. The local sky model (Select ▸ Sky's) finds the sky of the document; shift_edge grows (positive) or shrinks the mask and fade_edge softens it. The new sky is a library sky or one of the user's own skies (sky: an id or name from list_skies), or an image file (sky_path); brightness and temperature adjust it, scale, offset_x and offset_y (canvas fractions, -1 to 1, clamped so the sky's top never comes below the canvas's and its sides stay outside the canvas's, inside them when scale leaves it narrower) and flip place it. The foreground is harmonized toward the sky: lighting_mode (multiply or screen) with lighting, color_adjustment and edge_lighting (the sky's light spilling over the horizon). output new_layers (the default) adds an editable Pass Through group "Sky Replacement Group" above the layer holding, bottom first, "Foreground Edge" (only with decontaminate: the edge's decontaminated colour, masked to the edge), "Foreground Color" and "Foreground Lighting" Curves adjustment layers (the lighting one in lighting_mode's blend mode) and the masked "Sky" layer; decontaminate removes the old sky's colour from the horizon's edge in either output; output duplicate_layer adds ONE flattened layer named "Sky Replacement" directly above the layer. The output entry becomes active; the layer itself is not changed. One undo step. The reply carries changed, output, decontaminate, offset (the [x, y] used, after the clamp), output_layer (the group or the new layer), the sky used (kind library, user or file), the model's id and version, sky_share (the share of the canvas the model found sky) and planned_bytes. 8- and 16-bit RGB documents only. Refused by name when the sky model or the sky library is not installed (the user downloads them in Settings ▸ Models), for a group or adjustment layer, an unknown sky, and when the model finds no sky. A Grayscale document refuses it for good: Doctored offers Sky Replacement on RGB documents only. A Lab Color document refuses it for good: Doctored offers Sky Replacement on RGB documents only.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
@@ -1608,8 +1611,8 @@ Replaces the sky of a raster layer — the app's Edit ▸ Sky Replacement…. Th
 | `layer` | `integer` | no | — | Layer index (0 = bottom); omit for the active layer. An index may name a layer GROUP — get_document says which, and a group has no pixels of its own. |
 | `lighting` | `number` | no | 0–100 | How strongly the sky's light tints the foreground (0 to 100, default 50). |
 | `lighting_mode` | `string` | no | one of `multiply`, `screen` | How the sky's light blends into the foreground (default multiply). |
-| `offset_x` | `number` | no | -1–1 | Moves the sky right by this fraction of the canvas width (default 0). |
-| `offset_y` | `number` | no | -1–1 | Moves the sky down by this fraction of the canvas height (default 0). |
+| `offset_x` | `number` | no | -1–1 | Moves the sky right by this fraction of the canvas width (default 0), clamped so the sky's sides stay outside the canvas's at this scale (inside them when scale leaves it narrower). |
+| `offset_y` | `number` | no | -1–1 | Moves the sky up (negative) by this fraction of the canvas height (default 0); the sky's top never comes below the canvas's, so a positive value places it at the top. |
 | `output` | `string` | no | one of `new_layers`, `duplicate_layer` | Where the result goes: new_layers, the editable Sky Replacement Group (default), or duplicate_layer, one new flattened layer. |
 | `scale` | `number` | no | 25–400 | The sky's size in percent of the size that covers the canvas (25 to 400, default 100). |
 | `shift_edge` | `number` | no | -100–100 | Grows (positive) or shrinks the sky mask (-100 to 100, default 0). |
@@ -3683,6 +3686,36 @@ Internal experiment: refuses unless assisted annotation is enabled for this laun
 Internal experiment: refuses unless assisted annotation is enabled for this launch (DR_ASSISTED_ANNOTATION=1, or the AssistedAnnotationEnabled default). Mirrors the annotation window's Submit button for a synthetic session: writes <workspace>/replays/<case_id>.json and locks the case.
 
 Takes no arguments.
+
+## `demo_prepare`
+
+Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). Sizes the document window's content to width × height points, centres it on the first Retina screen it fits (or puts the content's top-left corner at x, y), brings it to the front and activates the app. Answers the window's number (its CGWindowID), frame, content rect and screen in global points (top-left origin, y down) and whether the app is active and the window key; call again until both are true. Refused in a DR_BACKGROUND launch.
+
+| Argument | Type | Required | Constraints | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `document_id` | `integer` | no | — | Target document id. |
+| `height` | `number` | no | — | Content height in points (720 by default). |
+| `width` | `number` | no | — | Content width in points (1280 by default). |
+| `x` | `number` | no | — | With y: the content's left edge in global points (top-left origin, y down); the whole window must fit on one screen's visible area. |
+| `y` | `number` | no | — | With x: the content's top edge in global points. |
+
+## `demo_run`
+
+Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). Starts a scripted run over the document's window and answers its id at once. Each step's events are posted to the app's own event queue in real time, so the controls, the canvas and the menus respond as they do to a person's hands; the real pointer never moves. Poll demo_status until it ends. One run at a time.
+
+| Argument | Type | Required | Constraints | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `document_id` | `integer` | no | — | Target document id. |
+| `start` | `array<number>` | no | — | The pointer's first position, [x, y] in global points; the window's centre by default. |
+| `steps` | `array<object>` | yes | — | 1…500 steps, run in order. A step's target: Exactly one key: id (an accessibility or interface identifier; with at: [x, y] beside it, fractions 0…1 of that view's bounds from its top left, a point inside it), button (an enabled button's title), slider (the label on a slider's row), tool (a tool's identifier, e.g. brush; it must be its rail slot's current member; with at: [x, y] beside it, fractions 0…1 of the slot from its top left), canvas ([x, y] in image pixels, inside the visible canvas; on an open sheet's image preview, such as Select and Mask's or Liquify's, when there is one, and on the Develop RAW card's Local Masks preview in oriented source pixels; never on the document's canvas under a modal card),curve ([input, output], each 0…255, on the visible curve editor's plot; [input] alone is where the current curve passes that input, where a click adds a point), eye (a layer's name: the visibility eye of its Layers panel row), mask (a layer's name: the mask thumbnail of its Layers panel row, when the layer has a mask), tab (a tab's title in the visible panel's tab row, e.g. Info, or in a system tab view, e.g. Settings' MCP),swatch (a preset's name: its swatch in the Styles panel), rail (foreground, background, swap or default: the colour controls under the tool rail's slots) or row (a visible table row's name: a Layers row by its layer name, aimed at its kind line so a double-click reaches the table; any other row by its first label, less History's ● and ✎ marks and everything from its first · on, e.g. a History state, a snapshot or a path; or a whole index, negative from the end, -1 the last row of the first table on screen, panels before the window) or disclosure (a group layer's name: the chevron of its Layers panel row, which opens and closes the group) or navigator ([x, y] in image pixels, on the visible Navigator's thumbnail) or screen ([x, y] in global points, top-left origin, y down: a move's resting place over another app's window, never pressed). Looked up in the app's modal window (a card such as Develop RAW, or an alert), the sheets attached to the document's window, the app's visible floating panels (Styles, Actions) and the document's own panels (History, Snapshots, Layer Comps), each after its own sheets, and the window, in that order, when the step begins;a target not on screen within 3 s fails the run. While the driver is on, a modal card opens centred over the window prepare sized, a modal window reaching past that window's content (an alert) is centred over it, and a new editor window (a merge's result, a contact sheet) opens on that window's frame. |
+
+## `demo_status`
+
+Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, typed character, menu, pop-up and colour choice, placed window (kind place: its new frame; modal: true for a modal window the run centred, with from: its frame before) and panel answer (kind panel: answer, the key a hand would press, the panel's folder and name) with its host time t (CMClock host seconds) and global point, and each sheet, modal window or panel in front once its frame holds still (kind dialog: title, controller, modal, panel, frame, the window's content rect, and past: how far it reaches past each content edge).
+
+| Argument | Type | Required | Constraints | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `run` | `integer` | yes | — | The id demo_run answered. |
 
 ## `get_proof_setup`
 

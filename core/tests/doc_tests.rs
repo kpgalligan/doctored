@@ -3728,20 +3728,41 @@ fn null_safety_sweep() {
             assert_eq!(dr_sky_replace_scratch_bytes(2, 2, 1, 1, 7, 0, false), 0);
             assert_eq!(dr_sky_replace_scratch_bytes(0, 0, 1, 1, 8, 1, false), 0);
             assert_eq!(dr_sky_replace_scratch_bytes(2, 2, 1, 1, 8, 2, false), 0);
-            assert!(dr_image_sky_replace(
-                null_img,
-                null_img,
-                ptr::null(),
-                0,
+            // The offset rule: NULL out, a zero size, a bad scale or offset
+            // answer false and write nothing.
+            let mut pair = [7.0f64; 2];
+            assert!(!dr_sky_clamp_offset(
                 2,
                 2,
-                ptr::null(),
-                1 << 30,
-                0,
-                ptr::null(),
+                1,
+                1,
+                100.0,
+                0.0,
+                0.0,
                 ptr::null_mut()
-            )
-            .is_null());
+            ));
+            for (w, h, sw, sh, scale, x, y) in [
+                (0, 2, 1, 1, 100.0, 0.0, 0.0),
+                (2, 0, 1, 1, 100.0, 0.0, 0.0),
+                (2, 2, 0, 1, 100.0, 0.0, 0.0),
+                (2, 2, 1, 0, 100.0, 0.0, 0.0),
+                (2, 2, 1, 1, 0.0, 0.0, 0.0),
+                (2, 2, 1, 1, f64::NAN, 0.0, 0.0),
+                (2, 2, 1, 1, 100.0, f64::INFINITY, 0.0),
+                (2, 2, 1, 1, 100.0, 0.0, f64::NAN),
+            ] {
+                assert!(!dr_sky_clamp_offset(
+                    w,
+                    h,
+                    sw,
+                    sh,
+                    scale,
+                    x,
+                    y,
+                    pair.as_mut_ptr()
+                ));
+            }
+            assert_eq!(pair, [7.0; 2]);
             for target in [null_doc, doc as *const DrDocument] {
                 assert!(dr_doc_sky_replace(
                     target,
@@ -3749,6 +3770,8 @@ fn null_safety_sweep() {
                     null_img,
                     ptr::null(),
                     0,
+                    2,
+                    2,
                     ptr::null(),
                     1 << 30,
                     0,
@@ -3763,6 +3786,8 @@ fn null_safety_sweep() {
                 null_img,
                 ptr::null(),
                 0,
+                2,
+                2,
                 ptr::null(),
                 1 << 30,
                 0,

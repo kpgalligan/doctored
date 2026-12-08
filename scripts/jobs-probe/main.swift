@@ -554,6 +554,8 @@ do {
         ("object finder click", verifyObjectFinderClick),
         // Edit ▸ Sky Replacement…'s sheet (fixture sky model and library; SKIP without them).
         ("sky replacement sheet", verifySkyReplacementSheet),
+        // The same sheet without the model: fit, readouts, menu indentation, canvas preview, drag.
+        ("sky replacement sheet synthetic", verifySkyReplacementSheetSynthetic),
         // PrecisionGeometryWork's merged-key branch on an Indexed Color document.
         ("indexed background key", verifyIndexedBackgroundKey),
         // The status bar's mode segment on every colour mode and depth.

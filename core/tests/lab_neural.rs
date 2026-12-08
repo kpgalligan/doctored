@@ -555,6 +555,8 @@ fn sky_replacement_refuses_a_lab_document() {
             sky,
             cover.as_ptr(),
             cover.len(),
+            W,
+            H,
             params.as_ptr(),
             LIMIT,
             0,

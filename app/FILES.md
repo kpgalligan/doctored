@@ -861,8 +861,8 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+MergePanorama.swift` / `AgentCatalog+MergePanorama.swift` — the MCP tool `merge_panorama` (documentFree, recordable).
 - `SkyReplacement.swift` — Edit ▸ Sky Replacement…: `SkyReplacementSettings` (Decontaminate Edge: on, absent key off), lighting mode, output, `SkyReplacementRun`.
 - `SkyLibrary.swift` — the skies: `SkyPreset` (the store's `sky_library` assets), `UserSky` + `UserSkyCodec` (`DR_SKIES_DIR`), `SkyChoice`, `SkyLibrary`.
-- `SkyReplacementSheet.swift` — the Sky Replacement sheet (sky popup, sliders, Decontaminate Edge, draggable `SkyPreviewView`) and `showSkyReplacement` / `validateSkyReplacementItem`.
-- `DoctoredCore+Sky.swift` — the core wrappers: `skyReplaced` (preview), `skyReplaceScratchBytes`, `skyReplacing` at 8 and 16 bits.
+- `SkyReplacementSheet.swift` — the Sky Replacement sheet (sky popup, sliders, draggable `SkyPreviewView`, canvas preview of a reduced document) and `showSkyReplacement` / its validation.
+- `DoctoredCore+Sky.swift` — the core wrappers: `skyReplaceScratchBytes`, `skyClampedOffset` (the placement rule), `skyReplacing` at 8 and 16 bits.
 - `DoctoredCore+RemoveModel.swift` — the core wrappers: `removeModelPlan`, `removeModelInput`, `removeModelApply` at 8 and 16 bits.
 - `DoctoredCore+GenFill.swift` — the core wrappers: `genFillFrame`, `genFillPlan`, `genFillInput`, `genFillApply` at 8 and 16 bits.
 - `DoctoredCore+GenVariations.swift` — the variation wrappers: `genFillVariations`, `genFillSelectVariation`, `genFillMoreInput`, `genFillAddVariations`.

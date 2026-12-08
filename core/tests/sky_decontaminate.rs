@@ -1,8 +1,8 @@
 //! Sky Replacement's edge decontamination through the FFI:
 //! `"decontaminate": true` on `dr_doc_sky_replace` /
 //! `dr_precision_doc_sky_replace` (both outputs) and the preview
-//! `dr_image_sky_replace`, plus the plan's `decontaminate` argument, at 8
-//! and 16 bits.
+//! (`sky_replacement::preview`), plus the plan's `decontaminate` argument, at
+//! 8 and 16 bits.
 //!
 //! # The scene and its oracles
 //!

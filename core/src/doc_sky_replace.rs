@@ -2,15 +2,16 @@
 //! The doc ops read one raster layer on the canvas, replace its sky and add
 //! the result as ONE new canvas-sized raster layer at (0, 0), Normal, opacity
 //! 1, directly above the source (`InsertPosition::Above`), named
-//! `params.name` — the "Duplicate Layer" output. The image op is the
-//! dialog's preview: any foreground size, the coverage read bilinearly and
-//! the edge widths taken from the coverage's size (`sky_harmonize::
-//! edge_radii`), so a reduced proxy shows the commit's widths.
+//! `params.name` — the "Duplicate Layer" output. The coverage is any size
+//! (`coverage_dims`, the canvas's in the app), read bilinearly at each canvas
+//! pixel centre, and the edge widths come from the coverage's size
+//! (`sky_harmonize::edge_radii`), so the dialog's preview — this op on a
+//! reduced copy of the document with the canvas's coverage — shows the
+//! commit's widths.
 //!
-//! At 8 bits the doc op is the image op on `layer_canvas_image` of the
-//! source, byte for byte. At 16 bits the record is read in place at its
-//! offset (no canvas copy). At 32 bits and in CMYK the command refuses by
-//! name. A group or adjustment layer
+//! At 8 bits the doc op reads `layer_canvas_image` of the source. At 16 bits
+//! the record is read in place at its offset (no canvas copy). At 32 bits and
+//! in CMYK the command refuses by name. A group or adjustment layer
 //! refuses by name. Every op is planned (`sky_harmonize::scratch_bytes`),
 //! admitted against `limit` beside `other` and reserved on its job control
 //! before any plane is allocated; the inputs are never changed.
@@ -19,13 +20,12 @@
 //! `doc_sky_group`'s `sky_replace_group` right after the layer, coverage and
 //! sky-size checks, so the refusals of the inputs are the same for both
 //! outputs and the Duplicate Layer path's slot, plan and job never run for
-//! it. The image op (the preview) ignores `output`: the group composites to
-//! the same picture.
+//! it.
 //!
 //! `params.decontaminate` needs nothing here: `sky_harmonize::
-//! replace` composites `Prepared::foreground`, so the preview and the
-//! Duplicate Layer output carry the decontaminated edge, the colour the New
-//! Layers group's "Foreground Edge" child holds.
+//! replace` composites `Prepared::foreground`, so the Duplicate Layer output
+//! carries the decontaminated edge, the colour the New Layers group's
+//! "Foreground Edge" child holds.
 
 use image::RgbaImage;
 
@@ -59,43 +59,6 @@ fn coverage_length(coverage: &[u16], dimensions: (u32, u32)) -> Result<(), Strin
 
 pub(crate) fn byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-/// The dialog's preview: `foreground` with its sky replaced by `sky`, the
-/// coverage (`coverage_dims` sized, any size) read at each foreground pixel
-/// centre. `Err` for a refused plan, a bad coverage buffer, bad params, no
-/// sky weight and a cancel.
-#[allow(clippy::too_many_arguments)]
-pub fn sky_replace_image(
-    foreground: &RgbaImage,
-    sky: &RgbaImage,
-    coverage: &[u16],
-    coverage_dims: (u32, u32),
-    params: &str,
-    limit: u64,
-    other: u64,
-    control: Option<&DrJobControl>,
-) -> Result<RgbaImage, String> {
-    let p = SkyParams::parse(params)?;
-    coverage_length(coverage, coverage_dims)?;
-    let dims = foreground.dimensions();
-    crate::precision_image::pixel_count(dims.0, dims.1)?;
-    crate::precision_image::pixel_count(sky.width(), sky.height())?;
-    let scratch = scratch_bytes(dims, sky.dimensions(), 4);
-    let _run = control.map(DrJobControl::begin).transpose()?;
-    let job = control.map_or(JobContext::NONE, JobContext::new);
-    let retained = (foreground.as_raw().len() + sky.as_raw().len()) as u64;
-    admit(retained, scratch, other, limit)?;
-    job.reserve(scratch)?;
-    let image = replaced_bytes(foreground, sky, coverage, coverage_dims, &p, job).map_err(|e| {
-        if e == NO_SKY {
-            format!("{NO_SKY} in the image")
-        } else {
-            e
-        }
-    })?;
-    job.report(1.0, 5)?;
-    Ok(image)
 }
 
 /// The byte replacement of `foreground`, quantized once.
@@ -141,9 +104,9 @@ impl DrDocument {
         inventory.unique_bytes()
     }
 
-    /// Sky Replacement on layer `layer` (module doc) with the canvas-sized
-    /// `coverage`: the document with the new layer (or, for New Layers, the
-    /// new group) above it. `Err` for an
+    /// Sky Replacement on layer `layer` (module doc) with the `coverage_dims`
+    /// sized `coverage` (any size): the document with the new layer (or, for
+    /// New Layers, the new group) above it. `Err` for an
     /// out-of-range or non-raster layer, bad params or coverage, growth past
     /// native capacity, a refused plan, no sky weight and a cancel.
     #[allow(clippy::too_many_arguments)]
@@ -152,6 +115,7 @@ impl DrDocument {
         layer: usize,
         sky: &RgbaImage,
         coverage: &[u16],
+        coverage_dims: (u32, u32),
         params: &str,
         limit: u64,
         other: u64,
@@ -166,10 +130,19 @@ impl DrDocument {
             return Err(not_raster(layer));
         }
         let dims = (self.width, self.height);
-        coverage_length(coverage, dims)?;
+        coverage_length(coverage, coverage_dims)?;
         crate::precision_image::pixel_count(sky.width(), sky.height())?;
         if p.output == SkyOutput::NewLayers {
-            return self.sky_replace_group(layer, sky, coverage, &p, limit, other, control);
+            return self.sky_replace_group(
+                layer,
+                sky,
+                coverage,
+                coverage_dims,
+                &p,
+                limit,
+                other,
+                control,
+            );
         }
         let slot = self.insert_slot(layer, InsertPosition::Above)?;
         if !self.native_layers_fit_dimensions(
@@ -188,8 +161,8 @@ impl DrDocument {
         let canvas = self
             .layer_canvas_image(layer)
             .ok_or_else(|| not_raster(layer))?;
-        let image =
-            replaced_bytes(&canvas, sky, coverage, dims, &p, job).map_err(|e| named(e, layer))?;
+        let image = replaced_bytes(&canvas, sky, coverage, coverage_dims, &p, job)
+            .map_err(|e| named(e, layer))?;
         drop(canvas);
         let added = Layer::from_raster(LayerRaster::unseeded(image), &p.name);
         let doc = self
@@ -210,6 +183,7 @@ impl PrecisionDocument {
         layer: usize,
         sky: &RgbaImage,
         coverage: &[u16],
+        coverage_dims: (u32, u32),
         params: &str,
         limit: u64,
         other: u64,
@@ -235,10 +209,19 @@ impl PrecisionDocument {
         }
         let source = record.source().ok_or_else(|| not_raster(layer))?;
         let dims = self.dimensions();
-        coverage_length(coverage, dims)?;
+        coverage_length(coverage, coverage_dims)?;
         crate::precision_image::pixel_count(sky.width(), sky.height())?;
         if p.output == SkyOutput::NewLayers {
-            return self.sky_replace_group(layer, sky, coverage, &p, limit, other, control);
+            return self.sky_replace_group(
+                layer,
+                sky,
+                coverage,
+                coverage_dims,
+                &p,
+                limit,
+                other,
+                control,
+            );
         }
         let slot = self.insert_slot(layer, InsertPosition::Above)?;
         self.preflight_raster_addition(dims, &p.name)?;
@@ -247,7 +230,7 @@ impl PrecisionDocument {
         let job = control.map_or(JobContext::NONE, JobContext::new);
         admit(self.retained_bytes(), scratch, other, limit)?;
         job.reserve(scratch)?;
-        let m0 = coverage_at(coverage, dims, dims, job.checkpoints_only())?;
+        let m0 = coverage_at(coverage, coverage_dims, dims, job.checkpoints_only())?;
         let (offset, (sw, sh)) = (record.offset(), source.dimensions());
         let width = dims.0 as usize;
         let read = |i: usize| {
@@ -263,7 +246,7 @@ impl PrecisionDocument {
             read,
             dims,
             &m0,
-            dims,
+            coverage_dims,
             sky.as_raw(),
             sky.dimensions(),
             &p,
