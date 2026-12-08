@@ -99,6 +99,11 @@ final class CmykProfileSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 90
+        // The profile pop-up fills the grid's second column, so a long name is cut at the
+        // card's edge rather than pushing past it; its tooltip is the whole title.
+        profilePopup.widthAnchor.constraint(
+            equalToConstant: sheetWidth - sheetInset * 2 - 90 - 12).isActive = true
+        syncProfileTip()
         let content = NSStackView(views: [grid, note])
         content.orientation = .vertical
         content.alignment = .leading
@@ -129,8 +134,7 @@ final class CmykProfileSheetController: NSViewController {
     private func fillProfiles() {
         profilePopup.removeAllItems()
         rows = []
-        let working = WorkingCMYK.installedName.map { "Working CMYK — \($0)" } ?? "Working CMYK (none set)"
-        profilePopup.addItem(withTitle: working)
+        profilePopup.addItem(withTitle: WorkingCMYK.popupTitle)
         rows.append(Row(data: nil, rgb: false, destination: ["profile": "working_cmyk"]))
         for profile in InstalledProfiles.proofable where profile.description.space == "cmyk" {
             guard let data = try? Data(contentsOf: profile.url) else { continue }
@@ -156,7 +160,7 @@ final class CmykProfileSheetController: NSViewController {
     /// Lab phase 6a-ii: the Gray destinations, `GrayProfileSheetController.fillProfiles`' list.
     private func fillGrayProfiles() {
         let working = ColorSettings.workingGray
-        profilePopup.addItem(withTitle: "Gray: Working Gray — \(working.displayName)")
+        profilePopup.addItem(withTitle: "Gray: " + ColorSettings.workingTitle(working.displayName))
         rows.append(Row(data: nil, rgb: false, destination: ["profile": "working_gray"], gray: true,
                         space: working.rawValue))
         for space in GrayWorkingSpace.allCases where space != working {
@@ -229,7 +233,12 @@ final class CmykProfileSheetController: NSViewController {
         options.intent = RenderingIntent.allCases.first { Int($0.code) == intentPopup.selectedTag() } ?? .relative
         options.blackPointCompensation = bpcBox.state == .on
         options.flatten = flattenBox.state == .on
+        syncProfileTip()
         refreshPlan()
+    }
+
+    private func syncProfileTip() {
+        profilePopup.toolTip = profilePopup.titleOfSelectedItem
     }
 
     @objc private func applyClicked(_ sender: Any?) {

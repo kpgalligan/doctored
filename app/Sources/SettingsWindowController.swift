@@ -7,7 +7,8 @@ import AppKit
 ///
 /// A `ModalCardWindowController` rather than a document-modal sheet, for the New Document sheet's
 /// reason: it has to work at the Welcome window, before any document exists. Every tab applies and
-/// stores every edit immediately, so the card's two buttons both close it.
+/// stores every edit immediately, so the card's two buttons both close it. The card is as wide as
+/// its widest tab and as tall as the selected one, keeping its top edge as the tabs change.
 final class SettingsWindowController: NSObject {
     private let shortcuts: ShortcutsSheetController
     let models: ModelsSettingsPane
@@ -59,6 +60,7 @@ final class SettingsWindowController: NSObject {
             item.view = host
             tabs.addTabViewItem(item)
         }
+        tabs.delegate = self
         resizeTabs()
         shortcuts.onResize = { [weak self] in self?.refit() }
         models.onResize = { [weak self] in self?.refit() }
@@ -72,16 +74,18 @@ final class SettingsWindowController: NSObject {
         return window
     }
 
-    /// The tab view takes the larger tab's fitting size plus its own chrome, since an
-    /// `NSTabView` does not size itself from its items.
+    /// The tab view takes the widest tab's fitting width and the selected tab's fitting height,
+    /// each plus its own chrome, since an `NSTabView` does not size itself from its items: the
+    /// width holds still across tabs and a short tab (MCP) leaves no empty card below it.
     private func resizeTabs() {
         NSLayoutConstraint.deactivate(size)
-        var width: CGFloat = 0, height: CGFloat = 0
+        var width: CGFloat = 0
         for content in contents {
             content.layoutSubtreeIfNeeded()
             width = max(width, content.fittingSize.width)
-            height = max(height, content.fittingSize.height)
         }
+        let selected = tabs.selectedTabViewItem.map { tabs.indexOfTabViewItem($0) } ?? 0
+        let height = contents.indices.contains(selected) ? contents[selected].fittingSize.height : 0
         size = [tabs.widthAnchor.constraint(equalToConstant: min(476, width + 40)),
                 tabs.heightAnchor.constraint(equalToConstant: height + 64)]
         NSLayoutConstraint.activate(size)
@@ -94,5 +98,12 @@ final class SettingsWindowController: NSObject {
 
     @objc private func closeClicked(_ sender: Any?) {
         modal?.end(.OK)
+    }
+}
+
+extension SettingsWindowController: NSTabViewDelegate {
+    /// A new tab resizes the card to its height, keeping the card's top edge.
+    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        refit()
     }
 }

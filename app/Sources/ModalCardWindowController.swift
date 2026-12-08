@@ -19,12 +19,28 @@ import AppKit
 /// The card is any view the `Sheets.swift` builders produce, so a modal
 /// dialog looks exactly like a sheet: same 22pt insets, same title, same
 /// button row — and `makeButtonRow` gives Return and Escape for free.
+///
+/// **One title.** A card with a heading (`SheetCardView.sheetTitle`) shows its
+/// name once, as a sheet does: the window hides its title text. `window.title`
+/// is still set, for the Window menu, VoiceOver, the probes' `ModalSteps` and
+/// the demo driver, which find a card by it. A card with no heading keeps the
+/// title text visible. A caller that swaps cards later keeps the first card's
+/// rule.
+///
+/// **Where it opens.** A card is centred on the screen unless the caller gives
+/// it a `ModalCardPlacement`: then it opens beside the window whose picture it
+/// previews, or where the person last moved it.
 final class ModalCardWindowController: NSWindowController {
-    init(title: String, card: NSView) {
+    /// The card's place beside a window, or nil to centre it on the screen.
+    let placement: ModalCardPlacement?
+
+    init(title: String, card: NSView, placement: ModalCardPlacement? = nil) {
+        self.placement = placement
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: card.fittingSize),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.title = title
+        window.titleVisibility = (card as? SheetCardView)?.sheetTitle == nil ? .visible : .hidden
         window.contentView = card
         window.setContentSize(card.fittingSize)
         // A modal window that vanishes when the user clicks another app has
@@ -47,16 +63,24 @@ final class ModalCardWindowController: NSWindowController {
     /// before the app is active. A modal window raised on an inactive app
     /// appears behind everything, reachable only through the Dock, while a
     /// modal run loop spins inside launch — so the app is activated, the
-    /// window centred, and it is made key and ordered front explicitly.
-    /// Under `DR_BACKGROUND=1` an inactive app skips the activation and orders
-    /// the card behind instead (`BackgroundLaunch`).
+    /// window placed (beside its anchor, or centred), and it is made key and
+    /// ordered front explicitly. Under `DR_BACKGROUND=1` an inactive app skips
+    /// the activation and orders the card behind instead (`BackgroundLaunch`).
+    /// A placed card the person moved is remembered as it closes.
     func runModal() -> NSApplication.ModalResponse {
         guard let window = window else { return .cancel }
         if !BackgroundLaunch.keepsWindowsBehind { NSApp.activate(ignoringOtherApps: true) }
-        window.center()
-        DemoDriver.placeModal(window)  // a feature-video take only (DR_DEMO_DRIVER=1)
+        if let frame = placement?.frame(for: window) {
+            window.setFrame(frame, display: false)
+        } else {
+            window.center()
+        }
+        // A feature-video take only (DR_DEMO_DRIVER=1).
+        DemoDriver.placeModal(window, anchored: placement != nil)
         BackgroundLaunch.present(window)
+        let shown = window.frame
         let response = NSApp.runModal(for: window)
+        placement?.remember(window.frame, shown: shown)
         window.orderOut(nil)
         return response
     }
@@ -78,5 +102,97 @@ final class ModalCardWindowController: NSWindowController {
     /// Ends the session started by `runModal`, from a button action.
     func end(_ response: NSApplication.ModalResponse) {
         NSApp.stopModal(withCode: response)
+    }
+}
+
+/// Where a modal card that previews a window's picture opens: beside that
+/// window (its `anchor`), so the picture stays in view, and after the person
+/// has moved the card, where they left it.
+///
+/// The first open puts the card's top level with the anchor's top, `gap` to
+/// its right when the card fits wholly on the anchor's screen there, else `gap`
+/// to its left, else inside the anchor's content at its top-right corner,
+/// `inset` from both edges. The result is fitted onto the displays
+/// (`WindowFrameFit`).
+///
+/// The memory is the card's top-left corner, written only when the card
+/// closes somewhere other than where it was shown: a card closed where it
+/// opened keeps following its anchor, so moving the document window never
+/// leaves the card over the picture. It is an app-wide VIEW PREFERENCE with no
+/// MCP twin (app/CLAUDE.md's exemption), and, as `EditorWindowMemory`, it is
+/// neither read nor written under automation: `defaults` is nil there, unless
+/// a probe hands it a private suite.
+struct ModalCardPlacement {
+    /// The window whose picture the card leaves visible.
+    weak var anchor: NSWindow?
+    /// The defaults key; the value is `[x, top]` as `[Double]`.
+    let memoryKey: String
+
+    /// Where the memory lives; nil under automation (`AutomationAlerts.isEnabled`).
+    static var defaults: UserDefaults? = AutomationAlerts.isEnabled ? nil : .standard
+    /// Card to anchor, beside it.
+    static let gap: CGFloat = 8
+    /// Card to the content's edges, inside it.
+    static let inset: CGFloat = 16
+
+    /// The first-open origin for a `card`-sized window beside `anchor` (its
+    /// frame), within `visible`, or inside `content` (the anchor's content
+    /// rect) when neither side has room.
+    static func firstOrigin(card: NSSize, anchor: NSRect, content: NSRect,
+                            visible: NSRect) -> NSPoint {
+        let bottom = anchor.maxY - card.height
+        let right = NSRect(x: anchor.maxX + gap, y: bottom, width: card.width, height: card.height)
+        if visible.contains(right) { return right.origin }
+        let left = NSRect(x: anchor.minX - gap - card.width, y: bottom,
+                          width: card.width, height: card.height)
+        if visible.contains(left) { return left.origin }
+        return insideOrigin(card: card, content: content)
+    }
+
+    /// The origin that puts a `card`-sized window at `content`'s top-right
+    /// corner, `inset` from both edges.
+    static func insideOrigin(card: NSSize, content: NSRect) -> NSPoint {
+        NSPoint(x: content.maxX - inset - card.width, y: content.maxY - inset - card.height)
+    }
+
+    /// The remembered top-left corner, when there is one and it is finite.
+    private var rememberedTopLeft: NSPoint? {
+        guard let values = Self.defaults?.array(forKey: memoryKey) as? [Double],
+              values.count == 2, values.allSatisfy(\.isFinite)
+        else { return nil }
+        return NSPoint(x: values[0], y: values[1])
+    }
+
+    /// The card's frame: at the remembered top-left, else beside the anchor;
+    /// nil when there is neither, and the caller centres the card.
+    func frame(for card: NSWindow) -> NSRect? {
+        let size = card.frame.size
+        let screen = anchor?.screen ?? NSScreen.main
+        let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        let placed: NSRect
+        if let topLeft = rememberedTopLeft {
+            placed = NSRect(x: topLeft.x, y: topLeft.y - size.height,
+                            width: size.width, height: size.height)
+        } else if let anchor {
+            let visible = screen?.visibleFrame ?? anchor.frame
+            let origin = Self.firstOrigin(
+                card: size, anchor: anchor.frame,
+                content: anchor.contentRect(forFrameRect: anchor.frame), visible: visible)
+            placed = NSRect(origin: origin, size: size)
+        } else {
+            return nil
+        }
+        return WindowFrameFit.fitted(placed, visibleFrames: visibleFrames,
+                                     fallback: screen?.visibleFrame ?? placed)
+    }
+
+    /// Remembers `closed`'s top-left when it moved more than half a point
+    /// from `shown`, the frame `runModal` showed; a refit keeps the top edge,
+    /// so it is no move. Nothing is written while `defaults` is nil.
+    func remember(_ closed: NSRect, shown: NSRect) {
+        guard let defaults = Self.defaults,
+              abs(closed.minX - shown.minX) > 0.5 || abs(closed.maxY - shown.maxY) > 0.5
+        else { return }
+        defaults.set([Double(closed.minX), Double(closed.maxY)], forKey: memoryKey)
     }
 }

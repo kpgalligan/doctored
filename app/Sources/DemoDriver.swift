@@ -229,13 +229,22 @@ enum DemoDriver {
     /// Centres a modal card (`ModalCardWindowController`, such as Develop RAW) over the
     /// recorded window's content as it opens, in place of the screen centre `center()` gives
     /// it: the take crops its recording to that content (DV-6), and the card is a window of
-    /// its own, not a sheet the document window carries. Nothing happens unless the driver is
-    /// enabled and a window was prepared, so the card opens where it always does otherwise.
-    static func placeModal(_ card: NSWindow) {
+    /// its own, not a sheet the document window carries. An `anchored` card (one with a
+    /// `ModalCardPlacement`, such as 32-bit Exposure, which opens beside its window and so
+    /// outside the crop) goes inside the content at its top-right corner instead
+    /// (`ModalCardPlacement.insideOrigin`), leaving the picture's middle in view. Nothing
+    /// happens unless the driver is enabled and a window was prepared, so the card opens
+    /// where it always does otherwise.
+    static func placeModal(_ card: NSWindow, anchored: Bool = false) {
         guard isEnabled, let recorded = preparedWindow, recorded.isVisible, recorded !== card
         else { return }
         let content = recorded.contentRect(forFrameRect: recorded.frame)
         let size = card.frame.size
+        if anchored {
+            let origin = ModalCardPlacement.insideOrigin(card: size, content: content)
+            card.setFrameOrigin(NSPoint(x: origin.x.rounded(), y: origin.y.rounded()))
+            return
+        }
         card.setFrameOrigin(NSPoint(x: (content.midX - size.width / 2).rounded(),
                                     y: (content.midY - size.height / 2).rounded()))
     }
@@ -1018,8 +1027,10 @@ final class DemoRun {
     /// An app-modal window the run meets that reaches past the recorded content is centred
     /// over it once (`DemoDriver.placeModal`, which does nothing before `demo_prepare`): AppKit
     /// puts an `NSAlert` (Snapshots' New… name question) on the screen, not over the window,
-    /// and a take records only the window's content (DV-6). A card that centred itself is
-    /// inside already and is left alone. The move is logged as `kind: place`.
+    /// and a take records only the window's content (DV-6). A card that placed itself is
+    /// inside already and is left alone; an anchored card (`ModalCardPlacement`) that is not
+    /// goes to the content's top-right corner rather than its centre. The move is logged as
+    /// `kind: place`.
     private func centreModal(over window: NSWindow) {
         guard let modal = NSApp.modalWindow, modal !== window, modal.sheetParent == nil,
               modal.isVisible, !centred.contains(modal.windowNumber)
@@ -1028,7 +1039,8 @@ final class DemoRun {
         let content = window.contentRect(forFrameRect: window.frame)
         let before = modal.frame
         guard !content.contains(before) else { return }
-        DemoDriver.placeModal(modal)
+        DemoDriver.placeModal(
+            modal, anchored: (modal.windowController as? ModalCardWindowController)?.placement != nil)
         guard modal.frame != before else { return }
         record(["kind": "place", "window": modal.title, "modal": true,
                 "from": DemoDriver.globalRect(before), "frame": DemoDriver.globalRect(modal.frame),

@@ -82,6 +82,11 @@ final class GrayProfileSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 90
+        // The profile pop-up fills the grid's second column, so a long name is cut at the
+        // card's edge rather than pushing past it; its tooltip is the whole title.
+        profilePopup.widthAnchor.constraint(
+            equalToConstant: sheetWidth - sheetInset * 2 - 90 - 12).isActive = true
+        syncProfileTip()
         let content = NSStackView(views: [grid, note])
         content.orientation = .vertical
         content.alignment = .leading
@@ -108,7 +113,7 @@ final class GrayProfileSheetController: NSViewController {
         profilePopup.removeAllItems()
         rows = []
         let working = ColorSettings.workingGray
-        profilePopup.addItem(withTitle: "Working Gray — \(working.displayName)")
+        profilePopup.addItem(withTitle: ColorSettings.workingTitle(working.displayName))
         rows.append(Row(data: nil, space: working.rawValue, destination: ["profile": "working_gray"]))
         for space in GrayWorkingSpace.allCases where space != working {
             profilePopup.addItem(withTitle: space.displayName)
@@ -161,7 +166,12 @@ final class GrayProfileSheetController: NSViewController {
     @objc private func optionsChanged(_ sender: Any?) {
         options.intent = RenderingIntent.allCases.first { Int($0.code) == intentPopup.selectedTag() } ?? .relative
         options.blackPointCompensation = bpcBox.state == .on
+        syncProfileTip()
         refreshPlan()
+    }
+
+    private func syncProfileTip() {
+        profilePopup.toolTip = profilePopup.titleOfSelectedItem
     }
 
     @objc private func applyClicked(_ sender: Any?) {

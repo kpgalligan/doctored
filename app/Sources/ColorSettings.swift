@@ -144,6 +144,15 @@ enum ColorSettings {
     }
 }
 
+extension ColorSettings {
+    /// A working profile's title in every profile pop-up: "<name> (working)". The name comes
+    /// first, so a narrow pop-up cuts the marker before the name; each pop-up also carries its
+    /// selected title as its tooltip.
+    static func workingTitle(_ name: String) -> String {
+        "\(name) (working)"
+    }
+}
+
 /// Color Settings' eight Gray working spaces (`ColorSettings.workingGray`); the raw
 /// value is the core's name (`dr_doc_composite_gray_plane`, the native `luminance` kind's `gray`).
 enum GrayWorkingSpace: String, CaseIterable {

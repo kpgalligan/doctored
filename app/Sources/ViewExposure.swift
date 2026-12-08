@@ -55,6 +55,11 @@ enum ViewExposure {
     /// end of the stored range to mid-grey with room to spare.
     static let range: ClosedRange<Double> = -20...20
 
+    /// The 32-bit Exposure card's slider travel, ±8 stops: 16.25 pt a stop on its 260 pt track,
+    /// where the whole `range` gave 6.5. The field and MCP `set_view` take the whole `range`; a
+    /// typed value past ±8 leaves the knob at the end.
+    static let sliderRange: ClosedRange<Double> = -8...8
+
     /// "+1.50", "−3.00", "0.00": two decimals with an explicit sign.
     static func text(_ stops: Double) -> String {
         stops == 0 ? "0.00" : String(format: "%+.2f", stops)

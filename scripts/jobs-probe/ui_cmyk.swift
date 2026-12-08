@@ -88,7 +88,7 @@ func verifyCmykModeSheet() throws {
     let recorded = try uiRecorded {
         let sheet = try openSheet()
         let popup = try uiControl(sheet.view, id: "cmyk-mode-profile", as: NSPopUpButton.self)
-        try require(popup.titleOfSelectedItem?.hasPrefix("Working CMYK") == true,
+        try require(popup.titleOfSelectedItem?.hasSuffix(" (working)") == true,
                     "\(tag) the profile popup opens on the working CMYK: \(popup.titleOfSelectedItem ?? "nil")")
         try uiSend(try uiControl(sheet.view, id: "cmyk-mode-apply", as: NSButton.self), "\(tag) Apply")
         try waitFor("\(tag) Apply converts (\(uiAlerts()))", seconds: 60) { document.doc?.isCmyk == true }

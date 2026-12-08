@@ -3,7 +3,8 @@ import AppKit
 // The New Document card's Save Preset… (the nested `NewDocumentPresetSaveSheet`,
 // `ExportPresetSaveSheet`'s shape; the window-title name is not part of a preset) and Delete Preset
 // (enabled only on a listed preset, no confirmation) are the UI twins of `save_document_preset` and
-// `delete_document_preset {name}`.
+// `delete_document_preset {name}`. Both are the Preset pop-up's last items, below a separator; each
+// sends its own action and first puts the pop-up back on the chosen preset.
 
 /// File ▸ New… — the modal card that collects a `NewDocumentRequest`.
 ///
@@ -38,8 +39,11 @@ final class NewDocumentSheetController: NSObject {
     /// The presets the popup lists, in its own order, so a selection needs no
     /// name lookup.
     private var presets: [NewDocumentPreset] = []
+    /// The listed preset the pop-up shows; nil = No Preset. Selection is by
+    /// index from this, never by title.
+    private var chosenPreset: String?
     private var brokenSection: BrokenLibraryFilesSection?
-    private var deletePresetButton: NSButton?
+    private var deletePresetItem: NSMenuItem?
     /// The shared colour panel's target is unretained and this controller is a
     /// temporary, so a pick after the card closes would message a freed
     /// object. There is no target getter, so the guard is this flag — set when
@@ -87,6 +91,7 @@ final class NewDocumentSheetController: NSObject {
         unitPopup.action = #selector(fieldsChanged(_:))
 
         depthPopup.addItems(withTitles: ["8 bits/channel", "16 bits/channel", "32 bits/channel (float)"])
+        depthPopup.setAccessibilityIdentifier("new-document-depth")
         for mode in NewDocumentColorMode.allCases { colorModePopup.addItem(withTitle: mode.displayName) }
         colorModePopup.target = self
         colorModePopup.action = #selector(colorModeChanged(_:))
@@ -103,12 +108,17 @@ final class NewDocumentSheetController: NSObject {
 
         presetPopup.target = self
         presetPopup.action = #selector(presetChanged(_:))
+        presetPopup.autoenablesItems = false
+        presetPopup.setAccessibilityIdentifier("new-document-preset-popup")
 
         pixelLabel.font = DS.mono(11)
         pixelLabel.textColor = DS.textMuted
         message.font = DS.sans(11)
         message.textColor = DS.textMuted
         message.preferredMaxLayoutWidth = 360
+        message.setAccessibilityIdentifier("new-document-message")
+        // Shown only while it has something to say (`showMessage`).
+        message.isHidden = true
 
         // The library's bad files, under the popup that lists its good ones.
         // Delete File is the UI twin of delete_document_preset {file}; there
@@ -117,29 +127,20 @@ final class NewDocumentSheetController: NSObject {
             title: "Files that are not presets:", identifierPrefix: "new-document-preset",
             delete: { try NewDocumentPresetLibrary.delete(file: $0) }, repair: nil,
             changed: { [weak self] in self?.reloadPresets() },
-            report: { [weak self] in self?.message.stringValue = $0 })
+            report: { [weak self] in self?.showMessage($0) })
         brokenSection = broken
-        // The UI twins of save_document_preset and delete_document_preset {name}.
-        let savePreset = StickerButton(
-            title: "Save Preset…", style: .secondary, target: self,
-            action: #selector(savePresetClicked(_:)))
-        savePreset.setAccessibilityIdentifier("new-document-save-preset")
-        let deletePreset = StickerButton(
-            title: "Delete Preset", style: .secondary, target: self,
-            action: #selector(deletePresetClicked(_:)))
-        deletePreset.setAccessibilityIdentifier("new-document-delete-preset")
-        deletePresetButton = deletePreset
         let content = NSStackView(views: [
             row("Preset", presetPopup),
-            row("", savePreset, deletePreset),
             broken.view,
             row("Name", nameField),
             row("Width", widthField, unitPopup),
             row("Height", heightField),
             row("Resolution", resolutionField, NSTextField(labelWithString: "ppi")),
-            row("Color Mode", colorModePopup),
+            row("Color Mode", tip: "A CMYK document holds ink in its CMYK profile at 8 or 16 bits: "
+                    + "white is bare paper.", colorModePopup),
             row("Profile", profilePopup),
-            row("Depth", depthPopup),
+            row("Depth", tip: "A 32-bit float document holds linear light: its background is the "
+                    + "colour's value decoded through the profile's tone curve.", depthPopup),
             row("Background", backgroundPopup),
             pixelLabel,
             message,
@@ -158,10 +159,7 @@ final class NewDocumentSheetController: NSObject {
             title: "New Document",
             card: makeSheetView(
                 title: "New Document",
-                hint: "Pixels never change with the resolution — only the print size does. "
-                    + "A 32-bit float document holds linear light: its background is the "
-                    + "colour's value decoded through the profile's tone curve. A CMYK document "
-                    + "holds ink in its CMYK profile at 8 or 16 bits: white is bare paper.",
+                hint: "Pixels never change with the resolution — only the print size does.",
                 content: content, buttonRow: makeButtonRow(cancel: cancel, apply: create),
                 width: 460))
         guard modal?.runModal() == .OK else { return nil }
@@ -169,45 +167,77 @@ final class NewDocumentSheetController: NSObject {
     }
 
     /// The Preset popup and the broken-file section, from ONE listing: "No
-    /// Preset" plus every listed name, keeping the selected title when it is
-    /// still listed. A library-level fault leaves the popup with no presets,
-    /// hides the section and puts the sentence in the message line.
+    /// Preset", every listed name, a separator, then Save Preset… and Delete
+    /// Preset, keeping `chosenPreset` when it is still listed. A library-level
+    /// fault leaves the popup with no presets, hides the section and puts the
+    /// sentence in the message line.
     private func reloadPresets() {
-        let kept = presetPopup.titleOfSelectedItem
         var broken: [PreferenceLibraryBroken] = []
         do {
             let listing = try NewDocumentPresetLibrary.listing()
             presets = listing.entries.map(\.item)
             broken = listing.broken
-            message.stringValue = ""
+            showMessage("")
         } catch {
             presets = []
-            message.stringValue = error.localizedDescription
+            showMessage(error.localizedDescription)
         }
         presetPopup.removeAllItems()
         presetPopup.addItem(withTitle: "No Preset")
         for preset in presets { presetPopup.addItem(withTitle: preset.name) }
-        if let kept, presetPopup.item(withTitle: kept) != nil { presetPopup.selectItem(withTitle: kept) }
-        updateDeletePresetButton()
+        presetPopup.menu?.addItem(.separator())
+        // The UI twins of save_document_preset and delete_document_preset {name}.
+        let save = NSMenuItem(title: "Save Preset…", action: #selector(savePresetClicked(_:)),
+                              keyEquivalent: "")
+        save.target = self
+        save.setAccessibilityIdentifier("new-document-save-preset")
+        presetPopup.menu?.addItem(save)
+        let delete = NSMenuItem(title: "Delete Preset", action: #selector(deletePresetClicked(_:)),
+                                keyEquivalent: "")
+        delete.target = self
+        delete.setAccessibilityIdentifier("new-document-delete-preset")
+        presetPopup.menu?.addItem(delete)
+        deletePresetItem = delete
+        selectChosenPreset()
         if brokenSection?.update(broken) == true { modal?.refit() }
     }
 
-    /// Delete Preset acts on a LISTED preset only; "No Preset" has nothing
-    /// to delete, and a broken file has its own Delete File.
-    private func updateDeletePresetButton() {
-        deletePresetButton?.isEnabled = presets.indices.contains(presetPopup.indexOfSelectedItem - 1)
+    /// Puts the popup on `chosenPreset` by its index ("No Preset" when it
+    /// names no listed preset, which clears it). Delete Preset acts on a
+    /// LISTED preset only; "No Preset" has nothing to delete, and a broken
+    /// file has its own Delete File.
+    private func selectChosenPreset() {
+        let index = chosenPreset.flatMap { name in presets.firstIndex { $0.name == name } }
+        if index == nil { chosenPreset = nil }
+        presetPopup.selectItem(at: (index ?? -1) + 1)
+        deletePresetItem?.isEnabled = index != nil
     }
 
-    private func row(_ title: String, _ views: NSView...) -> NSStackView {
+    /// A row label and its controls; `tip` goes on both.
+    private func row(_ title: String, tip: String? = nil, _ views: NSView...) -> NSStackView {
         let label = NSTextField(labelWithString: title)
         label.font = DS.sans(12)
         label.alignment = .right
         label.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        if let tip {
+            label.toolTip = tip
+            for view in views { view.toolTip = tip }
+        }
         let stack = NSStackView(views: [label] + views)
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .firstBaseline
         return stack
+    }
+
+    /// Every write of the card's message line: the label shows only while
+    /// it has text, and the card refits when that changes.
+    private func showMessage(_ text: String) {
+        message.stringValue = text
+        let hidden = text.isEmpty
+        guard message.isHidden != hidden else { return }
+        message.isHidden = hidden
+        modal?.refit()
     }
 
     // MARK: - Live state
@@ -239,12 +269,11 @@ final class NewDocumentSheetController: NSObject {
             profilePopup.addItems(withTitles: ["sRGB", "Display P3", "Profile File…"])
         case .cmyk:
             cmykProfiles = InstalledProfiles.proofable.filter { $0.description.space == "cmyk" }
-            profilePopup.addItem(withTitle: WorkingCMYK.installedName.map { "Working CMYK — \($0)" }
-                ?? "Working CMYK")
+            profilePopup.addItem(withTitle: WorkingCMYK.popupTitle)
             profilePopup.addItems(withTitles: cmykProfiles.map(\.name))
             profilePopup.addItem(withTitle: "Profile File…")
         case .gray:
-            profilePopup.addItem(withTitle: "Working Gray — \(ColorSettings.workingGray.displayName)")
+            profilePopup.addItem(withTitle: ColorSettings.workingTitle(ColorSettings.workingGray.displayName))
             profilePopup.addItems(withTitles: GrayWorkingSpace.allCases.map(\.displayName))
             profilePopup.addItem(withTitle: "Profile File…")
         case .lab:
@@ -253,10 +282,17 @@ final class NewDocumentSheetController: NSObject {
         }
         chosenProfilePath = nil
         profilePopup.selectItem(at: 0)
+        syncProfileTip()
         // A CMYK or Lab Color document is 8 or 16 bits.
         let noFloat = colorMode == .cmyk || colorMode == .lab
         depthPopup.item(at: 2)?.isHidden = noFloat
         if noFloat, depthPopup.indexOfSelectedItem == 2 { depthPopup.selectItem(at: 1) }
+    }
+
+    /// The profile popup's tooltip is its selected title, whole: a narrow popup
+    /// cuts a long profile name.
+    private func syncProfileTip() {
+        profilePopup.toolTip = profilePopup.titleOfSelectedItem
     }
 
     private var isProfileFileRow: Bool {
@@ -306,12 +342,13 @@ final class NewDocumentSheetController: NSObject {
             return
         }
         pixelLabel.stringValue = "\(request.width) × \(request.height) px"
-        message.stringValue = ""
+        showMessage("")
     }
 
     @objc private func presetChanged(_ sender: Any?) {
-        updateDeletePresetButton()
         let index = presetPopup.indexOfSelectedItem - 1
+        chosenPreset = presets.indices.contains(index) ? presets[index].name : nil
+        deletePresetItem?.isEnabled = chosenPreset != nil
         guard presets.indices.contains(index) else { return }
         let preset = presets[index]
         unitPopup.selectItem(at: NewDocumentUnit.allCases.firstIndex(of: preset.unit) ?? 0)
@@ -334,6 +371,7 @@ final class NewDocumentSheetController: NSObject {
                 profilePopup.selectItem(at: profilePopup.numberOfItems - 1)
             }
         }
+        syncProfileTip()
         switch preset.request.background {
         case .transparent: backgroundPopup.selectItem(at: 0)
         case .white: backgroundPopup.selectItem(at: 1)
@@ -350,6 +388,7 @@ final class NewDocumentSheetController: NSObject {
     }
 
     @objc private func profileChanged(_ sender: Any?) {
+        defer { syncProfileTip() }
         guard isProfileFileRow, colorMode != .lab else {
             refreshPixelLabel()
             return
@@ -374,10 +413,10 @@ final class NewDocumentSheetController: NSObject {
             }
             chosenProfilePath = url.path
             profilePopup.lastItem?.title = url.lastPathComponent
-            message.stringValue = ""
+            showMessage("")
         } catch {
             profilePopup.selectItem(at: 0)
-            message.stringValue = error.localizedDescription
+            showMessage(error.localizedDescription)
         }
         refreshPixelLabel()
     }
@@ -408,6 +447,8 @@ final class NewDocumentSheetController: NSObject {
     /// `save_document_preset` builds it). A library write is a preference: no
     /// Undo step, no Action step.
     @objc private func savePresetClicked(_ sender: Any?) {
+        // Choosing the item selected it in the popup; the popup shows the chosen preset.
+        selectChosenPreset()
         let preset: NewDocumentRequest
         do {
             let request = try buildRequest()
@@ -416,29 +457,30 @@ final class NewDocumentSheetController: NSObject {
                 profile: request.profile, depth: request.depth, background: request.background,
                 colorMode: request.colorMode)
         } catch {
-            message.stringValue = error.localizedDescription
+            showMessage(error.localizedDescription)
             NSSound.beep()
             return
         }
         guard let saved = NewDocumentPresetSaveSheet.run(request: preset, unit: unit) else { return }
+        chosenPreset = saved
         reloadPresets()
-        if presetPopup.item(withTitle: saved) != nil { presetPopup.selectItem(withTitle: saved) }
-        updateDeletePresetButton()
     }
 
-    /// Delete Preset — the selected listed preset, with no confirmation (the
+    /// Delete Preset — the chosen listed preset, with no confirmation (the
     /// export preset manager's rule).
     @objc private func deletePresetClicked(_ sender: Any?) {
-        let index = presetPopup.indexOfSelectedItem - 1
-        guard presets.indices.contains(index) else {
+        // Choosing the item selected it in the popup; the popup shows the chosen preset.
+        selectChosenPreset()
+        guard let name = chosenPreset else {
             NSSound.beep()
             return
         }
         do {
-            try NewDocumentPresetLibrary.delete(name: presets[index].name)
+            try NewDocumentPresetLibrary.delete(name: name)
+            chosenPreset = nil
             reloadPresets()
         } catch {
-            message.stringValue = error.localizedDescription
+            showMessage(error.localizedDescription)
             NSSound.beep()
         }
     }
@@ -468,7 +510,7 @@ final class NewDocumentSheetController: NSObject {
             result = try buildRequest()
             modal?.end(.OK)
         } catch {
-            message.stringValue = error.localizedDescription
+            showMessage(error.localizedDescription)
             NSSound.beep()
         }
     }

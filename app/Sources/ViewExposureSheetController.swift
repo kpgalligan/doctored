@@ -8,11 +8,17 @@ import AppKit
 /// lands on the canvas a moment later, and there is no document to put back.
 /// Cancel restores the exposure the sheet opened on; the caller owns that
 /// restore, so this file never reaches into an editor.
+///
+/// The card opens beside the window it previews (`ModalCardPlacement`), so
+/// the picture stays in view, and where the person last moved it after that.
+/// The slider spans `ViewExposure.sliderRange`; the field takes the whole
+/// `ViewExposure.range`.
 final class ViewExposureSheetController: NSObject {
     private let field = NSTextField()
     private let slider = NSSlider()
     private let start: Double
     private let onChange: (Double) -> Void
+    private weak var anchor: NSWindow?
     private var modal: ModalCardWindowController?
     private var committed: Double?
     /// The stops `apply` last put into the controls — what Done commits. The
@@ -20,9 +26,10 @@ final class ViewExposureSheetController: NSObject {
     /// through `apply`, so reading it back would drop a field edit.
     private var current: Double
 
-    private init(current: Double, onChange: @escaping (Double) -> Void) {
+    private init(current: Double, anchor: NSWindow?, onChange: @escaping (Double) -> Void) {
         self.start = Self.bounded(current)
         self.current = Self.bounded(current)
+        self.anchor = anchor
         self.onChange = onChange
         super.init()
     }
@@ -32,10 +39,12 @@ final class ViewExposureSheetController: NSObject {
         fatalError("ViewExposureSheetController does not support NSCoder")
     }
 
-    /// Runs the sheet. The stops to keep, or nil when the user cancelled —
-    /// the caller then puts `current` back.
-    static func run(current: Double, onChange: @escaping (Double) -> Void) -> Double? {
-        ViewExposureSheetController(current: current, onChange: onChange).present()
+    /// Runs the sheet beside `anchor`, the window it previews. The stops to
+    /// keep, or nil when the user cancelled — the caller then puts `current`
+    /// back.
+    static func run(current: Double, anchor: NSWindow?,
+                    onChange: @escaping (Double) -> Void) -> Double? {
+        ViewExposureSheetController(current: current, anchor: anchor, onChange: onChange).present()
     }
 
     private func present() -> Double? {
@@ -51,8 +60,8 @@ final class ViewExposureSheetController: NSObject {
         field.widthAnchor.constraint(equalToConstant: 84).isActive = true
         field.setAccessibilityIdentifier("view-exposure-stops")
 
-        slider.minValue = ViewExposure.range.lowerBound
-        slider.maxValue = ViewExposure.range.upperBound
+        slider.minValue = ViewExposure.sliderRange.lowerBound
+        slider.maxValue = ViewExposure.sliderRange.upperBound
         slider.doubleValue = start
         slider.target = self
         slider.action = #selector(sliderChanged(_:))
@@ -76,15 +85,18 @@ final class ViewExposureSheetController: NSObject {
         let done = StickerButton(title: "Done", style: .primary, target: self,
                                  action: #selector(doneClicked(_:)))
         done.setAccessibilityIdentifier("view-exposure-done")
-        modal = ModalCardWindowController(title: "32-bit Exposure", card: makeSheetView(
+        modal = ModalCardWindowController(
             title: "32-bit Exposure",
-            hint: "Changes how this WINDOW shows the 32-bit float picture — each stop doubles or "
-                + "halves the light before the tone map, so a negative exposure brings values "
-                + "above white into view. No pixel changes, nothing is added to the history and "
-                + "the document is not marked edited. Readouts, exports and saved files are not "
-                + "affected.",
-            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: done,
-                                                       leading: [reset])))
+            card: makeSheetView(
+                title: "32-bit Exposure",
+                hint: "Changes how this window shows the 32-bit float picture — each stop doubles "
+                    + "or halves the light before the tone map, so a negative exposure brings "
+                    + "values above white into view. No pixel changes, nothing is added to the "
+                    + "history and the document is not marked edited. Readouts, exports and saved "
+                    + "files are not affected.",
+                content: content, buttonRow: makeButtonRow(cancel: cancel, apply: done,
+                                                           leading: [reset])),
+            placement: ModalCardPlacement(anchor: anchor, memoryKey: "viewExposureCardTopLeft"))
         _ = modal?.runModal()
         return committed
     }

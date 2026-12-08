@@ -76,7 +76,7 @@ Detail belongs in the source file's own header comment.
 - `AppDelegate.swift` — launch (limit, Working CMYK, alerts, background policy, menus; recovery, socket, updater), welcome window, New, New from Clipboard, working space, Automate, `buildMainMenu()`.
 - `EditorWindowController.swift` — the document window: `EditorWindowController` (which view of its document it is: 1, or 2 for New View) and `EditorWindow` (unconsumed Esc goes to `JobEscape`).
 - `FileDropView.swift` — the editor and welcome windows' root view: image files dragged in from Finder open as documents.
-- `ModalCardWindowController.swift` — an app-modal window hosting one `makeSheetView` card, for a dialog that runs with no window to hang a sheet from.
+- `ModalCardWindowController.swift` — an app-modal window hosting one `makeSheetView` card, its heading shown once; `ModalCardPlacement` opens a card beside the window it previews.
 - `SheetCardView.swift` — the card `makeSheetView` builds: sized to its content, it titles its sheet's window (the sheet controller's `title`) with its heading.
 - `PreviewRenderer.swift` — the live-preview sheets' background renderer: trailing debounce with a maximum wait, an optional interim render, `cancel`/`dropPending`.
 - `UndoGrouping.swift` — `withUndoGroup`: runs a body in an explicit undo group and closes only groups above the caller's level (app/CLAUDE.md, "Undo and dirty tracking").
@@ -509,7 +509,7 @@ Detail belongs in the source file's own header comment.
 - `LayerThumbnailCache.swift` — the Layers panel's per-layer thumbnail cache, owned by `LayersPanelViewController` (`thumbnails`).
 - `ViewRotation.swift` / `EditorViewController+Views.swift` / `RotateViewSheetController.swift` — VIEW-ONLY ROTATION and the SYNCHRONIZED SECOND VIEW (Phase 12D-2).
 - `ViewMatch.swift` / `EditorViewController+MatchViews.swift` — Window ▸ Match Zoom / Location: zoom, and centre by canvas fraction, pushed at every other open view; MCP `match_views`.
-- `ViewExposure.swift` — a float window's view exposure and candidate tone map as values: `FloatDisplayView`, `ViewExposureState`, the ±20-stop range.
+- `ViewExposure.swift` — a float window's view exposure and candidate tone map as values: `FloatDisplayView`, `ViewExposureState`, the ±20-stop range and the ±8-stop slider travel.
 - `EditorViewController+ViewExposure.swift` — View ▸ 32-bit Exposure…: the float arm of the proof slot, rendered from the retained projection; the Tone Map sheet's candidate preview.
 - `EDRDisplay.swift` / `EditorViewController+HDRPreview.swift` — View ▸ HDR Preview: screen headroom, the engage rule, the binary16 view image, the window space.
 - `ViewExposureSheetController.swift` — the 32-bit Exposure sheet: stops field, slider, Reset, live, Cancel restores (the Rotate View template).

@@ -23,9 +23,9 @@ func verifyMCPSettingsPane() throws {
     try require(button === pane.copyButton && button.isEnabled && pane.statusLabel.stringValue.isEmpty,
                 "\(tag) an executable helper enables the button with no status: "
                 + "\(button.isEnabled) \"\(pane.statusLabel.stringValue)\"")
-    try require(pane.helperLabel.stringValue == helper.path && pane.helperLabel.isSelectable
-                && pane.helperLabel.font?.isFixedPitch == true,
-                "\(tag) the helper's path is selectable monospace text: \(pane.helperLabel.stringValue)")
+    try require(pane.helperLabel.string == helper.path && pane.helperLabel.isSelectable
+                && !pane.helperLabel.isEditable && pane.helperLabel.font?.isFixedPitch == true,
+                "\(tag) the helper's path is selectable monospace text: \(pane.helperLabel.string)")
     try uiSend(button, "\(tag) Copy MCP Command")
     let expected = AgentServer.mcpCommand(helperPath: helper.path)
     try require(expected == "claude mcp add --scope user doctored -- '"

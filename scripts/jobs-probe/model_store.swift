@@ -375,10 +375,12 @@ func verifySettingsCardHeight() throws {
     if let screen, size.height > screen.height {
         failures.append("the card is taller than the screen's visible \(Int(screen.height)) pt")
     }
+    // The card follows the selected tab's height ("settings card tabs"); with Models selected it
+    // still fits.
     settings.tabs.selectTabViewItem(withIdentifier: "Models")
     window.contentView?.layoutSubtreeIfNeeded()
-    if window.frame.size != size {
-        failures.append("selecting Models resized the card to \(window.frame.size)")
+    if window.frame.height > 700 {
+        failures.append("with Models selected the card is \(Int(window.frame.height)) pt tall, over 700")
     }
     do {
         let list = try uiControl(settings.models.view, id: "models-list", as: NSScrollView.self)

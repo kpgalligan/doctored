@@ -122,8 +122,7 @@ func verifyCmykColorSettings() throws {
             let policy = try uiControl(card, id: "color-settings-cmyk-policy", as: NSPopUpButton.self)
             policy.selectItem(at: ColorPolicy.allCases.firstIndex(of: .convert) ?? 2)
             let gray = try uiControl(card, id: "color-settings-gray", as: NSPopUpButton.self)
-            try require(gray.itemTitles == ["Dot Gain 10%", "Dot Gain 15%", "Dot Gain 20%", "Dot Gain 25%",
-                                            "Dot Gain 30%", "Gray Gamma 1.8", "Gray Gamma 2.2"]
+            try require(gray.itemTitles == GrayWorkingSpace.allCases.map(\.displayName)
                         && gray.titleOfSelectedItem == "Dot Gain 20%",
                         "\(tag) the Gray popup: \(gray.itemTitles), \(gray.titleOfSelectedItem ?? "none")")
             gray.selectItem(withTitle: "Gray Gamma 2.2")
@@ -163,11 +162,12 @@ func verifyCmykNewDocument() throws {
         ("CMYK Color, 16 bits, White; Create", { window in
             guard let card = window.contentView else { return false }
             let mode = try uiControl(card, id: "new-document-color-mode", as: NSPopUpButton.self)
-            try require(mode.itemTitles == ["RGB Color", "CMYK Color"], "\(tag) the modes: \(mode.itemTitles)")
+            try require(mode.itemTitles == NewDocumentColorMode.allCases.map(\.displayName),
+                        "\(tag) the modes: \(mode.itemTitles)")
             mode.selectItem(at: 1)
             try uiSend(mode, "\(tag) CMYK Color")
             let profile = try uiControl(card, id: "new-document-profile", as: NSPopUpButton.self)
-            try require(profile.itemTitles.first?.hasPrefix("Working CMYK") == true,
+            try require(profile.itemTitles.first?.hasSuffix(" (working)") == true,
                         "\(tag) the CMYK profiles: \(profile.itemTitles)")
             guard let depth = uiViews(card, as: NSPopUpButton.self).first(where: {
                 $0.itemTitles.contains("16 bits/channel")

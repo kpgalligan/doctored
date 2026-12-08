@@ -92,6 +92,11 @@ final class CmykModeSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 106
+        // The profile pop-up fills the grid's second column, so a long name is cut at the
+        // card's edge rather than pushing past it; its tooltip is the whole title.
+        profilePopup.widthAnchor.constraint(
+            equalToConstant: sheetWidth - sheetInset * 2 - 106 - 12).isActive = true
+        syncProfileTip()
         let content = NSStackView(views: [grid, note])
         content.orientation = .vertical
         content.alignment = .leading
@@ -142,8 +147,7 @@ final class CmykModeSheetController: NSViewController {
         destinations = []
         switch target {
         case .cmyk:
-            let working = WorkingCMYK.installedName.map { "Working CMYK — \($0)" } ?? "Working CMYK (none set)"
-            profilePopup.addItem(withTitle: working)
+            profilePopup.addItem(withTitle: WorkingCMYK.popupTitle)
             profiles.append(nil)
             destinations.append(["profile": "working"])
             for profile in InstalledProfiles.proofable where profile.description.space == "cmyk" {
@@ -156,14 +160,14 @@ final class CmykModeSheetController: NSViewController {
             let current = ColorSettings.workingSpace
             for space in [current] + WorkingSpace.allCases.filter({ $0 != current }) {
                 profilePopup.addItem(withTitle: space == current
-                    ? "Working RGB — \(space.displayName)" : space.displayName)
+                    ? ColorSettings.workingTitle(space.displayName) : space.displayName)
                 profiles.append(space.profileData)
                 destinations.append(["rgb_space": space.rawValue])
             }
         case .gray:
             // Grayscale asks "Discard color information?" instead of this sheet
             // (EditorViewController+GrayMode.swift); its space is the working Gray.
-            profilePopup.addItem(withTitle: "Working Gray — \(ColorSettings.workingGray.displayName)")
+            profilePopup.addItem(withTitle: ColorSettings.workingTitle(ColorSettings.workingGray.displayName))
             profiles.append(nil)
             destinations.append(["gray_space": ColorSettings.workingGray.rawValue])
         case .lab:
@@ -186,6 +190,10 @@ final class CmykModeSheetController: NSViewController {
             destinations.append([:])
         }
         profilePopup.selectItem(at: 0)
+    }
+
+    private func syncProfileTip() {
+        profilePopup.toolTip = profilePopup.titleOfSelectedItem
     }
 
     private var selectedProfile: Data? {
@@ -238,6 +246,7 @@ final class CmykModeSheetController: NSViewController {
         options.intent = RenderingIntent.allCases.first { Int($0.code) == intentPopup.selectedTag() } ?? .relative
         options.blackPointCompensation = bpcBox.state == .on
         options.flatten = flattenBox.state == .on
+        syncProfileTip()
         refreshPlan()
     }
 

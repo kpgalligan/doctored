@@ -27,6 +27,12 @@ enum WorkingCMYK {
     /// `convert_mode`'s reply (#1); nil when none is set.
     private(set) static var installedName: String?
 
+    /// The working CMYK's row in a profile pop-up: "<name> (working)", or "Working CMYK (none
+    /// set)" when none is installed.
+    static var popupTitle: String {
+        installedName.map(ColorSettings.workingTitle) ?? "Working CMYK (none set)"
+    }
+
     /// The installed profile's bytes, verbatim (what a document converted into the working CMYK
     /// embeds); nil when none is set.
     private(set) static var installedData: Data?

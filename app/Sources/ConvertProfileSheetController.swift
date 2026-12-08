@@ -177,7 +177,7 @@ final class ConvertProfileSheetController: NSViewController {
             [fieldLabel("Destination:"), profilePopup],
             [fieldLabel("Intent:"), intentPopup],
             [NSGridCell.emptyContentView, bpcBox],
-            [fieldLabel("Adjustment layers:"), adjustmentsPopup],
+            [fieldLabel("Adjustments:"), adjustmentsPopup],
             [NSGridCell.emptyContentView, rasterizeBox],
         ])
         grid.rowSpacing = 10

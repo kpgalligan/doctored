@@ -242,7 +242,8 @@ extension EditorViewController {
         guard document?.doc?.isFloat == true else { NSSound.beep(); return }
         let start = viewExposure.stops
         let committed = ViewExposureSheetController.run(
-            current: start, onChange: { [weak self] stops in try? self?.setViewExposure(stops) })
+            current: start, anchor: view.window,
+            onChange: { [weak self] stops in try? self?.setViewExposure(stops) })
         try? setViewExposure(committed ?? start)
     }
 

@@ -24,12 +24,12 @@ blend); the app beats then do each in Doctored through the demo driver, over thr
    Merge (merge-hdr-merge). The merge opens a NEW 32-bit float document (`openMergedHDR`) and
    leaves the source untouched: no history step there.
 2. The merge (`"document": "new"`, DV-22): View > 32-bit Exposure...
-   (ViewExposureSheetController, a modal card): an Exposure field (view-exposure-stops), a slider
-   (view-exposure-slider, -20...20 stops on 260 pt, 6.5 pt a stop), Reset, Cancel and Done
-   (view-exposure-done). It previews live and changes only how the window draws the samples.
-   The card is centred over the window, over the floodlit wall, and a canvas point under a
-   modal card is refused (take 1), so each beat presses Done (which keeps the exposure) before
-   it points at the picture, and the second reopens the card.
+   (ViewExposureSheetController, a modal card): an Exposure field (view-exposure-stops, -20...20
+   stops), a slider (view-exposure-slider, -8...8 stops on 260 pt, 16.25 pt a stop), Reset,
+   Cancel and Done (view-exposure-done). It previews live and changes only how the window draws
+   the samples. During a take the card sits inside the window's content at its top-right corner
+   (DV-18), and a canvas point under a modal card is refused (take 1), so each beat presses Done
+   (which keeps the exposure) before it points at the picture, and the second reopens the card.
 3. The panorama (`"document": "panorama-fjord.doctored"`, the story's `open`; made by
    `make_panorama`): Load Files into Stack of photos/panorama-fjord/ "Fjord left.jpg" and "Fjord
    right.jpg", 1860 x 1880 crops of fjord-cliff.jpg (resized to 3000 x 2000) at (0, 40) and
@@ -220,14 +220,14 @@ def beats(width, height):
                 {"action": "wait", "until": {"id": "view-exposure-slider"}, "timeout": 10,
                  "expect": 0.4, "settle": 0.2},
                 {"cue": "two stops", "lead": 0.3},
-                # -2.5 from 0 is about 16 pt of knob travel at 6.5 pt a stop (take 1: -2.17).
+                # -2.5 from 0 is about 41 pt of knob travel at 16.25 pt a stop.
                 # The preview lands only once the drag ends (take 3: about 0.4 s after), so the
                 # settle shows it around the card before Done.
                 {"action": "slide", "target": {"id": "view-exposure-slider"}, "value": -2.5,
                  "seconds": 1.0, "glide": 0.7, "settle": 0.8},
-                # The card is centred over the window and covers the floodlit wall, and a
-                # canvas point under a modal card is refused (DV-22): Done keeps the exposure
-                # and shows the whole picture.
+                # The card sits in the window's top-right corner, and a canvas point under a
+                # modal card is refused (DV-22): Done keeps the exposure and shows the whole
+                # picture.
                 {"action": "click", "target": {"id": "view-exposure-done"}, "glide": 0.6,
                  "settle": 0.3},
                 {"cue": "the wall", "lead": 0.2},
@@ -246,7 +246,7 @@ def beats(width, height):
                 {"action": "wait", "until": {"id": "view-exposure-slider"}, "timeout": 10,
                  "expect": 0.4, "settle": 0.2},
                 {"cue": "two stops up", "lead": 0.3},
-                # From about -2.2 to +2: about 27 pt. The garden is left of the card.
+                # From -2.5 to +2: about 73 pt. The garden is left of the card.
                 {"action": "slide", "target": {"id": "view-exposure-slider"}, "value": 2.0,
                  "seconds": 1.0, "glide": 0.7, "settle": 0.8},
                 {"action": "click", "target": {"id": "view-exposure-done"}, "glide": 0.6,

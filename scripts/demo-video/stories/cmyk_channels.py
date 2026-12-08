@@ -6,8 +6,8 @@ No explainer graphic: the canvas shows each plate as its row is clicked, and the
 makes the four plates tell apart at a glance.
 
 Image > Mode > CMYK Color... (EditorViewController.convertToCMYKMode) presents
-CmykModeSheetController in its CMYK arm: the Profile popup (`cmyk-mode-profile`, "Working CMYK
-— U.S. Web Coated (SWOP) v2" on this Mac with Color Settings untouched), Intent
+CmykModeSheetController in its CMYK arm: the Profile popup (`cmyk-mode-profile`, "U.S. Web
+Coated (SWOP) v2 (working)" on this Mac with Color Settings untouched), Intent
 (`cmyk-mode-intent`, Relative Colorimetric), Black point compensation (on) and Flatten image
 (off, disabled: a one-layer photo needs no flatten), above Cancel and Apply (`cmyk-mode-apply`,
 whose key equivalent is Return, makeButtonRow). Apply runs commitColorMode: the conversion job

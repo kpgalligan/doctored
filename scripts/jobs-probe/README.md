@@ -81,7 +81,8 @@ every step's own bound is far below it. "mcp settings pane" drives Settings ▸ 
 Copy MCP Command on a private `NSPasteboard(name:)` and a scratch helper file: an executable
 helper enables it and the click puts `AgentServer.mcpCommand` on that pasteboard with the
 copied status; a helper that is not executable disables it with the missing status; the
-helper's path is selectable monospace text. "heal gesture", "patch commit", "heal leak", "gesture guard" and
+helper's path is selectable monospace text, which breaks a line only after a "/" ("settings
+card tabs" lays one out). "heal gesture", "patch commit", "heal leak", "gesture guard" and
 "lazy panel" check that the 8-bit Healing Brush (layer and new
 layer) and Patch commit as nonmodal jobs equal to the direct `healJob` /
 `healToNewLayerJob` heal / MCP `patch_region` replay with one undo, a display pin (none over a channel display),
@@ -1204,6 +1205,36 @@ own wait: no batch file's wait shows its panel, an Esc during "Exporting Copy"
 cancels nothing, the probe's own wait shows its panel, and the report has 1
 written, 0 failed).
 
+Four cases on the modal cards (`modal_cards.swift`), each collecting every
+failed check, every card closed with its own Cancel: "modal card titles" (a
+`ModalCardWindowController` over a card with a heading hides its window's title
+text and keeps the title; one over a heading-less card or a plain view shows it;
+Settings, built and not run, and New Document, Color Settings and 32-bit Exposure,
+each run, show their name once, as one 15 pt bold heading), "new document card"
+(the hint is one sentence, the Depth and Color Mode pop-ups carry the other two as
+tooltips, no Save/Delete Preset button sits in the card, the Preset pop-up ends
+with a separator, Save Preset… and Delete Preset, Delete disabled on No Preset, the
+message row is hidden until a refused Create shows it and grows the card from its
+top edge, and a seeded preset chosen and deleted through the pop-up's menu leaves
+the library with the pop-up on No Preset), "settings card tabs" (built, not run:
+on each tab the card is its fitting height, at most 700 pt, with its top edge
+kept, MCP shorter than Shortcuts; the MCP pane has no heading and writes
+"doctored‑mcp" with U+2011; a pane over a long helper path of spaced and
+hyphenated components lays out in more than two lines, each after the first
+starting just after a "/") and "convert dialogs fit" (Convert to Profile's
+column-0 labels fit the 106 pt column in the probe's own font and in the app's
+Source Sans 3, which the case registers from `app/Resources/Fonts` while it runs;
+in that font the CMYK Mode sheet and New Document in CMYK show the working CMYK
+as "<name> (working)" whole, with it as the pop-up's tooltip). "view exposure
+card" (`view_exposure_card.swift`) checks `ModalCardPlacement.firstOrigin` on
+synthetic rects (right of the anchor, left of it, inside its content's top-right
+corner), then, with `ModalCardPlacement.defaults` a private suite and the float
+fixture's window on the main screen, that the card opens right of the window with
+the tops level, a Done without moving it stores nothing, it follows the window to
+a new frame, and once moved it reopens at the same top-left; the hint says "this
+window", the slider spans ±8 stops, a typed 12 reads "+12.00" with the knob at 8,
+and MCP `set_view` takes 20.
+
 "develop lens line" (`ui_develop_lens.swift`, 58f5cc9c, b7114688) runs last,
 on `camera/camera.NEF` from `DR_JOBS_PROBE_FIXTURES` (no decoder lens profile,
 a Lensfun match), with its own copies of the Develop helpers. In Redevelop RAW
@@ -1458,8 +1489,8 @@ with its licence link, tier and training-data note.
 
 "settings card height" (`model_store.swift`) builds the Settings card over the real
 catalogue in a scratch store, without running it modally, and prints its frame and each
-tab's content height: at most 700 pt tall and within the main screen's visible frame, the
-same size with the Models tab selected, the model rows scrolling inside `models-list` (its
+tab's content height: at most 700 pt tall and within the main screen's visible frame, still
+at most 700 pt with the Models tab selected, the model rows scrolling inside `models-list` (its
 document taller than its viewport) and every model's Download button still in the pane.
 "models pane ready size" (`model_store.swift`) lays out a ready Core ML model (package, compiled
 `.mlmodelc` and `verified.json`) and a `.partial` download by hand in a scratch store: the ready
