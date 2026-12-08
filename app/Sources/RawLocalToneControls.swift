@@ -20,7 +20,7 @@ final class RawLocalToneControls: NSObject {
         super.init()
         view.orientation = .vertical; view.alignment = .leading; view.spacing = 10
         let note = NSTextField(wrappingLabelWithString:
-            "Tone is applied to the global development inside the mask; Sharpness and Noise Reduction act last, at a fixed pixel radius. Camera exposure and white balance above develop the RAW again.")
+            "Tone is applied to the global development inside the mask; Sharpness and Noise Reduction act last, at a fixed pixel radius. Camera EV and White balance above work from the camera data instead, so they can recover clipped highlights but take longer.")
         note.font = DS.sans(11); note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = 370
         note.widthAnchor.constraint(equalToConstant: 370).isActive = true

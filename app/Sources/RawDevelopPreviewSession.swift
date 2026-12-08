@@ -277,6 +277,8 @@ final class RawDevelopPreviewSession {
     static let extendedFramePerPixel: UInt64 = 16
     var onFrame: ((RawDevelopPreviewFrame) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
+    /// True while a newer frame is waiting or developing.
+    var isUpdating: Bool { !closed && (pending != nil || task != nil) }
 
     init(probe: RawProbe, descriptor: RawSourceDescriptor, snapshot: RawSourceSnapshot,
          beforeSource: RasterPrecisionImage?) throws {

@@ -88,7 +88,7 @@ enum RawSourcePlacement {
             guard let chosen = RawDevelopWindowController.runPlace(captureProbe, descriptor: seeded,
                 snapshot: snapshot, verb: "Place",
                 documentIsEightBit: !source.isHighDepth,
-                documentIsFloat: source.isFloat) else { return nil }
+                documentIsFloat: source.isFloat, owner: document) else { return nil }
             effective = base.overlaid(by: chosen)
         }
         // The default is computed after `effective` and kept out of it: the

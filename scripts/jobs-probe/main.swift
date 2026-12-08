@@ -465,6 +465,16 @@ do {
         ("develop range rows", verifyDevelopRangeRows),
         ("develop generated masks", verifyDevelopGeneratedMasks),
         ("develop output space", verifyDevelopOutputSpace),
+        // The Develop RAW card's fit, Temperature track, order, kept frame and
+        // Local Masks fixes (ui_develop_card.swift).
+        ("develop card fit", verifyDevelopCardFit),
+        ("develop temperature scale", verifyDevelopTemperatureScale),
+        ("batch raw temperature scale", verifyBatchRawTemperatureScale),
+        ("develop control order", verifyDevelopControlOrder),
+        ("develop preview keeps frame", verifyDevelopPreviewKeepsFrame),
+        ("develop local labels", verifyDevelopLocalLabels),
+        ("develop local tool after gradient", verifyDevelopLocalToolAfterGradient),
+        ("develop overlay toggle", verifyDevelopOverlayToggle),
         // The 32-bit float RAW development's opacity rule on hand-made buffers.
         ("raw float alpha rule", verifyRawFloatAlphaRule),
         ("develop lens line", verifyDevelopLensLine),

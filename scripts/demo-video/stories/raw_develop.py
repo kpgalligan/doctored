@@ -9,14 +9,15 @@ RAW card first, but its open panel cannot be driven and its new window would ope
 recorded crop. So the card comes from Layer > Redevelop RAW... (EditorViewController.redevelopRaw):
 the camera file is kept inside the layer with its recipe, and the card opens on the saved
 settings. It is a modal window, not a sheet: the driver searches it first and centres it over
-the recorded window (DemoDriver.placeModal), and it is 1050 x 852 pt on the built-in
-display, so the take records 1600 x 900 pt of content (`content`). Its controls column scrolls,
-with the main sliders below the camera and lens block, so a `scroll` step brings Exposure to
-the top first; White balance, Temperature and Shadows sit just below it.
+the recorded window (DemoDriver.placeModal). It is 1050 pt wide and fits its height to the
+window it opens over, so the take records 1600 x 900 pt of content (`content`). Its controls
+column opens on Exposure, with White balance, Temperature and Shadows just below it, and the
+camera and lens block at its foot, so no scroll comes first.
 
 Every change develops the whole 48-megapixel file again before the preview shows it (the
-status reads "Native development ready · Apply uses this exact result"), and Apply stays
-disabled until then; a `wait {until: {"button": "Apply"}}` follows each change. Measured on
+status reads "Native development ready · Apply uses this exact result"): the last picture
+stays up, dimmed, and Apply stays disabled until then; a `wait {until: {"button": "Apply"}}`
+follows each change. Measured on
 the Release app, 2026-12-06: an MCP preview develop of this file takes 2.4-2.7 s. The develop
 needs 4.4 GB of working memory, past the 2 GiB test pin, so the take runs at 8 GiB, the
 automatic limit of a 16 GB Mac (`working_limit_gib`).
@@ -34,12 +35,10 @@ card's size.
 
 EXPOSURE = -0.8     # EV, from 0
 SHADOWS = 2.0       # from the camera's 0.9; the slider's end
-# K, from 3944 as shot, aimed past the look wanted: on this 2000-50000 K slider (180 pt) the
-# driver's short drag (10 pt toward the value and back) has landed about 720 K below its aim
-# both times (2672 -> 3290 K for 4000; 3944 -> 2568 K for 3300, whose 10 pt pass also met the
-# slider's left end), so 5600 should land near 4900 K, a warm holiday glow (4700-5100 K read
-# well in headless variants).
-TEMPERATURE = 5600
+# K, from 3944 as shot: a warm holiday glow (4700-5100 K read well in headless variants). The
+# slider now moves in even mired steps (3944 -> 4900 K is 49 of its 480 mired, about a tenth
+# of the track, past the driver's 10 pt nudge), so the aim is the look itself.
+TEMPERATURE = 4900
 SIZE = 1000
 # The menu chip's bottom-left corner in 1080-line units: over the card's lens-geometry fields,
 # clear of its title and file name, which the default top-left chip covered in the last take.
@@ -57,7 +56,7 @@ def card(stage, title, footer=""):
 
 def ready(expect=4, settle=0.4):
     """Waits until the card's preview shows the latest settings: Apply is enabled only then.
-    `settle` holds the new picture before the next change blanks it again."""
+    `settle` holds the new picture before the next change dims it again."""
     return {"action": "wait", "until": {"button": "Apply"}, "timeout": 90, "expect": expect,
             "settle": settle}
 
@@ -92,9 +91,6 @@ def beats(width, height):
                 {"action": "menu", "path": ["Layer", "Redevelop RAW…"], "settle": 0.5,
                  "chip": MENU_CHIP},
                 ready(expect=4),
-                # Down to the sliders while the line ends, so the next beat starts on them.
-                {"action": "scroll", "target": {"slider": "Exposure:"}, "seconds": 1.0,
-                 "settle": 0.2},
             ],
         },
         {
@@ -106,7 +102,7 @@ def beats(width, height):
                 {"cue": "Lower the exposure", "lead": 0.5},
                 {"action": "slide", "target": {"slider": "Exposure:"}, "value": EXPOSURE,
                  "seconds": 0.9, "settle": 0.2},
-                # Held, so the recovered highlights show before the next slide blanks them.
+                # Held, so the recovered highlights show before the next slide dims them.
                 ready(expect=3, settle=1.0),
                 {"cue": "lift the shadows", "lead": 0.3},
                 {"action": "slide", "target": {"slider": "Shadows:"}, "value": SHADOWS,
@@ -164,10 +160,10 @@ def beats(width, height):
             "say": "The camera file stays inside the layer, so Redevelop RAW opens the card again "
                    "on your settings: lower exposure, open shadows, warmer white balance.",
             # The card stays up to the beat's end (Cancel is the next beat), and the beat is
-            # long enough that its middle still (half way) lands after the card has opened,
-            # scrolled and developed, about 5 s in; the last take's middle still caught the
-            # card's blank preview and its end still the closed card. The scroll starts as
-            # soon as the card is up, while it develops.
+            # long enough that its middle still (half way) lands after the card has opened and
+            # developed, about 5 s in; the last take's middle still caught the card before its
+            # first picture and its end still the closed card. The card opens on Exposure, so
+            # no scroll comes first.
             "min": 12.0,
             "steps": [
                 {"action": "wait", "seconds": 0.3, "settle": 0},
@@ -175,8 +171,6 @@ def beats(width, height):
                  "chip": MENU_CHIP},
                 {"action": "wait", "until": {"slider": "Exposure:"}, "timeout": 30,
                  "expect": 2, "settle": 0.3},
-                {"action": "scroll", "target": {"slider": "Exposure:"}, "seconds": 1.0,
-                 "settle": 0.2},
                 ready(expect=3),
                 {"action": "move", "target": {"slider": "Shadows:"}, "glide": 0.9,
                  "settle": 0.4},
@@ -201,7 +195,7 @@ STORY = {
     "pages": ["develop", "raw-layer-editor"],  # the public-docs/screens pages it belongs on
     "photo": "holiday-courtyard.dng",
     "captions": True,
-    "content": [1600, 900],    # the Develop RAW card is 1050 x 852 pt
+    "content": [1600, 900],    # the Develop RAW card is 1050 pt wide, its height the window's
     "working_limit_gib": 8,    # a 16 GB Mac's automatic limit; the develop needs 4.4 GB
     "title": {
         "kicker": "RAW",

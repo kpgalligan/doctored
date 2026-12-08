@@ -74,6 +74,8 @@ final class RawLocalDevelopSession {
     private static var activeSessions: [UUID: RawLocalDevelopSession] = [:]
     var onFrame: ((RawDevelopPreviewFrame, CGImage?, RawLocalState) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
+    /// True while a newer frame is waiting or developing.
+    var isUpdating: Bool { !closed && (pending != nil || task != nil) }
     var canApply: Bool {
         guard let candidate else { return false }
         let optics = candidate.state.descriptor.recipe.sourceGeometry
@@ -189,7 +191,7 @@ final class RawLocalDevelopSession {
                         let ready = canApply
                             ? (float ? "32-bit float preview ready · Apply uses this exact result"
                                 : "Native development ready · Apply uses this exact result")
-                            : "Canonical editing preview · review the final Global image before Apply"
+                            : "Showing the masks before lens corrections · check the Global tab before Apply"
                         onStatus?(notice.map { "\($0) · \(ready)" } ?? ready, true)
                     }
                 case .failure(let error):

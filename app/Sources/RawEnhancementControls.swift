@@ -40,8 +40,13 @@ final class RawEnhancementControls {
         view.addArrangedSubview(title)
         let reference = Double(recipe.enhancements?.baselineReference ?? recipe.baselineExposure)
         let note = NSTextField(wrappingLabelWithString: String(format:
-            "Camera EV uses this camera's captured baseline (%+.3f EV). Manual vignette center uses %@; it follows local development before explicit optics.",
-            reference, recipe.vignetteReference.map { "\($0.referenceSize[0])×\($0.referenceSize[1]) saved reference" } ?? "current source dimensions"))
+            "Camera EV adjusts this camera's baseline exposure (%+.3f EV). The vignette rows darken or lighten the edges around a centre you set.",
+            reference))
+        let basis = recipe.vignetteReference.map {
+            "the saved \($0.referenceSize[0])×\($0.referenceSize[1]) reference"
+        } ?? "the whole photo"
+        note.toolTip = "The vignette centre is measured on \(basis); it applies after the local "
+            + "masks and before the lens geometry below."
         note.font = DS.sans(11); note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = 370
         note.widthAnchor.constraint(equalToConstant: 370).isActive = true

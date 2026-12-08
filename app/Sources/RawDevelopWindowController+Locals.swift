@@ -12,7 +12,8 @@ extension RawDevelopWindowController {
         let controller = RawDevelopWindowController(probe: probe, descriptor: descriptor,
             snapshot: snapshot, redevelop: true, space: source.drawingSpace,
             beforeSource: try source.sourceMaster(layer),
-            documentIsEightBit: !source.isHighDepth, documentIsFloat: source.isFloat)
+            documentIsEightBit: !source.isHighDepth, documentIsFloat: source.isFloat,
+            basis: owner?.windowForSheet)
         controller.localSession = try RawLocalDevelopSession(source: source, layer: layer)
         controller.localValidate = validate
         let observer = owner.map { owner in
@@ -54,7 +55,7 @@ extension RawDevelopWindowController {
             self?.localGesture?.opacity = opacity
         }
         controls.onError = { [weak self] error in self?.localError(error) }
-        let tabs = NSSegmentedControl(labels: ["Global (final)", "Local Masks (canonical, before lens)"], trackingMode: .selectOne,
+        let tabs = NSSegmentedControl(labels: ["Global", "Local Masks"], trackingMode: .selectOne,
             target: self, action: #selector(localSectionChanged(_:)))
         tabs.selectedSegment = 0
         tabs.setAccessibilityIdentifier("raw-develop-section")
@@ -76,14 +77,14 @@ extension RawDevelopWindowController {
         localGesture = gesture
         gesture.onCommand = { [weak controls] command, dabs in controls?.accept(command, dabs: dabs) }
         gesture.onSample = { [weak controls] point in controls?.sampled(at: point) }
-        gesture.onError = { [weak self] message in self?.localError(message) }
+        gesture.onError = { [weak self] message in self?.localRefusal(message) }
         session.onFrame = { [weak panel, weak gesture, weak controls] frame, overlay, state in
             panel?.present(frame)
             gesture?.overlay = overlay
             controls?.update(state: state, ready: true)
         }
         session.onStatus = { [weak self, weak panel, weak gesture, weak controls] status, ready in
-            panel?.setStatus(status, ready: ready)
+            panel?.setStatus(status, ready: ready, updating: self?.localSession?.isUpdating == true)
             self?.previewIsReady = ready
             self?.applyButton?.isEnabled = ready && session.canApply
             gesture?.enabled = ready && self?.localSection == true && controls?.canDraw == true
@@ -107,6 +108,7 @@ extension RawDevelopWindowController {
         localSection = sender.selectedSegment == 1
         globalControlsView?.isHidden = localSection
         localControls?.view.isHidden = !localSection
+        localControls?.overlayToggle.isHidden = !localSection
         localGesture?.tool = localSection ? localTool : .pan
         if localSection, localTool != .pan { workflowPanel?.showAfter() }
         refitControlsDocument()
@@ -121,5 +123,13 @@ extension RawDevelopWindowController {
         workflowPanel?.setStatus(message, ready: false)
         previewIsReady = false; applyButton?.isEnabled = false
         localGesture?.overlay = nil; localGesture?.enabled = false
+    }
+
+    /// A gesture the canvas refused (a click where a drag was needed, the
+    /// Before side): its sentence on the status line and nothing else, so the
+    /// frame, Apply and the canvas stay as they were. The beep is the
+    /// gesture's own (`RawLocalGestureView.refuse`).
+    private func localRefusal(_ message: String) {
+        workflowPanel?.setStatusLine(message)
     }
 }

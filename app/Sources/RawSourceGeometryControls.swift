@@ -20,15 +20,15 @@ final class RawSourceGeometryControls: NSObject, NSTextFieldDelegate {
         view.orientation = .vertical
         view.alignment = .leading
         view.spacing = 6
-        let title = NSTextField(labelWithString: "Explicit lens geometry (native 16-bit)")
+        let title = NSTextField(labelWithString: "Manual lens geometry")
         title.font = DS.sans(12, weight: .semibold)
         view.addArrangedSubview(title)
-        let basis = geometry?.referenceSize.map { "\($0[0])×\($0[1]) saved reference" }
-            ?? "Current canonical source"
+        let basis = geometry?.referenceSize.map { "the saved \($0[0])×\($0[1]) reference" }
+            ?? "the whole photo"
         // Wrapped at the sidebar's width: as one line it ran past the column and was cut off.
-        let note = NSTextField(wrappingLabelWithString: "Optical center basis: \(basis). "
-            + "Enable Profile Corrections applies an automatic Lensfun profile; these fields "
-            + "are an explicit one.")
+        let note = NSTextField(wrappingLabelWithString: "Enable Profile Corrections applies a "
+            + "lens profile automatically; these fields set one by hand. The optical centre is "
+            + "measured on \(basis).")
         note.font = DS.sans(11)
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = 370

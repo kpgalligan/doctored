@@ -20,14 +20,21 @@ final class RawDevelopPreviewPanel: NSView {
     private let histogramTitle = NSTextField(labelWithString: "After · whole-image RGB histogram")
     private let endpoints = NSTextField(wrappingLabelWithString: "Exact endpoints appear after native development.")
     private let status = NSTextField(wrappingLabelWithString: "Preparing native preview…")
+    private let toolbar = NSStackView()
     private var previewFrame: RawDevelopPreviewFrame?
+    private var heightConstraint: NSLayoutConstraint?
     var onChange: (() -> Void)?
     private(set) var viewport = RawDevelopViewport()
+    /// True while the frame on screen is the last one, dimmed, and a newer one
+    /// is developing (`setStatus(_:ready:updating:)`).
+    private(set) var showsStaleFrame = false
 
     init(width: CGFloat, height: CGFloat) {
         super.init(frame: .zero)
         widthAnchor.constraint(equalToConstant: width).isActive = true
-        heightAnchor.constraint(equalToConstant: height).isActive = true
+        let fixedHeight = heightAnchor.constraint(equalToConstant: height)
+        fixedHeight.isActive = true
+        heightConstraint = fixedHeight
         zoom.selectedSegment = 0
         comparison.selectedSegment = 0
         for control in [zoom, comparison] {
@@ -41,7 +48,7 @@ final class RawDevelopPreviewPanel: NSView {
         clipping.action = #selector(controlChanged(_:))
         clipping.toolTip = "Blue: any RGB component is 0 (at or below 0.0 in a 32-bit float development). "
             + "Red: any RGB component is 65535 (at or above white, 1.0, in a 32-bit float development). "
-            + "Magenta: both. Uses all native pixels."
+            + "Magenta: both. Checks every pixel."
         configureVisualizeHDR()
         for (index, slider) in [horizontal, vertical].enumerated() {
             slider.isContinuous = true
@@ -51,7 +58,7 @@ final class RawDevelopPreviewPanel: NSView {
             slider.setAccessibilityIdentifier(index == 0 ? "raw-develop-center-x" : "raw-develop-center-y")
             slider.setAccessibilityLabel(index == 0 ? "Detail horizontal position" : "Detail vertical position")
         }
-        let toolbar = NSStackView(views: [zoom, comparison, clipping])
+        for control in [zoom, comparison, clipping] { toolbar.addArrangedSubview(control) }
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.alignment = .centerY
@@ -116,20 +123,53 @@ final class RawDevelopPreviewPanel: NSView {
         EDRDisplay.potentialHeadroom(of: canvas.window?.screen ?? window?.screen) > 1
     }
 
-    func setStatus(_ text: String, ready: Bool) {
+    /// A result that no longer matches the controls is never shown as current.
+    /// While a newer one develops (`updating`) the last frame, its histogram
+    /// and endpoints stay up dimmed, under the status line that says so, until
+    /// `present` replaces them; the caller keeps Apply off meanwhile. A
+    /// not-ready status with nothing developing (an error, a closed session)
+    /// clears them.
+    func setStatus(_ text: String, ready: Bool, updating: Bool = false) {
         status.stringValue = text
-        if !ready {
-            // An obsolete result is never presented under new slider values.
-            previewFrame = nil
-            canvas.preview = nil
-            histogram.bins = nil
-            endpoints.stringValue = ""
+        if ready { setStale(false); return }
+        if updating, previewFrame != nil {
+            setStale(true)
+            return
+        }
+        previewFrame = nil
+        canvas.preview = nil
+        histogram.bins = nil
+        endpoints.stringValue = ""
+        setStale(false)
+    }
+
+    /// The status line alone: the frame, its dimming, the histogram and the
+    /// endpoints stay as they are (a refused canvas gesture).
+    func setStatusLine(_ text: String) {
+        status.stringValue = text
+    }
+
+    /// One more control at the end of the toolbar above the canvas.
+    func addToolbarItem(_ view: NSView) {
+        toolbar.addArrangedSubview(view)
+    }
+
+    /// The panel's fixed height (`RawDevelopWindowController.fitWorkflowCard`).
+    func setHeight(_ height: CGFloat) {
+        heightConstraint?.constant = height
+    }
+
+    private func setStale(_ stale: Bool) {
+        showsStaleFrame = stale
+        for view in [canvas, histogram, endpoints, location] as [NSView] {
+            view.alphaValue = stale ? 0.4 : 1
         }
     }
 
     func present(_ frame: RawDevelopPreviewFrame) {
         self.previewFrame = frame
         canvas.preview = frame
+        setStale(false)
         // Only a 32-bit float side holds values above white.
         visualizeHDR.isEnabled = frame.before.extendedMaster != nil || frame.after.extendedMaster != nil
         updateReadout()
@@ -151,6 +191,7 @@ final class RawDevelopPreviewPanel: NSView {
         histogram.bins = nil
         status.stringValue = ""
         endpoints.stringValue = ""
+        setStale(false)
     }
 
     private func requestChange() {
@@ -197,12 +238,13 @@ final class RawDevelopPreviewPanel: NSView {
         if float {
             // #4: a float side's endpoints are the float histogram's
             // inclusive counts, the clipping markers' rule.
-            endpoints.stringValue = "RGB endpoints — ≤ 0: \(counts(["exact_zero_rgba", "below_zero_rgba"]))"
-                + " · ≥ 1.0 (at or above white): \(counts(["exact_one_rgba", "above_white_rgba"]))"
-                + " · > 1.0 (HDR): \(counts(["above_white_rgba"]))"
+            endpoints.stringValue = "Clipped (R / G / B): shadows (≤ 0) "
+                + counts(["exact_zero_rgba", "below_zero_rgba"])
+                + " · at or above white (≥ 1.0) \(counts(["exact_one_rgba", "above_white_rgba"]))"
+                + " · above white (> 1.0, HDR) \(counts(["above_white_rgba"]))"
         } else {
-            endpoints.stringValue = "Exact RGB endpoints — 0: \(counts(["exact_zero_rgba"]))"
-                + " · 65535: \(counts(["exact_max_rgba"]))"
+            endpoints.stringValue = "Clipped (R / G / B): shadows \(counts(["exact_zero_rgba"]))"
+                + " · highlights \(counts(["exact_max_rgba"]))"
         }
         let r = frame.detailRegion ?? frame.viewport.region(source.image)
         // An f32 side says whether it shows values above white (#4), and
@@ -215,8 +257,8 @@ final class RawDevelopPreviewPanel: NSView {
                 + (marked.map { " · \($0) above white marked" } ?? "")
         } else { range = "" }
         location.stringValue = frame.viewport.nativeDetail
-            ? "100% · x \(r.x), y \(r.y) · \(r.width) × \(r.height) native pixels · drag to pan\(range)"
-            : "Fit · entire image · histogram counts every native pixel\(range)"
+            ? "100% · x \(r.x), y \(r.y) · \(r.width) × \(r.height) pixels · drag to pan\(range)"
+            : "Fit · whole image · histogram counts every pixel\(range)"
     }
 
     /// The Visualize HDR checkbox, its tooltip (the rule) and its swatch (the
@@ -229,7 +271,7 @@ final class RawDevelopPreviewPanel: NSView {
         let rule = "Marks in this colour every cell holding a value above SDR white (an RGB component "
             + "above 1.0) in a 32-bit float development, on any screen. Exactly 1.0 is white, not "
             + "above it. With Clipping on, this marker wins, so red means at white with nothing "
-            + "above. Uses all native pixels."
+            + "above. Checks every pixel."
         visualizeHDR.toolTip = rule
         hdrSwatch.wantsLayer = true
         hdrSwatch.layer?.backgroundColor = DS.hdrMarker.cgColor

@@ -13,7 +13,9 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     var onError: ((String) -> Void)?
     private let list = NSPopUpButton()
     private let name = NSTextField()
-    private let overlay = NSButton(checkboxWithTitle: "Show effective mask overlay", target: nil, action: nil)
+    /// The selected local's red overlay, on by default. The window puts it in
+    /// the preview's toolbar, beside the picture it covers.
+    let overlayToggle = NSButton(checkboxWithTitle: "Mask overlay", target: nil, action: nil)
     private var nodeRows: [CardControlRow] = []
     private let rangeRows = RawLocalRangeControls()
     private let toneRows = RawLocalToneControls()
@@ -25,8 +27,10 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     private var newGradient = false
     private var ready = false
     private static var copiedSettings: [String: Any]?
+    /// Mask tool's pop-up, in its order.
+    private static let tools: [RawLocalGestureView.Tool] = [.pan, .add, .subtract, .radial, .linear, .sample]
 
-    var showsOverlay: Bool { overlay.state == .on }
+    var showsOverlay: Bool { overlayToggle.state == .on }
     var selectedNode: RawLocalNode? { state.nodes.first { $0.id == selectedID } }
     var canDraw: Bool { selectedNode != nil || newGradient }
 
@@ -45,7 +49,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         super.init()
         view.orientation = .vertical; view.alignment = .leading; view.spacing = 10
         let note = NSTextField(wrappingLabelWithString:
-            "Canonical masks use the full oriented source before explicit lens geometry and layer transforms. Drags edit these coordinates; Global displays the final optically mapped result.")
+            "Masks are drawn on the photo before lens corrections; Global shows the finished result.")
         note.font = DS.sans(11); note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = 370
         note.widthAnchor.constraint(equalToConstant: 370).isActive = true
@@ -75,12 +79,13 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         nodeRows.append(enabled); view.addArrangedSubview(enabled)
         addNodeSlider("Density:", "density", 0...1, 1)
         addNodeSlider("Feather px:", "feather", 0...256, 0)
-        addNodeSlider("Camera exposure EV:", "exposure", -4...4, 0)
+        addNodeSlider("Camera EV:", "exposure", -4...4, 0)
         let white = cardPopupRow(label: "White balance:", titles: ["Inherit Global", "Camera As Shot", "Custom"],
             selected: 0) { [weak self] _ in self?.changed() }
         white.setAccessibilityIdentifier("raw-local-white-balance")
         nodeRows.append(white); view.addArrangedSubview(white)
-        addNodeSlider("Temperature:", "temperature", RawDevelopRange.temperature, state.descriptor.recipe.values.temperature)
+        addNodeSlider("Temperature:", "temperature", RawDevelopRange.temperature,
+            state.descriptor.recipe.values.temperature, format: "%.0f K", scale: .reciprocal)
         addNodeSlider("Tint:", "tint", RawDevelopRange.tint, state.descriptor.recipe.values.tint)
         // The tone path's rows: applied to the development inside the mask, no camera variant.
         toneRows.onChange = { [weak self] in self?.changed() }
@@ -92,18 +97,19 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             titles: ["Pan", "Brush Add", "Brush Subtract", "Replace Radial", "Replace Linear", "Sample Colour"],
             selected: 0) { [weak self] index in
                 guard let self else { return }
-                guard (0..<6).contains(index) else { return }
+                guard Self.tools.indices.contains(index) else { return }
                 self.newGradient = false
-                self.onTool?([.pan, .add, .subtract, .radial, .linear, .sample][index])
+                self.onTool?(Self.tools[index])
             }
         tools.setAccessibilityIdentifier("raw-local-tool")
         toolRow = tools; view.addArrangedSubview(tools)
         addBrush("Radius px:", "radius", 0.5...1024, radius) { $0.radius = $1 }
         addBrush("Hardness:", "hardness", 0...1, hardness) { $0.hardness = $1 }
         addBrush("Flow:", "flow", 0...1, flow) { $0.flow = $1 }
-        overlay.state = .on; overlay.target = self; overlay.action = #selector(overlayChanged(_:))
-        overlay.font = DS.sans(12); overlay.setAccessibilityIdentifier("raw-local-overlay")
-        view.addArrangedSubview(overlay)
+        overlayToggle.state = .on; overlayToggle.target = self
+        overlayToggle.action = #selector(overlayChanged(_:))
+        overlayToggle.font = DS.sans(12); overlayToggle.setAccessibilityIdentifier("raw-local-overlay")
+        overlayToggle.toolTip = "Shows the selected local's mask in red. Turn it off to judge the adjustment."
         let actions = NSStackView(views: [button("Invert", "invert", #selector(invert(_:))),
             button("Remap…", "remap", #selector(remap(_:))),
             button("Earlier", "earlier", #selector(earlier(_:))),
@@ -153,14 +159,15 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             } else { applies = selectedNode != nil }
             button.isEnabled = value && applies
         }
-        overlay.isEnabled = value
+        overlayToggle.isEnabled = value
     }
 
     func accept(_ command: [String: Any], dabs: Int) {
         guard ready else { return }
         do {
             if newGradient {
-                try create(mask: command)
+                // Mask tool stays on the shape just drawn, so the next drag redraws it.
+                try create(mask: command, then: command["op"] as? String == "linear" ? .linear : .radial)
             } else {
                 guard let selectedID else { throw DoctoredCoreError(message: "Select or create a local mask first.") }
                 try onOperation?(["op": "mask", "id": selectedID, "command": command], dabs)
@@ -174,7 +181,11 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         rangeRows.sampled(at: point)
     }
     private func selectSampleTool() {
-        newGradient = false; toolRow?.setSelected(5); onTool?(.sample)
+        newGradient = false; select(.sample)
+    }
+    /// Shows `tool` in Mask tool and hands it to the canvas.
+    private func select(_ tool: RawLocalGestureView.Tool) {
+        toolRow?.setSelected(Self.tools.firstIndex(of: tool) ?? 0); onTool?(tool)
     }
 
     private func fillControls() {
@@ -196,14 +207,14 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         let white = RawLocalWhiteBalance.allCases[whiteIndex]
         var fields: [String: Any] = ["op": "update", "id": node.id, "name": name.stringValue,
             "enabled": nodeRows[0].checkbox?.state == .on,
-            "density": nodeRows[1].slider?.doubleValue ?? node.density,
-            "feather": nodeRows[2].slider?.doubleValue ?? node.feather,
-            "exposure_offset": nodeRows[3].slider?.doubleValue ?? node.exposureOffset,
+            "density": nodeRows[1].sliderValue,
+            "feather": nodeRows[2].sliderValue,
+            "exposure_offset": nodeRows[3].sliderValue,
             "white_balance": white.rawValue, "range": rangeRows.rangeJSON]
         fields["tone"] = toneRows.toneJSON
         if white == .custom {
-            fields["temperature"] = nodeRows[5].slider?.doubleValue ?? state.descriptor.recipe.values.temperature
-            fields["tint"] = nodeRows[6].slider?.doubleValue ?? state.descriptor.recipe.values.tint
+            fields["temperature"] = nodeRows[5].sliderValue
+            fields["tint"] = nodeRows[6].sliderValue
         }
         return fields
     }
@@ -231,14 +242,14 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     @objc private func newLinear(_ sender: Any?) { beginGradient(.linear) }
     @objc private func newEmpty(_ sender: Any?) {
         guard ready else { return }
-        do { try create(mask: ["op": "empty"]) } catch { report(error) }
+        do { try create(mask: ["op": "empty"], then: .add) } catch { report(error) }
     }
     @objc private func newRange(_ sender: Any?) {
         guard ready else { return }
         // Whole frame, every tone: the range rows then narrow it. The tool stays on Pan
         // because there is no shape to paint.
         let all = RawLocalRange(luminance: RawLuminanceRange(low: 0, high: 1))
-        do { try create(mask: ["op": "full"], range: all.json) } catch { report(error) }
+        do { try create(mask: ["op": "full"], range: all.json, then: .pan) } catch { report(error) }
     }
     @objc private func newSubject(_ sender: Any?) { newGenerated(.subject) }
     @objc private func newPeople(_ sender: Any?) { newGenerated(.people) }
@@ -261,7 +272,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         // stays on Pan: the mask is already there, and a brush refines it only when chosen.
         do {
             try create(mask: ["op": kind.rawValue], name: "\(kind.title) \(state.nodes.count + 1)",
-                paints: false)
+                then: .pan)
         } catch { report(error) }
     }
     /// Recompute: the selected generated local's request run again on the current global
@@ -272,8 +283,9 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             try onOperation?(["op": "mask", "id": node.id, "command": ["op": kind.rawValue]], 0)
         } catch { report(error) }
     }
+    /// Creates and selects a local with `mask`, then sets Mask tool to `tool`.
     private func create(mask: [String: Any], range: [String: Any]? = nil, name: String? = nil,
-                        paints: Bool = true) throws {
+                        then tool: RawLocalGestureView.Tool) throws {
         guard state.nodes.count < RawEnhancementRecipe.maximumLocals else {
             throw DoctoredCoreError(message: "This source already has sixteen local masks.")
         }
@@ -288,8 +300,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             // belonged to the last one. A refused create keeps the old selection and its tick.
             rangeRows.selectionChanged()
             newGradient = false
-            let brush = paints && range == nil
-            toolRow?.setSelected(brush ? 1 : 0); onTool?(brush ? .add : .pan)
+            select(tool)
         } catch { selectedID = previous; throw error }
     }
     @objc private func invert(_ sender: Any?) { accept(["op": "invert"], dabs: 0) }
@@ -329,9 +340,10 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             try onOperation?(fields, 0)
         } catch { report(error) }
     }
-    private func addNodeSlider(_ label: String, _ id: String, _ range: ClosedRange<Double>, _ value: Double) {
+    private func addNodeSlider(_ label: String, _ id: String, _ range: ClosedRange<Double>, _ value: Double,
+                               format: String = "%.2f", scale: SliderScale = .linear) {
         let row = cardSliderRow(label: label, min: range.lowerBound, max: range.upperBound, value: value,
-            format: { String(format: "%.2f", $0) }) { [weak self] _ in self?.changed() }
+            scale: scale, format: { String(format: format, $0) }) { [weak self] _ in self?.changed() }
         row.setAccessibilityIdentifier("raw-local-" + id)
         nodeRows.append(row); view.addArrangedSubview(row)
     }

@@ -59,9 +59,11 @@ enum DemoDriverTargets {
     }
 
     /// A slider's knob now and where its centre sits at `value`. The path is linear in the
-    /// value along the bar and measured from the knob's current centre, so the press lands on
-    /// the knob and the drag moves it by the value's share of the knob's travel. `target` is
-    /// `{"slider"}` (its row's label) or `{"id"}` (the slider's identifier).
+    /// slider's own value along the bar (a card row's slider travels on its row's
+    /// `SliderScale`, so `value` is mapped through it first) and measured from the knob's
+    /// current centre, so the press lands on the knob and the drag moves it by the value's
+    /// share of the knob's travel. `target` is `{"slider"}` (its row's label) or `{"id"}`
+    /// (the slider's identifier).
     static func slide(_ target: DemoTarget, to value: Double, in window: NSWindow)
         -> (from: Hit, to: Hit)? {
         for candidate in searchOrder(window) {
@@ -76,7 +78,8 @@ enum DemoDriverTargets {
             func fraction(_ v: Double) -> CGFloat {
                 span > 0 ? CGFloat(min(max((v - slider.minValue) / span, 0), 1)) : 0
             }
-            let x = knob.midX + (fraction(value) - fraction(slider.doubleValue)) * travel
+            let aim = (slider.superview as? CardControlRow)?.sliderScale.travel(value) ?? value
+            let x = knob.midX + (fraction(aim) - fraction(slider.doubleValue)) * travel
             let from = slider.convert(NSPoint(x: knob.midX, y: knob.midY), to: nil)
             return (Hit(window: candidate, point: from,
                         detail: "NSSlider knob at \(slider.doubleValue)"),

@@ -27,14 +27,17 @@ final class RawDevelopWindowController: NSObject {
     /// the output note (`refreshOutputNote`). `documentIsFloat` adds the
     /// "Development:" row and opens it on the 32-bit float (linear)
     /// development (`RawSourcePlacement.defaultEncoding`); the returned
-    /// patch names an encoding only when the user changed that row.
+    /// patch names an encoding only when the user changed that row. `owner`
+    /// is the receiving document, whose window the card's height fits.
     static func runPlace(_ probe: RawProbe, descriptor: RawSourceDescriptor,
                          snapshot: RawSourceSnapshot, verb: String,
-                         documentIsEightBit: Bool, documentIsFloat: Bool) -> RawDevelopSettings? {
+                         documentIsEightBit: Bool, documentIsFloat: Bool,
+                         owner: ImageDocument? = nil) -> RawDevelopSettings? {
         RawDevelopWindowController(probe: probe, descriptor: descriptor, snapshot: snapshot,
                                    redevelop: false, space: nil, placing: verb,
                                    documentIsEightBit: documentIsEightBit,
-                                   documentIsFloat: documentIsFloat).run()
+                                   documentIsFloat: documentIsFloat,
+                                   basis: owner?.windowForSheet).run()
     }
 
     /// One continuous control, described once so the thirteen rows are built,
@@ -62,6 +65,8 @@ final class RawDevelopWindowController: NSObject {
         /// float (linear) encoding starts at 0, scene-linear; the row
         /// stays live there and any value is kept.
         var startsAtZeroAtFloat = false
+        /// How the slider travels: mired for Temperature (`SliderScale`).
+        var scale: SliderScale = .linear
     }
 
     let descriptor: RawSourceDescriptor?
@@ -122,6 +127,11 @@ final class RawDevelopWindowController: NSObject {
     var globalControlsView: NSView?
     var localSidebarView: NSStackView?
     weak var controlsScroll: NSScrollView?
+    /// The controls scroll's height, which `fitWorkflowCard` shortens with the preview's.
+    var controlsHeightConstraint: NSLayoutConstraint?
+    /// The editor window the card opens over (a redevelop, a place), whose
+    /// height the card fits; nil for File ▸ Open, which runs before any window.
+    weak var basisWindow: NSWindow?
     private let previewView = NSImageView()
     private let renderer = PreviewRenderer()
     var modal: ModalCardWindowController?
@@ -147,8 +157,9 @@ final class RawDevelopWindowController: NSObject {
     init(probe: RawProbe, descriptor: RawSourceDescriptor?, snapshot: RawSourceSnapshot?,
                  redevelop: Bool, space: CGColorSpace?, beforeSource: RasterPrecisionImage? = nil,
                  placing: String? = nil, documentIsEightBit: Bool? = nil,
-                 documentIsFloat: Bool = false) {
+                 documentIsFloat: Bool = false, basis: NSWindow? = nil) {
         self.probe = probe
+        basisWindow = basis
         self.descriptor = descriptor
         self.snapshot = snapshot
         self.redevelop = redevelop
@@ -183,7 +194,8 @@ final class RawDevelopWindowController: NSObject {
             Knob(
                 label: "Temperature:", range: RawDevelopRange.temperature,
                 format: { String(format: "%.0f K", $0) }, supported: true,
-                whiteBalance: true, read: { $0.temperature }, write: { $0.temperature = $1 }),
+                whiteBalance: true, read: { $0.temperature }, write: { $0.temperature = $1 },
+                scale: .reciprocal),
             Knob(
                 label: "Tint:", range: RawDevelopRange.tint,
                 format: { String(format: "%.0f", $0) }, supported: true,
@@ -306,11 +318,12 @@ final class RawDevelopWindowController: NSObject {
             // the controls for the scroll document.
             rows.append(outputNoteLine())
         }
+        // The camera and manual lens block goes last (below Highlights): the
+        // everyday controls come first, so the card opens on them.
         if let descriptor {
             let enhancements = RawEnhancementControls(recipe: descriptor.recipe)
             enhancements.onChange = { [weak self] in self?.requestPreview() }
             enhancementControls = enhancements
-            rows.append(enhancements.view)
         }
         let whiteBalance = cardPopupRow(
             label: "White balance:", titles: ["As Shot", "Custom"], selected: values.customWhiteBalance ? 1 : 0
@@ -324,7 +337,7 @@ final class RawDevelopWindowController: NSObject {
         for (index, knob) in knobs.enumerated() {
             let row = cardSliderRow(
                 label: knob.label, min: knob.range.lowerBound, max: knob.range.upperBound,
-                value: knob.read(values), format: knob.format
+                value: knob.read(values), scale: knob.scale, format: knob.format
             ) { [weak self] value in
                 self?.knobChanged(index, value)
             }
@@ -342,7 +355,7 @@ final class RawDevelopWindowController: NSObject {
         // The decoder's own lens profile (distortion, chromatic aberration,
         // vignetting), on by default when the file carries one.
         let lens = cardCheckboxRow(
-            label: "Profile corrections:", title: "Enable Profile Corrections",
+            label: "Lens profile:", title: "Enable Profile Corrections",
             on: values.lensCorrection
         ) { [weak self] on in
             self?.values.lensCorrection = on
@@ -367,6 +380,7 @@ final class RawDevelopWindowController: NSObject {
             highlightRow = highlights
             rows.append(highlights)
         }
+        if let enhancements = enhancementControls { rows.append(enhancements.view) }
 
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
@@ -401,7 +415,7 @@ final class RawDevelopWindowController: NSObject {
             // the two-pane Layer Style sheet already set the precedent for a
             // card that asks for more room when its content earns it.
             width: workflowCardWidth)
-        if workflowPanel == nil { fitToScreen(card) }
+        if workflowPanel == nil { fitToScreen(card) } else { fitWorkflowCard(card) }
         return card
     }
 

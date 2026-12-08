@@ -461,7 +461,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         for (index, knob) in Self.rawKnobs.enumerated() {
             let row = cardSliderRow(
                 label: knob.label, min: knob.range.lowerBound, max: knob.range.upperBound,
-                value: rawSliderValues[index],
+                value: rawSliderValues[index], scale: knob.scale,
                 format: { [weak self] value in self?.rawReadout(index, value) ?? "" }
             ) { [weak self] value in
                 self?.rawKnobChanged(index, value)
@@ -502,7 +502,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         // with Profile Corrections on for every file that carries a lens
         // profile (`RawCapabilities.developDefaults`), and so does a batch.
         let lens = cardPopupRow(
-            label: "Profile corrections:", titles: Self.lensTitles,
+            label: "Lens profile:", titles: Self.lensTitles,
             selected: Self.flagIndex(raw.lensCorrection)
         ) { [weak self] index in
             self?.raw.lensCorrection = Self.flagValue(index)
@@ -596,6 +596,8 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         /// True for temperature and tint, which the white-balance pop-up
         /// governs together instead of a checkbox each.
         var whiteBalance = false
+        /// How the slider travels: mired for Temperature, as in the Develop dialog.
+        var scale: SliderScale = .linear
     }
 
     private static let rawKnobs: [RawKnob] = [
@@ -606,7 +608,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
         RawKnob(
             label: "Temperature:", range: RawDevelopRange.temperature, seed: 5500,
             format: { String(format: "%.0f K", $0) }, read: { $0.temperature },
-            write: { $0.temperature = $1 }, whiteBalance: true),
+            write: { $0.temperature = $1 }, whiteBalance: true, scale: .reciprocal),
         RawKnob(
             label: "Tint:", range: RawDevelopRange.tint, seed: 0,
             format: { String(format: "%.0f", $0) }, read: { $0.tint },

@@ -11,9 +11,23 @@ private final class RawDevelopControlsDocument: NSView {
 }
 
 extension RawDevelopWindowController {
+    /// The visible size of the screen the card opens on: the editor window's
+    /// screen, else the main one.
+    var fitScreenSize: CGSize {
+        (basisWindow?.screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: 1280, height: 900)
+    }
+
+    /// The height the card's window fits: the screen's, or the editor
+    /// window's when that is shorter.
+    var fitHeight: CGFloat {
+        min(fitScreenSize.height, basisWindow?.frame.height ?? .infinity)
+    }
+
+    /// The width stays on the screen: a narrower editor window would leave the
+    /// preview too narrow for its toolbar.
     var workflowCardWidth: CGFloat {
         guard descriptor != nil, snapshot != nil else { return 560 }
-        return min(1050, max(760, (NSScreen.main?.visibleFrame.width ?? 1280) - 40))
+        return min(1050, max(760, fitScreenSize.width - 40))
     }
 
     func workflowContent(controls globalControls: NSStackView, legacyPreview: NSView) -> NSView {
@@ -25,17 +39,24 @@ extension RawDevelopWindowController {
             stack.spacing = 16
             return stack
         }
-        let height = min(660, max(400, (NSScreen.main?.visibleFrame.height ?? 900) - 220))
+        let height = min(660, max(400, fitHeight - 220))
         let controlsWidth: CGFloat = 400
         let panel = RawDevelopPreviewPanel(width: workflowCardWidth - 44 - 20 - controlsWidth, height: height)
         workflowPanel = panel
+        if let toggle = localControls?.overlayToggle {
+            // Shown on the Local Masks tab only (`localSectionChanged`).
+            toggle.isHidden = true
+            panel.addToolbarItem(toggle)
+        }
         let scroll = NSScrollView()
         controlsScroll = scroll
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.widthAnchor.constraint(equalToConstant: controlsWidth).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+        let scrollHeight = scroll.heightAnchor.constraint(equalToConstant: height)
+        scrollHeight.isActive = true
+        controlsHeightConstraint = scrollHeight
         controls.translatesAutoresizingMaskIntoConstraints = false
         controls.widthAnchor.constraint(equalToConstant: controlsWidth - 18).isActive = true
         let document = RawDevelopControlsDocument(frame: NSRect(x: 0, y: 0,
@@ -53,6 +74,21 @@ extension RawDevelopWindowController {
         content.alignment = .top
         content.spacing = 20
         return content
+    }
+
+    /// Shortens the preview and the controls column by however far the card's
+    /// window would stand past `fitHeight`, down to a 400 pt floor. The window
+    /// takes the card's fitting size when it is made, so this runs on the
+    /// finished card, before it.
+    func fitWorkflowCard(_ card: NSView) {
+        guard let panel = workflowPanel, let scroll = controlsHeightConstraint else { return }
+        let framed = NSWindow.frameRect(
+            forContentRect: NSRect(origin: .zero, size: card.fittingSize), styleMask: [.titled])
+        let overflow = framed.height - fitHeight
+        guard overflow > 0 else { return }
+        let height = max(400, scroll.constant - overflow)
+        scroll.constant = height
+        panel.setHeight(height)
     }
 
     /// Resizes the controls' scroll document to its controls. `workflowContent`
@@ -81,7 +117,7 @@ extension RawDevelopWindowController {
             workflowSession = session
             session.onFrame = { [weak panel] frame in panel?.present(frame) }
             session.onStatus = { [weak self, weak panel] status, ready in
-                panel?.setStatus(status, ready: ready)
+                panel?.setStatus(status, ready: ready, updating: self?.workflowSession?.isUpdating == true)
                 self?.previewIsReady = ready
                 self?.applyButton?.isEnabled = ready
             }

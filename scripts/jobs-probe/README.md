@@ -1164,6 +1164,28 @@ four spaces, Adobe RGB (1998) and ProPhoto RGB land previews carrying their
 profiles, the depth note follows `RawOutputSpace.depthNote(eightBit:)` at both
 depth rows, and Open returns ProPhoto RGB.
 
+Eight more cases on `develop.dng` (`ui_develop_card.swift`, with the helpers of
+`ui_develop.swift`): "develop card fit" (over a 1280 x 720 editor window the
+redevelop card stands at most 720 pt with a preview of at least 480; over
+800 x 600 it keeps its width, a 400 pt preview and a toolbar that fits the
+panel and 520 pt; with no window the import card fits the screen; it fails,
+saying why, on a screen 740 pt tall or less), "develop temperature scale" (the
+import card's and the Local Masks node's Temperature sliders sit at the mired
+fraction (500 − 10⁶/K)/480, the track's middle develops 10⁶/260 K, and 2000,
+5000 and 50000 K set and sent unmoved come back exactly), "batch raw
+temperature scale" (Batch's RAW Temperature row at its seeded 5500 K, on a
+saved empty action it removes), "develop control order" (Exposure above Camera
+EV and in view at open), "develop preview keeps frame" (on both cards a slide
+keeps the last frame up, dimmed, with Apply off, until the next lands
+undimmed; a not-ready status with nothing developing clears it), "develop
+local labels" (the switch reads Global | Local Masks, no shown row label is
+clipped, no text names canonical coordinates, explicit optics, exact endpoints
+or native pixels), "develop local tool after gradient" (Mask tool is Replace
+Radial or Replace Linear after a drag and Brush Add after New Empty; a click
+after a radial is refused on the status line with the frame, Apply and the
+canvas kept) and "develop overlay toggle" (Mask overlay sits in the preview
+toolbar, shown on Local Masks only, and removes and restores the overlay).
+
 "develop lens line" (`ui_develop_lens.swift`, 58f5cc9c, b7114688) runs last,
 on `camera/camera.NEF` from `DR_JOBS_PROBE_FIXTURES` (no decoder lens profile,
 a Lensfun match), with its own copies of the Develop helpers. In Redevelop RAW

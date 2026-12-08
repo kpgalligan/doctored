@@ -6,8 +6,8 @@ No explainer graphic: the card's own Split preview shows each change against the
 development. The take opens the photo over MCP, which develops a camera RAW with the camera's
 own settings and shows no card, so the card comes from Layer > Redevelop RAW...
 (EditorViewController.redevelopRaw, RawDevelopWindowController), a modal window the driver
-searches first and centres over the recorded window (DV-18), about 1050 x 852 pt on the built-in
-display, so the take records 1600 x 900 pt (`content`).
+searches first and centres over the recorded window (DV-18), 1050 pt wide and as tall as the
+window it opens over allows, so the take records 1600 x 900 pt (`content`).
 
 The card: the preview panel on the left (RawDevelopPreviewPanel: the Fit / 100% segments,
 `raw-develop-zoom`; After / Before / Split, `raw-develop-comparison`; Clipping; the canvas,
@@ -20,13 +20,14 @@ fractions of the control: measured with NSSegmentedControl's fitting width and i
 widths (2026-12-06), Fit/100% is 92 pt wide with 100% from about 0.40 to 1.00, and
 After/Before/Split 160 pt with Split from about 0.70 to 1.00.
 
-The controls column opens on the camera and lens block; Presence ("Texture:", "Clarity:",
+The controls column opens on Exposure and the main sliders; Presence ("Texture:", "Clarity:",
 "Dehaze:", -100...100 from 0, whole numbers) and Grain ("Amount:" 0...100 from 0, then "Size:"
-and "Roughness:", disabled while Amount is 0) sit at its foot, after Colour noise
-(RawEnhancementControls). A `scroll` to Colour noise's slider brings both groups into view.
+and "Roughness:", disabled while Amount is 0) follow them, after Colour noise
+(RawEnhancementControls), with the camera and lens block at the column's foot. A `scroll` to
+Colour noise's slider brings both groups into view.
 
 Every change develops the whole 48-megapixel file again before the preview shows it, with the
-preview blank and Apply disabled until then, so a `wait {until: {"button": "Apply"}}` follows
+last picture dimmed and Apply disabled until then, so a `wait {until: {"button": "Apply"}}` follows
 each change; Presence makes each develop slow, so its waits are cut (`cut`). Measured over MCP
 (`inspect_raw_development`, the same RawSourceWork.prepare develop) in a background instance of
 a renamed copy of the Release app, 2026-12-06, at an 8 GiB working limit: as shot 2.5 s; Clarity
@@ -36,7 +37,7 @@ preview through the layer's local session (RawLocalDevelopSession), which cancel
 flight when the settings change, so Dehaze moved while Clarity's develop runs restarts it with
 both: about 25 s after the Dehaze slide. Its candidate is what Apply publishes ("Apply uses this
 exact result"), so Apply does not develop again (the MCP mirror, redevelop_raw, develops anew:
-28.4 s for these settings; the history then reads Initial State, Redevelop RAW). A change of view (100%, a pan) reuses the candidate and is quick, but blanks the
+28.4 s for these settings; the history then reads Initial State, Redevelop RAW). A change of view (100%, a pan) reuses the candidate and is quick, but dims the
 preview too (RawDevelopPreviewPanel.setStatus).
 
 The photo is the owner's own iPhone RAW (holiday-courtyard.dng, 8064 x 6048): holiday
@@ -186,7 +187,7 @@ STORY = {
     "pages": ["develop-presence-grain", "develop-tone-split"],
     "photo": "holiday-courtyard.dng",
     "captions": True,
-    "content": [1600, 900],    # the Develop RAW card is about 1050 x 852 pt
+    "content": [1600, 900],    # the Develop RAW card is 1050 pt wide, its height the window's
     "working_limit_gib": 8,    # a 16 GB Mac's automatic limit; the develop needs 4.4 GB
     "title": {
         "kicker": "RAW",

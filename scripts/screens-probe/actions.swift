@@ -533,9 +533,13 @@ func setControl(_ view: NSView, to value: ControlValue, _ name: String) throws {
     case (let button as NSButton, .flag(let on)):
         button.state = on ? .on : .off
     case (let slider as NSSlider, .number(let number)):
-        try require((slider.minValue...slider.maxValue).contains(number),
-                    "\(name) runs \(slider.minValue)…\(slider.maxValue), not \(number)")
-        slider.doubleValue = number
+        // A card row's slider travels on its row's scale (mired for Temperature).
+        let scale = (slider.superview as? CardControlRow)?.sliderScale ?? .linear
+        let travel = scale.travel(number)
+        try require((slider.minValue...slider.maxValue).contains(travel),
+                    "\(name) runs \(scale.value(atTravel: slider.minValue))…"
+                    + "\(scale.value(atTravel: slider.maxValue)), not \(number)")
+        slider.doubleValue = travel
     case (let field as NSTextField, .text(let text)):
         enter(text, in: field)
     case (let field as NSTextField, .number(let number)):

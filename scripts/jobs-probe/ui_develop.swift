@@ -9,7 +9,7 @@ import AppKit
 // `scripts/raw-local-probe` is a separate probe set and is not compiled here.
 
 /// One camera fixture, or a failure naming it and the log that says why.
-private func developFixture(_ name: String) throws -> URL {
+func developFixture(_ name: String) throws -> URL {
     guard let folder = ProcessInfo.processInfo.environment["DR_JOBS_PROBE_RAW_DIR"],
           !folder.isEmpty else {
         throw ProbeFailure(description: "DR_JOBS_PROBE_RAW_DIR is not set, so \(name) was never "
@@ -25,7 +25,7 @@ private func developFixture(_ name: String) throws -> URL {
 
 /// A camera file opened as its retained 16-bit development.
 /// Master copy: `localOpen` in `scripts/raw-local-probe/main.swift`.
-private func developOpen(_ url: URL) throws -> RasterDocument {
+func developOpen(_ url: URL) throws -> RasterDocument {
     let snapshot = try RawSourceSnapshot.capture(url, maximumBytes: 256 * 1024 * 1024)
     let captured = try RetainedRawDecoder.capture(
         url: snapshot.url, filename: url.lastPathComponent, sha256: snapshot.sha256)
@@ -45,7 +45,7 @@ private func developOpen(_ url: URL) throws -> RasterDocument {
 /// Master copy: `LocalUI.document` in `scripts/raw-local-probe/ui.swift`; this
 /// one keeps the window off screen and the undo groups explicit, as `fixture`
 /// does.
-private func developDocument(_ source: RasterDocument) throws -> ImageDocument {
+func developDocument(_ source: RasterDocument) throws -> ImageDocument {
     let document = ImageDocument()
     document.fileType = ImageDocument.nativeTypeIdentifier
     document.installEditingState(EditingState(document: source, selection: SelectionHistoryState(),
@@ -66,7 +66,7 @@ private func developDocument(_ source: RasterDocument) throws -> ImageDocument {
 /// One click on the Develop canvas's gesture view, at the middle of the
 /// displayed picture. Master copy: `LocalUI.gesture` / `LocalUI.drag` in
 /// `scripts/raw-local-probe/ui.swift`.
-private func developClick(_ controller: RawDevelopWindowController) throws {
+func developClick(_ controller: RawDevelopWindowController) throws {
     guard let gesture = controller.localGesture, let window = gesture.window,
           let rect = gesture.mapping()?.rect else {
         throw ProbeFailure(description: "the Develop canvas shows no picture to click")
@@ -87,7 +87,7 @@ private func developClick(_ controller: RawDevelopWindowController) throws {
 }
 
 /// The Develop window's own controller, from its Apply button's target.
-private func developController(_ window: NSWindow) -> RawDevelopWindowController? {
+func developController(_ window: NSWindow) -> RawDevelopWindowController? {
     guard let card = window.contentView,
           let apply = try? uiControl(card, id: "raw-develop-apply", as: NSButton.self) else {
         return nil
@@ -98,7 +98,7 @@ private func developController(_ window: NSWindow) -> RawDevelopWindowController
 /// One step of the Develop driver: it waits for the window's preview to be
 /// ready (`previewIsReady`), then runs. Master copy: `LocalUIDriver` in
 /// `scripts/raw-local-probe/ui.swift`.
-private func developStep(_ name: String,
+func developStep(_ name: String,
                          _ action: @escaping (RawDevelopWindowController, NSView) throws -> Void)
     -> ModalSteps.Step {
     (name, { window in
@@ -109,16 +109,16 @@ private func developStep(_ name: String,
     })
 }
 
-private func developRun(_ steps: [ModalSteps.Step], _ body: () throws -> Void) throws {
+func developRun(_ steps: [ModalSteps.Step], _ body: () throws -> Void) throws {
     try ModalSteps(title: "Develop RAW", timeout: 120, steps: steps).run(body)
     try pumpUntil({ !BackgroundWork.occupied }, seconds: 30)
 }
 
-private func developRow(_ card: NSView, _ id: String) throws -> CardControlRow {
+func developRow(_ card: NSView, _ id: String) throws -> CardControlRow {
     try uiControl(card, id: id, as: CardControlRow.self)
 }
 
-private func developSlide(_ card: NSView, _ id: String, _ value: Double) throws {
+func developSlide(_ card: NSView, _ id: String, _ value: Double) throws {
     guard let slider = try developRow(card, id).slider else {
         throw ProbeFailure(description: "\(id) has no slider")
     }
@@ -126,7 +126,7 @@ private func developSlide(_ card: NSView, _ id: String, _ value: Double) throws 
     try uiSend(slider, id)
 }
 
-private func developChoose(_ card: NSView, _ id: String, _ index: Int) throws {
+func developChoose(_ card: NSView, _ id: String, _ index: Int) throws {
     guard let popup = try developRow(card, id).popUp else {
         throw ProbeFailure(description: "\(id) has no popup")
     }
@@ -134,24 +134,24 @@ private func developChoose(_ card: NSView, _ id: String, _ index: Int) throws {
     try uiSend(popup, id)
 }
 
-private func developPress(_ card: NSView, _ id: String) throws {
+func developPress(_ card: NSView, _ id: String) throws {
     try uiSend(try uiControl(card, id: id, as: NSButton.self), id)
 }
 
-private func developCancel(_ card: NSView) throws {
+func developCancel(_ card: NSView) throws {
     guard let cancel = buttons(card).first(where: {
         $0.action.map(NSStringFromSelector) == "cancelClicked:"
     }) else { throw ProbeFailure(description: "the Develop window has no Cancel") }
     try uiSend(cancel, "Cancel")
 }
 
-private func developLocalTab(_ card: NSView) throws {
+func developLocalTab(_ card: NSView) throws {
     let tabs = try uiControl(card, id: "raw-develop-section", as: NSSegmentedControl.self)
     tabs.selectedSegment = 1
     try uiSend(tabs, "raw-develop-section")
 }
 
-private func developStatus(_ card: NSView) throws -> String {
+func developStatus(_ card: NSView) throws -> String {
     try uiControl(card, id: "raw-develop-status", as: NSTextField.self).stringValue
 }
 

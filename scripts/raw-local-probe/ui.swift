@@ -385,7 +385,7 @@ private enum LocalUI {
     }
     static func slider(_ id: String, _ value: Double, _ controller: RawDevelopWindowController) throws {
         guard let row = try view(id, controller) as? CardControlRow, let slider = row.slider else { throw failure("Missing slider " + id) }
-        slider.doubleValue = value; try send(slider)
+        slider.doubleValue = row.sliderScale.travel(value); try send(slider)
     }
     static func popup(_ id: String, _ index: Int, _ controller: RawDevelopWindowController) throws {
         guard let row = try view(id, controller) as? CardControlRow, let popup = row.popUp else { throw failure("Missing popup " + id) }
@@ -431,6 +431,11 @@ private enum LocalUI {
             exportDither: "none"), markSaved: true)
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers(); document.showWindows()
+        // The Develop card fits its height to this window; the screen's whole visible frame
+        // is the basis the global-enhancements reachability check was written against.
+        if let window = document.windowControllers.first?.window, let screen = NSScreen.main {
+            window.setFrame(screen.visibleFrame, display: false)
+        }
         return document
     }
     static func editor(_ document: ImageDocument) throws -> EditorViewController {

@@ -504,6 +504,33 @@ final class PanelTabsView: NSView {
 
 // MARK: - Modal card control rows
 
+/// How a card slider's knob travel maps to the value its row shows, reports and
+/// takes. The `NSSlider` runs over `travel(min)…travel(max)`; everything outside
+/// the row (its readout, its callback, `setValue`) sees values only.
+enum SliderScale: Equatable {
+    /// Travel is the value.
+    case linear
+    /// Travel is −10⁶ / value, so larger values still sit to the right. For
+    /// kelvin that is the mired scale, where equal steps are equal shifts of
+    /// colour; a linear 2000–50000 K track crowds tungsten to daylight into
+    /// its first fifth (`WhiteBalanceSheet`'s axis). Positive ranges only.
+    case reciprocal
+
+    func travel(_ value: Double) -> Double {
+        switch self {
+        case .linear: return value
+        case .reciprocal: return -1e6 / Swift.max(value, 1e-6)
+        }
+    }
+
+    func value(atTravel travel: Double) -> Double {
+        switch self {
+        case .linear: return travel
+        case .reciprocal: return -1e6 / Swift.min(travel, -1e-6)
+        }
+    }
+}
+
 /// One row of a modal card's control grid: a 106pt right-aligned label, the
 /// control at 180pt, and — for a slider — a 52pt right-aligned mono readout,
 /// spaced 12pt. Exactly the 106/12/180/12/52 metrics the sheets in
@@ -531,6 +558,11 @@ final class CardControlRow: NSStackView {
     private(set) var slider: NSSlider?
     private(set) var checkbox: NSButton?
     private(set) var popUp: NSPopUpButton?
+    /// How the slider's travel maps to the row's value.
+    private(set) var sliderScale: SliderScale = .linear
+    /// The slider row's value, on its own scale: as seeded or set
+    /// (`setValue`), or as last dragged.
+    private(set) var sliderValue: Double = 0
 
     /// House metrics, in points.
     private static let labelWidth: CGFloat = 106
@@ -572,11 +604,13 @@ final class CardControlRow: NSStackView {
     }
 
     fileprivate func addSlider(
-        min: Double, max: Double, value: Double,
+        min: Double, max: Double, value: Double, scale: SliderScale,
         format: @escaping (Double) -> String, onChange: @escaping (Double) -> Void
     ) {
+        sliderScale = scale
+        sliderValue = value
         let slider = NSSlider(
-            value: value, minValue: min, maxValue: max,
+            value: scale.travel(value), minValue: scale.travel(min), maxValue: scale.travel(max),
             target: self, action: #selector(sliderChanged(_:)))
         slider.isContinuous = true
         slider.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
@@ -623,7 +657,8 @@ final class CardControlRow: NSStackView {
     /// button needs, so restoring twelve controls does not fire twelve
     /// changes.
     func setValue(_ value: Double) {
-        slider?.doubleValue = value
+        sliderValue = value
+        slider?.doubleValue = sliderScale.travel(value)
         if let format = format { readout?.stringValue = format(value) }
     }
 
@@ -637,10 +672,15 @@ final class CardControlRow: NSStackView {
         popUp?.selectItem(at: index)
     }
 
+    /// A knob still where `sliderValue` put it (a click that did not drag)
+    /// reports that value exactly: mapping its travel back can land an ulp
+    /// away, and a seeded value that came back different would read as an edit.
     @objc private func sliderChanged(_ sender: NSSlider) {
-        let value = sender.doubleValue
-        if let format = format { readout?.stringValue = format(value) }
-        onSlide?(value)
+        if sender.doubleValue != sliderScale.travel(sliderValue) {
+            sliderValue = sliderScale.value(atTravel: sender.doubleValue)
+        }
+        if let format = format { readout?.stringValue = format(sliderValue) }
+        onSlide?(sliderValue)
     }
 
     @objc private func checkboxChanged(_ sender: NSButton) {
@@ -652,13 +692,15 @@ final class CardControlRow: NSStackView {
     }
 }
 
-/// A labelled slider row with a formatted readout (see `CardControlRow`).
+/// A labelled slider row with a formatted readout (see `CardControlRow`);
+/// `scale` is how the knob's travel maps to the value (`SliderScale`).
 func cardSliderRow(
-    label: String, min: Double, max: Double, value: Double,
+    label: String, min: Double, max: Double, value: Double, scale: SliderScale = .linear,
     format: @escaping (Double) -> String, onChange: @escaping (Double) -> Void
 ) -> CardControlRow {
     let row = CardControlRow(label: label)
-    row.addSlider(min: min, max: max, value: value, format: format, onChange: onChange)
+    row.addSlider(
+        min: min, max: max, value: value, scale: scale, format: format, onChange: onChange)
     return row
 }
 

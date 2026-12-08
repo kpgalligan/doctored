@@ -120,16 +120,17 @@ final class WhiteBalanceSheet: AdjustmentSheet {
     /// mired steps are equal visual shifts, which is why filters have been
     /// graded in mireds since long before sliders existed. On a linear
     /// kelvin track the whole tungsten-to-daylight range would live in the
-    /// first fifth of the slider.
+    /// first fifth of the slider. The mapping is `SliderScale.reciprocal`,
+    /// the one the card rows' Temperature sliders travel on.
     private static func sliderValue(forKelvin kelvin: Double) -> Double {
-        -1e6 / max(kelvin, 1)
+        SliderScale.reciprocal.travel(max(kelvin, 1))
     }
 
     /// The kelvin a handle position names, rounded to the whole degree the
     /// readout shows (so what is stored is what was read) and clamped into
     /// the schema's range.
     private static func kelvin(atSlider value: Double, in range: ClosedRange<Double>) -> Double {
-        let kelvin = -1e6 / min(value, -1e-6)
+        let kelvin = SliderScale.reciprocal.value(atTravel: value)
         return min(max(kelvin.rounded(), range.lowerBound), range.upperBound)
     }
 
