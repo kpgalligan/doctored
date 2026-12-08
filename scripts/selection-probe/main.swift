@@ -302,6 +302,7 @@ let checks: [(String, () throws -> Void)] = [
     ("refinement mask output", verifyRefinementMaskOutput),
     ("liquify workspace", verifyLiquifyWorkspace),
     ("liquify display", verifyLiquifyDisplay),
+    ("liquify controls", verifyLiquifyControls),
     ("selection rect read", verifySelectionRectRead),
     ("canvas retouch rect selection", verifyCanvasRetouchRectSelection),
 ]

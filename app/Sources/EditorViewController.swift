@@ -237,7 +237,9 @@ final class EditorViewController: NSViewController {
         }
     }
 
-    private static let zoomLadder: [CGFloat] = [
+    /// The zoom stops of View ▸ Zoom In and Zoom Out and the zoom tool; also Liquify's zoom items
+    /// (`LiquifySheetController+Keys.swift`).
+    static let zoomLadder: [CGFloat] = [
         0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32,
     ]
 

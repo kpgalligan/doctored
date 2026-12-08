@@ -45,9 +45,14 @@ final class LiquifySheetController: NSViewController {
     private var undoButton: NSButton!
     private var restoreButton: NSButton!
     private var applyButton: NSButton!
+    /// One dwell dab every third of a second: a 2 s hold at the defaults is the mouse-down dab
+    /// and six dwells, seven dabs, where fifteen a second gave thirty-one and turned a Bloat into
+    /// a hard-rimmed ball.
+    private static let dwellInterval: TimeInterval = 1.0 / 3
     /// Runs while the mouse is down with a tool that dwells.
     private var dwellTimer: Timer?
-    private var movedSinceTick = false
+    /// The draft's point count at mouse-down or at the last dwell tick.
+    private var pointsAtTick = 0
     /// The pointer in proxy pixels, for the brush outline.
     private var pointer: CGPoint?
     /// The magnification the readout shows.
@@ -87,6 +92,7 @@ final class LiquifySheetController: NSViewController {
         canvasView.onStrokeMove = { [weak self] in self?.strokeMoved(to: $0) }
         canvasView.onStrokeEnd = { [weak self] in self?.strokeEnded() }
         canvasView.onHover = { [weak self] in self?.pointerMoved(to: $0) }
+        canvasView.onKey = { [weak self] in self?.handleKey($0) ?? false }
         if let mask = session.clipMask {
             canvasView.baseImage = proxy.makeCGImage(in: colorSpace)
             canvasView.clipMask = CanvasSelection.grayImage(mask, proxy.width, proxy.height)
@@ -106,10 +112,13 @@ final class LiquifySheetController: NSViewController {
         let previewHeight = scroll.heightAnchor.constraint(equalToConstant: Self.previewMinimum.height)
         let fit = StickerButton(title: "Fit", style: .secondary, target: self, action: #selector(fitClicked(_:)))
         fit.identifier = NSUserInterfaceItemIdentifier("liquify.fit")
+        fit.toolTip = "Fit the whole canvas in the preview (⌘0)"
         let actual = StickerButton(title: "100%", style: .secondary, target: self, action: #selector(actualClicked(_:)))
         actual.identifier = NSUserInterfaceItemIdentifier("liquify.actual")
+        actual.toolTip = "Show the preview at 100% (⌘1)"
         zoomLabel.font = DS.mono(11)
         zoomLabel.textColor = DS.textMuted
+        zoomLabel.toolTip = "⌘+ zooms in and ⌘\u{2212} zooms out"
         let toolbar = NSStackView()
         toolbar.spacing = 8
         toolbar.addView(fit, in: .leading)
@@ -122,10 +131,19 @@ final class LiquifySheetController: NSViewController {
         toolPopup.addItems(withTitles: Self.tools.map { $0 == .twirlClockwise ? "Twirl" : $0.title })
         toolPopup.identifier = NSUserInterfaceItemIdentifier("liquify.tool")
         toolPopup.target = self; toolPopup.action = #selector(toolChanged(_:))
-        toolPopup.toolTip = "Drag in the preview. Hold ⌥ as you press to reverse the tool."
-        let toolRow = NSStackView(views: [fieldLabel("Tool"), toolPopup])
-        toolRow.distribution = .fill; toolRow.spacing = 8
-        var controls: [NSView] = [toolRow]
+        // Each item shows the letter that chooses it while the preview has the keyboard
+        // (`handleKey`), with an empty mask, as the tool rail's group menu does.
+        var letters: [String] = []
+        for (item, tool) in zip(toolPopup.itemArray, Self.tools) {
+            guard let letter = tool.keyCharacter else { continue }
+            item.keyEquivalent = letter
+            item.keyEquivalentModifierMask = []
+            item.toolTip = "\(item.title) (\(letter.uppercased()))"
+            letters.append("\(letter.uppercased()) \(item.title)")
+        }
+        toolPopup.toolTip = "Drag in the preview. Hold ⌥ as you press to reverse the tool. "
+            + "With the preview focused, a tool's letter chooses it: \(letters.joined(separator: ", "))."
+        var gridRows: [[NSView]] = [[fieldLabel("Tool"), toolPopup, NSGridCell.emptyContentView]]
         // The slider's reach follows the layer; the field takes any size to 5,000 px.
         let longest = Double(max(session.width, session.height))
         let rows: [(name: String, id: String, value: Double, low: Double, high: Double)] = [
@@ -141,14 +159,25 @@ final class LiquifySheetController: NSViewController {
             let slider = NSSlider(value: row.value, minValue: row.low, maxValue: row.high,
                                   target: self, action: #selector(sliderChanged(_:)))
             slider.tag = index; slider.isContinuous = true
-            // Under its label's line, where the demo driver's label lookup cannot find it.
+            // Named for the demo story's `{"id"}` target (`liquify.size.slider`).
             slider.identifier = NSUserInterfaceItemIdentifier("liquify.\(row.id).slider")
-            slider.widthAnchor.constraint(equalToConstant: 210).isActive = true
+            slider.widthAnchor.constraint(equalToConstant: 160).isActive = true
+            if index == 0 {
+                let hint = "With the preview focused, [ and ] make the brush smaller and larger."
+                field.toolTip = hint
+                slider.toolTip = hint
+            }
             fields.append(field); sliders.append(slider)
-            let line = NSStackView(views: [fieldLabel(row.name), field])
-            line.distribution = .fill; line.spacing = 8
-            controls.append(line); controls.append(slider)
+            gridRows.append([fieldLabel(row.name), slider, field])
         }
+        // Label, slider and field on one row each, the labels ending at one x; the Tool pop-up
+        // spans the slider and field columns.
+        let grid = NSGridView(views: gridRows)
+        grid.columnSpacing = 8; grid.rowSpacing = 8; grid.yPlacement = .center
+        grid.column(at: 0).xPlacement = .trailing
+        grid.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2),
+                        verticalRange: NSRange(location: 0, length: 1))
+        grid.cell(atColumnIndex: 1, rowIndex: 0).xPlacement = .fill
         showMesh.identifier = NSUserInterfaceItemIdentifier("liquify.mesh")
         showMesh.target = self; showMesh.action = #selector(overlayChanged(_:))
         showMask.identifier = NSUserInterfaceItemIdentifier("liquify.mask")
@@ -164,10 +193,8 @@ final class LiquifySheetController: NSViewController {
         restoreButton.identifier = NSUserInterfaceItemIdentifier("liquify.restore")
         let buttons = NSStackView(views: [undoButton, restoreButton])
         buttons.spacing = 8
-        controls += [showMesh, showMask, buttons]
-        let options = NSStackView(views: controls)
+        let options = NSStackView(views: [grid, showMesh, showMask, buttons])
         options.orientation = .vertical; options.alignment = .leading; options.spacing = 6
-        options.widthAnchor.constraint(equalToConstant: 220).isActive = true
         let row = NSStackView(views: [preview, options])
         row.orientation = .horizontal; row.alignment = .top; row.spacing = 24
         // The preview takes the room the editor window leaves beside the options column and
@@ -206,6 +233,7 @@ final class LiquifySheetController: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         fitClicked(nil)
+        view.window?.makeFirstResponder(canvasView)
     }
 
     override func viewWillDisappear() {
@@ -224,12 +252,20 @@ final class LiquifySheetController: NSViewController {
         if Self.tools.indices.contains(index) { session.tool = Self.tools[index] }
     }
 
+    /// Selects `tool` in the Tool pop-up and applies it through `toolChanged(_:)`; no-op for a
+    /// tool the pop-up does not list.
+    func chooseTool(_ tool: LiquifyTool) {
+        guard let index = Self.tools.firstIndex(of: tool) else { return }
+        toolPopup.selectItem(at: index)
+        toolChanged(toolPopup)
+    }
+
     @objc private func sliderChanged(_ sender: NSSlider) { setAmount(sender.tag, sender.doubleValue.rounded()) }
     @objc private func fieldChanged(_ sender: NSTextField) { setAmount(sender.tag, Double(sender.stringValue) ?? .nan) }
 
     /// Size (1…5,000 px), Pressure or Density (0…100 %), clamped; a value that
     /// is not a number puts the current one back in the field.
-    private func setAmount(_ index: Int, _ value: Double) {
+    func setAmount(_ index: Int, _ value: Double) {
         guard fields.indices.contains(index) else { return }
         if value.isFinite {
             switch index {
@@ -258,10 +294,17 @@ final class LiquifySheetController: NSViewController {
 
     @objc func actualClicked(_ sender: Any?) { setMagnification(1) }
 
-    /// The one way the sheet changes the preview's magnification (Fit, 100 %):
-    /// clamped to the scroll view's min/max, set, then `magnificationChanged(nil)`.
+    /// The preview's magnification (`scroll.magnification`).
+    var magnification: CGFloat { scroll.magnification }
+
+    /// The one way the sheet changes the preview's magnification (Fit, 100 %, and View ▸ Zoom In,
+    /// Zoom Out, Actual Size and Zoom to Fit): clamped to the scroll view's min/max, set centred on
+    /// the visible centre as the editor's `applyZoom` does, then `magnificationChanged(nil)`. The
+    /// clip view's bounds are in the canvas view's coordinates, so their midpoint is that centre.
     func setMagnification(_ magnification: CGFloat) {
-        scroll.magnification = min(scroll.maxMagnification, max(scroll.minMagnification, magnification))
+        let visible = scroll.contentView.bounds
+        let clamped = min(scroll.maxMagnification, max(scroll.minMagnification, magnification))
+        scroll.setMagnification(clamped, centeredAt: NSPoint(x: visible.midX, y: visible.midY))
         magnificationChanged(nil)
     }
 
@@ -351,14 +394,13 @@ final class LiquifySheetController: NSViewController {
             return false
         }
         status.stringValue = ""
-        movedSinceTick = true
+        pointsAtTick = session.draft?.points.count ?? 0
         if session.draft?.tool.dwells == true { startDwelling() }
         strokeChanged()
         return true
     }
 
     func strokeMoved(to point: CGPoint) {
-        movedSinceTick = true
         extendStroke(to: session.canvasPoint(proxy: point), dwell: false)
     }
 
@@ -385,12 +427,17 @@ final class LiquifySheetController: NSViewController {
         if let tool = session.draft?.tool, tool == .freeze || tool == .thaw { showFreeze(traced: false) }
     }
 
-    /// A tool that dwells keeps working while the pointer rests: fifteen times
-    /// a second, a tick that saw no drag since the one before repeats the last
-    /// point. `.common`, so it also fires while AppKit tracks the mouse.
+    /// A tool that dwells keeps working while the pointer rests: three times a second, a tick
+    /// that found no point kept since the last one repeats the last point. That covers a resting
+    /// hand, a trembling one whose drags `LiquifySession.append` drops, and a slow drag between
+    /// kept points, which builds up at the last kept point by the same rule, as intended. The
+    /// first tick after mouse-down dabs, so a hold of d seconds is 1 + ⌊3d⌋ dabs. `.common`, so
+    /// it also fires while AppKit tracks the mouse.
     private func startDwelling() {
         stopDwelling()
-        let timer = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in self?.dwellTick() }
+        let timer = Timer(timeInterval: Self.dwellInterval, repeats: true) { [weak self] _ in
+            self?.dwellTick()
+        }
         RunLoop.main.add(timer, forMode: .common)
         dwellTimer = timer
     }
@@ -400,9 +447,13 @@ final class LiquifySheetController: NSViewController {
         dwellTimer = nil
     }
 
+    /// Dabs when no drag kept a point since mouse-down or the last tick, then stores the draft's
+    /// point count (0 with no draft).
     private func dwellTick() {
-        if !movedSinceTick, let last = session.draft?.points.last { extendStroke(to: last, dwell: true) }
-        movedSinceTick = false
+        if let draft = session.draft, draft.points.count == pointsAtTick, let last = draft.points.last {
+            extendStroke(to: last, dwell: true)
+        }
+        pointsAtTick = session.draft?.points.count ?? 0
     }
 
     // MARK: - Buttons

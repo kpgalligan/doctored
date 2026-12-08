@@ -5,17 +5,19 @@ use them in Doctored through the demo driver. Filters > Liquify... (EditorViewCo
 .showLiquify) opens LiquifySheetController as a sheet over the active raster layer: a preview sized
 from the editor window (LiquifyCanvasView, in proxy pixels, which are the layer's own pixels for a
 layer of at most 2048 px on its longest side, so this 1400 x 990 photo's) and a column of controls,
-Tool (`liquify.tool`), Size, Pressure and Density (a field above each slider), Show Mesh
-(`liquify.mesh`), Show Mask (`liquify.mask`, on), Undo Stroke (`liquify.undo`) and Restore All.
+Tool (`liquify.tool`), Size, Pressure and Density (a label, slider and field on each row), Show
+Mesh (`liquify.mesh`), Show Mask (`liquify.mask`, on), Undo Stroke (`liquify.undo`) and Restore
+All.
 The document is untouched until Apply (`liquify.apply`), which runs every stroke at full size as
 one undo step named Liquify (EditorViewController.commitLiquify).
 
 The driver's `{"canvas": [x, y]}` target lands on the sheet's preview while it is open (canvas
 pixels through the layer's frame, `LiquifyCanvasView.point(canvasPixel:)`), and the Size slider
 is `liquify.size.slider` (both DV-19). Every tool but Forward Warp keeps working while the
-pointer rests (fifteen dabs a second, LiquifySheetController.dwellTick), so Bloat, Pucker and
-Twirl are holds: a stroke whose two points are the same. The driver posts no drag where the
-last one was (DV-19), since a drag at an unmoved point stops the dwell.
+pointer rests (three dabs a second, LiquifySheetController.dwellTick; fifteen when these takes
+were made), so Bloat, Pucker and Twirl are holds: a stroke whose two points are the same. A drag
+shorter than an eighth of the brush radius no longer stops the dwell; at the takes it did. The
+driver still posts no drag where the last one was (DV-19).
 
 The strokes are designed on pug-blanket.jpg (Matthew Wiebe on Unsplash), 1400 x 990: the
 blanket's vertical grey stripes run down its upper body at x 670-750, the pink band of its lower
@@ -23,13 +25,15 @@ half sits at y 600-640, the lap and its fringe spread right to x 1110, and the p
 about x 620-770, y 120-270. Checked over the MCP mirror (`liquify`, the same stroke model; a
 repeated point is one dwell dab) in a background instance of the Release app, 2026-12-06: each
 liquify ran in 0.1-0.3 s, and every effect reads with the whole photo in view. The 235 px
-Forward Warp bows the upper stripes right; sixteen dabs of Bloat (a 1 s hold) swell the stripes'
-crossing with the pink band, below the warp's reach (on the warped stripes at y 490 the bulge
-was lost); sixteen of Pucker pinch the band and fringe on the lap (at its right edge they pulled
-the forest floor in); two Reconstruct passes bring that pinch back and leave the bloat; and
-nineteen dabs of Twirl at 470 px turn the hood and the path behind it while the frozen face
-stays upright. Thirty dabs were too many: Bloat became a glass ball and Twirl a whirlpool. One
-dab, what a hold gives while the driver still posts drags at a resting point, barely shows.
+Forward Warp bows the upper stripes right; sixteen dabs of Bloat (a 1 s hold at fifteen a
+second) swell the stripes' crossing with the pink band, below the warp's reach (on the warped
+stripes at y 490 the bulge was lost); sixteen of Pucker pinch the band and fringe on the lap (at
+its right edge they pulled the forest floor in); two Reconstruct passes bring that pinch back and
+leave the bloat; and nineteen dabs of Twirl at 470 px turn the hood and the path behind it while
+the frozen face stays upright. Thirty dabs were too many: Bloat became a glass ball and Twirl a
+whirlpool. One dab, what a hold gave while the driver still posted drags at a resting point,
+barely shows. At three dabs a second the beats' holds of s seconds give 1 + ⌊3s⌋ dabs (1.4 s:
+five).
 
 Three takes, 2026-12-06, on a copy of the Release app. Take 1's captions sat over the sheet's
 Cancel and Apply (the sheet's bottom edge is at 969 of 1080 lines), so every beat puts them

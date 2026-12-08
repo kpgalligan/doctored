@@ -945,8 +945,9 @@ final class DemoRun {
     /// One pointer sample. While the app is behind, a sample other than a movement's last is
     /// not posted, as AppKit coalesces a hardware drag; the next one carries the pointer on.
     /// A sample where the last posted event already was is not posted either: a resting hand
-    /// sends nothing, and Liquify's Bloat dabs only while no drag arrives (`dwellTick`), so a
-    /// stroke held in place posted 60 drags a second and dabbed once (2026-12-06).
+    /// sends nothing, and Liquify's Bloat then dabbed only while no drag arrived (`dwellTick`,
+    /// which now dabs whenever no drag kept a point), so a stroke held in place posted 60 drags
+    /// a second and dabbed once (2026-12-06).
     /// A sample whose successor is already due is stale and not posted either: inside a
     /// control's tracking loop the dispatch clock sees nothing, so a slider whose every tick
     /// took 0.47 s (the Layers panel's Opacity over a 16-megapixel Gradient Map) got all 72 of

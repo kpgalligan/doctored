@@ -94,8 +94,9 @@ pub(crate) const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_WORK: u64 = 1_000_000_000;
 /// Pucker's and Bloat's step per unit-weight dab, as a fraction of the node's
 /// distance from the dab centre: ten dabs at full strength move a point about
-/// two thirds of the way in, so a held brush acts in under a second at the
-/// workspace's 15 dwells a second without collapsing in one tick.
+/// two thirds of the way in, so a brush held at full Pressure acts within about
+/// three seconds at the workspace's three dwells a second without collapsing in
+/// one dab.
 pub(crate) const RATE: f64 = 0.1;
 /// Twirl's angle per unit-weight dab, in radians (8.6°): a quarter turn takes
 /// about ten full-strength dabs, the same pace as [`RATE`].

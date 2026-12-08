@@ -3,8 +3,9 @@ import AppKit
 /// The Liquify workspace's picture: one proxy pixel per point at 100%,
 /// with smooth display sampling below 100 %, nearest at 100 % and above;
 /// scrolling and magnification belong to the surrounding NSScrollView. It draws what the sheet hands it and forwards
-/// drags and pointer moves through the `on*` closures. Points are in proxy
-/// pixels, row 0 at the top.
+/// drags and pointer moves through the `on*` closures. It takes the keyboard on a press and
+/// forwards its keys through `onKey`, where the sheet uses [ and ] (Size) and the tools' letters.
+/// Points are in proxy pixels, row 0 at the top.
 final class LiquifyCanvasView: NSView {
     /// The proxy through the field.
     var image: CGImage? { didSet { needsDisplay = true } }
@@ -32,6 +33,8 @@ final class LiquifyCanvasView: NSView {
     var onStrokeEnd: (() -> Void)?
     /// The pointer is at this point, or (nil) has left the view.
     var onHover: ((CGPoint?) -> Void)?
+    /// A key while the preview has the keyboard; true when the sheet used it, false passes it on.
+    var onKey: ((NSEvent) -> Bool)?
     /// The liquified layer's rect in document canvas pixels, which the proxy (this view's
     /// bounds) covers: how a canvas pixel finds its place here (`point(canvasPixel:)`).
     var layerFrame: CGRect = .zero
@@ -39,6 +42,7 @@ final class LiquifyCanvasView: NSView {
     private var stroking = false
     private var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
     override init(frame: NSRect) { super.init(frame: frame) }
     @available(*, unavailable)
@@ -65,7 +69,12 @@ final class LiquifyCanvasView: NSView {
                        y: (pixel.y - layerFrame.minY) * bounds.height / layerFrame.height)
     }
 
+    override func keyDown(with event: NSEvent) {
+        if onKey?(event) != true { super.keyDown(with: event) }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         stroking = onStrokeBegin?(convert(event.locationInWindow, from: nil), event.modifierFlags) ?? false
         if !stroking { super.mouseDown(with: event) }
     }

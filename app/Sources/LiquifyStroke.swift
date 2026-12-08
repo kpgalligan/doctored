@@ -48,6 +48,21 @@ enum LiquifyTool: String, CaseIterable {
     /// True for a tool that keeps working while the pointer rests: all but
     /// Forward Warp, whose effect is the pointer's own motion.
     var dwells: Bool { self != .forwardWarp }
+
+    /// The letter that chooses the tool while the Liquify preview has the keyboard; nil for Twirl
+    /// Counterclockwise, which the pop-up does not list (⌥ at mouse-down reaches it).
+    var keyCharacter: String? {
+        switch self {
+        case .forwardWarp: return "w"
+        case .reconstruct: return "r"
+        case .twirlClockwise: return "t"
+        case .twirlCounterclockwise: return nil
+        case .pucker: return "p"
+        case .bloat: return "b"
+        case .freeze: return "f"
+        case .thaw: return "d"
+        }
+    }
 }
 
 /// One Liquify stroke: `tool` dragged through `points` (canvas pixels) with a
