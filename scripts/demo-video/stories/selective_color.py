@@ -14,7 +14,7 @@ which range the sliders write, so choosing from it changes nothing), four slider
 "Cyan:", "Magenta:", "Yellow:" and "Black:" (-100...100 % on a 180 pt slider, about 1.1 % a
 point, whole-percent readouts, all at 0), the Method row's Relative and Absolute radio buttons
 (Relative on), a note, the footnote "±100 % ink per range · 1 undo", Cancel and Apply. The sheet
-is 420 x 376 pt (the docs capture, 840 x 752 px), well inside the recorded content.
+is 420 x 394 pt (the take's dialog log, 2026-12-07), well inside the recorded content.
 
 The op (core adjust_mix.rs, selective_color) separates each pixel into naive CMYK (k = 1 - max,
 each other ink (1 - channel - k) / (1 - k)), weights each range by the pixel's membership, and
@@ -35,10 +35,12 @@ the Release app, 2026-12-06 (add_adjustment_layer and edit_adjustment_layer, ren
   Absolute +60 % (242, 88, 50) comes too close to the red; Relative +100 % is only amber.
 - Cyan instead: Relative changes nothing (the yellow holds no cyan) and Absolute +60 % turns the
   yellows lime green, so the story uses Magenta, where both methods show something.
-- Absolute tints near-white pixels that lean yellow at full strength: a magenta line 2-3 px wide
-  along each yellow-white edge, pink specks in the white stripes and a slight purple on the
-  louvres' light slats. The first take showed them at its fitted 26 % zoom (beat04b's after
-  frame): the op's membership, not the story, so it is filed rather than hidden.
+- Absolute fades each range's membership with the pixel's chroma (adjust_mix.rs's module doc),
+  so near-white and grey pixels barely move. Rechecked the same way on 2026-12-07 at Yellows
+  Magenta +41 % Absolute, 100 % crops: the white stripes read 225, 228, 237 before and after,
+  the louvres' mean moves under 0.2 %, and only the anti-aliased cream row along each
+  yellow-white edge, itself a pale yellow, turns a pale orange. (The first take, before that
+  fix, showed pink fringes and specks in the whites and purple louvres.)
 - Each edit took 0.45 s and each render 0.2 s on this photo, so the sheet's preview lands under
   a second after a control rests.
 
@@ -169,7 +171,7 @@ STORY = {
     "pages": ["selective-color"],  # the public-docs/screens pages it belongs on
     "photo": "striped-wall.jpg",
     "captions": True,
-    # The sheet (420 x 376 pt) is centred in the window: at 1600 x 900 the wall's outer panels
+    # The sheet (420 x 394 pt) is centred in the window: at 1600 x 900 the wall's outer panels
     # show on both sides of it.
     "content": [1600, 900],
     "title": {
