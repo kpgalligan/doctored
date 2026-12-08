@@ -133,6 +133,7 @@ final class ColorPickerSheetController: NSViewController {
         hexField.target = self
         hexField.action = #selector(hexCommitted(_:))
         hexField.cell?.sendsActionOnEndEditing = true
+        hexField.delegate = self
         hexField.setAccessibilityIdentifier("picker-hex")
         hexField.widthAnchor.constraint(equalToConstant: 96).isActive = true
 
@@ -291,8 +292,10 @@ final class ColorPickerSheetController: NSViewController {
     // MARK: - Display
 
     /// Every control from `color` — the edited field's group included, so a
-    /// Lab entry outside sRGB shows the clamped colour's Lab.
-    private func refresh() {
+    /// Lab entry outside sRGB shows the clamped colour's Lab. `editing` is
+    /// the hex field while a value typed into it applies live: its text stays
+    /// as typed, and `shownHex` still follows the colour.
+    private func refresh(except editing: NSTextField? = nil) {
         show(hueField, Int(color.hue.rounded()) % 360)
         show(saturationField, Int((color.saturation * 100).rounded()))
         show(brightnessField, Int((color.brightness * 100).rounded()))
@@ -310,7 +313,7 @@ final class ColorPickerSheetController: NSViewController {
             }
         }
         shownHex = color.hex
-        hexField.stringValue = shownHex
+        if editing !== hexField { hexField.stringValue = shownHex }
         field.hue = color.hue
         field.saturation = color.saturation
         field.brightness = color.brightness
@@ -473,14 +476,21 @@ final class ColorPickerSheetController: NSViewController {
         refresh()
     }
 
+    /// The hex field's end of editing (Return, Tab, a click away, OK): a 3- or
+    /// 6-digit value (`PickerColor.canonicalHex`) other than the one shown sets
+    /// the colour, anything unreadable beeps, and the field then shows the
+    /// colour's own hex.
     @objc private func hexCommitted(_ sender: NSTextField) {
-        var text = sender.stringValue.trimmingCharacters(in: .whitespaces).uppercased()
-        if text.hasPrefix("#") { text.removeFirst() }
-        guard text != shownHex else {
+        let canonical = PickerColor.canonicalHex(sender.stringValue)
+        guard canonical != shownHex else {
             refresh()
             return
         }
-        if !color.setHex(text) { NSSound.beep() }
+        guard let canonical, color.setHex(canonical) else {
+            NSSound.beep()
+            refresh()
+            return
+        }
         inkFollowsColor()
         refresh()
     }
@@ -519,5 +529,20 @@ final class ColorPickerSheetController: NSViewController {
     @objc private func systemColorsClicked(_ sender: Any?) {
         dismiss(self)
         onSystemColors()
+    }
+}
+
+extension ColorPickerSheetController: NSTextFieldDelegate {
+    /// The hex field applies a complete 6-digit value as it is typed and
+    /// leaves its text as typed (`refresh(except:)`); a shorter value waits
+    /// for the end of editing (`hexCommitted`), and nothing here beeps.
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === hexField else { return }
+        var digits = hexField.stringValue.trimmingCharacters(in: .whitespaces)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6, let canonical = PickerColor.canonicalHex(digits),
+              canonical != shownHex, color.setHex(canonical) else { return }
+        inkFollowsColor()
+        refresh(except: hexField)
     }
 }

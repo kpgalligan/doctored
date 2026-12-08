@@ -632,6 +632,13 @@ do {
         ("styles panel captions", verifyStylesPanelCaptions),
         ("style swatch scale", verifyStyleSwatchScale),
         ("panel minimum widths", verifyPanelMinimumWidths),
+        // Typed values take effect when editing ends (field_commits.swift).
+        ("color range end editing", verifyColorRangeEndEditing),
+        ("transform selection end editing", verifyTransformSelectionEndEditing),
+        ("select and mask end editing", verifySelectAndMaskEndEditing),
+        ("color picker hex live", verifyColorPickerHexLive),
+        ("navigator percent return", verifyNavigatorPercentReturn),
+        ("contact sheet end editing", verifyContactSheetEndEditing),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

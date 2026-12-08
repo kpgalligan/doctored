@@ -189,6 +189,15 @@ final class NavigatorPanelViewController: NSViewController {
     private var thumbnailSource: ObjectIdentifier?
     private var isPanelVisible = false
 
+    /// The zoom as the percentage the field shows, set by every `update`,
+    /// while the field is being edited too.
+    private var shownPercent: Int?
+    /// True once the percentage field's text changes; cleared whenever its
+    /// editing ends, so ending an edit that typed nothing commits nothing.
+    private var percentEdited = false
+    /// True while `finishPercentEditing` gives the keyboard back.
+    private var finishingPercent = false
+
     /// The slider is LOG2-scaled over the scroll view's own magnification
     /// limits: linear, 2 % to 3200 % puts 100 % at three tenths of a percent
     /// of the travel and makes every useful zoom the same pixel.
@@ -237,8 +246,7 @@ final class NavigatorPanelViewController: NSViewController {
         percentField.translatesAutoresizingMaskIntoConstraints = false
         percentField.alignment = .right
         percentField.font = DS.mono(11)
-        percentField.target = self
-        percentField.action = #selector(percentChanged(_:))
+        percentField.delegate = self
         percentField.setAccessibilityIdentifier("navigator.zoom.percent")
 
         let fit = StickerButton(title: "Fit", style: .secondary, target: self,
@@ -304,6 +312,7 @@ final class NavigatorPanelViewController: NSViewController {
         }
         navigatorView.update(thumbnail: thumbnail, canvasSize: canvasSize, visible: visible)
         let percent = Int((Double(zoom) * 100).rounded())
+        shownPercent = percent
         if percentField.currentEditor() == nil {
             percentField.stringValue = "\(percent)%"
         }
@@ -345,17 +354,58 @@ final class NavigatorPanelViewController: NSViewController {
         onZoom?(CGFloat(pow(2, slider.doubleValue)))
     }
 
-    @objc private func percentChanged(_ sender: Any?) {
+    /// The percentage field's text as a zoom, through `onZoom`; false when it
+    /// is not a finite percentage above 0.
+    private func commitPercentText() -> Bool {
         let text = percentField.stringValue.replacingOccurrences(of: "%", with: "")
             .trimmingCharacters(in: .whitespaces)
-        guard let value = Double(text), value.isFinite, value > 0 else {
-            NSSound.beep()
-            return
-        }
+        guard let value = Double(text), value.isFinite, value > 0 else { return false }
         onZoom?(CGFloat(value / 100))
+        return true
+    }
+
+    /// Return (`commit`) or Escape: a value typed since the field took the
+    /// keyboard is applied (an unreadable one beeps), then the window itself
+    /// takes the keyboard, which `EditorWindow.keyDown` hands to the canvas,
+    /// and the field shows the current zoom.
+    private func finishPercentEditing(commit: Bool) {
+        finishingPercent = true
+        if commit, percentEdited, !commitPercentText() { NSSound.beep() }
+        percentEdited = false
+        view.window?.makeFirstResponder(nil)
+        finishingPercent = false
+        if let shownPercent { percentField.stringValue = "\(shownPercent)%" }
     }
 
     @objc private func fitClicked(_ sender: Any?) {
         onZoomFit?()
+    }
+}
+
+extension NavigatorPanelViewController: NSTextFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        percentEdited = true
+    }
+
+    func control(_ control: NSControl, textView: NSTextView,
+                 doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            finishPercentEditing(commit: true)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            finishPercentEditing(commit: false)
+            return true
+        }
+        return false
+    }
+
+    /// Tab or a click away (Return and Escape end in `finishPercentEditing`):
+    /// a typed value is applied, and the field shows the current zoom.
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard !finishingPercent else { return }
+        if percentEdited { _ = commitPercentText() }
+        percentEdited = false
+        if let shownPercent { percentField.stringValue = "\(shownPercent)%" }
     }
 }

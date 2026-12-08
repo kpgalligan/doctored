@@ -4,8 +4,9 @@ import AppKit
 // `PixelReadout` reads too) and `PickerColor` (sRGB codes are the colour, HSB the field position,
 // Lab through `RasterLab` — the core's D50 Lab on the built-in sRGB profile, `dr_srgb_to_lab` /
 // `dr_lab_to_srgb`); the SB field, hue strip and new/current swatch drawn in `ColorProfile.sRGB`;
-// and the sheet, whose field actions are no-ops on an unchanged value and whose OK commits only a
-// changed colour, so an untouched eyedropped colour stays byte-exact.
+// and the sheet, whose field actions are no-ops on an unchanged value, whose hex field applies a
+// complete 6-digit value as it is typed (3 or 6 digits when its editing ends), and whose OK commits
+// only a changed colour, so an untouched eyedropped colour stays byte-exact.
 
 /// The Color Picker's model: which swatch of the pair it edits,
 /// the hexcone both the picker and the Info panel read HSB through, and the
@@ -133,12 +134,22 @@ struct PickerColor: Equatable {
         outOfGamut = !converted.inGamut
     }
 
-    /// `RRGGBB`, with or without "#"; false (nothing changed) for anything
-    /// else, an 8-digit value included — alpha is not the picker's.
-    mutating func setHex(_ text: String) -> Bool {
+    /// `text` as 6 uppercase digits: whitespace trimmed, one leading "#"
+    /// dropped, exactly 3 or 6 characters of 0-9 a-f A-F ("abc" → "AABBCC");
+    /// nil otherwise, an 8-digit value included — alpha is not the picker's.
+    static func canonicalHex(_ text: String) -> String? {
         var digits = text.trimmingCharacters(in: .whitespaces)
         if digits.hasPrefix("#") { digits.removeFirst() }
-        guard digits.count == 6,
+        guard digits.count == 3 || digits.count == 6,
+              digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        let six = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : digits
+        return six.uppercased()
+    }
+
+    /// `RRGGBB` or `RGB`, with or without "#" (`canonicalHex`); false
+    /// (nothing changed) for anything else.
+    mutating func setHex(_ text: String) -> Bool {
+        guard let digits = Self.canonicalHex(text),
               let parsed = TextLayer.color(fromHex: digits)?.usingColorSpace(.sRGB)
         else { return false }
         let code: (CGFloat) -> Int = { Int((min(max($0, 0), 1) * 255).rounded()) }

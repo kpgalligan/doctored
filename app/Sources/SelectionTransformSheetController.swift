@@ -135,10 +135,17 @@ final class SelectionTransformSheetController: NSViewController {
 
     @objc private func valueChanged(_ sender: Any?) { requestPreview() }
     @objc func applyClicked(_ sender: Any?) {
+        // End a typed value's edit while the sheet owns its renderer, so the cancel below
+        // drops the preview its action asks for.
+        view.window?.makeFirstResponder(nil)
         guard let parameters = try? parameters.validated() else { NSSound.beep(); return }
         renderer.cancel()
         dismiss(self)
         editor?.applySelectionTransform(capture, parameters: parameters)
     }
-    @objc func cancelClicked(_ sender: Any?) { renderer.cancel(); dismiss(self) }
+    @objc func cancelClicked(_ sender: Any?) {
+        view.window?.makeFirstResponder(nil)
+        renderer.cancel()
+        dismiss(self)
+    }
 }

@@ -283,6 +283,9 @@ final class RefineSelectionSheetController: NSViewController {
     }
 
     @objc func applyClicked(_ sender: Any?) {
+        // End a typed value's edit while the sheet owns its renderer, so the cancel below
+        // drops the preview its action asks for.
+        view.window?.makeFirstResponder(nil)
         guard let document else { dismiss(self); return }
         do {
             let output = selectedOutput
@@ -298,5 +301,9 @@ final class RefineSelectionSheetController: NSViewController {
         } catch { status.stringValue = error.localizedDescription; document.presentError(error) }
     }
 
-    @objc func cancelClicked(_ sender: Any?) { renderer.cancel(); dismiss(self) }
+    @objc func cancelClicked(_ sender: Any?) {
+        view.window?.makeFirstResponder(nil)
+        renderer.cancel()
+        dismiss(self)
+    }
 }

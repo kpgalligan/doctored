@@ -73,6 +73,9 @@ library.
   it by 8 pt below or beside it; a new window's default size adds that clearance (32 × 108 pt); the zoom ladder
   steps at most about 1.5× from 2 % to 3200 %; View ▸ Rulers keeps the canvas in place in every window, synced
   views included (`CenteringClipView.hold`, released by the next zoom or resize).
+- **Percentage field (2026-12)** — Return commits a value typed since the field took focus and hands the keyboard
+  to the window; Escape restores; Tab or a click away commits a typed value and nothing when nothing was typed;
+  the field follows every later zoom, one made while it has focus included.
 - **Draggable right panel**: `DS.panelWidthRange` 240…560, `ViewToolOptions.panelWidth` (default 304),
   `PanelDividerView` (7 pt grab band, 1 px line at x=3, added last to hit-test first). One
   `panelWidthConstraint` drives all tabs; `applyViewChrome()` is the single change path.

@@ -1585,6 +1585,21 @@ synced views of one document each anchor themselves. "ruler label ink" requires 
 the corner box to clip to their bounds, and no strip to draw ink past either end over 150
 one-point scroll steps.
 
+`field_commits.swift`'s six cases type into a field's own field editor and end an edit with the
+window's `makeFirstResponder(nil)`, as Tab or a click away does. "color range end editing"
+(one colour sampled first), "transform selection end editing" and "select and mask end editing"
+require Tolerance 40 and a horizontal move of 10 to reach the preview and Smooth 4 to move its
+slider when the edit ends, then a second value typed and left unended to do the same when Cancel,
+Apply and Cancel are pressed, the renderer holding no request right after the press (Select and
+Mask: no `onRender` either). "color picker hex live" requires 2e1a47 to set R/G/B 46/26/71 while
+it is typed, the text left as typed with the caret at its end, 2E1A4 and abc to change nothing
+until the edit ends and abc then to read AABBCC. "navigator percent return" requires Return on
+50 to zoom to 50 % and give the window the keyboard, the field to follow a later Zoom In, a zoom
+made while the field has focus untouched to survive the end of the edit, Escape on 75 to restore,
+the end of an edit of 200 to zoom to 200 %, and at 16.67 % Return or the end of an edit on an
+untouched field to change nothing. "contact sheet end editing" requires a cell width of 300 to
+change the summary when the edit ends.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

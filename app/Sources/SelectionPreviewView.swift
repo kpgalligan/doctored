@@ -47,6 +47,8 @@ func selectionSheetField(_ value: Double, identifier: String, target: AnyObject,
     field.identifier = NSUserInterfaceItemIdentifier(identifier)
     field.target = target
     field.action = action
+    // Tab or a click away sends the action too (set here, not left to the initialiser's default).
+    field.cell?.sendsActionOnEndEditing = true
     field.widthAnchor.constraint(equalToConstant: 82).isActive = true
     DSField.style(field)
     return field

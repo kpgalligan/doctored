@@ -266,6 +266,9 @@ final class ColorRangeSheetController: NSViewController {
         requestPreview()
     }
     @objc func applyClicked(_ sender: Any?) {
+        // End a typed value's edit while the sheet owns its renderer, so the cancel below
+        // drops the preview its action asks for.
+        view.window?.makeFirstResponder(nil)
         guard let parameters = try? parameters.validated() else { NSSound.beep(); return }
         let mode: SelectionCombineMode = [.replace, .add, .subtract, .intersect][max(0, modePopup.indexOfSelectedItem)]
         saveDialogOptions()
@@ -273,7 +276,11 @@ final class ColorRangeSheetController: NSViewController {
         dismiss(self)
         editor?.applyColorRange(capture, parameters: parameters, mode: mode)
     }
-    @objc func cancelClicked(_ sender: Any?) { renderer.cancel(); dismiss(self) }
+    @objc func cancelClicked(_ sender: Any?) {
+        view.window?.makeFirstResponder(nil)
+        renderer.cancel()
+        dismiss(self)
+    }
 
     /// The dialog's values for the next open; a disabled field left
     /// unparsable keeps its stored value.
