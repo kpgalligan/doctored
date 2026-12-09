@@ -12,6 +12,13 @@ import AppKit
 /// proxy takes the values unchanged. The Show Grid accessory lays an alignment grid over the
 /// canvas while the sheet is up (`LensGridOverlay.swift`) and adds no values.
 ///
+/// The nine rows sit under five headings, the signed ones with the word for each end, and each
+/// takes a typed value and arrow steps (`FilterSliderRows.swift`): whole units, Angle tenths of a
+/// degree. Auto Scale holds Scale, disabled, at the core's fill scale for the other values and
+/// the profile (`RasterLensCore.fillScale`, at the plane the kernel runs on); the params carry
+/// `auto_scale` rather than a scale, so the core resolves it at the plane each run (a proxy, the
+/// picture, a replay's photo) has.
+///
 /// The Lens Profile popup (v1-lensfun, `LensProfileAccessory`) picks a bundled Lensfun profile:
 /// Auto (the match for the document's EXIF camera and lens and the target's pixel size), None, or
 /// one lens. The params carry the resolved `profile` object; the recorded step carries `profile`
@@ -25,11 +32,28 @@ extension SliderSheetController {
             "distortion", "chromatic_red_cyan", "chromatic_blue_yellow", "vignette_amount",
             "vignette_midpoint", "vertical_perspective", "horizontal_perspective", "angle", "scale",
         ]
+        let autoScale = FilterCheckboxAccessory(
+            title: "Auto Scale", initial: false, identifier: "lens-correction.auto-scale",
+            toolTip: "Sets Scale to the smallest value that leaves no empty edge")
         let lens = LensProfileAccessory(document: document)
-        // The sliders' values, then the popup's index (the grid accessory adds none).
-        let profileIndex: ([Double]) -> Int = { $0.count > keys.count ? Int($0[keys.count]) : -1 }
+        let plane = document.lensPlaneSize
+        // The sliders' values, then Auto Scale's (1 ticked), then the popup's index (the grid
+        // accessory adds none).
+        let autoScaled: ([Double]) -> Bool = { $0.count > keys.count && $0[keys.count] != 0 }
+        let profileIndex: ([Double]) -> Int = { $0.count > keys.count + 1 ? Int($0[keys.count + 1]) : -1 }
+        // Angle in tenths of a degree, the rest whole. With Auto Scale the recorded step stores the
+        // flag, not the value, so a replay fills that picture's frame; the preview and Apply send
+        // the same flag and the core resolves it at the plane it runs on.
         let sliders: ([Double]) -> [String: Any] = { values in
-            Dictionary(uniqueKeysWithValues: zip(keys, values.map { Int($0.rounded()) }))
+            var result: [String: Any] = [:]
+            for (key, value) in zip(keys, values) {
+                result[key] = key == "angle" ? (value * 10).rounded() / 10 : Int(value.rounded())
+            }
+            if autoScaled(values) {
+                result.removeValue(forKey: "scale")
+                result["auto_scale"] = true
+            }
+            return result
         }
         let params: ([Double]) -> [String: Any] = { values in
             var result = sliders(values)
@@ -41,30 +65,47 @@ extension SliderSheetController {
             if let argument = lens.recordedArgument(at: profileIndex(values)) { result["profile"] = argument }
             return result
         }
+        // Scale while Auto Scale is ticked: the core's fill scale at the kernel's plane, or the
+        // slider's own value should the core refuse; unticked, the slider keeps its last value.
+        let fillScale: ([Double]) -> Double? = { values in
+            guard autoScaled(values) else { return nil }
+            let current = values.count > 8 ? values[8] : 100
+            guard let plane, let scale = try? RasterLensCore.fillScale(
+                params(values), width: plane.width, height: plane.height), scale > 0 else { return current }
+            return Double(scale)
+        }
         let amount: (Double) -> String = { readoutNumber($0, sign: .always) }
-        let slider: (String, Double, Double, Double, @escaping (Double) -> String) -> FilterSliderDescriptor = {
-            FilterSliderDescriptor(label: $0, min: $1, max: $2, initial: $3, isInteger: true, format: $4)
+        func row(_ label: String, _ min: Double, _ max: Double, _ initial: Double, heading: String? = nil,
+                 hints: (low: String, high: String)? = nil, pinned: (([Double]) -> Double?)? = nil,
+                 _ format: @escaping (Double) -> String) -> FilterSliderDescriptor {
+            FilterSliderDescriptor(label: label, min: min, max: max, initial: initial, isInteger: true,
+                                   step: 1, heading: heading, hints: hints, pinned: pinned, format: format)
         }
         return SliderSheetController(
             document: document, canvas: canvas,
             title: "Lens Correction", actionName: "Lens Correction",
             sliders: [
                 // Positive corrects barrel distortion (pulls the edges out); negative pincushion.
-                slider("Distortion:", -100, 100, 0, amount),
+                row("Distortion:", -100, 100, 0, heading: "Distortion",
+                    hints: ("Fix Pincushion", "Fix Barrel"), amount),
                 // Chromatic aberration: the red and blue channels' size against green's.
-                slider("Red/Cyan:", -100, 100, 0, amount),
-                slider("Blue/Yellow:", -100, 100, 0, amount),
+                row("Red/Cyan:", -100, 100, 0, heading: "Chromatic Aberration", amount),
+                row("Blue/Yellow:", -100, 100, 0, amount),
                 // Vignette: positive brightens the corners, the midpoint how far in it reaches.
-                slider("Vignette:", -100, 100, 0, amount),
-                slider("Midpoint:", 0, 100, 50, { String(format: "%.0f", $0.rounded()) }),
-                // Transform: negative Vertical widens the top, negative Horizontal the left.
-                slider("Vertical:", -100, 100, 0, amount),
-                slider("Horizontal:", -100, 100, 0, amount),
-                // Positive turns the picture counterclockwise.
-                slider("Angle:", -180, 180, 0, { readoutNumber($0) + "°" }),
-                slider("Scale:", 50, 150, 100, { String(format: "%.0f%%", $0.rounded()) }),
+                row("Vignette:", -100, 100, 0, heading: "Vignette", hints: ("Darken", "Lighten"), amount),
+                row("Midpoint:", 0, 100, 50, { String(format: "%.0f", $0.rounded()) }),
+                // Perspective: negative Vertical widens the top, negative Horizontal the left.
+                row("Vertical:", -100, 100, 0, heading: "Perspective",
+                    hints: ("Widen Top", "Widen Bottom"), amount),
+                row("Horizontal:", -100, 100, 0, hints: ("Widen Left", "Widen Right"), amount),
+                // Positive turns the picture counterclockwise; tenths of a degree across ±180.
+                FilterSliderDescriptor(label: "Angle:", min: -180, max: 180, initial: 0, isInteger: false,
+                                       step: 0.1, heading: "Transform",
+                                       hints: ("Clockwise", "Counterclockwise"),
+                                       format: { readoutNumber($0, places: 1) + "°" }),
+                row("Scale:", 50, 150, 100, pinned: fillScale, { String(format: "%.0f%%", $0.rounded()) }),
             ],
-            accessories: [lens, LensGridAccessory(canvas: canvas)],
+            accessories: [autoScale, lens, LensGridAccessory(canvas: canvas)],
             step: { values in .filter("lens_correction", recorded(values), target: target) },
             proxy: { values, _ in values },
             request: { ByteFilterRequest(op: "lens_correction", params: params($0)) },
@@ -72,6 +113,20 @@ extension SliderSheetController {
                 do { return try image.filterOp("lens_correction", params: params(values), control: control) ?? image }
                 catch { return nil }
             })
+    }
+}
+
+extension ImageDocument {
+    /// The pixel size Lens Correction's kernel runs at for this document's target: a saved
+    /// channel's, the canvas; otherwise the active layer's own size, or the canvas for a sizeless
+    /// layer. The Lens Profile's Auto match and Auto Scale's Scale are computed for it.
+    fileprivate var lensPlaneSize: (width: Int, height: Int)? {
+        guard let doc else { return nil }
+        if case .channel = planeEditTarget { return (doc.width, doc.height) }
+        if let layer = doc.layerInfo(activeLayerIndex), layer.width > 0, layer.height > 0 {
+            return (layer.width, layer.height)
+        }
+        return (doc.width, doc.height)
     }
 }
 
@@ -100,16 +155,8 @@ final class LensProfileAccessory: NSObject, FilterSheetAccessory {
     private var matches: [Int: LensProfileMatch] = [:]
 
     init(document: ImageDocument) {
-        let doc = document.doc
-        identity = doc?.lensIdentity ?? LensIdentity()
-        let layer = doc?.layerInfo(document.activeLayerIndex)
-        if let layer, layer.width > 0, layer.height > 0 {
-            dimensions = (layer.width, layer.height)
-        } else if let doc {
-            dimensions = (doc.width, doc.height)
-        } else {
-            dimensions = nil
-        }
+        identity = document.doc?.lensIdentity ?? LensIdentity()
+        dimensions = document.lensPlaneSize
         let auto = try? LensProfileMatch.resolve(identity, .auto, all: true, dimensions: dimensions)
         let autoTitle = auto?.profile != nil ? auto?.selected.map { "Auto \u{2014} \($0.model)" } : nil
         popup.addItem(withTitle: autoTitle ?? "Auto \u{2014} no match")

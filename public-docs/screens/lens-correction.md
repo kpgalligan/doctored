@@ -14,7 +14,11 @@ draws on the canvas while the dialog is open.
 
 ## sheet
 
-The Lens Correction dialog: Distortion, Red/Cyan, Blue/Yellow and Vignette at +0, Midpoint at 50,
-Vertical and Horizontal at +0, Angle 0° and Scale 100%, each a slider with its value. Lens Profile
-reads None, with the line No lens profile. under it, and Show Grid is checked. The note one undo
-step sits beside Cancel and Apply.
+The Lens Correction dialog, its sliders under five headings: Distortion (Distortion at +0, its
+ends marked Fix Pincushion and Fix Barrel), Chromatic Aberration (Red/Cyan and Blue/Yellow at
++0), Vignette (Vignette at +0 between Darken and Lighten, Midpoint at 50), Perspective (Vertical
+at +0 between Widen Top and Widen Bottom, Horizontal at +0 between Widen Left and Widen Right)
+and Transform (Angle 0.0° between Clockwise and Counterclockwise, Scale 100%). Each slider's
+value is an editable field beside it. Auto Scale is unchecked, Lens Profile reads None, with the
+line No lens profile. under it, and Show Grid is checked. The note one undo step sits beside
+Cancel and Apply.

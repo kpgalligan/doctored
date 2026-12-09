@@ -2270,6 +2270,28 @@ at the defaults (0°, 15 %, 25 %), at Angle 30 through its slider, and at Focus 
 with a mouse-down at (0.5, 0.35) handed to the well. Radial Blur's well on the same layer must have
 no overlay outside the cross.
 
+`lens_correction_sheet.swift`: Filters ▸ Lens Correction…'s rows, every control driven through its
+own action or the field editor (`makeFirstResponder(field)`, then the editor's `insertText` or
+`doCommand(by:)`, and `makeFirstResponder(nil)` to end an edit). "lens auto scale" sets Vertical
+−50 on a 400 × 300 layer at 8 and at 16 bits, ticks `lens-correction.auto-scale` and requires the
+Scale slider at 115 (⌈100 + 0.4 · 50 · 299 / 400⌉, the core test's closed form) and disabled, with
+its `slider-value.Scale:` field disabled and reading "115%"; unticked, Scale is enabled at 115;
+ticked again, Apply must be one "Lens Correction" step recording `apply_filter` `lens_correction`
+with `auto_scale` true and no `scale`, every border pixel of the layer opaque and no alert.
+"lens typed values" on an 8-bit 320 × 240 layer types "0.5" into Angle (0.5, "0.5°"), steps it
+with `moveUp:` (0.6) and `moveUpAndModifySelection:` (1.6); types "−50" (U+2212), "abc" (no
+change) and "500" (100, "+100") into Vertical; makes Distortion's field first responder with
+nothing typed, moves its slider to 40 by its action and requires the editor to read "+40" and the
+slider to keep 40 when editing ends; then types "2.5" into Angle, moves Distortion by its action
+and requires Angle's editor to keep "2.5", and Apply, with that edit still open, to record angle
+2.5, distortion 40 and vertical_perspective 100. "lens sheet groups" opens the sheet on an 8-bit
+and a 16-bit 320 × 240 picture with no EXIF and requires the five headings (DISTORTION, CHROMATIC
+ABERRATION, VIGNETTE, PERSPECTIVE, TRANSFORM) in order, each above its group's first label; the
+ten end words under their sliders' ends; every row's label and readout within 3 pt of its
+slider's centre line; `view.fittingSize.height` at most 668 pt (printed as `INFO: lens correction
+sheet <depth> <w> × <h> pt`); and `DemoDriverTargets.slide(.slider(label), …)` resolving all nine
+labels with Auto Scale off.
+
 `picker_wells.swift`: "picker wells" runs twelve parts, each on its own fixture, and names every
 part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a
 Layer Style swatch's `picker` (read by reflection) to be set, and fails without clicking otherwise,

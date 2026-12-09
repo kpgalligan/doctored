@@ -7,9 +7,14 @@
 //! vignette oracle is an independent IEC 61966-2-1 sRGB transfer pair. The
 //! fold threshold is the test's own, r² = 1/(3·0.08) for Distortion 100. The
 //! cancel case parks the worker at a checkpoint taken from a fresh twin's own
-//! report log, so nothing depends on timing.
+//! report log, so nothing depends on timing. Auto Scale's oracles are closed
+//! forms written here from the same map (a pure perspective's far corner, a
+//! pure angle's rotated corners), the render's own alpha at the answer and one
+//! percent below it, and the fold case's poly3 slope `1 − k1 + 3·k1·r²`.
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba, dr_string_free};
-use doctored_core::ffi_filters::{dr_image_filter_op, dr_image_filter_op_scratch_bytes};
+use doctored_core::ffi_filters::{
+    dr_image_filter_op, dr_image_filter_op_scratch_bytes, dr_lens_correction_fill_scale,
+};
 use doctored_core::ffi_jobs::{dr_job_control_create, dr_job_control_free};
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
@@ -558,6 +563,24 @@ fn null_arguments_are_tolerated() {
     };
     assert_eq!(bytes, 0);
     unsafe { dr_image_free(img) };
+    // The fill scale: NULL params are `{}`, which moves nothing (100); a zero
+    // side is 0 with no error; a NULL `err_out` takes no message.
+    let mut err: *mut c_char = ptr::null_mut();
+    assert_eq!(
+        unsafe { dr_lens_correction_fill_scale(ptr::null(), 64, 48, &mut err) },
+        100
+    );
+    assert!(err.is_null());
+    assert_eq!(
+        unsafe { dr_lens_correction_fill_scale(ptr::null(), 0, 48, &mut err) },
+        0
+    );
+    assert!(err.is_null());
+    let bad = CString::new(r#"{"radius":3}"#).unwrap();
+    assert_eq!(
+        unsafe { dr_lens_correction_fill_scale(bad.as_ptr(), 64, 48, ptr::null_mut()) },
+        0
+    );
 }
 
 #[test]
@@ -661,4 +684,302 @@ fn the_vignette_reports_progress_row_by_row() {
         );
     }
     unsafe { dr_image_free(img as *mut DrImage) };
+}
+
+/// `dr_lens_correction_fill_scale` of `params` on a `w`×`h` plane: `(scale,
+/// message)`, the message empty when no error was written.
+fn fill_scale(params: &Value, w: u32, h: u32) -> (u32, String) {
+    let text = CString::new(params.to_string()).unwrap();
+    let mut err: *mut c_char = ptr::null_mut();
+    let scale = unsafe { dr_lens_correction_fill_scale(text.as_ptr(), w, h, &mut err) };
+    let message = if err.is_null() {
+        String::new()
+    } else {
+        let m = unsafe { CStr::from_ptr(err) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { dr_string_free(err) };
+        m
+    };
+    (scale, message)
+}
+
+fn filled(params: &Value, w: u32, h: u32) -> u32 {
+    let (scale, message) = fill_scale(params, w, h);
+    assert!(message.is_empty(), "{params}: {message}");
+    scale
+}
+
+/// `exact` rounded up, required to be at least 0.01 from a whole number on
+/// either side, so the core's arithmetic cannot land on the other integer.
+fn ceil_clear(exact: f64, what: &str) -> u32 {
+    let fraction = exact - exact.floor();
+    assert!(
+        (0.01..=0.99).contains(&fraction),
+        "{what}: {exact} is too close to a whole percent"
+    );
+    exact.ceil() as u32
+}
+
+/// An opaque plate with structure in every channel.
+fn opaque(w: u32, h: u32) -> Vec<u8> {
+    (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            [
+                ((x * 7 + y * 3) % 256) as u8,
+                ((x * 5 + y * 11 + 80) % 256) as u8,
+                ((x + y * 13 + 160) % 256) as u8,
+                255,
+            ]
+        })
+        .collect()
+}
+
+/// `params` with `key` set to `value`.
+fn with(params: &Value, key: &str, value: Value) -> Value {
+    let mut p = params.clone();
+    p[key] = value;
+    p
+}
+
+/// A pure perspective's far corner sets the scale: at `s/100` the bottom
+/// (top) corner's `d = 1 − 0.004·|v|·(H/2 − 0.5)/(R·s)` makes the source
+/// `(corner offset)/(s·d)`, inside exactly when `s·d ≥ 1`, so the fill is
+/// `⌈100 + 0.4·|v|·(H − 1)/max(W, H)⌉` (W − 1 for Horizontal). A pure angle
+/// θ turns the corner `(a, b)` (a = W/2 − 0.5, b = H/2 − 0.5) to
+/// `(a cos θ − b sin θ, …)/s`, inside when `s ≥ (a|cos| + b|sin|)/a` and
+/// `s ≥ (a|sin| + b|cos|)/b`.
+#[test]
+fn auto_scale_closed_forms_through_the_export() {
+    let perspective = |v: f64, along: u32, w: u32, h: u32| {
+        100.0 + 0.4 * v.abs() * f64::from(along - 1) / f64::from(w.max(h))
+    };
+    for (w, h, v) in [
+        (2250_u32, 1500_u32, -50.0),
+        (2250, 1500, -55.0),
+        (600, 400, 70.0),
+        (400, 600, -30.0),
+    ] {
+        let params = json!({"vertical_perspective": v});
+        let wanted = ceil_clear(perspective(v, h, w, h), &params.to_string());
+        assert_eq!(filled(&params, w, h), wanted, "{params} on {w}x{h}");
+    }
+    // The issue's own hand measurements on the 2250 x 1500 photo.
+    assert_eq!(
+        filled(&json!({"vertical_perspective": -50}), 2250, 1500),
+        114
+    );
+    assert_eq!(
+        filled(&json!({"vertical_perspective": -55}), 2250, 1500),
+        115
+    );
+    for (w, h, v) in [(600_u32, 400_u32, 33.0), (400, 600, -50.0)] {
+        let params = json!({"horizontal_perspective": v});
+        let wanted = ceil_clear(perspective(v, w, w, h), &params.to_string());
+        assert_eq!(filled(&params, w, h), wanted, "{params} on {w}x{h}");
+    }
+    for (w, h, angle) in [
+        (600_u32, 400_u32, 5.0_f64),
+        (600, 400, -12.5),
+        (300, 300, 45.0),
+    ] {
+        let (a, b) = (f64::from(w) / 2.0 - 0.5, f64::from(h) / 2.0 - 0.5);
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        let exact = 100.0 * ((a * cos + b * sin) / a).max((a * sin + b * cos) / b);
+        let params = json!({"angle": angle});
+        let wanted = ceil_clear(exact, &params.to_string());
+        assert_eq!(filled(&params, w, h), wanted, "{params} on {w}x{h}");
+    }
+}
+
+/// The answer leaves every pixel of an opaque plate opaque, one percent less
+/// leaves a border pixel short of opaque, and `auto_scale` renders exactly
+/// the answer's scale.
+#[test]
+fn auto_scale_fills_the_frame_and_one_percent_less_does_not() {
+    let (w, h) = (640_u32, 480_u32);
+    let n = (w * h) as usize;
+    let src = opaque(w, h);
+    let border = |x: u32, y: u32| x == 0 || y == 0 || x == w - 1 || y == h - 1;
+    for params in [
+        json!({"distortion": -50, "vertical_perspective": -40, "angle": 2.5}),
+        json!({"distortion": 60, "horizontal_perspective": 35, "angle": -7.3}),
+        json!({"vertical_perspective": 45, "horizontal_perspective": -30,
+            "chromatic_red_cyan": -100, "chromatic_blue_yellow": -100}),
+        json!({"distortion": -30, "angle": 12.5, "chromatic_red_cyan": 100,
+            "chromatic_blue_yellow": -100}),
+    ] {
+        let s = filled(&params, w, h);
+        assert!((51..150).contains(&s), "{params}: {s}");
+        let at = filter(w, h, &src, &with(&params, "scale", json!(s)));
+        assert!(
+            at.chunks_exact(4).all(|p| p[3] == 255),
+            "{params}: scale {s} leaves a pixel short of opaque"
+        );
+        let below = filter(w, h, &src, &with(&params, "scale", json!(s - 1)));
+        let short = (0..n)
+            .filter(|&i| border(i as u32 % w, i as u32 / w) && below[i * 4 + 3] < 255)
+            .count();
+        assert!(short > 0, "{params}: scale {} is still opaque", s - 1);
+        let auto = filter(w, h, &src, &with(&params, "auto_scale", json!(true)));
+        assert!(auto == at, "{params}: auto_scale differs from scale {s}");
+    }
+}
+
+/// Auto Scale with nothing else is the exact bypass and plans nothing; beside
+/// a vignette it is the vignette alone; `{}` fills at 100.
+#[test]
+fn auto_scale_alone_is_the_exact_bypass() {
+    let (w, h) = (48_u32, 36_u32);
+    let img = image(w, h, &plate(w, h));
+    let (out, message) = run(img, r#"{"auto_scale":true}"#, ptr::null(), (w * h) as usize);
+    assert!(out.is_none() && message.is_empty(), "{message}");
+    let (name, text) = (
+        CString::new("lens_correction").unwrap(),
+        CString::new(r#"{"auto_scale":true}"#).unwrap(),
+    );
+    let mut err: *mut c_char = ptr::null_mut();
+    let plan =
+        unsafe { dr_image_filter_op_scratch_bytes(img, name.as_ptr(), text.as_ptr(), &mut err) };
+    assert!(err.is_null() && plan == 0, "plan {plan}");
+    unsafe { dr_image_free(img) };
+    let vignette = filter(w, h, &plate(w, h), &json!({"vignette_amount": 20}));
+    let auto = filter(
+        w,
+        h,
+        &plate(w, h),
+        &json!({"vignette_amount": 20, "auto_scale": true}),
+    );
+    assert!(
+        auto == vignette,
+        "auto_scale moved a vignette-only correction"
+    );
+    assert_eq!(filled(&json!({}), w, h), 100);
+}
+
+/// At 16 bits, through the selected edit, Auto Scale renders exactly the
+/// answer's scale.
+#[test]
+fn auto_scale_at_16_bits_is_the_answer_s_scale() {
+    let (w, h) = (160_u32, 120_u32);
+    let wide: Vec<[u16; 4]> = opaque(w, h)
+        .chunks_exact(4)
+        .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
+        .collect();
+    let d = doc16(w, h, wide);
+    let coverage = vec![65535_u16; (w * h) as usize];
+    let base = json!({"vertical_perspective": -30, "angle": 4, "distortion": -20});
+    let s = filled(&base, w, h);
+    assert!(s > 100, "{base}: {s}");
+    let render = |params: Value| {
+        let edit = SelectedEdit::parse(
+            &json!({"layer":0,"op":"lens_correction","params":params.clone()}).to_string(),
+        )
+        .unwrap();
+        d.selected_edit(&edit, &coverage, REFERENCE_WORKING_BYTES, 0, None)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{params}: no change at 16 bits"))
+            .layer_source(0)
+            .unwrap()
+            .to_rgba16()
+            .unwrap()
+    };
+    let auto = render(with(&base, "auto_scale", json!(true)));
+    let fixed = render(with(&base, "scale", json!(s)));
+    assert!(
+        auto == fixed,
+        "auto_scale differs from scale {s} at 16 bits"
+    );
+    assert!(
+        fixed.iter().all(|p| p[3] == 65535),
+        "scale {s} leaves a pixel short of opaque at 16 bits"
+    );
+}
+
+/// The fold case's profile: poly3 k1 −0.3 with no crop, aspect or centre
+/// terms, so a plane's radius is in half its shorter side.
+fn fold_profile() -> Value {
+    json!({
+        "id": "fold lens", "crop_factor": 1.0, "calibration_crop_factor": 1.0,
+        "aspect_ratio": 1.0, "center": [0.0, 0.0], "focal_length": 35.0,
+        "f_number": null, "subject_distance": null,
+        "distortion": {"model": "poly3", "k1": -0.3}, "tca": null, "vignetting": null,
+    })
+}
+
+/// A profile whose fold lies inside the frame: the poly3 source radius
+/// `r(1.3 − 0.3 r²)` turns back where its slope `1.3 − 0.9 r² ≤ 0`, r² ≥ 13/9.
+/// Ignoring the fold the border's sources are inside from Scale 57, but the
+/// corners are past the fold until 117.
+#[test]
+fn auto_scale_respects_the_profile_fold() {
+    let w = 96_u32;
+    let k1 = -0.3;
+    let corner_r2 = |s: f64| {
+        let r = 47.5 * 2.0_f64.sqrt() / 48.0 / (s / 100.0);
+        r * r
+    };
+    let past_fold = |s: f64| 1.0 - k1 + 3.0 * k1 * corner_r2(s) <= 0.0;
+    assert!(past_fold(116.0) && !past_fold(117.0));
+    let params = json!({"profile": fold_profile()});
+    assert_eq!(filled(&params, w, w), 117);
+    let below = filter(w, w, &opaque(w, w), &with(&params, "scale", json!(116)));
+    assert_eq!(below[3], 0, "the top-left corner at 116 is past the fold");
+    let at = filter(w, w, &opaque(w, w), &with(&params, "scale", json!(117)));
+    assert!(
+        at.chunks_exact(4).all(|p| p[3] == 255),
+        "117 fills the frame"
+    );
+}
+
+/// The profile with Auto Scale and every slider at its default: the trial
+/// lens runs its own Scale, so the answer is the fold case's 117 and the
+/// render is `scale: 117`'s.
+#[test]
+fn auto_scale_profile_only() {
+    let w = 96_u32;
+    let params = json!({"auto_scale": true, "profile": fold_profile()});
+    assert_eq!(filled(&params, w, w), 117);
+    let src = opaque(w, w);
+    let auto = filter(w, w, &src, &params);
+    let fixed = filter(
+        w,
+        w,
+        &src,
+        &json!({"scale": 117, "profile": fold_profile()}),
+    );
+    assert!(
+        auto == fixed,
+        "auto_scale with a profile differs from scale 117"
+    );
+}
+
+#[test]
+fn auto_scale_refuses_by_name() {
+    let (w, h) = (4_u32, 3_u32);
+    let img = image(w, h, &[128; 48]);
+    for (params, wanted) in [
+        (
+            json!({"auto_scale": true, "scale": 110}),
+            "lens_correction takes scale or auto_scale, not both",
+        ),
+        (json!({"auto_scale": 1}), "auto_scale must be true or false"),
+    ] {
+        let (out, message) = run(img, &params.to_string(), ptr::null(), 12);
+        assert!(out.is_none(), "{params} was accepted");
+        assert_eq!(message, wanted, "{params}");
+        assert_eq!(fill_scale(&params, 64, 48), (0, wanted.to_string()));
+    }
+    unsafe { dr_image_free(img) };
+    assert_eq!(
+        fill_scale(&json!({"radius": 3}), 64, 48),
+        (0, "unexpected lens_correction parameter radius".to_string())
+    );
+    // Off, the flag is accepted beside Scale, and the answer reads neither.
+    assert_eq!(
+        filled(&json!({"auto_scale": false, "scale": 110}), 64, 48),
+        100
+    );
 }

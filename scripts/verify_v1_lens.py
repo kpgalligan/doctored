@@ -25,6 +25,10 @@ At 8 and 16 bits:
   ramp at the mapped point (TCA per channel, with a distortion so the
   sub-level lateral shift of a 128-px plate is not the only change); Scale 70
   leaves the corners transparent.
+- AUTO SCALE: `vertical_perspective: -50, auto_scale: true` changes the ramp
+  and equals a twin at `scale: 115` (the far corner's closed form) at sparse
+  samples, the four corners and a border ring, all opaque; `auto_scale:
+  "true"` is accepted; `auto_scale` with `scale` is refused with no step.
 - VIGNETTE: every sampled pixel is the IEC sRGB light-linear gain of
   2^(0.02 * amount * fraction^(4^((midpoint - 50)/50))) applied to the ramp.
 - UNDO: one history step; `undo` restores the ramp.
@@ -300,6 +304,38 @@ def perspective(app, depth, folder):
                          150)[1]
 
 
+def auto_scale(app, depth, folder):
+    """Auto Scale fills the frame Vertical -50 empties. On the ramp the far
+    (bottom) corner sets it: ceil(100 + 0.4 * 50 * (H - 1) / max(W, H)) = 115,
+    the core test's closed form, so the flag renders exactly a twin at 115."""
+    fill = math.ceil(100 + 0.4 * 50 * (H - 1) / max(W, H))
+    document = opened(app, ramp_png(folder, f'auto-scale-{depth}'), depth)
+    twin = opened(app, ramp_png(folder, f'auto-scale-twin-{depth}'), depth)
+    typed = opened(app, ramp_png(folder, f'auto-scale-string-{depth}'), depth)
+    start = cursor(app, document)
+    reply = lens(app, document, vertical_perspective=-50, auto_scale=True)
+    assert reply['changed'] is True, reply
+    assert cursor(app, document) == start + 1, 'one history step'
+    assert lens(app, twin, vertical_perspective=-50, scale=fill)['changed'] is True
+    assert lens(app, typed, vertical_perspective=-50, auto_scale='true')['changed'] is True
+    corners = [(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)]
+    ring = ([(x, y) for x in range(0, W, 3) for y in (0, H - 1)]
+            + [(x, y) for y in range(0, H, 3) for x in (0, W - 1)])
+    points = sparse(5) + corners + ring
+    for x, y in points:
+        got = levels(app, document, x, y, depth)
+        assert got == levels(app, twin, x, y, depth), ('auto_scale differs from scale', fill, x, y)
+        assert round(got[3]) == 255, ('a transparent pixel', x, y, got)
+    for x, y in corners:
+        assert levels(app, typed, x, y, depth) == levels(app, twin, x, y, depth), ('"true"', x, y)
+    held = cursor(app, document)
+    refused = app.refused('apply_filter', 'lens_correction takes scale or auto_scale, not both',
+                          document_id=document, filter='lens_correction', vertical_perspective=-50,
+                          auto_scale=True, scale=110)
+    assert cursor(app, document) == held, 'a refusal leaves no step'
+    return dict(fill=fill, samples=len(points), refused=refused[:80])
+
+
 def vignette(app, depth, folder):
     document = opened(app, ramp_png(folder, f'vignette-{depth}'), depth)
     params = dict(vignette_amount=80, vignette_midpoint=30)
@@ -485,6 +521,7 @@ def main():
             run(f'distort {depth}-bit', lambda: distort(app, depth, output))
             run(f'tca {depth}-bit', lambda: tca(app, depth, output))
             run(f'perspective {depth}-bit', lambda: perspective(app, depth, output))
+            run(f'auto scale {depth}-bit', lambda: auto_scale(app, depth, output))
             run(f'vignette {depth}-bit', lambda: vignette(app, depth, output))
             run(f'undo {depth}-bit', lambda: undo(app, depth, output))
             run(f'replay {depth}-bit', lambda: replay(app, depth, output))

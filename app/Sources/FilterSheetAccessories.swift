@@ -3,7 +3,7 @@ import AppKit
 // The `SpatialKernel` route is `dr_image_filter_op` at 8 bits and the selected filter at 16.
 
 /// The non-slider controls a `SliderSheetController` can carry under its grid:
-/// a choice popup, an integer field, a note and Radial Blur's centre
+/// a choice popup, an integer field, a checkbox, a note and Radial Blur's centre
 /// picker (whose well draws Tilt-Shift's band when given one). Each row lines up
 /// with the slider grid's 106 pt label column, and each reports its values as
 /// Doubles appended after the sliders' mapped values (a note reports none), so a
@@ -90,6 +90,28 @@ final class FilterIntegerFieldAccessory: NSObject, FilterSheetAccessory, NSTextF
         value = clamped
         onChange?()
     }
+}
+
+/// A checkbox in the slider column; its value is 1 when ticked, else 0.
+final class FilterCheckboxAccessory: NSObject, FilterSheetAccessory {
+    let view: NSView
+    var onChange: (() -> Void)?
+    private let checkbox: NSButton
+
+    init(title: String, initial: Bool, identifier: String, toolTip: String?) {
+        checkbox = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        checkbox.state = initial ? .on : .off
+        checkbox.setAccessibilityIdentifier(identifier)
+        checkbox.toolTip = toolTip
+        view = accessoryRow("", checkbox)
+        super.init()
+        checkbox.target = self
+        checkbox.action = #selector(toggled(_:))
+    }
+
+    var values: [Double] { [checkbox.state == .on ? 1 : 0] }
+
+    @objc private func toggled(_ sender: Any?) { onChange?() }
 }
 
 /// A muted note under the sliders; it reports no value.

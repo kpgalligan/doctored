@@ -308,7 +308,7 @@ Detail belongs in the source file's own header comment.
 - `lens_model.rs` — the radial lens model RAW development and Lens Correction share, plus Lensfun's poly3/poly5/ptlens, TCA and pa models as `LensProfile`.
 - `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching and interpolation to a profile JSON. No pixel work.
 - `lens_interp.rs` — `lens_db`'s interpolation of a Lensfun lens's distortion, TCA and pa rows at a focal length, f-number and distance.
-- `sampling_lens.rs` — Lens Correction: distortion, chromatic aberration, vignette, perspective/angle/scale, a Lensfun profile; a `SpatialKernel` arm.
+- `sampling_lens.rs` — Lens Correction: distortion, chromatic aberration, vignette, perspective/angle/scale, a Lensfun profile, Auto Scale's fill scale; a `SpatialKernel` arm.
 - `sampling_presence.rs` / `sampling_dehaze.rs` — Presence: Texture, Clarity and Dehaze over the guided-filter base; a `SpatialKernel` arm; float rule D.
 - `sampling_smart_sharpen.rs` — Smart Sharpen: Reduce Noise, the blur to remove (Gaussian, lens disc, motion line), USM combine, tonal fades, lens halo projection; float rule.
 - `develop_filter_masks.rs` — Develop Filter masks: ordered locals over the globals via RAW-local coverage, range, `DevelopFilter` and detail; boxed arm.

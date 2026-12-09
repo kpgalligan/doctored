@@ -50,7 +50,7 @@ use crate::rng::SplitMix64;
 use crate::sampling_develop_filter::{DevelopFilter, DEVELOP_FILTER_KEYS};
 use crate::sampling_gaussian::destructive_work_cap;
 use crate::sampling_gaussian_fast::{self as fast, LEGACY_FAST_SIGMA};
-use crate::sampling_lens::LensCorrection;
+use crate::sampling_lens::{LensCorrection, SCALE_MAX, SCALE_MIN};
 use crate::sampling_offset::OffsetEdge;
 use crate::sampling_presence::Presence;
 use crate::sampling_radial::{RadialMethod, RadialQuality};
@@ -174,6 +174,7 @@ impl SelectedFilter {
                 "horizontal_perspective",
                 "angle",
                 "scale",
+                "auto_scale",
                 "profile",
             ],
             "presence" => &["texture", "clarity", "dehaze"],
@@ -397,24 +398,32 @@ impl SelectedFilter {
             }),
             // Lens Correction's sliders: −100…100 each, the vignette midpoint
             // 0…100, the angle in degrees (positive turns the picture
-            // counterclockwise), the scale in percent.
-            "lens_correction" => Self::Spatial(SpatialKernel::LensCorrection(LensCorrection {
-                distortion: number("distortion", 0., -100., 100.)?,
-                chromatic_red_cyan: number("chromatic_red_cyan", 0., -100., 100.)?,
-                chromatic_blue_yellow: number("chromatic_blue_yellow", 0., -100., 100.)?,
-                vignette_amount: number("vignette_amount", 0., -100., 100.)?,
-                vignette_midpoint: number("vignette_midpoint", 50., 0., 100.)?,
-                vertical_perspective: number("vertical_perspective", 0., -100., 100.)?,
-                horizontal_perspective: number("horizontal_perspective", 0., -100., 100.)?,
-                angle: number("angle", 0., -180., 180.)?,
-                scale: number("scale", 100., 50., 150.)?,
-                // A resolved Lensfun profile (`dr_lens_match`'s `profile`),
-                // strict: `LensProfile::from_json` names what it refuses.
-                profile: p
-                    .get("profile")
-                    .map(crate::lens_model::LensProfile::from_json)
-                    .transpose()?,
-            })),
+            // counterclockwise), the scale in percent, or Auto Scale, which
+            // the kernel resolves at the plane it runs on (so never both).
+            "lens_correction" => {
+                let auto_scale = flag("auto_scale")?;
+                if auto_scale && p.contains_key("scale") {
+                    return Err("lens_correction takes scale or auto_scale, not both".into());
+                }
+                Self::Spatial(SpatialKernel::LensCorrection(LensCorrection {
+                    distortion: number("distortion", 0., -100., 100.)?,
+                    chromatic_red_cyan: number("chromatic_red_cyan", 0., -100., 100.)?,
+                    chromatic_blue_yellow: number("chromatic_blue_yellow", 0., -100., 100.)?,
+                    vignette_amount: number("vignette_amount", 0., -100., 100.)?,
+                    vignette_midpoint: number("vignette_midpoint", 50., 0., 100.)?,
+                    vertical_perspective: number("vertical_perspective", 0., -100., 100.)?,
+                    horizontal_perspective: number("horizontal_perspective", 0., -100., 100.)?,
+                    angle: number("angle", 0., -180., 180.)?,
+                    scale: number("scale", 100., SCALE_MIN, SCALE_MAX)?,
+                    auto_scale,
+                    // A resolved Lensfun profile (`dr_lens_match`'s `profile`),
+                    // strict: `LensProfile::from_json` names what it refuses.
+                    profile: p
+                        .get("profile")
+                        .map(crate::lens_model::LensProfile::from_json)
+                        .transpose()?,
+                }))
+            }
             // Presence's three amounts are −100…100 each and 0 is off; all
             // three at 0 are the identity.
             "presence" => Self::Spatial(SpatialKernel::Presence(Presence {

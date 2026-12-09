@@ -31,7 +31,7 @@ enum SelectedAdjustment {
         var result = parameters
         for (key, value) in parameters {
             guard let text = value as? String else { continue }
-            if key == "high_contrast", text == "true" || text == "false" { result[key] = text == "true" }
+            if key == "high_contrast" || key == "auto_scale", text == "true" || text == "false" { result[key] = text == "true" }
             else if key == "seed", let integer = Int64(text) { result[key] = integer }
             else if key == "seed", let integer = UInt64(text) { result[key] = integer }
             else if key.hasSuffix("_color") { continue }

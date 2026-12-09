@@ -321,3 +321,44 @@ pub unsafe extern "C" fn dr_image_filter_op_scratch_bytes(
         )
     }
 }
+
+/// Lens Correction's Auto Scale: `sampling_lens::LensCorrection::fill_scale`
+/// for a `width` × `height` plane under `params_json`, `dr_image_filter_op`'s
+/// `lens_correction` object (NULL means `{}`), parsed and refused as there;
+/// the answer does not depend on `scale` or `auto_scale`. A zero `width` or
+/// `height` returns 0 with no error, before the parameters are read; a refusal
+/// returns 0 with the message through `err_out`.
+///
+/// # Safety
+/// `params_json` must be NULL or a valid NUL-terminated C string; `err_out`
+/// must be NULL or point to writable storage. Free the message with
+/// dr_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn dr_lens_correction_fill_scale(
+    params_json: *const std::ffi::c_char,
+    width: u32,
+    height: u32,
+    err_out: *mut *mut std::ffi::c_char,
+) -> u32 {
+    unsafe {
+        crate::ffi_util::fallible_op(
+            err_out,
+            "computing a lens correction fill scale",
+            0,
+            || {
+                if width == 0 || height == 0 {
+                    return Ok(0);
+                }
+                let params = filter_params(params_json, filter_params_cap("lens_correction"))?;
+                let crate::selected_filter::SelectedFilter::Spatial(
+                    crate::ops_spatial::SpatialKernel::LensCorrection(lens),
+                ) = crate::selected_filter::SelectedFilter::parse("lens_correction", &params)?
+                else {
+                    return Err("lens_correction parsed as another filter".into());
+                };
+                Ok(lens.fill_scale((width, height)))
+            },
+            |scale| scale,
+        )
+    }
+}

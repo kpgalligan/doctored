@@ -248,7 +248,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+FaceParts.swift` — the MCP mirrors `inspect_faces` and `select_face_parts`, their facts and `facePartsCatalog`.
 - `AgentServer+LensProfiles.swift` — v1-lensfun's `list_lens_profiles`, its facts, and `lensProfileArguments` (`apply_filter`'s `profile`).
 - `DoctoredCore+Landmarks.swift` — `RasterLandmarkCore.coverage`, the only `dr_landmark_coverage` call (landmark loops to u16 coverage).
-- `DoctoredCore+LensProfile.swift` — `RasterLensCore`, the only `dr_lens_exif_identity` and `dr_lens_match` calls (v1-lensfun).
+- `DoctoredCore+LensProfile.swift` — `RasterLensCore`, the only `dr_lens_exif_identity`, `dr_lens_match` and `dr_lens_correction_fill_scale` calls (v1-lensfun, Auto Scale).
 - `EditorViewController+SelectSimilar.swift` / `AgentServer+SelectSimilar.swift` — Select ▸ Grow (contiguous) and Select ▸ Similar, colour-based, distinct from Modify ▸ Expand (`growSelection:`).
 - `LayerMask.swift` — independent mask placement, linking, density and feather values; shared UI/MCP capture, admission and central mutation.
 - `SelectionRefinement.swift` / `NativeSelectionRefinement.swift` — Select and Mask's parameters, capture and one `apply` (edge stage, four coverage stages, four outputs); the typed twin.
@@ -548,10 +548,11 @@ Detail belongs in the source file's own header comment.
 - `NoiseSheets.swift` — Filters ▸ Noise ▸ Reduce Noise…, Dust & Scratches… and Add Grain…: `SliderSheetController` factories over the core's filter kernels, selection-scoped.
 - `BlurSheets.swift` — Filters ▸ Blur ▸ Gaussian, Box, Radial and Surface Blur…: `SliderSheetController` factories over the one core kernel `RasterImage.filterOp`.
 - `OtherFilterSheets.swift` — Filters ▸ Other ▸ Offset…: one core kernel, within the FRAME, with Set to Transparent/Background, Repeat Edge Pixels or Wrap Around.
-- `FilterSheetAccessories.swift` / `FilterFrame.swift` — a slider sheet's popup, integer, note and centre rows (Tilt-Shift's band); the FRAME and Offset's one translation of its recorded arguments.
+- `FilterSheetAccessories.swift` / `FilterFrame.swift` — a slider sheet's popup, integer, checkbox, note and centre rows (Tilt-Shift's band); the FRAME and Offset's recorded-argument translation.
+- `FilterSliderRows.swift` — a slider sheet's rows: `FilterSliderDescriptor`, headings, end words, pins, and `SliderValueField`, the typed readout with arrow steps.
 - `EditorViewController+Clouds.swift` — Filters ▸ Render ▸ Clouds / Difference Clouds: no dialog, the swatches and a fresh seed (⌥: high contrast), one core kernel at both depths.
 - `MotionLensBlurSheets.swift` — Filters ▸ Blur ▸ Lens Blur…, Motion Blur… and Tilt-Shift…: three slider sheets over `RasterImage.filterOp`.
-- `LensCorrectionSheet.swift` — Filters ▸ Lens Correction…: nine sliders over `filterOp("lens_correction")`, the Lensfun profile popup, `showLensCorrection`.
+- `LensCorrectionSheet.swift` — Filters ▸ Lens Correction…: nine grouped, typed rows over `filterOp("lens_correction")`, Auto Scale, the Lensfun profile popup, `showLensCorrection`.
 - `PresenceSheet.swift` — Filters ▸ Presence…: Texture, Clarity and Dehaze sliders over `filterOp("presence")`, `showPresence`.
 - `SmartSharpen.swift` / `SmartSharpenSheet.swift` — Filters ▸ Sharpen ▸ Smart Sharpen…: `SmartSharpenSettings`, the sheet over `filterOp("smart_sharpen")`, `showSmartSharpen`.
 - `DevelopFilterSheet.swift` — Filters ▸ Develop Filter…: the 13-control panel accessory over `filterOp("develop_filter")`, `showDevelopFilter`.

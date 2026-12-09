@@ -28,6 +28,15 @@
 //! vignette uses the same gain in its own basis). The plane holds the corrected
 //! straight samples; `ops_spatial`'s combine returns them unchanged.
 //!
+//! Auto Scale (`auto_scale`) replaces Scale, at the plane the filter runs on,
+//! with [`LensCorrection::fill_scale`]: the smallest whole percent in
+//! 50…150 at which every border pixel centre's source, for every channel the
+//! plane samples, is inside the picture's pixel-centre rectangle under the
+//! other values and the profile, so the edge stays opaque; 100 when Scale
+//! alone would move nothing, 150 when nothing fills. `plane_with_gain`
+//! resolves it first, so a proxy resolves at its own size and a recorded
+//! step at each picture's.
+//!
 //! A Lensfun profile (v1-lensfun, the `profile` parameter, a
 //! `lens_model::LensProfile`) is composed after the manual stages: per
 //! channel the source is `T_c(D(manual_c(p)))`, the manual map on the output
@@ -78,6 +87,16 @@ pub(crate) const VIGNETTE_STOPS_PER_UNIT: f64 = 0.02;
 /// Where a point outside the picture is sent: so far out that every tap of the
 /// kernel lands out of bounds and drops (`Kernel::weights_f64` saturates).
 const OUTSIDE: [f64; 2] = [-1e9, -1e9];
+/// Scale's range in percent, the parameter's bounds and Auto Scale's search
+/// interval (`selected_filter` parses `scale` against these two).
+pub(crate) const SCALE_MIN: f64 = 50.0;
+pub(crate) const SCALE_MAX: f64 = 150.0;
+/// [`LensCorrection::fill_scale`]'s allowance, in pixels, beyond the
+/// pixel-centre rectangle: the map's binary64 rounding (about 1e-13 of a
+/// pixel on the largest plane) must not move a source that lands on a border
+/// pixel's centre outside, and a source 1e-9 of a pixel outside still keeps
+/// all but a 5e-10 share of its alpha, far below half an 8-bit or 16-bit code.
+const FILL_SLACK: f64 = 1e-9;
 /// The plan's per-pixel work: 16 Catmull-Rom taps per sampling pass, plus a
 /// few units for the map, the vignette and the clamp.
 const WORK_PER_TAP_PASS: u64 = 16;
@@ -123,6 +142,9 @@ pub(crate) struct LensCorrection {
     pub horizontal_perspective: f64,
     pub angle: f64,
     pub scale: f64,
+    /// Auto Scale: `scale` is replaced, at the plane the filter runs on, by
+    /// [`LensCorrection::fill_scale`] (`plane_with_gain` resolves it).
+    pub auto_scale: bool,
     /// A resolved Lensfun profile (`lens_model::LensProfile`), composed after
     /// the manual stages; `None` (and a neutral profile) is today's filter.
     pub profile: Option<LensProfile>,
@@ -162,7 +184,10 @@ impl LensCorrection {
         self.manual_geometry_identity() && !self.profile_geometry()
     }
 
-    /// Whether the manual sliders leave every point where it is.
+    /// Whether the manual sliders leave every point where it is. Under Auto
+    /// Scale, Scale counts as 100: with every other slider at 0 and no
+    /// profile geometry the fill scale is exactly 100 ([`Self::fill_scale`]),
+    /// so `identity` and `plan` answer without computing it.
     fn manual_geometry_identity(&self) -> bool {
         self.distortion == 0.0
             && self.chromatic_red_cyan == 0.0
@@ -170,7 +195,7 @@ impl LensCorrection {
             && self.vertical_perspective == 0.0
             && self.horizontal_perspective == 0.0
             && self.angle == 0.0
-            && self.scale == 100.0
+            && (self.auto_scale || self.scale == 100.0)
     }
 
     /// Every default: nothing moves and no vignette, the exact bypass.
@@ -253,6 +278,95 @@ impl LensCorrection {
         Some(radial_map(c, radius, point, radial, lateral))
     }
 
+    /// Auto Scale's answer for a `dimensions` plane: the smallest whole
+    /// percent `s` in `SCALE_MIN..=SCALE_MAX` at which, for every border
+    /// pixel centre and every channel the plane samples, the trial lens
+    /// (`self` at Scale `s`, Auto Scale off) answers a source point inside
+    /// the pixel-centre rectangle `[0.5, W − 0.5] × [0.5, H − 0.5]`;
+    /// `SCALE_MAX` when none does; exactly 100 when that trial at 100 moves
+    /// no point. Reads neither `self.scale` nor `self.auto_scale`. An empty
+    /// plane has no border and answers 100.
+    ///
+    /// Why the border decides it: inside the pixel-centre rectangle a
+    /// Catmull-Rom footprint loses only negative-lobe taps off the edge, so an
+    /// opaque source accumulates alpha ≥ 1 (clamped to opaque); the maps are
+    /// continuous and one-to-one inside their folds, so a filled border
+    /// means a filled frame. Scale divides each point's offset from the
+    /// centre before the later stages, which keep that ray's order, so
+    /// filling is monotone in Scale and a bisection finds the edge; it keeps
+    /// `hi` a verified fill and never assumes one (a profile's optical centre
+    /// is off the plane's).
+    pub(crate) fn fill_scale(&self, dimensions: (u32, u32)) -> u32 {
+        // Every trial runs with Auto Scale OFF: `manual_geometry_identity`
+        // treats Scale as 100 while `auto_scale` is set, so a trial that kept
+        // the flag would skip the manual stage whenever the other sliders are
+        // 0 and a profile moves points, and every trial would be Scale 100.
+        let trial = |s: u32| LensCorrection {
+            scale: f64::from(s),
+            auto_scale: false,
+            ..*self
+        };
+        if dimensions.0 == 0 || dimensions.1 == 0 || trial(100).geometry_identity() {
+            return 100;
+        }
+        let (min, max) = (SCALE_MIN as u32, SCALE_MAX as u32);
+        if !trial(max).fills(dimensions) {
+            return max;
+        }
+        // `lo` is never tested (one below the range); `hi` always fills.
+        let (mut lo, mut hi) = (min - 1, max);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if trial(mid).fills(dimensions) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    }
+
+    /// Whether every border pixel centre of a `dimensions` plane has, for
+    /// every channel the plane samples (green, and red and blue when they
+    /// take their own pass), a source point inside the pixel-centre
+    /// rectangle. The rectangle is widened by `FILL_SLACK` so a source that
+    /// IS a border pixel's centre (every unscaled stage, the green channel of
+    /// a chromatic-only correction) is not lost to the map's rounding.
+    fn fills(&self, dimensions: (u32, u32)) -> bool {
+        let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
+        let channels: &[usize] = if self.passes() == 3 { &[1, 0, 2] } else { &[1] };
+        let (x_range, y_range) = (
+            0.5 - FILL_SLACK..=w - 0.5 + FILL_SLACK,
+            0.5 - FILL_SLACK..=h - 0.5 + FILL_SLACK,
+        );
+        let inside = |x: f64, y: f64| {
+            channels.iter().all(|&channel| {
+                self.source_point(dimensions, x, y, channel)
+                    .is_some_and(|[sx, sy]| x_range.contains(&sx) && y_range.contains(&sy))
+            })
+        };
+        (0..dimensions.0).all(|i| {
+            let x = f64::from(i) + 0.5;
+            inside(x, 0.5) && inside(x, h - 0.5)
+        }) && (0..dimensions.1).all(|j| {
+            let y = f64::from(j) + 0.5;
+            inside(0.5, y) && inside(w - 0.5, y)
+        })
+    }
+
+    /// `self` with Scale set to [`Self::fill_scale`] for `dimensions` and
+    /// Auto Scale off when Auto Scale is on; otherwise `*self`.
+    pub(crate) fn resolved(&self, dimensions: (u32, u32)) -> LensCorrection {
+        if !self.auto_scale {
+            return *self;
+        }
+        LensCorrection {
+            scale: f64::from(self.fill_scale(dimensions)),
+            auto_scale: false,
+            ..*self
+        }
+    }
+
     /// `(scratch, work)`, refused before any allocation when the work is above
     /// `cap`. The scratch is the one n×16 plane every pass writes into (the
     /// passes accumulate per pixel, holding nothing else that grows with the
@@ -297,6 +411,13 @@ impl LensCorrection {
         job: JobContext<'_>,
         gain: Gain<'_>,
     ) -> Result<Vec<[f32; 4]>, String> {
+        // Auto Scale resolves at the plane it runs on (a proxy at the
+        // proxy's size), so the vignette and every depth run that lens.
+        if self.auto_scale {
+            return self
+                .resolved(dimensions)
+                .plane_with_gain(read, dimensions, cap, range, job, gain);
+        }
         self.plan(dimensions, cap)?;
         let floor = range.alpha_floor();
         let n = pixel_count(dimensions.0, dimensions.1)?;

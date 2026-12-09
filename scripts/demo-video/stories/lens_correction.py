@@ -4,12 +4,16 @@ short quick tip (issue #90).
 
 No explainer graphic: the sheet's own alignment grid shows what a true vertical is. The app beats
 follow Filters > Lens Correction... (EditorViewController.showLensCorrection,
-LensCorrectionSheet.swift): a SliderSheetController titled "Lens Correction" with nine integer
-sliders on the house grid, labelled "Distortion:", "Red/Cyan:", "Blue/Yellow:", "Vignette:",
-"Midpoint:", "Vertical:", "Horizontal:", "Angle:" and "Scale:" (each 180 pt; Vertical -100...100
-from 0, about 1.1 units a point of knob travel; Scale 50...150 % from 100, about 0.56 a point),
-then the Lens Profile pop-up (`lens-correction.profile`; this photo has no EXIF, so it reads None
-and the line under it "No lens profile."), the Show Grid checkbox (on whenever the sheet opens;
+LensCorrectionSheet.swift): a SliderSheetController titled "Lens Correction" with nine sliders
+under five headings (Distortion, Chromatic Aberration, Vignette, Perspective, Transform), each
+with a value that takes typing and the arrow keys (whole units, Angle tenths of a degree),
+labelled "Distortion:", "Red/Cyan:", "Blue/Yellow:", "Vignette:", "Midpoint:", "Vertical:",
+"Horizontal:", "Angle:" and "Scale:" (each 180 pt, the signed ones over the words for their two
+ends; Vertical -100...100 from 0, about 1.1 units a point of knob travel; Scale 50...150 % from
+100, about 0.56 a point), then the Auto Scale checkbox (off when the sheet opens; ticked, it
+holds Scale at the fill), the Lens Profile pop-up (`lens-correction.profile`; this photo has no
+EXIF, so it reads None and the line under it "No lens profile."), the Show Grid checkbox (on
+whenever the sheet opens;
 LensGridOverlay.swift lays a square grid over the canvas, lines every max(W, H)/16 px out from
 the centre, for as long as the sheet is up), the footnote "one undo step", Cancel and Apply.
 Every control previews on the canvas; Apply runs the core's `lens_correction` filter on the
@@ -37,9 +41,10 @@ Layout: the take records 1600 x 900 pt (`content`), as Black & White and Depth B
 a zoom that avoided the seams the canvas's checkerboard then drew at a fractional zoom. The photo is then 1125 x 750 pt with its left edge about
 118 pt into the content and its top about 91 pt down (estimated from the docs capture's rail,
 rulers, panel and status bar; a background launch cannot size the window, as demo_prepare and a
-menu step need a take); the sheet (420 x 429 pt, the docs capture's 840 x 858 px) is centred in
-the window, about 590-1010 pt across and 221-651 down, so the left wall
-(x below about 944 px) and the bottom-left wedge show left of it, and the photo's top 260 px
+menu step need a take); the sheet (420 x 616 pt on an 8-bit picture with no EXIF, as the jobs
+probe's "lens sheet groups" measures it; the docs capture's 840 x 858 px predates its headings)
+is centred in the window, about 590-1010 pt across and 142-758 down, so the left wall
+(x below about 944 px) and the bottom-left wedge show left of it, and the photo's top 100 px
 above it. Every canvas point a beat names is in those parts. The captions sit in the Layers
 panel's empty column (`caption`, as export.py's SIDE_CAPTION does), because at the foot they
 would cover the bottom band and wedges the Scale beat is about.

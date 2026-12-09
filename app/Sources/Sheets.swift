@@ -577,6 +577,8 @@ final class SliderSheetController: NSViewController {
     private let precisionSession: PrecisionAdjustmentSession?
     private var sliders: [NSSlider] = []
     private var valueLabels: [NSTextField] = []
+    /// The rows' views, pins and readouts (`FilterSliderRows.swift`).
+    private var sliderRows: FilterSliderRows?
     private var didRequestInitialPreview = false
     private var fineControls: FineToneControls?
     /// Set on a sheet presented again after a late busy refusal;
@@ -637,37 +639,14 @@ final class SliderSheetController: NSViewController {
     var previewProxyStage: ProxyStageCancel { precisionSession?.proxyStage ?? renderer.proxyStage }
 
     override func loadView() {
-        var rows: [[NSView]] = []
-        for descriptor in descriptors {
-            let slider = NSSlider(
-                value: descriptor.sliderInitial, minValue: descriptor.sliderMin,
-                maxValue: descriptor.sliderMax, target: self, action: #selector(sliderChanged(_:)))
-            slider.isContinuous = true
-            zeroCentred(slider)
-            slider.widthAnchor.constraint(equalToConstant: 180).isActive = true
-
-            let label = NSTextField(
-                labelWithString: descriptor.format(descriptor.map(descriptor.sliderInitial)))
-            label.font = DS.mono(12)
-            label.textColor = DS.textMuted
-            label.alignment = .right
-            label.widthAnchor.constraint(equalToConstant: 52).isActive = true
-
-            sliders.append(slider)
-            valueLabels.append(label)
-            rows.append([fieldLabel(descriptor.label), slider, label])
-        }
-        let grid = NSGridView(views: rows)
-        grid.rowSpacing = 10
-        grid.columnSpacing = 12
-        if !rows.isEmpty {  // a sheet of accessories alone has no grid columns
-            grid.column(at: 0).xPlacement = .trailing
-            grid.column(at: 0).width = 106
-        }
+        let rows = FilterSliderRows(descriptors, target: self, action: #selector(sliderChanged(_:)))
+        sliderRows = rows
+        sliders = rows.sliders
+        valueLabels = rows.readouts
 
         fineControls = FineToneControls.forSliders(id: sheetTitle.lowercased(), native: document.doc.isHighDepth,
             sliders: sliders) { [weak self] in self?.fineValuesChanged() }
-        let content = NSStackView(views: (rows.isEmpty ? [] : [grid]) + accessories.map(\.view)
+        let content = NSStackView(views: (descriptors.isEmpty ? [] : [rows.view]) + accessories.map(\.view)
             + (fineControls.map { [$0] } ?? [])); content.orientation = .vertical
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
@@ -678,6 +657,7 @@ final class SliderSheetController: NSViewController {
                 leading: [sheetFootnote("one undo step")]), width: cardWidth)
         let values = mappedValues()
         for accessory in accessories { accessory.sheetValuesChanged(values) }
+        updateValueLabels()  // a pinned row (Auto Scale reopened) starts at its pin
     }
 
     override func viewDidAppear() {
@@ -687,6 +667,7 @@ final class SliderSheetController: NSViewController {
         guard !didRequestInitialPreview else { return }
         didRequestInitialPreview = true
         FineToneControls.releaseInitialFocus(in: view.window)
+        FilterSliderRows.releaseInitialFocus(in: view.window)
         if let lateBusyStatus {
             let status = precisionSession?.previewStatus ?? previewStatus
             status.stringValue = lateBusyStatus
@@ -703,10 +684,7 @@ final class SliderSheetController: NSViewController {
     /// sheet from the same arguments and accessory objects, its sliders at the
     /// refused positions and `BackgroundWork.busyMessage` on its status line.
     private func lateBusyReopener(presenter: NSViewController?) -> () -> Void {
-        let rows = zip(descriptors, sliders).map { row, slider in
-            FilterSliderDescriptor(label: row.label, min: row.sliderMin, max: row.sliderMax,
-                initial: slider.doubleValue, isInteger: row.isInteger, map: row.map, format: row.format)
-        }
+        let rows = zip(descriptors, sliders).map { row, slider in row.with(initial: slider.doubleValue) }
         let document = document, title = sheetTitle, actionName = actionName, accessories = accessories
         let willChange = willChange, step = step, proxy = proxy, request = request, compute = compute
         let width = cardWidth, displaySized = displaySizedProxy
@@ -728,9 +706,8 @@ final class SliderSheetController: NSViewController {
     }
 
     private func updateValueLabels() {
-        for (index, descriptor) in descriptors.enumerated() {
-            valueLabels[index].stringValue = descriptor.format(descriptor.map(sliders[index].doubleValue))
-        }
+        sliderRows?.applyPins(mappedValues())
+        sliderRows?.showValues()
     }
 
     private func fineValuesChanged() {
@@ -766,9 +743,8 @@ final class SliderSheetController: NSViewController {
         guard let slider = sender as? NSSlider,
               let index = sliders.firstIndex(where: { $0 === slider })
         else { return }
-        if descriptors[index].isInteger {
-            slider.doubleValue = slider.doubleValue.rounded()
-        }
+        let snapped = descriptors[index].snapped(slider.doubleValue)
+        if snapped != slider.doubleValue { slider.doubleValue = snapped }
         if let willChange = willChange {
             var values = sliders.map { $0.doubleValue }
             willChange(index, &values)
@@ -782,6 +758,8 @@ final class SliderSheetController: NSViewController {
     }
 
     @objc private func applyClicked(_ sender: Any?) {
+        // A value typed into a row's readout without Return reaches its slider first.
+        view.window?.makeFirstResponder(nil)
         guard fineControls?.accept() != false else { return }
         let values = mappedValues()
         let compute = compute

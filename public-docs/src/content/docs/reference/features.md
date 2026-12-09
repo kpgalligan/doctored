@@ -1875,13 +1875,18 @@ The design record behind each area is in the repository's
   Red/Cyan and Blue/Yellow fringe, Vignette (amount and midpoint) and vertical
   and horizontal perspective with an angle and a scale, with a live preview
   and a Show Grid overlay; what the corrected picture does not cover is
-  transparent. Its sliders are set by hand, and its Lens Profile popup adds a
+  transparent, unless Auto Scale sets Scale to the smallest whole percent
+  that leaves no empty edge. Its sliders sit under five headings, the signed
+  ones with words for their two ends, and each takes a typed value and the
+  arrow keys (Angle in tenths of a degree). Its Lens Profile popup adds a
   bundled Lensfun profile (Lensfun database v0.3.4, CC BY-SA 3.0): Auto, the
   match for the document's EXIF camera and lens, or a lens chosen from the
   camera's mount, whose distortion, fringe and vignetting are corrected after
   the sliders in the same resample. It runs at 8, 16 and 32 bits as a
   cancellable job; `apply_filter` takes `lens_correction` with `profile`
-  (`auto`, `none` or a lens id from `list_lens_profiles`) and Actions record it. Filters ▸ Presence… adds Texture,
+  (`auto`, `none` or a lens id from `list_lens_profiles`) and `auto_scale`,
+  and Actions record it (Auto Scale as the flag, so a replay fills each
+  picture's own frame). Filters ▸ Presence… adds Texture,
   Clarity and Dehaze, each −100 to 100 with 0 changing nothing: Texture and
   Clarity scale a fine and a coarser band of detail over an edge-aware base,
   Clarity weighted toward the midtones, so a strong edge gets no halo and the

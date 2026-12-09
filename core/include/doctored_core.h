@@ -1693,7 +1693,13 @@ DrImage *dr_image_emboss(const DrImage *img);
  *                 horizontal_perspective (-100-100, default 0),
  *                 vignette_midpoint (0-100, default 50), angle (degrees
  *                 -180-180, default 0; positive turns the picture
- *                 counterclockwise), scale (percent 50-150, default 100). An
+ *                 counterclockwise), scale (percent 50-150, default 100),
+ *                 auto_scale (bool, default false; refused together with
+ *                 scale: "lens_correction takes scale or auto_scale, not
+ *                 both"): scale becomes dr_lens_correction_fill_scale of the
+ *                 other values at the plane the filter runs on, so the frame
+ *                 stays opaque; with every other value at its default it is
+ *                 100 and the exact bypass holds. An
  *                 inverse map, for the output pixel centre p, c the image
  *                 centre and R half the longer side: n = (p - c) / R, divided
  *                 by scale/100, turned by the angle, divided by 1 +
@@ -1937,6 +1943,16 @@ DrImage *dr_doc_filter_op(const DrDocument *doc, const DrImage *img, const char 
  * updates; ...") is a parameter refusal, not a work ceiling, so this export makes it too. */
 uint64_t dr_image_filter_op_scratch_bytes(const DrImage *img, const char *op,
     const char *params_json, char **err_out);
+
+/* Lens Correction's Auto Scale: LensCorrection::fill_scale for a width x height plane under
+ * params_json (dr_image_filter_op's lens_correction object, NULL = {}, parsed and refused as there;
+ * the answer does not depend on scale or auto_scale): the smallest whole percent 50-150 at which
+ * every border pixel centre's source point, for every channel the plane samples, is inside the
+ * pixel-centre rectangle [0.5, W-0.5] x [0.5, H-0.5]; 150 when none is; exactly 100 when scale 100
+ * moves no point. 0 with no error for a zero width or height; 0 with the message through err_out
+ * for a refusal (free with dr_string_free). */
+uint32_t dr_lens_correction_fill_scale(const char *params_json, uint32_t width, uint32_t height,
+    char **err_out);
 
 /* ------------------------------------------------------------------------ */
 /* Liquify: the workspace's live field                                      */

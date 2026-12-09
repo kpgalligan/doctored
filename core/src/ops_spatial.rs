@@ -61,7 +61,8 @@
 //! no work ceiling (`liquify::MAX_WORK` bounds the strokes instead, and `filter_op_scratch_bytes`
 //! makes that refusal too); an identity field is the exact bypass.
 //! Lens Correction is the seventeenth, `lens_correction`, a `SpatialKernel` arm; its
-//! all-default parameters are the exact bypass.
+//! all-default parameters are the exact bypass, and the edge the corrected picture leaves is
+//! transparent unless Auto Scale (`auto_scale`, `LensCorrection::fill_scale`) fills the frame.
 //! Presence is the eighteenth op, `presence`, a `SpatialKernel` arm too (`sampling_presence`
 //! and `sampling_dehaze`: Texture, Clarity and Dehaze, colour only, no frame); its plane is the
 //! final straight sample and all three amounts at 0 are the exact bypass.

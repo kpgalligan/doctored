@@ -87,9 +87,10 @@ extension AgentServer {
         "motion_blur": ["angle", "distance"],
         "lens_blur": ["radius", "brightness", "threshold"],
         "tilt_shift": ["radius", "center_x", "center_y", "angle", "focus", "transition"],
+        // `auto_scale`: the sheet's Auto Scale checkbox (`LensCorrectionSheet.swift`).
         "lens_correction": ["distortion", "chromatic_red_cyan", "chromatic_blue_yellow", "vignette_amount",
                             "vignette_midpoint", "vertical_perspective", "horizontal_perspective", "angle",
-                            "scale", "profile"],
+                            "scale", "auto_scale", "profile"],
         // Filters ▸ Presence… (`PresenceSheet.swift`): each −100…100, 0 off.
         "presence": ["texture", "clarity", "dehaze"],
         // Filters ▸ Develop Filter… (`DevelopFilterSheet.swift`): exposure −4…4
@@ -148,7 +149,7 @@ extension AgentServer {
     static let nonNumericFilterArguments: Set<String> = [
         "legacy", "high_contrast", "method", "quality", "undefined_areas",
         "foreground_color", "background_color", "r", "g", "b", "profile", "remove",
-        "foreground_ink", "background_ink", "masks", "range_profile",
+        "foreground_ink", "background_ink", "masks", "range_profile", "auto_scale",
     ]
 
     /// `apply_filter`'s strict-keys check for the flat filters (the ones in

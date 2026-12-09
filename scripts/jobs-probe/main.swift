@@ -698,6 +698,10 @@ do {
         ("display sized proxy", verifyDisplaySizedProxy),
         ("proxy stage cancel", verifyProxyStageCancel),
         ("tilt-shift band well", verifyTiltShiftBandWell),
+        // Lens Correction's Auto Scale, typed values and grouped rows (lens_correction_sheet.swift).
+        ("lens auto scale", verifyLensAutoScale),
+        ("lens typed values", verifyLensTypedValues),
+        ("lens sheet groups", verifyLensSheetGroups),
         ("zero centred sliders", verifyZeroCentredSliders),
         // Select ▸ Sky, Person Parts… and the Object Finder (fixture model store;
         // SKIP without it) and the Models pane's five entries.
