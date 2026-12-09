@@ -9,9 +9,9 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Warp dialog reopened on a warp stored with the layer. The hint says it edits a displacement
-field that can be reopened, on the entire layer or its mask. Target is Pixels, Columns 3 and Rows 3,
-and Node is set to Row 2, Column 2, the centre of the grid, whose dx reads 0.0 and dy -160.0;
-Sampler is Bicubic. Under them are Reset Field, Remove Warp and Bake Warp, a note that node
-displacements are in original canvas pixels and that changing the dimensions resets the local field,
-and Cancel and Apply.
+The Warp dialog reopened on a warp stored with the layer. The hint says that it bends the layer or
+its mask by moving the nodes of a grid, and that the warp stays with the layer and can be reopened to
+change or remove it. Target is Pixels, Columns 3 and Rows 3, and Node is set to Row 2, Column 2
+(moved), the centre of the grid, whose Move X reads 0.0 and Move Y -160.0; Sampler is Bicubic. Under
+them are Reset Nodes, Remove Warp and Bake Warp, a note that Move X and Move Y shift the chosen node
+in canvas pixels and that changing Columns or Rows clears the moved nodes, and Cancel and Apply.

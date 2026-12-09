@@ -289,6 +289,7 @@ Detail belongs in the source file's own header comment.
 - `DoctoredCore+AlignVignette.swift` — Auto-Align's `remove_vignette` plan and edit wrappers.
 - `DoctoredCore+AlignDistortion.swift` — Auto-Align's `fit_distortion` plan and fit wrappers.
 - `DoctoredCore+FeatureRegister.swift` — Auto-Align's feature registration wrapper (`dr_feature_register`).
+- `EditorViewController+MeshWarpChrome.swift` — the rail and status bar while a Puppet or Perspective Warp session owns the canvas: `meshWarpStatusText`, `meshWarpChromeDidChange`.
 - `AgentServer+PerspectiveWarp.swift` / `AgentCatalog+PerspectiveWarp.swift` — `perspective_warp`, Edit ▸ Perspective Warp's MCP mirror: handler, facts and catalog entry.
 - `AgentCatalog+LensProfiles.swift` — `lensProfilesCatalog`, the `list_lens_profiles` catalog entry.
 - `TransformMaskPreview.swift` / `EditorViewController+TransformPreview.swift` — masked Free Transform previews: core geometry and projection in two admitted stages, with source/revision checks.
@@ -621,7 +622,8 @@ Detail belongs in the source file's own header comment.
 - `DuplicateTransform.swift` / `EditorViewController+TransformCopy.swift` — Layer ▸ Free Transform a Copy (⌥⌘T) with NO pixel selection.
 - `TransformAgain.swift` / `EditorViewController+TransformAgain.swift` / `AgentServer+TransformAgain.swift` / `AgentCatalog+TransformAgain.swift` — Transform Again (⇧⌘T) and with Copy (⌥⇧⌘T).
 - Shared chrome: `Theme.swift` (`DS` design tokens), `Controls.swift` (controls), `EditorChrome.swift`.
-- `PersistedWarp.swift` / `PersistedWarpWork.swift` / `PersistedWarpPolicy.swift` / `PersistedWarpSheetController.swift` — Layer > Warp… and `get_warp`/`warp_layer`; float/CMYK/Gray/Lab apply at once.
+- `PersistedWarp.swift` / `PersistedWarpWork.swift` / `PersistedWarpPolicy.swift` / `PersistedWarpSheetController.swift` — Layer > Warp… and `get_warp`/`warp_layer`; float/colour modes apply at once.
+- `ImageCanvasView+WarpLattice.swift` — Layer ▸ Warp…'s lattice over the canvas while the sheet is up: `WarpLatticeOverlay` (displaced nodes, moved marks, the chosen node) and its drawing.
 - `EditorViewController+PersistedWarp.swift` / `AgentServer+PersistedWarp.swift` / `AgentCatalog+PersistedWarp.swift` — the warp's menu, MCP and catalog halves.
 - `ScopedAnalysis.swift` / `InfoPanelViewController+Precision.swift` — shared byte/native document-code histogram and readout capture.
 - `InfoPanelViewController.swift` — the right panel's Info tab: the histogram over a readout of the pixel under the cursor and the selection's bounds and area, in a scrolling column.

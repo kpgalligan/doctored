@@ -91,6 +91,11 @@ extension AgentServer {
             throw ToolError(message: "warp_layer operation must be set, clear or bake.")
         }
         let work = PersistedWarpWork(source: source, request: request)
+        // The sheet's preflight: the node past the bound and its range, where the edit itself
+        // only says the bound is broken.
+        if case .set(_, _, let field) = request, let fault = work.check()?.fault {
+            throw ToolError(message: fault.agentMessage(columns: field.columns))
+        }
         guard let prepared = try work.wait(in: document, title: "Warp Layer") else {
             return try jsonResult(["ok": true, "changed": false, "layer": layer,
                                    "field": (try source.warpInfo(layer))?["field"] ?? NSNull(),

@@ -18,7 +18,9 @@ extension AgentServer {
                 + "so get_warp reports null and clear and bake change nothing. Each set warps the "
                 + "current pixels again, its lattice over the current layer bounds; undo to adjust "
                 + "or remove a warp. Bake before other geometry or paint. Encoded-space "
-                + "bilinear or bicubic sampling preserves the original for re-edit and native save.",
+                + "bilinear or bicubic sampling preserves the original for re-edit and native save. A "
+                + "set past the bound is refused with the node that is too far and the range its dx or "
+                + "dy may take.",
               ["layer": ["type": "integer", "minimum": 0],
                "operation": ["type": "string", "enum": ["set", "clear", "bake"]],
                "target": ["type": "string", "enum": ["pixels", "mask"]],

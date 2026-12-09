@@ -153,6 +153,8 @@ final class ImageCanvasView: NSView {
     var onPerspectiveWarpChange: (() -> Void)?
     var onPerspectiveWarpCommit: (() -> Void)?
     var onPerspectiveWarpCancel: (() -> Void)?
+    /// Layer ▸ Warp…'s lattice while its sheet is up; ImageCanvasView+WarpLattice.swift.
+    var warpLatticeOverlay: WarpLatticeOverlay? { didSet { needsDisplay = true } }
 
     /// The Patch, Red Eye and Text drags, on the same pattern: their own files
     /// own the geometry and the drawing, this view only points them at events.
@@ -1136,6 +1138,7 @@ final class ImageCanvasView: NSView {
         if !isTransforming { drawRuler(); drawPerspectiveCrop(); drawEyedropperRing(); drawPenPath() }
         drawPuppetWarpOverlay()
         drawPerspectiveWarpOverlay()
+        drawWarpLatticeOverlay()
         if moveDragOrigin == nil { drawMoveControls() }
         if !isTransforming { drawSelectionMarqueePreview() }
 

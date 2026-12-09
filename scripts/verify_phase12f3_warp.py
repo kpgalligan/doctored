@@ -196,7 +196,8 @@ def refusal_gate(app, folder):
         ('missing', {'operation': 'set'}, 'needs'),
         ('unknown', {'operation': 'clear', 'filter': 'bicubic'}, 'clear/bake'),
         ('invalid', {**request(), 'columns': 17}, 'lattice'),
-        ('fold', {**request(2, 2), 'displacements': [[0, 0], [20, 0], [0, 0], [20, 0]]}, 'contraction')]:
+        ('fold', {**request(2, 2), 'displacements': [[0, 0], [20, 0], [0, 0], [20, 0]]},
+         'moved too far apart in dx')]:
         message = refusal(app, 'warp_layer', document_id=document, **args)
         assert part in message.lower(), (label, message)
         assert cursor(app, document) == prior, label

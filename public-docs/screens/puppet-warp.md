@@ -23,5 +23,6 @@ straight. The Layers panel lists Ribbon above Background.
 
 ## bar
 
-The Puppet Warp options bar: Mode Normal, Density Normal, Expansion 2 px, Show Mesh checked, the two
-Pin Depth buttons, Rotate set to Auto at 0.0°, and More at the right end.
+The Puppet Warp options bar: Mode Normal, Density Normal, Expansion 2 px, Show Mesh checked, Remove
+All Pins, Cancel and Commit, the two Pin Depth buttons, and More at the right end, which holds Rotate
+and Angle.

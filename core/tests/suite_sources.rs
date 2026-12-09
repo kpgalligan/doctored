@@ -87,6 +87,8 @@ mod linked_source_native;
 mod linked_source_ops;
 #[path = "live_gaussian_untruncated.rs"]
 mod live_gaussian_untruncated;
+#[path = "persisted_warp_check.rs"]
+mod persisted_warp_check;
 #[path = "persisted_warp_native.rs"]
 mod persisted_warp_native;
 #[path = "persisted_warp_numeric.rs"]

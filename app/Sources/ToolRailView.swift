@@ -29,6 +29,9 @@ final class ToolRailView: NSView {
     /// Per group, the member its slot currently stands for.
     private var currentMember: [EditorTool]
     private(set) var selectedTool: EditorTool
+    /// While a modal session owns the canvas (`meshWarpChromeDidChange`) no slot is drawn as
+    /// current; the selected tool is kept, and is current again after it.
+    var isSuspended = false { didSet { needsDisplay = true } }
     private var hovered: Zone?
 
     var foregroundSwatchColor: NSColor = .black {
@@ -390,7 +393,7 @@ final class ToolRailView: NSView {
     private func drawSlot(_ index: Int) {
         let rect = slotRect(index)
         let tool = currentMember[index]
-        let selected = groups[index].contains(selectedTool)
+        let selected = !isSuspended && groups[index].contains(selectedTool)
         var tint = DS.textMuted
         if selected {
             let path = NSBezierPath(

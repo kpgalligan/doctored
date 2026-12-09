@@ -3595,6 +3595,23 @@ char *dr_doc_geometry_edit_plan(const DrDocument *document, const char *request,
 // Persisted warp field: strict JSON, one layer, NULL/no error means unchanged.
 // Returned strings are owned and freed with dr_string_free.
 char *dr_doc_warp_info(const DrDocument *document, size_t layer, char **err_out);
+/* dr_doc_warp_check: where a "set" request's nodes land, and which of them
+ * breaks the contraction bound a plan refuses as "warp field exceeds the
+ * non-folding contraction bound". No edit is made and nothing is admitted.
+ * {"schema_version":1,"source_rect":[x,y,w,h],"nodes":[[x,y],...],"fault":null}
+ * or "fault":{"cell":[column,row],"component":"dx"|"dy","node":n|null,
+ * "range":[min,max]|null}. source_rect is the target's original plane, and
+ * "nodes" its lattice with the displacements added, row-major, in canvas
+ * pixels. A fault's cell is its top-left node's column and row; "node" is a
+ * corner of that cell whose displacement in the component is not 0, and
+ * "range" the values it may take with every other node unchanged (both ends
+ * allowed, over the pixels and a linked mask alike). Both are null when no
+ * one moved corner can repair the cell. preferred_node is the node named when
+ * it is such a corner of any cell at fault; a negative one, or one past the
+ * lattice, names none. NULL with err_out for a malformed request, a clear or a
+ * bake ("warp check needs a set request"), a bad layer index, pixels that are
+ * no raster or a missing mask. Free the string with dr_string_free. */
+char *dr_doc_warp_check(const DrDocument *document, const char *request, int64_t preferred_node, char **err_out);
 char *dr_doc_warp_edit_plan(const DrDocument *document, const char *request, char **err_out);
 DrDocument *dr_doc_warp_edit(const DrDocument *document, const char *request, uint64_t limit, uint64_t other_retained_bytes, const DrJobControl *control, char **err_out);
 DrDocument *dr_doc_geometry_edit(const DrDocument *document, const char *request,
@@ -5493,6 +5510,8 @@ typedef struct PrecisionDocument DrPrecisionDocument;
  * on an Indexed Color document with no transparent index; ignored on every
  * other document. */
 char *dr_precision_doc_warp_info(const DrPrecisionDocument *document, size_t layer, char **err_out);
+/* dr_doc_warp_check's typed twin, its rules and its report. */
+char *dr_precision_doc_warp_check(const DrPrecisionDocument *document, const char *request, int64_t preferred_node, char **err_out);
 char *dr_precision_doc_warp_edit_plan(const DrPrecisionDocument *document, const char *request, char **err_out);
 DrPrecisionDocument *dr_precision_doc_warp_edit(const DrPrecisionDocument *document, const char *request, uint64_t limit, uint64_t other_retained_bytes, const DrJobControl *control, char **err_out);
 typedef struct PrecisionImage DrPrecisionImage;

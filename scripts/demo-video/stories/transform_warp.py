@@ -17,12 +17,14 @@ bounding box stays 110 px clear of the canvas's top edge, and the corners' targe
 
 Layer > Warp... (PersistedWarpSheetController, a 420 pt sheet) edits a re-openable displacement
 lattice over the layer's own rect: Columns and Rows (`warp-columns`, `warp-rows`, 3 by 3 by
-default), Node (`warp-node`, "Row r, Column c"), dx and dy (`warp-dx`, `warp-dy`, canvas
-pixels), Sampler, Reset Field, Remove Warp (`warp-clear`), Bake Warp, Cancel and Apply
-(`warp-apply`). It has no preview: the bend shows after Apply, one "Warp Layer" step. The field
-stays with the layer (`get_warp`), so the reopened sheet reads it back, and Remove Warp clears
-it. The core refuses a cell past its non-folding bound: on this layer (1025 x 1107 px after the
-fit) a centre dy of -150 is refused and -120 is accepted, so the story types -100.
+default), Node (`warp-node`, "Row r, Column c", with " (moved)" once either value is not 0), Move
+X and Move Y (`warp-dx`, `warp-dy`, canvas pixels), Sampler, Reset Nodes, Remove Warp
+(`warp-clear`), Bake Warp, Cancel and Apply (`warp-apply`). The displaced lattice draws on the
+canvas while the sheet is up; the bend itself shows after Apply, one "Warp Layer" step. The field
+stays with the layer (`get_warp`), so the reopened sheet opens on its first moved node, and Remove
+Warp clears it. The core refuses a cell past its non-folding bound: on this layer (1025 x 1107 px
+after the fit) a centre Move Y of -150 keeps the sheet open with the range (-133.0 to 133.0), so
+the story types -100.
 
 The photo is typewriter-desk.jpg (Dustin Lee on Unsplash), 4000 x 2667: a top-down wooden desk
 with a typewriter, and an open notebook at the top right whose left page is a 587 x 957 px
@@ -228,8 +230,8 @@ def beats(width, height):
                 {"action": "menu", "path": ["Layer", "Warp…"], "settle": 0.2},
                 {"action": "wait", "until": {"button": "Apply"}, "timeout": 10, "expect": 0.4,
                  "settle": 0.1},
-                {"action": "choose", "target": {"id": "warp-node"}, "item": "Row 2, Column 2",
-                 "glide": 0.7, "settle": 0.2},
+                {"action": "choose", "target": {"id": "warp-node"},
+                 "item": "Row 2, Column 2 (moved)", "glide": 0.7, "settle": 0.2},
                 # The field is right-aligned: rest on its empty left part, clear of -100.0.
                 {"action": "move", "target": {"id": "warp-dy", "at": [0.12, 0.5]}, "glide": 0.5,
                  "settle": 0.4},

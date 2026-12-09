@@ -39,6 +39,7 @@ extension EditorViewController {
                 document: document, base: doc, source: source, layer: layer,
                 plates: transformStackComposites(doc, around: layer))
             presentToolOptions()
+            meshWarpChromeDidChange()
         } catch {
             document.presentError(error)
         }
@@ -57,6 +58,7 @@ extension EditorViewController {
         guard canvas.perspectiveWarpSession != nil else { return }
         canvas.perspectiveWarpSession = nil
         presentToolOptions()
+        meshWarpChromeDidChange()
     }
 
     /// Commits the open session as ONE "Perspective Warp" undo step and
@@ -159,6 +161,15 @@ extension EditorViewController {
                             index == 0 || self?.canvas.perspectiveWarpSession?.layout.quads.isEmpty == false
                         })),
             ]),
+            // Ahead of the Warp-mode cluster, as in Puppet Warp's bar, so a narrow bar keeps them.
+            OptionCluster([
+                OptionDescriptor(
+                    id: "perspective.cancel", overflowLabel: "Cancel",
+                    kind: .button(title: "Cancel", action: { [weak self] in self?.cancelPerspectiveWarp() })),
+                OptionDescriptor(
+                    id: "perspective.commit", overflowLabel: "Commit",
+                    kind: .button(title: "Commit", action: { [weak self] in self?.commitPerspectiveWarp() })),
+            ]),
             OptionCluster([
                 OptionDescriptor(
                     id: "perspective.vertical", overflowLabel: "Straighten Vertical",
@@ -186,14 +197,6 @@ extension EditorViewController {
                         self?.updatePerspectiveWarp { try $0.removeWarp() }
                     }),
                     isEnabled: { [weak self] in self?.perspectiveWarpInWarp ?? false }),
-            ]),
-            OptionCluster([
-                OptionDescriptor(
-                    id: "perspective.cancel", overflowLabel: "Cancel",
-                    kind: .button(title: "Cancel", action: { [weak self] in self?.cancelPerspectiveWarp() })),
-                OptionDescriptor(
-                    id: "perspective.commit", overflowLabel: "Commit",
-                    kind: .button(title: "Commit", action: { [weak self] in self?.commitPerspectiveWarp() })),
             ]),
         ]
     }

@@ -3,6 +3,7 @@ A new entry is one line of at most 200 characters.
 Detail belongs in the source file's own header comment.
 
 - `warp.rs` / `doc_warp.rs` / `precision_warp.rs` / `warp_native.rs` / `ffi_warp.rs` — Phase 12F-3's one byte/u16 persisted displacement field per layer: lattice, byte and typed owners, native table.
+- `warp_check.rs` — Layer ▸ Warp's preflight: the source rects every warp plan reads (`warp_rects`, byte and typed) and `warp_check` (bound fault, node range, nodes).
 - `precision_clipboard.rs` / `precision_clipboard_codec.rs` / `precision_clipboard_convert.rs` / `precision_clipboard_promote.rs` — Phase 12G's typed clipboard: ops, payload + RZCB, convert, promote.
 - `precision_clipboard_group.rs` / `precision_clipboard_host.rs` / `precision_clipboard_trim.rs` / `ffi_clipboard.rs` — typed clipboard: group Copy, host-stage admission, trim, FFI.
 - `lib.rs` — module declarations and re-exports only. No implementation code.

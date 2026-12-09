@@ -12,7 +12,8 @@ use doctored_core::ffi_perspective_warp::dr_precision_doc_perspective_warp;
 use doctored_core::ffi_puppet::dr_precision_doc_puppet_warp;
 use doctored_core::ffi_selected_adjustment::dr_precision_doc_selected_edit;
 use doctored_core::ffi_warp::{
-    dr_precision_doc_warp_edit, dr_precision_doc_warp_edit_plan, dr_precision_doc_warp_info,
+    dr_precision_doc_warp_check, dr_precision_doc_warp_edit, dr_precision_doc_warp_edit_plan,
+    dr_precision_doc_warp_info,
 };
 use doctored_core::precision_document::PrecisionDocument;
 use serde_json::{json, Value};
@@ -126,6 +127,34 @@ fn layer_warp_is_its_twins_and_keeps_no_binding() {
         err,
     );
     assert_eq!(plan["scratch_bytes"], 0, "{plan}");
+    base.free();
+}
+
+#[test]
+fn warp_check_reads_the_ink_and_the_mask() {
+    let base = base();
+    // One moved node of a 3 x 3 lattice, 37 x 23 ink and mask: 0.5 over the
+    // sum of the two node densities.
+    let bound = 0.5 / (2.0 / f64::from(W) + 2.0 / f64::from(H));
+    for target in ["pixels", "mask"] {
+        for (doc, name) in [(base.cmyk, "CMYK"), (base.cmy, "its RGB twin")] {
+            let request = c(&warp(3, 3, target, [0.0, 9.0]).to_string());
+            let mut err = ptr::null_mut();
+            let out = json_of(
+                unsafe { dr_precision_doc_warp_check(doc, request.as_ptr(), 4, &mut err) },
+                err,
+            );
+            assert_eq!(out["source_rect"], json!([0, 0, W, H]), "{name} {target}");
+            assert_eq!(out["nodes"][4], json!([18.5, 20.5]), "{name} {target}");
+            let fault = &out["fault"];
+            assert_eq!(fault["node"], 4, "{name} {target}: {fault}");
+            assert_eq!(fault["component"], "dy", "{name} {target}");
+            for (i, end) in [-bound, bound].into_iter().enumerate() {
+                let range = fault["range"][i].as_f64().unwrap();
+                assert!((range - end).abs() < 1e-9, "{name} {target}: {fault}");
+            }
+        }
+    }
     base.free();
 }
 

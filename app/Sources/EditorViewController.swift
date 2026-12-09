@@ -1432,9 +1432,9 @@ final class EditorViewController: NSViewController {
         // Brush and eraser hit the mask, a colour plane or an alpha channel
         // when one is the edit target; say so, alongside the panels' rings.
         let maskSuffix = paintTarget.statusSuffix(in: document.doc)
-        statusTool.text = isTransforming
+        statusTool.text = meshWarpStatusText ?? (isTransforming
             ? transformStatusText
-            : currentTool.displayNameWithKey + maskSuffix
+            : currentTool.displayNameWithKey + maskSuffix)
         updateZoomLabel()
     }
 

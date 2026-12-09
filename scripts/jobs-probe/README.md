@@ -1748,6 +1748,13 @@ Frequency and their units as they change (1.4, 12, 4.7, 1.3 and 4.8 px, — for 
 caution showing inside the sheet exactly while Halftone Screen's cell is under 4 pixels and the
 sheet back at its own height once the caution hides.
 
+"warp sheet preflight", "warp sheet nodes and wording" and "mesh warp chrome"
+(`warp_sheet_chrome.swift`) require Layer ▸ Warp…'s sheet to stay open with every value, on the node
+at fault with its range, when the core refuses Apply (and `warp_layer` to refuse with the same node),
+to mark moved nodes, open on the first and draw its lattice until it closes, and to be applied at once
+on an Indexed document; and Puppet and Perspective Warp to keep Cancel and Commit in the bar, name
+themselves in the status bar and leave the rail with no current tool until they close.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

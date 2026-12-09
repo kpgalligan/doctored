@@ -336,6 +336,21 @@ extension RasterDocument {
         return try precisionJSON(dr_doc_warp_info(ptr, layer, &error), error)
     }
 
+    /// Where a `set` request's nodes land and which displacement breaks the contraction bound
+    /// (`dr_doc_warp_check`'s report, read by `PersistedWarpCheck`). `preferredNode` is the node
+    /// named when it is at fault.
+    func warpCheck(request: String, preferredNode: Int?) throws -> [String: Any] {
+        try precisionCString(request, maximumBytes: 64 * 1024)
+        let preferred = Int64(preferredNode ?? -1)
+        var error: UnsafeMutablePointer<CChar>?
+        if let precision {
+            return try precisionJSON(
+                dr_precision_doc_warp_check(precision.ptr, request, preferred, &error), error)
+        }
+        guard let ptr else { throw DoctoredCoreError(message: "A document is required for warp.") }
+        return try precisionJSON(dr_doc_warp_check(ptr, request, preferred, &error), error)
+    }
+
     func warpEditPlan(request: String) throws -> [String: Any] {
         try precisionCString(request, maximumBytes: 64 * 1024)
         var error: UnsafeMutablePointer<CChar>?

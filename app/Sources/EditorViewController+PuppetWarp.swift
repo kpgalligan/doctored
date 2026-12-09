@@ -38,6 +38,7 @@ extension EditorViewController {
                 document: document, base: doc, source: source, layer: layer,
                 plates: transformStackComposites(doc, around: layer))
             presentToolOptions()
+            meshWarpChromeDidChange()
         } catch {
             document.presentError(error)
         }
@@ -56,6 +57,7 @@ extension EditorViewController {
         guard canvas.puppetWarpSession != nil else { return }
         canvas.puppetWarpSession = nil
         presentToolOptions()
+        meshWarpChromeDidChange()
     }
 
     /// Commits the open session as ONE "Puppet Warp" undo step and closes it;
@@ -202,6 +204,22 @@ extension EditorViewController {
                         get: { [weak self] in self?.canvas.puppetWarpSession?.options.showMesh ?? true },
                         set: { [weak self] show in self?.updatePuppetWarp { $0.setShowMesh(show) } })),
             ]),
+            // Ahead of the per-pin clusters: a narrow bar folds its last clusters into More, and
+            // the session's two ways out stay in view.
+            OptionCluster([
+                OptionDescriptor(
+                    id: "puppet.removeAll", overflowLabel: "Remove All Pins",
+                    kind: .button(title: "Remove All Pins", action: { [weak self] in
+                        self?.updatePuppetWarp { try $0.removeAll() }
+                    }),
+                    isEnabled: { [weak self] in self?.canvas.puppetWarpSession?.pins.isEmpty == false }),
+                OptionDescriptor(
+                    id: "puppet.cancel", overflowLabel: "Cancel",
+                    kind: .button(title: "Cancel", action: { [weak self] in self?.cancelPuppetWarp() })),
+                OptionDescriptor(
+                    id: "puppet.commit", overflowLabel: "Commit",
+                    kind: .button(title: "Commit", action: { [weak self] in self?.commitPuppetWarp() })),
+            ]),
             OptionCluster([
                 OptionDescriptor(
                     id: "puppet.depth.forward", microLabel: "Pin Depth", overflowLabel: "Pin Forward",
@@ -237,20 +255,6 @@ extension EditorViewController {
                             self?.updatePuppetWarp { try $0.setRotate(value) }
                         }),
                     isEnabled: { [weak self] in self?.puppetWarpSinglePin != nil }),
-            ]),
-            OptionCluster([
-                OptionDescriptor(
-                    id: "puppet.removeAll", overflowLabel: "Remove All Pins",
-                    kind: .button(title: "Remove All Pins", action: { [weak self] in
-                        self?.updatePuppetWarp { try $0.removeAll() }
-                    }),
-                    isEnabled: { [weak self] in self?.canvas.puppetWarpSession?.pins.isEmpty == false }),
-                OptionDescriptor(
-                    id: "puppet.cancel", overflowLabel: "Cancel",
-                    kind: .button(title: "Cancel", action: { [weak self] in self?.cancelPuppetWarp() })),
-                OptionDescriptor(
-                    id: "puppet.commit", overflowLabel: "Commit",
-                    kind: .button(title: "Commit", action: { [weak self] in self?.commitPuppetWarp() })),
             ]),
         ]
     }

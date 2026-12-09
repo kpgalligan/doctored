@@ -22,7 +22,8 @@ use doctored_core::ffi_precision::{
     dr_precision_doc_duplicate_layer, dr_precision_doc_save_native,
 };
 use doctored_core::ffi_warp::{
-    dr_precision_doc_warp_edit, dr_precision_doc_warp_edit_plan, dr_precision_doc_warp_info,
+    dr_precision_doc_warp_check, dr_precision_doc_warp_edit, dr_precision_doc_warp_edit_plan,
+    dr_precision_doc_warp_info,
 };
 use doctored_core::precision_document::PrecisionDocument;
 use serde_json::{json, Value};
@@ -462,6 +463,43 @@ fn warp_keeps_no_binding() {
     free(twin);
     free(rgb);
     free(out);
+    free(doc);
+}
+
+#[test]
+fn warp_check_reads_the_rgb_storage() {
+    let doc = distinct_t();
+    let check = |request: &Value| {
+        let text = CString::new(request.to_string()).unwrap();
+        let mut err = ptr::null_mut();
+        json_of(
+            unsafe { dr_precision_doc_warp_check(doc, text.as_ptr(), -1, &mut err) },
+            err,
+        )
+    };
+    // One moved corner of the one cell over 12 x 8: 0.5 / (1/12 + 1/8) = 2.4.
+    let out = check(&field(
+        [[0.0, 0.0], [3.0, 0.0], [0.0; 2], [0.0; 2]],
+        "bicubic",
+    ));
+    assert_eq!(out["source_rect"], json!([0, 0, W, H]));
+    assert_eq!(
+        out["nodes"],
+        json!([[0.0, 0.0], [15.0, 0.0], [0.0, 8.0], [12.0, 8.0]])
+    );
+    let fault = &out["fault"];
+    assert_eq!(
+        (&fault["node"], &fault["component"]),
+        (&json!(1), &json!("dx"))
+    );
+    for (i, end) in [-2.4, 2.4].into_iter().enumerate() {
+        assert!(
+            (fault["range"][i].as_f64().unwrap() - end).abs() < 1e-9,
+            "{fault}"
+        );
+    }
+    let held = field([[0.0, 0.0], [2.3, 0.0], [0.0; 2], [0.0; 2]], "bicubic");
+    assert_eq!(check(&held)["fault"], Value::Null);
     free(doc);
 }
 

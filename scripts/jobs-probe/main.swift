@@ -601,6 +601,11 @@ do {
         ("hdr spot view", verifyHDRSpotView),
         // Edit ▸ Perspective Warp's on-canvas session.
         ("perspective warp", verifyPerspectiveWarp),
+        // Layer ▸ Warp…'s sheet, and the two sessions' bars, rail and status
+        // (warp_sheet_chrome.swift).
+        ("warp sheet preflight", verifyWarpSheetPreflight),
+        ("warp sheet nodes and wording", verifyWarpSheetNodes),
+        ("mesh warp chrome", verifyMeshWarpChrome),
         // The model store against the loopback server, Settings ▸ Models and the
         // Depth Blur sheet (fixture model store; SKIP without it).
         ("model store licence gate", verifyModelStoreLicenceGate),

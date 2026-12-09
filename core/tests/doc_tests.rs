@@ -2047,6 +2047,13 @@ fn null_safety_sweep() {
         .is_null());
         let warp_request = CString::new("{\"op\":\"clear\",\"layer\":0}").unwrap();
         assert!(doctored_core::ffi_warp::dr_doc_warp_info(null_doc, 0, ptr::null_mut()).is_null());
+        assert!(doctored_core::ffi_warp::dr_doc_warp_check(
+            null_doc,
+            warp_request.as_ptr(),
+            0,
+            ptr::null_mut()
+        )
+        .is_null());
         assert!(doctored_core::ffi_warp::dr_doc_warp_edit_plan(
             null_doc,
             warp_request.as_ptr(),
@@ -2064,6 +2071,13 @@ fn null_safety_sweep() {
         .is_null());
         assert!(doctored_core::ffi_warp::dr_precision_doc_warp_info(
             ptr::null::<PrecisionDocument>(),
+            0,
+            ptr::null_mut()
+        )
+        .is_null());
+        assert!(doctored_core::ffi_warp::dr_precision_doc_warp_check(
+            ptr::null::<PrecisionDocument>(),
+            warp_request.as_ptr(),
             0,
             ptr::null_mut()
         )

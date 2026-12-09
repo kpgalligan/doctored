@@ -21,6 +21,21 @@ struct PersistedWarpWork {
             text, IndexedDocument.backgroundFields(indexedBackground, in: source))
     }
 
+    /// The core's preflight of a `set`: where its nodes land and the displacement past the
+    /// contraction bound. Nil for a clear or a bake, and for a set the core cannot check (a missing
+    /// mask, say), whose reason `plan()` gives.
+    func check(preferredNode: Int? = nil) -> PersistedWarpCheck? {
+        guard case .set = request else { return nil }
+        return try? PersistedWarpCheck(
+            json: source.warpCheck(request: try requestText(), preferredNode: preferredNode))
+    }
+
+    /// The core's plan, which makes every refusal of the edit's own (a lock, a missing mask, a
+    /// target switch, the bound) and no edit.
+    func plan() throws -> [String: Any] {
+        try source.warpEditPlan(request: requestText())
+    }
+
     func wait(in document: ImageDocument, title: String) throws -> PreparedDocumentEdit? {
         assert(Thread.isMainThread)
         guard document.doc === source, !document.isLiveEditing,

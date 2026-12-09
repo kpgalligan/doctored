@@ -74,7 +74,9 @@ must match an f64 reference, and float must never resample extended-range sample
   carry `offset_x` / `offset_y` beside `offset`.
 - **Warp (12F-3)**: a bounded per-layer control lattice retained with pre-warp pixels (re-editable), one conditional native
   word nested inside 45/46; identity/integer fields are exact copies. At float a set is applied at once and keeps no field (no WARP
-  binding, no format word), so float sets compound and Undo adjusts or removes one. **Source-coordinate geometry (12F-4)**:
+  binding, no format word), so float sets compound and Undo adjusts or removes one. The sheet and `warp_layer` ask
+  `warp_check` first (the moved node past the bound, its range); the sheet also asks the plan, and the canvas draws its
+  lattice. **Source-coordinate geometry (12F-4)**:
   8G `RZLM` local planes remap under decoder geometry migrations, plus lens distortion and transverse CA as source-stage
   geometry behind a recipe version bump. **Byte paint recordability (12F-5)**: all six byte paint/retouch tools capture
   canonical dabs; one `SoftBrush.rasterizeDabs` traversal serves commit and replay.

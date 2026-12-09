@@ -53,6 +53,20 @@ pub(crate) struct WarpRects {
     pub linked_mask: Option<WarpRect>,
 }
 
+/// A cell (its top-left node's column and row) and a component (0 for dx, 1
+/// for dy) past the contraction bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WarpFault {
+    pub column: usize,
+    pub row: usize,
+    pub component: usize,
+}
+
+/// The largest Jacobian row sum a cell may have.
+const CONTRACTION_BOUND: f64 = 0.5;
+/// The largest displacement a node may have, in either direction.
+const MAX_DISPLACEMENT: f64 = 30_000.0;
+
 #[derive(Clone, Debug)]
 pub struct WarpField {
     pub columns: u32,
@@ -217,7 +231,7 @@ impl WarpField {
             .displacements
             .iter()
             .flat_map(|v| v.iter())
-            .any(|v| !v.is_finite() || v.abs() > 30_000.0)
+            .any(|v| !v.is_finite() || v.abs() > MAX_DISPLACEMENT)
         {
             return Err("warp displacement must be finite and within 30000 pixels".into());
         }
@@ -265,34 +279,133 @@ impl WarpField {
         self.displacements[y * self.columns as usize + x]
     }
 
-    /// The row-sum bound holds everywhere in each bilinear cell because each
-    /// partial derivative is affine along its perpendicular coordinate.
-    pub(crate) fn validate_for_rect(&self, rect: (i32, i32, u32, u32)) -> Result<(), String> {
-        self.validate()?;
+    /// One component's Jacobian row sum in the cell whose top-left node is
+    /// (x, y), over `rect`: the worst partial derivative along each axis. It
+    /// holds everywhere in the bilinear cell because each partial derivative
+    /// is affine along its perpendicular coordinate. Every reading of the
+    /// contraction bound compares this sum.
+    fn cell_sum(&self, rect: WarpRect, x: usize, y: usize, component: usize) -> f64 {
         let sx = (self.columns - 1) as f64 / f64::from(rect.2);
         let sy = (self.rows - 1) as f64 / f64::from(rect.3);
-        for y in 0..self.rows as usize - 1 {
-            for x in 0..self.columns as usize - 1 {
-                let a = self.node(x, y);
-                let b = self.node(x + 1, y);
-                let c = self.node(x, y + 1);
-                let d = self.node(x + 1, y + 1);
+        let a = self.node(x, y)[component];
+        let b = self.node(x + 1, y)[component];
+        let c = self.node(x, y + 1)[component];
+        let d = self.node(x + 1, y + 1)[component];
+        (b - a).abs().max((d - c).abs()) * sx + (c - a).abs().max((d - b).abs()) * sy
+    }
+
+    /// Every cell and component of a valid field past the bound over `rect`,
+    /// row-major, dx before dy.
+    pub(crate) fn contraction_faults(&self, rect: WarpRect) -> Vec<WarpFault> {
+        let mut faults = Vec::new();
+        for row in 0..self.rows as usize - 1 {
+            for column in 0..self.columns as usize - 1 {
                 for component in 0..2 {
-                    let dx = (b[component] - a[component])
-                        .abs()
-                        .max((d[component] - c[component]).abs())
-                        * sx;
-                    let dy = (c[component] - a[component])
-                        .abs()
-                        .max((d[component] - b[component]).abs())
-                        * sy;
-                    if dx + dy > 0.5 {
-                        return Err("warp field exceeds the non-folding contraction bound".into());
+                    if self.cell_sum(rect, column, row, component) > CONTRACTION_BOUND {
+                        faults.push(WarpFault {
+                            column,
+                            row,
+                            component,
+                        });
                     }
                 }
             }
         }
-        Ok(())
+        faults
+    }
+
+    /// The values `node`'s `component` may take with every other displacement
+    /// unchanged, so that each cell touching the node keeps the bound over
+    /// every one of `rects`; `None` when no value does. Both ends keep the
+    /// bound themselves.
+    ///
+    /// The excess over the bound is convex in the one displacement (a maximum
+    /// of sums of maxima of absolute values), so a ternary search finds its
+    /// minimum and the allowed values are one interval around it, whose ends
+    /// are bisected on `cell_sum` itself instead of solved for.
+    pub(crate) fn node_range(
+        &self,
+        rects: &[WarpRect],
+        node: usize,
+        component: usize,
+    ) -> Option<[f64; 2]> {
+        let columns = self.columns as usize;
+        let (x, y) = (node % columns, node / columns);
+        let cells_x = x.saturating_sub(1)..=x.min(columns - 2);
+        let cells_y = y.saturating_sub(1)..=y.min(self.rows as usize - 2);
+        let mut trial = self.clone();
+        let mut excess = |value: f64| {
+            Arc::make_mut(&mut trial.displacements)[node][component] = value;
+            let mut worst = f64::NEG_INFINITY;
+            for &rect in rects {
+                for row in cells_y.clone() {
+                    for column in cells_x.clone() {
+                        worst = worst.max(trial.cell_sum(rect, column, row, component));
+                    }
+                }
+            }
+            worst - CONTRACTION_BOUND
+        };
+        let (mut low, mut high) = (-MAX_DISPLACEMENT, MAX_DISPLACEMENT);
+        // Two thirds remain each time: 60000 pixels reach binary64's spacing
+        // well inside 200 steps.
+        for _ in 0..200 {
+            let third = (high - low) / 3.0;
+            if excess(low + third) <= excess(high - third) {
+                high -= third;
+            } else {
+                low += third;
+            }
+        }
+        let inside = low + (high - low) / 2.0;
+        if excess(inside) > 0.0 {
+            return None;
+        }
+        let mut end = |limit: f64| {
+            if excess(limit) <= 0.0 {
+                return limit;
+            }
+            let (mut allowed, mut refused) = (inside, limit);
+            loop {
+                let middle = allowed + (refused - allowed) / 2.0;
+                if middle == allowed || middle == refused {
+                    return allowed;
+                }
+                if excess(middle) <= 0.0 {
+                    allowed = middle;
+                } else {
+                    refused = middle;
+                }
+            }
+        };
+        Some([end(-MAX_DISPLACEMENT), end(MAX_DISPLACEMENT)])
+    }
+
+    pub(crate) fn validate_for_rect(&self, rect: WarpRect) -> Result<(), String> {
+        self.validate()?;
+        if self.contraction_faults(rect).is_empty() {
+            Ok(())
+        } else {
+            Err("warp field exceeds the non-folding contraction bound".into())
+        }
+    }
+
+    /// The displaced lattice over `rect`, row-major: each node's point on the
+    /// rectangle plus its displacement, in canvas pixels.
+    pub(crate) fn points(&self, rect: WarpRect) -> Vec<[f64; 2]> {
+        let at = |origin: i32, length: u32, node: u32, nodes: u32| {
+            f64::from(origin) + f64::from(length) * f64::from(node) / f64::from(nodes - 1)
+        };
+        (0..self.rows)
+            .flat_map(|y| (0..self.columns).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let d = self.node(x as usize, y as usize);
+                [
+                    at(rect.0, rect.2, x, self.columns) + d[0],
+                    at(rect.1, rect.3, y, self.rows) + d[1],
+                ]
+            })
+            .collect()
     }
 
     pub(crate) fn displacement(&self, rect: (i32, i32, u32, u32), p: [f64; 2]) -> [f64; 2] {
@@ -344,18 +457,10 @@ impl WarpField {
         self.validate_for_rect(rect)?;
         let mut min = [f64::INFINITY; 2];
         let mut max = [f64::NEG_INFINITY; 2];
-        for y in 0..self.rows {
-            for x in 0..self.columns {
-                let p = [
-                    f64::from(rect.0)
-                        + f64::from(rect.2) * f64::from(x) / f64::from(self.columns - 1),
-                    f64::from(rect.1) + f64::from(rect.3) * f64::from(y) / f64::from(self.rows - 1),
-                ];
-                let d = self.node(x as usize, y as usize);
-                for c in 0..2 {
-                    min[c] = min[c].min(p[c] + d[c]);
-                    max[c] = max[c].max(p[c] + d[c]);
-                }
+        for p in self.points(rect) {
+            for c in 0..2 {
+                min[c] = min[c].min(p[c]);
+                max[c] = max[c].max(p[c]);
             }
         }
         let low = [min[0].floor(), min[1].floor()];
