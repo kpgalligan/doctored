@@ -15,7 +15,8 @@ release Rust static library and Swift development settings. It creates a private
 preferences domain, dummy API credential, temporary Actions directory, build
 products and logs. It opens owned editor windows and calls the real model,
 controller callbacks and Actions/MCP dispatch without starting a network server.
-Scratch output is retained on failure or with `--keep`.
+A pass removes the scratch output; on failure its logs and outputs stay and the probe binary goes
+(`scripts/probe_scratch.py`); `--keep` keeps everything.
 
 Coverage includes:
 

@@ -159,9 +159,11 @@ class ProbeRun(NamedTuple):
 
 
 # What every probe run reads besides its own directory: the app sources and the header it compiles
-# (PROBE_INPUTS), the private-directory list it loads, and the `app/Info.plist` it embeds, which `make project`
-# generates from `project.yml` and `VERSION`; git ignores that file, so `input_hash` could not see it.
-RUNNER_INPUTS = (*PROBE_INPUTS, "scripts/verification_isolation.py", "project.yml", "VERSION")
+# (PROBE_INPUTS), the private-directory list and the scratch directory helper it loads, and the `app/Info.plist`
+# it embeds, which `make project` generates from `project.yml` and `VERSION`; git ignores that file, so
+# `input_hash` could not see it.
+RUNNER_INPUTS = (*PROBE_INPUTS, "scripts/verification_isolation.py", "scripts/probe_scratch.py", "project.yml",
+                 "VERSION")
 
 
 def probe_run(step: str, *flags: str, reads: tuple[str, ...] = ()) -> ProbeRun:
@@ -624,7 +626,7 @@ def probe_leg(force: bool) -> None:
     started = time.monotonic()
     stored = read_state()
     scripts = ROOT / "scripts"
-    registered = set(probe_build.PROBE_SETS) | set(probe_build.STANDALONE_DIRS)
+    registered = set(probe_build.PROBE_SETS) | set(probe_build.STANDALONE_DIRS) | set(probe_build.SUPPORT_DIRS)
     unregistered = sorted({path.parent.name for path in scripts.glob("*/*.swift")} - registered)
     changed = set()
     for listing in (git("diff", "--name-only", "HEAD", "--", "scripts/"),
@@ -637,8 +639,8 @@ def probe_leg(force: bool) -> None:
     ran, failed, unchanged = [], [], []
     with log_path("probes").open("w") as log:
         for name in unregistered:
-            log.write(f"error: scripts/{name} holds Swift files and is in neither PROBE_SETS nor STANDALONE_DIRS "
-                      "of scripts/probe_build.py\n")
+            log.write(f"error: scripts/{name} holds Swift files and is in none of PROBE_SETS, STANDALONE_DIRS and "
+                      "SUPPORT_DIRS of scripts/probe_build.py\n")
         for name in sorted(probe_build.PROBE_SETS):
             directories = sorted({path.parent.name for path in probe_build.probe_sources(name)})
             key = f"probe:{name}"

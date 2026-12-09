@@ -250,6 +250,11 @@ func verifyCapturedSave() throws {
 do {
     _ = NSApplication.shared
     AutomationAlerts.installIfEnabled()
+    // Every layout case measures in the app's fonts (scripts/probe-support/app_fonts.swift).
+    if let failure = registerProbeAppFonts() {
+        fputs("FAIL: \(failure)\n", stderr)
+        exit(1)
+    }
     // Run the main loop once: until it has, a modal session's timers never
     // fire, so a case that runs first could not click a progress panel's Cancel.
     RunLoop.main.run(until: Date())

@@ -3,8 +3,9 @@
 
 Run `make rust project` first, and `make app-debug` (or pass --helper) for the key-check
 suite. The linked probe is built by `scripts/probe_build.py` and cached under
-`build/probe-cache`; the copy that runs and its logs live in a temporary directory, retained
-on failure or with --keep. With `DR_PROBE_BUILD_ONLY=1` the runner stops after the build,
+`build/probe-cache`; the copy that runs and its logs live in a temporary directory
+(`scripts/probe_scratch.py`): a pass removes it, on failure its logs and outputs stay and the
+probe binary goes; `--keep` keeps everything. With `DR_PROBE_BUILD_ONLY=1` the runner stops after the build,
 launching nothing, and removes its scratch directory unless --keep.
 
 Two suites, each its own run of the probe with its own private folders
@@ -36,7 +37,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 
 HERE = Path(__file__).resolve().parent
@@ -54,6 +54,8 @@ def _load(name, path):
 _isolation = _load("verification_isolation", ROOT / "scripts/verification_isolation.py")
 preset_environment = _isolation.preset_environment
 probe_build = _load("probe_build", ROOT / "scripts/probe_build.py")
+# The scratch directory and what a run leaves of it.
+probe_scratch = _load("probe_scratch", ROOT / "scripts/probe_scratch.py")
 # verify_agent_helper imports app_under_test from scripts/.
 sys.path.append(str(ROOT / "scripts"))
 verify_agent_helper = _load("verify_agent_helper", ROOT / "scripts/verify_agent_helper.py")
@@ -228,21 +230,17 @@ def main():
     suites = ["panel", "key-check"] if arguments.suite == "both" else [arguments.suite]
     helper = (arguments.helper or verify_agent_helper.default_helper()).resolve()
 
-    scratch = Path(tempfile.mkdtemp(prefix="doctored-assistant-probe-"))
-    print(f"Probe scratch directory: {scratch}", flush=True)
-    try:
-        verify(scratch, suites, helper)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"Probe failed: {error}\nArtifacts retained at {scratch}", file=sys.stderr)
-        log = scratch / "build.log"
-        if log.is_file() and not any((scratch / f"{suite}.log").is_file() for suite in suites):
-            print("\nbuild.log (last 40 lines):", file=sys.stderr)
-            print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
-        return 1
-    if arguments.keep:
-        print(f"Artifacts retained at {scratch}")
-    else:
-        shutil.rmtree(scratch)
+    with probe_scratch.scratch_directory("doctored-assistant-probe-", keep=arguments.keep) as scratch:
+        try:
+            verify(scratch.path, suites, helper)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Probe failed: {error}", file=sys.stderr)
+            log = scratch.path / "build.log"
+            if log.is_file() and not any((scratch.path / f"{suite}.log").is_file() for suite in suites):
+                print("\nbuild.log (last 40 lines):", file=sys.stderr)
+                print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
+            return 1
+        scratch.passed()
     return 0
 
 

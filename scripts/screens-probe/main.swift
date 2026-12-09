@@ -39,6 +39,12 @@ let labeller = Labeller(folders: [
 
 _ = NSApplication.shared
 AutomationAlerts.installIfEnabled()
+// The captures draw in the app's fonts, as the app does.
+if let failure = registerProbeAppFonts() { fail(labeller.label(failure)) }
+guard DS.sans(13).fontName.hasPrefix("SourceSans3"), DS.mono(13).fontName.hasPrefix("IBMPlexMono") else {
+    fail("the app's fonts do not resolve: DS.sans is \(DS.sans(13).fontName), DS.mono is \(DS.mono(13).fontName)")
+}
+print("fonts: \(DS.sans(13).fontName), \(DS.mono(13).fontName)")
 _ = NSApp.setActivationPolicy(.accessory)
 NSApp.appearance = NSAppearance(named: look.appearanceName)
 // AppDelegate does this at launch, and a probe has no launch.

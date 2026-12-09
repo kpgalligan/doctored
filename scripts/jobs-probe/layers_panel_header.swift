@@ -57,8 +57,8 @@ private func lphPanel(_ controller: EditorViewController) throws -> LayersPanelV
     return panel
 }
 
-/// "layers panel header rows": a standalone panel at 304 and 240 pt in the app's font, and at 304
-/// in the probe's own.
+/// "layers panel header rows": a standalone panel at 304 and 240 pt, in the app's fonts the probe
+/// registers at start.
 func verifyLayersPanelHeaderRows() throws {
     let findings = HeaderFindings("[layers panel header rows]")
     let document = try fixture(width: 96, height: 72)
@@ -71,21 +71,16 @@ func verifyLayersPanelHeaderRows() throws {
         throw ProbeFailure(description: "group_layers gave no group: \(grouped)")
     }
     document.setLayerSelection(.single(group))
-    try cardWithAppFont {
-        for width in [304.0, 240.0] {
-            findings.row("\(Int(width)) pt, app font") {
-                try lphHeaderRows(document, width: width, "\(Int(width)) pt, app font", findings)
-            }
+    for width in [304.0, 240.0] {
+        findings.row("\(Int(width)) pt") {
+            try lphHeaderRows(document, width: width, "\(Int(width)) pt", findings)
         }
     }
-    findings.row("304 pt, probe font") {
-        try lphHeaderRows(document, width: 304, "304 pt, probe font", findings)
-    }
     try findings.finish()
-    print("PASS: layers panel header rows — at 304 and 240 pt in the app's font and at 304 in the "
-        + "probe's, BLEND, OPACITY and FILL lead at 12, the blend container and both sliders share "
-        + "one column, the rows run blend, opacity, fill, filter bar without overlapping or leaving "
-        + "the panel, and every blend-mode title, Pass Through included, fits the pop-up")
+    print("PASS: layers panel header rows — at 304 and 240 pt in the app's fonts, BLEND, OPACITY "
+        + "and FILL lead at 12, the blend container and both sliders share one column, the rows "
+        + "run blend, opacity, fill, filter bar without overlapping or leaving the panel, and every "
+        + "blend-mode title, Pass Through included, fits the pop-up")
 }
 
 /// One width: the panel as a never-shown borderless window's content, laid out once.

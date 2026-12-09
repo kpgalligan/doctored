@@ -3,8 +3,9 @@
 
 Run `make rust project` first. The linked probe is built by `scripts/probe_build.py`
 and cached under `build/probe-cache`; the copy that runs, fixtures and logs
-live in a temporary directory, retained on failure or with --keep.
-`--synthetic` skips the checks that read the photo folders; without it, those
+live in a temporary directory (`scripts/probe_scratch.py`): a pass removes it,
+on failure its logs and outputs stay and the probe binary goes; `--keep` keeps
+everything. `--synthetic` skips the checks that read the photo folders; without it, those
 checks fail unless --photos-dir and --people-dir name them. With
 `DR_PROBE_BUILD_ONLY=1` the runner stops after the build, launching nothing,
 and removes its scratch directory unless --keep. `make gate`'s
@@ -18,10 +19,8 @@ from pathlib import Path
 import platform
 import plistlib
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 
 # Imported fixture helpers must not leave generated files in the workspace.
 sys.dont_write_bytecode = True
@@ -40,6 +39,10 @@ preset_environment = _isolation.preset_environment
 _build_spec = importlib.util.spec_from_file_location("probe_build", ROOT / "scripts/probe_build.py")
 probe_build = importlib.util.module_from_spec(_build_spec)
 _build_spec.loader.exec_module(probe_build)
+# The scratch directory and what a run leaves of it, loaded by path for the same reason.
+_scratch_spec = importlib.util.spec_from_file_location("probe_scratch", ROOT / "scripts/probe_scratch.py")
+probe_scratch = importlib.util.module_from_spec(_scratch_spec)
+_scratch_spec.loader.exec_module(probe_scratch)
 
 
 def run_logged(command, log_path, environment, timeout):
@@ -143,28 +146,25 @@ def main():
         parser.error("--synthetic runs every check that reads no photo folder; it takes no --photos-dir, "
                      "--people-dir or --checks.")
 
-    scratch = Path(tempfile.mkdtemp(prefix="doctored-selection-probe-"))
-    print(f"Probe scratch directory: {scratch}", flush=True)
-    try:
-        verify(scratch, arguments.photos_dir, arguments.checks, arguments.people_dir, arguments.synthetic)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        reason = str(error)
-        if isinstance(error, subprocess.CalledProcessError):
-            # The probe build's command is `xcrun swiftc …`; name the tool it ran.
-            tool = next((part for part in error.cmd if Path(part).name != "xcrun"), error.cmd[0])
-            reason = f"{Path(tool).name} exited with status {error.returncode}"
-        print(f"Probe failed: {reason}\nArtifacts retained at {scratch}", file=sys.stderr)
-        names = ["run.log"] if (scratch / "run.log").is_file() else ["build.log"]
-        for name in names:
-            log = scratch / name
-            if log.is_file():
-                print(f"\n{name} (last 40 lines):", file=sys.stderr)
-                print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
-        return 1
-    if arguments.keep:
-        print(f"Artifacts retained at {scratch}")
-    else:
-        shutil.rmtree(scratch)
+    with probe_scratch.scratch_directory("doctored-selection-probe-", keep=arguments.keep) as scratch:
+        try:
+            verify(scratch.path, arguments.photos_dir, arguments.checks, arguments.people_dir,
+                   arguments.synthetic)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            reason = str(error)
+            if isinstance(error, subprocess.CalledProcessError):
+                # The probe build's command is `xcrun swiftc …`; name the tool it ran.
+                tool = next((part for part in error.cmd if Path(part).name != "xcrun"), error.cmd[0])
+                reason = f"{Path(tool).name} exited with status {error.returncode}"
+            print(f"Probe failed: {reason}", file=sys.stderr)
+            names = ["run.log"] if (scratch.path / "run.log").is_file() else ["build.log"]
+            for name in names:
+                log = scratch.path / name
+                if log.is_file():
+                    print(f"\n{name} (last 40 lines):", file=sys.stderr)
+                    print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
+            return 1
+        scratch.passed()
     return 0
 
 

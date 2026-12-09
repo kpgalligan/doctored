@@ -3,7 +3,8 @@
 
 Run `make rust project` first. The linked probe is built by `scripts/probe_build.py`
 and cached under `build/probe-cache`; the copy that runs and its logs live in a
-temporary directory, retained on failure or with --keep. With
+temporary directory (`scripts/probe_scratch.py`): a pass removes it, on failure
+its logs and outputs stay and the probe binary goes; `--keep` keeps everything. With
 `DR_PROBE_BUILD_ONLY=1` the runner stops after the build, launching nothing,
 and removes its scratch directory unless --keep. `make gate`'s
 `path-guard-probe` step runs it this way and then again in full.
@@ -22,10 +23,8 @@ import platform
 import plistlib
 import re
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -42,6 +41,10 @@ PRESET_DIRECTORIES = _isolation.PRESET_DIRECTORIES
 _build_spec = importlib.util.spec_from_file_location("probe_build", ROOT / "scripts/probe_build.py")
 probe_build = importlib.util.module_from_spec(_build_spec)
 _build_spec.loader.exec_module(probe_build)
+# The scratch directory and what a run leaves of it, loaded by path for the same reason.
+_scratch_spec = importlib.util.spec_from_file_location("probe_scratch", ROOT / "scripts/probe_scratch.py")
+probe_scratch = importlib.util.module_from_spec(_scratch_spec)
+_scratch_spec.loader.exec_module(probe_scratch)
 
 
 def source_folder_names():
@@ -120,22 +123,18 @@ def main():
     if platform.system() != "Darwin":
         parser.error("This probe requires macOS, AppKit and the Apple Silicon build toolchain.")
 
-    scratch = Path(tempfile.mkdtemp(prefix="rasterize-path-guard-probe-"))
-    print(f"Probe scratch directory: {scratch}", flush=True)
-    try:
-        verify(scratch)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"Probe failed: {error}\nArtifacts retained at {scratch}", file=sys.stderr)
-        for name in ["build.log", "run.log"]:
-            log = scratch / name
-            if log.is_file():
-                print(f"\n{name} (last 40 lines):", file=sys.stderr)
-                print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
-        return 1
-    if arguments.keep:
-        print(f"Artifacts retained at {scratch}")
-    else:
-        shutil.rmtree(scratch)
+    with probe_scratch.scratch_directory("rasterize-path-guard-probe-", keep=arguments.keep) as scratch:
+        try:
+            verify(scratch.path)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Probe failed: {error}", file=sys.stderr)
+            for name in ["build.log", "run.log"]:
+                log = scratch.path / name
+                if log.is_file():
+                    print(f"\n{name} (last 40 lines):", file=sys.stderr)
+                    print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
+            return 1
+        scratch.passed()
     return 0
 
 

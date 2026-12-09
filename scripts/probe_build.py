@@ -33,6 +33,10 @@ then reused by the runner's build), or, for a set whose runner builds one module
 (`ProbeSet.optimization`), with the app sources in batch mode. It links no probe and stops before
 SILGen.
 
+A probe set's own files are followed by its `support` files: Swift that several sets share, kept
+in a `SUPPORT_DIRS` directory under `scripts/` (`probe-support/app_fonts.swift`, which registers
+the app's vendored fonts), compiled into the probe's module like its own files.
+
 With `DR_PROBE_BUILD_ONLY=1` in the environment, `build` ends the process with
 status 0 right after it delivers the probe and prints `build only: <output>`, so
 a runner's build is checked without launching anything it would run next. A
@@ -102,6 +106,8 @@ class ProbeSet(NamedTuple):
     # The optimization the runner builds with; any but -Onone is one module with the app sources (`build`), and
     # `--typecheck` checks that shape.
     optimization: str = "-Onone"
+    # Shared files relative to scripts/, each in a SUPPORT_DIRS directory, compiled after the set's own, in order.
+    support: tuple[str, ...] = ()
 
 
 class Built(NamedTuple):
@@ -128,7 +134,7 @@ PROBE_SETS: dict[str, ProbeSet] = {
     "content-aware-probe": ProbeSet(_listed("content-aware-probe", "main.swift", "patch.swift")),
     "data-migration-probe": ProbeSet(_listed("data-migration-probe", "main.swift")),
     "history-probe": ProbeSet(None),
-    "jobs-probe": ProbeSet(None),
+    "jobs-probe": ProbeSet(None, support=("probe-support/app_fonts.swift",)),
     "model-fixtures": ProbeSet(None),
     "native-paint-probe": ProbeSet(None),
     "native-selection-probe": ProbeSet(
@@ -144,7 +150,7 @@ PROBE_SETS: dict[str, ProbeSet] = {
     "reach-probe": ProbeSet(_listed("reach-probe", "main.swift"), optimization="-O"),
     "retouch-probe": ProbeSet(_listed("retouch-probe", "main.swift")),
     "save-preservation-probe": ProbeSet(_listed("save-preservation-probe", "main.swift")),
-    "screens-probe": ProbeSet(None),
+    "screens-probe": ProbeSet(None, support=("probe-support/app_fonts.swift",)),
     "selected-tone-probe": ProbeSet(
         _listed("selected-tone-probe", "main.swift", "info.swift", "adjustment_dialogs.swift")),
     "selection-history-probe": ProbeSet(None),
@@ -155,6 +161,8 @@ PROBE_SETS: dict[str, ProbeSet] = {
 # Directories under scripts/ whose Swift is never compiled with the app.
 STANDALONE_DIRS: tuple[str, ...] = ("auxiliary-matte-probe", "hdr-photos", "host-still-admission",
                                     "host-stills-opaque", "people-instances-oracle")
+# Directories under scripts/ whose Swift only probe sets compile, through `ProbeSet.support`.
+SUPPORT_DIRS: tuple[str, ...] = ("probe-support",)
 
 
 def app_sources(root: Path = ROOT) -> list[Path]:
@@ -163,12 +171,14 @@ def app_sources(root: Path = ROOT) -> list[Path]:
 
 
 def probe_sources(name: str, root: Path = ROOT) -> list[Path]:
-    """The files of probe set `name` under `root/scripts/`, in command-line order."""
+    """The files of probe set `name` under `root/scripts/`, in command-line order: its own, then its `support`."""
     probe_set = PROBE_SETS[name]
     scripts = Path(root) / "scripts"
     if probe_set.files is None:
-        return sorted(path for path in (scripts / name).glob("*.swift") if path.name not in probe_set.exclude)
-    return [scripts / relative for relative in probe_set.files]
+        own = sorted(path for path in (scripts / name).glob("*.swift") if path.name not in probe_set.exclude)
+    else:
+        own = [scripts / relative for relative in probe_set.files]
+    return [*own, *(scripts / relative for relative in probe_set.support)]
 
 
 def _label(path: Path) -> str:

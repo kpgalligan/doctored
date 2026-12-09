@@ -8,6 +8,11 @@ bounded at 1337 s (`RUN_TIMEOUT_SECONDS`; the full list measured ~234 s, and the
 opt-in slider run described below 891 s, measured with its since-removed 16-bit
 4000 × 3000 row), and
 `run.log` is printed with undecodable bytes replaced, on success and failure alike.
+The probe registers the app's vendored fonts (`app/Resources/Fonts`) for its whole
+process at start (`scripts/probe-support/app_fonts.swift`, compiled into the set as a
+`ProbeSet.support` file, which finds the folder from its own compile-time path) and
+stops before any case when a file does not register or a face `DS` names does not
+resolve, so every layout case measures in the fonts the app draws with.
 
 Two environment variables, inherited through the runner's environment, narrow a
 run:
@@ -1289,11 +1294,15 @@ on each tab the card is its fitting height, at most 700 pt, with its top edge
 kept, MCP shorter than Shortcuts; the MCP pane has no heading and writes
 "doctored‑mcp" with U+2011; a pane over a long helper path of spaced and
 hyphenated components lays out in more than two lines, each after the first
-starting just after a "/") and "convert dialogs fit" (Convert to Profile's
-column-0 labels fit the 106 pt column in the probe's own font and in the app's
-Source Sans 3, which the case registers from `app/Resources/Fonts` while it runs;
-in that font the CMYK Mode sheet and New Document in CMYK show the working CMYK
-as "<name> (working)" whole, with it as the pop-up's tooltip). "view exposure
+starting just after a "/") and "convert dialogs fit" (in the app's fonts:
+`DS.sans`, `DS.mono` and `DS.display` resolve to Source Sans 3, IBM Plex Mono and
+Darker Grotesque, and the fonts folder is an absolute path holding `SourceSans3.ttf`;
+Convert to Profile's column-0 labels fit the 106 pt column; the CMYK Mode sheet, New
+Document in CMYK and Convert to Profile's Gray and CMYK Profile sheets, on fixtures
+converted with `convert_mode` and with Image ▸ Mode's CMYK commit, show the working
+profile as "<name> (working)" whole, with it as the pop-up's tooltip; each Profile
+sheet's pop-up is the grid's second column wide, 274 pt, and its tooltip follows a
+chosen profile, another one first and then the longest title). "view exposure
 card" (`view_exposure_card.swift`) checks `ModalCardPlacement.firstOrigin` on
 synthetic rects (right of the anchor, left of it, inside its content's top-right
 corner), then, with `ModalCardPlacement.defaults` a private suite and the float
@@ -1904,8 +1913,7 @@ wide, and at 304 the count's first line to fit its label, which stands at most 3
 `layers_panel_header.swift` reads the Layers panel's private header views by reflection and its
 Fill row by the identifiers `layers.fill` and `layers.fillValue`. "layers panel header rows"
 requires, of a standalone panel as the content of a never-shown borderless window at 304 and 240
-pt in the app's Source Sans 3 (`cardWithAppFont`) and at 304 in the probe's own font, with a group
-active, the BLEND, OPACITY and FILL labels to lead at 12 (within 0.5 pt), the blend container and
+pt in the app's fonts, with a group active, the BLEND, OPACITY and FILL labels to lead at 12 (within 0.5 pt), the blend container and
 both sliders to lead within 0.5 pt of each other, the rows to run blend, opacity, fill, filter bar
 top to bottom without overlapping or leaving the panel, `layers.blendMode` to resolve, and every
 title of the group's blend menu, Pass Through first, to fit the pop-up's title rect when
@@ -2030,7 +2038,7 @@ undo step or dirty flag. "convert profile color settings" requires the sheet to 
 values (Relative with none at 32 bits and on `develop.dng`), Apply off for the document's own profile at
 every option and for the system's sRGB where the core changes nothing, at 8 and 16 bits and Indexed,
 and a Display P3 Apply that is one step recorded with the values and keeps a Generative Layer's tag.
-"color sheet heights" walks both sheets' controls in the probe's font and the app's and requires one
+"color sheet heights" walks both sheets' controls in the app's fonts and requires one
 window height of at most 720 pt and Apply in one place. "depth item titles" requires "…" on 8, 16 and 32
 Bits/Channel exactly as its literal table says for every document kind, and each enabled item's action
 to present a sheet exactly when its title ends in "…".
@@ -2139,7 +2147,10 @@ have `isAutomaticTextCompletionEnabled` (the Touch Bar's candidate list) and, on
 later, `allowsWritingTools` off.
 
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
-are confined to a private temporary directory, retained on failure or with `--keep`.
+are confined to a private temporary directory (`scripts/probe_scratch.py`): a pass
+removes it, a failure keeps its logs and outputs and removes the probe binary, and
+`--keep` keeps everything. With `DR_PROBE_BUILD_ONLY=1` the runner stops after the
+build, launching nothing.
 The linked probe is built through `scripts/probe_build.py` and cached under
 `build/probe-cache`, with the module cache in `build/probe-module-cache`, so a
 second run on unchanged sources compiles nothing. The probe also uses a private

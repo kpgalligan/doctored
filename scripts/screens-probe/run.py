@@ -29,7 +29,11 @@ The run is isolated: private preset directories, Actions and recovery folders an
 look (so both looks start from the same state), a private defaults domain, a scratch agent socket
 path that is never bound, background mode, recorded alerts and a private pasteboard. Scroll bars
 are pinned to the classic style whatever the system setting, so both looks lay out alike. The
-scratch folder is kept on failure, or with --keep.
+probe registers the app's vendored fonts (`app/Resources/Fonts`) for its process at start
+(`scripts/probe-support/app_fonts.swift`), so the captures draw in Source Sans 3 and IBM Plex Mono
+as the app does, and fails when they do not resolve. The scratch folder (`scripts/probe_scratch.py`)
+goes after a pass; on failure its logs and outputs stay and the probe binary goes; --keep keeps
+everything.
 """
 
 import sys
@@ -43,9 +47,7 @@ import json  # noqa: E402
 import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 import plistlib  # noqa: E402
-import shutil  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -81,6 +83,7 @@ def load(name, path):
 
 isolation = load("verification_isolation", ROOT / "scripts/verification_isolation.py")
 probe_build = load("probe_build", ROOT / "scripts/probe_build.py")
+probe_scratch = load("probe_scratch", ROOT / "scripts/probe_scratch.py")
 
 
 class ScreenError(ValueError):
@@ -407,28 +410,23 @@ def main() -> int:
             print("FAIL: --screens is a folder outside the repository", file=sys.stderr)
             return 1
     fixtures_root = Path(arguments.fixtures).expanduser().resolve() if arguments.fixtures else None
-    scratch = Path(tempfile.mkdtemp(prefix="dr-screens-"))
-    print(f"scratch folder: {scratch}", flush=True)
-    try:
-        statuses = run(arguments, scratch, out, fixtures_root)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, probe_build.ProbeBuildError) as error:
-        print(f"FAIL: {error}\nscratch kept at {scratch}", file=sys.stderr)
-        build_log = scratch / "build.log"
-        if build_log.is_file():
-            errors = [line for line in build_log.read_text(errors="replace").splitlines() if "error:" in line]
-            print("\n".join(errors[:40]), file=sys.stderr)
-        return 1
-    if statuses is None:
-        shutil.rmtree(scratch, ignore_errors=True)
-        return 0
-    if not all(status == 0 for status in statuses.values()):
-        print(f"FAIL: probe exits {statuses}; scratch kept at {scratch}", file=sys.stderr)
-        return 1
-    if arguments.keep:
-        print(f"scratch kept at {scratch}")
-    else:
-        shutil.rmtree(scratch, ignore_errors=True)
-    print(f"PASS: both looks ran; captures under {arguments.out}")
+    with probe_scratch.scratch_directory("dr-screens-", keep=arguments.keep) as scratch:
+        try:
+            statuses = run(arguments, scratch.path, out, fixtures_root)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError,
+                probe_build.ProbeBuildError) as error:
+            print(f"FAIL: {error}", file=sys.stderr)
+            build_log = scratch.path / "build.log"
+            if build_log.is_file():
+                errors = [line for line in build_log.read_text(errors="replace").splitlines() if "error:" in line]
+                print("\n".join(errors[:40]), file=sys.stderr)
+            return 1
+        if statuses is not None and not all(status == 0 for status in statuses.values()):
+            print(f"FAIL: probe exits {statuses}", file=sys.stderr)
+            return 1
+        scratch.passed()
+    if statuses is not None:
+        print(f"PASS: both looks ran; captures under {arguments.out}")
     return 0
 
 

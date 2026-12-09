@@ -2,8 +2,10 @@
 """Build the internal typed host probe; all executable/data/settings stay private.
 
 The linked probe is built by `scripts/probe_build.py` and cached under
-`build/probe-cache`; the copy that runs is in the private scratch directory.
-With `DR_PROBE_BUILD_ONLY=1` the runner stops after that build, launching
+`build/probe-cache`; the copy that runs is in the private scratch directory
+(`scripts/probe_scratch.py`): a pass removes it, on failure its logs and outputs
+stay and the probe binary and the private library copy (`lib/`) go; `--keep`
+keeps everything. With `DR_PROBE_BUILD_ONLY=1` the runner stops after that build, launching
 nothing, and removes its scratch directory unless `--keep`. `make gate`'s
 `precision-probe` step runs the small run (no `--large*` flag) this way and
 then again in full.
@@ -26,7 +28,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import traceback
 
 sys.dont_write_bytecode = True
@@ -48,6 +49,10 @@ preset_environment = _isolation.preset_environment
 _build_spec = importlib.util.spec_from_file_location('probe_build', ROOT / 'scripts/probe_build.py')
 probe_build = importlib.util.module_from_spec(_build_spec)
 _build_spec.loader.exec_module(probe_build)
+# The scratch directory and what a run leaves of it, loaded by path for the same reason.
+_scratch_spec = importlib.util.spec_from_file_location('probe_scratch', ROOT / 'scripts/probe_scratch.py')
+probe_scratch = importlib.util.module_from_spec(_scratch_spec)
+_scratch_spec.loader.exec_module(probe_scratch)
 
 
 def measured_sources():
@@ -228,35 +233,35 @@ def main():
     args = parser.parse_args()
     if platform.system() != 'Darwin':
         parser.error('Requires macOS and the Apple Silicon Swift/AppKit toolchain.')
-    scratch = Path(tempfile.mkdtemp(prefix='rasterize-precision-probe-'))
-    print('Probe scratch directory:', scratch, flush=True)
-    try:
-        run(scratch, args.large, args.large_color, args.large_pixels, args.large_public,
-            args.library.resolve())
-    except (OSError, RuntimeError, AssertionError, subprocess.SubprocessError) as error:
-        sys.stdout.flush()
-        # Where it was raised, since a failed `fixtures.verify` assert has no message.
-        where = traceback.extract_tb(error.__traceback__)[-1]
-        print(f'Probe failed: {type(error).__name__} at {Path(where.filename).name}:{where.lineno}:', error,
-              '\nArtifacts retained at', scratch, file=sys.stderr)
-        traceback.print_exc()
-        logs = ['build.log', 'run.log', 'large-run.log', 'large-color-run.log', 'large-pixels-run.log',
-                'large-public-run.log']
-        # A failed group's `FAIL:` line can sit above a run log's last 30 lines, most of which are
-        # `/usr/bin/time -l`'s table, so each one is printed first.
-        for name in logs[1:]:
-            if (scratch / name).is_file():
-                for line in (scratch / name).read_text(errors='replace').splitlines():
-                    if line.startswith('FAIL: '):
-                        print(line, file=sys.stderr)
-        for name in logs:
-            if (scratch / name).is_file():
-                print(name, '\n'.join((scratch / name).read_text(errors='replace').splitlines()[-30:]), file=sys.stderr)
-        return 1
-    if args.keep:
-        print('Artifacts retained at', scratch)
-    else:
-        shutil.rmtree(scratch)
+    # The probe binary and the private copy of the release archive go on a failure.
+    with probe_scratch.scratch_directory('rasterize-precision-probe-', keep=args.keep,
+                                         bulk=('probe', 'lib')) as run_scratch:
+        scratch = run_scratch.path
+        try:
+            run(scratch, args.large, args.large_color, args.large_pixels, args.large_public,
+                args.library.resolve())
+        except (OSError, RuntimeError, AssertionError, subprocess.SubprocessError) as error:
+            sys.stdout.flush()
+            # Where it was raised, since a failed `fixtures.verify` assert has no message.
+            where = traceback.extract_tb(error.__traceback__)[-1]
+            print(f'Probe failed: {type(error).__name__} at {Path(where.filename).name}:{where.lineno}:', error,
+                  file=sys.stderr)
+            traceback.print_exc()
+            logs = ['build.log', 'run.log', 'large-run.log', 'large-color-run.log', 'large-pixels-run.log',
+                    'large-public-run.log']
+            # A failed group's `FAIL:` line can sit above a run log's last 30 lines, most of which are
+            # `/usr/bin/time -l`'s table, so each one is printed first.
+            for name in logs[1:]:
+                if (scratch / name).is_file():
+                    for line in (scratch / name).read_text(errors='replace').splitlines():
+                        if line.startswith('FAIL: '):
+                            print(line, file=sys.stderr)
+            for name in logs:
+                if (scratch / name).is_file():
+                    print(name, '\n'.join((scratch / name).read_text(errors='replace').splitlines()[-30:]),
+                          file=sys.stderr)
+            return 1
+        run_scratch.passed()
     return 0
 
 

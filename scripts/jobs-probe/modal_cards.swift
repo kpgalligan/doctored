@@ -4,8 +4,10 @@ import AppKit
 // modal card with a heading shows its name once (its window keeps the title and hides the
 // text), the New Document card's hint, preset items and message row, the Settings card's height
 // per tab and the MCP pane's heading and helper path, Convert to Profile's labels and the
-// working-profile pop-up titles. Every card a case opens closes with its own Cancel; the one
-// preset a case saves is deleted on the way out.
+// working-profile pop-up titles, the Gray and CMYK Profile sheets of Convert to Profile included,
+// all in the app's fonts (`scripts/probe-support/app_fonts.swift` registers them for the whole
+// process at start). Every card a case opens closes with its own Cancel; the one preset a case
+// saves is deleted on the way out.
 
 /// A case's failed checks, collected so one run names every one of them.
 private final class CardFindings {
@@ -355,22 +357,8 @@ private func cardWorkingTitleFits(_ popup: NSPopUpButton, _ row: String, _ findi
     findings.check(popup.toolTip == title, "\(row): the tooltip is \"\(popup.toolTip ?? "none")\"")
 }
 
-/// Registers the app's vendored Source Sans 3 for this process while `body` runs, so `DS.sans`
-/// measures as it does in the app: the probe has no bundle for `ATSApplicationFontsPath` to load
-/// it from, and the system font it falls back to (the font the docs captures draw with) is about
-/// 15 % wider.
-func cardWithAppFont(_ body: () throws -> Void) throws {
-    let url = URL(fileURLWithPath: "app/Resources/Fonts/SourceSans3.ttf") as CFURL
-    let registered = CTFontManagerRegisterFontsForURL(url, .process, nil)
-    defer { if registered { CTFontManagerUnregisterFontsForURL(url, .process, nil) } }
-    try require(NSFont(name: "SourceSans3-Regular", size: 13) != nil,
-                "the app's Source Sans 3 is registered for the case")
-    try body()
-}
-
-/// Convert to Profile's column-0 labels each fit the column, in the font `DS.sans` gives now.
-private func cardConvertLabelsFit(_ controller: EditorViewController, _ font: String,
-                                  _ findings: CardFindings) throws {
+/// Convert to Profile's column-0 labels each fit the column.
+private func cardConvertLabelsFit(_ controller: EditorViewController, _ findings: CardFindings) throws {
     let tag = "[convert dialogs fit]"
     let convert = try cardOpenSheet(controller, ConvertProfileSheetController.self, tag) {
         controller.convertToProfile(nil)
@@ -382,26 +370,87 @@ private func cardConvertLabelsFit(_ controller: EditorViewController, _ font: St
             guard let label = grid.cell(atColumnIndex: 0, rowIndex: row).contentView as? NSTextField
             else { continue }
             let width = label.intrinsicContentSize.width
-            findings.check(width <= column, "Convert to Profile (\(font)): \"\(label.stringValue)\" "
+            findings.check(width <= column, "Convert to Profile: \"\(label.stringValue)\" "
                            + "needs \(width) pt of the \(column) pt column")
         }
     }
     try cardDismiss(convert, "\(tag) Convert to Profile Cancel")
 }
 
-/// "convert dialogs fit": Convert to Profile's labels fit their column in the probe's own font
-/// and in the app's; the CMYK Mode sheet and the New Document card in CMYK show the working
-/// profile's whole title in the app's font, with the title as the tooltip.
+/// The CMYK fixture's profile: macOS's own.
+private let cardGenericCMYK = URL(
+    fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+
+/// A Gray or CMYK Profile sheet's pop-up: the working title fits and is the tooltip, the pop-up
+/// keeps the grid's second column (`sheetWidth - sheetInset * 2 - 90 - 12`), and the tooltip
+/// follows a real choice: another profile first, then the longest title, so at least one step
+/// moves the selection whatever profiles the machine has installed.
+private func cardProfileSheetFits(_ popup: NSPopUpButton, _ row: String, _ findings: CardFindings) throws {
+    cardWorkingTitleFits(popup, row, findings)
+    let pinned = sheetWidth - sheetInset * 2 - 90 - 12
+    findings.check(abs(popup.frame.width - pinned) <= 0.5,
+                   "\(row): the pop-up is \(popup.frame.width) pt wide, not the column's \(pinned)")
+    let titles = popup.itemTitles
+    guard titles.count >= 2 else {
+        findings.check(false, "\(row): the pop-up lists \(titles.count) profile, not two or more")
+        return
+    }
+    let longest = titles.indices.max { titles[$0].count < titles[$1].count } ?? 0
+    let other = longest != 0 ? 0 : 1
+    for (index, step) in [(other, "another profile"), (longest, "the longest title")] {
+        popup.selectItem(at: index)
+        try uiSend(popup, "[convert dialogs fit] \(row) \(step)")
+        let tip = popup.toolTip
+        findings.check(tip == titles[index], "\(row): after choosing \(step), \"\(titles[index])\", "
+                       + "the tooltip is \"\(tip ?? "none")\"")
+    }
+}
+
+/// Opens Convert to Profile on `controller`'s Grayscale or CMYK document, checks its sheet `T`'s
+/// profile pop-up `id` and closes it with Cancel.
+private func cardProfileSheet<T: NSViewController>(_ controller: EditorViewController, _ type: T.Type,
+                                                   id: String, _ row: String,
+                                                   _ findings: CardFindings) throws {
+    let tag = "[convert dialogs fit]"
+    let sheet = try cardOpenSheet(controller, type, "\(tag) \(row)") { controller.convertToProfile(nil) }
+    sheet.view.layoutSubtreeIfNeeded()
+    try cardProfileSheetFits(try uiControl(sheet.view, id: id, as: NSPopUpButton.self), row, findings)
+    try cardDismiss(sheet, "\(tag) \(row) Cancel")
+}
+
+/// "convert dialogs fit", in the app's fonts (registered for the whole process at start):
+/// Convert to Profile's labels fit their column; the CMYK Mode sheet, the New Document card in
+/// CMYK and Convert to Profile's Gray and CMYK Profile sheets show the working profile's whole
+/// title, with the title as the tooltip; the two Profile sheets' pop-ups keep their column's width
+/// and the tooltip follows the chosen profile.
 func verifyConvertDialogsFit() throws {
     let tag = "[convert dialogs fit]"
     let findings = CardFindings(tag)
+    // The app's fonts, registered for the whole process at start (`registerProbeAppFonts`). A
+    // registered variable face reports a name such as SourceSans3-Roman_Regular, so the family
+    // prefix is what is checked.
+    let faces: [(what: String, font: NSFont, family: String)] = [
+        ("DS.sans(13)", DS.sans(13), "SourceSans3"),
+        ("DS.sans(13, semibold)", DS.sans(13, weight: .semibold), "SourceSans3"),
+        ("DS.sans(13, bold)", DS.sans(13, weight: .bold), "SourceSans3"),
+        ("DS.mono(13)", DS.mono(13), "IBMPlexMono"),
+        ("DS.mono(13, medium)", DS.mono(13, weight: .medium), "IBMPlexMono"),
+        ("DS.display(28)", DS.display(28), "DarkerGrotesque"),
+    ]
+    for face in faces {
+        findings.check(face.font.fontName.hasPrefix(face.family),
+                       "\(face.what) is \(face.font.fontName), not \(face.family)")
+    }
+    let folder = probeAppFontsDirectory.path
+    let sans = probeAppFontsDirectory.appendingPathComponent("SourceSans3.ttf").path
+    findings.check(folder.hasPrefix("/") && FileManager.default.fileExists(atPath: sans),
+                   "the fonts folder \(folder) is not absolute or holds no SourceSans3.ttf")
     WorkingCMYK.install()
-    let document = try fixture(width: 160, height: 120)
-    defer { document.close() }
-    let controller = try editor(document)
-    try cardConvertLabelsFit(controller, "system font", findings)
-    try cardWithAppFont {
-        try cardConvertLabelsFit(controller, "Source Sans 3", findings)
+    do {
+        let document = try fixture(width: 160, height: 120)
+        defer { document.close() }
+        let controller = try editor(document)
+        try cardConvertLabelsFit(controller, findings)
         let mode = try cardOpenSheet(controller, CmykModeSheetController.self, tag) {
             controller.convertToCMYKMode(nil)
         }
@@ -409,23 +458,45 @@ func verifyConvertDialogsFit() throws {
         cardWorkingTitleFits(try uiControl(mode.view, id: "cmyk-mode-profile", as: NSPopUpButton.self),
                              "Convert to CMYK Color", findings)
         try cardDismiss(mode, "\(tag) Convert to CMYK Color Cancel")
+    }
 
-        try ModalSteps(title: "New Document", steps: [
-            ("CMYK Color; the profile; Cancel", { window in
-                guard let card = window.contentView else { return false }
-                let colorMode = try uiControl(card, id: "new-document-color-mode", as: NSPopUpButton.self)
-                colorMode.selectItem(at: NewDocumentColorMode.allCases.firstIndex(of: .cmyk) ?? 1)
-                try uiSend(colorMode, "\(tag) CMYK Color")
-                card.layoutSubtreeIfNeeded()
-                cardWorkingTitleFits(try uiControl(card, id: "new-document-profile", as: NSPopUpButton.self),
-                                     "New Document", findings)
-                try cardCancel(card, "\(tag) New Document Cancel")
-                return true
-            }),
-        ]).run { _ = NewDocumentSheetController.run() }
+    try ModalSteps(title: "New Document", steps: [
+        ("CMYK Color; the profile; Cancel", { window in
+            guard let card = window.contentView else { return false }
+            let colorMode = try uiControl(card, id: "new-document-color-mode", as: NSPopUpButton.self)
+            colorMode.selectItem(at: NewDocumentColorMode.allCases.firstIndex(of: .cmyk) ?? 1)
+            try uiSend(colorMode, "\(tag) CMYK Color")
+            card.layoutSubtreeIfNeeded()
+            cardWorkingTitleFits(try uiControl(card, id: "new-document-profile", as: NSPopUpButton.self),
+                                 "New Document", findings)
+            try cardCancel(card, "\(tag) New Document Cancel")
+            return true
+        }),
+    ]).run { _ = NewDocumentSheetController.run() }
+
+    do {
+        let gray = try fixture(width: 160, height: 120)
+        defer { gray.close() }
+        let controller = try editor(gray)
+        _ = try agentOK("convert_mode", gray, ["mode": "gray"])
+        try require(gray.doc?.isGray == true, "\(tag) the Gray fixture is Grayscale")
+        try cardProfileSheet(controller, GrayProfileSheetController.self, id: "gray-profile-popup",
+                             "Convert to Profile (Gray)", findings)
+    }
+
+    do {
+        let cmyk = try fixture(width: 160, height: 120)
+        defer { cmyk.close() }
+        let controller = try editor(cmyk)
+        controller.commitColorMode(.cmyk, profile: try Data(contentsOf: cardGenericCMYK), destination: [:],
+                                   options: CmykConversionOptions(), document: cmyk)
+        try require(cmyk.doc?.isCmyk == true, "\(tag) the CMYK fixture is CMYK")
+        try cardProfileSheet(controller, CmykProfileSheetController.self, id: "cmyk-profile-popup",
+                             "Convert to Profile (CMYK)", findings)
     }
     try findings.finish()
-    print("PASS: convert dialogs fit — Convert to Profile's labels fit their column in both fonts; the "
-        + "CMYK Mode sheet and New Document in CMYK show the working profile's whole title in the app's "
-        + "font, with it as the tooltip")
+    print("PASS: convert dialogs fit — in the app's fonts, Convert to Profile's labels fit their column; "
+        + "the CMYK Mode sheet, New Document in CMYK and Convert to Profile's Gray and CMYK Profile sheets "
+        + "show the working profile's whole title with it as the tooltip; the two Profile sheets' pop-ups "
+        + "keep their column's width and the tooltip follows the chosen profile")
 }

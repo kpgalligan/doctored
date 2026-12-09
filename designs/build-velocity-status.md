@@ -142,6 +142,14 @@ an idle machine: before, `gate: PASS 618.7s` (nine builds 80.2–175.0 s each, t
 them); after, `gate: PASS 256.1s` (one app part, 114.3 s with its probe; the other eight 1.5–116.4 s, the longest waiting on it;
 the suite 114.6 s; the `probes` step, 52.4 s, ran only because the batch edited fourteen probe directories).
 
+Since 2026-12-09 the eleven `verify.py` runners above and `scripts/screens-probe/run.py` make their scratch directory with
+`scripts/probe_scratch.py`'s `scratch_directory`: a pass removes it, `--keep` keeps it whole, and any other exit (a failure, an
+exception, a timeout, Ctrl-C, SIGTERM) removes only the probe binary and the copies a runner names (`inputs/`, `lib/`,
+`oversized.o`), keeping logs and outputs: the linked probe is already in `build/probe-cache`, and a failed run kept whole held about
+100 MB. A `ProbeSet` may list `support` files from a `SUPPORT_DIRS` directory, compiled after its own;
+`scripts/probe-support/app_fonts.swift` registers `app/Resources/Fonts` for the whole process from its `#filePath`, so the jobs and
+screens probes measure and capture in the app's fonts from any working directory.
+
 ## Phase 7a
 `6e5d2e6`: `DoctoredCore.swift` keeps the handle classes and error plumbing; its other sections moved verbatim into 44
 `DoctoredCore+<Area>.swift` files, and `AgentCatalog.swift`'s 14 area builders into `AgentCatalog+<Area>.swift`. 36 declarations lost

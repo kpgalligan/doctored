@@ -8,7 +8,7 @@ import AppKit
 // under Color Settings' options, the canvas follows its controls, and everything but Apply puts the
 // window's proof back. "convert profile color settings": the sheet opens on Color Settings' options
 // and Apply is off wherever the core would change nothing. "color sheet heights": no note moves
-// Apply in either sheet. "depth item titles": "…" exactly where an item opens a sheet. Private
+// Apply in either sheet, in the app's fonts. "depth item titles": "…" exactly where an item opens a sheet. Private
 // members are read by reflection, so the file names no product API made for it.
 
 private let systemSRGB = "sRGB IEC61966-2.1"
@@ -747,12 +747,11 @@ func verifyColorSheetHeights() throws {
             }
         }
     }
-    everySheet("system font")
-    try cardWithAppFont { everySheet("Source Sans 3") }
+    everySheet("Source Sans 3")
     try findings.finish()
     print("PASS: color sheet heights — Proof Setup and Convert to Profile (8 bits, with an adjustment "
         + "layer, 16 bits, 32 bits, RAW) keep one height of at most 720 pt and Apply in one place "
-        + "through every intent, box, policy and several profiles, in the system font and the app's")
+        + "through every intent, box, policy and several profiles, in the app's fonts")
 }
 
 // MARK: - The Bits/Channel items

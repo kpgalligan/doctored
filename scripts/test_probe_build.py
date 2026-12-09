@@ -547,6 +547,38 @@ class TakeBuildOnlyTests(unittest.TestCase):
                 self.assertNotIn(probe_build.BUILD_ONLY_ENV, os.environ)
 
 
+class SupportFilesTests(unittest.TestCase):
+    def test_a_sets_support_files_follow_its_own(self):
+        root = Path(tempfile.mkdtemp(prefix="rz-probe-support-test-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "scripts/probe-x").mkdir(parents=True)
+        (root / "scripts/probe-support").mkdir()
+        for name in ("main.swift", "cases.swift", "b.swift"):
+            (root / "scripts/probe-x" / name).write_text("\n")
+        (root / "scripts/probe-support/shared.swift").write_text("\n")
+        (root / "scripts/probe-support/other.swift").write_text("\n")
+        sets = {"probe-x": probe_build.ProbeSet(None, support=("probe-support/shared.swift",
+                                                                "probe-support/other.swift")),
+                "probe-y": probe_build.ProbeSet(("probe-x/main.swift",), support=("probe-support/other.swift",))}
+        with mock.patch.dict(probe_build.PROBE_SETS, sets):
+            self.assertEqual(probe_build.probe_sources("probe-x", root),
+                             [root / "scripts/probe-x/b.swift", root / "scripts/probe-x/cases.swift",
+                              root / "scripts/probe-x/main.swift", root / "scripts/probe-support/shared.swift",
+                              root / "scripts/probe-support/other.swift"])
+            self.assertEqual(probe_build.probe_sources("probe-y", root),
+                             [root / "scripts/probe-x/main.swift", root / "scripts/probe-support/other.swift"])
+
+    def test_every_support_file_exists_in_a_support_directory(self):
+        listed = [(name, relative) for name, probe_set in probe_build.PROBE_SETS.items()
+                  for relative in probe_set.support]
+        self.assertIn(("jobs-probe", "probe-support/app_fonts.swift"), listed)
+        self.assertIn(("screens-probe", "probe-support/app_fonts.swift"), listed)
+        for name, relative in listed:
+            self.assertTrue((probe_build.ROOT / "scripts" / relative).is_file(), f"{name}: {relative}")
+            self.assertIn(Path(relative).parts[0], probe_build.SUPPORT_DIRS, f"{name}: {relative}")
+            self.assertNotIn(Path(relative).parts[0], probe_build.PROBE_SETS, f"{name}: {relative}")
+
+
 class CaseClashTests(unittest.TestCase):
     def test_sources_sharing_a_case_folded_basename_clash(self):
         clashing = [Path("app/Sources/Selection.swift"), Path("app/Sources/Workspace.swift"),
