@@ -83,7 +83,7 @@ extension AgentServer {
         switch tool {
         case "get_document":
             return try typedDocumentReply(document)
-        case "brush_stroke", "eraser_stroke", "clone_stamp", "heal_stroke", "spot_heal_stroke", "fill", "clear_selection":
+        case "brush_stroke", "eraser_stroke", "clone_stamp", "heal_stroke", "spot_heal_stroke", "fill", "erase_selection":
             return try precisionPaint(tool, a, document: document)
         // In Quick Mask the ramp paints the Quick Mask coverage.
         case "gradient":

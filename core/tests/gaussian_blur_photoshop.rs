@@ -1,4 +1,4 @@
-//! Filter ▸ Blur ▸ Gaussian Blur runs one kernel at every
+//! Filters ▸ Blur ▸ Gaussian Blur runs one kernel at every
 //! depth — 8-bit `dr_image_filter_op` `blur`, the 16-bit `blur` selected
 //! edit and the 32-bit float route — a K-pass extended box at σ = s·r by the
 //! law fitted on one Photoshop 26.10.0 take and confirmed on a second

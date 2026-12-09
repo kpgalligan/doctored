@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Neural Filters ▸ JPEG Artifacts Removal… (M4): FBCNN over the core's 512² tiles
+// Filters ▸ Neural Filters ▸ JPEG Artifacts Removal… (M4): FBCNN over the core's 512² tiles
 // on the active layer's own pixels at scale 1, Strength Low / Medium / High as FBCNN's quality
 // factor 70 / 40 / 10, output to the layer itself or to a new layer "<name> JPEG Artifacts
 // Removal" directly above it at the same offset. One
@@ -55,7 +55,7 @@ struct JpegArtifactsSettings: Equatable {
 
 enum JpegArtifactsRemovalRun {
     static let name = "JPEG Artifacts Removal"
-    static let menu = "Filter ▸ Neural Filters ▸ JPEG Artifacts Removal…"
+    static let menu = "Filters ▸ Neural Filters ▸ JPEG Artifacts Removal…"
     static let capability = "jpeg_artifacts"
 
     /// The new layer's name for layer `layer`.

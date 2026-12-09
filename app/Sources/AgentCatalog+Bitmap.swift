@@ -174,7 +174,7 @@ extension AgentServer {
                     + "answers import_precision \"bitmap\": no layers "
                     + "(layered_available false), its stored composite opens as a Bitmap document."
             case "brush_stroke", "eraser_stroke", "fill", "fill_selection", "stroke_selection",
-                 "clear_selection":
+                 "erase_selection":
                 catalog[index]["description"] = existing + paintNote
             case "canvas_size", "flip":
                 catalog[index]["description"] = existing + geometryNote + newAreaNote

@@ -1,4 +1,4 @@
-//! The colour kernel of Filter ▸ Neural Filters ▸ Colorize (M4 phase
+//! The colour kernel of Filters ▸ Neural Filters ▸ Colorize (M4 phase
 //! 2). DDColor predicts Lab chroma from luminance at a fixed square size;
 //! this module builds the model's input from a layer, adjusts the predicted
 //! chroma with the classical Colorize sliders, and carries it onto

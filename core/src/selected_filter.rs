@@ -1,5 +1,5 @@
 //! Native destructive filter dispatch. Photographic neighborhoods/combine are
-//! `filter_kernels`'. The 16-bit `blur` (Filter ▸ Blur ▸ Gaussian Blur) runs
+//! `filter_kernels`'. The 16-bit `blur` (Filters ▸ Blur ▸ Gaussian Blur) runs
 //! the fitted kernel, `gaussian_blur_filter`, wherever its law runs
 //! (`gaussian_blur_filter::runs`). The legacy sharpen (and `blur` below that
 //! law) runs the image-crate algorithm in halo tiles below

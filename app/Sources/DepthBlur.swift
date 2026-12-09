@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Neural Filters ▸ Depth Blur: the depth model (Depth Anything V2
+// Filters ▸ Neural Filters ▸ Depth Blur: the depth model (Depth Anything V2
 // Small, `ModelCatalog`) runs once on the layer or the selection's float, and the core kernel
 // (`depth_blur.rs`: Lens Blur's disc at a radius that follows the guided depth, then Haze, a grade
 // and Grain) runs on `dr_image_filter_op` "depth_blur" at 8 bits and the selected edit of the same

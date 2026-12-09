@@ -5,7 +5,7 @@
 //! stage is an existing kernel, called, never copied.
 //!
 //! The mapping, in order (a control at 0 adds no stage):
-//! 1. **Noise Reduction** `n` > 0 is Filter ▸ Noise ▸ Reduce Noise at radius
+//! 1. **Noise Reduction** `n` > 0 is Filters ▸ Noise ▸ Reduce Noise at radius
 //!    [`NOISE_RADIUS`], Luminance `n/100 ·` Smart Sharpen's
 //!    `NOISE_LEVEL_AT_FULL`, Preserve Details 0 and Colour Noise 0: the
 //!    guided-denoise correction plane (`filter_kernels::neighborhood_plane_in`,

@@ -2,7 +2,7 @@ import Accelerate
 import CoreML
 import Foundation
 
-// Filter ▸ Neural Filters' shared runner (M4): Super Zoom (SuperZoom.swift) and JPEG
+// Filters ▸ Neural Filters' shared runner (M4): Super Zoom (SuperZoom.swift) and JPEG
 // Artifacts Removal (JpegArtifactsRemoval.swift) run an image model tile by tile inside the
 // core's stage (`neural_stage.rs`, `DoctoredCore+Neural.swift`), which cuts the tiles, stitches the
 // cores and runs the classical Noise Reduction and Sharpen. Core ML runs only on the worker that

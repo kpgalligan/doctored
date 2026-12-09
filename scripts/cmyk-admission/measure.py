@@ -198,7 +198,7 @@ Trim reuses `cmyk_merge_scratch_bytes` (measured as `stamp-16`).
 The adjustments and filters (#1), `get_precision`'s `plans` read BEFORE the
 measured call:
 
-- `filter-gaussian-16`: `apply_filter blur` sigma 8 (Filter ▸ Blur ▸ Gaussian
+- `filter-gaussian-16`: `apply_filter blur` sigma 8 (Filters ▸ Blur ▸ Gaussian
   Blur's op) on the layer's ink; plan = `cmyk_filter_gaussian_scratch_bytes`
   (`cmyk_filter`: the RGB pass's own plan, the two `L` passes and the ink).
 - `filter-surface-16`: `apply_filter surface_blur` radius 10, threshold 15;

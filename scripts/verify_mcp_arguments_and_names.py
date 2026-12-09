@@ -21,6 +21,14 @@ difference only for a step that carries canvas coordinates. Runs against the Deb
   `canvas_mismatch` only when an enabled absolute step carries canvas coordinates; a batch
   over a 2000 x 1125 and a 300 x 200 file warns once, naming 300 x 200, for such an action
   and not at all for one without.
+- **F, erase_selection and the Filters paths**: `tools/list` names `erase_selection` (its
+  description leading with Edit ▸ Clear and `deselect`) and not `clear_selection`;
+  `erase_selection` over `select_rect` 10, 10, 20 x 15 erases (15, 15) in one History step and
+  leaves (45, 35) and the colour mode alone on RGB 8, RGB 16, Grayscale 16, Lab 8, Indexed and
+  Bitmap; `clear_selection` and `photomerge` answer `Unknown tool` naming the new name, changing
+  nothing; an Action file whose step says `clear_selection` lists as `erase_selection` and
+  replays; no catalog entry says `Filter ▸`, and the four neural filters say
+  `Filters ▸ Neural Filters ▸`.
 
 The app is this script's own child (`phase5_support.App`). Prints one PASS or FAIL line per
 check; exits non-zero unless every line is PASS.
@@ -278,6 +286,125 @@ def run(app, folder):
         assert len(second) == 1 and '300 × 200' in second[0], warnings
     check('E: Batch warns once, naming 300 x 200, only for the action that carries '
           'coordinates', size_note_in_batch)
+
+    # F: erase_selection erases the selected pixels in every mode, the old name is refused
+    # naming the new one, a recorded clear_selection step replays, and the catalog says Filters.
+    erase_lead = 'Edit ▸ Clear: erases the selected pixels (to drop the selection, call deselect).'
+
+    def catalog():
+        return app.client.rpc('tools/list', {})['tools']
+
+    def sample(doc, x, y):
+        """The pixel as 16-bit codes (an 8-bit document's bytes ×257)."""
+        found = app.call('sample_color', document_id=doc, x=x, y=y)
+        if 'center_rgba16' in found:
+            return found['center_rgba16']
+        return [found[k] * 257 for k in ('r', 'g', 'b', 'a')]
+
+    def color_mode(doc):
+        return next(d for d in app.call('list_documents')['documents']
+                    if d['id'] == doc)['color_mode']
+
+    def cursor(doc):
+        return app.call('list_history', document_id=doc)['cursor']
+
+    def erase_listed():
+        tools = catalog()
+        names = {tool['name'] for tool in tools}
+        assert 'erase_selection' in names, 'erase_selection is not listed'
+        assert 'clear_selection' not in names, 'clear_selection is still listed'
+        description = next(t['description'] for t in tools if t['name'] == 'erase_selection')
+        assert description.startswith(erase_lead), description[:200]
+    check('F: tools/list names erase_selection, not clear_selection, and its description '
+          'leads with Edit ▸ Clear and deselect', erase_listed)
+
+    def erase_in_modes():
+        def plain(depth, mode=None, background='#808080'):
+            extra = {'color_mode': mode} if mode else {}
+            return app.call('new_document', width=60, height=40, background=background,
+                            depth=depth, **extra)['document']['id']
+        indexed = plain(8, background='#000000')
+        app.call('select_rect', document_id=indexed, x=30, y=0, width=30, height=40)
+        app.call('fill_selection', document_id=indexed, layer=0, color='#ffffff')
+        app.call('deselect', document_id=indexed)
+        app.call('convert_mode', document_id=indexed, mode='indexed', palette='exact',
+                 dither='none')
+        bitmap = plain(8, 'gray', '#000000')
+        app.call('convert_mode', document_id=bitmap, mode='bitmap', method='threshold')
+        docs = {'RGB 8': (picture(app, 8), True), 'RGB 16': (picture(app, 16), True),
+                'Grayscale 16': (plain(16, 'gray'), True), 'Lab 8': (plain(8, 'lab'), True),
+                'Indexed': (indexed, False), 'Bitmap': (bitmap, False)}
+        problems = []
+        for label, (doc, clears) in docs.items():
+            mode = color_mode(doc)
+            app.call('select_rect', document_id=doc, x=10, y=10, width=20, height=15)
+            inside, outside, steps = sample(doc, 15, 15), sample(doc, 45, 35), cursor(doc)
+            refused, text = raw(app, 'erase_selection', document_id=doc, layer=0)
+            erased = sample(doc, 15, 15)
+            if refused:
+                problems.append((label, 'refused', text[:300]))
+            elif cursor(doc) != steps + 1:
+                problems.append((label, 'history moved', cursor(doc) - steps))
+            elif erased == inside or (clears and erased[3] != 0):
+                problems.append((label, '(15, 15)', inside, erased))
+            elif sample(doc, 45, 35) != outside or color_mode(doc) != mode:
+                problems.append((label, 'outside', outside, sample(doc, 45, 35), mode,
+                                 color_mode(doc)))
+            close(app, doc)
+        assert not problems, problems
+    check('F: erase_selection erases the selection in one step on RGB 8, RGB 16, Grayscale 16, '
+          'Lab 8, Indexed and Bitmap', erase_in_modes)
+
+    def old_names_refused():
+        doc = picture(app, 8)
+        app.call('select_rect', document_id=doc, x=10, y=10, width=20, height=15)
+        before, inside = history(app, doc), sample(doc, 15, 15)
+        refused, text = raw(app, 'clear_selection', document_id=doc, layer=0)
+        want = ('Unknown tool: clear_selection — its name is now erase_selection, which erases '
+                'the selected pixels; to drop the selection, call deselect.')
+        assert refused and text == want, text
+        assert history(app, doc) == before, 'clear_selection changed History'
+        assert sample(doc, 15, 15) == inside, 'clear_selection changed the pixels'
+        refused, text = raw(app, 'photomerge', document_id=doc)
+        assert refused and text == 'Unknown tool: photomerge — its name is now merge_panorama.', \
+            text
+        close(app, doc)
+    check('F: clear_selection and photomerge answer Unknown tool naming their new names and '
+          'change nothing', old_names_refused)
+
+    def legacy_step_replays():
+        actions = app.folder / 'actions'
+        actions.mkdir(parents=True, exist_ok=True)
+        (actions / 'legacy-clear.json').write_text(json.dumps({
+            'doctored_action': 1, 'name': 'Legacy Clear',
+            'steps': [{'tool': 'select_rect',
+                       'arguments': {'x': 10, 'y': 10, 'width': 20, 'height': 15}},
+                      {'tool': 'clear_selection', 'arguments': {'layer': 0}}]}))
+        listed = app.call('list_actions', name='Legacy Clear')
+        tools = [step['tool'] for step in listed['action']['steps']]
+        assert tools == ['select_rect', 'erase_selection'], tools
+        doc = picture(app, 8)
+        outside = sample(doc, 45, 35)
+        refused, text = raw(app, 'run_action', document_id=doc, name='Legacy Clear')
+        assert not refused, text
+        assert sample(doc, 15, 15)[3] == 0, ('(15, 15) kept its alpha', text[:300])
+        assert sample(doc, 45, 35) == outside, '(45, 35) changed'
+        close(app, doc)
+    check('F: an Action step saved as clear_selection lists as erase_selection and replays',
+          legacy_step_replays)
+
+    def filters_paths():
+        tools = catalog()
+        singular = [t['name'] for t in tools if 'Filter ▸' in json.dumps(t, ensure_ascii=False)]
+        assert not singular, singular
+        problems = []
+        for name in ('depth_blur', 'super_zoom', 'jpeg_artifacts_removal', 'neural_colorize'):
+            description = next(t['description'] for t in tools if t['name'] == name)
+            if 'Filters ▸ Neural Filters ▸' not in description:
+                problems.append((name, description[:160]))
+        assert not problems, problems
+    check('F: no catalog entry says Filter ▸; the neural filters say Filters ▸ Neural Filters ▸',
+          filters_paths)
 
 
 def main():

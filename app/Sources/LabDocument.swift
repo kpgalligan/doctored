@@ -69,7 +69,7 @@ import AppKit
 // Load Files into Stack, Merge to HDR (through 16-bit ProPhoto RGB), every Color Range range and
 // the selected pixels of the Lightness, a, b and alpha planes.
 // Phase 6a-ii adds layer comps (`lab_comps`), Link and Unlink Layers, the snapshots (written and
-// reopened as the Lab `.rz`), Edit ▸ Clear (`clear_selection`: the legacy `erase` on a layer, the
+// reopened as the Lab `.rz`), Edit ▸ Clear (`erase_selection`: the legacy `erase` on a layer, the
 // scalar fill 0 on a plane, so a* or b* = −128), the planes' vacated value (the background colour's
 // code in that plane, `TransformSelectedPixels.planeBackground`) and Convert to Profile into a
 // Gray profile (5a-ii's L* route). Phase 6b-ii adds Auto-Align Layers (Vignette Removal and
@@ -254,7 +254,7 @@ enum LabDocument {
         "link_layers", "unlink_layers", "list_layer_comps", "save_layer_comp", "apply_layer_comp",
         "update_layer_comp", "delete_layer_comp", "reorder_layer_comp", "list_snapshots",
         "create_snapshot", "rename_snapshot", "delete_snapshot", "restore_snapshot", "save_snapshot",
-        "load_snapshot", "clear_selection",
+        "load_snapshot", "erase_selection",
         // Phase 6b-ii: Auto-Align Layers (the codes' CIE Y in the core, `lab_stack`), Quick
         // Selection, the model selections, Select and Mask and Quick Mask. Auto-Blend Layers
         // refuses for good since the close (`disabledTools`).
@@ -333,7 +333,7 @@ enum LabDocument {
         // Phase 6b (the same list as `tools`).
         "apply_image", "calculations", "stack_mode", "reduce_noise_from_stack", "merge_layers_to_hdr",
         // Phase 6a-ii: Edit ▸ Clear (the legacy `erase`; a plane, mask or channel the scalar fill).
-        "clear_selection",
+        "erase_selection",
         // Phase 6b-ii (the same list as `tools`).
         "auto_align_layers",
         "quick_select", "select_subject", "select_subjects", "inspect_subjects", "select_people",
@@ -385,7 +385,7 @@ enum LabDocument {
         "showFade:", "equalize:",
         // Phase 2e: the layer effects, Copy/Paste Layer Style and Edit ▸ Content-Aware Fill….
         "layerStyleEffect:", "copyLayerStyle:", "pasteLayerStyle:", "contentAwareFill:",
-        // Phase 2f, second part: Edit ▸ Stroke…; third part: Filter ▸ Remove Red Eye.
+        // Phase 2f, second part: Edit ▸ Stroke…; third part: Filters ▸ Remove Red Eye.
         "strokeSelection:", "removeRedEye:",
         // Phase 3b: File ▸ Export As ▸ PSD….
         "exportPSD:",
@@ -535,7 +535,7 @@ enum LabDocument {
         // (`LabAdjust.scalarFilterRefusal`); an Auto or Equalize on the layer only.
         let painted: Set<String> = [
             "brush_stroke", "eraser_stroke", "fill", "gradient", "fill_selection", "apply_filter",
-            "stroke_selection", "clear_selection", "modify_scalar",
+            "stroke_selection", "erase_selection", "modify_scalar",
         ]
         let layerOnly: Set<String> = ["auto_tone", "auto_contrast", "equalize"]
         if let target = arguments["target"] as? String {

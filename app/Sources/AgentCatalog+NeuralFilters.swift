@@ -11,7 +11,7 @@ extension AgentServer {
         // An array of literals joined, never a `+` chain (see `adjustmentOps`).
         let zoomDescription = [
             "Enlarges a layer into a NEW document ",
-            "\u{2014} the app's Filter \u{25B8} Neural Filters \u{25B8} Super Zoom\u{2026}. The layer's ",
+            "\u{2014} the app's Filters \u{25B8} Neural Filters \u{25B8} Super Zoom\u{2026}. The layer's ",
             "pixels on its canvas are zoomed 2x or 4x (zoom) by a local super-resolution model ",
             "(Real-ESRGAN x4plus, Core ML) run tile by tile and stitched seamlessly; ",
             "enhance_details false uses a classical Catmull-Rom resample instead. ",
@@ -37,7 +37,7 @@ extension AgentServer {
         ]
         let jpegDescription = [
             "Removes JPEG compression artifacts (blocking, ringing) from a layer ",
-            "\u{2014} the app's Filter \u{25B8} Neural ",
+            "\u{2014} the app's Filters \u{25B8} Neural ",
             "Filters \u{25B8} JPEG Artifacts Removal\u{2026}. A local model (FBCNN colour, Core ML) runs tile by ",
             "tile over the layer's own pixels; strength low, medium (default) or high is the model's ",
             "quality factor 70, 40 or 10. output layer (default) rewrites the layer; new_layer writes ",
@@ -57,7 +57,7 @@ extension AgentServer {
         ]
         let colorizeDescription = [
             "Colors a layer from its luminance ",
-            "\u{2014} the app's Filter \u{25B8} Neural Filters \u{25B8} Colorize\u{2026}. A local ",
+            "\u{2014} the app's Filters \u{25B8} Neural Filters \u{25B8} Colorize\u{2026}. A local ",
             "model (DDColor, Core ML) predicts the colour (Lab a*, b*) from the layer's lightness once ",
             "at 512\u{00B2}; the colour is upscaled onto the layer's own full-resolution lightness in ",
             "the document's profile, so luminance and detail are kept exactly and only chroma is ",

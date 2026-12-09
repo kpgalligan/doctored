@@ -15,7 +15,7 @@
 //! l/100·(B(F1, S) − F1)` with Multiply `ab` or Screen `a + b − ab`, the
 //! band's sky mix `F3 = F2 + e/100·b·(S − F2)`, and the composite. Brightness
 //! is the linear-light gain `2^(b/50)` through the sRGB curve; Temperature is
-//! checked against Filter ▸ Develop Filter's own export, which the sky
+//! checked against Filters ▸ Develop Filter's own export, which the sky
 //! adjustment is defined to be. Shift and Fade are checked against
 //! `dr_selection_u16`'s `refine`, sample for sample. The placement is checked
 //! against the bilinear read of a linear ramp, which is the ramp itself.

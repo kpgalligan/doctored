@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Neural Filters ▸ Colorize… (M4 phase 2): DDColor predicts Lab chroma from the
+// Filters ▸ Neural Filters ▸ Colorize… (M4 phase 2): DDColor predicts Lab chroma from the
 // layer's luminance once at 512², and the core (`neural_colorize.rs`) adjusts it with the
 // classical Saturation, Cyan/Red, Magenta/Green, Yellow/Blue and Color Artifact Reduction and
 // carries it onto the layer's own full-resolution L* in the document's profile, so the source's
@@ -101,7 +101,7 @@ struct ColorizeSettings: Equatable {
 
 enum ColorizeRun {
     static let name = "Colorize"
-    static let menu = "Filter ▸ Neural Filters ▸ Colorize…"
+    static let menu = "Filters ▸ Neural Filters ▸ Colorize…"
     static let capability = "colorize"
 
     /// The new layer's name for layer `layer`.

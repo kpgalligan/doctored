@@ -655,7 +655,7 @@ const ADMITTED: &[&str] = &[
     "presence_filter",
     "develop_filter_filter",
     "smart_sharpen_filter",
-    // Filter ▸ Neural Filters ▸ Depth Blur (`depth_blur`).
+    // Filters ▸ Neural Filters ▸ Depth Blur (`depth_blur`).
     "depth_blur_filter",
     "sample",
     "histogram",

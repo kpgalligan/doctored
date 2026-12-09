@@ -269,7 +269,7 @@ extension AgentServer {
                     + "keeps its index. Every blend_mode paints: the "
                     + "rule compares each changed pixel with the mode's full-strength colour over "
                     + "its old colour and takes the entry nearest that colour."
-            case "fill", "fill_selection", "stroke_selection", "eraser_stroke", "clear_selection",
+            case "fill", "fill_selection", "stroke_selection", "eraser_stroke", "erase_selection",
                  "cut", "copy", "copy_merged":
                 catalog[index]["description"] = existing + paintNote
             case "image_size", "canvas_size", "trim", "crop", "perspective_crop", "fit_crop":

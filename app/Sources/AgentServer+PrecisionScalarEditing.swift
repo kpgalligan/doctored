@@ -6,10 +6,10 @@ extension AgentServer {
                               target requested: PaintTarget) throws -> String {
         let capture = try PrecisionEditorCapture(document)
         let requestedLayer = try structuralLayerIndex(a, document)
-        let erase = tool == "eraser_stroke" || tool == "clear_selection"
+        let erase = tool == "eraser_stroke" || tool == "erase_selection"
         let resolved = try resolvePaintTarget(a, document, requestedLayer: requestedLayer,
             erase: erase, blend: try blendModeArg(a))
-        guard ["brush_stroke", "eraser_stroke", "fill", "clear_selection", "dodge_burn"].contains(tool) else {
+        guard ["brush_stroke", "eraser_stroke", "fill", "erase_selection", "dodge_burn"].contains(tool) else {
             throw ToolError(message: "Retouch requires layer RGB; choose brush or eraser for scalar coverage.")
         }
         if !capture.quickMask, let reason = scopeRefusal(.filter, target: resolved.target,
@@ -59,7 +59,7 @@ extension AgentServer {
             edit = try PrecisionScalarOperations.edit(capture, target: resolved.target, layer: resolved.layer,
                 operation: ["kind": "dodge_burn", "exposure": min(max(exposure, 0), 100) / 100,
                     "range": range, "burn": boolArg(a, "burn") ?? false], input: coverage.samples)
-        } else if tool == "clear_selection" {
+        } else if tool == "erase_selection" {
             guard capture.selection != nil else { throw ToolError(message: "Make a selection before clearing it.") }
             edit = try PrecisionScalarOperations.edit(capture, target: resolved.target, layer: resolved.layer,
                 operation: ["kind": "fill", "value": 0])

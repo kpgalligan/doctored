@@ -74,7 +74,7 @@ pub(crate) enum PlaneOutcome {
 
 /// One admitted float filter after its parameters are parsed.
 pub(crate) enum Route {
-    /// Filter ▸ Blur ▸ Gaussian Blur (`blur`) at a radius the fitted law
+    /// Filters ▸ Blur ▸ Gaussian Blur (`blur`) at a radius the fitted law
     /// runs (`gaussian_blur_filter`): the same kernel as 8 and 16 bits
     /// on the layer's linear values, nothing clamped.
     GaussianBlur {
@@ -115,7 +115,7 @@ pub(crate) enum Route {
         seed: u64,
     },
     Liquify(Vec<LiquifyStroke>),
-    /// Filter ▸ Neural Filters ▸ Depth Blur (`depth_blur`).
+    /// Filters ▸ Neural Filters ▸ Depth Blur (`depth_blur`).
     DepthBlur(Box<DepthBlur>),
 }
 

@@ -7,7 +7,7 @@
 #     "pillow==11.0.0",
 # ]
 # ///
-"""Convert DDColor to Core ML for Filter ▸ Neural Filters ▸ Colorize (M4 phase 2). NETWORK.
+"""Convert DDColor to Core ML for Filters ▸ Neural Filters ▸ Colorize (M4 phase 2). NETWORK.
 
 Colorize runs DDColor (Kang et al., ICCV 2023, "DDColor: Towards Photo-Realistic Image
 Colorization via Dual Decoders"; Apache-2.0 code and weights, trained on ImageNet) once on the

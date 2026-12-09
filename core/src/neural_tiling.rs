@@ -1,4 +1,4 @@
-//! The tiling kernel of Filter ▸ Neural Filters (M4): Super Zoom and
+//! The tiling kernel of Filters ▸ Neural Filters (M4): Super Zoom and
 //! JPEG Artifacts Removal run an image model on fixed-size square tiles, and
 //! this module owns the grid, each tile's model input, the classical
 //! resample under (or instead of) the model and the stitch.

@@ -169,7 +169,7 @@ func verifyCmykChannelMixerSheet() throws {
     print("PASS: \(tag) the CMYK outputs are listed and a Cyan mix applies as one step on ink")
 }
 
-/// "cmyk gaussian blur sheet": Filter ▸ Blur ▸ Gaussian Blur… on a CMYK document applies as one
+/// "cmyk gaussian blur sheet": Filters ▸ Blur ▸ Gaussian Blur… on a CMYK document applies as one
 /// step that keeps the document CMYK and changes the layer's ink.
 func verifyCmykGaussianBlurSheet() throws {
     let tag = "[cmyk gaussian blur sheet]"

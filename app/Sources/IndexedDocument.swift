@@ -77,7 +77,7 @@ enum IndexedDocument {
         "brush_stroke",
         // Phase 2c: the clipboard, Fill, Stroke, the Paint Bucket, the Eraser and the Image-menu
         // geometry.
-        "copy", "copy_merged", "cut", "clear_selection", "fill", "fill_selection",
+        "copy", "copy_merged", "cut", "erase_selection", "fill", "fill_selection",
         // Edit ▸ Define Pattern… (the codes at 8 bits, `DefinePattern`).
         "define_pattern",
         // The Magic Eraser: the Magic Wand's region on the palette colours, erased as the

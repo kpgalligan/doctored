@@ -1,6 +1,6 @@
 import AppKit
 
-/// The sheet of Filter ▸ Neural Filters ▸ Colorize…: Saturation, Cyan/Red, Magenta/Green,
+/// The sheet of Filters ▸ Neural Filters ▸ Colorize…: Saturation, Cyan/Red, Magenta/Green,
 /// Yellow/Blue (−50…50), Color Artifact Reduction (0…100), Output To (Current Layer, New Layer, New
 /// Document) and Preview — over the whole layer (its 8-bit display, fitted to 1024 px). On
 /// `PreviewRenderer` the first render runs the core's input and DDColor once and keeps the chroma
@@ -209,7 +209,7 @@ final class ColorizeSheetController: NSViewController {
 }
 
 extension EditorViewController {
-    /// Filter ▸ Neural Filters ▸ Colorize…: offers Settings ▸ Models when DDColor is not
+    /// Filters ▸ Neural Filters ▸ Colorize…: offers Settings ▸ Models when DDColor is not
     /// installed, else presents the sheet.
     @objc func showColorize(_ sender: Any?) {
         guard !refuseOperationScope(.filter) else { return }

@@ -296,13 +296,13 @@ extension AgentServer {
                     "document_id": docID,
                 ], required: ["x0", "y0", "x1", "y1"]),
             tool(
-                "clear_selection",
-                "Erases the active selection out of a layer: the selected pixels lose "
-                    + "their color and become transparent, in proportion to the selection's "
-                    + "coverage, so a feathered selection cuts a soft-edged hole. Only the "
-                    + "one layer changes — whatever sits below it shows through. Errors "
-                    + "when nothing is selected; make a selection with the select_* tools "
-                    + "first.",
+                "erase_selection",
+                "Edit ▸ Clear: erases the selected pixels (to drop the selection, call "
+                    + "deselect). The selected pixels of one layer lose their color and become "
+                    + "transparent in proportion to the selection's coverage, so a feathered "
+                    + "selection cuts a soft-edged hole. Only that layer changes (whatever sits "
+                    + "below it shows through), and the selection stays. Errors when nothing is "
+                    + "selected; make a selection with the select_* tools first.",
                 [
                     "layer": index,
                     "document_id": docID,

@@ -100,7 +100,7 @@ ARE the gray codes), a 16-bit gray PNG and an RGB PNG.
   (3, 3), a black one at (18, 8)) `fill` at (6, 6) in white turns the black
   left region white (the black marker, unconnected, stays); `fill_selection`
   black on `select_rect` (2, 2, 8 × 6) blacks exactly the rectangle;
-  `clear_selection` whitens it again; `stroke_selection` black, width 2,
+  `erase_selection` whitens it again; `stroke_selection` black, width 2,
   inside, blacks (2, 2) and (5, 2), leaves (5, 5) white and changes nothing
   outside (1, 1)-(10, 8).
 - **B16 the geometry.** On a fresh `FIELD`: `rotate` 90, 180 and 270, `flip`
@@ -337,7 +337,7 @@ BITMAP_TOOLS = {
     'restore_history', 'close_document', 'get_recovery_status', 'write_recovery',
     'export_image', 'export_preview', 'quick_export', 'export_psd', 'inspect_psd_export',
     'brush_stroke', 'eraser_stroke', 'fill', 'fill_selection', 'stroke_selection',
-    'clear_selection', 'crop', 'canvas_size', 'rotate', 'flip',
+    'erase_selection', 'crop', 'canvas_size', 'rotate', 'flip',
     'image_size', 'move_layers', 'move_selected_pixels', 'modify_selection',
     'transform_selection', 'cut',
     'gradient', 'copy', 'set_quick_mask', 'quick_mask_stroke', 'liquify', 'clone_stamp',
@@ -1037,7 +1037,7 @@ def main():
         assert filled_sel.get('changed') is True, filled_sel
         selected = [0 if inside(i % FW, i // FW) else b for i, b in enumerate(filled)]
         assert bits(doc15) == selected, bits(doc15)
-        cleared = call('clear_selection', document_id=doc15, layer=0)
+        cleared = call('erase_selection', document_id=doc15, layer=0)
         assert cleared.get('changed') is True, cleared
         assert bits(doc15) == filled, bits(doc15)
         stroked = call('stroke_selection', document_id=doc15, layer=0, color='#000000', width=2,

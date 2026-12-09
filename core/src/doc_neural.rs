@@ -1,4 +1,4 @@
-//! The document side of Filter ▸ Neural Filters (M4), over
+//! The document side of Filters ▸ Neural Filters (M4), over
 //! `neural_stage`'s images:
 //!
 //! - `super_zoom_document` — Super Zoom's output, a NEW document: one raster

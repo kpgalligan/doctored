@@ -57,7 +57,7 @@ enum RetainedImagePolicy {
         let pixelTools: Set<String> = ["auto_tone", "auto_contrast", "auto_color", "apply_filter", "brush_stroke", "eraser_stroke", "clone_stamp",
             "heal_stroke", "spot_heal_stroke", "patch_region", "content_aware_fill", "remove_stroke", "content_aware_move", "red_eye",
             "red_eye_auto", "dodge_burn", "blur_stroke", "sharpen_stroke", "smudge_stroke",
-            "sponge_stroke", "history_brush_stroke", "art_history_brush_stroke", "fill", "fill_selection", "stroke_selection", "gradient", "clear_selection", "apply_image",
+            "sponge_stroke", "history_brush_stroke", "art_history_brush_stroke", "fill", "fill_selection", "stroke_selection", "gradient", "erase_selection", "apply_image",
             // A path filled or stroked onto the layer's pixels.
             "fill_path", "stroke_path",
             // The Magic Eraser's region and the Background Eraser's stroke, erased on the layer.

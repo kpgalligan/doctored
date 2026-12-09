@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Sharpen ▸ Smart Sharpen… through its own sheet at 8 and 16
+// Filters ▸ Sharpen ▸ Smart Sharpen… through its own sheet at 8 and 16
 // bits: ten sliders and the Remove popup at their defaults, a preview that
 // leaves the document untouched, Apply as one step whose recorded Action
 // carries the settings, Repeat Last Filter (⌃F) as one more step, and undo.
@@ -95,7 +95,7 @@ private func verifySmartSharpenSheet(depth: Int) throws {
                 "\(tag) one undo restores the document")
 }
 
-/// "smart sharpen sheet": Filter ▸ Sharpen ▸ Smart Sharpen… at 8 and 16 bits,
+/// "smart sharpen sheet": Filters ▸ Sharpen ▸ Smart Sharpen… at 8 and 16 bits,
 /// and its menu item on in a 32-bit float document (the whole filter runs on
 /// the display encoding there).
 func verifySmartSharpenSheet() throws {
@@ -106,7 +106,7 @@ func verifySmartSharpenSheet() throws {
     let floatController = try editor(float)
     try require(uiValidates(floatController, "showSmartSharpen:"),
                 "[smart sharpen sheet] Smart Sharpen… validates in a 32-bit float document")
-    print("PASS: smart sharpen sheet — at 8 and 16 bits Filter ▸ Sharpen ▸ Smart Sharpen… opens "
+    print("PASS: smart sharpen sheet — at 8 and 16 bits Filters ▸ Sharpen ▸ Smart Sharpen… opens "
         + "ten sliders and the Remove popup at their defaults; amount 150, radius 2, noise 20, "
         + "shadows fade 30 and Gaussian Blur preview with the document untouched; Apply is one "
         + "\"Smart Sharpen\" step and one recorded apply_filter smart_sharpen step carrying the "

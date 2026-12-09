@@ -40,7 +40,7 @@ import AppKit
 // tools, the fill layer items, Rasterize and Artwork Colors; each colour stored as its gray,
 // `GrayArtwork.swift`), the Paths panel, Fill and Stroke Path and the vector masks. Phase 6a-ii
 // adds layer comps (`gray_comps`), Link and Unlink Layers, the snapshots (written and reopened as
-// the Gray `.rz`) and Edit ▸ Clear (`clear_selection`, the legacy `erase`). Phase 6b adds the
+// the Gray `.rz`) and Edit ▸ Clear (`erase_selection`, the legacy `erase`). Phase 6b adds the
 // Histogram (the Gray row, `histogramReport`), Apply Image and Calculations (the Gray, Alpha and
 // alpha-channel planes; `NativeChannelMath.applyGray`), Stack Modes and the stack tools, Load Files
 // into Stack, Merge to HDR and Merge Panorama (later files converted into the stack's Gray), the model
@@ -153,7 +153,7 @@ enum GrayDocument {
         "link_layers", "unlink_layers", "list_layer_comps", "save_layer_comp", "apply_layer_comp",
         "update_layer_comp", "delete_layer_comp", "reorder_layer_comp", "list_snapshots",
         "create_snapshot", "rename_snapshot", "delete_snapshot", "restore_snapshot", "save_snapshot",
-        "load_snapshot", "clear_selection",
+        "load_snapshot", "erase_selection",
         // Phase 6b: the Histogram, Apply Image and Calculations, Stack Modes and the stack tools,
         // Merge to HDR, the model selections, the neural and generative tools (their results folded
         // to their gray by the core, `gray_artwork::folded_result`).
@@ -226,7 +226,7 @@ enum GrayDocument {
         // Replace Missing Fonts (MissingFonts.swift), each colour kept as its gray.
         "list_missing_fonts", "replace_missing_fonts",
         // Phase 6a-ii: Edit ▸ Clear (the legacy `erase`, u16 storage only).
-        "clear_selection",
+        "erase_selection",
         // Phase 6b: the Histogram, Apply Image and Calculations, Stack Modes and the stack tools,
         // Merge to HDR, the model selections, the neural and generative tools (their results folded
         // to their gray by the core, `gray_artwork::folded_result`).
@@ -514,7 +514,7 @@ enum GrayDocument {
             "auto_contrast", "equalize", "fill_selection",
             "dodge_burn", "sponge_stroke", "blur_stroke", "sharpen_stroke", "smudge_stroke",
             "history_brush_stroke", "clone_stamp", "heal_stroke", "spot_heal_stroke", "patch_region",
-            "stroke_selection", "clear_selection", "apply_image", "modify_scalar",
+            "stroke_selection", "erase_selection", "apply_image", "modify_scalar",
         ]
         // Phase 2d: the layer, its mask and an alpha channel (`channel:<name>`); phase 4: Quick
         // Mask; every colour plane refuses for good.

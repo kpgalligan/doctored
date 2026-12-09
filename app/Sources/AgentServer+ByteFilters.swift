@@ -6,7 +6,7 @@ import Foundation
 /// Radial Blur… / Surface Blur… / Tilt-Shift…, Filters ▸ Noise ▸
 /// Add Grain…, Filters ▸ Render ▸ Clouds / Difference Clouds, Filters ▸ Other ▸
 /// Offset…), Lens Correction, Presence and Develop Filter (Filters ▸ Lens Correction… /
-/// Presence… / Develop Filter…), Smart Sharpen (Filter ▸ Sharpen ▸ Smart
+/// Presence… / Develop Filter…), Smart Sharpen (Filters ▸ Sharpen ▸ Smart
 /// Sharpen…), the photographic
 /// sharpening and cleanup filters (Unsharp Mask…, High Pass…, Reduce Noise…,
 /// Dust & Scratches…) and Gaussian Blur (`blur`, Filters ▸ Blur ▸

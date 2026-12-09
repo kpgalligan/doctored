@@ -1,6 +1,6 @@
 import AppKit
 
-/// The agent mirrors of Filter ▸ Neural Filters ▸ Super Zoom…, JPEG Artifacts Removal… and
+/// The agent mirrors of Filters ▸ Neural Filters ▸ Super Zoom…, JPEG Artifacts Removal… and
 /// Colorize…: `super_zoom` runs the sheet's Apply (`SuperZoomRun.run`) and opens the zoomed
 /// layer as a new document; `jpeg_artifacts_removal` runs the sheet's job
 /// (`JpegArtifactsRemovalRun.start`) and waits for it, one undo step; `neural_colorize` runs the
@@ -22,7 +22,7 @@ extension AgentServer {
         "neural_colorize": [.typedTool, .rasterTool],
     ]
 
-    /// super_zoom — mirrors Filter ▸ Neural Filters ▸ Super Zoom… and its OK.
+    /// super_zoom — mirrors Filters ▸ Neural Filters ▸ Super Zoom… and its OK.
     func superZoom(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let allowed: Set<String> = ["document_id", "layer", "zoom", "enhance_details", "remove_jpeg_artifacts",
@@ -55,7 +55,7 @@ extension AgentServer {
         ])
     }
 
-    /// jpeg_artifacts_removal — mirrors Filter ▸ Neural Filters ▸ JPEG Artifacts Removal… and its OK.
+    /// jpeg_artifacts_removal — mirrors Filters ▸ Neural Filters ▸ JPEG Artifacts Removal… and its OK.
     func jpegArtifactsRemoval(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let allowed: Set<String> = ["document_id", "layer", "strength", "output"]
@@ -101,7 +101,7 @@ extension AgentServer {
         ], layer: index, rasterized: changed ? dropped : nil)
     }
 
-    /// neural_colorize — mirrors Filter ▸ Neural Filters ▸ Colorize… and its OK.
+    /// neural_colorize — mirrors Filters ▸ Neural Filters ▸ Colorize… and its OK.
     func neuralColorize(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let allowed: Set<String> = ["document_id", "layer", "saturation", "cyan_red", "magenta_green",

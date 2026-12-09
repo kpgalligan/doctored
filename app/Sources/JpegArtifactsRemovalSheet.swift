@@ -1,6 +1,6 @@
 import AppKit
 
-/// The sheet of Filter ▸ Neural Filters ▸ JPEG Artifacts Removal…: the panel —
+/// The sheet of Filters ▸ Neural Filters ▸ JPEG Artifacts Removal…: the panel —
 /// Strength (Low, Medium, High) and Output To (Current Layer, New Layer) — over a 100 % preview of
 /// a 384² crop of the layer centred on the selection's bounds (else the canvas), its origin on the
 /// layer's 8×8 block grid, rendered through the run's own stage on `PreviewRenderer`; Preview off
@@ -181,7 +181,7 @@ final class JpegArtifactsRemovalSheetController: NSViewController {
 }
 
 extension EditorViewController {
-    /// Filter ▸ Neural Filters ▸ JPEG Artifacts Removal…: offers Settings ▸ Models when FBCNN is
+    /// Filters ▸ Neural Filters ▸ JPEG Artifacts Removal…: offers Settings ▸ Models when FBCNN is
     /// not installed, else presents the sheet.
     @objc func showJpegArtifactsRemoval(_ sender: Any?) {
         guard !refuseOperationScope(.filter) else { return }

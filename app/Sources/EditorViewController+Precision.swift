@@ -500,7 +500,7 @@ extension EditorViewController {
                 // and the RAW local tools, `.floatTool`.
                 "redevelopRaw:", "showRawSource:", "migrateRawDecoder:", "showRawPresets:",
                 "synchronizeRawSettings:",
-                // Filter ▸ Remove Red Eye corrects each found
+                // Filters ▸ Remove Red Eye corrects each found
                 // pupil on the layer's display-encoded copy (the core's
                 // `red_eye` row, `float_retouch`). MCP twin `red_eye_auto`,
                 // `.floatTool`.

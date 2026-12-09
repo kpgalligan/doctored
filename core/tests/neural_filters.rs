@@ -1,4 +1,4 @@
-//! Filter ▸ Neural Filters (M4) through the FFI: the tiled stage
+//! Filters ▸ Neural Filters (M4) through the FFI: the tiled stage
 //! (`dr_image_neural_stage`, `dr_precision_image_neural_stage`), its info,
 //! Super Zoom's new document and JPEG Artifacts Removal's typed apply, at 8
 //! and 16 bits, with STUB models in place of Real-ESRGAN and FBCNN.

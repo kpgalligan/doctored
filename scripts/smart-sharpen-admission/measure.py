@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Smart Sharpen admission drive, on a built Release app.
 
-Filter > Sharpen > Smart Sharpen (`apply_filter` `smart_sharpen`) runs Reduce
+Filters > Sharpen > Smart Sharpen (`apply_filter` `smart_sharpen`) runs Reduce
 Noise, two tonal classifiers and the low-pass of the blur to remove, keeping a
 plane from each stage before the last (`SmartSharpen::plan` in
 `core/src/sampling_smart_sharpen.rs`); the export workspace runs the same

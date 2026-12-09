@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The M4 phase 2 MCP drive: Filter ▸ Neural Filters ▸ Colorize (`neural_colorize`) on the
+"""The M4 phase 2 MCP drive: Filters ▸ Neural Filters ▸ Colorize (`neural_colorize`) on the
 Debug app with the real DDColor model from the shared fixture store.
 
 The store is ~/devel/doctored-fixtures/models, filled once by

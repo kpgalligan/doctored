@@ -178,7 +178,7 @@ enum ModelCatalog {
     /// at most 727,286,240; 16 bits P 1,598,882,304 / 1,021,833,728 / 1,598,882,304 against
     /// 860,222,010 / 566,968,650 / 860,242,460); the 8-bit E is bimodal, about 0.35 or 0.58 GB.
     ///
-    /// Real-ESRGAN x4plus (Filter ▸ Neural Filters ▸ Super Zoom; capability
+    /// Real-ESRGAN x4plus (Filters ▸ Neural Filters ▸ Super Zoom; capability
     /// `super_resolution`) and FBCNN colour (JPEG Artifacts Removal and Super Zoom's Remove
     /// JPEG Artifacts; `jpeg_artifacts`) are our own Core ML conversions, written with their
     /// SHA-256s by `scripts/convert_realesrgan.py` and `scripts/convert_fbcnn.py`
@@ -191,7 +191,7 @@ enum ModelCatalog {
     /// P 985,055,232; sliders16 4,493,856,032 against 6,550,204,984), so the 8-bit misses were the
     /// host's display term, raised there, and 200 MiB stays.
     ///
-    /// DDColor-L ModelScope (Filter ▸ Neural Filters ▸ Colorize; capability `colorize`) is
+    /// DDColor-L ModelScope (Filters ▸ Neural Filters ▸ Colorize; capability `colorize`) is
     /// our own Core ML conversion of `piddnad/ddcolor_modelscope`, written with its SHA-256s by
     /// `scripts/convert_ddcolor.py` (FLOAT32: FLOAT16 collapsed the predicted chroma, mean |Δab|
     /// 2.9–10.9 against the fp32 model; FLOAT32's worst mean 0.0006, p99 0.0045) and served by the

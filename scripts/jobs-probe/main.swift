@@ -790,6 +790,9 @@ do {
         ("layers panel fill scrub 8", verifyLayersPanelFillScrub8),
         ("layers panel fill scrub typed", verifyLayersPanelFillScrubTyped),
         ("layers panel lock badge", verifyLayersPanelLockBadge),
+        // Edit ▸ Clear records erase_selection; the neural filters' paths say Filters ▸
+        // (erase_selection.swift).
+        ("erase selection record", verifyEraseSelectionRecord),
         // Color Range's layout, coverage preview and sample removal (color_range_sheet.swift);
         // the canvas checkerboard at fractional zooms (canvas_checkerboard.swift).
         ("color range layout", verifyColorRangeLayout),

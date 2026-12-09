@@ -1,6 +1,6 @@
 import AppKit
 
-/// Filter ▸ Sharpen ▸ Smart Sharpen…: Amount, Radius, Reduce Noise, Remove (Gaussian, Lens
+/// Filters ▸ Sharpen ▸ Smart Sharpen…: Amount, Radius, Reduce Noise, Remove (Gaussian, Lens
 /// or Motion Blur, with an Angle) and the Shadows and Highlights fades on the active layer or
 /// plane, through one core kernel (`dr_image_filter_op` "smart_sharpen" at 8 bits, the
 /// selected-filter request of the same name at 16 and on a 32-bit float layer's display encoding),

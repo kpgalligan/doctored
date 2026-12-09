@@ -523,7 +523,7 @@ and redo Grayscale.
   Grayscale); `save_snapshot` to `<output>/s.drsnapshot`, `delete_snapshot`,
   `load_snapshot`, another `brush_stroke`, `restore_snapshot` → Grayscale with
   the samples equal.
-- **G66 Clear.** `select_rect` then `clear_selection` on a 16-bit document:
+- **G66 Clear.** `select_rect` then `erase_selection` on a 16-bit document:
   alpha 0 inside, every sample outside unchanged, one undo step;
   `clearSelection:` is listed in `get_precision`'s `supported_menu_items`.
 - **G67 carry.** A 16-bit sRGB document with `add_shape_layer` rect #00ff00
@@ -743,7 +743,7 @@ GRAY_TOOLS = sorted([
     'link_layers', 'unlink_layers', 'list_layer_comps', 'save_layer_comp', 'apply_layer_comp',
     'update_layer_comp', 'delete_layer_comp', 'reorder_layer_comp', 'list_snapshots',
     'create_snapshot', 'rename_snapshot', 'delete_snapshot', 'restore_snapshot', 'save_snapshot',
-    'load_snapshot', 'clear_selection',
+    'load_snapshot', 'erase_selection',
     # Phase 6b.
     'histogram', 'apply_image', 'calculations', 'stack_mode', 'reduce_noise_from_stack',
     'auto_align_layers', 'auto_blend_layers', 'merge_layers_to_hdr', 'select_sky',
@@ -3297,7 +3297,7 @@ def main():
         kdoc66 = new_gray(16)
         before66 = samples(kdoc66, probe66)
         call('select_rect', document_id=kdoc66, x=3, y=2, width=5, height=4)
-        counted(kdoc66, 'clear_selection', layer=0)
+        counted(kdoc66, 'erase_selection', layer=0)
         assert mode(kdoc66) == 'gray'
         for (x, y), was in zip(probe66, before66):
             px = center(kdoc66, x, y)
@@ -3308,7 +3308,7 @@ def main():
         menu66 = call('get_precision', document_id=kdoc66)['supported_menu_items']
         assert 'clearSelection:' in menu66, menu66
         receipts['g66'] = 'cleared'
-        print('PASS g66: clear_selection erases the selection, one undo step; Edit ▸ Clear is '
+        print('PASS g66: erase_selection erases the selection, one undo step; Edit ▸ Clear is '
               'listed', flush=True)
 
         # G67: RGB and CMYK → Gray keep type and shape layers editable.

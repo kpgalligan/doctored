@@ -11,7 +11,7 @@ extension AgentServer {
         // An array of literals joined, never a `+` chain (see `adjustmentOps`).
         let description = [
             "Blurs a layer by depth ",
-            "\u{2014} the app's Filter \u{25B8} Neural Filters \u{25B8} Depth Blur\u{2026}. A local depth model ",
+            "\u{2014} the app's Filters \u{25B8} Neural Filters \u{25B8} Depth Blur\u{2026}. A local depth model ",
             "(Depth Anything V2 Small, Core ML) estimates the depth of the layer, or of the active ",
             "selection's bounding box on it, and pixels away from the focus are blurred with a lens ",
             "disc whose radius grows with their distance from the focal plane. The focus is the ",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The MCP drive: Filter ▸ Neural Filters ▸ Depth Blur over MCP (`depth_blur`,
+"""The MCP drive: Filters ▸ Neural Filters ▸ Depth Blur over MCP (`depth_blur`,
 `list_models`) with the real depth model from the shared fixture store.
 
 The store is ~/devel/doctored-fixtures/models, filled once by `scripts/fill_model_fixtures.py`

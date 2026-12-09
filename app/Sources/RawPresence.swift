@@ -1,6 +1,6 @@
 import Foundation
 
-// Develop Presence runs the Filter ▸ Presence kernels on the finished development, 16-bit or
+// Develop Presence runs the Filters ▸ Presence kernels on the finished development, 16-bit or
 // 32-bit float, after locals, vignette and explicit optics and before grain.
 
 /// Develop Texture, Clarity and Dehaze: the core `presence` kernel (Dehaze, then Texture
@@ -11,7 +11,7 @@ import Foundation
 /// long side (`presence_radii`), which keeps the look the same at any resolution. All three at 0
 /// is off and is stored as an absent key, never a neutral value.
 ///
-/// A 32-bit float (linear) development takes the same request through Filter ▸ Presence's
+/// A 32-bit float (linear) development takes the same request through Filters ▸ Presence's
 /// float rule (`designs/v1-float-editing.md`, rule D): the kernel runs on the layer's display
 /// encoding (the profile's curve on 0…1, continued as a logarithm above white) and only the
 /// components it changed are decoded back, nothing clamped. Dehaze measures its airlight and veil

@@ -1,4 +1,4 @@
-//! Filter ▸ Neural Filters ▸ Depth Blur: a disc blur whose radius
+//! Filters ▸ Neural Filters ▸ Depth Blur: a disc blur whose radius
 //! follows a depth map, plus Haze, Warmth, Brightness,
 //! Saturation and Grain, as the twenty-first op of the filter routes
 //! (`ops_spatial::filter_op` at 8 bits, `SelectedFilter::DepthBlur` at 16,

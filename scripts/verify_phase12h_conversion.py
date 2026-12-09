@@ -277,7 +277,7 @@ def fixture(app):
     call('add_layer_mask', layer=index_of(app, document, 'C'), kind='from_selection')
     call('set_mask_properties', layer=index_of(app, document, 'C'), feather=2)
     call('save_selection', name='Saved')
-    call('clear_selection')
+    call('erase_selection')
     call('set_layer_style', index=shape['index'], style=STYLE)
     call('set_layer_lock', layer=shape['index'], locks=['position'])
     text = next(row for row in layers(app, document) if 'text' in row)

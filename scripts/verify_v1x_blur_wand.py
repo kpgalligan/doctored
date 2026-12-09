@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP drive for batch v1x-blur-wand: Filter > Blur > Gaussian
+"""MCP drive for batch v1x-blur-wand: Filters > Blur > Gaussian
 Blur runs its fitted kernel at 8, 16 and 32 bits, and the Magic Wand and
 Paint Bucket admit by the halved-key form (`selection_similar`'s module doc).
 

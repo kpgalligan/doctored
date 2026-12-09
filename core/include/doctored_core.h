@@ -1829,7 +1829,7 @@ DrImage *dr_image_emboss(const DrImage *img);
  *                 limit of 1 billion field updates; use fewer or shorter
  *                 strokes or a smaller brush". It has no work ceiling beyond
  *                 that, controlled or not.
- *   depth_blur    Filter > Neural Filters > Depth Blur (depth_blur.rs's
+ *   depth_blur    Filters > Neural Filters > Depth Blur (depth_blur.rs's
  *                 module doc has the model). focal_distance, focal_range
  *                 (default 20), blur_strength (default 50), haze, grain
  *                 (0-100 each, default 0 otherwise), warmth, brightness,
@@ -11458,7 +11458,7 @@ bool dr_precision_doc_gen_expand_coverage(const DrPrecisionDocument *doc, size_t
     const DrJobControl *control, char **err_out);
 
 /* ---- Neural filters -----------------------------------------------------
- * Filter > Neural Filters > Super Zoom and JPEG Artifacts Removal
+ * Filters > Neural Filters > Super Zoom and JPEG Artifacts Removal
  * (neural_tiling.rs, neural_stage.rs, doc_neural.rs): an image model runs on
  * tile x tile squares (a core of tile - 2*pad plus pad of context, cores
  * row-major from (0, 0), reads clamped to the image) and the core stitches

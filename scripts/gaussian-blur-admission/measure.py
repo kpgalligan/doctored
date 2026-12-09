@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Gaussian Blur admission drive, on a built Release app.
 
-Filter > Blur > Gaussian Blur runs the fitted kernel from radius 7 up
+Filters > Blur > Gaussian Blur runs the fitted kernel from radius 7 up
 (`core/src/gaussian_blur_filter.rs`): one 128-row band at a time at 8 and 16
 bits, the whole plane on a 32-bit float layer. This drive measures what it
 costs at 24 MP and holds the plan each depth is admitted by against it. The

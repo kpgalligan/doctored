@@ -139,7 +139,7 @@ The clipboard runs on a private pasteboard (`DR_PASTEBOARD_NAME` set here).
   0 converts Exact with Transparency (`transparent_index` 2):
   `eraser_stroke` size 7 along y 6 from x 3 to 27 → every pixel of y 6 from
   x 5 to 25 is clear, every pixel more than 5 px from the segment unchanged;
-  `clear_selection` of (0, 0, 4, 4) → those pixels clear; on I27's document
+  `erase_selection` of (0, 0, 4, 4) → those pixels clear; on I27's document
   (no transparent index) `eraser_stroke` (since phase 3a) answers changed,
   every pixel of y 6 from x 5 to 25 is `BG` (the I27 table's entry nearest
   white, computed here) and every pixel more than 5 px from the segment
@@ -213,7 +213,7 @@ and the profile commands).
   and its opaque pixels moved by hand; `target red` → `INDEX_CHANNEL`;
   `transform_mask` → `DISABLED`.
 - **I42 background.** On a fresh copy of I27's document (no transparent
-  index): `clear_selection` of (0, 0, 4, 4) makes those pixels `BG`;
+  index): `erase_selection` of (0, 0, 4, 4) makes those pixels `BG`;
   `select_rect` (4, 2, 4, 4) (black) and `move_selected_pixels` (6, 4) leaves
   its hole `BG` and the rest moved by hand.
 - **I43 row.** `set_layer_properties visible false` → every render pixel
@@ -420,7 +420,7 @@ INDEXED_TOOLS = {
     'restore_history', 'close_document', 'get_recovery_status', 'write_recovery',
     'export_image', 'export_preview', 'quick_export', 'get_color_table', 'set_color_table',
     'brush_stroke',
-    'copy', 'copy_merged', 'cut', 'clear_selection', 'fill', 'fill_selection',
+    'copy', 'copy_merged', 'cut', 'erase_selection', 'fill', 'fill_selection',
     'stroke_selection', 'eraser_stroke', 'image_size', 'canvas_size', 'trim', 'rotate', 'flip',
     'crop', 'perspective_crop', 'fit_crop',
     'paste', 'transform_layer', 'transform_layers', 'distort_layer', 'transform_selected_pixels',
@@ -1337,7 +1337,7 @@ def main():
             if far(x, y):
                 assert a == b, (x, y, a, b)
         call('select_rect', document_id=doc28, x=0, y=0, width=4, height=4)
-        cleared = call('clear_selection', document_id=doc28, layer=0)
+        cleared = call('erase_selection', document_id=doc28, layer=0)
         assert cleared.get('changed') is True, cleared
         call('deselect', document_id=doc28)
         after = render(doc28)
@@ -1748,10 +1748,10 @@ def main():
         bg42 = table42[nearest(table42, (255, 255, 255))] + (255,)
         px = render(doc42)
         call('select_rect', document_id=doc42, x=0, y=0, width=4, height=4)
-        cleared42 = call('clear_selection', document_id=doc42, layer=0)
+        cleared42 = call('erase_selection', document_id=doc42, layer=0)
         assert cleared42.get('changed') is True, cleared42
         expected = [bg42 if (i % width < 4 and i // width < 4) else p for i, p in enumerate(px)]
-        assert_moved(doc42, expected, width, height, 'clear_selection with no transparent index')
+        assert_moved(doc42, expected, width, height, 'erase_selection with no transparent index')
         px = expected
         call('select_rect', document_id=doc42, x=4, y=2, width=4, height=4)
         moved42 = call('move_selected_pixels', document_id=doc42, layer=0, dx=6, dy=4)

@@ -23,7 +23,7 @@ import AppKit
 /// - A float retouch edits a layer's own pixels. A mask, a channel, one
 ///   colour channel and Quick Mask refuse by name, as at 16 bits; the Sponge
 ///   on a mask or channel says why (`spongeCoverageRefusal`, every depth).
-/// - The Red Eye tool and Filter ▸ Remove Red Eye run: the
+/// - The Red Eye tool and Filters ▸ Remove Red Eye run: the
 ///   core corrects each rect on the layer's display-encoded copy, so the red
 ///   test reads display values and a value above white keeps its light ratio
 ///   (`red_eye` / `red_eye_auto`, `.floatTool`).
@@ -53,7 +53,7 @@ enum FloatRetouch {
         + "Brush, Patch, Remove and Content-Aware Move tools and Content-Aware Fill on a "
         + "layer's pixels, the Blur, Sharpen, Sponge and Smudge brushes and the History Brush "
         + "on a layer's pixels (linear light, colour never clamped to 0…1), "
-        + "the Red Eye tool and Filter ▸ Remove Red Eye on a layer's pixels (on the display "
+        + "the Red Eye tool and Filters ▸ Remove Red Eye on a layer's pixels (on the display "
         + "encoding), "
         + "Stroke Path with the Brush or the Eraser, "
 

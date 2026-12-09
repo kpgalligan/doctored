@@ -266,7 +266,7 @@ extension AgentServer {
                  "rename_snapshot", "delete_snapshot", "restore_snapshot", "save_snapshot",
                  "load_snapshot":
                 note = " A Grayscale document takes it as on an RGB document."
-            case "clear_selection":
+            case "erase_selection":
                 note = " In a Grayscale document it erases the selected pixels of a Grayscale "
                     + "layer, mask or alpha channel."
             case "get_proof_setup", "set_proof_setup", "render_proof":

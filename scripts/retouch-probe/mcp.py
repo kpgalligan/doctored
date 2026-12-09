@@ -221,14 +221,14 @@ def modes(app, fixture_folder, folder, depth):
     target = call('duplicate_layer', layer=0)['layers'][0]
     call('select_rect', x=SOURCE[0], y=SOURCE[1],
          width=(SOURCE[2] - SOURCE[0]) // 2, height=SOURCE[3] - SOURCE[1])
-    call('clear_selection', layer=target)
+    call('erase_selection', layer=target)
     call('deselect')
     # The target's own photograph, restored over the rest of the source region
     # so the stroke still has real texture to clone.
     call('fill', layer=target, x=1, y=1, color='#8C8C8C', contiguous=False, tolerance=255)
     call('select_rect', x=SOURCE[0], y=SOURCE[1],
          width=(SOURCE[2] - SOURCE[0]) // 2, height=SOURCE[3] - SOURCE[1])
-    call('clear_selection', layer=target)
+    call('erase_selection', layer=target)
     call('deselect')
     add_grade(call, target)
     stroke = dict(layer=target,

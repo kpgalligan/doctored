@@ -58,7 +58,7 @@ extension AgentServer {
         let replyStorage = cmyk ? "cmyka16_unorm" : capture.facade.isFloat ? "rgba32_float" : "rgba16_unorm"
         let command: PrecisionPixelCommand
         var coverage: PrecisionScalarBuffer?
-        if tool == "clear_selection" {
+        if tool == "erase_selection" {
             guard capture.selection != nil else { throw ToolError(message: "Make a selection before clearing it.") }
             coverage = try PrecisionStrokeCoverage.selection(width: width, height: height, selection: capture.selection)
             command = try .erase(layer: layer)

@@ -89,7 +89,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+ToolOptions.swift` / `ToolOptions.swift` — the per-tool descriptor lists; the persisted values (`ToolOptionsStore`).
 - `AgentServer+Registry.swift` — `ToolHandler`, `ToolFacts`, `handlerTables` and `factTables` (one each per file), the merged `handlers` / `toolFacts`, and the start check: on a failure, exit 1.
 - `AgentPathGuard.swift` — every MCP/Assistant file argument (`toolPaths`) is resolved and refused in sensitive folders before `execute` runs it; the start check fails an undeclared one.
-- `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool` for a name with no handler, and a `list_*`/`find_*` argument its schema does not declare.
+- `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool` for a name with no handler (naming a renamed tool's new name), and a `list_*`/`find_*` argument not in its schema.
 - `AgentJSON.swift` — `AgentJSON.string`, the tool result's JSON text (`jsonResult` and the image replies): keys sorted, shortest round-trip decimals; throws on NaN and ±∞.
 - `AgentServer+CoreToolFacts.swift` — `coreToolFacts`, the facts table for `coreHandlers`' tools (AgentServer.swift is frozen).
 - `AgentCatalog.swift` — `catalogJSON` (the MCP tool catalog in tool order), the shared `CatalogSchema`, `tool`, `layerList` and `adjustmentOps`; area builders in `AgentCatalog+<Area>.swift`.
@@ -342,7 +342,7 @@ Detail belongs in the source file's own header comment.
 - `DurableFile.swift` — the app's one flush policy for published files, the twin of the core's `durable_file.rs`; `publish` is the only way a save, export, snapshot or package is published.
 - `StagedFile.swift` — the hidden staged names beside a save's destination (`<prefix><pid>-<UUID>`) and the sweep of a killed process's.
 - `DataMigration.swift` — first ordinary launch: Rasterize → Doctored folder, old defaults copied once, Camera Raw Filter Presets → Develop Filter Presets; never under automation (`AutomationLaunch`).
-- `LegacyNames.swift` — old → new names of renamed features (Action step tools, filter ops, shortcut identities, the preset key); read only from persisted files.
+- `LegacyNames.swift` — old → new names of renamed features (Action step tools, filter ops, shortcut identities, the preset key), read only from persisted files; the note naming a renamed MCP tool.
 - `SideFileExtensions.swift` — `SideFileExtension`: the snapshot, action bundle, clipboard payload and RAW mask extensions; writers use `current` (`.dr*`), readers also take `legacy` (`.rz*`).
 - `CapturedSave.swift` / `PreparedDocumentEdit.swift` — immutable save source/settings and precomputed final projection.
 - `RegionRenderRequest.swift` — a canvas window of a layered document's projection: the region in canvas pixels and a preview divisor (1 is authoritative).

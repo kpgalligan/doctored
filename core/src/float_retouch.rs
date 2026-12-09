@@ -39,7 +39,7 @@
 //!   sample), and `decode` answers inside `±FLOAT_RANGE_MAX`, so an overshoot
 //!   lands at the stored bound instead of refusing. That bound is the only
 //!   clamp: this module adds none.
-//! - **Red Eye** (the Red Eye tool and Filter ▸ Remove Red Eye) runs the
+//! - **Red Eye** (the Red Eye tool and Filters ▸ Remove Red Eye) runs the
 //!   shared kernel (`precision_redeye::apply::<f32>`) on its rect's
 //!   DISPLAY-ENCODED copy (`display_encoding`): the red test reads the
 //!   encoded values clamped to 0…1, as at 16 bits, the correction is applied

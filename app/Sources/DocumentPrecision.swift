@@ -303,7 +303,7 @@ enum DocumentPrecision {
                 // The handler's own sentence, which the 8-bit and float routes give.
                 if tool == "magic_eraser" { return MagicEraser.targetRefusal }
                 if tool == "background_eraser_stroke" { return BackgroundEraser.targetRefusal }
-                guard ["brush_stroke", "eraser_stroke", "fill", "gradient", "clear_selection", "apply_filter", "auto_tone", "auto_contrast", "auto_color", "fill_selection", "stroke_selection"].contains(tool) else {
+                guard ["brush_stroke", "eraser_stroke", "fill", "gradient", "erase_selection", "apply_filter", "auto_tone", "auto_contrast", "auto_color", "fill_selection", "stroke_selection"].contains(tool) else {
                     return scalarTargetRefusal(tool)
                 }
                 return nil // Scalar request validation resolves its exact plane and raw extent.
@@ -565,7 +565,7 @@ enum DocumentPrecision {
             "puppet_warp":"geometry_puppet",
             // Edit ▸ Perspective Warp.
             "perspective_warp":"geometry_perspective_warp",
-            "clone_stamp":"clone", "heal_stroke":"heal", "fill":"paint", "clear_selection":"erase", "add_text_layer":"rasterize",
+            "clone_stamp":"clone", "heal_stroke":"heal", "fill":"paint", "erase_selection":"erase", "add_text_layer":"rasterize",
             // Fill… / Stroke… paint the layer like the brush.
             "fill_selection":"paint", "stroke_selection":"paint",
             "add_shape_layer":"rasterize", "add_fill_layer":"rasterize",

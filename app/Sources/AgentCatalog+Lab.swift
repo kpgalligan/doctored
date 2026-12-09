@@ -419,7 +419,7 @@ extension AgentServer {
                  "rename_snapshot", "delete_snapshot", "restore_snapshot", "save_snapshot",
                  "load_snapshot":
                 note = " A Lab Color document takes it as on an RGB document."
-            case "clear_selection":
+            case "erase_selection":
                 note = " In a Lab Color document it erases the selected pixels "
                     + "of a layer, as on an RGB document."
             case "auto_align_layers":

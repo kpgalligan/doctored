@@ -339,7 +339,7 @@ impl PrecisionDocument {
     }
 
     /// The descriptor's filter plans on the top CMYK raster (module doc):
-    /// Gaussian Blur at 8 (op `blur` sigma 8, what Filter ▸ Blur ▸ Gaussian
+    /// Gaussian Blur at 8 (op `blur` sigma 8, what Filters ▸ Blur ▸ Gaussian
     /// Blur and `apply_filter blur` run), Surface Blur 10/15, Dust &
     /// Scratches 4/0, and a destructive Shadows/Highlights at its defaults.
     /// `null` where the edit refuses.

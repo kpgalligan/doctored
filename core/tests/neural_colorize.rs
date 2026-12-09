@@ -1,4 +1,4 @@
-//! Filter ▸ Neural Filters ▸ Colorize (M4 phase 2) through the FFI:
+//! Filters ▸ Neural Filters ▸ Colorize (M4 phase 2) through the FFI:
 //! the model input (`dr_*_neural_colorize_input`), the adjusted chroma
 //! carried onto the layer's own L* (`dr_*_neural_colorize_apply`) and the
 //! plan, at 8 and 16 bits, with STUB chroma planes in place of DDColor.

@@ -1,4 +1,4 @@
-//! Layer ▸ Warp and Filter ▸ Liquify on a CMYK document's straight CMYKA16
+//! Layer ▸ Warp and Filters ▸ Liquify on a CMYK document's straight CMYKA16
 //! ink (#1 phase 4b).
 //!
 //! WARP. The float rule (`precision_warp`): a CMYK warp is applied at

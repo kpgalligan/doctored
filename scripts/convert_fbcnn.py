@@ -7,7 +7,7 @@
 #     "pillow==11.0.0",
 # ]
 # ///
-"""Convert FBCNN (colour) to Core ML for Filter ▸ Neural Filters ▸ JPEG Artifacts Removal (M4). NETWORK.
+"""Convert FBCNN (colour) to Core ML for Filters ▸ Neural Filters ▸ JPEG Artifacts Removal (M4). NETWORK.
 
 JPEG Artifacts Removal, and Super Zoom's Remove JPEG Artifacts, run FBCNN (Jiang et al., ICCV
 2021, "Towards Flexible Blind JPEG Artifacts Removal"; Apache-2.0 code and weights) on

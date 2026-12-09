@@ -2019,6 +2019,13 @@ the (transparency-locked) bottom layer and a `reload()`, Top's old badge to have
 `lockBadgeAnchor(forLayer:)` to answer the bottom row's current badge, in a window. The case never
 calls `showLockBadgeMenu`, whose pop-up tracks modally.
 
+`erase_selection.swift`'s "erase selection record" requires Edit ▸ Clear (`clearSelection(nil)`)
+over an agent `select_rect` (10, 10, 12 × 8), recorded on a 40 × 30 RGB 8 fixture and on a 16-bit
+one (`clearPrecisionSelection`'s layer branch), to record exactly one step, tool `erase_selection`
+noted `Edit ▸ Clear`, and to add one History entry; the Depth Blur step's note to be
+`Filters ▸ Neural Filters ▸ Depth Blur`; and `SuperZoomRun.menu`, `JpegArtifactsRemovalRun.menu`
+and `ColorizeRun.menu` to start `Filters ▸ Neural Filters ▸`.
+
 `color_range_sheet.swift` opens Select ▸ Color Range… on owned documents, resets the dialog's
 stored values first and puts them back after. "color range layout" requires two builds of the
 sheet to place every visible grid control in the same frame; no visible view of the grid to have

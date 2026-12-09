@@ -1,4 +1,4 @@
-//! Filter ▸ Sharpen ▸ Smart Sharpen: the `smart_sharpen`
+//! Filters ▸ Sharpen ▸ Smart Sharpen: the `smart_sharpen`
 //! `SpatialKernel` arm behind `dr_image_filter_op` at 8 bits and
 //! `selected_edit` at 16. Every expectation is a property or the reference
 //! written in `common/smart_sharpen_reference.rs`; there are no golden images

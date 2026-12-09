@@ -1,6 +1,6 @@
 import Foundation
 
-/// Filter ▸ Sharpen ▸ Smart Sharpen's Remove choice: the blur the
+/// Filters ▸ Sharpen ▸ Smart Sharpen's Remove choice: the blur the
 /// sharpen undoes (`sampling_smart_sharpen.rs`). The raw value is the core's.
 enum SmartSharpenRemove: String, CaseIterable {
     case gaussian, lens, motion

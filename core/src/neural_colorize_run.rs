@@ -1,4 +1,4 @@
-//! The adapter of Filter ▸ Neural Filters ▸ Colorize (M4 phase 2) over
+//! The adapter of Filters ▸ Neural Filters ▸ Colorize (M4 phase 2) over
 //! `neural_colorize`'s kernel, at 8 bits (`RgbaImage`) and 16
 //! (`PrecisionImage`, RGBA16 only): the document profile's model and
 //! encoder, the depth checks, the plan, admission and job control.

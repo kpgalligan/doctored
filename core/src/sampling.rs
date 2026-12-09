@@ -526,7 +526,7 @@ pub(crate) fn blur_scratch_bytes(dimensions: (u32, u32), sigma: f32) -> Result<u
     output.checked_add(band).ok_or_else(overflow)
 }
 
-/// Filter ▸ Blur ▸ Gaussian Blur at 8 bits: the fitted kernel
+/// Filters ▸ Blur ▸ Gaussian Blur at 8 bits: the fitted kernel
 /// (`gaussian_blur_filter`, the master) at Radius `radius` over unit-scale
 /// premultiplied samples, one `BAND_ROWS` band at a time under `job`, each
 /// band converted back through [`straight`]. A radius the law does not cover

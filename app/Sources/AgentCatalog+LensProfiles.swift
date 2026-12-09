@@ -17,7 +17,7 @@ extension AgentServer {
             "reason (why there is none: no camera crop factor, no lens name, no match, an unknown ",
             "focal length, or a target layer that is not the camera frame), the identity read from ",
             "EXIF, the database credit and the one-line summary. Pass a lens id or \"auto\" as ",
-            "apply_filter lens_correction's profile. Changes nothing. Mirrors Filter > Lens ",
+            "apply_filter lens_correction's profile. Changes nothing. Mirrors Filters > Lens ",
             "Correction's Lens Profile popup.",
         ].joined()
         return [

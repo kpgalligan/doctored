@@ -672,15 +672,15 @@ extension Array where Element == ActionStep {
 
     // MARK: - Filters and adjustments
 
-    /// Filter ▸ Neural Filters ▸ Depth Blur…: the settings only — never the depth map or
+    /// Filters ▸ Neural Filters ▸ Depth Blur…: the settings only — never the depth map or
     /// the model version — so a replay runs the model again on the layer it reaches.
     static func depthBlur(_ settings: DepthBlurSettings) -> [ActionStep] {
         var arguments = settings.arguments
         arguments["layer"] = ActionArgs.activeLayer
-        return step("depth_blur", arguments, note: "Filter ▸ Neural Filters ▸ Depth Blur")
+        return step("depth_blur", arguments, note: "Filters ▸ Neural Filters ▸ Depth Blur")
     }
 
-    /// Filter ▸ Neural Filters ▸ Super Zoom…: the settings only, so a replay zooms the
+    /// Filters ▸ Neural Filters ▸ Super Zoom…: the settings only, so a replay zooms the
     /// layer it reaches into a new document; `note` names the model (`ModelGate.note`).
     static func superZoom(_ settings: SuperZoomSettings, note: String) -> [ActionStep] {
         var arguments = settings.arguments
@@ -688,7 +688,7 @@ extension Array where Element == ActionStep {
         return step("super_zoom", arguments, note: note)
     }
 
-    /// Filter ▸ Neural Filters ▸ JPEG Artifacts Removal…: the settings only; `note` names
+    /// Filters ▸ Neural Filters ▸ JPEG Artifacts Removal…: the settings only; `note` names
     /// the model (`ModelGate.note`).
     static func jpegArtifactsRemoval(_ settings: JpegArtifactsSettings, note: String) -> [ActionStep] {
         var arguments = settings.arguments
@@ -696,7 +696,7 @@ extension Array where Element == ActionStep {
         return step("jpeg_artifacts_removal", arguments, note: note)
     }
 
-    /// Filter ▸ Neural Filters ▸ Colorize…: the settings only — never the predicted
+    /// Filters ▸ Neural Filters ▸ Colorize…: the settings only — never the predicted
     /// chroma — so a replay runs DDColor again on the layer it reaches; `note` names the model
     /// (`ModelGate.note`).
     static func colorize(_ settings: ColorizeSettings, note: String) -> [ActionStep] {
@@ -961,7 +961,7 @@ extension Array where Element == ActionStep {
 
     /// Edit ▸ Clear.
     static func clearSelection(note: String) -> [ActionStep] {
-        step("clear_selection", ["layer": ActionArgs.activeLayer], note: note)
+        step("erase_selection", ["layer": ActionArgs.activeLayer], note: note)
     }
 
     /// Edit ▸ Cut (Phase 12G-1): the `cut` tool itself, so a replayed Cut
@@ -1811,7 +1811,7 @@ enum ActionCatalogFacts {
     /// reader can see why a step behaved differently on another document.
     ///
     /// It is not a pre-check. The four tools that genuinely REQUIRE a
-    /// selection — `clear_selection`, `modify_selection`, `save_selection`,
+    /// selection — `erase_selection`, `modify_selection`, `save_selection`,
     /// `content_aware_fill` — and `stroke_selection` on a mask, colour plane
     /// or alpha channel (with nothing selected it outlines a layer's own
     /// pixels) already throw their own in-band error with a better

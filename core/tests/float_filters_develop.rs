@@ -1,5 +1,5 @@
-//! Filter ▸ Presence, the Develop Filter and
-//! Red Eye (the tool and Filter ▸ Remove Red Eye) on a 32-bit float layer,
+//! Filters ▸ Presence, the Develop Filter and
+//! Red Eye (the tool and Filters ▸ Remove Red Eye) on a 32-bit float layer,
 //! every control of the first two included.
 //!
 //! Oracles and bounds, declared before the first run and never widened:

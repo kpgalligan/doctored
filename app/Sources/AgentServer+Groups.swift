@@ -388,7 +388,7 @@ extension AgentServer {
     /// A transparency lock never REFUSES a pixel edit, so `rejectLockedEdit`
     /// correctly lets one through: the core runs the edit and restores the
     /// layer's original alpha afterwards. When the edit only removed coverage
-    /// — an eraser stroke, `clear_selection` — that restore makes the result
+    /// — an eraser stroke, `erase_selection` — that restore makes the result
     /// byte-identical, and `doc_lock`'s purity latch then answers nil rather
     /// than minting a phantom undo step. That is deliberate and documented,
     /// but "Eraser Stroke failed — check the parameters" describes it as a
@@ -407,7 +407,7 @@ extension AgentServer {
         return ToolError(
             message: "\(actionName) changed nothing, and no undo step was added. Layer "
                 + locked + ", which freezes its alpha channel: "
-                + "an edit that only removes coverage — an eraser stroke, clear_selection — "
+                + "an edit that only removes coverage — an eraser stroke, erase_selection — "
                 + "can never change a byte there, and colour painted where the layer is "
                 + "already transparent is discarded. Paint inside the layer's existing "
                 + "opaque pixels, or clear the lock with set_layer_lock "

@@ -167,7 +167,7 @@ def carve(call, name, rect):
     call('apply_filter', filter='invert', layer=layer_index(call, name))
     call('select_rect', x=x, y=y, width=width, height=height)
     call('modify_selection', operation='invert')
-    call('clear_selection', layer=layer_index(call, name))
+    call('erase_selection', layer=layer_index(call, name))
     call('deselect')
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Depth Blur admission drive, on a built Release app.
 
-Filter > Neural Filters > Depth Blur (`depth_blur`) runs in two admitted stages: the CAPTURE
+Filters > Neural Filters > Depth Blur (`depth_blur`) runs in two admitted stages: the CAPTURE
 (the layer's 8-bit display, its CGImage and the Core ML depth model, admitted at the catalogue
 entry's `inference_bytes` plus `DepthBlurRun.captureBytesPerPixel` (8) per canvas pixel) and
 the FILTER (`depth_blur.rs`, admitted by the core's plan through the 8-bit

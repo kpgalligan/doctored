@@ -1,6 +1,6 @@
 import AppKit
 
-/// The sheet of Filter ▸ Neural Filters ▸ Super Zoom…: the panel — the zoom (×2,
+/// The sheet of Filters ▸ Neural Filters ▸ Super Zoom…: the panel — the zoom (×2,
 /// ×4), Enhance Image Details, Remove JPEG Artifacts, Noise Reduction and Sharpen — over a 100 %
 /// preview of a 192² crop of the layer centred on the selection's bounds (else the canvas),
 /// rendered through the run's own stages on `PreviewRenderer`. ×4 is disabled, with the core's
@@ -217,7 +217,7 @@ final class SuperZoomSheetController: NSViewController {
 }
 
 extension EditorViewController {
-    /// Filter ▸ Neural Filters ▸ Super Zoom…: offers Settings ▸ Models when Real-ESRGAN is not
+    /// Filters ▸ Neural Filters ▸ Super Zoom…: offers Settings ▸ Models when Real-ESRGAN is not
     /// installed, else presents the sheet.
     @objc func showSuperZoom(_ sender: Any?) {
         guard !refuseOperationScope(.filter) else { return }

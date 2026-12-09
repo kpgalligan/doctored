@@ -142,7 +142,7 @@ are the ones fixed before that first run, unchanged.
   `calculations`, `stack_mode`, `reduce_noise_from_stack` and
   `merge_layers_to_hdr`, updated before 6b-i's run,
   + 6a-ii's sixteen: `link_layers`, `unlink_layers`, the six layer comp tools,
-  the seven snapshot tools and `clear_selection`, Gray 6a-ii's list, updated
+  the seven snapshot tools and `erase_selection`, Gray 6a-ii's list, updated
   before 6a-ii's run, + 6b-ii's sixteen: `auto_align_layers`,
   `auto_blend_layers`, `quick_select`, the Select Subject family,
   `object_select`, `refine_selection`, `set_quick_mask`, `quick_mask_stroke`,
@@ -802,7 +802,7 @@ first (setup only, `close_all`).
   `save_layer_comp` "RGB" keeps it in `list_layer_comps` after `convert_mode
   lab`.
 - **L84 Clear and the planes.** On a 16-bit 12 × 8 Lab document of
-  `COLOUR66`: `clear_selection` layer 0 over `select_rect` 3,2,5×4 is one undo
+  `COLOUR66`: `erase_selection` layer 0 over `select_rect` 3,2,5×4 is one undo
   step, `center_rgba16[3]` 0 at (4, 3) and the codes at (0, 0) unchanged.
   On a fresh one, `move_selected_pixels` target `a` dx 2 `background`
   `#ff0000` over `select_rect` 2,2,4×3 is one undo step; the vacated pixel
@@ -1091,7 +1091,7 @@ LAB_TOOLS = [
     'link_layers', 'unlink_layers', 'list_layer_comps', 'save_layer_comp', 'apply_layer_comp',
     'update_layer_comp', 'delete_layer_comp', 'reorder_layer_comp', 'list_snapshots',
     'create_snapshot', 'rename_snapshot', 'delete_snapshot', 'restore_snapshot', 'save_snapshot',
-    'load_snapshot', 'clear_selection',
+    'load_snapshot', 'erase_selection',
     # Phase 6b-ii (Auto-Blend Layers refuses for good since the close).
     'auto_align_layers',
     'quick_select', 'select_subject', 'select_subjects', 'inspect_subjects', 'select_people',
@@ -4422,7 +4422,7 @@ def main():
         kdoc84 = new_lab(16, w=12, h=8, background=COLOUR66)
         corner84 = centre16(kdoc84, 0, 0)
         call('select_rect', document_id=kdoc84, x=3, y=2, width=5, height=4)
-        counted(kdoc84, 'clear_selection', layer=0)
+        counted(kdoc84, 'erase_selection', layer=0)
         cleared84 = centre16(kdoc84, 4, 3)
         assert cleared84[3] == 0, cleared84
         assert centre16(kdoc84, 0, 0) == corner84, (centre16(kdoc84, 0, 0), corner84)

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The agent mirrors of Filter ▸ Neural Filters ▸ Depth Blur… and Settings ▸ Models:
+/// The agent mirrors of Filters ▸ Neural Filters ▸ Depth Blur… and Settings ▸ Models:
 /// `depth_blur` runs the depth model on one layer and applies the filter as one undo step, the
 /// commit the sheet's Apply runs (`DepthBlurRun.apply`), recorded centrally with its arguments;
 /// `list_models` reports the store. Downloading has no tool: it stays a user action in Settings.
@@ -19,7 +19,7 @@ extension AgentServer {
         "list_models": [.nonRecordable, .documentFree],
     ]
 
-    /// depth_blur — mirrors Filter ▸ Neural Filters ▸ Depth Blur… and its Apply.
+    /// depth_blur — mirrors Filters ▸ Neural Filters ▸ Depth Blur… and its Apply.
     func depthBlur(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let allowed: Set<String> = Set(DepthBlurSettings.sliders.map(\.key)).union([

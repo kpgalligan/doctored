@@ -6,7 +6,7 @@
 //! `ops_photographic::unsharp_mask_samples` on the 8-bit deliverable and
 //! `unsharp_mask_runs` on u16 codes. Smart Sharpen (`"method":
 //! "smart_sharpen"` with any of `sampling_smart_sharpen::SMART_SHARPEN_KEYS`)
-//! is Filter ▸ Sharpen ▸ Smart Sharpen's `SpatialKernel` arm, parsed by
+//! is Filters ▸ Sharpen ▸ Smart Sharpen's `SpatialKernel` arm, parsed by
 //! `SelectedFilter::parse` with the filter's keys, ranges and defaults: at 8
 //! bits `ops_spatial::spatial_bytes` (so the bytes are `dr_image_filter_op`'s
 //! `smart_sharpen`), at 16 bits the same plane and combine over the u16 codes,
@@ -36,7 +36,7 @@ pub(crate) enum OutputSharpen {
         amount: f64,
         threshold: f64,
     },
-    /// Filter ▸ Sharpen ▸ Smart Sharpen.
+    /// Filters ▸ Sharpen ▸ Smart Sharpen.
     SmartSharpen(SmartSharpen),
 }
 

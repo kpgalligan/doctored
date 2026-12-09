@@ -1,4 +1,4 @@
-//! The fitted Gaussian Blur: the kernel of Filter ▸ Blur ▸ Gaussian
+//! The fitted Gaussian Blur: the kernel of Filters ▸ Blur ▸ Gaussian
 //! Blur at 8, 16 and 32 bits (`dr_image_filter_op` `blur` through
 //! `sampling::fitted_blur`, the 16-bit `blur` selected edit through
 //! `selected_filter`, the float route's `Route::GaussianBlur`). Every other

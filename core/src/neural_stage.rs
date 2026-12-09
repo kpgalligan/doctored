@@ -9,7 +9,7 @@
 //! 0…100}`, the last two optional (0). The grid's own refusals are
 //! `TileGrid::new`'s; an output past `doc::MAX_PIXELS` refuses by its size.
 //!
-//! **Noise Reduction** `v > 0` is Filter ▸ Noise ▸ Reduce Noise at radius 2,
+//! **Noise Reduction** `v > 0` is Filters ▸ Noise ▸ Reduce Noise at radius 2,
 //! luminance `0.25·v/100` (its range's top at 100), detail 0.5 and colour
 //! `0.5·v/100`, parsed by `SelectedFilter::parse`, run on the SOURCE before the
 //! model sees it, through the existing runners: at 8 bits

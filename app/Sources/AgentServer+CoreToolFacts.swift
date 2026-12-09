@@ -62,7 +62,7 @@ extension AgentServer {
         // The float Paint Bucket (`FloatPaint`).
         "fill": [.selectionSensitive, .typedTool, .rasterTool, .floatTool, .cmykTool],
         "gradient": [.selectionSensitive, .typedTool, .rasterTool, .floatTool, .cmykTool],
-        "clear_selection": [.selectionSensitive, .typedTool, .rasterTool],
+        "erase_selection": [.selectionSensitive, .typedTool, .rasterTool],
         "image_size": [.typedTool, .floatTool, .cmykTool],
         // Phase 12F-1: CANVAS SIZE, one `GeometryEdit::CanvasSize` request —
         // a generalized Crop that reads no sample.

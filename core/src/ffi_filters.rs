@@ -175,7 +175,7 @@ unsafe fn filter_params(
 /// bypass and no work ceiling), and `liquify`
 /// through `liquify::plane` (key `strokes`; no work ceiling, and a bypass when
 /// its strokes leave the field the identity), and `depth_blur`
-/// through `depth_blur::DepthBlur::plane_in` (Filter ▸ Neural Filters ▸ Depth
+/// through `depth_blur::DepthBlur::plane_in` (Filters ▸ Neural Filters ▸ Depth
 /// Blur: the host's depth map in the params; no work ceiling, and a bypass
 /// when it would change nothing). `params_json` (NULL means
 /// `{}`, at most 64 KiB, or 8 MiB for `liquify` and `depth_blur` and 16 MiB

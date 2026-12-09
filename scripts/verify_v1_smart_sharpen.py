@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP drive for the v1 Smart Sharpen batch: Filter > Sharpen >
+"""MCP drive for the v1 Smart Sharpen batch: Filters > Sharpen >
 Smart Sharpen's `apply_filter` mirror and the export workspace's Smart Sharpen
 output sharpening, end to end.
 

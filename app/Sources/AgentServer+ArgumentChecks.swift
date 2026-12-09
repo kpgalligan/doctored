@@ -1,15 +1,21 @@
 import Foundation
 
 // `execute` answers a name with no handler as `Unknown tool: <name>` before any replay, wait,
-// depth or mode gate, and refuses a `list_*`/`find_*` argument its schema does not declare
-// before the handler runs, naming the key and what the tool takes.
+// depth or mode gate (a renamed tool's earlier name adds its current one, `LegacyNames`), and
+// refuses a `list_*`/`find_*` argument its schema does not declare before the handler runs,
+// naming the key and what the tool takes.
 
 extension AgentServer {
-    /// `Unknown tool: <name>` for a name with no handler, else nil. `execute` asks it first, so a
+    /// `Unknown tool: <name>` for a name with no handler, else nil; for a renamed tool's earlier
+    /// name, `Unknown tool: <name> — <LegacyNames.renamedToolNote>`. `execute` asks it first, so a
     /// typo'd name is never answered by a gate that names a depth or a colour mode; the parity
     /// check at server start keeps `handlers` equal to the catalog.
     func unknownToolResult(_ tool: String) -> String? {
-        Self.handlers[tool] == nil ? errorResult("Unknown tool: \(tool)") : nil
+        guard Self.handlers[tool] == nil else { return nil }
+        guard let note = LegacyNames.renamedToolNote(tool) else {
+            return errorResult("Unknown tool: \(tool)")
+        }
+        return errorResult("Unknown tool: \(tool) — \(note)")
     }
 
     /// The read tools whose arguments are all optional filters or scopes, where an ignored key

@@ -174,7 +174,7 @@ final class AgentServer {
         "modify_selection": modifySelection,
         "fill": fill,
         "gradient": gradient,
-        "clear_selection": clearSelection,
+        "erase_selection": eraseSelection,
         // Whole-document geometry
         "image_size": imageSize,
         "canvas_size": canvasSize,
@@ -2008,10 +2008,10 @@ final class AgentServer {
             ["ok": true, "layer": index], layer: index, rasterized: rasterized)
     }
 
-    /// clear_selection: erases the window's live selection out of a layer,
+    /// erase_selection (Edit ▸ Clear): erases the window's live selection out of a layer,
     /// proportionally to its coverage (a feathered selection leaves a soft
     /// edge). Nothing selected is a recoverable error, not a whole-layer wipe.
-    private func clearSelection(_ a: [String: Any]) throws -> String {
+    private func eraseSelection(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let index = try paintLayerIndex(a, document)
         try rejectAdjustmentPixelEdit(document, index)

@@ -1,4 +1,4 @@
-//! Offset: Filter ▸ Other ▸ Offset. Inside the FRAME
+//! Offset: Filters ▸ Other ▸ Offset. Inside the FRAME
 //! (the selection's bounding box in plane pixels, or the whole plane,
 //! `ops_spatial::Frame`) each pixel takes the source `(x − horizontal, y −
 //! vertical)`, so positive values move content right and down. A source outside

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Filter ▸ Neural Filters' tiled stage, info and documents: `dr_neural_stage_info`,
+/// Filters ▸ Neural Filters' tiled stage, info and documents: `dr_neural_stage_info`,
 /// `dr_image_neural_stage` / `dr_precision_image_neural_stage`, the two Super Zoom documents and
 /// the typed JPEG Artifacts Removal apply, and Colorize's plan, input and apply at both depths.
 /// The only callers of those eleven exports; the runs are `NeuralFilterRun`, `SuperZoomRun`,

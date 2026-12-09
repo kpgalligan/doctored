@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The M4 phase 1 MCP drive: Filter ▸ Neural Filters ▸ Super Zoom (`super_zoom`) and JPEG
+"""The M4 phase 1 MCP drive: Filters ▸ Neural Filters ▸ Super Zoom (`super_zoom`) and JPEG
 Artifacts Removal (`jpeg_artifacts_removal`) on the Debug app with the real Real-ESRGAN x4plus and
 FBCNN models from the shared fixture store.
 

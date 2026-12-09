@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Neural Filters ▸ Depth Blur… through its own sheet at 8 and 16 bits, with the
+// Filters ▸ Neural Filters ▸ Depth Blur… through its own sheet at 8 and 16 bits, with the
 // depth model from the shared fixture store ($DR_JOBS_PROBE_FIXTURES/models, filled once by
 // `scripts/fill_model_fixtures.py`; read only, never deleted from). Without a ready model there
 // the case prints its SKIP line. "depth blur focus controls", "depth blur preview proxy" and
@@ -306,7 +306,7 @@ private func verifyDepthBlurSheet(depth: Int) throws {
     try require(document.doc === base, "\(tag) one undo restores the document")
 }
 
-/// "depth blur sheet": Filter ▸ Neural Filters ▸ Depth Blur… at 8 and 16 bits with the fixture
+/// "depth blur sheet": Filters ▸ Neural Filters ▸ Depth Blur… at 8 and 16 bits with the fixture
 /// store's model: the sheet runs the model once, Blur Strength previews with the document
 /// untouched, and Apply is one "Depth Blur" step recording the settings and no depth map.
 func verifyDepthBlurSheet() throws {
@@ -334,7 +334,7 @@ func verifyDepthBlurSheet() throws {
     defer { ModelStore.shared = previous }
     try verifyDepthBlurSheet(depth: 8)
     try verifyDepthBlurSheet(depth: 16)
-    print("PASS: depth blur sheet — at 8 and 16 bits Filter ▸ Neural Filters ▸ Depth Blur… runs the fixture "
+    print("PASS: depth blur sheet — at 8 and 16 bits Filters ▸ Neural Filters ▸ Depth Blur… runs the fixture "
         + "store's model once and opens the sheet; Blur Strength 90 previews with the document untouched; "
         + "Apply is one \"Depth Blur\" step, one recorded depth_blur step carrying the settings and no depth "
         + "map, and one undo; the request carries the subject mask only with Focus Subject on")

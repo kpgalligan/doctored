@@ -7,7 +7,7 @@
 #     "pillow==11.0.0",
 # ]
 # ///
-"""Convert Real-ESRGAN x4plus to Core ML for Filter ▸ Neural Filters ▸ Super Zoom (M4). NETWORK.
+"""Convert Real-ESRGAN x4plus to Core ML for Filters ▸ Neural Filters ▸ Super Zoom (M4). NETWORK.
 
 Super Zoom's Enhance Image Details runs Real-ESRGAN x4plus (Wang et al., ICCVW 2021; Xintao
 Wang, BSD-3-Clause code; the README states no separate weights licence, so the weights are

@@ -63,7 +63,7 @@ enum BitmapDocument {
         // Phase 2a-i: the Brush, the Eraser, Fill, Stroke, the Paint Bucket and Clear, and Crop,
         // Canvas Size, Trim, the quarter turns and the flips.
         "brush_stroke", "eraser_stroke", "fill", "fill_selection", "stroke_selection",
-        "clear_selection", "crop", "canvas_size", "rotate", "flip",
+        "erase_selection", "crop", "canvas_size", "rotate", "flip",
         // Edit ▸ Define Pattern… (black and white codes, `DefinePattern`).
         "define_pattern",
         // Phase 2a-ii: Image Size and Move (resampled, then thresholded), the selected pixels'
@@ -164,7 +164,7 @@ enum BitmapDocument {
         "transform_layer", "transform_layers", "distort_layer", "transform_again",
         "transform_selected_pixels", "warp_layer", "trim", "assign_profile", "convert_profile",
         "select_color_range", "select_similar", "apply_filter",
-        // The controller's ruling (phase 2b): Filter ▸ Neural Filters' Depth Blur.
+        // The controller's ruling (phase 2b): Filters ▸ Neural Filters' Depth Blur.
         "depth_blur",
         // Phase 3.
         "copy_merged", "paste", "puppet_warp", "transform_mask", "get_mask_properties",

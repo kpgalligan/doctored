@@ -1,4 +1,4 @@
-//! Filter ▸ Sharpen ▸ Smart Sharpen: Amount, Radius, Reduce Noise,
+//! Filters ▸ Sharpen ▸ Smart Sharpen: Amount, Radius, Reduce Noise,
 //! Remove (Gaussian Blur, Lens Blur, Motion Blur with an Angle) and the
 //! Shadows and Highlights fades, one plane of straight samples, a
 //! `SpatialKernel` arm on the one spatial route (`SelectedFilter::Spatial` at
@@ -89,7 +89,7 @@ pub(crate) struct TonalFade {
     pub radius: u32,
 }
 
-/// Filter ▸ Sharpen ▸ Smart Sharpen's settings: amount in percent (1…500),
+/// Filters ▸ Sharpen ▸ Smart Sharpen's settings: amount in percent (1…500),
 /// radius in pixels (0.1…64), noise in percent (0…100), angle in degrees
 /// (read only by Motion Blur).
 #[derive(Clone, Copy, Debug, PartialEq)]

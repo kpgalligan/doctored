@@ -1,6 +1,6 @@
 import AppKit
 
-// Filter ▸ Neural Filters ▸ Super Zoom… (M4): the active layer, on its canvas, zoomed ×2
+// Filters ▸ Neural Filters ▸ Super Zoom… (M4): the active layer, on its canvas, zoomed ×2
 // or ×4 into a NEW document. Enhance Image Details runs
 // Real-ESRGAN x4plus over the core's tiles (a ×2 zoom is the mean of each 2×2 block of its ×4
 // cells); off, the zoom is the classical Catmull-Rom resample. Remove JPEG Artifacts runs FBCNN at
@@ -67,7 +67,7 @@ struct SuperZoomResult {
 
 enum SuperZoomRun {
     static let name = "Super Zoom"
-    static let menu = "Filter ▸ Neural Filters ▸ Super Zoom…"
+    static let menu = "Filters ▸ Neural Filters ▸ Super Zoom…"
     static let capability = "super_resolution"
 
     /// The stages for `settings` over a `width × height` canvas at `bytesPerSample`: FBCNN at
