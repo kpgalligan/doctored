@@ -51,8 +51,11 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
     private var applyButton: NSButton?
     private let dimensionFormatter = NumberFormatter()
     private var dimensionUnit = ImageSizeUnit.pixels
-    private var widthValid = true
-    private var heightValid = true
+    /// Why each pixel field's value is refused, or nil while it resolves.
+    private var widthRefusal: ImageSizeRefusal?
+    private var heightRefusal: ImageSizeRefusal?
+    private var widthValid: Bool { widthRefusal == nil }
+    private var heightValid: Bool { heightRefusal == nil }
     private var lastEditedAxis = ImageSizeAxis.width
 
     /// The resampling filters, in popup order. `agentName` is the spelling
@@ -171,6 +174,8 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
         resultLabel.identifier = NSUserInterfaceItemIdentifier("image-size-result")
         resultLabel.font = DS.mono(12)
         resultLabel.textColor = DS.textMuted
+        resultLabel.maximumNumberOfLines = 1
+        resultLabel.lineBreakMode = .byTruncatingTail
 
         let currentLabel = fieldLabel("\(originalWidth) × \(originalHeight) px")
         currentLabel.font = DS.mono(13)
@@ -310,20 +315,33 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
             current: current.pixels, lockAspect: lockCheckbox.state == .on)
     }
 
-    private func setValidity(_ valid: Bool, for field: NSTextField) {
-        if field === widthField { widthValid = valid } else { heightValid = valid }
-        field.textColor = valid ? DS.textStrong : .systemRed
+    /// Why `field`'s value is refused: `ImageSizeDimensions.refusal` for the
+    /// arguments `resolution(for:)` passes, so it is nil exactly when that
+    /// answers a size.
+    private func refusal(for field: NSTextField) -> ImageSizeRefusal? {
+        ImageSizeDimensions.refusal(
+            value: parsedDimension(field), axis: field === widthField ? .width : .height,
+            unit: dimensionUnit, original: (originalWidth, originalHeight),
+            current: current.pixels, lockAspect: lockCheckbox.state == .on)
     }
 
+    private func setRefusal(_ refusal: ImageSizeRefusal?, for field: NSTextField) {
+        if field === widthField { widthRefusal = refusal } else { heightRefusal = refusal }
+        field.textColor = refusal == nil ? DS.textStrong : .systemRed
+    }
+
+    /// The result line: the size, or the first refusal, width first. One line,
+    /// cut at its tail if it ever outgrows the column, with the whole text as
+    /// its tooltip.
     private func refreshDimensionStatus() {
-        let valid = widthValid && heightValid
-        resultLabel.stringValue = valid
-            ? "Result size: \(current.pixels.width) × \(current.pixels.height) px"
-            : "Enter a positive size within 20,000 px per axis and 100 MP."
-        resultLabel.textColor = valid ? DS.textMuted : .systemOrange
+        let refused = widthRefusal ?? heightRefusal
+        resultLabel.stringValue = refused?.message
+            ?? "Result size: \(current.pixels.width) × \(current.pixels.height) px"
+        resultLabel.toolTip = resultLabel.stringValue
+        resultLabel.textColor = refused == nil ? DS.textMuted : DS.warningText
         // `syncFields` runs once while loadView is still assembling the
         // button row, before `applyButton` exists.
-        applyButton?.isEnabled = resampleCheckbox.state == .off || valid
+        applyButton?.isEnabled = resampleCheckbox.state == .off || refused == nil
     }
 
     /// With Resample and Lock aspect ratio both on, a change to one pixel
@@ -395,11 +413,11 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
     private func rebindPixels(from field: NSTextField) {
         lastEditedAxis = field === widthField ? .width : .height
         guard let pixels = resolution(for: field) else {
-            setValidity(false, for: field)
+            setRefusal(refusal(for: field) ?? .side(lastEditedAxis), for: field)
             refreshDimensionStatus()
             return
         }
-        setValidity(true, for: field)
+        setRefusal(nil, for: field)
         current = current.settingPixels(width: pixels.width, height: pixels.height)
         syncFields(except: field)
     }
@@ -410,8 +428,8 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
             // the pixel fields has stopped being true: put the document's
             // own back before locking them.
             current = current.settingPixels(width: originalWidth, height: originalHeight)
-            widthValid = true
-            heightValid = true
+            widthRefusal = nil
+            heightRefusal = nil
         }
         syncEnabled()
         syncFields(except: nil)
@@ -450,10 +468,8 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
         if resampling {
             // Validate both visible values at delivery time. In particular,
             // an empty active editor must not publish `current`'s last value.
-            let widthResolution = resolution(for: widthField)
-            let heightResolution = resolution(for: heightField)
-            setValidity(widthResolution != nil, for: widthField)
-            setValidity(heightResolution != nil, for: heightField)
+            setRefusal(refusal(for: widthField), for: widthField)
+            setRefusal(refusal(for: heightField), for: heightField)
             guard widthValid, heightValid else {
                 refreshDimensionStatus()
                 NSSound.beep()

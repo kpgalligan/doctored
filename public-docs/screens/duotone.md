@@ -13,7 +13,8 @@
 
 The Duotone Options dialog reopened on a Duotone document. A hint says it prints the gray channel
 through one to four inks, each ink's curve mapping the gray to its coverage and the inks overprinting
-on paper, while the pixels stay the Grayscale document's. Type is Duotone. Under a caption reading
-Name, then L*, a*, b* (D50), Ink 1 is Black at 16, 0, 0 and Ink 2 is Warm Brown at 48, 22, 38, each
-row ending in a swatch of the ink and a Curve… button. Overprint Colors…, Load…, Save… and a checked
+on paper, while the pixels stay the Grayscale document's. Type is Duotone. Under column headings
+Name, L*, a*, b* and (D50), each over its field and (D50) over the swatches, Ink 1 is Black at 16,
+0, 0 and Ink 2 is Warm Brown at 48, 22, 38, each row ending in a swatch of the ink and a Curve…
+button. Overprint Colors…, Load…, Save… and a checked
 Preview sit above a one undo step footnote, Cancel and Apply.

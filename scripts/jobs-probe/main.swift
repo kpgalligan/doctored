@@ -511,6 +511,7 @@ do {
         // the Magnetic Lasso, Presence and the Develop Filter at 32 bits.
         ("new document float", verifyNewDocumentFloat),
         ("convert precision float", verifyConvertPrecisionFloat),
+        ("convert precision apply", verifyConvertPrecisionApply),
         ("select people", verifySelectPeople),
         ("lens correction profile", verifyLensCorrectionProfile),
         ("float paint bucket", verifyFloatPaintBucket),
@@ -807,6 +808,10 @@ do {
         ("navigator view box", verifyNavigatorViewBox),
         // Canvas Size's labelled anchor cells, footnote and Relative mode (canvas_size_sheet.swift).
         ("canvas size sheet", verifyCanvasSizeSheet),
+        // Duotone Options' column headings (duotone_sheet.swift) and Image Size's refusal line
+        // (image_size_sheet.swift).
+        ("duotone ink columns", verifyDuotoneInkColumns),
+        ("image size message fits", verifyImageSizeMessageFits),
         // The demo driver's timed wait, steps[N] messages and front-window rows, and the text
         // assistance a styled field turns off (demo_driver.swift).
         ("demo timed wait", verifyDemoTimedWait),

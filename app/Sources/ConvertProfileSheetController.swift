@@ -104,6 +104,11 @@ final class ConvertProfileSheetController: NSViewController {
     private lazy var appearanceSentence = ColorProfileControls.convertAppearanceSentence(baseDoc)
     /// The adjustment layers' names, bottom first.
     private let adjustmentNames: [String]
+    /// The names of the calibrated (`document_v2`) Exposure and White Balance
+    /// layers, bottom first: the core's `appearance_invariant` rule, read from
+    /// `params.evaluation` as its `adjustment_op` reads it. A destination with
+    /// no matrix/TRC model refuses each by name (`calibratedNote`).
+    private let calibratedNames: [String]
     /// The most lines the adjustment report takes; the tooltip has it whole.
     private static let policyNoteLines = 5
 
@@ -126,6 +131,14 @@ final class ConvertProfileSheetController: NSViewController {
         options = openingOptions
         adjustmentNames = (0..<doc.layerCount).filter { doc.layerIsAdjustment($0) }
             .map { doc.layerInfo($0)?.name ?? "" }
+        calibratedNames = (0..<doc.layerCount).filter { index in
+            guard doc.layerIsAdjustment(index), let payload = doc.adjustmentPayload(index) else {
+                return false
+            }
+            return CalibratedAdjustment.supports(payload.op)
+                && payload.string("evaluation", default: CalibratedAdjustment.legacy)
+                    == CalibratedAdjustment.document
+        }.map { doc.layerInfo($0)?.name ?? "" }
         // Opens on the document's own profile, so the sheet starts on the
         // identity: Apply is disabled until a different space is picked, and
         // the canvas needs no first preview because it is already showing
@@ -240,12 +253,15 @@ final class ConvertProfileSheetController: NSViewController {
         grid.cell(for: rasterizeBox)?.row?.isHidden = baseDoc.retainedSourceIndices.isEmpty
 
         let names = WorkingSpace.allCases.map(\.displayName) + [currentName] + installed.map(\.name)
+        // The destinations with no matrix/TRC model: exactly where the core's
+        // `evaluates_in` refuses a calibrated layer.
+        let lutNames = installed.filter { $0.description.model != "matrix" }.map(\.name)
         policyNote.isHidden = adjustmentNames.isEmpty
         policyNote.maximumNumberOfLines = Self.policyNoteLines
         policyNote.cell?.truncatesLastVisibleLine = true
         NSLayoutConstraint.activate([
-            note.heightAnchor.constraint(
-                greaterThanOrEqualToConstant: ColorProfileControls.noteHeight(possibleNotes(names))),
+            note.heightAnchor.constraint(greaterThanOrEqualToConstant:
+                ColorProfileControls.noteHeight(possibleNotes(names, lutNames: lutNames))),
             policyNote.heightAnchor.constraint(
                 greaterThanOrEqualToConstant: longestPolicyNoteHeight),
         ])
@@ -320,12 +336,23 @@ final class ConvertProfileSheetController: NSViewController {
     }
 
     /// Every note this document's sheet can show for the profiles `names`
-    /// lists: what its height is reserved for.
-    private func possibleNotes(_ names: [String]) -> [String] {
+    /// lists: what its height is reserved for. `lutNames`, the listed
+    /// profiles with no matrix/TRC model, add the core's refusal of each
+    /// calibrated layer, with and without the bake it offers, which the core
+    /// finds only by rendering, so it is written here rather than asked for.
+    private func possibleNotes(_ names: [String], lutNames: [String]) -> [String] {
         guard sourceIsConvertible else { return [sourceNote] }
+        let calibrated = calibratedNames.flatMap { layer in
+            lutNames.flatMap { profile in
+                [true, false].map {
+                    Self.calibratedNote(layer: layer, profile: profile, offerBake: $0)
+                }
+            }
+        }
         return names.flatMap {
             [destinationNote($0), unchangedNote($0, own: false), conversionNote($0)]
-        } + optionRefusals + [unchangedNote(currentName, own: true), Self.preflightCancelled]
+        } + optionRefusals + calibrated
+            + [unchangedNote(currentName, own: true), Self.preflightCancelled]
     }
 
     /// The core's refusals of the options this document's depth or RAW layers
@@ -382,6 +409,19 @@ final class ConvertProfileSheetController: NSViewController {
         refusal.prefix(1).uppercased() + refusal.dropFirst()
             + ". Rasterizing keeps each RAW layer's current pixels and drops its camera "
             + "original, which is why it is a separate choice."
+    }
+
+    /// The core's refusal for a calibrated (`document_v2`) Exposure or White Balance layer named
+    /// `layer` carried into `profile`, which has no matrix/TRC model: the host copy of
+    /// `calibrated_sentence(layer, profile, "convert to", offer_bake)` in
+    /// `core/src/doc_color_destination.rs`, whose wording `core/tests/precision_lut_conversion.rs`
+    /// pins. The core finds it only by rendering a projection, so the note's height is reserved
+    /// from this copy.
+    static func calibratedNote(layer: String, profile: String, offerBake: Bool) -> String {
+        "\"\(layer)\" uses calibrated Exposure/White Balance (document_v2), which only a "
+            + "matrix/TRC profile can evaluate, and \"\(profile)\" is not one. Merge it down or "
+            + "delete it, or convert to a matrix/TRC profile."
+            + (offerBake ? " Or choose preserve appearance to bake it." : "")
     }
 
     /// Two spellings of one refusal: the same profile, and a different profile

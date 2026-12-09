@@ -16,6 +16,7 @@ from pathlib import Path
 import platform
 import plistlib
 import shlex
+import struct
 import subprocess
 import sys
 
@@ -51,6 +52,50 @@ _server_spec = importlib.util.spec_from_file_location(
     "range_file_server", ROOT / "scripts/range_file_server.py")
 range_file_server = importlib.util.module_from_spec(_server_spec)
 _server_spec.loader.exec_module(range_file_server)
+
+
+def synthetic_lut_profile() -> bytes:
+    """The core tests' synthetic 16-235 RGB LUT profile, named "Synthetic 16-235 LUT": an RGB
+    `mntr` profile with an XYZ PCS and grid-2 `mft2` A2B0/B2A0 tables, so it has no matrix/TRC
+    model. A copy of `lut_profile()` in `scripts/verify_lut_document_colours.py`, the master copy;
+    "color sheet heights" converts into it from the probe's printer folder."""
+    d50 = (0.9642, 1.0, 0.8249)
+
+    def s15(v):
+        return struct.pack('>i', round(v * 65536.0))
+
+    def desc(name):
+        raw = name.encode('ascii')
+        return b'desc\0\0\0\0' + struct.pack('>I', len(raw) + 1) + raw + b'\0'
+
+    def mft2(input_curve, corner):
+        out = b'mft2\0\0\0\0' + bytes([3, 3, 2, 0])
+        out += b''.join(s15(v) for v in (1, 0, 0, 0, 1, 0, 0, 0, 1))
+        out += struct.pack('>HH', len(input_curve), 2)
+        out += b''.join(struct.pack('>H', v) for v in input_curve) * 3
+        for index in range(8):
+            coords = [(index >> (2 - axis)) & 1 for axis in range(3)]
+            for value in corner(coords):
+                out += struct.pack('>H', round(min(max(value, 0.0), 1.0) * 65535))
+        out += struct.pack('>HH', 0, 65535) * 3
+        return out
+
+    inverse = [round(min(max((k - 16) / 219, 0.0), 1.0) * 65535) for k in range(256)]
+    tags = [(b'desc', desc('Synthetic 16-235 LUT')),
+            (b'wtpt', b'XYZ \0\0\0\0' + s15(d50[0]) + s15(d50[1]) + s15(d50[2])),
+            (b'A2B0', mft2(inverse, lambda c: [float(v) for v in c])),
+            (b'B2A0', mft2([0, 65535], lambda c: [16 / 255 + v * 219 / 255 for v in c]))]
+    start = 132 + 12 * len(tags)
+    table, payload = b'', b''
+    for signature, data in tags:
+        table += signature + struct.pack('>II', start + len(payload), len(data))
+        payload += data + b'\0' * (-len(data) % 4)
+    header = bytearray(128)
+    struct.pack_into('>I', header, 0, start + len(payload))
+    header[8:12] = bytes([0x02, 0x20, 0, 0])
+    header[12:16], header[16:20], header[20:24] = b'mntr', b'RGB ', b'XYZ '
+    header[36:40] = b'acsp'
+    return bytes(header) + struct.pack('>I', len(tags)) + table + payload
 
 
 def run_logged(command, log_path, environment, timeout):
@@ -96,6 +141,8 @@ def verify(scratch):
 
     (scratch / "files").mkdir()
     (scratch / "printers").mkdir()
+    # The installed-profile scan walks DR_PRINTERS_DIR, so this LUT is a listed destination.
+    (scratch / "printers" / "synthetic-16-235.icc").write_bytes(synthetic_lut_profile())
     # The model store cases download through the app's own downloader from this server:
     # it serves what the probe writes under files/model-server and logs every request.
     model_log = scratch / "model-server.log"

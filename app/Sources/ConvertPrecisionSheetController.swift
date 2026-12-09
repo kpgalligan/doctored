@@ -7,9 +7,11 @@ import AppKit
 // 8-bit-only dither box, the plan text read straight from `promoteStructurePlan()` on a byte source
 // or `narrowStructurePlan(targetDepth:)` for the current mode on a typed one — exactly
 // `PrecisionModeConversion.init`'s routing, with id-0 rows printed as `document: <note>` (never
-// through the agent seam, so opening the sheet records nothing), Prepare Preview (`compute` +
-// `previewDelta`, before/converted thumbnails, "max Δ / mean Δ codes of 65535") and Apply
-// Conversion, enabled only while a prepared result matches the controls.
+// through the agent seam, so opening the sheet records nothing) and this document's Blocked and
+// Renders differently lines first, Prepare Preview (`compute` + `previewDelta`, before/converted
+// thumbnails, "max Δ / mean Δ codes of 65535") and Apply Conversion, enabled unless the choice is
+// refused (the status line then says why): it publishes the prepared preview when there is one
+// and computes the conversion otherwise.
 // An 8- or 16-bit source's Mode popup offers its one integer target and "To 32-bit float"
 // (Image ▸ Mode ▸ 32 Bits/Channel… preselects it through `target`); at 32 Preserve Layers is forced
 // on, Flatten and dither are disabled, and the plan text is the float plan.
@@ -23,10 +25,15 @@ import AppKit
 /// Flatten instead and says why. The plan text is read from the core directly
 /// (`promoteStructurePlan` / `narrowStructurePlan`), never through the agent
 /// seam, so opening the sheet records nothing. Prepare Preview runs the same
-/// `compute` + `previewDelta` the MCP handler runs; Apply publishes that
-/// prepared result as one undo step with the recorded step
-/// `PrecisionModeConversion.step` builds. Any control change discards the
-/// prepared result, so Apply is only ever the preview the user saw.
+/// `compute` + `previewDelta` the MCP handler runs, to look before converting.
+/// Apply is enabled unless the choice is refused (Preserve Layers on a plan
+/// that blocks it, with the status line saying why). It publishes the prepared
+/// result when there is one, and otherwise computes the conversion first (no
+/// `previewDelta`: only the preview shows it); either way one undo step with
+/// the recorded step `PrecisionModeConversion.step` builds. Any control change
+/// discards the prepared result, so a prepared Apply is the preview the user
+/// saw. A cancelled or failed computation leaves the sheet open with the status
+/// line.
 final class ConvertPrecisionSheetController: NSViewController {
     private weak var editor: EditorViewController?
     private let document: ImageDocument
@@ -46,6 +53,9 @@ final class ConvertPrecisionSheetController: NSViewController {
     /// re-derives it, and leaving 32-bit float (whose Preserve is forced)
     /// re-derives the radios too.
     private var shownMode: PrecisionMode?
+    /// `initialStructure(source:mode:)`'s refusal for `shownMode`: why
+    /// Preserve Layers cannot convert this document at that mode, or nil.
+    private var preserveRefusal: String?
     private var prepareButton: NSButton!
     private var applyButton: NSButton!
 
@@ -89,6 +99,13 @@ final class ConvertPrecisionSheetController: NSViewController {
         mode == .rgba8 && ditherCheck.state == .on ? .ordered : .none
     }
 
+    /// Whether Apply refuses the current choice: no document, or Preserve
+    /// Layers on a plan that blocks it. A Flatten the sheet opened on because
+    /// the plan blocks is not refused.
+    private var choiceRefused: Bool {
+        source == nil || (structure == .preserve && preserveRefusal != nil)
+    }
+
     // MARK: - View
 
     override func loadView() {
@@ -112,6 +129,7 @@ final class ConvertPrecisionSheetController: NSViewController {
         flattenRadio.state = preserve ? .off : .on
         preserveRadio.state = preserve ? .on : .off
         statusLabel.stringValue = initial?.refusal ?? ""
+        preserveRefusal = initial?.refusal
         shownMode = mode
         preserveRadio.isEnabled = source != nil
         ditherCheck = NSButton(checkboxWithTitle: "Ordered RGB dithering", target: self,
@@ -200,7 +218,7 @@ final class ConvertPrecisionSheetController: NSViewController {
             flattenRadio.state = .off
         }
         flattenRadio.isEnabled = !float
-        applyButton.isEnabled = prepared != nil
+        applyButton.isEnabled = !choiceRefused
         planView.string = planText()
     }
 
@@ -265,15 +283,20 @@ final class ConvertPrecisionSheetController: NSViewController {
                     : "  • layer \(row["index"] ?? "") “\(row["name"] ?? "")”: \(row[field] ?? "")"
             }
         }
+        // This document's lines first, so they show without scrolling the
+        // fixed-height view: what blocks, what renders differently, what is
+        // kept and dropped; the generic paragraph last.
         let intoFloat = (plan["direction"] as? String)?.hasSuffix("_to_rgba32_float") == true
-        var lines = [intoFloat ? PrecisionModeConversion.floatLosses : PrecisionModeConversion.preserveLosses, "",
-                     "Preserved: " + words("preserved") + ".", "Not carried: " + words("discarded") + "."]
+        let blocked = rows("blocked", "reason")
+        var lines = ["Blocked: " + (blocked.isEmpty ? "nothing." : "")]
+        lines += blocked
         let differences = rows("rendering_differences", "note")
         lines.append("Renders differently: " + (differences.isEmpty ? "nothing." : ""))
         lines += differences
-        let blocked = rows("blocked", "reason")
-        lines.append("Blocked: " + (blocked.isEmpty ? "nothing." : ""))
-        lines += blocked
+        lines += ["Preserved: " + words("preserved") + ".",
+                  "Not carried: " + words("discarded") + ".", "",
+                  intoFloat ? PrecisionModeConversion.floatLosses
+                      : PrecisionModeConversion.preserveLosses]
         return lines.joined(separator: "\n")
     }
 
@@ -294,6 +317,7 @@ final class ConvertPrecisionSheetController: NSViewController {
                 preserveRadio.state = preserve ? .on : .off
             }
             statusLabel.stringValue = initial.refusal ?? ""
+            preserveRefusal = initial.refusal
         }
         shownMode = mode
         invalidate()
@@ -305,12 +329,17 @@ final class ConvertPrecisionSheetController: NSViewController {
         preserveRadio.state = preserve ? .on : .off
         flattenRadio.state = preserve ? .off : .on
         invalidate()
+        // Apply is disabled exactly while the status line says why: a
+        // Prepare Preview may have cleared the sentence since the sheet opened.
+        if choiceRefused { statusLabel.stringValue = preserveRefusal ?? "" }
         syncControls()
     }
 
-    @objc private func prepareClicked(_ sender: Any?) {
-        invalidate()
-        statusLabel.stringValue = ""
+    /// The conversion for the current controls into `capture` and `prepared`:
+    /// `prepare` (with the preview's thumbnail and measured difference) when
+    /// `measuring`, `compute` alone otherwise. False after a refusal, a cancel
+    /// or a failure, with the reason in the status line.
+    private func prepareConversion(measuring: Bool) -> Bool {
         // The plan text and Before thumbnail describe the handle captured at
         // open; an edit that landed behind the sheet would be converted under
         // them, so refuse rather than prepare the current handle.
@@ -318,12 +347,17 @@ final class ConvertPrecisionSheetController: NSViewController {
             NSSound.beep()
             statusLabel.stringValue = "The document changed after this dialog opened. "
                 + "Cancel and reopen Convert Precision to convert the current document."
-            syncControls()
-            return
+            return false
         }
         do {
             let capture = try PrecisionModeConversion(document, mode: mode, dither: dither,
                                                       structure: structure)
+            guard measuring else {
+                let prepared = try capture.compute()
+                self.capture = capture
+                self.prepared = prepared
+                return true
+            }
             let (prepared, delta) = try capture.prepare()
             self.capture = capture
             self.prepared = prepared
@@ -336,13 +370,31 @@ final class ConvertPrecisionSheetController: NSViewController {
             } else {
                 deltaLabel.stringValue = "The converted preview is displayed at 8 bits."
             }
+            return true
         } catch {
             statusLabel.stringValue = (error as? DoctoredCoreError)?.message ?? error.localizedDescription
+            return false
         }
+    }
+
+    @objc private func prepareClicked(_ sender: Any?) {
+        invalidate()
+        statusLabel.stringValue = ""
+        _ = prepareConversion(measuring: true)
         syncControls()
     }
 
     @objc private func applyClicked(_ sender: Any?) {
+        guard !choiceRefused else {
+            NSSound.beep()
+            return
+        }
+        // Nothing prepared: compute the conversion now. A cancel or failure
+        // keeps the sheet open with the status line.
+        if prepared == nil, !prepareConversion(measuring: false) {
+            syncControls()
+            return
+        }
         guard let capture, let prepared else {
             NSSound.beep()
             return

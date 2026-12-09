@@ -1144,6 +1144,23 @@ previous mode's) status while 32 Bits/Channel… showed the float plan's refusal
 every mode change now re-derives the status, and the radios still change only
 on leaving 32-bit.
 
+"convert precision apply" (`ui_convert_precision.swift`): on a 64 × 48 8-bit
+document with an Exposure layer, Convert Precision… opens with Apply Conversion
+enabled and its plan text running Blocked, Renders differently (one `  • layer`
+row), Preserved, Not carried, a blank line and `preserveLosses` last, the text
+through the Renders-differently row inside the scroll's visible height; Apply
+with no Prepare Preview makes one "Convert to 16-bit (Preserve Layers)" step
+recorded `{mode: rgba16, structure: preserve}`, two 16-bit layers, no alert,
+undone in one step. On a fresh fixture Apply's "Converting to 16 Bits/Channel"
+panel is cancelled under a `QueueHold` (`save_open_cancel.swift`): the sheet
+stays up saying `JobCancelled.message` with Apply enabled, and nothing changes,
+records or keeps the worker slot. A Screen layer opens 32 Bits/Channel… with
+Apply disabled and To 16-bit enables it; a Live Photo claim opens on Flatten
+with its sentence and Apply enabled, Preserve Layers disables Apply showing the
+sentence, Flatten enables it, Prepare Preview on Flatten clears the status, and
+Preserve again disables Apply with the sentence back. Each sheet is cancelled in
+a `defer` when a check fails.
+
 "select people" (`ui_people.swift`, 0af0e921) reads
 `multiple-people/IMG_9639.jpg` and `phase6/photos/fur.png` in place from
 `DR_JOBS_PROBE_FIXTURES` (`verify.py` passes it, defaulting to
@@ -2094,7 +2111,12 @@ values (Relative with none at 32 bits and on `develop.dng`), Apply off for the d
 every option and for the system's sRGB where the core changes nothing, at 8 and 16 bits and Indexed,
 and a Display P3 Apply that is one step recorded with the values and keeps a Generative Layer's tag.
 "color sheet heights" walks both sheets' controls in the app's fonts and requires one
-window height of at most 720 pt and Apply in one place. "depth item titles" requires "…" on 8, 16 and 32
+window height of at most 720 pt and Apply in one place. Its Convert to Profile kinds include an 8-bit and
+a 16-bit document with a calibrated (`document_v2`) Exposure layer under a long name; for those the walk
+also takes "Synthetic 16-235 LUT", the core tests' RGB LUT profile that `verify.py` writes into the
+probe's `DR_PRINTERS_DIR` (`synthetic_lut_profile`, a copy of `scripts/verify_lut_document_colours.py`'s
+`lut_profile`), and requires some step's note to equal `ConvertProfileSheetController.calibratedNote`
+for that layer with the bake offered, the core's refusal. "depth item titles" requires "…" on 8, 16 and 32
 Bits/Channel exactly as its literal table says for every document kind, and each enabled item's action
 to present a sheet exactly when its title ends in "…".
 
@@ -2181,6 +2203,19 @@ relative +150 / -20 Apply anchored bottom-right to make 310 × 100 with the laye
 the ruler origin still at 0, 0, undone in one step; 20000 × 5001 and, with ten channels, 20000 ×
 5000 to record their refusals and change nothing. On a 20100 × 10 fixture the line is valid at
 open, Relative reads "0" and "+5", "+1" names the 20,100 bound, and Apply makes 20100 × 15.
+
+`duotone_sheet.swift`: "duotone ink columns" presents a Monotone `DuotoneSheetController` with no
+preview on a 64 × 48 fixture's editor and requires the headings `duotone-header-name`, `-l`, `-a`
+and `-b` to match ink 1's fields' alignment rects in x and width within 0.5 pt, below Type and above
+the ink fields, and at Monotone, Duotone and Quadtone each ink's grid row to be hidden exactly when it
+is past the count, the heading row never.
+
+`image_size_sheet.swift`: "image size message fits" opens Image Size… on a 64 × 48 fixture and types
+as an edit does. With the aspect lock on, a width of 30000 reads "New width must be 1 to 20,000 px",
+64 "Result size: 64 × 48 px" (muted, Apply enabled), 12000 "New size must be at most 100 MP", 64
+valid again; with it off a height of 25000 reads "New height must be 1 to 20,000 px". Each refusal
+needs its tooltip equal to its text, `DS.warningText`, Apply disabled, `intrinsicContentSize.width`
+within the laid-out frame and the line's right edge at most `sheetInset` from the card's.
 
 `demo_driver.swift` covers the demo driver's timed wait, step messages and front-window rows, and
 the text assistance styled fields turn off. Its three run cases require `DR_BACKGROUND=1` and an

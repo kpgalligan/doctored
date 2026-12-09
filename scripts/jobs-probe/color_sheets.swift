@@ -12,6 +12,28 @@ import AppKit
 // members are read by reflection, so the file names no product API made for it.
 
 private let systemSRGB = "sRGB IEC61966-2.1"
+/// The synthetic RGB LUT profile `verify.py` writes into the probe's printer folder
+/// (`DR_PRINTERS_DIR`): a destination with no matrix/TRC model.
+private let probeLUTName = "Synthetic 16-235 LUT"
+/// The calibrated Exposure layer's name in "color sheet heights": long, so the core's refusal
+/// naming it is the longest note the Convert to Profile sheet shows.
+private let calibratedLayerName = "Calibrated Exposure for the Convert to Profile height check"
+
+/// `document` with an Exposure layer evaluated in the document's own space (`document_v2`),
+/// named `calibratedLayerName`; closed when either call fails.
+private func colorCalibrated(_ document: ImageDocument) throws -> ImageDocument {
+    do {
+        _ = try agentOK("add_adjustment_layer", document, [
+            "op": "exposure", "params": ["exposure": 1, "evaluation": "document_v2"],
+        ])
+        _ = try agentOK("set_layer_properties", document,
+                        ["layer": document.activeLayerIndex, "name": calibratedLayerName])
+    } catch {
+        document.close()
+        throw error
+    }
+    return document
+}
 
 /// `owner`'s stored property `label`, an Optional unwrapped.
 private func colorMember<T>(_ owner: Any, _ label: String, as type: T.Type) throws -> T {
@@ -692,7 +714,10 @@ func verifyColorSheetHeights() throws {
         walk.finish(findings)
     }
 
-    func convert(_ what: String, _ font: String, _ open: () throws -> ImageDocument) throws {
+    /// `calibrated`, when set, names the document's calibrated Exposure layer: the walk then takes
+    /// `probeLUTName` too and must meet the core's refusal naming that layer.
+    func convert(_ what: String, _ font: String, _ calibrated: String?,
+                 _ open: () throws -> ImageDocument) throws {
         let document = try open()
         defer { document.close() }
         let sheet = try ConvertSheet(try editor(document), tag)
@@ -701,9 +726,24 @@ func verifyColorSheetHeights() throws {
         let listed = sheet.profile.itemArray
             .filter { !$0.isSeparatorItem && $0.isEnabled && $0.title != "Load from file…" }
             .map(\.title)
-        for name in several(listed, ["sRGB", "Display P3", systemSRGB]) {
+        var more = ["sRGB", "Display P3", systemSRGB]
+        let refusal = calibrated.map {
+            ConvertProfileSheetController.calibratedNote(layer: $0, profile: probeLUTName,
+                                                         offerBake: true)
+        }
+        var refused = false
+        if calibrated != nil {
+            findings.check(listed.contains(probeLUTName),
+                           "Convert to Profile, \(what): no destination reads \(probeLUTName)")
+            more.append(probeLUTName)
+        }
+        func record(_ step: String) {
+            walk.record(step)
+            if let refusal, sheet.note.stringValue == refusal { refused = true }
+        }
+        for name in several(listed, more) {
             try sheet.choose(name)
-            walk.record(name)
+            record(name)
             for intent in RenderingIntent.allCases {
                 try sheet.set(intent)
                 for on in [true, false] {
@@ -711,12 +751,12 @@ func verifyColorSheetHeights() throws {
                     for policy in [AdjustmentPolicy.preserveAppearance, .keep] {
                         try sheet.set(policy)
                         let step = "\(name), \(intent.displayName), compensation \(on), \(policy.displayName)"
-                        walk.record(step)
+                        record(step)
                         guard !sheet.rasterize.isHidden else { continue }
                         for consent in [true, false] {
                             try colorSet(sheet.rasterize, consent, "\(tag) Rasterize \(consent)")
                             try sheet.idle()
-                            walk.record("\(step), Rasterize \(consent)")
+                            record("\(step), Rasterize \(consent)")
                         }
                     }
                 }
@@ -724,25 +764,34 @@ func verifyColorSheetHeights() throws {
         }
         try sheet.cancel()
         walk.finish(findings)
+        if let refusal {
+            findings.check(refused, "Convert to Profile, \(what): no step's note reads \"\(refusal)\"")
+        }
     }
 
     func everySheet(_ font: String) {
         do { try proof(font) } catch { findings.check(false, "Proof Setup (\(font)): \(error)") }
-        let kinds: [(String, () throws -> ImageDocument)] = [
-            ("8 bits", { try fixture(width: 64, height: 48) }),
-            ("8 bits with a Curves layer", {
+        let kinds: [(String, String?, () throws -> ImageDocument)] = [
+            ("8 bits", nil, { try fixture(width: 64, height: 48) }),
+            ("8 bits with a Curves layer", nil, {
                 let document = try fixture(width: 64, height: 48)
                 _ = try agentOK("add_adjustment_layer", document, [
                     "op": "curves", "params": ["rgb": [[0, 0], [128, 160], [255, 255]]],
                 ])
                 return document
             }),
-            ("16 bits", { try precisionFixture(width: 64, height: 48) }),
-            ("32 bits", { try floatFixture() }),
-            ("RAW", { try developDocument(developOpen(developFixture("develop.dng"))) }),
+            ("8 bits with a calibrated Exposure layer", calibratedLayerName, {
+                try colorCalibrated(try fixture(width: 64, height: 48))
+            }),
+            ("16 bits", nil, { try precisionFixture(width: 64, height: 48) }),
+            ("16 bits with a calibrated Exposure layer", calibratedLayerName, {
+                try colorCalibrated(try precisionFixture(width: 64, height: 48))
+            }),
+            ("32 bits", nil, { try floatFixture() }),
+            ("RAW", nil, { try developDocument(developOpen(developFixture("develop.dng"))) }),
         ]
-        for (what, open) in kinds {
-            do { try convert(what, font, open) } catch {
+        for (what, calibrated, open) in kinds {
+            do { try convert(what, font, calibrated, open) } catch {
                 findings.check(false, "Convert to Profile, \(what) (\(font)): \(error)")
             }
         }
@@ -750,8 +799,10 @@ func verifyColorSheetHeights() throws {
     everySheet("Source Sans 3")
     try findings.finish()
     print("PASS: color sheet heights — Proof Setup and Convert to Profile (8 bits, with an adjustment "
-        + "layer, 16 bits, 32 bits, RAW) keep one height of at most 720 pt and Apply in one place "
-        + "through every intent, box, policy and several profiles, in the app's fonts")
+        + "layer, with a calibrated Exposure layer at 8 and 16 bits, 16 bits, 32 bits, RAW) keep one "
+        + "height of at most 720 pt and Apply in one place through every intent, box, policy and "
+        + "several profiles, \(probeLUTName) and the core's refusal naming the calibrated layer "
+        + "among them, in the app's fonts")
 }
 
 // MARK: - The Bits/Channel items

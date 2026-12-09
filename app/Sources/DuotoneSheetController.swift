@@ -13,9 +13,10 @@ import UniformTypeIdentifiers
 /// sheet open (the Curve sheet's rule). Since phase 2a the Preview box (on at open) shows the canvas
 /// through the sheet's inks (`DuotonePreview`), refreshed after every Type, field, curve, overprint
 /// and Load change, ended at Cancel, and kept on the canvas through Apply's edit until it has
-/// published; a sheet opened without a preview disables the box. An ink row past Type's count
-/// hides its grid row, and the note hides while empty, so the sheet closes up around what it shows.
-/// Colour libraries are not here.
+/// published; a sheet opened without a preview disables the box. A heading row under Type names
+/// the ink columns (Name, L*, a*, b*, then "(D50)" over the swatch) at the ink fields' widths. An
+/// ink row past Type's count hides its grid row, and the note hides while empty, so the sheet
+/// closes up around what it shows. Colour libraries are not here.
 final class DuotoneSheetController: NSViewController {
     /// The options last applied this session: the next first-use sheet opens at them.
     static var lastOptions: DuotoneOptions?
@@ -46,8 +47,13 @@ final class DuotoneSheetController: NSViewController {
     private var overprints: [String: [Double]]
     private let typePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var rows: [InkRow] = []
-    /// Type, then one row per ink; an ink past `count` hides its grid row, so the sheet closes up.
+    /// Type, the column headings, then one row per ink; an ink past `count` hides its grid row, so
+    /// the sheet closes up.
     private var inkGrid: NSGridView?
+    /// The grid row of ink 1: Type is row 0, the column headings row 1.
+    private static let firstInkRow = 2
+    /// The width of an ink's name field, and of the Name heading over it.
+    private static let nameFieldWidth: CGFloat = 96
     private var overprintButton: NSButton!
     private let note = NSTextField(wrappingLabelWithString: "")
     private let preview: DuotonePreview?
@@ -82,7 +88,11 @@ final class DuotoneSheetController: NSViewController {
             .converted(to: srgb, intent: .relativeColorimetric, options: nil)
     }
 
-    static func numberField(_ value: Double, width: CGFloat = 52) -> NSTextField {
+    /// The width of an L*, a* or b* field, and of the heading over it.
+    static let labFieldWidth: CGFloat = 52
+
+    static func numberField(_ value: Double,
+                            width: CGFloat = DuotoneSheetController.labFieldWidth) -> NSTextField {
         let field = NSTextField(string: format(value))
         field.font = DS.sans(13)
         field.alignment = .right
@@ -113,12 +123,13 @@ final class DuotoneSheetController: NSViewController {
         typePopup.action = #selector(typeChanged(_:))
         typePopup.selectItem(at: count - 1)
         typePopup.setAccessibilityIdentifier("duotone-type")
-        var gridRows: [[NSView]] = [[fieldLabel("Type:"), typePopup]]
+        var gridRows: [[NSView]] = [[fieldLabel("Type:"), typePopup],
+                                    [NSGridCell.emptyContentView, Self.columnHeadings()]]
         for index in 0..<4 {
             let ink = inks[index]
             let name = NSTextField(string: ink.name)
             name.font = DS.sans(13)
-            name.widthAnchor.constraint(equalToConstant: 96).isActive = true
+            name.widthAnchor.constraint(equalToConstant: Self.nameFieldWidth).isActive = true
             name.setAccessibilityIdentifier("duotone-ink\(index + 1)-name")
             DSField.disableTextAssistance(name)
             let lab = ink.lab.map { Self.numberField($0) }
@@ -144,9 +155,6 @@ final class DuotoneSheetController: NSViewController {
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
         inkGrid = grid
-        let axes = NSTextField(labelWithString: "Name, then L*, a*, b* (D50)")
-        axes.font = DS.sans(11)
-        axes.textColor = DS.textMuted
         overprintButton = NSButton(title: "Overprint Colors…", target: self,
                                    action: #selector(overprintClicked(_:)))
         overprintButton.setAccessibilityIdentifier("duotone-overprints")
@@ -167,7 +175,7 @@ final class DuotoneSheetController: NSViewController {
         note.preferredMaxLayoutWidth = 520 - sheetInset * 2
         note.setAccessibilityIdentifier("duotone-note")
         note.isHidden = true
-        let content = NSStackView(views: [axes, grid, buttons, note])
+        let content = NSStackView(views: [grid, buttons, note])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 12
@@ -186,6 +194,30 @@ final class DuotoneSheetController: NSViewController {
                                      leading: [sheetFootnote("one undo step")]),
             width: 520)
         refreshPreview()
+    }
+
+    /// The ink columns' headings, laid out as an ink row's fields are (spacing 6): Name over the
+    /// name field, L*, a* and b* centred over theirs, and "(D50)" starting over the swatch.
+    private static func columnHeadings() -> NSStackView {
+        func heading(_ title: String, _ id: String, width: CGFloat?,
+                     alignment: NSTextAlignment) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
+            label.font = DS.sans(11)
+            label.textColor = DS.textMuted
+            label.alignment = alignment
+            label.setAccessibilityIdentifier("duotone-header-\(id)")
+            if let width { label.widthAnchor.constraint(equalToConstant: width).isActive = true }
+            return label
+        }
+        let headings = NSStackView(views: [
+            heading("Name", "name", width: nameFieldWidth, alignment: .natural),
+            heading("L*", "l", width: labFieldWidth, alignment: .center),
+            heading("a*", "a", width: labFieldWidth, alignment: .center),
+            heading("b*", "b", width: labFieldWidth, alignment: .center),
+            heading("(D50)", "d50", width: nil, alignment: .natural),
+        ])
+        headings.spacing = 6
+        return headings
     }
 
     /// The canvas through the sheet's current inks while Preview is on; cleared when it is off.
@@ -245,7 +277,7 @@ final class DuotoneSheetController: NSViewController {
         for (index, row) in rows.enumerated() {
             let shown = index < count
             row.views.forEach { $0.isHidden = !shown }
-            inkGrid?.row(at: index + 1).isHidden = !shown
+            inkGrid?.row(at: index + Self.firstInkRow).isHidden = !shown
             row.swatch.layer?.backgroundColor = Self.swatchColor(inks[index].lab)
         }
         overprintButton.isEnabled = count >= 2

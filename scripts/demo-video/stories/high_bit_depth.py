@@ -20,11 +20,12 @@ What the beats lean on:
   (PrecisionModeConversion.swift `convertToFloatPrecision`). Structure opens on Preserve Layers
   when the core's plan allows it, which keeps the adjustment layers; the plan text lists them as
   rendering differently ("adjustment evaluates typed f32 math instead of the byte LUT"). Apply
-  Conversion stays disabled until Prepare Preview has run `compute` + `previewDelta`
-  (`PrecisionModeConversion.prepare`), behind one modal "Converting to 16 Bits/Channel" (or 32)
-  panel revealed past DocumentJobs.panelDelay (0.75 s): 1.1-2.1 s for
-  this 2400 x 1600 photo with its two layers in take 1 (2.2 s into 16 bits and 1.9 s into 32
-  over MCP), so a `wait {until: {"button": "Apply Conversion"}}` follows the click.
+  Conversion is enabled from the start; the beat clicks Prepare Preview first so the Converted
+  thumbnail shows. Prepare runs `compute` + `previewDelta` (`PrecisionModeConversion.prepare`),
+  behind one modal "Converting to 16 Bits/Channel" (or 32) panel revealed past
+  DocumentJobs.panelDelay (0.75 s): 1.1-2.1 s for this 2400 x 1600 photo with its two layers in
+  take 1 (2.2 s into 16 bits and 1.9 s into 32 over MCP), so a `wait {until: "idle"}` follows
+  the click.
 - At 8 bits each adjustment layer's result is rounded to 256 levels before the next one runs:
   after -7 and +7 the histogram holds every ninth level only, and the pixels at 0 grow from
   1,227 / 4,394 / 13,187 (R, G, B) to 264,104 / 326,828 / 354,083. At 16 bits the same pair
@@ -115,7 +116,8 @@ SLOT = {"action": "wait", "until": "idle", "timeout": 15, "settle": 0}
 def convert(path, inside=()):
     """Image > Mode > <path>: the Convert Precision sheet (`inside`: steps once it is up),
     Prepare Preview (its compute runs on the main thread, about 2 s here), then Apply
-    Conversion once it is enabled. The cues are the beat's words for the menu and buttons."""
+    Conversion once Prepare's work is idle. The cues are the beat's words for the menu and
+    buttons."""
     return [
         {"cue": "Image, Mode", "lead": 0.3},
         # The chip 40 px left of its default: take 1's "Image ▸ Mode ▸ 32 Bits/Channel…" chip
@@ -128,8 +130,7 @@ def convert(path, inside=()):
         SLOT,
         {"action": "click", "target": {"button": "Prepare Preview"}, "glide": 0.9,
          "settle": 0.2},
-        {"action": "wait", "until": {"button": "Apply Conversion"}, "timeout": 30,
-         "expect": 2.5, "settle": 0.3},
+        {"action": "wait", "until": "idle", "timeout": 30, "expect": 2.5, "settle": 0.3},
         {"cue": "Apply Conversion", "lead": 0.3},
         SLOT,
         {"action": "click", "target": {"button": "Apply Conversion"}, "glide": 0.8,

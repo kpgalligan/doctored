@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 // with "the panel's Cancel was never clicked".
 
 /// Holds `BackgroundWork.queue` until `canceller` has clicked (capped at 10 s).
-private final class QueueHold {
+final class QueueHold {
     private let gate = ProbeGate()
     private var timer: Timer?
 
@@ -41,7 +41,7 @@ private final class QueueHold {
 }
 
 /// `body` with the panel titled `title` cancelled under a queue hold.
-private func cancelling<T>(_ title: String, _ body: () throws -> T) rethrows -> (T, PanelCanceller) {
+func cancelling<T>(_ title: String, _ body: () throws -> T) rethrows -> (T, PanelCanceller) {
     let canceller = PanelCanceller(title: title)
     let hold = QueueHold(until: canceller)
     defer {
