@@ -234,7 +234,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+SelectionHistory.swift` — Select ▸ Reselect and the selection-history observer, which restores the display even when a command made no undo step.
 - `EditorViewController+SelectionIO.swift` — Select ▸ Save / Load Selection…, Image ▸ Channels ▸ Load Channel as Selection and the three ⌘-click gestures (layer, mask, channel row).
 - `EditorViewController+SelectionRefinement.swift` — Select ▸ Select and Mask… (`refineSelection`).
-- `RefineSelectionSheetController.swift` — the Select and Mask sheet: every preview starts from the captured coverage, so changing a control never compounds an earlier preview.
+- `RefineSelectionSheetController.swift` — the Select and Mask sheet: previews start from the captured coverage; window-sized preview, autohiding scrollers, rounded zoom readout.
 - `RefinementCanvasView.swift` — Select and Mask's canvas: one image pixel per point at 100 % with nearest sampling; Refine Edge brush drags go to the sheet (`onBrush*`).
 - `RefinementCutoutPreparation.swift` — the main-thread lifetime of a captured cutout preparation: cancelled across assembly and projection; every worker drains before release.
 - `EditorViewController+SubjectSelection.swift` — Select ▸ Select Subject: Vision's foreground subjects in the flattened composite become the selection.
@@ -649,7 +649,8 @@ Detail belongs in the source file's own header comment.
 - `PrecisionReadout.swift` — readout values from the authoritative typed projection (never display bins or hex strings): the sample at one canvas point.
 - `Histogram.swift` — `HistogramLoader`, both coalescing histogram read seams; a read failure shows "Histogram unavailable" with the sentence as its tooltip.
 - `HistogramView.swift` — the one histogram plot (per channel or luminosity, a clipping wedge at each end) for the Info panel, Levels and the Curves editor; optional Levels markers.
-- `NativeSelection.swift` / `NativeSelectionMorphSheetController.swift` — bounded native source and standalone coverage work.
+- `NativeSelection.swift` / `NativeSelectionMorphSheetController.swift` — bounded native source and standalone coverage work; the native Feather/Modify sheet, previewed on the canvas.
+- `SelectionMorphPreview.swift` — Feather's and Select ▸ Modify's canvas preview (byte and native sheets): off-main compute in a preview reservation, display only; Apply commits one step.
 - `PrecisionScalarOperations.swift` / `PrecisionScalarAdjustmentSession.swift` / `ScalarMorphology.swift` — captured native mask/channel/RGBA/CMYK-plate fill, brush, filtering and morphology.
 - `OperationScope.swift` — the shared UI/MCP operation policy: scalar targets run the image operators as opaque grayscale; analysis reads the whole source, writes are selection-gated.
 - `EditorViewController+OperationScope.swift` — the specific refusal MCP also reports, asked before dialogs open and by gesture paths menu validation cannot protect.

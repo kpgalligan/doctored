@@ -303,6 +303,8 @@ let checks: [(String, () throws -> Void)] = [
     ("liquify workspace", verifyLiquifyWorkspace),
     ("liquify display", verifyLiquifyDisplay),
     ("liquify controls", verifyLiquifyControls),
+    ("selection morph preview", verifySelectionMorphPreview),
+    ("refinement display", verifyRefinementDisplay),
     ("selection rect read", verifySelectionRectRead),
     ("canvas retouch rect selection", verifyCanvasRetouchRectSelection),
 ]

@@ -5,7 +5,12 @@ import AppKit
 /// Detection, Refine Edge brush and Decontaminate Colors rows and their
 /// actions are in `RefineSelectionSheetController+Edge.swift`.
 final class RefineSelectionSheetController: NSViewController {
+    /// The smallest preview, whatever the window.
+    static let previewMinimum = CGSize(width: 560, height: 380)
+
     private weak var document: ImageDocument?
+    /// The editor window the preview's size follows (`LiquifySheetController.sheetRoom(in:)`).
+    private weak var editorWindow: NSWindow?
     let capture: SelectionRefinementCapture
     let inspection = RefinementCanvasView(frame: .zero)
     private let scroll = NSScrollView()
@@ -21,6 +26,8 @@ final class RefineSelectionSheetController: NSViewController {
     private let stamp = RefinementPreviewStamp()
     private var serial = 0
     private var token: RasterJobControl?
+    /// The magnification the readout shows.
+    private var shownMagnification: CGFloat = 0
 
     // Edge Detection, Refine Edge brush and Decontaminate Colors controls
     // (built and driven in the +Edge file).
@@ -39,8 +46,10 @@ final class RefineSelectionSheetController: NSViewController {
     /// The Output popup's items, in order.
     static let outputs: [SelectionRefinementOutput] = [.selection, .mask, .newLayer, .newLayerWithMask]
 
-    init(document: ImageDocument) throws {
+    /// `editorWindow` sizes the preview; nil sizes it for a 1280 x 720 pt window.
+    init(document: ImageDocument, editorWindow: NSWindow? = nil) throws {
         self.document = document
+        self.editorWindow = editorWindow
         capture = try SelectionRefinementCapture(document)
         brush = try RefineEdgeBrushSession(width: capture.selection.doc.width,
                                            height: capture.selection.doc.height)
@@ -57,14 +66,19 @@ final class RefineSelectionSheetController: NSViewController {
         inspection.onBrushBegin = { [weak self] in self?.brushBegan(at: $0) ?? false }
         inspection.onBrushMove = { [weak self] in self?.brushMoved(to: $0) }
         inspection.onBrushEnd = { [weak self] in self?.brushEnded() }
+        // A canvas smaller than the preview floats in its middle, over the void.
+        scroll.contentView = CenteringClipView()
         scroll.documentView = inspection
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = DS.canvasVoid
         scroll.allowsMagnification = true
         scroll.minMagnification = 0.01
         scroll.maxMagnification = 8
-        scroll.widthAnchor.constraint(equalToConstant: 560).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 380).isActive = true
+        // The size follows the editor window once the rest of the sheet is built.
+        let previewHeight = scroll.heightAnchor.constraint(equalToConstant: Self.previewMinimum.height)
         background.addItems(withTitles: RefinementCanvasView.Background.allCases.map(\.title))
         background.identifier = NSUserInterfaceItemIdentifier("refine.background")
         background.target = self; background.action = #selector(viewChanged(_:))
@@ -77,7 +91,8 @@ final class RefineSelectionSheetController: NSViewController {
         zoomLabel.font = DS.mono(11)
         let toolbar = NSStackView(views: [background, before, fit, actual, zoomLabel])
         toolbar.spacing = 8
-        let preview = NSStackView(views: [scroll, toolbar])
+        status.font = DS.sans(11); status.textColor = DS.textMuted
+        let preview = NSStackView(views: [scroll, toolbar, status])
         preview.orientation = .vertical; preview.alignment = .leading; preview.spacing = 10
 
         var controls: [NSView] = makeEdgeDetectionRows()
@@ -108,22 +123,38 @@ final class RefineSelectionSheetController: NSViewController {
         target.font = DS.sans(11); target.textColor = DS.textMuted
         controls += [fieldLabel("Output"), output, target]
         let options = NSStackView(views: controls)
-        options.orientation = .vertical; options.alignment = .leading; options.spacing = 6
+        options.orientation = .vertical; options.alignment = .leading; options.spacing = 4
         options.widthAnchor.constraint(equalToConstant: 220).isActive = true
         let row = NSStackView(views: [preview, options])
         row.orientation = .horizontal; row.alignment = .top; row.spacing = 24
-        status.font = DS.sans(11); status.textColor = DS.textMuted
-        status.preferredMaxLayoutWidth = 800
-        let content = NSStackView(views: [row, status])
-        content.orientation = .vertical; content.alignment = .leading; content.spacing = 12
+        // The preview takes the room the editor window leaves beside the options column and
+        // above the rest of the sheet, from `previewMinimum` up to the document's own size.
+        let room = LiquifySheetController.sheetRoom(in: editorWindow)
+        let chromeWidth = 2 * sheetInset + row.spacing + options.fittingSize.width
+        let docWidth = CGFloat(capture.selection.doc.width), docHeight = CGFloat(capture.selection.doc.height)
+        let previewWidth = max(Self.previewMinimum.width, min(docWidth, room.width - chromeWidth)).rounded(.down)
+        scroll.widthAnchor.constraint(equalToConstant: previewWidth).isActive = true
+        previewHeight.isActive = true
+        status.preferredMaxLayoutWidth = previewWidth
         applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.identifier = NSUserInterfaceItemIdentifier("refine.apply")
         applyButton.isEnabled = false
         view = makeSheetView(title: "Select and Mask",
             hint: "Inspect the edge against different backgrounds. Controls refine the original coverage; Apply creates one reversible edit.",
-            content: content, buttonRow: makeButtonRow(
+            content: row, buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
-                apply: applyButton), width: 856)
+                apply: applyButton), width: previewWidth + chromeWidth)
+        // The preview first grows into the height the options column already gives the row, then
+        // into what the window leaves.
+        let slack = max(0, options.fittingSize.height - preview.fittingSize.height)
+        let spare = room.height - view.fittingSize.height
+        previewHeight.constant = max(Self.previewMinimum.height,
+                                     min(docHeight, Self.previewMinimum.height + slack + spare)).rounded(.down)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(magnificationChanged(_:)),
+                                               name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
+        NotificationCenter.default.addObserver(self, selector: #selector(magnificationChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         syncBrushControls()
     }
 
@@ -162,15 +193,35 @@ final class RefineSelectionSheetController: NSViewController {
         requestPreview()
     }
     @objc private func viewChanged(_ sender: Any?) { requestPreview() }
+    /// The whole canvas in the preview's content without scrollers, never past 100 %, rounded
+    /// down to 1/10,000 so a rounding error never shows a scroller.
     @objc func fitClicked(_ sender: Any?) {
-        let size = scroll.contentSize
+        let size = NSScrollView.contentSize(forFrameSize: scroll.frame.size, horizontalScrollerClass: nil,
+                                            verticalScrollerClass: nil, borderType: scroll.borderType,
+                                            controlSize: .regular, scrollerStyle: scroll.scrollerStyle)
         let scale = min(size.width / inspection.bounds.width, size.height / inspection.bounds.height, 1)
-        scroll.magnification = max(scroll.minMagnification, scale)
-        zoomLabel.stringValue = "\(Int(scroll.magnification * 100))%"
+        setMagnification((scale * 10_000).rounded(.down) / 10_000)
     }
-    @objc func actualClicked(_ sender: Any?) {
-        scroll.magnification = 1
-        zoomLabel.stringValue = "100%"
+    @objc func actualClicked(_ sender: Any?) { setMagnification(1) }
+
+    /// The one way the sheet changes the preview's magnification (Fit and 100 %): clamped to the
+    /// scroll view's min/max, set centred on the clip view's bounds midpoint (the visible centre,
+    /// in the inspection view's coordinates), then `magnificationChanged(nil)`.
+    func setMagnification(_ magnification: CGFloat) {
+        let visible = scroll.contentView.bounds
+        let clamped = min(scroll.maxMagnification, max(scroll.minMagnification, magnification))
+        scroll.setMagnification(clamped, centeredAt: NSPoint(x: visible.midX, y: visible.midY))
+        magnificationChanged(nil)
+    }
+
+    /// Every magnification change, the sheet's own and a pinch alike, ends here: a live magnify's
+    /// end, or the clip view's bounds changing. A scroll leaves the magnification as shown and
+    /// returns; otherwise the readout shows the rounded percentage.
+    @objc private func magnificationChanged(_ notification: Notification?) {
+        let magnification = scroll.magnification
+        guard magnification != shownMagnification else { return }
+        shownMagnification = magnification
+        zoomLabel.stringValue = LiquifySheetController.zoomText(magnification)
     }
 
     func requestPreview() {

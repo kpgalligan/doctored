@@ -25,25 +25,30 @@ enum SelectionMorph {
 }
 
 /// The native feather/morphology sheet captures its selection and target before
-/// showing controls; Apply cannot accidentally modify a newer selection.
-final class NativeSelectionMorphSheetController: NSViewController {
-    private weak var document: ImageDocument?
-    private let capture: SelectionCapture
+/// showing controls; Apply cannot accidentally modify a newer selection. The canvas
+/// previews the typed radius while the sheet is open (`SelectionMorphPreview`).
+final class NativeSelectionMorphSheetController: NSViewController, NSTextFieldDelegate {
+    private let preview: SelectionMorphPreview
     private let operation: String
     private let amount: NSTextField
     private let status = NSTextField(wrappingLabelWithString: "")
 
-    init(document: ImageDocument, operation: String) throws {
-        self.document = document
-        capture = try SelectionCapture(document: document, needsSource: false)
-        guard capture.selection.selection != nil else { throw DoctoredCoreError(message: "Make a selection first.") }
+    init(document: ImageDocument, operation: String, canvas: ImageCanvasView) throws {
+        let capture = try SelectionCapture(document: document, needsSource: false)
+        preview = try SelectionMorphPreview(canvas: canvas, document: document, capture: capture,
+                                            kernel: .native(operation))
         self.operation = operation
         amount = NSTextField(string: "4")
         amount.identifier = NSUserInterfaceItemIdentifier("nativeSelection.radius")
         amount.widthAnchor.constraint(equalToConstant: 100).isActive = true
         super.init(nibName: nil, bundle: nil)
+        amount.delegate = self
+        amount.target = self
+        amount.action = #selector(amountChanged(_:))
     }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    @available(*, unavailable) required init?(coder: NSCoder) {
+        fatalError("NativeSelectionMorphSheetController does not support NSCoder")
+    }
 
     override func loadView() {
         let grid = NSGridView(views: [[fieldLabel(operation == "border" ? "Width (px):" : "Radius (px):"), amount]])
@@ -55,27 +60,51 @@ final class NativeSelectionMorphSheetController: NSViewController {
             content: content, buttonRow: makeButtonRow(cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
                 apply: sheetApplyButton(target: self, action: #selector(applyClicked(_:)))))
     }
-    @objc func applyClicked(_ sender: Any?) {
-        guard let document else { return }
-        do {
-            guard let radius = Double(amount.stringValue), radius.isFinite, (0...250).contains(radius),
-                  let selection = capture.selection.selection else { throw DoctoredCoreError(message: "Use a finite radius from 0 to 250 pixels.") }
-            try capture.requireCurrent(in: document)
-            let result = try selection.nativeModified(operation, radius: radius)
-            try capture.requireCurrent(in: document)
-            let record: [ActionStep] = operation == "border" ? .modifySelection(operation: operation, width: radius) : .modifySelection(operation: operation, radius: radius)
-            document.setCanvasSelection(result, actionName: SelectionMorph.historyName(for: operation), record: record)
-            dismiss(self)
-        } catch { status.stringValue = error.localizedDescription }
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        requestPreview()
     }
-    @objc func cancelClicked(_ sender: Any?) { dismiss(self) }
+    @objc func amountChanged(_ sender: Any?) { requestPreview() }
+    func controlTextDidChange(_ obj: Notification) { requestPreview() }
+
+    /// A finite radius from 0 to 250 previews; any other text shows the document's selection.
+    private func requestPreview() {
+        if let radius = Double(amount.stringValue), radius.isFinite, (0...250).contains(radius) {
+            preview.request(radius)
+        } else {
+            preview.request(nil)
+        }
+    }
+
+    @objc func applyClicked(_ sender: Any?) {
+        // End a typed value's edit first, so Apply reads the field as the person left it.
+        view.window?.makeFirstResponder(nil)
+        do {
+            guard let radius = Double(amount.stringValue), radius.isFinite, (0...250).contains(radius) else {
+                throw DoctoredCoreError(message: "Use a finite radius from 0 to 250 pixels.")
+            }
+            let record: [ActionStep] = operation == "border" ? .modifySelection(operation: operation, width: radius) : .modifySelection(operation: operation, radius: radius)
+            try preview.commit(radius, actionName: SelectionMorph.historyName(for: operation), record: record)
+            dismiss(self)
+        } catch {
+            status.stringValue = error.localizedDescription
+            requestPreview()
+        }
+    }
+    @objc func cancelClicked(_ sender: Any?) {
+        view.window?.makeFirstResponder(nil)
+        preview.end()
+        dismiss(self)
+    }
 }
 
 extension EditorViewController {
     func presentNativeSelectionMorph(_ operation: String) -> Bool {
         guard let document, document.doc?.isHighDepth == true || document.canvasSelection?.hasNativeCoverage == true else { return false }
-        do { presentAsSheet(try NativeSelectionMorphSheetController(document: document, operation: operation)) }
-        catch { document.presentError(error) }
+        do {
+            presentAsSheet(try NativeSelectionMorphSheetController(document: document, operation: operation,
+                                                                   canvas: canvas))
+        } catch { document.presentError(error) }
         return true
     }
 

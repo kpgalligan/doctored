@@ -341,10 +341,12 @@ final class CanvasSizeSheetController: NSViewController {
 // MARK: - FeatherSheetController
 
 /// Select > Feather Selection…: Gaussian-softens the current selection's
-/// coverage mask. Selections are not undoable and no pixels change, so
-/// there is no live preview — the marquee and dimming update on Apply.
+/// coverage mask. The canvas previews the result while the sheet is open
+/// (`SelectionMorphPreview`); Apply records one "Feather Selection" History
+/// step and Cancel restores the selection.
 final class FeatherSheetController: NSViewController {
     private weak var canvas: ImageCanvasView?
+    private var preview: SelectionMorphPreview?
 
     // Log-feel radius: the slider runs log10(0.5)…log10(250) so the
     // useful small radii get most of the travel.
@@ -394,25 +396,34 @@ final class FeatherSheetController: NSViewController {
                 leading: [sheetFootnote("0.5 – 250 px")]))
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        preview = .open(for: self, canvas: canvas, kernel: .bytes { $0.feathered(by: $1) })
+        preview?.request(radius)
+    }
+
     private var radius: Double {
         pow(10, radiusSlider.doubleValue)
     }
 
     @objc private func sliderChanged(_ sender: Any?) {
         radiusValue.stringValue = String(format: "%.1f px", radius)
+        preview?.request(radius)
     }
 
     @objc private func applyClicked(_ sender: Any?) {
         let radius = radius
         dismiss(self)
-        guard let canvas = canvas, let selection = canvas.selection else {
+        guard let preview else {
             NSSound.beep()
             return
         }
         // A feather that spreads all coverage to zero comes back nil and
         // deselects — the same all-empty rule as the combine modes.
-        canvas.commitSelectionChange(selection.feathered(by: radius), actionName: "Feather Selection",
-                                     record: .modifySelection(operation: "feather", radius: radius))
+        do {
+            try preview.commit(radius, actionName: "Feather Selection",
+                               record: .modifySelection(operation: "feather", radius: radius))
+        } catch { NSSound.beep() }
         // Recorded HERE and not in `setSelection`: that setter is a per-tick
         // side effect (a marquee drag calls it hundreds of times, and every
         // canvas resize calls it to clear a selection that no longer means
@@ -420,6 +431,7 @@ final class FeatherSheetController: NSViewController {
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        preview?.end()
         dismiss(self)
     }
 }
@@ -428,10 +440,12 @@ final class FeatherSheetController: NSViewController {
 
 /// Select > Modify > Expand/Contract/Border/Smooth…: FeatherSheetController's
 /// numeric dialog, parameterized over the selection-morphology op Apply
-/// runs. Selections are not undoable and no pixels change, so there is no
-/// live preview — the marquee and dimming update on Apply.
+/// runs. The canvas previews the result while the sheet is open
+/// (`SelectionMorphPreview`); Apply records one "Modify Selection" History
+/// step and Cancel restores the selection.
 final class SelectionMorphSheetController: NSViewController {
     private weak var canvas: ImageCanvasView?
+    private var preview: SelectionMorphPreview?
     private let sheetTitle: String
     private let valueLabel: String
     private let hint: String
@@ -451,7 +465,8 @@ final class SelectionMorphSheetController: NSViewController {
 
     /// `label` is the parameter's row label ("Radius:", or Border's
     /// "Width:"); `transform` maps the current selection and the chosen
-    /// value to the new selection (nil deselects).
+    /// value to the new selection (nil deselects). It must be pure: the
+    /// preview runs it off the main thread.
     init(
         canvas: ImageCanvasView, title: String, label: String, hint: String,
         step: @escaping (Double) -> [ActionStep],
@@ -501,29 +516,38 @@ final class SelectionMorphSheetController: NSViewController {
                 leading: [sheetFootnote("0.5 – 250 px")]))
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        preview = .open(for: self, canvas: canvas, kernel: .bytes(transform))
+        preview?.request(value)
+    }
+
     private var value: Double {
         pow(10, valueSlider.doubleValue)
     }
 
     @objc private func sliderChanged(_ sender: Any?) {
         valueField.stringValue = String(format: "%.1f px", value)
+        preview?.request(value)
     }
 
     @objc private func applyClicked(_ sender: Any?) {
         let value = value
         dismiss(self)
-        guard let canvas = canvas, let selection = canvas.selection else {
+        guard let preview else {
             NSSound.beep()
             return
         }
         // An op that leaves no coverage (a shrink past the middle, a border
         // of an empty contour) comes back nil and deselects — the same
         // all-empty rule as Feather and the combine modes.
-        canvas.commitSelectionChange(transform(selection, value), actionName: "Modify Selection",
-                                     record: step(value))
+        do {
+            try preview.commit(value, actionName: "Modify Selection", record: step(value))
+        } catch { NSSound.beep() }
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        preview?.end()
         dismiss(self)
     }
 }
