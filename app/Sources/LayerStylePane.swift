@@ -210,7 +210,8 @@ enum PaneRows {
     }
 
     /// A colour swatch (the options bar's, bound through LayerStyleColor):
-    /// clicking it aims the shared colour panel at the bound hex string.
+    /// clicking it opens the Color Picker over the sheet on the bound hex
+    /// string (`PickerColorWell.presentPicker`).
     static func color(
         _ label: String, get: @escaping () -> String, set: @escaping (String) -> Void
     ) -> PaneColorRow {
@@ -363,20 +364,44 @@ final class PaneCheckboxRow: NSObject, PaneRow {
     }
 }
 
-/// Label + the options bar's 22 pt swatch, bound to a "#rrggbb" string.
+/// Label + the options bar's 22 pt swatch, bound to a "#rrggbb" string. A click opens the Color
+/// Picker over the sheet holding the swatch (`PickerColorWell.presentPicker`); its System
+/// Colors… binds the shared panel to the swatch.
 final class PaneColorRow: NSObject, PaneRow {
     private let label: NSTextField
     private let swatch: OptionSwatchControl
 
     var views: [NSView] { [label, swatch] }
 
+    /// The swatch the picker is presented from, set once it exists (the picker closure is made
+    /// before it). The closure holds the anchor and the anchor holds the swatch weakly, so the
+    /// swatch never retains itself.
+    private final class PaneSwatchAnchor {
+        weak var view: NSView?
+    }
+
+    /// The swatch's picker: the Color Picker over `anchor`'s sheet; false (the Colors panel)
+    /// when no view controller holds it.
+    private static func picker(_ anchor: PaneSwatchAnchor) -> SwatchPicker {
+        { current, commit, systemColors in
+            guard let view = anchor.view else { return false }
+            return PickerColorWell.presentPicker(
+                over: view, title: "Color Picker", color: current,
+                onCommit: commit, onSystemColors: systemColors)
+        }
+    }
+
     init(label: String, get: @escaping () -> String, set: @escaping (String) -> Void) {
         self.label = fieldLabel(label)
-        self.swatch = OptionSwatchControl(
+        let anchor = PaneSwatchAnchor()
+        let swatch = OptionSwatchControl(
             read: { LayerStyleColor.color(fromHex: get()) ?? .black },
             write: { set(LayerStyleColor.hex($0)) },
             enabled: { true },
-            onEdit: {})
+            onEdit: {},
+            picker: PaneColorRow.picker(anchor))
+        anchor.view = swatch
+        self.swatch = swatch
         super.init()
     }
 
@@ -387,14 +412,18 @@ final class PaneColorRow: NSObject, PaneRow {
         set: @escaping (StyleSlotColor) -> Void
     ) {
         self.label = fieldLabel(label)
-        self.swatch = OptionSwatchControl(
+        let anchor = PaneSwatchAnchor()
+        let swatch = OptionSwatchControl(
             read: {
                 let slot = get()
                 return LayerStyleColor.color(hex: slot.hex, linear: slot.linear)
             },
             write: { set(LayerStyleColor.slot($0)) },
             enabled: { true },
-            onEdit: {})
+            onEdit: {},
+            picker: PaneColorRow.picker(anchor))
+        anchor.view = swatch
+        self.swatch = swatch
         super.init()
     }
 

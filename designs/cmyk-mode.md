@@ -171,6 +171,7 @@
   converts and `gamut_delta(proof, A2B(ink)) > 5`, overlaid opaque, `out_of_gamut` its count; preserved numbers flag nothing.
   Working CMYK on a CMYK document preserves numbers. `ProofSetup.reconciled(isCmykDocument:)` runs before every canvas request.
   `soft_proof::gamut_delta` is the ONE gamut rule (proof, `separate`, Info's "!", the Picker's alarm, Gamut Warning).
+  The Picker's alarm stays in RGB documents (the working CMYK's gamut) and reads "⚠ Out of CMYK gamut".
 - **Tone tools (`cmyk_tone_analysis`).** Histograms of `L = 1 − ink` per plate (weight coverage × alpha; composite = the
   four summed); Auto = clipped endpoints per C, M, Y with K held at (0, 1) (`per_channel`, the default), or one
   pair from the summed histogram on all four (`monochromatic`: Auto Contrast moves K); the host writes a composite

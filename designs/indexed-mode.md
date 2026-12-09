@@ -69,6 +69,8 @@ phase.
   same plane (`IndexedPolicy::with_table`, `indexed_table`), one undo step, the same table no step; a table too
   short for the plane's indices, or outside 2–256, refuses. `.act` (`indexed_act`): 768 bytes (256 entries, no t)
   or 772 with a big-endian count and transparent index; the writer always writes 772.
+  The dialog previews each edit on the canvas (`ColorTablePreview`, `IndexedModePreview`'s lease shape; Cancel
+  clears it), its well opens the Color Picker, and the selected entry's index and codes sit beside the well.
 - **Custom, Previous and Forced Custom.** Custom is `palette custom` with `table` (2–256 entries); 256 entries
   plus a transparent pixel refuses. Previous is the host's `IndexedPalettes` (the last conversion's palette minus
   t, sent as Custom; refused when there is none). Forced Custom is `forced custom` with `forced_table`, leading

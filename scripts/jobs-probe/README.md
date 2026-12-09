@@ -2270,6 +2270,31 @@ at the defaults (0°, 15 %, 25 %), at Angle 30 through its slider, and at Focus 
 with a mouse-down at (0.5, 0.35) handed to the well. Radial Blur's well on the same layer must have
 no overlay outside the cross.
 
+`picker_wells.swift`: "picker wells" runs twelve parts, each on its own fixture, and names every
+part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a
+Layer Style swatch's `picker` (read by reflection) to be set, and fails without clicking otherwise,
+so no part opens the shared Colors panel; then `performClick` must present a
+`ColorPickerSheetController` over the well's own sheet within 5 s, and #2E1A47 typed there and OK
+must reach the sheet once: Fill (alpha 0.5 kept), Stroke, Solid Color (alpha 0.5 kept), the stop
+editor in Gradient Fill, the Gradient tool's stops sheet and Layer Style ▸ Gradient Overlay, Layer
+Style ▸ Drop Shadow's swatch, Channel Options, Proof Setup's warning colour, Photo Filter (sRGB,
+Display P3's numbers within a code, and on Generic CMYK the picker opening on the stored ink and
+C37 M12 Y80 K5 stored exactly), Black & White's Tint and the Color Table (entry 0, one step). In
+the Gradient tool's sheet a stop's double-click (`onEditColor`) must present the picker too, and a
+Colors panel it opens instead is closed at once and fails the part. The Color Table part then
+requires `DemoDriverTargets.colorWell` to find the same well and its action to recolour an entry
+with no picker presented. "color table preview" edits one entry of a Uniform Indexed fixture
+through the well's action and requires the canvas preview to show that entry's pixel in the new
+codes and another entry's unchanged (±1), the document and History untouched, Cancel to clear it
+and release its lease, and OK to publish one step and leave no preview. "color table entries"
+requires the Transparent pop-up's "None" with no image and every entry's item image centred on its
+codes, and `color-table-entry-index` / `-codes` to read "Entry N" and "r, g, b · #RRGGBB" at
+opening, after a selection, after a pick (item 6's image following it) and with that entry
+transparent ("· transparent"), unclipped inside the sheet. "picker gamut label" opens the
+foreground picker beside an RGB document with the working CMYK installed and requires the ⚠ and
+`picker-cmyk-gamut-label` ("Out of CMYK gamut", on the ⚠'s row, unclipped) shown exactly when the
+working CMYK's separation flags #000000 (required) and #808080, in the 560 pt sheet.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory (`scripts/probe_scratch.py`): a pass
 removes it, a failure keeps its logs and outputs and removes the probe binary, and

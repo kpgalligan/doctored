@@ -701,7 +701,8 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+IndexedMode.swift` — Indexed Color's commit, "Flatten layers?", Indexed → RGB at once; `CmykModeConversion`'s indexed plan, arm, preview helpers.
 - `IndexedColorTable.swift` — `IndexedColorTable` value, `IndexedPalettes.previous`, `IndexedColorTableEdit` (Color Table as one undo step).
 - `IndexedModePreview.swift` — the Indexed Color sheet's canvas preview (`DuotonePreview`'s shape); `stop()` waits out a running render.
-- `ColorTableSheetController.swift` — the Color Table dialog (swatches and well in `tableSpace`, Transparent, `.act` Load…/Save…), also the Custom palette's.
+- `ColorTablePreview.swift` — the Color Table dialog's canvas preview of a document's edited table (`IndexedModePreview`'s shape).
+- `ColorTableSheetController.swift` — the Color Table dialog (swatches, well and entry codes in `tableSpace`, Transparent with swatches, `.act` Load…/Save…, preview), also the Custom palette's.
 - `EditorViewController+ColorTable.swift` — Image ▸ Mode ▸ Color Table… (`showColorTable:`), its commit and validation.
 - `AgentServer+IndexedColorTable.swift` — `get_color_table` / `set_color_table` handlers and facts (`.act` path read/write).
 - `AgentCatalog+Indexed.swift` — `annotateIndexedCatalog` (`convert_mode` options, edit, select, channel, retouch, render notes), export notes; `indexedColorTableCatalog`.
@@ -760,7 +761,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+CanvasKeys.swift` — the canvas keys (hardness, brush presets, Lock Transparency); the canvas only reports the key.
 - `EditorViewController+ColorPair.swift` — X/D: `ColorPairKey` from the canvas, swap/reset through `setPaintColor`/`setBackgroundColor`, mask target resets white/black.
 - `ColorPicker.swift` / `ColorPickerViews.swift` / `ColorPickerSheetController.swift` — the Color Picker. No MCP twin (the fg/bg pair exemption).
-- `PickerColorWell.swift` — an `NSColorWell` whose click opens the Color Picker over its view controller; System Colors… activates the well. Gradient Map's stop colour.
+- `PickerColorWell.swift` — every dialog's colour well: its click opens the Color Picker over its view controller, alpha kept; `presentPicker` for the Layer Style swatches.
 - `ColorSamplers.swift` / `ImageCanvasView+ColorSamplers.swift` / `EditorViewController+ColorSamplers.swift` — the Color Sampler (the Eyedropper's I slot; ⇧-click with the Eyedropper adds one).
 - `ColorSamplerReadoutView.swift` / `AgentServer+ColorSamplers.swift` — the samplers' Info readout and MCP `get_color_samplers` / `set_color_samplers`.
 - `SelectionFillStroke.swift` / `FillSheetController.swift` / `StrokeSheetController.swift` / `EditorViewController+FillStroke.swift` — Edit ▸ Fill… and Edit ▸ Stroke…, and the fill chords.

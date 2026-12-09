@@ -24,7 +24,7 @@ final class ChannelOptionsSheetController: NSViewController {
     /// ink and its opacity the Solidity (`settingChannelKind`).
     private let spotRadio = NSButton(radioButtonWithTitle: "Spot Color", target: nil, action: nil)
     private let opacityLabel = fieldLabel("Opacity:")
-    private let colorWell = NSColorWell(frame: .zero)
+    private let colorWell = PickerColorWell(frame: .zero)
     private let opacitySlider = NSSlider(value: 50, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let opacityField = NSTextField(string: "50")
 
@@ -68,6 +68,8 @@ final class ChannelOptionsSheetController: NSViewController {
         polarity.orientation = .horizontal
         polarity.spacing = 14
 
+        colorWell.pickerTitle = "Color Picker (Channel Color)"
+        colorWell.setAccessibilityIdentifier("channel-options-color")
         colorWell.widthAnchor.constraint(equalToConstant: 54).isActive = true
         colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
 

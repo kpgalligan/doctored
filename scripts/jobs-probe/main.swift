@@ -820,6 +820,11 @@ do {
         // (image_size_sheet.swift).
         ("duotone ink columns", verifyDuotoneInkColumns),
         ("image size message fits", verifyImageSizeMessageFits),
+        // Colour wells open the Color Picker; Color Table's preview and entries; the gamut label (picker_wells.swift).
+        ("picker wells", verifyPickerWells),
+        ("color table preview", verifyColorTablePreview),
+        ("color table entries", verifyColorTableEntries),
+        ("picker gamut label", verifyPickerGamutLabel),
         // The demo driver's timed wait, steps[N] messages and front-window rows, and the text
         // assistance a styled field turns off (demo_driver.swift).
         ("demo timed wait", verifyDemoTimedWait),

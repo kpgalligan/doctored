@@ -21,12 +21,12 @@ disables Colors and Forced. Image > Mode > Color Table...
 (EditorViewController.showColorTable, enabled only on an Indexed document) opens
 ColorTableSheetController (about 420 x 340 pt with one row of swatches): the swatch grid
 `color-table-swatches` (ColorTableSwatchView, 16 cells of 22 pt a row; a click selects an
-entry and the well shows it), the Color well `color-table-color` (an NSColorWell: its click
-opens the macOS Colors panel, which the driver cannot reach, so the story uses a `pick` step
-that sets the well and sends its action, DV-23), Transparent, Load... and Save..., and
-OK `color-table-ok`. OK commits the table as one undo step (IndexedColorTableEdit): every pixel
-keeps its index and takes its entry's new colour. The dialog has no preview; the canvas changes
-at OK.
+entry and the well shows it), the Color well `color-table-color` (a PickerColorWell: its click
+opens the Color Picker over the dialog, so the story uses a `pick` step that sets the well and
+sends its action, DV-23) beside the entry's index and codes, Transparent (each item with its
+swatch), Load... and Save..., and OK `color-table-ok`. Each edit previews on the canvas
+(ColorTablePreview); OK commits the table as one undo step (IndexedColorTableEdit): every pixel
+keeps its index and takes its entry's new colour.
 
 The photo is skatepark-sunset-2000.jpg (Matteo Paganelli on Unsplash), skatepark-sunset.jpg
 resized to 2000 x 1333 so the fitted canvas draws close to one image pixel per device pixel and

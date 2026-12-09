@@ -36,7 +36,7 @@ final class FillSheetController: NSViewController {
     private let contentsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let patternPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var patternRow: NSGridRow?
-    private let colorWell = NSColorWell(frame: .zero)
+    private let colorWell = PickerColorWell(frame: .zero)
     private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let opacityField = NSTextField(string: "100")
     private let preserveBox = NSButton(
@@ -91,6 +91,8 @@ final class FillSheetController: NSViewController {
         }
 
         colorWell.color = TextLayer.color(fromHex: options.customColor) ?? .black
+        colorWell.pickerTitle = "Color Picker (Fill Color)"
+        colorWell.setAccessibilityIdentifier("fill-color")
         colorWell.widthAnchor.constraint(equalToConstant: 54).isActive = true
         colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let contentsRow = NSStackView(views: [contentsPopup, colorWell])

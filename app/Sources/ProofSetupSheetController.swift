@@ -40,7 +40,7 @@ final class ProofSetupSheetController: NSViewController {
                                target: nil, action: nil)
     /// A CMYK document proofs through CMYK profiles only, with no gamut warning.
     private let isCmyk: Bool
-    let gamutWell = NSColorWell(frame: .zero)
+    let gamutWell = PickerColorWell(frame: .zero)
     private let note = ColorProfileControls.noteLabel()
     private var applyButton: NSButton!
     /// Why the last previewed proof could not be drawn, in the note in place
@@ -152,6 +152,8 @@ final class ProofSetupSheetController: NSViewController {
         }
         gamutWell.target = self
         gamutWell.action = #selector(controlsChanged(_:))
+        gamutWell.pickerTitle = "Color Picker (Gamut Warning)"
+        gamutWell.setAccessibilityIdentifier("proof-setup-warning-color")
         gamutWell.widthAnchor.constraint(equalToConstant: 44).isActive = true
         gamutWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
 

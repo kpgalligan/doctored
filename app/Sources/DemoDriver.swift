@@ -766,9 +766,9 @@ final class DemoRun {
             }))
         }
 
-        /// A click on a colour well drawn but not posted (a posted one would open the Colors
-        /// panel, a window the run cannot reach), then the well takes the colour and sends its
-        /// action, as the Colors panel's change does, outside the timer's callout.
+        /// A click on a colour well drawn but not posted (a posted one would open the Color
+        /// Picker, which the step does not drive), then the well takes the colour and sends its
+        /// action, as the picker's OK does, outside the timer's callout.
         mutating func pick(_ color: NSColor, hex: String, in well: NSColorWell) {
             drawnClick()
             time += 0.15

@@ -24,8 +24,9 @@ import AppKit
 ///
 /// On a CMYK document (#1) the filter is an INK (`ink`, four fractions): a
 /// preset is its sRGB colour separated through the document's profile once,
-/// at the pick, and a colour from the well likewise (`CmykPaint.ink`); the
-/// well shows the ink's colour.
+/// at the pick, and a System Colors… colour from the well likewise
+/// (`CmykPaint.ink`), while the well's Color Picker hands over its ink
+/// exactly (`PickerColorWell.pickedInk`); the well shows the ink's colour.
 final class PhotoFilterSheet: AdjustmentSheet {
     /// One entry of the standard table: the filter's name and its AUTHORED
     /// sRGB colour (see the class doc).
@@ -60,7 +61,7 @@ final class PhotoFilterSheet: AdjustmentSheet {
     private var density = 0.25
     private var preserveLuminosity = true
     private weak var presetPopup: NSPopUpButton?
-    private weak var colorWell: NSColorWell?
+    private weak var colorWell: PickerColorWell?
     /// A CMYK document's filter ink and the presets' inks (`cmyk`).
     private var ink = CmykAdjustFilter.warmingInk
     private var presetInks: [[Double]] = []
@@ -135,10 +136,14 @@ final class PhotoFilterSheet: AdjustmentSheet {
         ) { [weak self] index in self?.selectPreset(index) }
         presetPopup = presetRow.compactMap { $0 as? NSPopUpButton }.first
 
-        let colorViews = colorRow("Color:", hex: colorHex) { [weak self] hex in
+        let well = PickerColorWell(frame: .zero)
+        well.pickerTitle = "Color Picker (Filter Color)"
+        well.setAccessibilityIdentifier("photo-filter-color")
+        well.cmykContext = { [weak self] in self?.filterPickerContext() }
+        let colorViews = colorRow("Color:", hex: colorHex, well: well) { [weak self] hex in
             self?.setColor(hex)
         }
-        colorWell = colorViews.compactMap { $0 as? NSColorWell }.first
+        colorWell = well
 
         let densityRow = sliderRow(
             "Density:", range: 0...100, value: density * 100, format: percentText
@@ -195,14 +200,25 @@ final class PhotoFilterSheet: AdjustmentSheet {
     /// A colour dropped or picked in the well is already the document's
     /// numbers (the well was built in the document's space). It moves the
     /// popup: back onto a filter when it lands exactly on one, onto
-    /// Custom… otherwise.
+    /// Custom… otherwise. On a CMYK document the ink the picker returned is
+    /// the filter's exactly; any other colour is separated once.
     private func setColor(_ hex: String) {
         colorHex = hex
-        if let doc = cmyk, let color = AdjustmentColor.color(fromHex: hex, in: documentColorSpace),
-           let separated = try? CmykPaint.ink(color, stored: nil, in: doc) {
+        if cmyk != nil, let picked = colorWell?.pickedInk {
+            ink = picked.unit
+        } else if let doc = cmyk,
+                  let color = AdjustmentColor.color(fromHex: hex, in: documentColorSpace),
+                  let separated = try? CmykPaint.ink(color, stored: nil, in: doc) {
             ink = Array(separated.prefix(4))
         }
         presetPopup?.selectItem(at: presetIndex())
+    }
+
+    /// The picker's C/M/Y/K context on a CMYK document: it opens on the filter's ink; nil on RGB.
+    private func filterPickerContext() -> PickerCmykContext? {
+        guard let doc = cmyk else { return nil }
+        return PickerCmykContext(document: doc, isCmyk: true,
+                                 ink: CmykInk(percent: ink.map { $0 * 100 }))
     }
 }
 

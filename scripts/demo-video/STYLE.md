@@ -132,9 +132,9 @@ would cover the stroke.
 
 ## Colour wells, toggles and the Navigator
 
-- A colour well opens the macOS Colors panel, which no run can reach: `pick {target: {"id"},
-  color: "FA8C32"}` draws the click and gives the well that sRGB colour, as the panel would
-  (Indexed Color's Color Table, `color-table-color`).
+- A dialog's colour well opens the Color Picker, which no step drives: `pick {target: {"id"},
+  color: "FA8C32"}` draws the click and gives the well that sRGB colour, as the picker's OK
+  would (Indexed Color's Color Table, `color-table-color`).
 - A menu toggle that is an app-wide preference (View ▸ Show Clipping, Rulers) survives a retake
   in the same launch: give its menu step `"state": True` (or False), and an item already so is
   chipped but not chosen again.

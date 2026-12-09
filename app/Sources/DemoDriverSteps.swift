@@ -389,8 +389,8 @@ struct DemoStep {
         /// whose app-wide view preferences persist (View ▸ Show Clipping), ends as the first.
         case menu([String], state: Bool?)
         /// The pointer glides to a colour well and clicks it, and the well takes this sRGB
-        /// colour as the Colors panel would set it: the click is drawn, not posted, so the
-        /// Colors panel (out of the driver's reach) never opens.
+        /// colour as the Color Picker's OK would set it: the click is drawn, not posted, so no
+        /// picker opens.
         case pick(DemoTarget, color: NSColor, hex: String)
         /// Nothing happens for `seconds`.
         case wait(Double)

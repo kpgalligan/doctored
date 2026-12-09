@@ -95,11 +95,14 @@ final class BlackAndWhiteSheet: AdjustmentSheet {
                 self?.tint = on
                 self?.syncTintWell()
             })
-        let colorViews = colorRow("Tint color:", hex: tintHex) { [weak self] hex in
+        let well = PickerColorWell(frame: .zero)
+        well.pickerTitle = "Color Picker (Tint Color)"
+        well.setAccessibilityIdentifier("black-and-white-tint-color")
+        let colorViews = colorRow("Tint color:", hex: tintHex, well: well) { [weak self] hex in
             self?.tintHex = hex
             self?.tintHexEdited = true
         }
-        tintWell = colorViews.compactMap { $0 as? NSColorWell }.first
+        tintWell = well
         rows.append(colorViews)
 
         let note = NSTextField(
@@ -119,8 +122,7 @@ final class BlackAndWhiteSheet: AdjustmentSheet {
     }
 
     /// The swatch only means anything while Tint is on, so it greys out —
-    /// and a disabled well also refuses to open the colour panel behind the
-    /// sheet.
+    /// and a disabled well also refuses to open the Color Picker.
     private func syncTintWell() {
         tintWell?.isEnabled = tint
     }

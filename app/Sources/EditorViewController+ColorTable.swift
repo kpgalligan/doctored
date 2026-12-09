@@ -1,10 +1,11 @@
 import AppKit
 
 // Image ▸ Mode ▸ Color Table… (#1 Indexed phase 1c): the dialog (`ColorTableSheetController`,
-// `.document`) over an Indexed Color document's table, then the edit as ONE undo step
-// (`IndexedColorTableEdit`, recorded as `set_color_table`). Enabled only on an Indexed document,
-// not during a live edit or other work. The MCP twins are `get_color_table` and
-// `set_color_table` (`AgentServer+IndexedColorTable.swift`).
+// `.document`) over an Indexed Color document's table, its edits previewed on the canvas
+// (`ColorTablePreview`, view-only), then the edit as ONE undo step (`IndexedColorTableEdit`,
+// recorded as `set_color_table`). Enabled only on an Indexed document, not during a live edit or
+// other work. The MCP twins are `get_color_table` and `set_color_table`
+// (`AgentServer+IndexedColorTable.swift`).
 
 extension EditorViewController {
     @objc func showColorTable(_ sender: Any?) {
@@ -18,7 +19,8 @@ extension EditorViewController {
                 table: table, purpose: .document,
                 space: ColorTableSheetController.tableSpace(for: document.doc),
                 refusal: { [weak self] in self?.colorTableRefusal($0) },
-                commit: { [weak self] in self?.commitColorTable($0) }))
+                commit: { [weak self] in self?.commitColorTable($0) },
+                preview: try? ColorTablePreview(editor: self, document: document)))
         } catch {
             NSSound.beep()
             document.presentError(error)

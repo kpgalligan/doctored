@@ -20,7 +20,7 @@ final class StrokeSheetController: NSViewController {
     private let onApply: (StrokeSettings) -> Void
 
     private let widthField = NSTextField(string: "1")
-    private let colorWell = NSColorWell(frame: .zero)
+    private let colorWell = PickerColorWell(frame: .zero)
     private let locationRadios = StrokeLocation.allCases.map {
         NSButton(radioButtonWithTitle: $0.title, target: nil, action: nil)
     }
@@ -66,6 +66,8 @@ final class StrokeSheetController: NSViewController {
         widthRow.spacing = 8
 
         colorWell.color = initialColor
+        colorWell.pickerTitle = "Color Picker (Stroke Color)"
+        colorWell.setAccessibilityIdentifier("stroke-color")
         colorWell.widthAnchor.constraint(equalToConstant: 54).isActive = true
         colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
 

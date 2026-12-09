@@ -60,10 +60,11 @@ final class ColorPickerSheetController: NSViewController {
     private let hexField = NSTextField(string: "")
     private let gamutNote = NSTextField(
         wrappingLabelWithString: "Out of sRGB gamut — clamped to the nearest sRGB colour")
-    /// #1 phase 5: the out-of-gamut alarm — a ⚠ and the nearest printable colour's
-    /// swatch (click: take it) when the colour falls outside the CMYK profile's gamut (the
-    /// document's own, else the working CMYK).
+    /// #1 phase 5: the out-of-gamut alarm — a ⚠ with its "Out of CMYK gamut" label, and the
+    /// nearest printable colour's swatch (click: take it) when the colour falls outside the CMYK
+    /// profile's gamut (the document's own, else the working CMYK).
     private let cmykAlarm = NSTextField(labelWithString: "⚠")
+    private let cmykAlarmLabel = NSTextField(labelWithString: "Out of CMYK gamut")
     private let inGamutSwatch = NSButton(title: "", target: nil, action: nil)
     private var inGamut: String?
 
@@ -185,6 +186,10 @@ final class ColorPickerSheetController: NSViewController {
         cmykAlarm.font = DS.sans(14)
         cmykAlarm.toolTip = "Out of the CMYK gamut: click the swatch for the nearest printable colour"
         cmykAlarm.setAccessibilityIdentifier("picker-cmyk-gamut-alarm")
+        cmykAlarmLabel.font = DS.sans(11)
+        cmykAlarmLabel.textColor = DS.textMuted
+        cmykAlarmLabel.toolTip = cmykAlarm.toolTip
+        cmykAlarmLabel.setAccessibilityIdentifier("picker-cmyk-gamut-label")
         inGamutSwatch.isBordered = false
         inGamutSwatch.wantsLayer = true
         inGamutSwatch.layer?.cornerRadius = 3
@@ -198,8 +203,14 @@ final class ColorPickerSheetController: NSViewController {
             inGamutSwatch.widthAnchor.constraint(equalToConstant: 22),
             inGamutSwatch.heightAnchor.constraint(equalToConstant: 16),
         ])
-        let alarmRow = NSStackView(views: [cmykAlarm, inGamutSwatch])
-        alarmRow.orientation = .horizontal
+        // The ⚠ and its label on one line, the nearest printable colour's swatch under them.
+        let alarmLine = NSStackView(views: [cmykAlarm, cmykAlarmLabel])
+        alarmLine.orientation = .horizontal
+        alarmLine.alignment = .centerY
+        alarmLine.spacing = 4
+        let alarmRow = NSStackView(views: [alarmLine, inGamutSwatch])
+        alarmRow.orientation = .vertical
+        alarmRow.alignment = .leading
         alarmRow.spacing = 4
         let swatchRow = NSStackView(views: [swatchColumn, alarmRow])
         swatchRow.orientation = .horizontal
@@ -337,6 +348,7 @@ final class ColorPickerSheetController: NSViewController {
     private func refreshCmykAlarm() {
         guard let cmyk else {
             cmykAlarm.isHidden = true
+            cmykAlarmLabel.isHidden = true
             inGamutSwatch.isHidden = true
             return
         }
@@ -345,6 +357,7 @@ final class ColorPickerSheetController: NSViewController {
             document: cmyk.isCmyk ? cmyk.document : nil)
         let alarm = separation?.outOfGamut == true
         cmykAlarm.isHidden = !alarm
+        cmykAlarmLabel.isHidden = !alarm
         inGamutSwatch.isHidden = !alarm
         guard alarm, let rgb = separation?.inGamut, rgb.count == 3 else { inGamut = nil; return }
         let codes = rgb.map { Int((min(max($0, 0), 1) * 255).rounded()) }

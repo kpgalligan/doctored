@@ -27,7 +27,7 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     /// linked pattern's origin is phase + this.
     private let reference: (x: Int, y: Int)
     private var patternRows: [PaneRow] = []
-    private let colorWell = NSColorWell()
+    private let colorWell = PickerColorWell(frame: .zero)
     private var pane: GradientStopsPane?
     private let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let angleField = NSTextField(string: "")
@@ -83,6 +83,7 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
 
     private func solidContent(_ rgba: [Double]) -> NSView {
         colorWell.color = ArtworkColor.color(rgba) ?? .black
+        colorWell.pickerTitle = "Color Picker (Solid Color)"
         colorWell.identifier = NSUserInterfaceItemIdentifier("fill-layer-color")
         colorWell.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([

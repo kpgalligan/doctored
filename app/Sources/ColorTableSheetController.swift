@@ -2,14 +2,16 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Image ▸ Mode ▸ Color Table… (#1 Indexed phase 1c): the table as a 16-column swatch grid, a
-/// Color well editing the selected entry, the Transparent index (None or an entry; the document's
-/// table only), and Load… / Save… of Adobe Color Table (`.act`) files through the core
-/// (`IndexedColorTable.readAct` / `writeAct`). OK asks `refusal` first (the core's plan: a table
+/// Color well editing the selected entry (its click opens the Color Picker) beside the entry's
+/// index and codes, the Transparent index (None or an entry, each item with its swatch; the
+/// document's table only), and Load… / Save… of Adobe Color Table (`.act`) files through the core
+/// (`IndexedColorTable.readAct` / `writeAct`). On a document every edit previews on the canvas
+/// (`ColorTablePreview`); Cancel clears it. OK asks `refusal` first (the core's plan: a table
 /// shorter than the image's largest index needs) and shows its sentence here with a beep; otherwise
 /// it hands the table to `commit`. The same dialog edits the Indexed Color sheet's Custom palette
-/// (`.custom`: no transparent index, any table of 2…256 entries). The well and the swatches show
-/// each entry's codes in the document's RGB colour space (`tableSpace(for:)`), so a P3-tagged
-/// document shows its true colours (#1 Indexed phase 2a).
+/// (`.custom`: no transparent index, any table of 2…256 entries, no preview). The well and the
+/// swatches show each entry's codes in the document's RGB colour space (`tableSpace(for:)`), so a
+/// P3-tagged document shows its true colours (#1 Indexed phase 2a).
 final class ColorTableSheetController: NSViewController {
     enum Purpose { case document, custom }
 
@@ -18,20 +20,28 @@ final class ColorTableSheetController: NSViewController {
     private let space: NSColorSpace
     private let refusal: (IndexedColorTable) -> String?
     private let commit: (IndexedColorTable) -> Void
+    /// The canvas preview of a document's table; nil for the Custom palette, or when it could not
+    /// be made.
+    private let preview: ColorTablePreview?
 
     private let swatches = ColorTableSwatchView()
-    private let colorWell = NSColorWell()
+    private let colorWell = PickerColorWell(frame: .zero)
+    /// The selected entry's index ("· transparent" when it is the transparent one) and codes.
+    private let entryIndex = NSTextField(labelWithString: "")
+    private let entryCodes = NSTextField(labelWithString: "")
     private let transparentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let note = NSTextField(wrappingLabelWithString: "")
 
     init(table: IndexedColorTable, purpose: Purpose, space: NSColorSpace,
          refusal: @escaping (IndexedColorTable) -> String?,
-         commit: @escaping (IndexedColorTable) -> Void) {
+         commit: @escaping (IndexedColorTable) -> Void,
+         preview: ColorTablePreview? = nil) {
         self.table = table
         self.purpose = purpose
         self.space = space
         self.refusal = refusal
         self.commit = commit
+        self.preview = preview
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -55,6 +65,20 @@ final class ColorTableSheetController: NSViewController {
         colorWell.target = self
         colorWell.action = #selector(colorChanged(_:))
         colorWell.setAccessibilityIdentifier("color-table-color")
+        entryIndex.font = DS.sans(12)
+        entryIndex.textColor = DS.textStrong
+        entryIndex.setAccessibilityIdentifier("color-table-entry-index")
+        entryCodes.font = DS.mono(11)
+        entryCodes.textColor = DS.textMuted
+        entryCodes.setAccessibilityIdentifier("color-table-entry-codes")
+        let labels = NSStackView(views: [entryIndex, entryCodes])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 2
+        let colorRow = NSStackView(views: [colorWell, labels])
+        colorRow.orientation = .horizontal
+        colorRow.alignment = .centerY
+        colorRow.spacing = 10
         transparentPopup.font = DS.sans(13)
         transparentPopup.target = self
         transparentPopup.action = #selector(transparentChanged(_:))
@@ -71,7 +95,7 @@ final class ColorTableSheetController: NSViewController {
         let files = NSStackView(views: [load, save])
         files.spacing = 8
 
-        var rows: [[NSView]] = [[fieldLabel("Color:"), colorWell]]
+        var rows: [[NSView]] = [[fieldLabel("Color:"), colorRow]]
         if purpose == .document { rows.append([fieldLabel("Transparent:"), transparentPopup]) }
         rows.append([NSGridCell.emptyContentView, files])
         let grid = NSGridView(views: rows)
@@ -103,13 +127,18 @@ final class ColorTableSheetController: NSViewController {
                                      leading: purpose == .document ? [sheetFootnote("one undo step")] : []))
     }
 
-    /// Shows `table` and selects `index` (clamped).
+    /// Shows `table` and selects `index` (clamped). The Transparent pop-up's items are the
+    /// entries' numbers, each with its swatch.
     private func reloadTable(selecting index: Int) {
         swatches.colors = table.colors
         swatches.transparentIndex = purpose == .document ? table.transparentIndex : nil
         transparentPopup.removeAllItems()
         transparentPopup.addItem(withTitle: "None")
-        transparentPopup.addItems(withTitles: table.colors.indices.map { "\($0)" })
+        for (entry, codes) in table.colors.enumerated() {
+            let item = NSMenuItem(title: "\(entry)", action: nil, keyEquivalent: "")
+            item.image = ColorTableSwatchView.swatchImage(codes, in: space)
+            transparentPopup.menu?.addItem(item)
+        }
         transparentPopup.selectItem(at: table.transparentIndex.map { $0 + 1 } ?? 0)
         selectEntry(min(max(index, 0), table.colors.count - 1))
         note.stringValue = "\(table.colors.count) colours."
@@ -118,7 +147,19 @@ final class ColorTableSheetController: NSViewController {
     private func selectEntry(_ index: Int) {
         guard table.colors.indices.contains(index) else { return }
         swatches.selected = index
+        colorWell.pickerTitle = "Color Picker (Entry \(index))"
         colorWell.color = Self.color(table.colors[index], in: space)
+        showEntry(index)
+    }
+
+    /// The selected entry's index and codes beside the well.
+    private func showEntry(_ index: Int) {
+        guard table.colors.indices.contains(index), table.colors[index].count == 3 else { return }
+        let transparent = purpose == .document && table.transparentIndex == index
+        entryIndex.stringValue = transparent ? "Entry \(index) · transparent" : "Entry \(index)"
+        let codes = table.colors[index]
+        entryCodes.stringValue = "\(codes[0]), \(codes[1]), \(codes[2]) · "
+            + String(format: "#%02X%02X%02X", codes[0], codes[1], codes[2])
     }
 
     /// An entry's codes as a colour in `space`, and back (each component rounded to its 8-bit
@@ -146,14 +187,21 @@ final class ColorTableSheetController: NSViewController {
             colorWell.color = Self.color(table.colors[index], in: space)
             return
         }
+        guard codes != table.colors[index] else { return }
         table.colors[index] = codes
         swatches.colors = table.colors
+        transparentPopup.item(at: index + 1)?.image =
+            ColorTableSwatchView.swatchImage(codes, in: space)
+        showEntry(index)
+        preview?.request(table)
     }
 
     @objc private func transparentChanged(_ sender: Any?) {
         let item = transparentPopup.indexOfSelectedItem
         table.transparentIndex = item <= 0 ? nil : item - 1
         swatches.transparentIndex = table.transparentIndex
+        showEntry(swatches.selected)
+        preview?.request(table)
     }
 
     @objc private func loadClicked(_ sender: Any?) {
@@ -174,6 +222,7 @@ final class ColorTableSheetController: NSViewController {
             if purpose == .custom { loaded.transparentIndex = nil }
             table = loaded
             reloadTable(selecting: 0)
+            preview?.request(table)
         } catch {
             NSSound.beep()
             note.stringValue = error.localizedDescription
@@ -204,11 +253,18 @@ final class ColorTableSheetController: NSViewController {
             return
         }
         let table = table
+        colorWell.deactivate()
+        // Waits out a render already running, so its lease has left the registry before the
+        // edit admits; the picture stays on the canvas until the edit has published.
+        preview?.stop()
         dismiss(self)
+        defer { preview?.end() }
         commit(table)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        colorWell.deactivate()
+        preview?.end()
         dismiss(self)
     }
 }
@@ -238,6 +294,19 @@ final class ColorTableSwatchView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("ColorTableSwatchView does not support NSCoder")
+    }
+
+    /// One entry as a 14 pt menu-item swatch: the cell's fill in `space` and its hairline edge.
+    static func swatchImage(_ codes: [UInt8], in space: NSColorSpace) -> NSImage {
+        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            ColorTableSheetController.color(codes, in: space).setFill()
+            rect.fill()
+            DS.borderStrong.setStroke()
+            let edge = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
+            edge.lineWidth = 1
+            edge.stroke()
+            return true
+        }
     }
 
     override var isFlipped: Bool { true }

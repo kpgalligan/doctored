@@ -391,9 +391,9 @@ class AdjustmentSheet: NSViewController {
     /// DOCUMENT's numbers: the well is built in the document's space and
     /// read back through it, so a picked colour converts exactly once and a
     /// re-opened sheet shows the colour it stored. `well` is the well to use
-    /// (a `PickerColorWell` opens the Color Picker; the default the Colors panel).
+    /// (a `PickerColorWell`: the Color Picker).
     func colorRow(
-        _ label: String, hex: String, well: NSColorWell = NSColorWell(frame: .zero),
+        _ label: String, hex: String, well: NSColorWell = PickerColorWell(frame: .zero),
         onChange: @escaping (String) -> Void
     ) -> [NSView] {
         let space = documentColorSpace

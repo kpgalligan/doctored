@@ -46,7 +46,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
     /// The selected diamond's midpoint, 5…95 % of its segment; disabled with
     /// no diamond selected.
     private let midpointField = NSTextField(string: "")
-    private let colorWell = NSColorWell()
+    private let colorWell = PickerColorWell(frame: .zero)
     /// True while the controls are refilled from the model, so the writes
     /// that causes (a colour well sends its action when its colour is set)
     /// are not read back as edits.
@@ -88,7 +88,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
         editor.selectedStop = 0
         editor.onFillChanged = { [weak self] _ in self?.editorChanged() }
         editor.onSelectionChanged = { [weak self] _ in self?.syncStopControls() }
-        editor.onEditColor = { [weak self] _ in self?.colorWell.activate(true) }
+        editor.onEditColor = { [weak self] _ in self?.colorWell.openPicker() }
         editor.onMidpointSelectionChanged = { [weak self] _ in self?.syncStopControls() }
         editor.identifier = NSUserInterfaceItemIdentifier("gradient-stops-ramp")
         editor.translatesAutoresizingMaskIntoConstraints = false
@@ -103,6 +103,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
         midpointField.identifier = NSUserInterfaceItemIdentifier("gradient-midpoint-location")
         colorWell.target = self
         colorWell.action = #selector(colorPicked(_:))
+        colorWell.pickerTitle = "Color Picker (Stop Color)"
         colorWell.identifier = NSUserInterfaceItemIdentifier("gradient-stop-color")
         colorWell.translatesAutoresizingMaskIntoConstraints = false
         GradientPresetRow.fill(presetPopup)
