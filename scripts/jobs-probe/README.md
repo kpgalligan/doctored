@@ -1913,6 +1913,37 @@ CMYK note to name full ink and no ink. "selective color marks" requires no mark 
 edited range alone marked and none at zero, an applied layer and an MCP layer to reopen on their
 first changed range (a range spelled out at zero unmarked), and a loaded payload's range marked.
 
+`command_palette.swift` opens Tools ▸ Command Palette… over a probe main menu (an application
+menu, File, Image with Adjustments, Layer with New Adjustment Layer, Layer Style and Align, Select
+and View) whose every item answers one recorder; the panel is shown at the normal level,
+transparent and off screen, and the main menu and the panel's level, alpha and hiding are put
+back. "palette empty query" requires the empty list to start with New… and hold no
+application-menu command, no row to be selected, Return to run nothing and keep the palette up,
+and Down to select the first row. "palette ranking" requires "auto" and "aut" to list exactly
+Auto Tone, Auto Color and Auto Contrast, "levels" exactly the two Levels… (Image's first), and
+"is" Image Size… then Inverse first. "palette duplicate titles" requires the two Levels… rows to
+read "Levels… — Adjustments" and "Levels… — New Adjustment Layer", the Auto rows to stay
+unqualified, and `displayTitles` to name the whole menu path where two shared titles also share
+their menu. "palette pointer" requires the table to own a mouse-moved tracking area (checked
+before any press, since a plain table's press runs its own tracking loop), synthesized moves to
+select rows 2 and 1, a typed reload and a move to the same point to keep row 0, a press and release
+on row 2 to run Auto Contrast, and a press on row 0 released on row 1 to run nothing.
+"palette recents" requires recents to be off in an automated run, the store (a scratch
+`UserDefaults` suite, removed after) to keep eight paths, the latest first, with no copy, the
+seeded empty list to start Auto Color, Settings…, New… without a second Auto Color or About,
+Down and Return to run Auto Color, and a run from "levels" to record its path first.
+
+`navigator_layout.swift`'s "navigator aspect layout" opens 1200 × 800, 800 × 1200,
+1000 × 1000 and 200 × 1600 documents in transparent off-screen 1280 × 720 pt windows with the
+Navigator shown, and requires the thumbnail view to be the canvas's aspect at the panel's width
+within 1 pt (the 200 × 1600 one shorter, its size label at least 11.5 pt above the panel's foot
+and its thumbnail inside the view), the controls 10 pt under it, the window's content still
+1280 × 720 after every layout, and a 1000 × 1000 `update` to square the view and
+`refreshNavigator` to restore it. "navigator view box" draws a windowless 300 × 200 Navigator
+over a white thumbnail with the view at (100, 50, 100, 80) and requires (20, 20) and (98, 90) to
+be dimmed and grey, (150, 90) white, (101, 90) the marquee's coral, and nothing dimmed with the
+whole canvas in view.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

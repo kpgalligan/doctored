@@ -46,15 +46,24 @@ final class CommandPaletteWindowController: NSWindowController {
 
     private static let hintText = "Only commands that can run right now are listed."
 
+    /// Where the recent commands an empty query lists first are kept
+    /// (`CommandPaletteRecents`); nil under automation, where the palette
+    /// neither reads nor records them. A probe points it at a scratch suite.
+    var recentsDefaults: UserDefaults? = CommandPaletteRecents.isEnabled ? .standard : nil
+
     private let field = NSTextField()
-    private let tableView = NSTableView()
+    private let tableView = CommandPaletteTableView()
     private let scroll = NSScrollView()
     private let hint = NSTextField(labelWithString: CommandPaletteWindowController.hintText)
 
     /// The whole enabled menu, walked when the palette opened.
     private var commands: [CommandPaletteItem] = []
+    /// The recent commands' menu paths, read when the palette opened.
+    private var recentPaths: [String] = []
     /// What the current query matched, in the order they are listed.
     private var rows: [CommandPaletteItem] = []
+    /// The title each row shows (`CommandPalette.displayTitles`).
+    private var rowTitles: [String] = []
 
     private init() {
         // A borderless PANEL. Borderless because a palette is one card and a
@@ -127,10 +136,10 @@ final class CommandPaletteWindowController: NSWindowController {
         tableView.selectionHighlightStyle = .regular
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.target = self
-        // ONE click runs, the way every palette behaves: the row under the
-        // pointer is the row the reader has already chosen.
-        tableView.action = #selector(rowClicked(_:))
+        // ONE click runs: a moving pointer has already selected the row under
+        // it (`CommandPaletteTableView`), so the row a click runs is the row
+        // the reader has already chosen, and the same one Return would run.
+        tableView.onPick = { [weak self] row in self?.pickRow(row) }
 
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = tableView
@@ -221,7 +230,11 @@ final class CommandPaletteWindowController: NSWindowController {
         guard let window = window else { return }
         applyCardColors()
         commands = CommandPalette.commands()
+        recentPaths = recentsDefaults.map(CommandPaletteRecents.paths(in:)) ?? []
         field.stringValue = ""
+        // The card opens wherever it opens, possibly over the pointer: a row
+        // that lands under a pointer that has not moved is not a pick.
+        tableView.restingPointer = NSEvent.mouseLocation
         reload()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
@@ -238,7 +251,8 @@ final class CommandPaletteWindowController: NSWindowController {
     }
 
     private func reload() {
-        rows = CommandPalette.matches(for: field.stringValue, in: commands)
+        rows = CommandPalette.matches(for: field.stringValue, in: commands, recent: recentPaths)
+        rowTitles = CommandPalette.displayTitles(for: rows)
         tableView.reloadData()
         if rows.isEmpty {
             let query = field.stringValue.trimmingCharacters(in: .whitespaces)
@@ -248,7 +262,15 @@ final class CommandPaletteWindowController: NSWindowController {
         } else {
             hint.stringValue = Self.hintText
         }
-        select(0)
+        if CommandPalette.normalize(field.stringValue).isEmpty {
+            // No query, no pick: Return beeps (`runSelected`) until a key or
+            // an arrow says which row is meant, so opening the palette and
+            // pressing Return can never run whatever happens to be first.
+            tableView.deselectAll(nil)
+            if !rows.isEmpty { tableView.scrollRowToVisible(0) }
+        } else {
+            select(0)
+        }
         place()
     }
 
@@ -267,10 +289,9 @@ final class CommandPaletteWindowController: NSWindowController {
 
     // MARK: - Running
 
-    @objc private func rowClicked(_ sender: Any?) {
-        let clicked = tableView.clickedRow
-        guard clicked >= 0, clicked < rows.count else { return }
-        run(rows[clicked])
+    private func pickRow(_ row: Int) {
+        guard row >= 0, row < rows.count else { return }
+        run(rows[row])
     }
 
     private func runSelected() {
@@ -299,7 +320,10 @@ final class CommandPaletteWindowController: NSWindowController {
             return
         }
         dismiss()
-        if !NSApp.sendAction(action, to: item.target, from: item.menuItem) {
+        if NSApp.sendAction(action, to: item.target, from: item.menuItem) {
+            // Only a command that ran is a recent one.
+            if let recentsDefaults { CommandPaletteRecents.record(item.path, in: recentsDefaults) }
+        } else {
             // Nothing in the chain answered — the state changed between the
             // walk and the pick (the document closed under it, say).
             NSSound.beep()
@@ -348,13 +372,13 @@ extension CommandPaletteWindowController: NSTableViewDataSource, NSTableViewDele
     ) -> NSView? {
         guard row < rows.count else { return nil }
         let cell = CommandPaletteRowCellView(frame: .zero)
-        cell.configure(rows[row])
+        cell.configure(rows[row], title: row < rowTitles.count ? rowTitles[row] : rows[row].title)
         return cell
     }
 
     /// The layers panel's row view, for its selection treatment: the accent
     /// ring and fill the rest of the app draws, rather than the system's
-    /// inverting highlight (which would fight the row's own faint path line).
+    /// inverting highlight (which would fight the row's own muted path line).
     /// Depth 0 draws no nesting guides.
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         LayerRowView(frame: .zero)
@@ -395,7 +419,9 @@ private final class CommandPaletteRowCellView: NSView {
         title.textColor = DS.textStrong
         title.lineBreakMode = .byTruncatingTail
         path.font = DS.mono(10)
-        path.textColor = DS.textFaint
+        // Muted, not faint: the path is what tells two commands of one name
+        // apart, so it has to read at a glance.
+        path.textColor = DS.textMuted
         path.lineBreakMode = .byTruncatingHead
         shortcut.font = DS.mono(11)
         shortcut.textColor = DS.textMuted
@@ -428,8 +454,10 @@ private final class CommandPaletteRowCellView: NSView {
         fatalError("CommandPaletteRowCellView does not support NSCoder")
     }
 
-    func configure(_ item: CommandPaletteItem) {
-        title.stringValue = item.title
+    /// `title` is the row's shown title (`CommandPalette.displayTitles`),
+    /// which names the menu when another row shares the command's own.
+    func configure(_ item: CommandPaletteItem, title: String) {
+        self.title.stringValue = title
         path.stringValue = item.path
         shortcut.stringValue = item.shortcut
     }

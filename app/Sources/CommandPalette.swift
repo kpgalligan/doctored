@@ -17,7 +17,12 @@ import AppKit
 struct CommandPaletteItem {
     /// The leaf title, exactly as the menu spells it — `Levels…`.
     let title: String
-    /// The whole path to it, for the row's second line and for rank 4 —
+    /// The titles of the menus above it, outermost first — `["Image",
+    /// "Adjustments"]`. The last one is what tells two rows of the same
+    /// title apart (`CommandPalette.displayTitles`).
+    let parents: [String]
+    /// The whole path to it, for the row's second line, for rank 4 and as
+    /// the key a recent command is remembered by —
     /// `Image ▸ Adjustments ▸ Levels…`.
     let path: String
     /// The item's key equivalent as a person reads it (`⇧⌘K`), empty when it
@@ -33,14 +38,24 @@ struct CommandPaletteItem {
     /// would lie to them. Menu items live as long as the app, and the list is
     /// rebuilt on every open, so holding one costs nothing.
     let menuItem: NSMenuItem
+    /// True for a command reached through the main menu's FIRST item, the
+    /// application menu (About, Settings…, Hide, Quit). An empty query does
+    /// not list them: they are what a person least often reaches for from a
+    /// palette, and Return on a list that started with About would open it.
+    let inAppMenu: Bool
 
     /// `title` and `path` normalised once, at walk time, so a keystroke costs
     /// only the comparison and never the normalisation.
     let normalizedTitle: String
+    /// Where each of the title's words starts in `normalizedTitle`, as
+    /// ascending Character offsets. Normalising drops the spaces, so the
+    /// word boundaries are kept here, read from the raw title, for rank 3.
+    let titleWordStarts: [Int]
     let normalizedPath: String
 
-    /// The same two strings with `&` read as the WORD "and", for the items
-    /// that contain one; nil for the rest, which is nearly all of them.
+    /// The same two strings, and the title's word starts, with `&` read as
+    /// the WORD "and", for the items that contain one; nil for the rest,
+    /// which is nearly all of them.
     ///
     /// A query is scored against both forms and keeps the better score, so
     /// "Black & White…" answers to `blackwhite` (the `&` dropped, which is
@@ -49,10 +64,44 @@ struct CommandPaletteItem {
     /// cannot do both: dropping the `&` makes the candidate SHORTER than the
     /// spoken query, and no band of `score` can match a needle longer than
     /// its haystack.
-    let expanded: (title: String, path: String)?
+    let expanded: (title: String, path: String, titleWordStarts: [Int])?
+
+    init(title: String, parents: [String], shortcut: String, order: Int, menuItem: NSMenuItem,
+         inAppMenu: Bool = false) {
+        self.title = title
+        self.parents = parents
+        let path = (parents + [title]).joined(separator: " ▸ ")
+        self.path = path
+        self.shortcut = shortcut
+        self.order = order
+        self.menuItem = menuItem
+        self.inAppMenu = inAppMenu
+        let plain = CommandPalette.normalizeMarkingWordStarts(title)
+        normalizedTitle = plain.text
+        titleWordStarts = plain.wordStarts
+        normalizedPath = CommandPalette.normalize(path)
+        if path.contains("&") {
+            let spoken = CommandPalette.normalizeMarkingWordStarts(
+                title, readingAmpersandAsAnd: true)
+            expanded = (
+                title: spoken.text,
+                path: CommandPalette.normalize(path, readingAmpersandAsAnd: true),
+                titleWordStarts: spoken.wordStarts)
+        } else {
+            expanded = nil
+        }
+    }
 
     var action: Selector? { menuItem.action }
     var target: AnyObject? { menuItem.target }
+}
+
+/// How one candidate matched a query: which of `CommandPalette.score`'s four
+/// bands, and the score inside it that orders the list.
+struct CommandPaletteScore: Equatable {
+    enum Band: Int { case titlePrefix = 1, titleSubstring, titleLetters, pathLetters }
+    let band: Band
+    let value: Int
 }
 
 enum CommandPalette {
@@ -82,12 +131,21 @@ enum CommandPalette {
     static func commands() -> [CommandPaletteItem] {
         var out: [CommandPaletteItem] = []
         guard let main = NSApp.mainMenu else { return out }
-        collect(main, path: [], into: &out, depth: 0)
+        main.update()
+        // The menu bar holds only menus. Its FIRST item is always the
+        // application menu, whatever it is titled, so that is how its
+        // commands are marked (`CommandPaletteItem.inAppMenu`).
+        for (index, item) in main.items.enumerated() {
+            if item.isSeparatorItem || item.isHidden { continue }
+            guard let submenu = item.submenu else { continue }
+            collect(submenu, parents: [item.title], inAppMenu: index == 0, into: &out, depth: 1)
+        }
         return out
     }
 
     private static func collect(
-        _ menu: NSMenu, path: [String], into out: inout [CommandPaletteItem], depth: Int
+        _ menu: NSMenu, parents: [String], inAppMenu: Bool,
+        into out: inout [CommandPaletteItem], depth: Int
     ) {
         guard depth < maxDepth else { return }
         menu.update()
@@ -101,25 +159,18 @@ enum CommandPalette {
                 // Recurse WITHOUT testing the parent's own enabled state:
                 // AppKit derives a submenu parent's state from its children,
                 // and the children are what this is after.
-                collect(submenu, path: path + [item.title], into: &out, depth: depth + 1)
+                collect(submenu, parents: parents + [item.title], inAppMenu: inAppMenu,
+                        into: &out, depth: depth + 1)
                 continue
             }
             guard item.isEnabled, let action = item.action, !item.title.isEmpty else { continue }
             // The palette itself is not one of its own rows: picking it from
             // the palette would re-open the palette that is already open.
             guard action != #selector(AppDelegate.showCommandPalette(_:)) else { continue }
-            let full = (path + [item.title]).joined(separator: " ▸ ")
             out.append(
                 CommandPaletteItem(
-                    title: item.title, path: full, shortcut: shortcutText(for: item),
-                    order: out.count, menuItem: item,
-                    normalizedTitle: normalize(item.title), normalizedPath: normalize(full),
-                    expanded: full.contains("&")
-                        ? (
-                            title: normalize(item.title, readingAmpersandAsAnd: true),
-                            path: normalize(full, readingAmpersandAsAnd: true)
-                        )
-                        : nil))
+                    title: item.title, parents: parents, shortcut: shortcutText(for: item),
+                    order: out.count, menuItem: item, inAppMenu: inAppMenu))
         }
     }
 
@@ -127,35 +178,51 @@ enum CommandPalette {
 
     /// The rows a query earns, best first, capped at `limit`.
     ///
-    /// An EMPTY query lists the first `limit` commands in menu order rather
-    /// than running them through the scorer. Under the rules below an empty
-    /// query is a prefix of every title and would score `1000 − title.count`,
-    /// i.e. it would rank the app's commands by how short their names are —
-    /// a meaningless list. Menu order is the honest answer to "show me what
-    /// is here".
+    /// An EMPTY query lists the commands in `recent` first, in that order
+    /// (menu paths, most recent first; a path no command has any more is
+    /// skipped), then every other command in menu order except the
+    /// application menu's (`CommandPaletteItem.inAppMenu`). It is not run
+    /// through the scorer: under the rules below an empty query is a prefix
+    /// of every title and would rank the app's commands by how short their
+    /// names are, a meaningless list. What was run lately is the likeliest
+    /// next pick, and menu order is the honest answer to "show me what is
+    /// here"; About, Hide and Quit are left out because nobody opens a
+    /// palette for them.
+    ///
+    /// A typed query that some title starts or contains (rank 1 or 2) lists
+    /// only those: once a title holds the query, a title that merely has its
+    /// letters scattered through it is noise, not a candidate.
     static func matches(
-        for query: String, in items: [CommandPaletteItem], limit: Int = maxRows
+        for query: String, in items: [CommandPaletteItem], recent: [String] = [],
+        limit: Int = maxRows
     ) -> [CommandPaletteItem] {
         let needle = normalize(query)
-        guard !needle.isEmpty else { return Array(items.prefix(limit)) }
-        var scored: [(item: CommandPaletteItem, score: Int)] = []
+        guard !needle.isEmpty else { return recentFirst(items, recent: recent, limit: limit) }
+        var scored: [(item: CommandPaletteItem, score: CommandPaletteScore)] = []
         for item in items {
             var best = score(
-                query: needle, title: item.normalizedTitle, path: item.normalizedPath)
+                query: needle, title: item.normalizedTitle,
+                titleWordStarts: item.titleWordStarts, path: item.normalizedPath)
             // The `&`-as-"and" spelling, for the handful of titles that have
             // one: the better of the two scores wins, so neither spelling
             // costs the other a rank.
             if let expanded = item.expanded,
                let alternate = score(
-                query: needle, title: expanded.title, path: expanded.path)
+                query: needle, title: expanded.title,
+                titleWordStarts: expanded.titleWordStarts, path: expanded.path),
+               alternate.value > (best?.value ?? Int.min)
             {
-                best = max(best ?? alternate, alternate)
+                best = alternate
             }
             guard let score = best else { continue }
             scored.append((item: item, score: score))
         }
+        let holdsQuery: Set<CommandPaletteScore.Band> = [.titlePrefix, .titleSubstring]
+        if scored.contains(where: { holdsQuery.contains($0.score.band) }) {
+            scored.removeAll { !holdsQuery.contains($0.score.band) }
+        }
         scored.sort { left, right in
-            if left.score != right.score { return left.score > right.score }
+            if left.score.value != right.score.value { return left.score.value > right.score.value }
             // A shorter title matched by the same amount is the more specific
             // command ("Crop" over "Crop to Selection"), and menu order is the
             // last word so the ordering is total and stable.
@@ -167,10 +234,32 @@ enum CommandPalette {
         return scored.prefix(limit).map { $0.item }
     }
 
+    /// The empty query's list (`matches`): the recent commands, then every
+    /// other command outside the application menu, in menu order.
+    private static func recentFirst(
+        _ items: [CommandPaletteItem], recent: [String], limit: Int
+    ) -> [CommandPaletteItem] {
+        var out: [CommandPaletteItem] = []
+        var listed = Set<Int>()
+        for path in recent where out.count < limit {
+            guard let index = items.firstIndex(where: { $0.path == path }),
+                  !listed.contains(index) else { continue }
+            out.append(items[index])
+            listed.insert(index)
+        }
+        for index in items.indices where out.count < limit {
+            guard !listed.contains(index), !items[index].inAppMenu else { continue }
+            out.append(items[index])
+        }
+        return out
+    }
+
     /// The score for one candidate, or nil when it does not match at all.
     ///
-    /// All three arguments are already `normalize`d — that is what makes this
-    /// a pure function over strings and what keeps a keystroke cheap.
+    /// `query`, `title` and `path` are already `normalize`d, and
+    /// `titleWordStarts` are the title's word starts in it — that is what
+    /// makes this a pure function over strings and what keeps a keystroke
+    /// cheap.
     ///
     /// The four bands, strongest first:
     ///
@@ -178,34 +267,121 @@ enum CommandPalette {
     /// |---|---|---|
     /// | 1 | the query STARTS the title | `1000 − title.count` |
     /// | 2 | the query is inside the title | `800 − offset` |
-    /// | 3 | its letters appear in order in the title | `500 − slack − first` |
+    /// | 3 | its letters in order in the title | best `500 + 25 × hits − slack − first` |
     /// | 4 | …in order in the full path | `200 − slack` |
     ///
-    /// where `slack` is `span − query.count`: how much filler the letters had
-    /// to jump over.
+    /// where `slack` is `span − query.count`, how much filler the letters had
+    /// to jump over, and `hits` is how many of the query's letters land on
+    /// the start of one of the title's words. Rank 3 takes the best of every
+    /// way the letters can be placed in order; rank 4 the earliest.
     ///
     /// The bands are 200 apart so a weaker kind of match essentially never
     /// outranks a stronger one; the arithmetic inside a band is what orders
     /// it — a shorter title wins a prefix tie ("Crop" before "Crop to
-    /// Selection"), an earlier hit wins a substring tie, and a tighter, earlier
-    /// run of letters wins a subsequence tie. They can only overlap for a
-    /// pathologically long menu title, and the sort is by score either way.
-    static func score(query: String, title: String, path: String) -> Int? {
-        // `matches` never asks with an empty query — it lists menu order
-        // instead — but a scorer that answered nil for one would be lying:
-        // everything matches nothing.
-        guard !query.isEmpty else { return 0 }
+    /// Selection"), an earlier hit wins a substring tie, and letters on word
+    /// starts, then a tighter, earlier run, win a subsequence tie ("is" puts
+    /// Image Size… above Inverse). `matches` lists ranks 3 and 4 only when no
+    /// candidate reached rank 1 or 2.
+    static func score(
+        query: String, title: String, titleWordStarts: [Int], path: String
+    ) -> CommandPaletteScore? {
+        // `matches` never asks with an empty query — it lists the recent and
+        // menu-order commands instead — but a scorer that answered nil for
+        // one would be lying: everything matches nothing.
+        guard !query.isEmpty else { return CommandPaletteScore(band: .titlePrefix, value: 0) }
         let needle = Array(query)
         let titleChars = Array(title)
-        if title.hasPrefix(query) { return 1000 - titleChars.count }
-        if let offset = firstOccurrence(of: needle, in: titleChars) { return 800 - offset }
-        if let run = subsequence(of: needle, in: titleChars) {
-            return 500 - (run.span - needle.count) - run.first
+        if title.hasPrefix(query) {
+            return CommandPaletteScore(band: .titlePrefix, value: 1000 - titleChars.count)
+        }
+        if let offset = firstOccurrence(of: needle, in: titleChars) {
+            return CommandPaletteScore(band: .titleSubstring, value: 800 - offset)
+        }
+        if let value = lettersScore(of: needle, in: titleChars, wordStarts: titleWordStarts) {
+            return CommandPaletteScore(band: .titleLetters, value: value)
         }
         if let run = subsequence(of: needle, in: Array(path)) {
-            return 200 - (run.span - needle.count)
+            return CommandPaletteScore(band: .pathLetters, value: 200 - (run.span - needle.count))
         }
         return nil
+    }
+
+    /// What one of the query's letters earns in rank 3 by landing on the
+    /// start of a title's word. A person types a command's initials ("is"
+    /// for Image Size…) far more often than letters from inside its words,
+    /// so a word-start letter must outweigh the characters it skips to get
+    /// there: 25 is longer than nearly every word in a menu title, so a
+    /// placement on two initials beats a tighter one on one. Rank 3 never
+    /// has to stay below rank 2's 800, because `matches` drops rank 3
+    /// whenever a title holds the query.
+    private static let wordStartWeight = 25
+
+    /// Rank 3's score: the best `500 + wordStartWeight × hits − (last −
+    /// (query.count − 1))` over every placement of `needle`'s characters in
+    /// order in `title`, where `last` is the last one's index (`last −
+    /// (query.count − 1)` is `slack + first`). Nil when the letters are not
+    /// all there in order.
+    ///
+    /// One pass per query character: `best[i]` is the most word-start hits a
+    /// placement of the characters so far can have with the current one at
+    /// `i`, and the running maximum over earlier indices carries it forward.
+    /// The penalty depends only on `last`, so the answer is the best of
+    /// `best[i] − i` at the end. A title is a few dozen characters and a
+    /// query a few, so this is a few hundred steps.
+    private static func lettersScore(
+        of needle: [Character], in title: [Character], wordStarts: [Int]
+    ) -> Int? {
+        guard !needle.isEmpty, needle.count <= title.count else { return nil }
+        var isStart = [Bool](repeating: false, count: title.count)
+        for start in wordStarts where start >= 0 && start < title.count { isStart[start] = true }
+        let none = Int.min
+        var best = title.indices.map { index -> Int in
+            guard title[index] == needle[0] else { return none }
+            return isStart[index] ? wordStartWeight : 0
+        }
+        for character in needle.dropFirst() {
+            var next = [Int](repeating: none, count: title.count)
+            var before = none
+            for index in title.indices {
+                if before != none, title[index] == character {
+                    next[index] = before + (isStart[index] ? wordStartWeight : 0)
+                }
+                before = max(before, best[index])
+            }
+            best = next
+        }
+        var answer: Int?
+        for index in title.indices where best[index] != none {
+            let value = 500 + best[index] - (index - (needle.count - 1))
+            answer = max(answer ?? value, value)
+        }
+        return answer
+    }
+
+    /// The titles the rows show: a title that two or more of `rows` share
+    /// gets the menu it sits in after a dash ("Levels… — Adjustments",
+    /// "Levels… — New Adjustment Layer"), and where two of those also share
+    /// that menu, the whole menu path above it ("Levels… — Image ▸
+    /// Adjustments"). A unique title, and a row with no menu above it, is
+    /// shown as it is. The path line under each row says the same thing,
+    /// but in small 10 pt type a reader skims past.
+    static func displayTitles(for rows: [CommandPaletteItem]) -> [String] {
+        var titles: [String: Int] = [:]
+        var menus: [String: Int] = [:]
+        func menuKey(_ row: CommandPaletteItem) -> String? {
+            row.parents.last.map { row.title + "\u{0}" + $0 }
+        }
+        for row in rows { titles[row.title, default: 0] += 1 }
+        for row in rows where titles[row.title, default: 0] > 1 {
+            if let key = menuKey(row) { menus[key, default: 0] += 1 }
+        }
+        return rows.map { row in
+            guard titles[row.title, default: 0] > 1, let key = menuKey(row),
+                  let parent = row.parents.last else { return row.title }
+            let qualifier =
+                menus[key, default: 0] > 1 ? row.parents.joined(separator: " ▸ ") : parent
+            return "\(row.title) — \(qualifier)"
+        }
     }
 
     /// Lower-cased, whitespace removed, and the three characters menus use as
@@ -220,17 +396,43 @@ enum CommandPalette {
     /// the plain way: a typed `&` and a typed "and" then land on the two
     /// candidates respectively, and each finds its own.
     static func normalize(_ text: String, readingAmpersandAsAnd: Bool = false) -> String {
-        var out = ""
+        normalizeMarkingWordStarts(text, readingAmpersandAsAnd: readingAmpersandAsAnd).text
+    }
+
+    /// `normalize`, plus where each word starts in its result, as Character
+    /// offsets. A word starts at the first character a letter or digit
+    /// writes when the raw character before it is absent or neither (a
+    /// space, a slash, a dash), and at the `a` of an "and" written for a `&`.
+    /// Each character is lower-cased on its own, so every offset is known as
+    /// it is written.
+    static func normalizeMarkingWordStarts(
+        _ text: String, readingAmpersandAsAnd: Bool = false
+    ) -> (text: String, wordStarts: [Int]) {
+        var out: [Character] = []
         out.reserveCapacity(text.count)
-        for character in text.lowercased() where !character.isWhitespace {
-            if character == "&" {
-                if readingAmpersandAsAnd { out += "and" }
+        var starts: [Int] = []
+        var previous: Character?
+        for raw in text {
+            defer { previous = raw }
+            if raw == "&" {
+                if readingAmpersandAsAnd {
+                    starts.append(out.count)
+                    out.append(contentsOf: "and")
+                }
                 continue
             }
-            guard !stripped.contains(character) else { continue }
-            out.append(character)
+            let isWordCharacter = raw.isLetter || raw.isNumber
+            let startsWord =
+                isWordCharacter && !(previous.map { $0.isLetter || $0.isNumber } ?? false)
+            var wrote = false
+            for character in raw.lowercased()
+            where !character.isWhitespace && !stripped.contains(character) {
+                if startsWord && !wrote { starts.append(out.count) }
+                out.append(character)
+                wrote = true
+            }
         }
-        return out
+        return (text: String(out), wordStarts: starts)
     }
 
     private static let stripped: Set<Character> = ["…", "▸", "&"]

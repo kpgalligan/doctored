@@ -3,8 +3,8 @@ import AppKit
 /// Design tokens. Chrome colors come from the semantic AppKit system palette
 /// so the app matches the OS in both appearances — an image editor's chrome
 /// should stay neutral. The only fixed colors are the two brand inks (the
-/// canvas marks `marquee` strokes and the few overlays listed at the inks)
-/// and the transparency checkerboard; fonts remain the
+/// canvas marks `marquee` strokes and the few overlays listed at the inks),
+/// the transparency checkerboard and the Navigator's veil; fonts remain the
 /// vendored Balopy faces. The chrome is square: every chrome radius token
 /// below is 0, so controls, rows, fields and panels draw with sharp corners.
 enum DS {
@@ -47,6 +47,11 @@ enum DS {
     /// outlines and their vertex dots, the Patch tool's outline, the gradient
     /// drag line and its endpoints, and the Navigator's view rectangle.
     static var marquee: NSColor { coral.withAlphaComponent(0.9) }
+
+    /// The Navigator's veil over the thumbnail outside its view box: black at
+    /// 0.4 dims the part the window is not showing enough that the box reads
+    /// at a glance, while the picture under the veil stays recognisable.
+    static let navigatorVeil = NSColor(white: 0, alpha: 0.4)
 
     /// Neutral checkerboard for transparency, constant across appearances so
     /// transparent pixels always read against the same reference.

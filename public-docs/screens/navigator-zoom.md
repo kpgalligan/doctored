@@ -16,14 +16,15 @@ clouds, with a chimney and the dark slope of a roof at the bottom, and the zoom 
 left reads 200%. The options bar holds Fit, 100% and Fill buttons, a Zoom field at 200%, Scrubby
 zoom, off, Rulers and Guides, both on, and the pixel grid pop-up set to Auto. On the right, the
 Navigator tab is open, with a red-orange rectangle on its thumbnail marking the part of the photo
-in view.
+in view and the rest of the thumbnail dimmed.
 
 ## navigator
 
 The Navigator tab: a thumbnail of the whole photo, dark rooftops against a cloudy sky with the sun
 near the middle, and a red-orange rectangle around the sun and the roof below it marking the part
-shown in the window. Under the thumbnail are a zoom slider, a field reading 200% and a Fit button,
-then the document's size, 2048 × 1366 px.
+shown in the window, the thumbnail outside it dimmed. Right under the thumbnail are a zoom slider,
+a field reading 200% and a Fit button, then the document's size, 2048 × 1366 px; the panel is
+empty below them.
 
 ## options
 

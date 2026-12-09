@@ -107,12 +107,29 @@ final class NavigatorView: NSView {
             DS.chromeBackground.setFill()
             imageRect.fill()
         }
+        // The veil: the thumbnail outside the view box dimmed, so the box is
+        // found by the bright part of the picture as much as by its line.
+        // None when the box covers the whole thumbnail (the window shows the
+        // whole canvas), where there is nothing outside it to dim.
+        if !proxyRect.isEmpty, !proxyRect.insetBy(dx: -0.5, dy: -0.5).contains(imageRect) {
+            let veil = NSBezierPath(rect: imageRect)
+            veil.append(NSBezierPath(rect: proxyRect))
+            veil.windingRule = .evenOdd
+            DS.navigatorVeil.setFill()
+            veil.fill()
+        }
         DS.border.setStroke()
         NSBezierPath(rect: imageRect.insetBy(dx: 0.5, dy: 0.5)).stroke()
         guard !proxyRect.isEmpty else { return }
+        // 2 pt, drawn INSIDE the box (its path inset by half the width), so
+        // the line never covers the dimmed part and a box at the thumbnail's
+        // edge is not clipped to half a line. A box too small to inset is
+        // stroked on its own edge.
         DS.marquee.setStroke()
-        let outline = NSBezierPath(rect: proxyRect.insetBy(dx: 0.5, dy: 0.5))
-        outline.lineWidth = 1
+        let box = proxyRect.width >= 4 && proxyRect.height >= 4
+            ? proxyRect.insetBy(dx: 1, dy: 1) : proxyRect
+        let outline = NSBezierPath(rect: box)
+        outline.lineWidth = 2
         outline.stroke()
     }
 
@@ -204,6 +221,21 @@ final class NavigatorPanelViewController: NSViewController {
     private static let minimumZoom: CGFloat = 0.02
     private static let maximumZoom: CGFloat = 32
 
+    /// The thumbnail view's height is its width times the canvas's aspect at
+    /// this priority, so the thumbnail sits right above its controls and the
+    /// space left goes below them. It must stay under `.windowSizeStayPut`
+    /// (500) and `.dragThatCanResizeWindow` (510): the panel's root is pinned
+    /// between the options bar and the status bar, so its height IS the
+    /// editor window's, and that holds while the tab is hidden too. Below
+    /// both, the window's own height and a person's drag win, and a tall
+    /// canvas is capped by the panel instead of growing the window or setting
+    /// its minimum height. The panel's width is a required constant
+    /// (`panelWidthConstraint`), so a capped aspect never narrows the panel.
+    private static let aspectPriority = NSLayoutConstraint.Priority(rawValue: 490)
+    private var aspectConstraint: NSLayoutConstraint?
+    /// The canvas's height over its width, as `aspectConstraint` holds it.
+    private var thumbnailAspect: CGFloat = 2.0 / 3.0
+
     init() {
         super.init(nibName: nil, bundle: nil)
     }
@@ -269,6 +301,8 @@ final class NavigatorPanelViewController: NSViewController {
         root.addSubview(controls)
         root.addSubview(sizeLabel)
         sizeLabel.translatesAutoresizingMaskIntoConstraints = false
+        let aspect = makeAspectConstraint(thumbnailAspect)
+        aspectConstraint = aspect
 
         NSLayoutConstraint.activate([
             tabs.topAnchor.constraint(equalTo: root.topAnchor),
@@ -280,6 +314,7 @@ final class NavigatorPanelViewController: NSViewController {
             navigatorView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             navigatorView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             navigatorView.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -10),
+            aspect,
 
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             controls.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
@@ -289,9 +324,31 @@ final class NavigatorPanelViewController: NSViewController {
 
             sizeLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             sizeLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            sizeLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+            // At most: the empty space under a short thumbnail goes here.
+            sizeLabel.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -12),
         ])
         view = root
+    }
+
+    /// `navigatorView`'s height as `aspect` times its width, at `aspectPriority`.
+    private func makeAspectConstraint(_ aspect: CGFloat) -> NSLayoutConstraint {
+        let constraint = navigatorView.heightAnchor.constraint(
+            equalTo: navigatorView.widthAnchor, multiplier: aspect)
+        constraint.priority = Self.aspectPriority
+        return constraint
+    }
+
+    /// Follows the canvas's aspect, replacing the constraint only when it
+    /// changes. An empty canvas keeps the last one.
+    private func applyAspect(of canvasSize: CGSize) {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+        let aspect = canvasSize.height / canvasSize.width
+        guard aspect != thumbnailAspect else { return }
+        thumbnailAspect = aspect
+        aspectConstraint?.isActive = false
+        let constraint = makeAspectConstraint(aspect)
+        constraint.isActive = true
+        aspectConstraint = constraint
     }
 
     // MARK: - Refresh
@@ -310,6 +367,7 @@ final class NavigatorPanelViewController: NSViewController {
             thumbnail = nil
             thumbnailSource = nil
         }
+        applyAspect(of: canvasSize)
         navigatorView.update(thumbnail: thumbnail, canvasSize: canvasSize, visible: visible)
         let percent = Int((Double(zoom) * 100).rounded())
         shownPercent = percent

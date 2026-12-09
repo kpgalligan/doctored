@@ -738,6 +738,16 @@ do {
         ("color range preview", verifyColorRangePreview),
         ("color range remove sample", verifyColorRangeRemoveSample),
         ("canvas checkerboard seams", verifyCanvasCheckerboardSeams),
+        // The Command Palette's empty list, ranking, shared titles, pointer and recent commands
+        // (command_palette.swift); the Navigator's thumbnail height and view box
+        // (navigator_layout.swift).
+        ("palette empty query", verifyPaletteEmptyQuery),
+        ("palette ranking", verifyPaletteRanking),
+        ("palette duplicate titles", verifyPaletteDuplicateTitles),
+        ("palette pointer", verifyPalettePointer),
+        ("palette recents", verifyPaletteRecents),
+        ("navigator aspect layout", verifyNavigatorAspectLayout),
+        ("navigator view box", verifyNavigatorViewBox),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

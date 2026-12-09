@@ -15,9 +15,11 @@ No explainer graphic: the canvas and the Navigator explain themselves. The paths
   of at least 4 pt draws a box and fits the window to it (zoomToRect, NSScrollView
   magnify(toFit:)). Scrubby zoom, off by default, would scrub instead; the story leaves it off.
 - The Navigator, the right panel's fifth tab (NavigatorPanelViewController; View > Navigator,
-  ⌃⌘N): the whole photo, aspect-fit and centred in NavigatorView (`navigator.view`, 280 x 541
-  pt at the take's size, so the 280 x 187 thumbnail floats in its middle), with a 1 pt coral box
-  (DS.marquee) for the part the window shows. A press inside the box grabs it and a drag pans
+  ⌃⌘N): the whole photo in NavigatorView (`navigator.view`), which takes the photo's aspect at
+  the panel's width (280 x 187 pt at the take's size, by arithmetic from the 280 pt panel and the
+  photo's 3:2) with its controls right under it and the panel's empty space below them. A 2 pt
+  coral box (DS.marquee), drawn inside its edge, marks the part the window shows, and the rest of
+  the thumbnail is dimmed (DS.navigatorVeil). A press inside the box grabs it and a drag pans
   the window with it (EditorViewController.navigatorDidCenter -> scrollCanvasCenter); a press
   outside centres there. Under it, a log2 zoom slider (`navigator.zoom.slider`, 2 % to 3200 %:
   its value is log2 of the zoom, 155 pt wide, about 13 pt a doubling), a percentage field
@@ -45,18 +47,19 @@ set_view took 0.01-0.07 s for every state below, so no beat waits for work. Ever
   hikers filling the window from their heads to the grass.
 - Beat 3: the box is then 38 x 26 pt on the thumbnail; the drag carries its middle from the
   hikers to the peak (1920, 600), 80 pt left and 120 pt up, and the window shows the summit and
-  the glacier at 1.35. A focus zoom keeps the 1 pt box legible at 1080p.
+  the glacier at 1.35. A focus zoom keeps the 2 pt box legible at 1080p.
 - Beat 4: the slider to log2(0.33) (about 26 pt of travel) zooms out round the peak (the clip
   view holds the centre down at y 938, so the view shows the whole range), ⌘1 shows the cliffs
   and the glacier below the summit at 100 %, and the Navigator's Fit the whole photo again.
 
 The Navigator's box is pressed and dragged through `{"navigator": [x, y]}`, a photo pixel on
-the thumbnail mapped through NavigatorView.imageRect (DV-23), so it holds whatever height the
-panel gives the view (280 x 541 pt at the take's 1280 x 720 pt of content, measured).
+the thumbnail mapped through NavigatorView.imageRect (DV-23), so it holds whatever size the
+panel gives the view (280 x 187 pt at the take's 1280 x 720 pt of content, by arithmetic; a
+taller photo is capped by the panel's height).
 
 Layout: the default 1280 x 720 pt. Captions sit at the top of the well (CAPTION), clear of the
-zoom HUD at the bottom left, the hikers at the lower right and the Navigator's controls at the
-bottom right; the default bar spans the Navigator panel.
+zoom HUD at the bottom left, the hikers at the lower right and the Navigator panel at the right,
+whose controls sit right under its thumbnail; the default bar spans the Navigator panel.
 """
 
 PHOTO_W, PHOTO_H = 4896, 3264
@@ -139,7 +142,7 @@ def beats(width, height):
         {
             "name": "The Navigator",
             "zoom": False,
-            # The box is a 1 pt line on a 280 pt thumbnail: zoomed, it reads at 1080p.
+            # The box is a 2 pt line on a 280 pt thumbnail: zoomed, it reads at 1080p.
             "focus": {"scale": 1.3, "beats": 1, "on": "presses"},
             "say": "In the Navigator tab, a box marks what the window shows. Drag it, and the "
                    "window follows, up to the peak.",

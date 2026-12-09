@@ -76,6 +76,12 @@ library.
 - **Percentage field (2026-12)** — Return commits a value typed since the field took focus and hands the keyboard
   to the window; Escape restores; Tab or a click away commits a typed value and nothing when nothing was typed;
   the field follows every later zoom, one made while it has focus included.
+- **Command palette (2026-12)** — an empty query lists up to 8 recent commands by menu path (`CommandPaletteRecents`,
+  off under `AutomationLaunch`), then every command but the app menu's, with no row selected; a title holding the
+  query drops letter-only matches, whose rank weights word starts; shared titles name their menu; hover selects.
+- **Navigator thumbnail and box (2026-12)** — the view's height is its width × the canvas aspect at priority 490,
+  under `.windowSizeStayPut` and `.dragThatCanResizeWindow` (the panel's height is the window's), so a tall canvas is
+  capped, never growing the window; the controls sit under it; the box is 2 pt inside its edge over a 0.4 black veil.
 - **Draggable right panel**: `DS.panelWidthRange` 240…560, `ViewToolOptions.panelWidth` (default 304),
   `PanelDividerView` (7 pt grab band, 1 px line at x=3, added last to hit-test first). One
   `panelWidthConstraint` drives all tabs; `applyViewChrome()` is the single change path.

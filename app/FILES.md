@@ -450,6 +450,8 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+RepeatLast.swift` — Filters ▸ Repeat Last Filter (⌃F): re-run the last destructive filter or adjustment with the same parameters.
 - `CommandPalette.swift` — the command palette's model: a runnable command, the list (a walk of `NSApp.mainMenu`) and how a query is scored.
 - `CommandPaletteWindowController.swift` — Tools ▸ Command Palette… (⌘F): fuzzy-search every enabled menu command and run it.
+- `CommandPaletteRecents.swift` — the palette's recent commands by menu path (`UserDefaults`, at most 8; never read or written under automation).
+- `CommandPaletteTableView.swift` — the palette's list: a moving pointer selects the row under it, a press and release on one row picks it.
 - `LayerReorder.swift` — the panel's multi-row drag arithmetic as pure statics, because `reorder_layers` runs the same chain.
 - `SelectedAdjustment.swift` / `AgentServer+SelectedAdjustment.swift` — native destructive tone/spatial requests and Auto analysis, sharing the previews' source/selection capture and one publication.
 - `FineToneControls.swift` / `FineCurveControls.swift` — normalized/native-code entry without reducing parameters to byte steps.
