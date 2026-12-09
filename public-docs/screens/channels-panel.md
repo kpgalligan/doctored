@@ -30,4 +30,4 @@ Sky, each marked 50% masked. Rooftops is the edit target: its row is selected, i
 bold, a blue ring surrounds its thumbnail of a black sky over white rooftops, and its eye is on.
 Sky's thumbnail is the reverse, and its eye is off. Along the bottom are buttons to load a channel
 as a selection, save the selection as a channel (dimmed), add a channel and delete one, and the
-count reads 2 channels.
+count reads 2 alpha channels.

@@ -58,4 +58,21 @@ extension AgentServer {
         }
         return .explicit(choice, fingerprint: fingerprint)
     }
+
+    /// The note `open_document` carries when a TIFF that holds layers opened flat because no
+    /// `psd_mode` was passed (`psdOpenRequest`'s `.refuse`), and the way to its layers.
+    static let layeredTIFFNote = "This TIFF holds layers and opened flat, as its composite: to open "
+        + "its layers, close it, call inspect_psd, then open_document with psd_mode layers and "
+        + "inspect_psd's source_fingerprint as psd_fingerprint."
+
+    /// `open_document`'s disclosure of a layered TIFF opened flat, for the new-open and the
+    /// already-open replies alike: `layered_tiff` true and `layeredTIFFNote` when no `psd_mode`
+    /// was passed, the document has no PSD import and the file is a TIFF with layers; else
+    /// nothing. The flat open itself does not change.
+    func layeredTIFFDisclosure(_ arguments: [String: Any], url: URL,
+                               document: ImageDocument) -> [String: Any] {
+        guard arguments["psd_mode"] == nil, document.psdImport == nil,
+              !ImageDocument.isPSD(at: url), ImageDocument.isLayeredTIFF(at: url) else { return [:] }
+        return ["layered_tiff": true, "layered_tiff_note": Self.layeredTIFFNote]
+    }
 }

@@ -142,7 +142,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+PrecisionScalarEditing.swift` — mirrors brush/eraser and Fill while a Channels row or layer mask is targeted.
 - `AgentServer+PrecisionScalars.swift` — mirrors Mask Properties and Select ▸ Save/Load Selection; persistent mask/channel buffers stay u16.
 - `AgentServer+Preservation.swift` — `get_document`'s File ▸ Save/Save As format availability (OpenEXR and Radiance only for float); copies stay explicit exports.
-- `AgentServer+PSD.swift` — `inspect_psd`, mirroring File ▸ Open's PSD compatibility notice without creating a document or showing a dialog.
+- `AgentServer+PSD.swift` — `inspect_psd`, mirroring File ▸ Open's PSD compatibility notice without creating a document or showing a dialog; `open_document`'s layered-TIFF note.
 - `AgentServer+QualifiedColor.swift` — profile-qualified colour over MCP: a bare hex means one authored sRGB colour converted once into the document's space.
 - `AgentServer+Raw.swift` — the RAW Develop dialog's MCP mirror: `open_document`'s optional `raw` object, which `redevelop_raw` reuses.
 - `AgentServer+Recovery.swift` — mirrors File ▸ Recover Unsaved Work…: checkpoint, recover and discard.

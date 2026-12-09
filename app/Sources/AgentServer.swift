@@ -318,6 +318,7 @@ final class AgentServer {
                 result["psd_import"] = imported.json
                 result["psd_note"] = "The existing document is returned; its import choice is unchanged."
             }
+            result.merge(layeredTIFFDisclosure(a, url: url, document: existing)) { kept, _ in kept }
             if let note = rawAlreadyOpenNote(requested: raw, document: existing) {
                 result["note"] = note
             }
@@ -351,6 +352,7 @@ final class AgentServer {
         controller.noteNewRecentDocumentURL(url)
         var result: [String: Any] = ["document": summary(document)]
         if let imported = document.psdImport { result["psd_import"] = imported.json }
+        result.merge(layeredTIFFDisclosure(a, url: url, document: document)) { kept, _ in kept }
         if let note = rawOpenNote(requested: raw, document: document) { result["note"] = note }
         result["lens_profile"] = document.metadataImportReport?["lens_profile"]  // RAW only
         result["hdr_open"] = document.metadataImportReport?["hdr_open"]  // HDR photos only

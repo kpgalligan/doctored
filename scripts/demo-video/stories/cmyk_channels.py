@@ -31,7 +31,7 @@ about 400 pt, sits in the middle of the window and the beat clicks Apply.
 The Channels tab (`{"tab": "Channels"}`, ChannelsPanelViewController) of a CMYK document lists
 the composite row "CMYK" and one row per ink, "Cyan", "Magenta", "Yellow" and "Black" (meta
 line "active layer's ink"), each with a thumbnail of its plate, ink dark; its footer counts
-alpha channels only, "0 channels". Selecting a row (`{"row": name}`, aimed at the name's text;
+alpha and spot channels only, and with none it shows no count. Selecting a row (`{"row": name}`, aimed at the name's text;
 the fixed rows' name fields are not editable) makes it the edit target and reveals it
 (revealOnSelect): an ink row puts that ink of the composite, on paper and ink dark, on the
 canvas in grayscale (EditorViewController.refreshChannelDisplay, `.ink`), and the CMYK row puts

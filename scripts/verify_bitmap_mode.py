@@ -186,7 +186,9 @@ code ≥ 128 is white). `one_step` is B18's: one `undo_count` step, a changed pl
 - **B30 for good.** Every tool phase 3 added to `disabledTools`
   (`PHASE3_DISABLED`), `oneLayer`, `channelTools`, `save_selection` and five
   tools no list names (`PHASE3_UNOFFERED`) answers exactly its tier's
-  sentence (`for_good`); no bit moves and no step is added.
+  sentence (`for_good`: `add_text` and `put_pixels`, which Grayscale refuses
+  too, name RGB Color; the other three the Grayscale form); no bit moves and
+  no step is added.
 - **B31 admitted, with arguments (the close).** On a fresh `FIELD` copy, in
   order: `set_resolution` `ppi_x` 144 (`get_document` reads 144 × 144);
   `set_file_info` `copyright` 'Bitmap close 547' (`get_file_info` echoes it);
@@ -218,7 +220,12 @@ code ≥ 128 is white). `one_step` is B18's: one `undo_count` step, a changed pl
   `tools/list` name outside `BITMAP_TOOLS`, `DOCUMENT_FREE` and `EVERY_MODE`, called with
   `document_id` alone, is an error whose text is exactly `DISABLED` (in
   `DISABLED_ALL`), `ONE_LAYER` (`ONE_LAYER_ALL`), `CHANNEL` (`CHANNEL_ALL`),
-  `SAVE_SELECTION` (`save_selection`) or else `UNOFFERED`. `BITMAP_TOOLS`,
+  `SAVE_SELECTION` (`save_selection`) or else exactly one of the five
+  unoffered forms (`UNOFFERED_FORMS`: Grayscale, RGB Color, Duotone, Indexed
+  Color, 32 Bits/Channel), each form counted; `get_duotone`/`set_duotone` name
+  Duotone, `get_color_table`/`set_color_table` Indexed Color,
+  `get_tone_map`/`set_tone_map` 32 Bits/Channel, and `red_eye` and
+  `get_evaluation` RGB Color (`PINNED_FORMS`). `BITMAP_TOOLS`,
   `DISABLED_ALL`, `ONE_LAYER_ALL` and `CHANNEL_ALL` are `BitmapDocument.tools`,
   `disabledTools`, `oneLayer` and `channelTools`, copied verbatim;
   `DOCUMENT_FREE` is `verify_indexed_mode.py`'s, checked here against every
@@ -249,9 +256,25 @@ from phase5_support import App
 W, H = 16, 4
 RAMP = [(16 * x + 40 * y) % 256 for y in range(H) for x in range(W)]
 DISABLED = '{} is not available in Bitmap mode.'
-# Phase 3's for-good tiers (`BitmapDocument.refusal(tool:)`, the core's `refused_sentence`).
+# Phase 3's for-good tiers (`BitmapDocument.refusal(tool:in:)`, `unoffered(_:in:)`). Only this
+# Grayscale form is also the core's sentence (`refused_sentence`); the four below are the host's own.
 UNOFFERED = ('{} is unavailable in a Bitmap document: Doctored offers it on Grayscale and colour '
              'documents only; convert to Grayscale first.')
+# The remedies of a tool Grayscale refuses too: the mode that admits it, reached through Grayscale.
+UNOFFERED_RGB = ('{} is unavailable in a Bitmap document: Doctored offers it on colour documents '
+                 'only; convert to Grayscale, then to RGB Color.')
+UNOFFERED_DUOTONE = ('{} is unavailable in a Bitmap document: it applies to a Duotone document; '
+                     'convert to Grayscale, then to Duotone.')
+UNOFFERED_INDEXED = ('{} is unavailable in a Bitmap document: it applies to an Indexed Color '
+                     'document; convert to Grayscale, then to Indexed Color.')
+UNOFFERED_FLOAT = ('{} is unavailable in a Bitmap document: it applies to a 32-bit document; '
+                   'convert to Grayscale, then to 32 Bits/Channel.')
+UNOFFERED_FORMS = {'gray': UNOFFERED, 'rgb': UNOFFERED_RGB, 'duotone': UNOFFERED_DUOTONE,
+                   'indexed': UNOFFERED_INDEXED, 'float': UNOFFERED_FLOAT}
+# The tools whose form B33 pins.
+PINNED_FORMS = {'get_duotone': 'duotone', 'set_duotone': 'duotone', 'get_color_table': 'indexed',
+                'set_color_table': 'indexed', 'get_tone_map': 'float', 'set_tone_map': 'float',
+                'red_eye': 'rgb', 'get_evaluation': 'rgb'}
 ONE_LAYER = '{} needs more than one layer, and a Bitmap document holds one.'
 CHANNEL = ('{} needs an alpha channel, which a Bitmap document does not hold; convert to '
            'Grayscale first.')
@@ -417,6 +440,8 @@ def for_good(tool):
         return CHANNEL.format(tool)
     if tool == 'save_selection':
         return SAVE_SELECTION
+    if tool in ('add_text', 'put_pixels'):
+        return UNOFFERED_RGB.format(tool)
     return UNOFFERED.format(tool)
 # Phase 2b's menu walk (`bitmap-mode-547/walk2/decided.json`, `build.tools`), copied here
 # before the drive ran: what refuses for good, what the walk left to phase 3 (each now admitted or
@@ -463,7 +488,8 @@ FW, FH = 24, 12
 FIELD = [255 if (x, y) == (3, 3) else 0 if (x, y) == (18, 8) else (0 if x < 12 else 255)
          for y in range(FH) for x in range(FW)]
 SAVE_REFUSAL = ('A Bitmap document saves as .doctored, as a 1-bit PNG, TIFF or BMP, or as JPEG through '
-                'its 8-bit Grayscale render; convert to Grayscale for other formats.')
+                'its 8-bit Grayscale render; convert to Grayscale, then to RGB Color, for other '
+                'formats.')
 GRAY_ROUTE = "the 1-bit Bitmap plane ({} holds the document's 8-bit Grayscale render)"
 PSD_TIFF = ('A Bitmap document writes a 1-bit PSD or PSB; a TIFF with layers cannot hold it. Save '
             'a Copy writes its 1-bit TIFF.')
@@ -1532,7 +1558,7 @@ def main():
         steps = undo_count(doc33)
         listed33 = sorted(t['name'] for t in app.client.rpc('tools/list', {})['tools'])
         counts33 = {'disabled': 0, 'one_layer': 0, 'channel': 0, 'save_selection': 0,
-                    'unoffered': 0}
+                    **{f'unoffered_{form}': 0 for form in UNOFFERED_FORMS}}
         mismatched33, phased33 = [], []
         for tool in listed33:
             if tool in BITMAP_TOOLS or tool in DOCUMENT_FREE or tool in EVERY_MODE:
@@ -1549,7 +1575,14 @@ def main():
             elif tool == 'save_selection':
                 kind, want = 'save_selection', SAVE_SELECTION
             else:
-                kind, want = 'unoffered', UNOFFERED.format(tool)
+                # Exactly one of the five forms; a pinned tool's own.
+                forms = [form for form, sentence in UNOFFERED_FORMS.items()
+                         if text == sentence.format(tool)]
+                form = forms[0] if len(forms) == 1 else None
+                if tool in PINNED_FORMS and form != PINNED_FORMS[tool]:
+                    form = None
+                kind = f'unoffered_{form or PINNED_FORMS.get(tool, "gray")}'
+                want = UNOFFERED_FORMS[form].format(tool) if form else None
             if not failed or text != want:
                 mismatched33.append((tool, failed, text[:200]))
             counts33[kind] += 1
@@ -1564,8 +1597,11 @@ def main():
         print(f'PASS b33: of {len(listed33)} catalog tools, {counts33["disabled"]} are not '
               f'available in Bitmap mode, {counts33["one_layer"]} need more than one layer, '
               f'{counts33["channel"]} need an alpha channel, {counts33["save_selection"]} is Save '
-              f'Selection and {counts33["unoffered"]} are offered on Grayscale and colour only; '
-              'no reply and no get_precision key names a phase', flush=True)
+              f'Selection, and of the tools Bitmap does not offer {counts33["unoffered_gray"]} name '
+              f'Grayscale, {counts33["unoffered_rgb"]} RGB Color, {counts33["unoffered_duotone"]} '
+              f'Duotone, {counts33["unoffered_indexed"]} Indexed Color and '
+              f'{counts33["unoffered_float"]} 32 Bits/Channel; no reply and no get_precision key '
+              'names a phase', flush=True)
 
         # ---- B31: the admitted tools with arguments (last: they act) ---------------------
         doc31 = bitmap_copy('field31.png', FIELD)

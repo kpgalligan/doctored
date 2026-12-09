@@ -60,7 +60,8 @@ extension AgentServer {
                     + "intent and black_point_compensation default to Edit ▸ Color Settings' "
                     + "Conversion Options (relative with BPC). "
                     + "mode \"multichannel\" refuses: Multichannel documents are not supported. "
-                    + CmykDocument.limitation,
+                    + "On a CMYK document get_precision lists what it supports (supported_tools, "
+                    + "limitations).",
                 [
                     "document_id": docID,
                     "mode": ["type": "string", "enum": ["gray", "rgb", "cmyk", "lab"]],

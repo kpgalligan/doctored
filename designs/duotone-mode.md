@@ -28,7 +28,9 @@ refused in Duotone, from the UI, over MCP and in Actions. No refusal or catalog 
   at the inputs 0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95 and 100 % (0 % and 100 % set), plus one overprint
   colour per combination of two or more inks (authored Lab or the default). The descriptor keeps `color_mode`
   `"gray"` (so every Gray rule applies) and adds `"duotone":{"type","inks"}`; the host's `colorMode` answers
-  `duotone`. Ink colours are D50 Lab, as the PSD duotone record carries them.
+  `duotone`. Ink colours are D50 Lab, as the PSD duotone record carries them. Gray's MCP refusals reach a
+  Duotone document naming its own mode: `DuotoneDocument.reworded` turns "Grayscale document" and "Grayscale
+  layer" into Duotone's (the blend-mode sentence `grayLimitation(for:)` too); Gray's remedies hold unchanged.
 - **The view (measured, [A]).** Per gray code g (u16), k = 1 − g/65535; each ink's coverage cᵢ = Sᵢ(255k)/255
   (Curves' natural spline through the set slots ×2.55), through the Gray tone curve c′ᵢ = 1 − kTRC(1 − cᵢ); the
   Neugebauer sum over every ink subset in PCS XYZ (paper Lab (100, 0, 0), an authored overprint, else the paper

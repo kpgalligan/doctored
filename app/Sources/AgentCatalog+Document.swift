@@ -94,7 +94,9 @@ extension AgentServer {
                     + "pixel-less adjustment/fill layer, imports empty layers empty, and retains "
                     + "clipping at either depth. A PSB is a PSD here. A TIFF with Photoshop layers "
                     + "opens flat, as one layer, unless psd_mode is layers (with its inspect_psd "
-                    + "fingerprint), which imports its layers at the file's depth.",
+                    + "fingerprint), which imports its layers at the file's depth; a flat open's "
+                    + "reply, new or already_open, carries layered_tiff true and layered_tiff_note "
+                    + "naming that path.",
                 [
                     "path": ["type": "string", "description": "Absolute or ~ path to the file."],
                     "raw": Self.rawDevelopProperty,

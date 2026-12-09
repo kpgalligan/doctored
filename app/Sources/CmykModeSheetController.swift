@@ -35,9 +35,9 @@ final class CmykModeSheetController: NSViewController {
     private var flattenRequired = false
 
     /// The hint's last sentence toward CMYK. The whole list of what a CMYK document can do
-    /// (`CmykDocument.limitation`, about 3,000 characters) stays with `get_precision` and the
-    /// gate's refusals: in the hint it made the sheet about 1,070 pt tall, its title and buttons
-    /// past a 720 pt window's edges and past the tallest window the built-in display holds.
+    /// (`CmykDocument.limitation`, about 3,000 characters) stays with `get_precision`, which the
+    /// gate's refusals point at: in the hint it made the sheet about 1,070 pt tall, its title and
+    /// buttons past a 720 pt window's edges and past the tallest window the built-in display holds.
     private static let inkNote = "Most tools, adjustments and filters work in ink; the rest need "
         + "RGB, and Image ▸ Mode ▸ RGB Color converts back."
 

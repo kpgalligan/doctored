@@ -647,6 +647,11 @@ do {
         ("indexed background key", verifyIndexedBackgroundKey),
         // The status bar's mode segment on every colour mode and depth.
         ("status mode segment", verifyStatusModeSegment),
+        // What the colour modes refuse over MCP, and the Channels footer (mode_refusals.swift).
+        ("mode refusals cmyk", verifyCmykModeRefusals),
+        ("mode refusals duotone", verifyDuotoneModeRefusals),
+        ("mode refusals bitmap", verifyBitmapModeRefusals),
+        ("channels footer", verifyChannelsFooter),
         // The status bar's tool segment names the key as "Name (K)".
         ("status tool key", verifyStatusToolKey),
         // The output pop-up's label, the no-source hint and the source overlay's strength

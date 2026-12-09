@@ -110,6 +110,9 @@ The close (#1, `designs/duotone-mode.md`), each on a fresh 8-bit Duotone documen
 - **D28 Frequency Separation.** `verify_frequency_separation.mode_check`'s picture in an 8-bit
   Duotone (Grayscale, then one black ink) splits as Grayscale does: the composite's gray codes
   within one code of the original's, R = G = B.
+- **D29 refusals name Duotone.** On a Duotone document made as D1's, `get_evaluation`, `red_eye`
+  at (1, 1) and `set_layer_properties` index 0 blend_mode Hue each refuse naming `OWN_MODE` and
+  neither of `GRAY_NAMES`.
 """
 
 import argparse
@@ -166,6 +169,8 @@ NOT_DUOTONE = ('get_duotone applies to a Duotone document, as Image ▸ Mode ▸
 FIVE = 'A Duotone holds 1 to 4 inks (Monotone, Duotone, Tritone or Quadtone), not 5.'
 GRAY_SPACE = ("gray_space does not apply to a Duotone document: Grayscale keeps the document's own "
               'Gray profile.')
+OWN_MODE = 'Duotone document'
+GRAY_NAMES = ['Grayscale document', 'Grayscale layer']
 
 # ---- the oracle ------------------------------------------------------------
 D50 = (0.9642, 1.0, 0.8249)
@@ -788,6 +793,23 @@ def main():
         # ---- D28 -----------------------------------------------------------
         receipts['d28'] = verify_frequency_separation.mode_check(app, folder, 'duotone', 8)
         print('PASS d28: Frequency Separation recomposes the gray of a Duotone layer', flush=True)
+
+        # ---- D29 -----------------------------------------------------------
+        own_path = folder / 'd29.png'
+        gray_png(own_path, CODES, 8)
+        doc29 = opened(own_path)
+        call('convert_mode', document_id=doc29, mode='duotone', inks=TWO)
+        answers29 = {
+            'get_evaluation': call('get_evaluation', fail=True, document_id=doc29),
+            'red_eye': call('red_eye', fail=True, document_id=doc29, x=1, y=1),
+            'set_layer_properties': call('set_layer_properties', fail=True, document_id=doc29,
+                                         index=0, blend_mode='Hue'),
+        }
+        for tool, text in answers29.items():
+            assert OWN_MODE in text, (tool, text)
+            assert not any(name in text for name in GRAY_NAMES), (tool, text)
+        receipts['d29'] = answers29
+        print('PASS d29: a Duotone document\'s refusals name Duotone, never Grayscale', flush=True)
 
     (output / 'receipts.json').write_text(json.dumps(receipts, indent=2, default=str))
     print('verify_duotone_mode: every D-case PASS', flush=True)

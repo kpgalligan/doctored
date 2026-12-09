@@ -73,6 +73,19 @@ app. The CMYK profile is macOS's Generic CMYK Profile (always installed).
   document's Display P3 view) with a non-empty selection whose bounds start at
   x 0 and end left of the seam band, and `get_precision`'s supported_tools
   holds it. `--only g11` runs this gate alone.
+- **G12 window tools and short refusals.** A new 64x48 RGB document converted
+  with `convert_mode cmyk`: `open_second_view` opens view 2, `set_view` view 2
+  zoom 1 and `get_view` view 2 read zoom 1, `match_views` answers ok, and
+  `close_second_view` view 2 leaves one view; `save_workspace` "CMYK check"
+  (replace true), `restore_workspace` of it (the layout just saved, so the
+  view preferences it writes are the values already there) and
+  `list_workspaces` lists it; `get_precision`'s supported_tools holds the
+  eight window tools (`WINDOW_TOOLS`). `get_evaluation` refuses with
+  `REFUSED` in under `SHORT_REFUSAL` characters, naming RGB Color and
+  get_precision; `get_precision`'s limitations still run past
+  `FULL_LIMITATION` characters; `tools/list`'s `convert_mode` description
+  lacks `LIMITATION_HEAD` and names get_precision. `--only g12` runs this gate
+  alone.
 """
 import argparse
 import json
@@ -106,6 +119,12 @@ ALIGN_SIZE = (640, 480)
 ALIGN_K = {'b': translation(14, -9), 'c': translation(-8, 6)}
 VIGNETTE_CMYK = 'Vignette Removal does not work in CMYK.'
 DISTORTION_CMYK = 'Geometric Distortion does not work in CMYK.'
+WINDOW_TOOLS = ['open_second_view', 'close_second_view', 'list_views', 'match_views', 'get_view',
+                'set_view', 'save_workspace', 'restore_workspace']
+SHORT_REFUSAL = 400  # characters: what is unavailable and the remedy, in a sentence or two
+FULL_LIMITATION = 2000  # characters: get_precision keeps the whole capability list
+LIMITATION_HEAD = 'A CMYK document opens, displays'
+WORKSPACE = 'CMYK check'
 
 
 def inks(call, doc, origin=(0, 0)):
@@ -346,10 +365,49 @@ def g11(app, folder):
     return {depth: verify_focus_area.mode_check(app, folder, 'cmyk', depth) for depth in (8, 16)}
 
 
+def g12(app):
+    """G12: the window tools on CMYK and the short refusals (module doc)."""
+    call = app.call
+    doc = call('new_document', width=64, height=48, unit='px', color_mode='rgb', depth=8,
+               background='white')['document']['id']
+    converted = call('convert_mode', document_id=doc, mode='cmyk')
+    assert converted['color_mode'] == 'cmyk', converted
+    opened = call('open_second_view', document_id=doc)
+    assert opened['view']['view'] == 2, opened
+    call('set_view', document_id=doc, view=2, zoom=1)
+    viewed = call('get_view', document_id=doc, view=2)
+    assert viewed['zoom'] == 1, viewed
+    matched = call('match_views', document_id=doc)
+    assert matched.get('ok') is True, matched
+    closed = call('close_second_view', document_id=doc, view=2)
+    assert len(closed['views']) == 1, closed
+    saved = call('save_workspace', document_id=doc, name=WORKSPACE, replace=True)
+    assert saved.get('ok') is True, saved
+    restored = call('restore_workspace', document_id=doc, name=WORKSPACE)
+    assert restored.get('ok') is True, restored
+    listed = [row['name'] for row in call('list_workspaces')['workspaces']]
+    assert WORKSPACE in listed, listed
+    precision = call('get_precision', document_id=doc)
+    missing = [tool for tool in WINDOW_TOOLS if tool not in precision['supported_tools']]
+    assert not missing, missing
+    refusal = call('get_evaluation', fail=True, document_id=doc)
+    assert REFUSED in refusal and len(refusal) < SHORT_REFUSAL, (len(refusal), refusal[:300])
+    assert 'RGB Color' in refusal and 'get_precision' in refusal, refusal
+    limitations = precision['limitations']
+    assert len(limitations) > FULL_LIMITATION, len(limitations)
+    convert = next(t for t in app.client.rpc('tools/list', {})['tools']
+                   if t['name'] == 'convert_mode')
+    assert LIMITATION_HEAD not in convert['description'], 'convert_mode carries the capability list'
+    assert 'get_precision' in convert['description'], convert['description'][-300:]
+    call('close_document', document_id=doc, discard_changes=True)
+    return {'refusal': refusal, 'limitations': len(limitations), 'workspaces': listed,
+            'convert_mode_description': len(convert['description'])}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--receipts', default=None)
-    parser.add_argument('--only', choices=['g10', 'g11'], default=None,
+    parser.add_argument('--only', choices=['g10', 'g11', 'g12'], default=None,
                         help='run one independent gate alone')
     args = parser.parse_args()
     assert GENERIC.is_file(), GENERIC
@@ -379,6 +437,15 @@ def main():
             (output / 'receipt.json').write_text(
                 json.dumps(receipts, indent=2, sort_keys=True) + '\n')
             print('ALL GATES PASS (g11 only)', flush=True)
+            return
+        if args.only == 'g12':
+            receipts['g12'] = g12(app)
+            print('PASS g12: the window tools and workspaces answer on CMYK; its refusals are '
+                  f'short ({len(receipts["g12"]["refusal"])} characters) and get_precision keeps '
+                  'the whole list', flush=True)
+            (output / 'receipt.json').write_text(
+                json.dumps(receipts, indent=2, sort_keys=True) + '\n')
+            print('ALL GATES PASS (g12 only)', flush=True)
             return
 
         # ---- G1: TIFF 8/16, bit-exact ------------------------------------
@@ -629,6 +696,12 @@ def main():
         receipts['g11'] = g11(app, folder)
         print(f'PASS g11: Focus Area selects the sharp half on CMYK at 8 and 16 bits '
               f'{receipts["g11"]}', flush=True)
+
+        # ---- G12: window tools and short refusals ---------------------------
+        receipts['g12'] = g12(app)
+        print('PASS g12: the window tools and workspaces answer on CMYK; its refusals are '
+              f'short ({len(receipts["g12"]["refusal"])} characters) and get_precision keeps '
+              'the whole list', flush=True)
 
     (output / 'receipt.json').write_text(json.dumps(receipts, indent=2, sort_keys=True) + '\n')
     print(f'receipts: {output / "receipt.json"}', flush=True)

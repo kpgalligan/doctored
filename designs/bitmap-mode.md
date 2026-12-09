@@ -97,11 +97,14 @@ is admitted or refused for good by name; no refusal names a phase.
   `tools`, `selectors` and `allows` (the selections, the view, Brush, Eraser, Paint Bucket, Crop, Move, Gradient,
   Clone Stamp, History Brush, Quick Selection, Magnetic Lasso, Eyedropper, Color Sampler, Ruler, Pen,
   Perspective Crop); `disabledTools`, `oneLayer`, `channelTools` (`channelRefusal`), `save_selection`
-  (`saveSelectionRefusal`) and every other tool `unoffered`; `save_copy` takes doctored (legacy rz accepted), png, tif/tiff,
-  bmp or jpg/jpeg (`saveRefusal`), `crop`'s `fill` other than `background` refuses, a copy move `copyRefusal`, `rotate`
-  at a filtered angle `arbitraryRotationRefusal`, `set_layer_properties` past the name `layerPropertiesRefusal`,
-  `render` past `composite`/`bitmap` `renderRefusal`. `AgentServer+Registry` requires every listed name to be a
-  registered tool.
+  (`saveSelectionRefusal`) and every other tool `unoffered`, whose remedy names a mode that admits the tool, reached
+  through Grayscale: Duotone for its tools, Indexed Color for the color-table tools, 32 Bits/Channel for the tone-map
+  tools, the core's Grayscale sentence above where Gray's 8-bit gate admits the tool, else "convert to Grayscale,
+  then to RGB Color"; `save_copy` takes doctored (legacy rz accepted), png, tif/tiff, bmp or jpg/jpeg
+  (`saveRefusal`, whose remedy goes on to RGB Color), `crop`'s `fill` other than `background` refuses, a copy
+  move `copyRefusal`, `rotate` at a filtered angle `arbitraryRotationRefusal`, `set_layer_properties` past the
+  name `layerPropertiesRefusal`, `render` past `composite`/`bitmap` `renderRefusal`. `AgentServer+Registry`
+  requires every listed name to be a registered tool.
 - **The edits through the adapter** (`bitmap_edit`, `bitmap_tools`; documented, unmeasured). Each runs on the Gray
   storage through its existing kernel, then `republish` puts each pixel back by ONE rule,
   `bitmap_method::white_over`: white iff `gray·alpha + bg·(255 − alpha) ≥ 128·255`. Antialiasing is thresholded,

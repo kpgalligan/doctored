@@ -336,12 +336,24 @@ final class ChannelsPanelViewController: NSViewController {
         // and go away with it — by identity, never by index.
         resolveChannelVisibility()
         let count = document?.doc?.channelCount ?? 0
+        let spots = document?.doc?.spotIndices().count ?? 0
         isReloading = true
         tableView.reloadData()
         selectRow(for: paintTarget)
         isReloading = false
-        channelCountLabel.stringValue = count == 1 ? "1 channel" : "\(count) channels"
+        let footer = Self.extraChannelCount(total: count, spots: spots)
+        channelCountLabel.stringValue = footer
+        channelCountLabel.isHidden = footer.isEmpty
         updateButtonStates()
+    }
+
+    /// The footer's count of the extra channels (`channelCount`: the alpha and spot channels,
+    /// never the composite or colour rows above them): nothing with none, "N alpha channel(s)"
+    /// with no spot channel among them, else "N extra channel(s)".
+    private static func extraChannelCount(total: Int, spots: Int) -> String {
+        guard total > 0 else { return "" }
+        let kind = spots > 0 ? "extra" : "alpha"
+        return "\(total) \(kind) channel" + (total == 1 ? "" : "s")
     }
 
     private func updateButtonStates() {

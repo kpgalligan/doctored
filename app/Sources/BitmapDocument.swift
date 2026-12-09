@@ -33,9 +33,9 @@ import AppKit
 // label and lock, the render of the Bitmap channel, and Straighten Layer as the straightened crop
 // (`RulerMeasurement.straightenCropWindow`). Every other tool refuses for good in three tiers,
 // none naming a phase: what Bitmap mode disables (`disabledTools`), what needs a second layer
-// (`oneLayer`), and what Doctored offers on Grayscale and colour documents only (`unoffered`); the
-// alpha-channel tools and Save Selection name the alpha channel a Bitmap document does not hold
-// (`designs/bitmap-mode.md`).
+// (`oneLayer`), and what Doctored offers in another mode (`unoffered`, naming a mode that admits
+// it); the alpha-channel tools and Save Selection name the alpha channel a Bitmap document does not
+// hold (`designs/bitmap-mode.md`).
 
 extension RasterDocument {
     /// True for a Bitmap document — read off the captured descriptor (`color_mode`), so a per-row
@@ -208,10 +208,38 @@ enum BitmapDocument {
         "\(name) is not available in Bitmap mode."
     }
 
-    /// The core's default sentence: what Doctored offers on Grayscale and colour documents only.
-    static func unoffered(_ tool: String) -> String {
-        "\(tool) is unavailable in a Bitmap document: Doctored offers it on Grayscale and colour "
-            + "documents only; convert to Grayscale first."
+    /// The refusal of a tool no tier names, its remedy a mode that admits the tool, reached through
+    /// Grayscale: a Duotone tool names Duotone, a color-table tool Indexed Color and a tone-map
+    /// tool 32 Bits/Channel (their handler tables are the one source of each set; the tone-map
+    /// tools are asked before Gray's gate, which admits them at every depth while their handler
+    /// answers 32 bits only); a tool Gray's 8-bit gate admits keeps the core's default sentence,
+    /// and every other names RGB Color.
+    static func unoffered(_ tool: String, in doc: RasterDocument) -> String {
+        let head = "\(tool) is unavailable in a Bitmap document: "
+        if DuotoneDocument.tools.contains(tool) {
+            return head + "it applies to a Duotone document; convert to Grayscale, then to Duotone."
+        }
+        if AgentServer.indexedColorTableHandlers[tool] != nil {
+            return head + "it applies to an Indexed Color document; convert to Grayscale, then to "
+                + "Indexed Color."
+        }
+        if AgentServer.floatDocumentHandlers[tool] != nil {
+            return head + "it applies to a 32-bit document; convert to Grayscale, then to 32 "
+                + "Bits/Channel."
+        }
+        if grayAdmits(tool, in: doc) {
+            return head + "Doctored offers it on Grayscale and colour documents only; convert to "
+                + "Grayscale first."
+        }
+        return head + "Doctored offers it on colour documents only; convert to Grayscale, then to "
+            + "RGB Color."
+    }
+
+    /// Whether Gray's gate admits `tool` with no arguments. A Bitmap document converts to 8-bit
+    /// Grayscale, and Gray's table reads the document only for its depth's blend modes and an
+    /// alpha channel's name, neither of which a call with no arguments asks.
+    private static func grayAdmits(_ tool: String, in doc: RasterDocument) -> Bool {
+        GrayDocument.refusal(tool: tool, arguments: [:], document: doc) == nil
     }
 
     /// An alpha-channel tool's refusal (`channelTools`).
@@ -238,16 +266,16 @@ enum BitmapDocument {
         + "opacity, blend mode, visibility, offset or disclosure change."
 
     /// The refusal of a tool `tools` does not list, in the core's three tiers (Bitmap mode
-    /// disables it, it needs a second layer, or Doctored offers it on Grayscale and colour
-    /// documents only), the alpha-channel tools and Save Selection by their own sentences.
-    static func refusal(tool: String) -> String {
+    /// disables it, it needs a second layer, or Doctored offers it in another mode:
+    /// `unoffered(_:in:)`), the alpha-channel tools and Save Selection by their own sentences.
+    static func refusal(tool: String, in doc: RasterDocument) -> String {
         if disabledTools.contains(tool) { return disabledSentence(tool) }
         if oneLayer.contains(tool) {
             return "\(tool) needs more than one layer, and a Bitmap document holds one."
         }
         if channelTools.contains(tool) { return channelRefusal(tool) }
         if tool == "save_selection" { return saveSelectionRefusal }
-        return unoffered(tool)
+        return unoffered(tool, in: doc)
     }
 
     /// A copy move (`duplicate` true on `move_layers`): a second layer, which the one-layer rule
@@ -270,7 +298,7 @@ enum BitmapDocument {
         if tool == "apply_filter", arguments["filter"] as? String == "lens_blur" {
             return lensBlurRefusal
         }
-        guard tools.contains(tool) else { return refusal(tool: tool) }
+        guard tools.contains(tool) else { return refusal(tool: tool, in: doc) }
         switch tool {
         case "rotate":
             // The quarter turns and the identity stay; an unreadable angle falls through to the
@@ -302,7 +330,7 @@ enum BitmapDocument {
             // Content-Aware Fill are disabled in Bitmap mode), before any provider call.
             if let fill = arguments["fill"] as? String, fill != "background" {
                 return refusal(tool: fill == "content_aware" ? "content_aware_fill"
-                    : "generative_expand")
+                    : "generative_expand", in: doc)
             }
         case "move_layers":
             // `boolArg`'s spellings: a number or "true"/"1" (`IndexedDocument`'s test).
@@ -330,9 +358,11 @@ enum BitmapDocument {
         return nil
     }
 
-    /// Why a Bitmap document saves no other format (phase 1c).
+    /// Why a Bitmap document saves no other format (phase 1c). Grayscale saves no more formats
+    /// than a Bitmap document does, so the remedy goes on to RGB Color.
     static let saveRefusal = "A Bitmap document saves as .doctored, as a 1-bit PNG, TIFF or BMP, or as JPEG "
-        + "through its 8-bit Grayscale render; convert to Grayscale for other formats."
+        + "through its 8-bit Grayscale render; convert to Grayscale, then to RGB Color, for other "
+        + "formats."
 
     /// The formats a copy keeps the 1-bit plane in (the core's `bitmap_export`).
     static let keptFormats: [ExportFormat] = [.png, .tiff, .bmp]

@@ -9,8 +9,9 @@ import AppKit
 // (`disabledTools`, `disabledFilters`, `disabledSentence`), then a save that
 // is not `.doctored` (`saveRefusal`: PSD and PSB are File ▸ Export As ▸ PSD…'s, every
 // other format the exports'), and 16 and 32 Bits/Channel for good; anything else falls through to
-// Gray's arm unchanged. The exports render the inks to RGB in the core (`exportNote`, carried by
-// every export reply); Mode ▸ RGB, CMYK, Lab and Indexed Color convert through the render,
+// Gray's arm, whose refusals name the Duotone document (`reworded`). The exports render the inks
+// to RGB in the core (`exportNote`, carried by every export reply); Mode ▸ RGB, CMYK, Lab and
+// Indexed Color convert through the render,
 // Mode ▸ Grayscale renders the inks into the gray and Mode ▸ Bitmap… is that Grayscale rule
 // followed by Bitmap (`EditorViewController+DuotoneMode.swift`). The menu twin is
 // `refuses(selector:proofColorsOn:)`, asked in the Gray branch of `validatePrecisionItem`. The
@@ -95,6 +96,14 @@ enum DuotoneDocument {
     /// The for-good sentence for `name`, a tool Duotone disables.
     static func disabledSentence(_ name: String) -> String {
         "\(name) is not available in Duotone."
+    }
+
+    /// A refusal of Gray's arm as a Duotone document gives it: the document and its layer are
+    /// named by their own mode, and nothing else changes (Gray's remedies, such as converting to
+    /// RGB Color, hold for Duotone too).
+    static func reworded(_ grayRefusal: String) -> String {
+        grayRefusal.replacingOccurrences(of: "Grayscale document", with: "Duotone document")
+            .replacingOccurrences(of: "Grayscale layer", with: "Duotone layer")
     }
 
     /// The Channels panel's name for a Duotone document's one channel: its type (Monotone,

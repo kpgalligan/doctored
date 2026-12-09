@@ -318,9 +318,35 @@ enum CmykDocument {
         return nil
     }
 
-    /// The refusal of a tool outside `tools`.
+    /// The way past a whole-tool refusal: RGB Color.
+    static let rgbRemedy = "Image ▸ Mode ▸ RGB Color converts the document to RGB."
+
+    /// The way to a color-table tool, which answers on an Indexed Color document only, and
+    /// Indexed Color converts an 8-bit RGB document.
+    static let indexedRemedy = "It applies to an Indexed Color document: convert to RGB Color at "
+        + "8 Bits/Channel, then to Indexed Color."
+
+    /// The way to a tone-map tool, which answers on a 32-bit document only.
+    static let floatRemedy = "It applies to a 32-bit document: convert to RGB Color, then to "
+        + "32 Bits/Channel."
+
+    /// What an MCP refusal ends in: the whole list (`limitation`) is `get_precision`'s.
+    static let supportPointer = "get_precision lists what a CMYK document supports."
+
+    /// The remedy of a tool outside `tools`: `indexedRemedy` for the color-table tools,
+    /// `floatRemedy` for the tone-map tools (their handler tables are the one source of each
+    /// set), else `rgbRemedy`.
+    static func remedy(tool: String) -> String {
+        if AgentServer.indexedColorTableHandlers[tool] != nil { return indexedRemedy }
+        if AgentServer.floatDocumentHandlers[tool] != nil { return floatRemedy }
+        return rgbRemedy
+    }
+
+    /// The refusal of a tool outside `tools`, shown by the UI's alerts too (which pass a
+    /// feature's name, so `remedy(tool:)` gives them `rgbRemedy`); only the MCP gate adds
+    /// `supportPointer`.
     static func refusal(tool: String) -> String {
-        "\(tool) is unavailable in a CMYK document. " + limitation
+        "\(tool) is unavailable in a CMYK document. " + remedy(tool: tool)
     }
 
     /// Whether a CMYK document takes adjustment `op` at `depth`, as a layer when `layer`
@@ -330,9 +356,9 @@ enum CmykDocument {
     }
 
     /// The refusal of an adjustment op outside `allowsAdjustment`: its own reason
-    /// (`CmykAdjustFilter.refusal`), then the way past it.
+    /// (`CmykAdjustFilter.refusal`), then the pointer to what the mode supports.
     static func adjustmentRefusal(_ op: String, layer: Bool = false) -> String {
-        CmykAdjustFilter.refusal(op: op, layer: layer) + ". " + limitation
+        CmykAdjustFilter.refusal(op: op, layer: layer) + ". " + supportPointer
     }
 
     /// An RGB document's refusal of CMYK-only arguments (#1): the ink keys and the CMYK tone
@@ -383,10 +409,10 @@ enum CmykDocument {
         if tool == "red_eye" || tool == "red_eye_auto" {
             return CmykAdjustFilter.refusal(op: "red_eye", layer: false)
         }
-        guard tools.contains(tool) else { return refusal(tool: tool) }
+        guard tools.contains(tool) else { return refusal(tool: tool) + " " + supportPointer }
         // The retouch batch: the retouch tools' own table and narrowing (`CmykRetouch`).
         if let reason = CmykRetouch.refusal(tool: tool, arguments: arguments, depth: depth) {
-            return reason + " " + limitation
+            return reason + " " + supportPointer
         }
         // Phase 2's paint and tone tools: a layer or its mask, ink (no rgba32), in every blend
         // mode but Pass Through (the retouch batch).
@@ -402,11 +428,11 @@ enum CmykDocument {
             }
             if let target, !["layer", "mask"].contains(target), !scalarTarget {
                 return "A CMYK document paints and adjusts a layer, its mask, one ink plate or an "
-                    + "alpha channel: target \"\(target)\" is unavailable. " + limitation
+                    + "alpha channel: target \"\(target)\" is unavailable. " + supportPointer
             }
             if let blend = arguments["blend_mode"] as? String,
                blend.lowercased().replacingOccurrences(of: " ", with: "") == "passthrough" {
-                return CmykPaint.modeRefusal(DR_BLEND_PASS_THROUGH).map { $0 + " " + limitation }
+                return CmykPaint.modeRefusal(DR_BLEND_PASS_THROUGH).map { $0 + " " + supportPointer }
             }
             if arguments["rgba32"] != nil {
                 return "rgba32 is a 32-bit float document's colour; a CMYK document paints in ink. "
@@ -425,16 +451,17 @@ enum CmykDocument {
                     }
                 } else if !layer, CmykAdjustFilter.filters[op] != nil {
                     if !CmykAdjustFilter.allowsFilter(op, depth: depth) {
-                        return CmykAdjustFilter.refusal(op: op, layer: false) + ". " + limitation
+                        return CmykAdjustFilter.refusal(op: op, layer: false) + ". " + supportPointer
                     }
                     // A filter runs on a layer's ink, one ink plate or an alpha channel, as the
                     // Filter menu's gate has it.
                     if let target, target != "layer", !scalarTarget {
                         return "A CMYK document runs filters on a layer's ink, one ink plate or an "
-                            + "alpha channel: target \"\(target)\" is unavailable. " + limitation
+                            + "alpha channel: target \"\(target)\" is unavailable. " + supportPointer
                     }
                 } else {
-                    return tool == "apply_filter" ? refusal(tool: "apply_filter \(named)")
+                    return tool == "apply_filter"
+                        ? refusal(tool: "apply_filter \(named)") + " " + supportPointer
                         : adjustmentRefusal(op, layer: layer)
                 }
             }

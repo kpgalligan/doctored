@@ -1534,6 +1534,21 @@ status bar's `status-mode` segment to start with the row's literal mode and samp
 checked Bits/Channel item to be the row's literal depth (none on float RGB, Indexed and
 Bitmap). Every row is checked before the case fails.
 
+"mode refusals cmyk", "mode refusals duotone", "mode refusals bitmap" and "channels footer"
+(`mode_refusals.swift`) open `status_mode.swift`'s rows and ask the MCP gate
+(`DocumentPrecision.refusal`) for every registered tool under a few argument variants, every
+expected sentence or fragment a literal in the file. On CMYK 8 each refusal is under 400
+characters and never carries the capability list, a tool the mode does not offer still says it "is
+unavailable in a CMYK document", the narrowed refusals end in "get_precision lists what a CMYK
+document supports.", the color-table and tone-map tools name Indexed Color at 8 Bits/Channel and
+32 Bits/Channel (an Indexed and an RGB 32 document answer them), the eight window tools are
+admitted and Window ▸ Workspaces, New View and Match Zoom validate as on RGB 8. On Duotone 8 no
+refusal says "Grayscale document" or "Grayscale layer" and eight name Duotone. On Bitmap every
+conversion remedy names a mode whose own row's gate admits the same call, with seven pinned. The
+footer case reads the Channels panel's `channelCountLabel` by `Mirror`: hidden with no extra
+channel, "1 alpha channel", "2 alpha channels", "3 extra channels" with a spot channel among them,
+"1 extra channel" for a spot channel alone, and hidden on CMYK. No event and no window on screen.
+
 "status tool key" (`status_mode.swift`) selects Dodge / Burn and then the Brush on a 64 × 48
 fixture and requires the status bar's `status-tool` segment to read the literal "Dodge / Burn
 (O)" and "Brush (B)", the name with its key in parentheses, so O never reads as a zero; it

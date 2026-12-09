@@ -29,7 +29,11 @@
   `CmykDocument` FIRST (`DocumentPrecision`). Admitted: the families of `precision_capability::CMYK_FAMILIES`
   (`cmyk_document`'s operation table, its one list; `require_cmyk` admits a target any line lists) and the `.cmykTool`
   facts, plus geometric selections, guides, history and recovery. Everything else: "<op> is unavailable in a CMYK
-  document".
+  document". Over MCP a refusal is one or two sentences: the whole-tool one names its remedy (`remedy(tool:)`: RGB
+  Color; Indexed Color at 8 Bits/Channel for the color-table tools, 32 Bits/Channel for the tone-map tools), and the
+  gate's refusals end in "get_precision lists what a CMYK document supports."; only `get_precision`'s `limitations`
+  carries the whole list (`CmykDocument.limitation`). The window tools (second views, Match Zoom, workspaces) are
+  `.cmykTool`, as their menu items are enabled.
 - **One compositor.** `cmyk_stack` is the ONE CMYK row compositor over the record TREE in `i64` canvas rows: a raster
   composites through its mode (`over_mode`; Normal is phase 1's `over` bit for bit) at `alpha × opacity × mask × fill`; an
   adjustment moves the ink below by `k = opacity × mask` through its mode (`tone_mix_mode`, alpha kept, alpha-0 skipped,

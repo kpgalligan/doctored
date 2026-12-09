@@ -115,10 +115,12 @@ enum NativeLayerBlending {
         document.isFloat ? grayModes.filter { floatModes.contains($0) } : grayModes
     }
 
+    /// The Gray modes' sentence, naming a Duotone document's own mode on one.
     static func grayLimitation(for document: RasterDocument) -> String {
-        "Grayscale layer blending supports "
+        let mode = document.isDuotone ? "Duotone" : "Grayscale"
+        return "\(mode) layer blending supports "
             + grayModes(for: document).map { DrBlendMode.displayName(for: $0) }.joined(separator: ", ")
-            + "; every other mode is unavailable in a Grayscale document."
+            + "; every other mode is unavailable in a \(mode) document."
             + " Pass Through requires a group."
     }
 

@@ -41,12 +41,13 @@ extension AgentServer {
         // get_view/set_view under the same exemption.
         // Phase 12D-2: view rotation and second views are window state at
         // every depth.
-        // Phase 12D-2: a float document opens a second view like any other.
-        "open_second_view": [.nonRecordable, .commonTool, .floatTool],
-        "close_second_view": [.nonRecordable, .commonTool, .floatTool],
-        "list_views": [.nonRecordable, .commonTool, .floatTool],
+        // Phase 12D-2: a float document opens a second view like any other; so does a CMYK
+        // document, whose Window ▸ New View and Match Zoom are enabled.
+        "open_second_view": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
+        "close_second_view": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
+        "list_views": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
         // Window ▸ Match Zoom / Location: view state of every open window, set_view's facts.
-        "match_views": [.nonRecordable, .commonTool, .floatTool],
+        "match_views": [.nonRecordable, .commonTool, .floatTool, .cmykTool],
     ]
 
     // MARK: - Resolution

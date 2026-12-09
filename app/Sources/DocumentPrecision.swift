@@ -196,7 +196,7 @@ enum DocumentPrecision {
         // phase 2a-ii its paint and adjustment tools (`depthRuled`) then answer the depth's rules.
         if doc.isGray {
             if let reason = GrayDocument.refusal(tool: tool, arguments: arguments, document: doc) {
-                return reason
+                return doc.isDuotone ? DuotoneDocument.reworded(reason) : reason
             }
             guard GrayDocument.depthRuled.contains(tool) else { return nil }
         }
