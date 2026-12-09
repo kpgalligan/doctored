@@ -36,7 +36,9 @@ final class ColorPickerSheetController: NSViewController {
     private var color: PickerColor
     private let originalColor: NSColor
     private let onCommit: (NSColor, CmykInk?) -> Void
-    private let onSystemColors: () -> Void
+    /// System Colors…: closes the sheet and opens the shared Colors panel. nil leaves the button
+    /// out (New Document's card, which keeps no Colors panel path).
+    private let onSystemColors: (() -> Void)?
     /// nil: the SDR sheet. Otherwise the stops the sheet opened with.
     private let initialIntensity: Double?
     private var intensity: Double
@@ -87,7 +89,7 @@ final class ColorPickerSheetController: NSViewController {
     private let initialInk: CmykInk?
 
     init(title: String, color: NSColor, intensity: Double?, cmyk: PickerCmykContext?,
-         onCommit: @escaping (NSColor, CmykInk?) -> Void, onSystemColors: @escaping () -> Void)
+         onCommit: @escaping (NSColor, CmykInk?) -> Void, onSystemColors: (() -> Void)?)
     {
         sheetTitle = title
         originalColor = color
@@ -239,7 +241,7 @@ final class ColorPickerSheetController: NSViewController {
             title: sheetTitle,
             content: content,
             buttonRow: makeButtonRow(cancel: cancelButton, apply: okButton,
-                                     leading: [systemColors]),
+                                     leading: onSystemColors == nil ? [] : [systemColors]),
             width: 560)
         refresh()
     }
@@ -541,7 +543,7 @@ final class ColorPickerSheetController: NSViewController {
 
     @objc private func systemColorsClicked(_ sender: Any?) {
         dismiss(self)
-        onSystemColors()
+        onSystemColors?()
     }
 }
 

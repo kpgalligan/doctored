@@ -16,9 +16,15 @@ import UniformTypeIdentifiers
 /// Save is disabled whenever a preview is pending or failed, because there is
 /// then no result to write.
 ///
+/// Until the first preview lands, a spinner turns over the empty preview well;
+/// a later re-encode keeps the previous picture and shows none. The well never
+/// shows the document's own pixels.
+///
 /// File ▸ Export Again opens it with the recorded settings (`initial`) and
 /// folder: Export… works as it does for File ▸ Export As, with the save panel
-/// starting in that folder. A successful export shows no dialog.
+/// starting in that folder and proposing `<name>-export.<the format's own
+/// extension>`. A successful export shows no dialog: the editor's status bar
+/// names the file and its size for a few seconds.
 final class ExportWorkspaceSheetController: NSViewController {
     private weak var document: ImageDocument?
     private let capture: ExportCapture
@@ -100,6 +106,8 @@ final class ExportWorkspaceSheetController: NSViewController {
     private let presetPopup = NSPopUpButton()
     private let metadataPopup = NSPopUpButton()
     private let previewView = NSImageView()
+    /// Centred over `previewView` while no preview has landed yet (`showsPreviewSpinner`).
+    private let previewSpinner = NSProgressIndicator()
     /// Under the preview: the encoded size, the line the sheet is read for.
     private let sizeLine = NSTextField(labelWithString: "—")
     /// Under the size: the pixels and the depth, "Encoding preview…", or a refusal.
@@ -245,6 +253,15 @@ final class ExportWorkspaceSheetController: NSViewController {
         previewView.widthAnchor.constraint(equalToConstant: 300).isActive = true
         previewView.heightAnchor.constraint(equalToConstant: 260).isActive = true
         previewView.setAccessibilityIdentifier("export.preview")
+        previewSpinner.style = .spinning
+        previewSpinner.isIndeterminate = true
+        previewSpinner.translatesAutoresizingMaskIntoConstraints = false
+        previewSpinner.setAccessibilityIdentifier("export.previewSpinner")
+        previewView.addSubview(previewSpinner)
+        NSLayoutConstraint.activate([
+            previewSpinner.centerXAnchor.constraint(equalTo: previewView.centerXAnchor),
+            previewSpinner.centerYAnchor.constraint(equalTo: previewView.centerYAnchor),
+        ])
         sizeLine.font = DS.sans(15, weight: .semibold)
         sizeLine.textColor = DS.textMuted
         sizeLine.setAccessibilityIdentifier("export.fileSize")
@@ -324,6 +341,8 @@ final class ExportWorkspaceSheetController: NSViewController {
         if startsFromRecord { settings = readControls() }
         reloadPolicies()
         reloadPresets()
+        // No picture yet: the first encode starts at `viewDidAppear`.
+        showsPreviewSpinner(true)
     }
 
     override func viewDidAppear() {
@@ -747,9 +766,22 @@ final class ExportWorkspaceSheetController: NSViewController {
         exportPending = false
         saveButton?.isEnabled = false
         previewView.alphaValue = 0.4
+        showsPreviewSpinner(false)
         sizeLine.stringValue = "—"
         sizeLine.textColor = DS.textMuted
         status.stringValue = message
+    }
+
+    /// The one writer of the preview spinner's visibility and animation. It stays displayed
+    /// when stopped (AppKit's default), so shown means drawn.
+    private func showsPreviewSpinner(_ shows: Bool) {
+        if shows {
+            previewSpinner.isHidden = false
+            previewSpinner.startAnimation(nil)
+        } else {
+            previewSpinner.stopAnimation(nil)
+            previewSpinner.isHidden = true
+        }
     }
 
     private func requestPreview() {
@@ -779,6 +811,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             return
         }
         status.stringValue = "Encoding preview…"
+        // Only over an empty well: a re-encode keeps the previous picture.
+        if previewView.image == nil { showsPreviewSpinner(true) }
         sizeLine.textColor = DS.textMuted
         encoding = true
         renderer.request {
@@ -803,6 +837,7 @@ final class ExportWorkspaceSheetController: NSViewController {
             encoded = result
             encoding = false
             saveButton?.isEnabled = true
+            showsPreviewSpinner(false)
             if let image {
                 previewView.image = NSImage(cgImage: image,
                                             size: NSSize(width: image.width, height: image.height))
@@ -835,7 +870,8 @@ final class ExportWorkspaceSheetController: NSViewController {
     // MARK: - Writing
 
     /// Export… asks where in the save panel; Export Again's starts in the
-    /// folder of the export it repeats.
+    /// folder of the export it repeats. The proposed name carries the format's
+    /// own extension (`fileExtension`: `.jpg` for JPEG), which the panel keeps.
     @objc private func exportClicked(_ sender: Any?) {
         guard let document, commitEdits() else {
             NSSound.beep()
@@ -847,7 +883,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             return
         }
         presentSavePanel(result, directory: folder,
-                         name: ExportNaming.baseName(of: document) + "-export")
+                         name: ExportNaming.baseName(of: document) + "-export."
+                             + settings.format.fileExtension)
     }
 
     /// Asks where to write, as a sheet on `window`: the save panel for `type`, starting in
@@ -891,7 +928,8 @@ final class ExportWorkspaceSheetController: NSViewController {
         }
     }
 
-    /// The tail of a written export. No dialog: a successful export says nothing.
+    /// The tail of a written export. No dialog: the editor's status bar names
+    /// the file and its size for a few seconds (`showExportNotice`).
     private func finishExport(_ settings: ExportSettings, wrote url: URL) {
         guard let document else { return }
         // The two deleted export commands were the only UI writers of
@@ -909,6 +947,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         }
         document.history.refreshCurrentViewState()
         LastExport.record(.raster(settings), wrote: url)
+        (presentingViewController as? EditorViewController)?.showExportNotice(wrote: url)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {

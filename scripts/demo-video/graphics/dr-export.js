@@ -117,7 +117,7 @@ function bytesStage(frame, props, ctx, u, gx, gy, w, h) {
             stroke-width="${1.5 * u}"/>
       ${mono(ix + iw / 2, fy + ih - 16 * u, "JPG", 15 * u, INK, 0.8, "middle")}
       ${sans(ix + iw + 18 * u, fy + 34 * u, "Export… writes these bytes", 22 * u, PAPER)}
-      ${mono(ix + iw + 18 * u, fy + 62 * u, "fjord-cliff-export.jpeg", 14 * u, PAPER, 0.6)}
+      ${mono(ix + iw + 18 * u, fy + 62 * u, "fjord-cliff-export.jpg", 14 * u, PAPER, 0.6)}
     </g>`;
   return `${fjord(gx, top, tw, th, "a", pic)}
     ${mono(gx + tw / 2, top + th + 34 * u, "THE PICTURE", 15 * u, PAPER, 0.8 * pic, "middle")}

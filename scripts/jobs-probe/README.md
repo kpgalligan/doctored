@@ -924,14 +924,31 @@ with ⌥⇧⌘W as its default and no fixed chord; a recorded 8-bit JPEG at qual
 it "Export Again (JPEG)" and adds no preset or broken row; Export Again opens a
 sheet with no format row, quality 70, Export… as the primary button and no
 destination line or Choose Location…, and Export… opens a save panel starting
-in the recorded folder (the case answers it through the sheet's
-`askDestination` hook, since a probe cannot create a save panel) with
-no alert, history entry or dirty flag; 77 typed into the quality field with no
+in the recorded folder and proposing `<name>-export.jpg` (the case answers it
+through the sheet's `askDestination` hook, since a probe cannot create a save
+panel) with no alert, history entry or dirty flag; 77 typed into the quality field with no
 Return or Tab and then Export… writes at 77 (the record and the document's JPEG
 quality say 77) and Export Again on a second document opens at 77; a deleted
 folder keeps the record with no folder to start in; PDF and PSD records
 round-trip with their titles; 300 bytes of junk load as no record; a BMP record
 opens the Other… sheet at BMP and a JPEG XL preset switches it to JPEG XL.
+Three cases in `export_feedback.swift` read what an export says. "export notice"
+(a 64 x 48 fixture, a scratch folder, `LastExport` removed before and after)
+requires the status bar's `status-export` segment empty and hidden before any
+export and after Save As to a `.rz`; then Export As ▸ JPEG…, Export Again and
+Quick Export (a default PNG preset with the pattern `{name}-quick-notice`, the
+old default restored) each to show exactly "Exported <file> · <its size on
+disk>" with the path as the tooltip, then empty and hide within 20 s, with no
+alert; the PDF and PSD panels cannot run headless, so it requires their callers
+in the source (`showExportNotice(wrote: ` twice in `EditorViewController+Export.swift`,
+once in `ImageDocument+PSDExport.swift` and in `ExportWorkspaceSheetController.swift`).
+"export preview spinner" (1200 x 1000) requires, at once after
+`presentExport`, an empty `export.preview` and a shown `export.previewSpinner`
+centred within 1 pt on it; once Export… enables, the picture set and the spinner
+hidden; and quality 50 to read "Encoding preview…" with the picture kept and no
+spinner (AppKit reports no animating state; the turning is a hand check).
+"export proposed names" requires Export… on JPEG, PNG, WebP, GIF and TIFF to ask
+for `<name>-export.<fileExtension>` (`.jpg` for JPEG) in the format's own type.
 The seven "export sheet" cases (`export_sheet.swift`) present File ▸ Export As's
 sheet on a 64 x 48 fixture. "export sheet fit": JPEG through Long edge, Output
 sharpening, Smart Sharpen and Display P3, a 16-bit TIFF at 8 bits (Dither shown)
@@ -1113,10 +1130,11 @@ ok (it does).
 ▸ New… (`AppDelegate().newDocument(nil)`) under `ModalSteps`: Pixels, 64 × 48,
 sRGB, the Depth popup's "32 bits/channel (float)", then Create. White reads
 [1, 1, 1, 1] at every pixel on a layer named "Background", Black [0, 0, 0, 1],
-Transparent [0, 0, 0, 0] on "Layer 1", and Custom #336699 (the popup item
-selected without its action, which would order the colour panel on screen,
-and `colorPicked:` sent straight to the card, the popup's retitled item showing
-it landed) the linear sRGB decode of its codes within 1e-5 absolute, the
+Transparent [0, 0, 0, 0] on "Layer 1", and Custom #336699 (the item chosen
+with its action, which presents the Color Picker as a sheet on the card; a
+Colors panel opened instead is closed at once and fails the run; 336699 typed
+there and OK, the popup's retitled item showing it landed) the linear sRGB
+decode of its codes within 1e-5 absolute, the
 core's own bound for the built-in TRC (`core/tests/float_promote.rs`: a
 1024-entry 16-bit `curv`). Each is a float document with no undo step, nothing
 recorded and no alert. `NewDocumentProfile(name:)` refuses the Generic Gray
@@ -1460,8 +1478,7 @@ its sheet and requires one "Edit Fill Layer" step with `stop_inks` unchanged.
 Not reached by these cases: the file panels themselves (`NSOpenPanel` before
 Load Files into Stack and Merge to HDR, the Export window's `NSSavePanel` and
 the write behind it, and New Document's Profile File… `NSOpenPanel`), which no
-case may run; and the colour panel itself, which "new document float" never
-orders on screen (the pick is sent to the card as the panel sends it). Every
+case may run. Every
 float tool case's canvas path runs in-process, so no tool is left undriven. With the thirty-one UI
 cases the two passing full runs took 548 and about 463 s (2026-10-13; an earlier 488 s run failed
 "info analysis", fixed since; 378 to 417 s with the first sixteen),
@@ -2292,7 +2309,7 @@ slider's centre line; `view.fittingSize.height` at most 668 pt (printed as `INFO
 sheet <depth> <w> × <h> pt`); and `DemoDriverTargets.slide(.slider(label), …)` resolving all nine
 labels with Auto Scale off.
 
-`picker_wells.swift`: "picker wells" runs twelve parts, each on its own fixture, and names every
+`picker_wells.swift`: "picker wells" runs thirteen parts, each on its own fixture, and names every
 part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a
 Layer Style swatch's `picker` (read by reflection) to be set, and fails without clicking otherwise,
 so no part opens the shared Colors panel; then `performClick` must present a
@@ -2305,7 +2322,12 @@ C37 M12 Y80 K5 stored exactly), Black & White's Tint and the Color Table (entry 
 the Gradient tool's sheet a stop's double-click (`onEditColor`) must present the picker too, and a
 Colors panel it opens instead is closed at once and fails the part. The Color Table part then
 requires `DemoDriverTargets.colorWell` to find the same well and its action to recolour an entry
-with no picker presented. "color table preview" edits one entry of a Uniform Indexed fixture
+with no picker presented. The New Document part runs `NewDocumentSheetController.run()` under
+`ModalSteps` (20 s) with a seeded 64 x 48 preset whose background is #336699: the preset leaves
+`new-document-background` on item 3 titled "#336699"; Custom Colour… with its action must open no
+Colors panel and present the picker as a sheet on the card with no "System Colors…" button;
+#2E1A47 and OK leave item 3 selected and titled "#2e1a47", and Create answers a request whose
+background is that colour, opening no document. "color table preview" edits one entry of a Uniform Indexed fixture
 through the well's action and requires the canvas preview to show that entry's pixel in the new
 codes and another entry's unchanged (±1), the document and History untouched, Cancel to clear it
 and release its lease, and OK to publish one step and leave no preview. "color table entries"

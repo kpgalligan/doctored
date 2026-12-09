@@ -76,7 +76,7 @@ Detail belongs in the source file's own header comment.
 - `AppDelegate.swift` — launch (limit, Working CMYK, alerts, background policy, menus; recovery, socket, updater), welcome window, New, New from Clipboard, working space, Automate, `buildMainMenu()`.
 - `EditorWindowController.swift` — the document window: `EditorWindowController` (which view of its document it is: 1, or 2 for New View) and `EditorWindow` (unconsumed Esc goes to `JobEscape`).
 - `FileDropView.swift` — the editor and welcome windows' root view: image files dragged in from Finder open as documents.
-- `ModalCardWindowController.swift` — an app-modal window hosting one `makeSheetView` card, its heading shown once; `ModalCardPlacement` opens a card beside the window it previews.
+- `ModalCardWindowController.swift` — an app-modal window hosting one `makeSheetView` card, its heading shown once; `ModalCardHost` lets it present a sheet; `ModalCardPlacement` places it.
 - `SheetCardView.swift` — the card `makeSheetView` builds: sized to its content, it titles its sheet's window (the sheet controller's `title`) with its heading.
 - `PreviewRenderer.swift` — the live-preview sheets' background renderer: trailing debounce with a maximum wait, an optional interim render, `cancel`/`dropPending`.
 - `UndoGrouping.swift` — `withUndoGroup`: runs a body in an explicit undo group and closes only groups above the caller's level (app/CLAUDE.md, "Undo and dirty tracking").

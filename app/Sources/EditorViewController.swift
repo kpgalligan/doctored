@@ -73,6 +73,7 @@ final class EditorViewController: NSViewController {
     private let statusRecovery = StatusSegment(separator: true)
     private let statusSelection = StatusSegment(separator: true)
     private let statusTool = StatusSegment(separator: false)
+    let statusNotice = StatusSegment(separator: true)   // last in statusLeft (+Export.swift)
 
     private(set) var currentTool: EditorTool = .select
     /// The tool last selected per bare key, so a shared key returns to it.
@@ -486,7 +487,10 @@ final class EditorViewController: NSViewController {
         statusRecovery.onClick = { [weak self] in self?.showRecoveryFromStatusBar() }
         statusSelection.setAccessibilityIdentifier("status-selection")
         statusTool.setAccessibilityIdentifier("status-tool")
-        let statusLeft = NSStackView(views: [statusDims, statusMode, statusRecovery, statusSelection])
+        statusNotice.setAccessibilityIdentifier("status-export")
+        statusNotice.text = ""   // the setter is what hides a segment
+        let statusLeft = NSStackView(views: [statusDims, statusMode, statusRecovery, statusSelection,
+                                             statusNotice])
         statusLeft.translatesAutoresizingMaskIntoConstraints = false
         statusLeft.orientation = .horizontal
         statusLeft.spacing = 14

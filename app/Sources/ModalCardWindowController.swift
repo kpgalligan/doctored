@@ -105,6 +105,26 @@ final class ModalCardWindowController: NSWindowController {
     }
 }
 
+/// A modal card's view controller: the card is its view, so a sheet (the Color Picker) can be
+/// presented on the card's window (`presentAsSheet`) and closed with `dismiss`.
+final class ModalCardHost: NSViewController {
+    private let card: NSView
+
+    init(card: NSView) {
+        self.card = card
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ModalCardHost does not support NSCoder")
+    }
+
+    override func loadView() {
+        view = card
+    }
+}
+
 /// Where a modal card that previews a window's picture opens: beside that
 /// window (its `anchor`), so the picture stays in view, and after the person
 /// has moved the card, where they left it.

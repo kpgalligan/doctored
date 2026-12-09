@@ -83,7 +83,10 @@ trip on its way out.
   A value typed into a sheet field counts without Return: Export…, Save Preset… and Manage… end the editing first,
   and an Export… whose commit starts a new encode opens the panel once that encode lands.
   **No dialog after a successful export**: only an error or a refusal shows one (Export Layers' and Contact
-  Sheet's run reports stay). ⌥⇧⌘W is Export Again's (moved from Other… by owner decision): hidden until the first
+  Sheet's run reports stay). The editor's status bar names the file and its size for 5 s after Export As
+  (PSD… and PDF… included), Export Again and Quick Export (`showExportNotice`); never after Save, and the MCP
+  export replies already carry the path. The save panel proposes `<name>-export.<extension>` (`.jpg` for
+  JPEG), and a spinner sits over the empty preview well until the first preview lands. ⌥⇧⌘W is Export Again's (moved from Other… by owner decision): hidden until the first
   export, its chord does nothing (no `allowsKeyEquivalentWhenHidden`), and the Shortcuts list and KYS import treat it
   as an ordinary command, since only a hidden twin (hidden with `allowsKeyEquivalentWhenHidden`, such as ⌘= Zoom
   In) is skipped and its chord fixed. No MCP tool: the

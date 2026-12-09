@@ -31,7 +31,7 @@ private func againEncoded(_ sheet: ExportWorkspaceSheetController, _ tag: String
 /// Clicks the sheet's Export…, answers its save panel with `into/name` through
 /// `ExportWorkspaceSheetController.askDestination` (a headless probe cannot create a save panel),
 /// checks the panel was asked for the sheet's format, starting in `folder` (when given) with the
-/// document's `-export` name, and waits for the sheet to close.
+/// document's `-export` name and the format's own extension, and waits for the sheet to close.
 private func againSave(_ sheet: ExportWorkspaceSheetController, document: ImageDocument,
                        format: ExportFormat, startsIn folder: URL?, into: URL, name: String,
                        _ tag: String) throws {
@@ -52,9 +52,9 @@ private func againSave(_ sheet: ExportWorkspaceSheetController, document: ImageD
     try require(asked.count == 1, "\(tag) one save panel: \(asked.count)")
     let panel = asked[0]
     try require(panel.type == format.utType && panel.name == ExportNaming.baseName(of: document)
-                    + "-export",
-                "\(tag) the panel is for \(format.utType.identifier) proposing the -export name: "
-                + "\(panel.type.identifier) \(panel.name)")
+                    + "-export." + format.fileExtension,
+                "\(tag) the panel is for \(format.utType.identifier) proposing the -export name "
+                + "with .\(format.fileExtension): \(panel.type.identifier) \(panel.name)")
     if let folder {
         try require(panel.directory?.standardizedFileURL.path == folder.standardizedFileURL.path,
                     "\(tag) the panel starts in \(folder.path): \(panel.directory?.path ?? "none")")

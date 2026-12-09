@@ -44,22 +44,11 @@ final class NewDocumentSheetController: NSObject {
     private var chosenPreset: String?
     private var brokenSection: BrokenLibraryFilesSection?
     private var deletePresetItem: NSMenuItem?
-    /// The shared colour panel's target is unretained and this controller is a
-    /// temporary, so a pick after the card closes would message a freed
-    /// object. There is no target getter, so the guard is this flag — set when
-    /// the card took the panel over. `EditorViewController.deinit` does the
-    /// same for the rail swatches.
-    private var colorPanelTargetsSelf = false
+    /// The card's view controller, which Custom Colour… presents the Color Picker over.
+    private var cardHost: ModalCardHost?
 
     private override init() {
         super.init()
-    }
-
-    deinit {
-        if colorPanelTargetsSelf {
-            NSColorPanel.shared.setTarget(nil)
-            NSColorPanel.shared.setAction(nil)
-        }
     }
 
     /// Runs the card and answers the request, or nil when the user cancelled.
@@ -105,6 +94,7 @@ final class NewDocumentSheetController: NSObject {
             withTitles: ["Transparent", "White", "Black", "Custom Colour…"])
         backgroundPopup.target = self
         backgroundPopup.action = #selector(backgroundChanged(_:))
+        backgroundPopup.setAccessibilityIdentifier("new-document-background")
 
         presetPopup.target = self
         presetPopup.action = #selector(presetChanged(_:))
@@ -155,13 +145,13 @@ final class NewDocumentSheetController: NSObject {
         let create = StickerButton(
             title: "Create", style: .primary, target: self, action: #selector(createClicked(_:)))
         create.setAccessibilityIdentifier("new-document-create")
-        modal = ModalCardWindowController(
+        let host = ModalCardHost(card: makeSheetView(
             title: "New Document",
-            card: makeSheetView(
-                title: "New Document",
-                hint: "Pixels never change with the resolution — only the print size does.",
-                content: content, buttonRow: makeButtonRow(cancel: cancel, apply: create),
-                width: 460))
+            hint: "Pixels never change with the resolution — only the print size does.",
+            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: create),
+            width: 460))
+        cardHost = host
+        modal = ModalCardWindowController(title: "New Document", card: host.view)
         guard modal?.runModal() == .OK else { return nil }
         return result
     }
@@ -377,7 +367,7 @@ final class NewDocumentSheetController: NSObject {
         case .white: backgroundPopup.selectItem(at: 1)
         case .black: backgroundPopup.selectItem(at: 2)
         case .color:
-            chosenColor = preset.request.background
+            setCustomBackground(preset.request.background)
             backgroundPopup.selectItem(at: 3)
         }
         refreshPixelLabel()
@@ -421,23 +411,41 @@ final class NewDocumentSheetController: NSObject {
         refreshPixelLabel()
     }
 
+    /// Custom Colour… presents the app's Color Picker as a sheet on the card, starting from the
+    /// chosen colour (white before one); OK with a changed colour sets it once. Cancel, or OK
+    /// with no change, leaves the item selected with the colour it had.
     @objc private func backgroundChanged(_ sender: Any?) {
         guard backgroundPopup.indexOfSelectedItem == 3 else {
             refreshPixelLabel()
             return
         }
-        let panel = NSColorPanel.shared
-        panel.setTarget(self)
-        panel.setAction(#selector(colorPicked(_:)))
-        colorPanelTargetsSelf = true
-        panel.makeKeyAndOrderFront(nil)
+        guard let host = cardHost else {
+            NSSound.beep()
+            return
+        }
+        var start = NSColor.white
+        if case let .color(r, g, b)? = chosenColor {
+            start = NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255,
+                            blue: CGFloat(b) / 255, alpha: 1)
+        }
+        host.presentAsSheet(ColorPickerSheetController(
+            title: "Color Picker (Background Color)", color: start, intensity: nil, cmyk: nil,
+            onCommit: { [weak self] picked, _ in self?.backgroundPicked(picked) },
+            onSystemColors: nil))
     }
 
-    @objc private func colorPicked(_ sender: Any?) {
-        guard let rgb = NSColorPanel.shared.color.usingColorSpace(.sRGB) else { return }
+    /// The picker's colour as sRGB bytes, the background's own precision.
+    private func backgroundPicked(_ color: NSColor) {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return }
         let byte = { (value: CGFloat) in UInt8(max(0, min(255, (value * 255).rounded()))) }
-        chosenColor = .color(byte(rgb.redComponent), byte(rgb.greenComponent), byte(rgb.blueComponent))
-        backgroundPopup.item(at: 3)?.title = chosenColor?.name ?? "Custom Colour…"
+        setCustomBackground(.color(byte(rgb.redComponent), byte(rgb.greenComponent),
+                                   byte(rgb.blueComponent)))
+    }
+
+    /// Every write of the custom colour: the Background popup's item 3 names it.
+    private func setCustomBackground(_ background: NewDocumentBackground) {
+        chosenColor = background
+        backgroundPopup.item(at: 3)?.title = background.name
     }
 
     // MARK: - Preset library

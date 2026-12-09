@@ -15,7 +15,8 @@ it shows Method `export.sharpenMethod`, Radius, Amount and Threshold, Unsharp Ma
 over Save Preset..., Manage..., Cancel and Export... (`export.save`). Every change re-encodes:
 Export... is disabled until the new preview lands, so each change waits for the button.
 Export... opens the save panel as a sheet on the sheet (`askDestination`), proposing
-"fjord-cliff-export"; its Save writes the file, the sheet closes with no dialog, and LastExport
+"fjord-cliff-export.jpg"; its Save writes the file, the sheet closes with no dialog and the status
+bar names the file and its size for 5 s, and LastExport
 records the settings and folder in the export preset folder, which unhides File > Export Again
 (JPEG). Export Again reopens the same sheet with the recorded settings.
 

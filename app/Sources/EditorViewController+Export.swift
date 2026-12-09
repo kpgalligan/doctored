@@ -4,8 +4,36 @@ import AppKit
 /// are pure deliveries: they read the captured immutable document and its warm
 /// projection and write a file, and none touches undo, the dirty flag, the
 /// history or the archive. A successful export shows no dialog; only an error
-/// or a refusal does.
+/// or a refusal does. It names the file it wrote and its size in the status
+/// bar for `exportNoticeSeconds` (`showExportNotice`); Save does not, and the
+/// MCP export tools answer with the path instead.
 extension EditorViewController {
+    /// How long the status bar names a written export.
+    static let exportNoticeSeconds: TimeInterval = 5
+
+    /// "Exported <name> · <size>" in the status bar, the path as its tooltip, for
+    /// `exportNoticeSeconds`; a later export restarts the time. The size is the file's on disk,
+    /// left out when it cannot be read.
+    func showExportNotice(wrote url: URL) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        if let size = (attributes?[.size] as? NSNumber)?.int64Value {
+            statusNotice.text = "Exported \(url.lastPathComponent) · "
+                + ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        } else {
+            statusNotice.text = "Exported \(url.lastPathComponent)"
+        }
+        statusNotice.toolTip = url.path
+        NSObject.cancelPreviousPerformRequests(
+            withTarget: self, selector: #selector(clearExportNotice), object: nil)
+        perform(#selector(clearExportNotice), with: nil, afterDelay: Self.exportNoticeSeconds)
+    }
+
+    /// Ends the export notice: the segment empties and hides.
+    @objc private func clearExportNotice() {
+        statusNotice.text = ""
+        statusNotice.toolTip = nil
+    }
+
     /// File ▸ Export As ▸ JPEG… … TIFF… and Other… — the export workspace
     /// sheet, scoped by the menu item's tag (`ExportScope(menuTag:)`). The
     /// command palette sends the menu item too; a nil or non-menu sender is
@@ -97,7 +125,8 @@ extension EditorViewController {
         guard document.commitPendingCanvasSessions() else { return }
         do {
             let preset = try ExportPresetLibrary.quickExportPreset(for: document)
-            _ = try document.quickExport(preset: preset, collision: .suffix)
+            let outcome = try document.quickExport(preset: preset, collision: .suffix)
+            showExportNotice(wrote: outcome.url)
         } catch {
             NSApp.presentError(error)
         }
@@ -167,6 +196,7 @@ extension EditorViewController {
             // The panel already asked about an existing file.
             try PDFExport.write(data, to: url, overwrite: true)
             LastExport.record(.pdf(options), wrote: url)
+            showExportNotice(wrote: url)
         } catch {
             NSApp.presentError(error)
         }

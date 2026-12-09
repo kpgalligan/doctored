@@ -40,15 +40,15 @@ private func newDocumentPopup(_ root: NSView, listing item: String) throws -> NS
     return popup
 }
 
-/// File ▸ New… with the card set to 64 × 48 px, sRGB, 32 bits and the
-/// background `choose` picks; answers the one document the Create opened.
-private func newFloatDocument(_ tag: String,
-                              choose: @escaping (NSView, NSButton) throws -> Void) throws
+/// File ▸ New… with the card set to 64 × 48 px, sRGB and 32 bits, then the
+/// `background` steps, then Create once no sheet is on the card; answers the
+/// one document the Create opened.
+private func newFloatDocument(_ tag: String, background: [ModalSteps.Step]) throws
     -> ImageDocument
 {
     let known = Set(NSDocumentController.shared.documents.map(ObjectIdentifier.init))
     try ModalSteps(title: "New Document", steps: [
-        ("the size, profile, depth and background; Create", { window in
+        ("the size, profile and depth", { window in
             guard let card = window.contentView else { return false }
             let unit = try newDocumentPopup(card, listing: NewDocumentUnit.px.displayName)
             unit.selectItem(withTitle: NewDocumentUnit.px.displayName)
@@ -67,8 +67,12 @@ private func newFloatDocument(_ tag: String,
                         "\(tag) the Depth popup's third item is 32 bits/channel (float)")
             depth.selectItem(at: 2)
             if let action = depth.action { NSApp.sendAction(action, to: depth.target, from: depth) }
+            return true
+        }),
+    ] + background + [
+        ("Create", { window in
+            guard window.attachedSheet == nil, let card = window.contentView else { return false }
             let create = try uiControl(card, id: "new-document-create", as: NSButton.self)
-            try choose(card, create)
             try uiSend(create, "\(tag) Create")
             return true
         }),
@@ -119,35 +123,49 @@ func verifyNewDocumentFloat() throws {
         let what = "\(tag) \(run.name)"
         var created: ImageDocument?
         defer { created?.close() }
-        let recorded = try uiRecorded {
-            created = try newFloatDocument(what) { card, create in
+        // The item, chosen with its own action. Custom Colour… presents the Color Picker as a
+        // sheet on the card (a Colors panel it opens instead is closed at once and fails the
+        // run); #336699 typed there and OK name the colour on the item.
+        var steps: [ModalSteps.Step] = [
+            ("the Background popup", { window in
+                guard let card = window.contentView else { return false }
                 let background = try newDocumentPopup(card, listing: "Custom Colour…")
-                if run.index == 3 {
-                    // selectItem only: the popup's own action would order the
-                    // colour panel on screen. The pick is then delivered to
-                    // the card exactly as the panel delivers it.
-                    background.selectItem(at: 3)
-                    NSColorPanel.shared.color = NSColor(
-                        srgbRed: CGFloat(custom.r) / 255, green: CGFloat(custom.g) / 255,
-                        blue: CGFloat(custom.b) / 255, alpha: 1)
-                    let pick = NSSelectorFromString("colorPicked:")
-                    guard let card = create.target as? NSObject, card.responds(to: pick) else {
-                        throw ProbeFailure(description: "\(what) the Create button's target "
-                            + "(\(String(describing: create.target))) takes no colorPicked:")
-                    }
-                    // The message itself: inside the card's modal session
-                    // `NSApp.sendAction` from the unshown panel answers false,
-                    // so the pick is sent straight to the card; the popup's
-                    // retitled item shows it landed.
-                    _ = card.perform(pick, with: NSColorPanel.shared)
-                    try require(background.item(at: 3)?.title == "#336699",
-                                "\(what) the pick names the colour in the popup: "
-                                + "\(background.item(at: 3)?.title ?? "-")")
-                } else {
-                    background.selectItem(at: run.index)
-                    try uiSend(background, "\(what) the Background popup")
+                background.selectItem(at: run.index)
+                try uiSend(background, "\(what) the Background popup")
+                if NSColorPanel.sharedColorPanelExists && NSColorPanel.shared.isVisible {
+                    NSColorPanel.shared.orderOut(nil)
+                    throw ProbeFailure(description: "\(what) the item opens the Colors panel")
                 }
-            }
+                return true
+            }),
+        ]
+        if run.index == 3 {
+            steps.append(("the Color Picker: #336699, OK", { window in
+                guard let picker = window.attachedSheet?.contentViewController
+                        as? ColorPickerSheetController,
+                      picker.view.window?.isVisible == true else { return false }
+                let hex = try uiControl(picker.view, id: "picker-hex", as: NSTextField.self)
+                hex.stringValue = "336699"
+                try uiSend(hex, "\(what) hex 336699")
+                guard let ok = buttons(picker.view).first(where: { $0.title == "OK" }) else {
+                    throw ProbeFailure(description: "\(what) the Color Picker has no OK button")
+                }
+                try uiSend(ok, "\(what) Color Picker OK")
+                return true
+            }))
+            steps.append(("the colour named on the item", { window in
+                guard window.attachedSheet == nil, let card = window.contentView else { return false }
+                let background = try uiControl(card, id: "new-document-background",
+                                               as: NSPopUpButton.self)
+                try require(background.indexOfSelectedItem == 3
+                                && background.item(at: 3)?.title == "#336699",
+                            "\(what) the pick names the colour in the popup: "
+                            + "\(background.item(at: 3)?.title ?? "-")")
+                return true
+            }))
+        }
+        let recorded = try uiRecorded {
+            created = try newFloatDocument(what, background: steps)
         }
         guard let document = created, let doc = document.doc else {
             throw ProbeFailure(description: "\(what) no document")
@@ -188,7 +206,8 @@ func verifyNewDocumentFloat() throws {
     print("PASS: new document float — File ▸ New… with Depth \"32 bits/channel (float)\" at 64 × 48 "
         + "px sRGB opens a 32-bit float document whose every pixel reads White [1, 1, 1, 1] "
         + "(\"Background\"), Black [0, 0, 0, 1], Transparent [0, 0, 0, 0] (\"Layer 1\") and Custom "
-        + "#336699 its linear sRGB decode within 1e-5 (the built-in TRC's bound), each with no undo step, nothing recorded and "
+        + "#336699, typed in the Color Picker on the card, its linear sRGB decode within 1e-5 (the "
+        + "built-in TRC's bound), each with no undo step, nothing recorded and "
         + "no alert; the gray profile is refused by name at 32 bits by the model and in band by "
         + "new_document, which opens nothing")
 }

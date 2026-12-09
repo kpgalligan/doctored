@@ -228,6 +228,9 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
         ] + contourRows + [textureEnabled] + textureRows
         rows = all
         let grid = PaneRows.grid(all)
+        // 8 pt between rows (the shared stop editor's, `GradientStopsPane`), not the panes'
+        // 10: this pane's 16 rows at open then fit the 467 pt the 668 pt sheet gives a pane.
+        grid.rowSpacing = 8
         // The grid indices of each section's rows, from the row array.
         let index = { (row: PaneRow) in all.firstIndex { $0 === row } }
         sections.grid = grid

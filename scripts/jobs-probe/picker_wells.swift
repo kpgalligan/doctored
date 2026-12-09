@@ -5,10 +5,12 @@ import AppKit
 // "picker wells": every dialog colour well and Layer Style colour swatch opens the app's Color
 // Picker over its own sheet, and #2E1A47 typed there reaches the sheet's numbers converted once
 // (a well's alpha kept); a stop's double-click in the shared stop editor opens it too; on a
-// Display P3 document Photo Filter stores P3's numbers, on a CMYK one the exact ink typed; and the
+// Display P3 document Photo Filter stores P3's numbers, on a CMYK one the exact ink typed; the
 // demo driver's `pick` still finds the Color Table's well and recolours an entry through it with
-// no picker. Each part checks its well's class (or the swatch's picker, by reflection) BEFORE
-// anything clicks it, so a well that would open the shared Colors panel fails without opening it.
+// no picker; and File ▸ New…'s Background ▸ Custom Colour… opens it as a sheet on the card, with
+// no System Colors… and no Colors panel. Each part checks its well's class (or the swatch's
+// picker, by reflection) BEFORE anything clicks it, so a well that would open the shared Colors
+// panel fails without opening it.
 //
 // "color table preview": an entry edited in the Color Table draws on the canvas (that entry's
 // pixels take the new codes, another entry's keep theirs) with the document and History
@@ -199,6 +201,7 @@ func verifyPickerWells() throws {
         ("photo filter", pwPhotoFilter),
         ("black and white", pwBlackAndWhite),
         ("color table", pwColorTableWell),
+        ("new document", pwNewDocument),
     ]
     var failures: [String] = []
     for (name, part) in parts {
@@ -209,7 +212,70 @@ func verifyPickerWells() throws {
     try require(failures.isEmpty, "[picker wells] " + failures.joined(separator: " ;; "))
     print("PASS: picker wells — Fill, Stroke, Solid Color, the stop editor (its well and a stop's "
         + "double-click), the Layer Style swatches, Channel Options, Proof Setup, Photo Filter, Black "
-        + "& White and the Color Table open the Color Picker; each pick reaches its sheet once")
+        + "& White, the Color Table and New Document's Custom Colour… open the Color Picker; each "
+        + "pick reaches its sheet once")
+}
+
+/// File ▸ New…'s Background ▸ Custom Colour…: a colour preset names its colour on item 3; the
+/// item presents the Color Picker as a sheet on the card (no System Colors…, no Colors panel), and
+/// #2E1A47 and OK set the background once. `NewDocumentSheetController.run()` answers the request,
+/// so no document opens.
+private func pwNewDocument() throws {
+    let tag = "[picker wells new document]"
+    let seeded = "Picker wells preset \(getpid())"
+    let request = try NewDocumentRequest(width: 64, height: 48, ppi: 72,
+                                         background: .color(0x33, 0x66, 0x99))
+    _ = try NewDocumentPresetLibrary.save(NewDocumentPreset(name: seeded, request: request, unit: .px),
+                                          replace: true)
+    defer { try? NewDocumentPresetLibrary.delete(name: seeded) }
+    var result: NewDocumentRequest?
+    try ModalSteps(title: "New Document", timeout: 20, steps: [
+        ("the colour preset, then Custom Colour…", { window in
+            guard let card = window.contentView else { return false }
+            let presets = try uiControl(card, id: "new-document-preset-popup", as: NSPopUpButton.self)
+            guard let index = presets.itemTitles.firstIndex(of: seeded) else {
+                throw ProbeFailure(description: "\(tag) no \(seeded) preset: \(presets.itemTitles)")
+            }
+            presets.selectItem(at: index)
+            try uiSend(presets, "\(tag) the preset")
+            let background = try uiControl(card, id: "new-document-background", as: NSPopUpButton.self)
+            try require(background.indexOfSelectedItem == 3 && background.item(at: 3)?.title == "#336699",
+                        "\(tag) the preset selects item 3 titled #336699: item "
+                        + "\(background.indexOfSelectedItem), \(background.item(at: 3)?.title ?? "-")")
+            background.selectItem(at: 3)
+            try uiSend(background, "\(tag) Custom Colour…")
+            if NSColorPanel.sharedColorPanelExists && NSColorPanel.shared.isVisible {
+                NSColorPanel.shared.orderOut(nil)
+                throw ProbeFailure(description: "\(tag) Custom Colour… opens the Colors panel")
+            }
+            return true
+        }),
+        ("the Color Picker: no System Colors…, #2E1A47, OK", { window in
+            guard let picker = window.attachedSheet?.contentViewController as? ColorPickerSheetController,
+                  picker.view.window?.isVisible == true else { return false }
+            let system = uiViews(picker.view, as: GhostButton.self).filter { $0.toolTip == "System Colors…" }
+            try require(system.isEmpty, "\(tag) the card's picker offers System Colors…")
+            let hex = try uiControl(picker.view, id: "picker-hex", as: NSTextField.self)
+            hex.stringValue = "2E1A47"
+            try uiSend(hex, "\(tag) hex 2E1A47")
+            guard let ok = buttons(picker.view).first(where: { $0.title == "OK" }) else {
+                throw ProbeFailure(description: "\(tag) the Color Picker has no OK button")
+            }
+            try uiSend(ok, "\(tag) Color Picker OK")
+            return true
+        }),
+        ("the background, then Create", { window in
+            guard window.attachedSheet == nil, let card = window.contentView else { return false }
+            let background = try uiControl(card, id: "new-document-background", as: NSPopUpButton.self)
+            try require(background.indexOfSelectedItem == 3 && background.item(at: 3)?.title == "#2e1a47",
+                        "\(tag) OK leaves item 3 selected and titled #2e1a47: item "
+                        + "\(background.indexOfSelectedItem), \(background.item(at: 3)?.title ?? "-")")
+            try uiSend(try uiControl(card, id: "new-document-create", as: NSButton.self), "\(tag) Create")
+            return true
+        }),
+    ]).run { result = NewDocumentSheetController.run() }
+    try require(result?.background == .color(46, 26, 71),
+                "\(tag) the request's background is #2e1a47: \(result?.background.name ?? "none")")
 }
 
 /// Edit ▸ Fill…'s Color…: a pick keeps the well's alpha.

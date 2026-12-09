@@ -27,7 +27,7 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
     private static let hint = "Paint or drag to include (green) or exclude (red) source areas. "
         + "Space-drag or scroll pans at 100%. Prepare, compare Before and After, then Apply."
     /// Leaves the sheet at most 668 pt tall, which a 720 pt window holds.
-    private static let previewHeight: CGFloat = 340
+    private static let previewHeight: CGFloat = 330
 
     init(editor: EditorViewController) {
         self.editor = editor

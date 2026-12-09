@@ -14,13 +14,13 @@ New Layer); Ring (px) 48 (`caf.ring`), Seed 0, Prepare Final Result; the source 
 (`caf.sourceMode`: Pan, Include/Exclude Brush, Include/Exclude Rectangle; Exclude Brush by
 default), Radius (px), Include All, Exclude All, then the Source Area / Before / After
 (`caf.compare`) and Fit / 100% (`caf.zoom`) segmented controls; the preview (`caf.source`,
-ContentAwareFillCanvasView, 926 x 340 pt, `PREVIEW_HEIGHT`) and the status line.
+ContentAwareFillCanvasView, 926 x 330 pt, `PREVIEW_HEIGHT`) and the status line.
 
 The preview is not laid out in image pixels, so `{"canvas"}` does not reach it (DV-15's list
 names the document canvas, Select and Mask's and Liquify's previews only); the story aims with
 `{"id": "caf.source", "at": [x, y]}` (DV-19) instead. At Fit the photo (4022 x 2681) is scaled
-by min(926 / 4022, 340 / 2681) = 0.1268 to 510 x 340 pt, centred with 208.0 pt bars each side,
-so a pixel (px, py) is at ((208.0 + 0.1268 px) / 926, 0.1268 py / 340). The rectangle mode keeps
+by min(926 / 4022, 330 / 2681) = 0.1231 to 495 x 330 pt, centred with 215.5 pt bars each side,
+so a pixel (px, py) is at ((215.5 + 0.1231 px) / 926, 0.1231 py / 330). The rectangle mode keeps
 the press and the release as opposite corners (ContentAwareFillCanvasView.gestureOperation), so
 a `drag` draws it. At 100% one image pixel is one backing pixel (0.5 pt on the Retina display a
 take records), centred on the selection's bounds (the lasso round the kid, about (2249, 1322)):
@@ -31,7 +31,7 @@ the kid sits in the middle, about 78 x 122 pt. Segment centres were read off the
 Take 1's sheet was 970 x 774 pt (its title, a five-line hint, three rows, a 430 pt preview, the
 status line and the buttons, with nothing to scroll), taller than the default 720 pt of content,
 so the take records 1440 x 810 pt (`content`). The sheet is now about 970 x 659 pt (a one-line
-hint, the 340 pt preview and a three-line status line), which a 720 pt window holds; `content`,
+hint, the 330 pt preview and a three-line status line), which a 720 pt window holds; `content`,
 the captions and the chip below still follow take 1's layout. In take 1 the sheet covered all
 but 235 pt each side of the window, and its status line, Cancel and Apply sat where the captions
 do, so the sheet's beats move their captions onto the foot of the preview
@@ -70,7 +70,7 @@ LASSO = [(2250, 1195), (2300, 1198), (2322, 1240), (2326, 1300), (2322, 1380), (
 # The skater, arm to board, in image pixels: the Exclude Rectangle's corners.
 SKATER = ((1560, 930), (2050, 1650))
 # The preview's height (ContentAwareFillSheetController.previewHeight); its width is 926 pt.
-PREVIEW_HEIGHT = 340
+PREVIEW_HEIGHT = 330
 FIT_SCALE = min(926 / 4022, PREVIEW_HEIGHT / 2681)
 
 

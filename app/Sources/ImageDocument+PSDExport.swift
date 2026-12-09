@@ -20,8 +20,9 @@ extension ImageDocument {
 
     /// The PSD save panel. With a `.psd` record (File ▸ Export Again) the
     /// accessory starts from its format and contents, when that pair can be
-    /// written, and the panel in its folder. A successful write shows nothing:
-    /// the accessory already listed what the file loses before Save.
+    /// written, and the panel in its folder. A successful write shows no dialog
+    /// (the accessory already listed what the file loses before Save); the
+    /// editor's status bar names the file and its size for a few seconds.
     func presentPSDExport(repeating last: LastExport?) {
         guard commitPendingCanvasSessions() else { return }
         guard let source = doc, let window = windowForSheet else {
@@ -96,6 +97,8 @@ extension ImageDocument {
             _ = try RasterResources.shared.admit(scratch: capture.scratchEstimate)
             try capture.run(to: url)
             LastExport.record(.psd(container: container, mode: mode), wrote: url)
+            (windowForSheet?.contentViewController as? EditorViewController)?
+                .showExportNotice(wrote: url)
         } catch {
             presentError(error)
         }
