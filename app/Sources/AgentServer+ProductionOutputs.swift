@@ -2,8 +2,9 @@ import AppKit
 import CryptoKit
 
 // `export_layers` and `contact_sheet` are Action steps (so they are `nonRecordable` for the generic
-// recorder, which would otherwise add a second copy); `contact_sheet_from_sources`,
-// `save_metadata_policy` and `delete_metadata_policy` are `notAStepTool`.
+// recorder, which would otherwise add a second copy; `contact_sheet`'s step carries `order`);
+// `contact_sheet_from_sources`, `save_metadata_policy` and `delete_metadata_policy` are
+// `notAStepTool`.
 
 /// Phase 11B's MCP half: the twins of File ▸ Export Layers…, File ▸ Contact
 /// Sheet… and the metadata-policy library.
@@ -108,17 +109,19 @@ extension AgentServer {
 
     // MARK: - Contact sheets
 
-    /// Mirrors File ▸ Contact Sheet… on ONE document's own items — the
-    /// recordable form.
+    /// Mirrors File ▸ Contact Sheet… on ONE document's own items, with its
+    /// Items and Order pop-ups — the recordable form.
     func contactSheet(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         try commitPendingCanvasSessions(document)
         let mode = try itemsMode(a, default: .all)
+        let order = try sheetOrder(a)
         let layout = try sheetLayout(a)
         let output = try sheetOutput(a, document: document)
         do {
             let source = document.doc
-            let outcome = try document.contactSheet(items: mode, layout: layout, output: output)
+            let outcome = try document.contactSheet(items: mode, order: order, layout: layout,
+                                                    output: output)
             return try jsonResult(DuotoneDocument.noting(sheetResult(outcome), for: source))
         } catch let error as ToolError {
             throw error
@@ -127,13 +130,14 @@ extension AgentServer {
         }
     }
 
-    /// Mirrors the same sheet driven from FILES or other open documents.
-    /// There is no single document to replay it against, so it is deliberately
-    /// not an Action step.
+    /// Mirrors File ▸ Contact Sheet…'s Items ▸ Files… and Open documents: the
+    /// same sheet driven from FILES (a folder expands to its files) or other
+    /// open documents, through `ContactSheet.fromSources`. There is no single
+    /// document to replay it against, so it is deliberately not an Action step.
     func contactSheetFromSources(_ a: [String: Any]) throws -> String {
         let layout = try sheetLayout(a)
         let source: ContactSheetSource
-        var files: [URL] = []
+        var skipped: [URL] = []
         if let paths = a["files"] as? [Any] {
             let urls = paths.compactMap { $0 as? String }.map {
                 URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
@@ -141,8 +145,16 @@ extension AgentServer {
             guard urls.count == paths.count, !urls.isEmpty else {
                 throw ToolError(message: "files must be a non-empty array of paths.")
             }
-            files = urls
-            source = .files(urls)
+            let expanded = ContactSheet.expandingFolders(urls)
+            // A folder's files are read too, so each is checked as a named file is.
+            for url in expanded.files {
+                try AgentPathGuard.shared.check(url.path, access: .read, argument: "files")
+            }
+            guard !expanded.files.isEmpty else {
+                throw ToolError(message: ContactSheet.noFilesRefusal)
+            }
+            skipped = expanded.skipped
+            source = .files(expanded.files)
         } else if let ids = a["documents"] as? [Any] {
             let documents = try ids.map { value -> ImageDocument in
                 guard let number = value as? NSNumber else {
@@ -153,12 +165,8 @@ extension AgentServer {
             guard !documents.isEmpty else {
                 throw ToolError(message: "documents must be a non-empty array of document ids.")
             }
-            // The sources are read-only (no UI path commits them), so an open
-            // canvas session refuses by name rather than being committed.
-            if let pending = documents.first(where: { $0.hasPendingCanvasSession }) {
-                throw ToolError(message: "“\(pending.displayName ?? "Untitled")” has an "
-                    + "uncommitted text, shape or Free Transform edit on the canvas; commit or "
-                    + "cancel it first. Nothing was written.")
+            if let refusal = ContactSheet.pendingSessionRefusal(documents) {
+                throw ToolError(message: refusal)
             }
             source = .documents(documents)
         } else {
@@ -172,21 +180,16 @@ extension AgentServer {
             throw ToolError(message: refusal)
         }
         do {
-            let cells = try ContactSheet.cells(source)
-            let (sheet, planBytes) = try ContactSheet.compose(cells, layout: layout)
-            let outcome = try ContactSheet.deliver(sheet, output: output,
-                                                   baseName: "Contact Sheet",
-                                                   title: "Contact Sheet", date: Date())
-            var result = sheetResult(ContactSheetOutcome(
-                document: outcome.document, url: outcome.url, result: outcome.result,
-                cells: cells.count, width: outcome.width, height: outcome.height,
-                planBytes: planBytes))
+            let outcome = try ContactSheet.fromSources(source, layout: layout, output: output)
+            var result = sheetResult(outcome)
             // Each file whose core open converted from or ignored its embedded
-            // profile, in file order; `files` is empty for documents.
-            let refusals: [[String: Any]] = zip(files, cells).compactMap { url, cell in
-                cell.profileRefusal.map { ["file": url.path, "sentence": $0] }
+            // profile, in file order; none for documents.
+            let refusals: [[String: Any]] = outcome.profileRefusals.map {
+                ["file": $0.file.path, "sentence": $0.sentence]
             }
             if !refusals.isEmpty { result["profile_refusals"] = refusals }
+            // A folder's image files a sheet does not open (HEIC, RAW and the like).
+            if !skipped.isEmpty { result["skipped"] = skipped.map(\.path) }
             return try jsonResult(result)
         } catch let error as ToolError {
             throw error
@@ -271,6 +274,16 @@ extension AgentServer {
             throw ToolError(message: "items must be selected, visible or all.")
         }
         return mode
+    }
+
+    /// The dialog's Order pop-up; panel (top first) when omitted, so a step
+    /// recorded before the choice existed replays as it did.
+    private func sheetOrder(_ a: [String: Any]) throws -> ContactSheetOrder {
+        guard let name = stringArg(a, "order") else { return .panel }
+        guard let order = ContactSheetOrder(rawValue: name) else {
+            throw ToolError(message: "order must be panel or stack.")
+        }
+        return order
     }
 
     private func sheetLayout(_ a: [String: Any]) throws -> ContactSheetLayout {
@@ -405,21 +418,34 @@ extension AgentServer {
             // File > Contact Sheet…
             tool("contact_sheet",
                  "File > Contact Sheet…: compose this document's items into a grid, as a new "
-                 + "document or straight to a file. Cells are 8-bit sRGB, never upscaled and "
-                 + "centred; a transparent item shows the background. A 16-bit item is reduced "
+                 + "document or straight to a file. Cells are 8-bit sRGB and never upscaled; "
+                 + "with a caption strip each picture sits on its caption line, without one it "
+                 + "is centred; a transparent item shows the background. A 16-bit item is reduced "
                  + "to 8 bits and a 32-bit float item is tone-mapped by the document's tone map "
                  + "first. The document is unchanged.",
-                 ["document_id": Self.docIDProperty, "items": items, "layout": layout,
-                  "output": output]),
+                 ["document_id": Self.docIDProperty, "items": items,
+                  "order": ["type": "string", "enum": ContactSheetOrder.allCases.map(\.rawValue),
+                            "default": ContactSheetOrder.panel.rawValue,
+                            "description": "The cells' order: panel puts the top layer first, as "
+                                + "the Layers panel lists them; stack puts the bottom layer "
+                                + "first, which is name order for a folder loaded with Load "
+                                + "Files into Stack."],
+                  "layout": layout, "output": output]),
             tool("contact_sheet_from_sources",
-                 "The same sheet built from FILES or other open documents. It has no single "
+                 "File > Contact Sheet…'s Items > Files… and Open documents: the same sheet built "
+                 + "from FILES or other open documents. It has no single "
                  + "document to replay against, so it is not recordable as an Action step. The "
                  + "sources are opened read-only and never modified. An open 16-bit or 32-bit "
                  + "float document's cell is its 8-bit display rendering (a float one through its "
                  + "tone map). profile_refusals lists each "
                  + "file whose embedded colour profile the open converted from or ignored, and "
                  + "each untagged CMYK file, converted from the working CMYK profile.",
-                 ["files": ["type": "array", "items": ["type": "string"]],
+                 ["files": ["type": "array", "items": ["type": "string"],
+                            "description": "Image files or folders, in the order given. A folder "
+                                + "is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP "
+                                + "and PSD files in Finder's name order; its other image files "
+                                + "(HEIC, RAW and the like) are left out and listed in the "
+                                + "reply's skipped."],
                   "documents": ["type": "array", "items": ["type": "integer"]],
                   "layout": layout, "output": output]),
             // The Export As sheet's Metadata policy > Manage…

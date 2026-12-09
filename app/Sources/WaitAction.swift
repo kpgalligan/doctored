@@ -11,9 +11,10 @@ import AppKit
 // (`BatchRun.processingFile`), does not join it.
 //
 // The actions: Image ▸ Mode's conversions (`CmykModeConversion.compute`), 8/16/32 Bits/Channel
-// (`PrecisionModeConversion.compute` and `prepare`), Color Table, Duotone, HDR Toning's OK, and a
-// Gray, Lab or CMYK profile or depth edit. An action body computes only: it presents no alert,
-// and the caller publishes after it ends.
+// (`PrecisionModeConversion.compute` and `prepare`), Color Table, Duotone, HDR Toning's OK, a
+// Gray, Lab or CMYK profile or depth edit, and File ▸ Contact Sheet… (`ContactSheet.build`: its
+// cells and its compose). An action body computes only: it presents no alert, and the caller
+// publishes after it ends.
 
 /// One action's shared progress panel and its reveal clock. Main thread only.
 final class WaitAction {

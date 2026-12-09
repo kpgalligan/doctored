@@ -773,12 +773,17 @@ fn a_solid_cell_lands_exactly_where_the_geometry_says() {
     assert_eq!(at(&pixels, w, 6, 36), [255, 255, 0, 255]);
     assert_eq!(at(&pixels, w, 45, 45), [255, 255, 0, 255]);
 
-    // Cell 1 is a 20x10 source, never upscaled and centred: x from
-    // 6 + (40+6) + (40-20)/2, y from 6 + (30-10)/2.
-    let (cx, cy) = (6 + 46 + 10, 6 + 10);
+    // Cell 1 is a 20x10 source, never upscaled, centred across and, with a
+    // caption strip, standing on it: x from 6 + (40+6) + (40-20)/2, y from
+    // 6 + (30-10), so it covers y 26..=35 and the strip starts at 36.
+    let (cx, cy) = (6 + 46 + 10, 6 + 20);
     assert_eq!(at(&pixels, w, cx, cy), [0, 255, 0, 255]);
+    assert_eq!(at(&pixels, w, cx, cy + 9), [0, 255, 0, 255]);
+    assert_eq!(at(&pixels, w, cx + 19, cy + 9), [0, 255, 0, 255]);
     assert_eq!(at(&pixels, w, cx - 1, cy), BACKGROUND);
     assert_eq!(at(&pixels, w, cx + 20, cy), BACKGROUND);
+    assert_eq!(at(&pixels, w, cx, cy - 1), BACKGROUND);
+    assert_eq!(at(&pixels, w, cx, cy + 10), BACKGROUND);
 
     // Cell 2 is wholly transparent, so it is background everywhere.
     let (ex, ey) = (6, 6 + 30 + 10 + 6);
@@ -789,6 +794,32 @@ fn a_solid_cell_lands_exactly_where_the_geometry_says() {
     assert!(compose_sheet(REQUEST, &[], None)
         .unwrap_err()
         .contains("at least one cell"));
+}
+
+#[test]
+fn an_uncaptioned_cell_is_centred_in_its_cell() {
+    // The same layout with no caption strip: nothing to stand on, so the
+    // picture is centred both ways.
+    const REQUEST: &str = r##"{"columns":2,"cell_width":40,"cell_height":30,"gutter":6,"caption_height":0,"background":"#204080","filter":"nearest"}"##;
+    let solid_doc = DrDocument::from_pixels(solid(40, 30, [255, 0, 0, 255]));
+    let small = DrDocument::from_pixels(solid(20, 10, [0, 255, 0, 255]));
+
+    let (w, h, rows) = sheet_size(REQUEST, 2).unwrap();
+    assert_eq!((w, h, rows), sheet_formula(2, (40, 30), 6, 0, 2));
+    let sheet = compose_sheet(REQUEST, &[&solid_doc, &small], None).expect("compose");
+    let pixels = sheet_pixels(sheet, w, h);
+    unsafe { dr_image_free(sheet) };
+
+    const BACKGROUND: [u8; 4] = [0x20, 0x40, 0x80, 255];
+    // Cell 1: x from 6 + (40+6) + (40-20)/2, y from 6 + (30-10)/2, so it
+    // covers y 16..=25.
+    let (cx, cy) = (6 + 46 + 10, 6 + 10);
+    assert_eq!(at(&pixels, w, cx, cy), [0, 255, 0, 255]);
+    assert_eq!(at(&pixels, w, cx + 19, cy + 9), [0, 255, 0, 255]);
+    assert_eq!(at(&pixels, w, cx - 1, cy), BACKGROUND);
+    assert_eq!(at(&pixels, w, cx + 20, cy), BACKGROUND);
+    assert_eq!(at(&pixels, w, cx, cy - 1), BACKGROUND);
+    assert_eq!(at(&pixels, w, cx, cy + 10), BACKGROUND);
 }
 
 // ------------------------------------------------ (d) the metadata policy --

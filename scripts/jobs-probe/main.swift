@@ -434,11 +434,17 @@ do {
         ("merge layers to hdr sheet", verifyMergeLayersToHDRSheet),
         // The Merge to HDR card's scale and its estimate after alignment (ui_merge_hdr.swift),
         // the Auto-Align and Auto-Blend hints (stack_sheet_hints.swift) and the contact sheets'
-        // titles (contact_sheet_titles.swift).
+        // titles (contact_sheet_titles.swift), then their cells, Cancel, Order, sources and
+        // Preset list (contact_sheet_sources.swift).
         ("merge hdr card scale", verifyMergeHDRCardScale),
         ("merge layers to hdr refined", verifyMergeLayersToHDRRefined),
         ("auto-align and auto-blend hints", verifyStackSheetHints),
         ("contact sheet titles", verifyContactSheetTitles),
+        ("contact sheet cells", verifyContactSheetCells),
+        ("contact sheet cancel cells", verifyContactSheetCancelCells),
+        ("contact sheet order", verifyContactSheetOrder),
+        ("contact sheet sources", verifyContactSheetSources),
+        ("contact sheet presets", verifyContactSheetPresets),
         ("float lens correction sheet", verifyFloatLensCorrectionSheet),
         ("float liquify sheet", verifyFloatLiquifySheet),
         ("paths panel stroke float", verifyPathsPanelStrokeFloat),

@@ -38,10 +38,19 @@ delivery on the existing Actions/Batch infrastructure. Everything had to ride [1
   `{index}`; `{name}` is optional there and stays mandatory everywhere else.
 - **Contact sheet geometry:** `width = gutter + cols·(cell_w + gutter)`, `height = gutter + rows·(cell_h +
   caption_h + gutter)`; the caption belongs to its cell. Defaults 4 cols, 256², 16 px gutter, white, lanczos3.
-  Caps 1…256 cells, side ≤ 30000, pixels ≤ `MAX_PIXELS`. Cells fit aspect, **never upscale**, centred.
+  Caps 1…256 cells, side ≤ 30000, pixels ≤ `MAX_PIXELS`. Cells fit aspect and **never upscale**; a picture is
+  centred across its cell and, with a caption strip, stands on it (bottom-aligned, so a row's pictures meet the
+  caption line), else is centred down it (2026-12-09).
 - **Contact sheets are 8-bit sRGB, 72 ppi, no packets** (a proof; one destination space shows P3 and sRGB sources
   honestly). `bit_depth: 16` refuses (`ContactSheet.bitDepthRefusal`) before any cell is built.
 - **Captions are host-rendered bitmaps**; the core places/clips but rasterizes no text.
+- **Contact sheet sources** (2026-12-09): Items is the three layer items, Open documents
+  (`ContactSheet.openDocuments`) or Files… (files and folders; a folder is replaced in place by its
+  `ContactSheet.fileTypes` files — what the core's flat open reads — in name order, `BatchRun.imageURLs(in:)`, and
+  its other image files are counted as left out; MCP `files` may name folders and the reply lists `skipped`). Order,
+  for layer items: Panel order (top first, the default) or Stack order (bottom first, so a folder loaded with Load
+  Files into Stack runs in name order). An empty preset library shows one disabled "No export presets saved yet."
+  item and disables Export through a preset.
 - **The sheet document's title** (2026-12-09): "<base> Contact Sheet" for one document's sheet, always, so a
   sheet of a sheet never repeats its source's title; "Contact Sheet" from `contact_sheet_from_sources`. The
   caller passes it to `ContactSheet.deliver`; an export's file name still comes from the base and the pattern.
@@ -59,7 +68,9 @@ delivery on the existing Actions/Batch infrastructure. Everything had to ride [1
   The write goes through the `quick_export` tool with `index`/`count`. Flat `save_copy` mode unchanged.
 - **Recordability:** `export_layers` and `contact_sheet` are steps (one resolved step each, so both are
   `nonRecordable` for the generic recorder); `contact_sheet_from_sources`, `save_metadata_policy`,
-  `delete_metadata_policy` are `notAStepTool`.
+  `delete_metadata_policy` are `notAStepTool`. `contact_sheet`'s step carries `order` (panel when absent, so an
+  earlier step replays unchanged); the dialog's Open documents and Files… run `ContactSheet.fromSources`, as
+  `contact_sheet_from_sources` does, and record nothing.
 
 ## Rejected alternatives
 - An `orientation: keep|reset` rule — keeping a rotation tag double-rotates pixels already baked.
@@ -94,5 +105,8 @@ New export features must keep default-policy byte identity and the `metadata` re
 - `DONE` — the contact sheet admits each layer encode and core JPEG/PNG file open before it runs, and its compose
   (`ContactSheetAdmission.composeScratch`, measured; record beside it) before running it as a cancellable job;
   the MCP reply reports `working_memory_plan_bytes`. Drive: `scripts/contact-sheet-admission/measure.py` (Release).
-- `DROPPED` (2026-10-30) — moving contact-sheet cells off main and charging a 16-bit document cell's display
-  projection: the open document already holds that projection, and AppKit text needs main.
+- `DONE` (2026-12-09) — layer and file cells are built off main as stages of ONE action with the compose
+  (`ContactSheet.build` in `BackgroundWork.oneAction`: one compound control, one panel after
+  `DocumentJobs.panelDelay`, Cancel/Esc at any stage), and a layer cell is encoded at its cell size
+  (`ContactSheetLayout.encodeSize`). Admission and captions stay on main; a 16-bit document cell's display
+  projection stays uncharged, because the open document already holds it.

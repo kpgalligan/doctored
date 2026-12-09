@@ -2954,23 +2954,24 @@ File > Export Layers…: deliver every selected (or visible, or every) top-level
 
 ## `contact_sheet`
 
-File > Contact Sheet…: compose this document's items into a grid, as a new document or straight to a file. Cells are 8-bit sRGB, never upscaled and centred; a transparent item shows the background. A 16-bit item is reduced to 8 bits and a 32-bit float item is tone-mapped by the document's tone map first. The document is unchanged. A Lab Color document exports through its Lab → RGB conversion, as Export As does (a contact sheet cell is its Display P3 view). A Duotone document exports through its inks: the file is RGB in the document's profile, rendered as the canvas shows it, and the reply's duotone says so.
+File > Contact Sheet…: compose this document's items into a grid, as a new document or straight to a file. Cells are 8-bit sRGB and never upscaled; with a caption strip each picture sits on its caption line, without one it is centred; a transparent item shows the background. A 16-bit item is reduced to 8 bits and a 32-bit float item is tone-mapped by the document's tone map first. The document is unchanged. A Lab Color document exports through its Lab → RGB conversion, as Export As does (a contact sheet cell is its Display P3 view). A Duotone document exports through its inks: the file is RGB in the document's profile, rendered as the canvas shows it, and the reply's duotone says so.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
 | `items` | `string` | no | one of `selected`, `visible`, `all` | Which TOP-LEVEL layers or groups to use. selected takes the top-level ancestor of every selected entry. |
 | `layout` | `object` | no | — | Grid layout: columns 1–32, cell_width/cell_height 16–2048, gutter 0–256, caption_height 0–128, captions (bool), background "#rrggbb"\|"#rrggbbaa", filter nearest\|bilinear\|catmull-rom\|lanczos3. width = gutter + columns*(cell_width+gutter); height = gutter + rows*(cell_height+caption_height+gutter). |
+| `order` | `string` | no | one of `panel`, `stack`; default `panel` | The cells' order: panel puts the top layer first, as the Layers panel lists them; stack puts the bottom layer first, which is name order for a folder loaded with Load Files into Stack. |
 | `output` | `object` | no | — | {"kind":"document"} opens the sheet as a new document, or {"kind":"export", preset \| settings + destination + pattern, metadata_policy?} writes it. A sheet is composed at 8 bits, so an export output with bit_depth 16 is refused before any cell is built. |
 
 ## `contact_sheet_from_sources`
 
-The same sheet built from FILES or other open documents. It has no single document to replay against, so it is not recordable as an Action step. The sources are opened read-only and never modified. An open 16-bit or 32-bit float document's cell is its 8-bit display rendering (a float one through its tone map). profile_refusals lists each file whose embedded colour profile the open converted from or ignored, and each untagged CMYK file, converted from the working CMYK profile.
+File > Contact Sheet…'s Items > Files… and Open documents: the same sheet built from FILES or other open documents. It has no single document to replay against, so it is not recordable as an Action step. The sources are opened read-only and never modified. An open 16-bit or 32-bit float document's cell is its 8-bit display rendering (a float one through its tone map). profile_refusals lists each file whose embedded colour profile the open converted from or ignored, and each untagged CMYK file, converted from the working CMYK profile.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
 | `documents` | `array<integer>` | no | — | — |
-| `files` | `array<string>` | no | — | — |
+| `files` | `array<string>` | no | — | Image files or folders, in the order given. A folder is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP and PSD files in Finder's name order; its other image files (HEIC, RAW and the like) are left out and listed in the reply's skipped. |
 | `layout` | `object` | no | — | Grid layout: columns 1–32, cell_width/cell_height 16–2048, gutter 0–256, caption_height 0–128, captions (bool), background "#rrggbb"\|"#rrggbbaa", filter nearest\|bilinear\|catmull-rom\|lanczos3. width = gutter + columns*(cell_width+gutter); height = gutter + rows*(cell_height+caption_height+gutter). |
 | `output` | `object` | no | — | {"kind":"document"} opens the sheet as a new document, or {"kind":"export", preset \| settings + destination + pattern, metadata_policy?} writes it. A sheet is composed at 8 bits, so an export output with bit_depth 16 is refused before any cell is built. |
 

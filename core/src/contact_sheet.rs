@@ -41,7 +41,8 @@
 //! per-pixel loop `convert8_runs`), the placement `blend::source_over_rgba8`. `width = gutter +
 //! columns·(cell_w + gutter)`, `height = gutter + rows·(cell_h + caption_h + gutter)` with `rows =
 //! ceil(n / columns)`; caps are 1…256 cells, side ≤ 30000, pixels ≤ `MAX_PIXELS`. `fitted` keeps
-//! the aspect and NEVER upscales; a cell is centred, so a transparent source shows the background.
+//! the aspect and NEVER upscales; a picture is centred across its cell and, with a caption strip,
+//! stands on it (bottom-aligned), else centred down it; a transparent source shows the background.
 //! Cells and sheet are 8-bit sRGB (a proof has nothing for the extra depth to protect) and a source
 //! that `describes_srgb` is passed through unconverted.
 
@@ -290,11 +291,18 @@ pub(crate) fn compose(
                 .ok_or("contact sheet thumbnail resampling produced invalid dimensions")?
         };
         let (cx, cy) = request.cell_origin(k);
-        // Centred in the cell: a portrait and a landscape thumbnail in
-        // neighbouring cells line up on their centres rather than their
-        // corners, which is what makes a mixed sheet readable.
+        // Centred across the cell, so a portrait and a landscape thumbnail
+        // in neighbouring cells share a vertical axis. Down the cell it
+        // depends on the caption strip: with one, the picture stands on it,
+        // so every picture in a row meets the caption line and its name sits
+        // right under it (a 3:2 photo centred in a square cell would float a
+        // sixth of the cell above its own caption); with none, it is centred.
         let x = cx + (request.cell.0 - fitted.0) / 2;
-        let y = cy + (request.cell.1 - fitted.1) / 2;
+        let y = if request.caption_height > 0 {
+            cy + request.cell.1 - fitted.1
+        } else {
+            cy + (request.cell.1 - fitted.1) / 2
+        };
         draw(&mut sheet, &thumbnail, x, y);
 
         if request.caption_height > 0 {

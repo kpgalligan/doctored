@@ -1,9 +1,12 @@
 import AppKit
+import UniformTypeIdentifiers
 
-// `ImageDocument.contactSheet` is the recordable form; `ContactSheet.cells` encodes layer cells
+// `ImageDocument.contactSheet` is the recordable form; `ContactSheet.build` encodes layer cells
 // CANVAS-FRAMED (`trimmed: false`), which is why an empty item is a background-coloured cell rather
 // than a refusal, and a 16-bit document's cell is its display projection re-tagged with the
-// document profile. `ContactSheet.bitDepthRefusal` is checked in `deliver` and in both
+// document profile. `build` is ONE action (`BackgroundWork.oneAction`): every layer or file cell
+// and the compose are stages of one compound control under one panel, so Cancel/Esc stops it
+// wherever it is. `ContactSheet.bitDepthRefusal` is checked in `deliver` and in both
 // `contact_sheet*` handlers BEFORE any cell is built. Captions are the ONE place this feature draws
 // type: `Bitmap.renderStraightRGBA(appKit: true, space: sRGB)` with `DS.sans(11)`, black on a light
 // background and white on a dark one by Rec.709 luma — the core places bitmaps and rasterizes no
@@ -100,15 +103,43 @@ struct ContactSheetLayout: Equatable {
         }
         return layout
     }
+
+    /// The size a layer cell is encoded at, so no cell is encoded full size only to be reduced
+    /// in the compose. The geometry is the core's `ContactSheetRequest::fitted` (the scale is
+    /// the smaller of the two ratios, never above 1, rounded): a source that already fits is
+    /// `.none`, else the side whose ratio binds is set to the cell's, and the compose then
+    /// places a cell already that size unresampled. The ratios are compared by
+    /// cross-multiplication, because `cellWidth / width` in `Int` is integer division.
+    func encodeSize(width: Int, height: Int) -> OutputSize {
+        if width <= cellWidth && height <= cellHeight { return .none }
+        return cellWidth * height <= cellHeight * width ? .width(cellWidth) : .height(cellHeight)
+    }
 }
 
 // MARK: - Sources and outputs
 
+/// The order of a document's layer cells: the Layers panel's, top first (the
+/// default, and what a step recorded before the choice replays), or the
+/// stack's, bottom first — which is name order for a folder loaded with Load
+/// Files into Stack.
+enum ContactSheetOrder: String, CaseIterable {
+    case panel
+    case stack
+
+    var displayName: String {
+        switch self {
+        case .panel: return "Panel order"
+        case .stack: return "Stack order"
+        }
+    }
+}
+
 /// Where the cells come from. Every case produces 8-bit sRGB byte documents,
 /// because that is what a contact sheet is composed at.
 enum ContactSheetSource {
-    case layers(ImageDocument, LayerExportItems)
+    case layers(ImageDocument, LayerExportItems, ContactSheetOrder)
     case documents([ImageDocument])
+    /// Files only: a folder is expanded first (`ContactSheet.expandingFolders`).
     case files([URL])
 }
 
@@ -124,6 +155,8 @@ struct ContactSheetCell {
     /// A file cell's core-open profile refusal: the sentence naming
     /// an embedded profile the open converted from or ignored; nil otherwise.
     var profileRefusal: String? = nil
+    /// The file a file cell was opened from; nil for every other cell.
+    var file: URL? = nil
 }
 
 struct ContactSheetOutcome {
@@ -136,11 +169,84 @@ struct ContactSheetOutcome {
     /// The compose's admitted working-memory plan
     /// (`ContactSheetAdmission`); `deliver` leaves it 0 and the caller fills it.
     let planBytes: UInt64
+    /// Each file cell's profile refusal, in cell order (`fromSources`).
+    var profileRefusals: [(file: URL, sentence: String)] = []
+}
+
+/// A composed sheet, before it is delivered: the picture, the cells it was
+/// composed from and the compose's admitted plan.
+struct ContactSheetBuild {
+    let sheet: RasterImage
+    let cells: [ContactSheetCell]
+    let planBytes: UInt64
 }
 
 // MARK: - The builder
 
 enum ContactSheet {
+    /// The action's title: its one progress panel and its default document title.
+    static let title = "Contact Sheet"
+
+    /// The panel's line while cell `number` of `count` is built.
+    static func cellStageLine(_ number: Int, of count: Int) -> String {
+        "Building cell \(number) of \(count)…"
+    }
+
+    /// What a file cell may be: the containers the core's flat open
+    /// (`RasterDocument.open`) reads. HEIC, JPEG XL, camera RAW and video are
+    /// decoded by the platform when a document opens, so a folder's files of
+    /// those types are left out of a sheet and counted (`expandingFolders`).
+    static let fileTypes: [UTType] = [.png, .jpeg, .tiff, .bmp, .gif, .webP]
+        + [UTType("com.adobe.photoshop-image")].compactMap { $0 }
+
+    /// Why a Files… choice or a `files` list yields no cell.
+    static let noFilesRefusal = "None of the chosen files is a PNG, JPEG, TIFF, BMP, GIF, WebP "
+        + "or PSD file, which is what a contact sheet opens."
+
+    /// Each folder in `urls` replaced, in place, by its files a sheet can open
+    /// in Finder's name order (`BatchRun.imageURLs(in:)`, natural order); the
+    /// listing's other image files are `skipped`. Any other URL is kept as it
+    /// is, in the order given.
+    static func expandingFolders(_ urls: [URL]) -> (files: [URL], skipped: [URL]) {
+        var files: [URL] = []
+        var skipped: [URL] = []
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
+                files.append(url)
+                continue
+            }
+            for entry in BatchRun.imageURLs(in: url) {
+                let type = (try? entry.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+                    ?? UTType(filenameExtension: entry.pathExtension)
+                if let type, fileTypes.contains(where: { type.conforms(to: $0) }) {
+                    files.append(entry)
+                } else {
+                    skipped.append(entry)
+                }
+            }
+        }
+        return (files, skipped)
+    }
+
+    /// Items ▸ Open documents: every open document with an image, in the
+    /// document controller's order.
+    static func openDocuments() -> [ImageDocument] {
+        NSDocumentController.shared.documents.compactMap { $0 as? ImageDocument }
+            .filter { $0.doc != nil }
+    }
+
+    /// The sources are read-only (no path commits them), so an open canvas
+    /// session refuses by name rather than being committed; nil when none has one.
+    static func pendingSessionRefusal(_ documents: [ImageDocument]) -> String? {
+        guard let pending = documents.first(where: { $0.hasPendingCanvasSession }) else {
+            return nil
+        }
+        return "“\(pending.displayName ?? "Untitled")” has an uncommitted text, shape or Free "
+            + "Transform edit on the canvas; commit or cancel it first. Nothing was written."
+    }
+
     /// A sheet is composed at 8 bits, so an export output asking for 16 is
     /// refused BEFORE any cell is built — otherwise the byte encoder's own
     /// "convert it to 16-bit first" would be the message, which describes a
@@ -158,92 +264,150 @@ enum ContactSheet {
         return settings.profile.destinationRefusal
     }
 
-    /// The cells a source names. Layer cells are encoded CANVAS-FRAMED, so an
-    /// empty item is a background-coloured cell rather than a refusal, and
-    /// every cell of one document lines up.
+    /// The sheet a source names, built as ONE action titled `title`: one
+    /// compound `RasterJobControl`, one panel revealed `DocumentJobs.panelDelay`
+    /// after the action began, a stage per layer or file cell (stage k spans
+    /// `[k/(n+1), (k+1)/(n+1)]`, its line `cellStageLine`) and the compose last,
+    /// so Cancel/Esc stops it at any stage with `JobCancelled` and nothing built.
+    /// The layout is checked against the cell count before the first stage.
     ///
-    /// Each layer encode and each core JPEG/PNG file open is admitted before
-    /// it runs, with the cells already built as its `own` bytes: a
-    /// layer cell charges `ExportCapture.scratchEstimate` as Export Layers
-    /// does, a file cell `FlatOpenAdmission.charge(for:)` as
-    /// `openDocument(at:)` does — other containers are not charged before
-    /// decoding, there as here.
-    static func cells(_ source: ContactSheetSource) throws -> [ContactSheetCell] {
-        switch source {
-        case .layers(let document, let mode):
-            let items = LayerExport.items(document, mode)
-            guard !items.isEmpty else {
-                throw DoctoredCoreError(message: "There are no \(mode.rawValue) layers to compose.")
-            }
-            let capture = try ExportCapture(document)
-            var settings = ExportSettings.defaults(for: document)
-            settings.format = .png
-            settings.bitDepth = 8
-            settings.dither = "none"
-            settings.size = .none
-            settings.profile = .srgb
-            settings.sharpen = nil
-            settings.embedProfile = true
-            settings.stripMetadata = true
-            settings.metadata = nil
-            let scratch = try capture.scratchEstimate(settings)
-            var built: UInt64 = 0
-            return try items.map { item in
-                _ = try RasterResources.shared.admit(
-                    scratch: scratch,
-                    own: PrecisionDocumentDescriptor.sum(capture.ownRetainedBytes, built),
-                    remedy: capture.refusalRemedy(for: settings))
-                let result = try capture.encodeLayer(index: item.index, trimmed: false,
-                                                     settings: settings, control: nil)
-                let image = try result.preview()
-                guard let cell = RasterDocument.from(image: image) else {
-                    throw DoctoredCoreError(message: "Could not build a cell for “\(item.name)”.")
+    /// Layer cells are encoded CANVAS-FRAMED, so an empty item is a
+    /// background-coloured cell rather than a refusal and every cell of one
+    /// document lines up, and at the cell's size (`ContactSheetLayout.encodeSize`).
+    /// Each layer encode and each core JPEG/PNG file open is admitted on main
+    /// before its stage runs, with the cells already built as its `own` bytes:
+    /// a layer cell charges `ExportCapture.scratchEstimate` as Export Layers
+    /// does, a file cell `FlatOpenAdmission.charge(for:)` as `openDocument(at:)`
+    /// does — other containers are not charged before decoding, there as here.
+    /// A document cell is built on main (its projection is already held).
+    static func build(_ source: ContactSheetSource, layout: ContactSheetLayout) throws
+        -> ContactSheetBuild {
+        try BackgroundWork.oneAction(title: title) {
+            let request = layout.requestJSON
+            let control = try RasterJobControl()
+            var cells: [ContactSheetCell] = []
+            // The cell stages before the compose; a document cell is built on main.
+            var stages = 0
+            switch source {
+            case .layers(let document, let mode, let order):
+                let panelItems = LayerExport.items(document, mode)
+                let items = order == .stack ? Array(panelItems.reversed()) : panelItems
+                stages = items.count
+                guard !items.isEmpty else {
+                    throw DoctoredCoreError(message: "There are no \(mode.rawValue) layers to compose.")
                 }
-                built = try PrecisionDocumentDescriptor.sum(built, cell.ownRetainedBytes())
-                return ContactSheetCell(source: cell, label: item.name)
-            }
-        case .documents(let documents):
-            guard !documents.isEmpty else {
-                throw DoctoredCoreError(message: "A contact sheet needs at least one document.")
-            }
-            return try documents.map { document in
-                guard let source = document.doc else {
-                    throw DoctoredCoreError(message: "A contact sheet source has no image loaded.")
-                }
-                let label = ExportNaming.baseName(of: document)
-                if source.precision != nil {
-                    // A 16-bit document has no byte handle; its display
-                    // projection is the reduction a cell wants anyway, and it
-                    // is re-tagged so the core knows which space it is in.
-                    let display = try document.currentDisplayProjection()
-                    guard let byte = RasterDocument.from(image: display) else {
-                        throw DoctoredCoreError(message: "Could not build a cell for “\(label)”.")
+                _ = try RasterExport.contactSheetSize(request: request, count: items.count)
+                let capture = try ExportCapture(document)
+                var settings = ExportSettings.defaults(for: document)
+                settings.format = .png
+                settings.bitDepth = 8
+                settings.dither = "none"
+                settings.size = layout.encodeSize(width: capture.sourceSize.width,
+                                                  height: capture.sourceSize.height)
+                settings.filter = ExportSettings.filterNames.first { $0.1 == layout.filterName }?.0
+                    ?? settings.filter
+                settings.profile = .srgb
+                settings.sharpen = nil
+                settings.embedProfile = true
+                settings.stripMetadata = true
+                settings.metadata = nil
+                let scratch = try capture.scratchEstimate(settings)
+                try control.beginCompoundOperation()
+                var built: UInt64 = 0
+                for (k, item) in items.enumerated() {
+                    control.hostStage = cellStageLine(k + 1, of: items.count)
+                    _ = try RasterResources.shared.admit(
+                        scratch: scratch,
+                        own: PrecisionDocumentDescriptor.sum(capture.ownRetainedBytes, built),
+                        remedy: capture.refusalRemedy(for: settings))
+                    let index = item.index
+                    let span = stageSpan(k, of: items.count)
+                    let made = try BackgroundWork.wait(title: title, control: control) {
+                        try WorkerTask(scratchEstimate: scratch) {
+                            try control.withChildOperation(from: span.0, to: span.1) { child in
+                                let result = try capture.encodeLayer(
+                                    index: index, trimmed: false, settings: settings, control: child)
+                                return RasterDocument.from(image: try result.preview())
+                            }
+                        }
                     }
-                    // A Lab document's display projection is its Display P3 view, never
-                    // the twin's codes (#1 Lab close), so it is tagged Display P3.
-                    let profile = source.isLab ? RasterProfile.builtin(.displayP3) : source.iccProfile
-                    let tagged = try profile.flatMap { try byte.assigningProfile($0) } ?? byte
-                    return ContactSheetCell(source: tagged, label: label)
+                    try control.checkCancelled()
+                    guard let cell = made else {
+                        throw DoctoredCoreError(message: "Could not build a cell for “\(item.name)”.")
+                    }
+                    built = try PrecisionDocumentDescriptor.sum(built, cell.ownRetainedBytes())
+                    cells.append(ContactSheetCell(source: cell, label: item.name))
                 }
-                return ContactSheetCell(source: source, label: label)
-            }
-        case .files(let urls):
-            guard !urls.isEmpty else {
-                throw DoctoredCoreError(message: "A contact sheet needs at least one file.")
-            }
-            var built: UInt64 = 0
-            return try urls.map { url in
-                if let charge = try FlatOpenAdmission.charge(for: url) {
-                    _ = try RasterResources.shared.admit(scratch: charge, own: built,
-                                                         remedy: ContactSheetAdmission.remedy)
+            case .documents(let documents):
+                guard !documents.isEmpty else {
+                    throw DoctoredCoreError(message: "A contact sheet needs at least one document.")
                 }
-                let source = try RasterDocument.open(url: url)
-                built = try PrecisionDocumentDescriptor.sum(built, source.ownRetainedBytes())
-                return ContactSheetCell(source: source,
-                                        label: (url.lastPathComponent as NSString).deletingPathExtension,
-                                        profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url))
+                _ = try RasterExport.contactSheetSize(request: request, count: documents.count)
+                try control.beginCompoundOperation()
+                cells = try documents.map(documentCell)
+            case .files(let urls):
+                guard !urls.isEmpty else {
+                    throw DoctoredCoreError(message: "A contact sheet needs at least one file.")
+                }
+                _ = try RasterExport.contactSheetSize(request: request, count: urls.count)
+                try control.beginCompoundOperation()
+                stages = urls.count
+                var built: UInt64 = 0
+                for (k, url) in urls.enumerated() {
+                    control.hostStage = cellStageLine(k + 1, of: urls.count)
+                    let charge = try FlatOpenAdmission.charge(for: url)
+                    if let charge {
+                        _ = try RasterResources.shared.admit(scratch: charge, own: built,
+                                                             remedy: ContactSheetAdmission.remedy)
+                    }
+                    let span = stageSpan(k, of: urls.count)
+                    let opened = try BackgroundWork.wait(title: title, control: control) {
+                        try WorkerTask(scratchEstimate: charge ?? 0) {
+                            try control.withChildOperation(from: span.0, to: span.1) { child in
+                                try RasterDocument.open(url: url, control: child)
+                            }
+                        }
+                    }
+                    try control.checkCancelled()
+                    built = try PrecisionDocumentDescriptor.sum(built, opened.ownRetainedBytes())
+                    cells.append(ContactSheetCell(
+                        source: opened,
+                        label: (url.lastPathComponent as NSString).deletingPathExtension,
+                        profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url), file: url))
+                }
             }
+            let (sheet, planBytes) = try compose(cells, layout: layout, control: control,
+                                                 from: Double(stages) / Double(stages + 1))
+            return ContactSheetBuild(sheet: sheet, cells: cells, planBytes: planBytes)
         }
+    }
+
+    /// Cell stage `k` of `count`'s share of the bar: the compose takes the last share.
+    private static func stageSpan(_ k: Int, of count: Int) -> (Double, Double) {
+        (Double(k) / Double(count + 1), Double(k + 1) / Double(count + 1))
+    }
+
+    /// One open document's cell, on main.
+    private static func documentCell(_ document: ImageDocument) throws -> ContactSheetCell {
+        guard let source = document.doc else {
+            throw DoctoredCoreError(message: "A contact sheet source has no image loaded.")
+        }
+        let label = ExportNaming.baseName(of: document)
+        if source.precision != nil {
+            // A 16-bit document has no byte handle; its display
+            // projection is the reduction a cell wants anyway, and it
+            // is re-tagged so the core knows which space it is in.
+            let display = try document.currentDisplayProjection()
+            guard let byte = RasterDocument.from(image: display) else {
+                throw DoctoredCoreError(message: "Could not build a cell for “\(label)”.")
+            }
+            // A Lab document's display projection is its Display P3 view, never
+            // the twin's codes (#1 Lab close), so it is tagged Display P3.
+            let profile = source.isLab ? RasterProfile.builtin(.displayP3) : source.iccProfile
+            let tagged = try profile.flatMap { try byte.assigningProfile($0) } ?? byte
+            return ContactSheetCell(source: tagged, label: label)
+        }
+        return ContactSheetCell(source: source, label: label)
     }
 
     /// One caption strip, rendered with AppKit into straight sRGB RGBA8 — the
@@ -284,14 +448,17 @@ enum ContactSheet {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    /// Composes the sheet as a cancellable job off main. The captions
-    /// are rendered here, on main (AppKit text); the compose's plan
+    /// Composes the sheet as `build`'s last stage, off main under a child of
+    /// `control` spanning `[start, 1]`. The captions are rendered here, on
+    /// main (AppKit text); the compose's plan
     /// (`ContactSheetAdmission.composeScratch`, from the core's own sheet
     /// size and the largest cell) is admitted beside every distinct cell's
-    /// own bytes before the job starts, and returned with the sheet. A cancel
+    /// own bytes before the stage starts, and returned with the sheet. A cancel
     /// throws `JobCancelled` before anything is delivered.
-    static func compose(_ cells: [ContactSheetCell], layout: ContactSheetLayout) throws
+    private static func compose(_ cells: [ContactSheetCell], layout: ContactSheetLayout,
+                                control: RasterJobControl, from start: Double) throws
         -> (sheet: RasterImage, planBytes: UInt64) {
+        control.hostStage = nil
         let captions: [RasterImage?] = layout.captions && layout.captionHeight > 0
             ? cells.map { captionImage($0.label, width: layout.cellWidth,
                                        height: layout.captionHeight, background: layout.background) }
@@ -310,13 +477,15 @@ enum ContactSheet {
         }
         _ = try RasterResources.shared.admit(scratch: plan, own: own,
                                              remedy: ContactSheetAdmission.remedy)
-        let control = try RasterJobControl()
-        let sheet = try BackgroundWork.wait(title: "Contact Sheet", control: control, makeTask: {
+        let sheet = try BackgroundWork.wait(title: title, control: control) {
             try WorkerTask(scratchEstimate: plan) {
-                try RasterExport.contactSheetCompose(request: request, sources: sources,
-                                                     captions: captions, control: control)
+                try control.withChildOperation(from: start, to: 1) { child in
+                    try RasterExport.contactSheetCompose(request: request, sources: sources,
+                                                         captions: captions, control: child)
+                }
             }
-        })
+        }
+        try control.checkCancelled()
         return (sheet, plan)
     }
 
@@ -381,24 +550,48 @@ enum ContactSheet {
                                        width: width, height: height, planBytes: 0)
         }
     }
+
+    /// A sheet from open documents or files, delivered under "Contact Sheet":
+    /// Items ▸ Open documents and Files… in the dialog, and MCP
+    /// `contact_sheet_from_sources`. It records NO Action step, for the dialog
+    /// and MCP alike: such a sheet has no single document to replay against
+    /// (`Action.notAStepReason`), so only `contact_sheet` is a step.
+    static func fromSources(_ source: ContactSheetSource, layout: ContactSheetLayout,
+                            output: ContactSheetOutput) throws -> ContactSheetOutcome {
+        if let refusal = outputRefusal(output) {
+            throw DoctoredCoreError(message: refusal)
+        }
+        let built = try build(source, layout: layout)
+        let outcome = try deliver(built.sheet, output: output, baseName: title, title: title,
+                                  date: Date())
+        return ContactSheetOutcome(
+            document: outcome.document, url: outcome.url, result: outcome.result,
+            cells: built.cells.count, width: outcome.width, height: outcome.height,
+            planBytes: built.planBytes,
+            profileRefusals: built.cells.compactMap { cell in
+                guard let file = cell.file, let sentence = cell.profileRefusal else { return nil }
+                return (file: file, sentence: sentence)
+            })
+    }
 }
 
 extension ImageDocument {
-    /// The RECORDABLE form: a contact sheet of THIS document's own items.
-    /// `contact_sheet_from_sources` has no document to replay against and is
-    /// deliberately not a step.
-    func contactSheet(items: LayerExportItems, layout: ContactSheetLayout,
+    /// The RECORDABLE form: a contact sheet of THIS document's own items, in
+    /// `order`. `ContactSheet.fromSources` has no document to replay against and
+    /// is deliberately not a step.
+    func contactSheet(items: LayerExportItems, order: ContactSheetOrder = .panel,
+                      layout: ContactSheetLayout,
                       output: ContactSheetOutput) throws -> ContactSheetOutcome {
         if let refusal = ContactSheet.outputRefusal(output) {
             throw DoctoredCoreError(message: refusal)
         }
-        let cells = try ContactSheet.cells(.layers(self, items))
-        let (sheet, planBytes) = try ContactSheet.compose(cells, layout: layout)
+        let built = try ContactSheet.build(.layers(self, items, order), layout: layout)
         let base = ExportNaming.baseName(of: self)
         // Always "<base> Contact Sheet", so a sheet of a sheet never repeats its source's title.
-        let outcome = try ContactSheet.deliver(sheet, output: output, baseName: base,
+        let outcome = try ContactSheet.deliver(built.sheet, output: output, baseName: base,
                                                title: "\(base) Contact Sheet", date: Date())
-        var arguments: [String: Any] = ["items": items.rawValue, "layout": layout.json]
+        var arguments: [String: Any] = ["items": items.rawValue, "order": order.rawValue,
+                                        "layout": layout.json]
         switch output {
         case .document:
             arguments["output"] = ["kind": "document"]
@@ -412,8 +605,8 @@ extension ImageDocument {
                         note: "File ▸ Contact Sheet…")],
             on: self)
         return ContactSheetOutcome(document: outcome.document, url: outcome.url,
-                                   result: outcome.result, cells: cells.count,
+                                   result: outcome.result, cells: built.cells.count,
                                    width: outcome.width, height: outcome.height,
-                                   planBytes: planBytes)
+                                   planBytes: built.planBytes)
     }
 }

@@ -8,24 +8,27 @@ items, so the folder comes in first as layers: the take opens contact-demo.docto
 File > Load Files into Stack... (AppDelegate+LoadFilesIntoStack.swift: the chosen files become
 the layers of one new document, bottom-first in name order, each named after its file). That
 menu's open panel is out of process and would show the person's folders, so the take does not
-drive it. The sheet has no file or folder source of its own; `contact_sheet_from_sources`
-builds from files over MCP only.
+drive it. The sheet's Items also offers Open documents and Files… (files and folders; the
+same sheet as `contact_sheet_from_sources`), whose panel is out of process too, so the take
+builds from the layers.
 
-The sheet (540 x 409 pt, the docs capture's 1080 x 818 px; well inside the 720 pt content) is
-Items (`contact-sheet.items`: All layers), Columns, Cell width, Cell height
+The sheet (540 x 409 pt, the docs capture's 1080 x 818 px, a size from before the Order row;
+well inside the 720 pt content) is Items (`contact-sheet.items`: All layers), Order
+(`contact-sheet.order`: Panel order), Columns, Cell width, Cell height
 (`contact-sheet.columns`, `.cell-width`, `.cell-height`), Gutter, Caption strip and Background
-(`.gutter`, `.caption-height`, `.background`), "Caption each cell with its layer name" (on),
+(`.gutter`, `.caption-height`, `.background`), "Caption each cell with its name" (on),
 Output (`contact-sheet.output`: New document), Preset, a summary line and Cancel and Build Sheet
 (`contact-sheet.run`, the default button: Return in a field presses it). Each field sends its
 action when its edit ends (`sendsActionOnEndEditing`, added after take 1, whose summary kept the
 defaults' 1104 x 904 px through the typing), so the summary follows each click into the next
 field and the closing Tab to 964 x 736 px; Build Sheet reads the fields as they stand. Build
-Sheet encodes each
-layer canvas-framed at 8-bit sRGB (ContactSheet.cells, on the main thread), composes in the
-core (`BackgroundWork.wait`), opens the sheet as a new untitled document
-(ContactSheet.deliver: `makeUntitled`, `showWindows`) and dismisses itself. The cells run in
-panel order, top first, so the grid starts with west-pier, the top layer, and ends with
-alpine-hikers. Nothing in the source document changes, so its history stays Initial State.
+Sheet encodes each layer canvas-framed at 8-bit sRGB and at its cell size, then composes in the
+core, all as one job (ContactSheet.build: one progress panel, shown only once the job has run
+past `DocumentJobs.panelDelay`), opens the sheet as a new untitled document
+(ContactSheet.deliver: `makeUntitled`, `showWindows`) and dismisses itself. Order defaults to
+Panel order, top first, so the grid starts with west-pier, the top layer, and ends with
+alpine-hikers (Stack order would start with alpine-hikers). Nothing in the source document
+changes, so its history stays Initial State.
 
 The photos are nine of the licensed ones, copied into photos/contact-demo/ by cropping each to
 3:2 and resizing it to 1500 x 1000 (CREDITS.md's `contact-demo/*.jpg` row): alpine-hikers,
@@ -37,8 +40,9 @@ and its credit).
 Checked over MCP in a background instance of a renamed copy of the Release app, 2026-12-06:
 load_files_into_stack took 0.57 s (nine 1500 x 1000 layers, the last name on top), save_copy
 0.20 s (20 MB), and contact_sheet 0.64 s. The defaults (4 columns of 256 x 256, gutter 16,
-caption strip 24, white) give 1104 x 904 px, 4 + 4 + 1 cells with each landscape photo centred
-in its square and its caption 40 px below it. The story's layout, 3 columns of 300 x 200 (the
+caption strip 24, white) give 1104 x 904 px, 4 + 4 + 1 cells; each landscape photo then sat
+centred in its square with its caption 40 px below it, and since 2026-12-09 it stands on its
+caption strip, its caption right under it. The story's layout, 3 columns of 300 x 200 (the
 photos' own 3:2) on #202020, gives 964 x 736 px: three full rows, the captions white (dark
 background by Rec.709 luma, ContactSheet.captionImage).
 
@@ -141,7 +145,7 @@ def beats(width, height):
                 {"action": "click", "target": {"id": "contact-sheet.run"}, "glide": 0.8,
                  "settle": 0.3},
                 # Posts nothing, so the new document's window stays key (a posting step would
-                # re-key the source window over it); the encode and compose take about 0.6 s.
+                # re-key the source window over it) while the cells and the compose run.
                 {"action": "wait", "until": "idle", "timeout": 20, "settle": 0.2},
             ],
             "tail": 2.6,  # hold the finished grid

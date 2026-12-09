@@ -1047,6 +1047,33 @@ Contact Sheet…'s document output is titled "<base name> Contact Sheet", a shee
 of that sheet "<its base name> Contact Sheet", and `contact_sheet_from_sources`
 "Contact Sheet".
 
+The contact sheet's cells, Cancel, Order, sources and Preset list
+(`contact_sheet_sources.swift`). "contact sheet cells": the default layout's
+`encodeSize` is `.width(256)` for 1200×800, `.height(256)` for 800×1200 and
+`.none` for 200×100, `ContactSheet.build` makes those documents' layer cells
+256×171 (all three layers), 171×256 and 200×100, and the 1200×800
+`contactSheet` checks out exactly one panel, "Contact Sheet", not shown at
+once. "contact sheet cancel cells": a 3000×2000 document of six layers; a
+canceller clicks the panel's Cancel once its line reads "Building cell k of
+6…", and `contactSheet` throws `JobCancelled` with no document opened, no step
+recorded, the document as it was, the worker free and no alert. "contact sheet
+order": a2, a10 and b (red, green, blue) loaded with `ImageDocument.openStack`
+in name order; MCP `contact_sheet` with `order: stack` runs red, green, blue,
+the default blue, green, red, each recorded step carries its order, an unknown
+order is refused, and `ActionPlayer.run` replays the stack step red, green,
+blue. "contact sheet sources": Items ▸ Open documents (the Items action is sent
+only with that item chosen) builds, pixel for pixel, the sheet
+`contact_sheet_from_sources` builds from the same documents; `useFiles` with a
+folder of a2, a10, b and c.heic (the Files… panel's completion; the panel
+itself is a hand check) shows Files… and "3 cells … · 1 left out", an empty
+folder changes nothing, and Build Sheet, `files` naming the three PNGs and
+`files` naming the folder (`skipped`: c.heic) all give the same red, green,
+blue sheet, with no step recorded. "contact sheet presets": with the probe's
+empty library the Preset pop-up holds one disabled "No export presets saved
+yet." item and Output's "Export through a preset" is disabled with its
+tooltip; once a preset is saved (and deleted after) a new dialog lists it and
+enables that output.
+
 "float lens correction sheet", "float liquify sheet" and "paths panel stroke
 float" (`ui_float_sheets.swift`) on a float layer: Lens Correction's
 first slider previews with the document untouched, Cancel leaves nothing, and
