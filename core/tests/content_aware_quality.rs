@@ -8,7 +8,12 @@
 //!   Auto-Blend's pad and Crop's fill are: one or two transparent strips
 //!   joined by a resampled frame's 1 px anti-aliased edge, and a transparent
 //!   border on all four sides. The strips came back as vertical streaks, each
-//!   row repeating the one above.
+//!   row repeating the one above;
+//! * a hole in a fine texture, which came back as a smooth block: a sign over
+//!   a band of stems, and periodic stripes, which never failed and are the
+//!   guard beside it;
+//! * a source mask's excluded strip, which a level seeded from a coarser one
+//!   must not be able to see.
 //!
 //! # The oracles
 //!
@@ -21,11 +26,25 @@
 //!   strip and over an opaque reference block of the same texture. Streaks
 //!   drive `A` toward 0 and `E` toward 1; an isotropic fill keeps both near
 //!   the reference's.
+//! * **The sign.** `V`, the mean 5 × 5 local variance 6 px or more inside the
+//!   hole, and `G`, the mean central-difference gradient within 2 px of its
+//!   outline, each against the same measure of the pixels the hole hides. The
+//!   stems cross the whole width, so what is hidden is the ring's own mix of
+//!   textures, and a fill can be held to it. A smooth block has a low `V`; a
+//!   seam raises `G`.
+//! * **The stripes.** The lag at which each hole row's autocovariance peaks,
+//!   and the rows' mean standard deviation against the hidden picture's.
 //!
 //! # Bounds (declared before the first run)
 //!
 //! * Streaks: `A ≥ 0.6·A_ref` and `E ≤ max(0.05, 2·E_ref)`; the hole's
 //!   alpha full; every sample outside the hole bit-identical.
+//! * The sign: `0.5·V_truth ≤ V ≤ 1.5·V_truth` and `G ≤ 1.15·G_truth`, and
+//!   the scene itself must have `0.5 ≤ V_truth / V_ring ≤ 2`, the ring being
+//!   6 to 30 px outside the hole.
+//! * The stripes: the peak at lag 8 in at least 90 % of the hole's rows, over
+//!   lags 4 to 12, and a deviation of at least half the truth's.
+//! * The excluded strip: the same samples whatever its colour.
 
 use std::ffi::CString;
 use std::ops::RangeInclusive;
@@ -41,7 +60,7 @@ use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use image::RgbaImage;
 use serde_json::{json, Value};
 
-use crate::common::{layer_bytes, take_err_string};
+use crate::common::{fill_request, layer_bytes, mask_of, take_err_string};
 
 #[derive(Clone, Copy, Debug)]
 enum Depth {
@@ -66,6 +85,15 @@ fn hash(i: u32) -> u32 {
     x ^= x >> 15;
     x = x.wrapping_mul(0x85EB_CA6B);
     x ^ (x >> 13)
+}
+
+fn hash2(x: u32, y: u32) -> u32 {
+    hash(x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663))
+}
+
+/// Per-pixel noise of `n` codes (odd), centred on 0.
+fn grain(x: u32, y: u32, n: u32) -> i32 {
+    (hash2(x, y) % n) as i32 - (n / 2) as i32
 }
 
 /// Fills `pixels` (straight RGBA8, `w × h`, one layer) under `mask` with
@@ -371,5 +399,324 @@ fn a_frame_shaped_hole_fills_without_streaks() {
     assert!(
         failures.is_empty(),
         "streaks in a frame-shaped hole: {failures:#?}"
+    );
+}
+
+// --------------------------------------------------------- fine texture --
+
+/// An opaque picture whose pixels under the hole are known.
+struct Scene {
+    name: &'static str,
+    dims: (u32, u32),
+    truth: fn(u32, u32) -> [u8; 3],
+    hole: fn(u32, u32) -> bool,
+}
+
+impl Scene {
+    fn mask(&self) -> Vec<u8> {
+        mask_of(self.dims.0, self.dims.1, self.hole)
+    }
+
+    /// The picture with its hole painted flat 240, which is what the fill is
+    /// given.
+    fn punched(&self) -> Vec<[u8; 4]> {
+        self.pixels(|x, y| {
+            if (self.hole)(x, y) {
+                [240; 3]
+            } else {
+                (self.truth)(x, y)
+            }
+        })
+    }
+
+    fn pixels(&self, colour: impl Fn(u32, u32) -> [u8; 3]) -> Vec<[u8; 4]> {
+        let (w, h) = self.dims;
+        (0..w * h)
+            .map(|i| {
+                let [r, g, b] = colour(i % w, i / w);
+                [r, g, b, 255]
+            })
+            .collect()
+    }
+
+    /// The luminance of the picture before its hole was painted.
+    fn truth_luminance(&self) -> Vec<f64> {
+        let samples: Vec<[u16; 4]> = self
+            .pixels(self.truth)
+            .iter()
+            .map(|p| p.map(u16::from))
+            .collect();
+        luminance(&samples, Depth::Byte)
+    }
+
+    /// The fill request: the hole's box, the automatic ring, seed 0, in place.
+    fn request(&self, mask: &[u8]) -> Value {
+        let text = fill_request(0, mask, self.dims, (0, 0), false);
+        let mut request: Value = serde_json::from_slice(text.as_bytes()).unwrap();
+        request["output"] = json!("layer");
+        request
+    }
+
+    /// The fill at `depth`, every sample outside the hole asserted to be the
+    /// picture's own.
+    fn filled(&self, depth: Depth) -> Vec<[u16; 4]> {
+        let (pixels, mask) = (self.punched(), self.mask());
+        let out = fill_at(depth, self.dims, &pixels, &mask, &self.request(&mask));
+        for (i, (after, before)) in out.iter().zip(&pixels).enumerate() {
+            if mask[i] == 0 {
+                assert_eq!(
+                    *after,
+                    before.map(|v| u16::from(v) * depth.scale()),
+                    "{} {depth:?}: pixel {i} outside the hole",
+                    self.name
+                );
+            }
+        }
+        out
+    }
+
+    /// Holds the fill to `verdict` at both depths. `verdict` takes luminance
+    /// and answers the measures it took and whether they pass; the picture's
+    /// own pixels must pass it first, or the bound asks for something the
+    /// scene does not have.
+    fn hold(&self, verdict: impl Fn(&[f64]) -> (String, bool)) {
+        let (measures, passes) = verdict(&self.truth_luminance());
+        println!("{} truth: {measures}", self.name);
+        assert!(passes, "{}'s own pixels fail: {measures}", self.name);
+        let mut failures = Vec::new();
+        for depth in DEPTHS {
+            let (measures, passes) = verdict(&luminance(&self.filled(depth), depth));
+            println!("{} {depth:?}: {measures}", self.name);
+            if !passes {
+                failures.push(format!("{depth:?}: {measures}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}: {failures:#?}", self.name);
+    }
+}
+
+/// The mean of `value` over the pixels `select` keeps, all at least `pad`
+/// pixels inside a `w × h` plane.
+fn mean_over(
+    (w, h): (usize, usize),
+    pad: usize,
+    select: impl Fn(usize, usize) -> bool,
+    value: impl Fn(usize, usize) -> f64,
+) -> f64 {
+    let (mut total, mut n) = (0.0, 0.0);
+    for y in pad..h - pad {
+        for x in pad..w - pad {
+            if select(x, y) {
+                total += value(x, y);
+                n += 1.0;
+            }
+        }
+    }
+    assert!(n > 0.0, "an empty region");
+    total / n
+}
+
+/// `V`'s term: the 5 × 5 box variance around `(x, y)`.
+fn local_variance(lum: &[f64], w: usize, x: usize, y: usize) -> f64 {
+    let (mut sum, mut squares) = (0.0, 0.0);
+    for j in y - 2..=y + 2 {
+        for v in &lum[j * w + x - 2..=j * w + x + 2] {
+            sum += v;
+            squares += v * v;
+        }
+    }
+    let mean = sum / 25.0;
+    squares / 25.0 - mean * mean
+}
+
+/// `G`'s term: the central-difference gradient magnitude at `(x, y)`.
+fn gradient(lum: &[f64], w: usize, x: usize, y: usize) -> f64 {
+    let gx = (lum[y * w + x + 1] - lum[y * w + x - 1]) / 2.0;
+    let gy = (lum[(y + 1) * w + x] - lum[(y - 1) * w + x]) / 2.0;
+    gx.hypot(gy)
+}
+
+/// The share of `rows` for which `keep` holds.
+fn share(rows: RangeInclusive<usize>, keep: impl Fn(usize) -> bool) -> f64 {
+    let n = rows.clone().count() as f64;
+    rows.filter(|y| keep(*y)).count() as f64 / n
+}
+
+/// The `x` of `columns` with the largest `score`, the first of equals.
+fn argmax(columns: std::ops::Range<usize>, score: impl Fn(usize) -> f64) -> usize {
+    let (mut best, mut at) = (f64::NEG_INFINITY, columns.start);
+    for x in columns {
+        let value = score(x);
+        if value > best {
+            (best, at) = (value, x);
+        }
+    }
+    at
+}
+
+/// The sign's two capsules, `[ax, ay, bx, by, radius]`: the face and the post.
+const CAPSULES: [[f64; 5]; 2] = [
+    [180.0, 140.0, 180.0, 190.0, 62.0],
+    [186.0, 200.0, 187.0, 360.0, 15.0],
+];
+
+/// The signed distance from pixel `(x, y)`'s centre to the sign: each
+/// capsule's segment distance minus its radius, the nearer of the two;
+/// negative inside.
+fn sign_distance(x: usize, y: usize) -> f64 {
+    let (x, y) = (x as f64 + 0.5, y as f64 + 0.5);
+    CAPSULES
+        .iter()
+        .map(|[ax, ay, bx, by, radius]| {
+            let (px, py) = (x - ax, y - ay);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (px - t * dx).hypot(py - t * dy) - radius
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Sky, a band of 2 × 12 px stems, light and dark, across the whole width,
+/// and a grainy dune under it.
+fn stems(x: u32, y: u32) -> [u8; 3] {
+    let shade = |base: [i32; 3], g: i32| base.map(|v| (v + g).clamp(0, 255) as u8);
+    if y < 50 {
+        [(188 + y / 8) as u8, 208, 232]
+    } else if !(130..330).contains(&y) {
+        shade([214, 206, 190], grain(x, y, 13))
+    } else if hash2(x / 2, y / 12).is_multiple_of(3) {
+        shade([60, 48, 36], grain(x, y, 17))
+    } else {
+        shade([150, 128, 96], grain(x, y, 17))
+    }
+}
+
+#[test]
+fn a_sign_over_stems_keeps_their_texture() {
+    let scene = Scene {
+        name: "sign over stems",
+        dims: (380, 480),
+        truth: stems,
+        hole: |x, y| sign_distance(x as usize, y as usize) <= 0.0,
+    };
+    let size = (380, 480);
+    let interior = |x, y| sign_distance(x, y) <= -6.0;
+    let outline = |x, y| sign_distance(x, y).abs() <= 2.0;
+    let ring = |x, y| {
+        let d = sign_distance(x, y);
+        d > 6.0 && d <= 30.0
+    };
+    let truth = scene.truth_luminance();
+    let v_truth = mean_over(size, 2, interior, |x, y| {
+        local_variance(&truth, size.0, x, y)
+    });
+    let v_band = mean_over(size, 2, ring, |x, y| local_variance(&truth, size.0, x, y));
+    let g_truth = mean_over(size, 1, outline, |x, y| gradient(&truth, size.0, x, y));
+    println!("sign over stems: V_truth {v_truth:.2}, V_band {v_band:.2}, G_outline {g_truth:.3}");
+    assert!(
+        (0.5..=2.0).contains(&(v_truth / v_band)),
+        "the hidden pixels are not the ring's own mix"
+    );
+    scene.hold(|lum| {
+        let v = mean_over(size, 2, interior, |x, y| local_variance(lum, size.0, x, y));
+        let g = mean_over(size, 1, outline, |x, y| gradient(lum, size.0, x, y));
+        (
+            format!(
+                "V_hole {v:.2} ({:.3} of V_truth), G_outline {g:.3} ({:.3} of the truth's)",
+                v / v_truth,
+                g / g_truth
+            ),
+            (0.5 * v_truth..=1.5 * v_truth).contains(&v) && g <= 1.15 * g_truth,
+        )
+    });
+}
+
+/// The autocovariance of `row` at `lag`, over the pairs the row holds.
+fn covariance(row: &[f64], lag: usize) -> f64 {
+    let mean = row.iter().sum::<f64>() / row.len() as f64;
+    let pairs = row.iter().zip(&row[lag..]);
+    pairs.map(|(a, b)| (a - mean) * (b - mean)).sum::<f64>() / (row.len() - lag) as f64
+}
+
+#[test]
+fn stripes_keep_their_period() {
+    let scene = Scene {
+        name: "stripes",
+        dims: (240, 240),
+        truth: |x, y| {
+            let base = if x % 8 < 4 { 70 } else { 170 };
+            [(base + grain(x, y, 13)) as u8; 3]
+        },
+        hole: |x, y| (88..152).contains(&x) && (88..152).contains(&y),
+    };
+    let deviation = |lum: &[f64]| {
+        (88..152)
+            .map(|y| covariance(&lum[y * 240 + 88..y * 240 + 152], 0).sqrt())
+            .sum::<f64>()
+            / 64.0
+    };
+    let contrast = deviation(&scene.truth_luminance());
+    scene.hold(|lum| {
+        let found = share(88..=151, |y| {
+            let row = &lum[y * 240 + 88..y * 240 + 152];
+            argmax(4..13, |lag| covariance(row, lag)) == 8
+        });
+        let kept = deviation(lum) / contrast;
+        (
+            format!(
+                "{:.1} % of rows at period 8, contrast {kept:.3} of the truth's",
+                found * 100.0
+            ),
+            found >= 0.9 && kept >= 0.5,
+        )
+    });
+}
+
+/// An excluded pixel stays out of the choice of sources at every seeded
+/// level. The excluded strip lies inside the sampling ring and 26 px from the
+/// hole, farther than any target patch reaches at the coarsest level, so its
+/// colour can only act through the blurred colours a level is entered in
+/// (`patchmatch::coarse_band`). Two pictures that differ in nothing but that
+/// colour must fill with the same samples.
+#[test]
+fn excluded_pixels_never_steer_a_seeded_level() {
+    let dims = (240u32, 240u32);
+    let hole = |x: u32, y: u32| (90..150).contains(&x) && (90..150).contains(&y);
+    let excluded = |x: u32, y: u32| (176..184).contains(&x) && (90..150).contains(&y);
+    let mask = mask_of(dims.0, dims.1, hole);
+    let text = fill_request(0, &mask, dims, (0, 0), false);
+    let mut request: Value = serde_json::from_slice(text.as_bytes()).unwrap();
+    request["output"] = json!("layer");
+    request["source_mask"] = json!({"version":1,"initial":"all","operations":[
+        {"op":"exclude_rect","x":176,"y":90,"width":8,"height":60}]});
+    let mut steered = Vec::new();
+    for depth in DEPTHS {
+        let filled = |strip: u8| -> Vec<[u16; 4]> {
+            let pixels: Vec<[u8; 4]> = (0..dims.0 * dims.1)
+                .map(|i| {
+                    let (x, y) = (i % dims.0, i / dims.0);
+                    let v = match (hole(x, y), excluded(x, y)) {
+                        (true, _) => 240,
+                        (_, true) => strip,
+                        _ => octaves(x, y),
+                    };
+                    [v, v, v, 255]
+                })
+                .collect();
+            let out = fill_at(depth, dims, &pixels, &mask, &request);
+            let inside = out.iter().zip(&mask).filter(|(_, m)| **m > 0);
+            inside.map(|(p, _)| *p).collect()
+        };
+        let (dark, light) = (filled(0), filled(255));
+        let moved = dark.iter().zip(&light).filter(|(a, b)| a != b).count();
+        let total = dark.len();
+        println!("excluded strip {depth:?}: {moved} of {total} hole pixels moved");
+        if moved > 0 {
+            steered.push(format!("{depth:?}: {moved} of {total}"));
+        }
+    }
+    assert!(
+        steered.is_empty(),
+        "the excluded strip steered the fill: {steered:?}"
     );
 }

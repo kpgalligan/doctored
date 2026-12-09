@@ -335,10 +335,12 @@ impl SynthesisPlate<'_> {
 
 fn window_work(pixels: u64) -> u64 {
     // A target can cover the whole window. The 10-EM single-level schedule has
-    // 23 search sweeps and 10 distance refreshes; at most 2 propagated plus 27
-    // random candidates (legal dimensions) each visit 147 channel differences.
-    // Pyramid areas sum below 4/3; 200,000 cell-visits is a conservative bound
-    // including boundary-hanging targets. The membrane has its own shared cap.
+    // 23 search sweeps and 10 distance refreshes, and a level seeded from a
+    // coarser one at most 18 and 7 (5 sweeps to enter it, then 13); at most 2
+    // propagated plus 27 random candidates (legal dimensions) each visit 147
+    // channel differences. Pyramid areas sum below 4/3; 200,000 cell-visits is
+    // a conservative bound including boundary-hanging targets. The membrane
+    // has its own shared cap.
     pixels
         .saturating_mul(200_000)
         .saturating_add(crate::poisson::precision_sweep_budget(pixels as usize).saturating_mul(3))

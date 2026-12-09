@@ -34,7 +34,9 @@ use crate::poisson::COVERED_THRESHOLD;
 ///
 /// The pyramid is as deep as `patchmatch::should_coarsen` says, and a level it
 /// refuses is offered to [`framing_level`], which looks for the sources of a
-/// hole whose box is the window.
+/// hole whose box is the window. A searched level with a coarser field makes
+/// its first match in that level's blur ([`enter_level`]) and votes it before
+/// its EM iterations begin.
 ///
 /// `lift` is the call's `doc_inpaint::inpaint_lift`; 0 is the schedule above
 /// and nothing else. With `lift > 0` (the call covers over a megapixel):
@@ -138,15 +140,13 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
             });
         }
         let seeded = coarser.is_some();
-        let Some(mut nnf) = Nnf::new(
-            plane,
-            sources,
-            seed,
-            level as u32,
-            coarser.as_ref(),
-            control,
-        )?
-        else {
+        let entered = seeded && level >= first;
+        let at = (seed, level as u32);
+        let built = match coarser.as_ref() {
+            Some(field) if entered => enter_level((&rest[0], field), plane, sources, at, control)?,
+            field => Nnf::new(plane, sources, at.0, at.1, field, control)?,
+        };
+        let Some(mut nnf) = built else {
             // Nothing to do at this level: either the reduction erased the
             // hole, or the hole leaves no room for a complete source patch at
             // this scale. Either way its estimate — the masked mean, or the
@@ -156,7 +156,10 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
             continue;
         };
         let hole = Plane::<S, C>::indices(&plane.hole);
-        voted.resize(hole.len(), [S::default(); C]);
+        if entered {
+            // `enter_level`'s match, voted from the level's own pixels.
+            vote_into(&nnf, plane, &hole, &mut voted, control)?;
+        }
         if level < first {
             // A lifted level: the coarser field, doubled and measured by
             // `Nnf::new`, voted once. No search unless there is no coarser
@@ -167,11 +170,7 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
             if !seeded {
                 nnf.search(plane, control)?;
             }
-            nnf.vote(plane, &hole, &mut voted[..hole.len()], control)?;
-            for (k, &p) in hole.iter().enumerate() {
-                let i = p as usize * C;
-                plane.rgb[i..i + C].copy_from_slice(&voted[k]);
-            }
+            vote_into(&nnf, plane, &hole, &mut voted, control)?;
             coarser = Some(nnf);
             continue;
         }
@@ -191,11 +190,7 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
                 * (1.0 + 3.0 * iteration as f64 / iterations as f64);
             control.report(done, 3)?;
             nnf.search(plane, control)?;
-            nnf.vote(plane, &hole, &mut voted[..hole.len()], control)?;
-            for (k, &p) in hole.iter().enumerate() {
-                let i = p as usize * C;
-                plane.rgb[i..i + C].copy_from_slice(&voted[k]);
-            }
+            vote_into(&nnf, plane, &hole, &mut voted, control)?;
         }
         coarser = Some(nnf);
     }
@@ -222,6 +217,75 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
         }
     }
     Ok((source, region))
+}
+
+/// The field a searched level starts from when it has a coarser one: `field`
+/// doubled, measured and searched once in `patchmatch::coarse_band`, the
+/// level's colours at the resolution of the level above it. The caller votes
+/// it into the hole from the level's own pixels before the first EM
+/// iteration. `None` is [`Nnf::new`]'s, and `plane` then has its own colours
+/// back as it does with a field.
+///
+/// The level's first estimate is the coarser fill upsampled, and that is a
+/// blur. Measured against the level's own pixels, the closest match to a blur
+/// is the smoothest source there is, not the right one: sand for a hole in a
+/// bush. The vote copies it, and every later search is measured against that
+/// copy and keeps it, so the whole fill came back smooth. In the blurred
+/// colours the sources are as smooth as the estimate, and what decides is
+/// content; the first estimate the EM loop sees is then made of real pixels.
+///
+/// On stems 2 px wide under a sign-shaped hole (`content_aware_quality`) the
+/// hole's mean 5 × 5 variance is 0.84 of the hidden picture's at 8 bits and
+/// 0.86 at 16, against 0.26 and 0.21 without this step.
+///
+/// The search is not optional, at the finest level or above it. A doubled
+/// offset is even, so voting the doubled field as it stands places every
+/// source to two pixels. On a smooth, structured field (a 200 px hole,
+/// `content_aware_tests`) the mean reconstruction error was then 6.17 codes,
+/// and 6.16 with the search at the finest level only, against 5.18 with it at
+/// every level, 4.99 without this step, and a bound of 6.
+///
+/// The step is taken once per level and not per iteration: after the vote the
+/// estimate is as sharp as the sources, and the full-resolution distance is
+/// the better judge. A lifted level does not take it. It runs no search, and
+/// the one measurement of its doubled field only weighs the vote.
+fn enter_level<S: Sample, const C: usize>(
+    (coarse, field): (&Plane<S, C>, &Nnf<S, C>),
+    plane: &mut Plane<S, C>,
+    sources: patchmatch::Sources,
+    (seed, level): (u64, u32),
+    control: JobContext<'_>,
+) -> Result<Option<Nnf<S, C>>, String> {
+    let band = patchmatch::coarse_band(coarse, plane, control)?;
+    let own = std::mem::replace(&mut plane.rgb, band);
+    let mut entry = Nnf::new(plane, sources, seed, level, Some(field), control)?;
+    if let Some(nnf) = entry.as_mut() {
+        nnf.search(plane, control)?;
+        // The next search is the first one in the level's own colours.
+        nnf.cool();
+    }
+    plane.rgb = own;
+    Ok(entry)
+}
+
+/// One M-step written back: votes the hole's colours from the level's own
+/// pixels through `nnf`, then replaces the estimate with them. `hole` is the
+/// hole's raster-ordered index list and `voted` a buffer the caller keeps
+/// between calls.
+fn vote_into<S: Sample, const C: usize>(
+    nnf: &Nnf<S, C>,
+    plane: &mut Plane<S, C>,
+    hole: &[u32],
+    voted: &mut Vec<[S; C]>,
+    control: JobContext<'_>,
+) -> Result<(), String> {
+    voted.resize(hole.len(), [S::default(); C]);
+    nnf.vote(plane, hole, voted, control)?;
+    for (colour, &p) in voted.iter().zip(hole) {
+        let i = p as usize * C;
+        plane.rgb[i..i + C].copy_from_slice(colour);
+    }
+    Ok(())
 }
 
 /// The next coarser level of a plane whose hole frames the window, when the

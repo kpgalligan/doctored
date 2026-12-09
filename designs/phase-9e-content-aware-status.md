@@ -82,6 +82,14 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
   no known pixel, `inpaint_em`'s `framing_level` counts the reduced plane's complete source patches instead and adds
   the level when there are enough; lifted calls deepen the same way past their forced levels. A hairline scratch
   from corner to corner still runs at one level. The oracles are in `core/tests/content_aware_quality.rs`.
+- **A seeded level's first match (December 2026).** A level with a coarser field used to make its first search against
+  the coarser fill upsampled. That estimate is a blur, so the smoothest source won and every later search kept it: a
+  hole in a bush or in wood grain came back as smooth patches. The first match is now made with the whole level at
+  the coarser level's resolution (`patchmatch::coarse_band`), sources included, one search, and voted from the level's
+  own pixels before the EM iterations (`inpaint_em`'s `enter_level`). Voting the doubled field without that search, or
+  searching only at the finest level, was measured and rejected: each took `every_em_iteration_searches_afresh` past
+  its bound. An excluded pixel does not enter a permitted pixel's blur, so it still cannot steer a match. Lifted
+  levels are unchanged.
 - **Remove and Content-Aware Move**, at 8 and 16 bits. Remove (`remove_stroke`) makes the painted
   stroke the hole of one Content-Aware Fill at the automatic ring. Content-Aware Move
   (`content_aware_move`) fills the whole outlined region, then heals its original pixels in at the offset

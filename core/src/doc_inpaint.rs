@@ -211,13 +211,13 @@
 //! resolution. No photograph was qualified above a megapixel. The tests are
 //! synthetic (`content_aware_large`): a flat field comes back byte for byte;
 //! a column ramp with a 1200 x 1000 hole comes back to a mean absolute error
-//! of 0.12 codes (largest 4); a corner-to-corner band of 1.14 MP in the
-//! same ramp, 0.086 (largest 4); a 1200 x 1100 hole in a random two-colour
-//! 3 px texture keeps the picture's mean to 1.0 code and 0.91 of its mean
+//! of 0.13 codes (largest 4); a corner-to-corner band of 1.14 MP in the
+//! same ramp, 0.092 (largest 4); a 1200 x 1100 hole in a random two-colour
+//! 3 px texture keeps the picture's mean to 0.4 code and 0.99 of its mean
 //! squared horizontal step; and the same seed gives the same bytes. The
 //! typed kernel on the same ramp ×257 with narrower margins (1600 x 1300, a
-//! 1200 x 1000 hole) measures 1.01 byte codes against the 4 that batch
-//! declared, and a 1 MP hole at lift 0 in the same picture 0.003
+//! 1200 x 1000 hole) measures 1.00 byte codes against the 4 that batch
+//! declared, and a 1 MP hole at lift 0 in the same picture 0.002
 //! (`precision_inpaint`); the byte fill of that lift-0 hole is exact. Before
 //! the per-axis rule and the sized coarsest count those three were 5.15,
 //! 22.5 and 22.4.
@@ -252,7 +252,10 @@
 //! over the rows below gives **0.1 s per megapixel of window plus 1.2 s per
 //! megapixel of dilated region**, and it is the model the caps are sized
 //! from. `content_aware_tests`, `content_aware_cost_tests` and a probe run
-//! beside them, this machine, `--release`:
+//! beside them, this machine, `--release`. Every time here and under "Holes
+//! over a megapixel" predates the step a seeded level is entered with
+//! (`inpaint_em`'s `enter_level`: five more sweeps at each, on 9 at the finest
+//! level) and was not taken again:
 //!
 //! | case | selected | dilated | windows | total |
 //! |---|---|---|---|---|

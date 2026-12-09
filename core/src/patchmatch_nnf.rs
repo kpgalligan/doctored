@@ -19,7 +19,8 @@ use crate::job_control::JobContext;
 use crate::patchmatch::{Plane, Sources, PATCH, PATCH_AREA};
 use crate::rng::SplitMix64;
 
-/// PatchMatch iterations the first time a level is searched.
+/// PatchMatch iterations the first time a level is searched, and after
+/// [`Nnf::cool`].
 const FIRST_ITERATIONS: u32 = 5;
 /// PatchMatch iterations for every later search at the same level, where the
 /// field is already warm.
@@ -136,6 +137,9 @@ pub(crate) struct Nnf<S = u8, const C: usize = 3> {
     seed: u64,
     level: u32,
     searches: u32,
+    /// Whether the next search runs [`FIRST_ITERATIONS`] sweeps: the field is
+    /// new to the colours it is about to be searched in.
+    cold: bool,
 }
 
 impl<S: Sample, const C: usize> Nnf<S, C> {
@@ -190,6 +194,7 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
             seed,
             level,
             searches: 0,
+            cold: true,
         };
         let dist = (0..nnf.targets.len())
             .map(|id| {
@@ -211,9 +216,17 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
         Some((dx * 2, dy * 2))
     }
 
+    /// Makes the next [`Nnf::search`] run as many sweeps as a first one does,
+    /// for a field that is about to be searched in other colours. The sweep
+    /// count goes on, so no draw's address is used twice.
+    pub(crate) fn cool(&mut self) {
+        self.cold = true;
+    }
+
     /// One E-step: refresh the distances against the image the last vote
     /// left, then propagate and random-search. Five iterations the first
-    /// time this level is searched, two on every later call.
+    /// time this level is searched and after [`Nnf::cool`], two on every
+    /// other call.
     pub(crate) fn search(
         &mut self,
         plane: &Plane<S, C>,
@@ -230,7 +243,7 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
             *d = self.measure(plane, id, self.off[id]);
         }
         self.dist = dist;
-        let iterations = if self.searches == 0 {
+        let iterations = if std::mem::take(&mut self.cold) {
             FIRST_ITERATIONS
         } else {
             WARM_ITERATIONS

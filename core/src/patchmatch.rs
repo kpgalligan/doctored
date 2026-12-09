@@ -20,11 +20,11 @@
 //! |---|---|---|
 //! | patch side [`PATCH`] | 7 | Barnes' own inpainting value. Odd, so a patch has a centre. Larger keeps more structure and is `O(P²)` slower and needs a wider ring; 5 frees the fill to invent texture that is not in the picture. |
 //! | distance | SSD over RGB; integer byte kernel / native f64 | byte differences remain exact integers (`49·3·255² = 9.56e6` fits with room), while native f32 RGB uses f64 differences without a byte search proxy. Distances share f64 storage. With the incumbent passed in for early termination (`patchmatch_nnf`) it is 3–5× cheaper than the naive form. Alpha is NOT in the distance: a source patch containing a pixel too transparent to carry colour (`doc_inpaint`'s 50 % rule) is inadmissible instead. |
-//! | PatchMatch iterations | [`FIRST_ITERATIONS`] = 5, then [`WARM_ITERATIONS`] = 2 | the paper's field is largely converged after 4–5 sweeps, most of it in the first two; every later search at the same level starts from the previous field and an image that barely moved, so two suffice. |
+//! | PatchMatch iterations | [`FIRST_ITERATIONS`] = 5, then [`WARM_ITERATIONS`] = 2 | the paper's field is largely converged after 4–5 sweeps, most of it in the first two; every later search at the same level starts from the previous field and an image that barely moved, so two suffice. A level entered through its coarser level's blur (`inpaint_em`'s `enter_level`) runs 5 there and 5 again in its own colours, which the field has not been searched in. |
 //! | random-search ratio | [`SEARCH_ALPHA`] = 1/2 | the paper's value: radii `w, w/2, w/4 … 1`, `floor(log₂ w) + 1` samples. The large radii escape local minima, the small ones do the refinement propagation cannot. |
 //! | pyramid factor | 2, at most [`MAX_LEVELS`] = 8 levels | √2 is smoother at twice the levels and buys nothing here. Coarsening stops while the hole is still `2·PATCH` across, the window is down to `4·PATCH`, or the hole's WIDEST margin to the window's edge is down to `2·PATCH` — below that the coarse problem is noise, and the hole must survive to BE the thing the coarsest level solves. It also stops one level before the narrower AXIS loses its last source patch, around a hole at most [`AXIS_STOP_EXTENT`] across, so a hole with one narrow pair of margins is still filled from both axes ([`should_coarsen`]). A hole whose box is the window itself has no margins to read: it is halved while the reduced plane still holds the source patches a level needs (`inpaint_em`'s `framing_level`). |
-//! | EM iterations | 10 coarsest, more for a wide coarsest hole / 5 middle / 3 finest ([`em_iterations`], [`coarsest_iterations`]) | the coarsest level decides the structure and is nearly free; the finest mostly refines and every iteration there is the expensive one. The finest count is a measured 3, not the customary 2 — see [`em_iterations`]. A single-level run is the coarsest, so it takes 10. A coarsest hole 22 px across or wider takes `short² / 48`, up to `4^(searched levels − 1)`, because 10 does not settle it — see [`coarsest_iterations`]. |
-//! | lifted levels | no search, one vote; `lift + 1` levels forced on [`coarsenable`] | a call covering over a megapixel (`doc_inpaint::inpaint_lift` = L > 0) does its last search at level `min(L, depth − 1)`. Each finer level takes the coarser field doubled (`Nnf::new`), measures it once and votes once: real source pixels through an upscaled field, at the cost of one distance and one vote per target instead of 9 to 23 sweeps. The margin test of [`should_coarsen`] is skipped for those L levels, or a hole touching all four edges and short of sources would search at full resolution; past them the pyramid deepens as any other does. |
+//! | EM iterations | 10 coarsest, more for a wide coarsest hole / 5 middle / 3 finest ([`em_iterations`], [`coarsest_iterations`]) | the coarsest level decides the structure and is nearly free; the finest mostly refines and every iteration there is the expensive one. The finest count is a measured 3, not the customary 2 — see [`em_iterations`]. A single-level run is the coarsest, so it takes 10. A coarsest hole 22 px across or wider takes `short² / 48`, up to `4^(searched levels − 1)`, because 10 does not settle it — see [`coarsest_iterations`]. A level with a coarser field starts its count from a vote and not from the upsampled estimate: one search in that level's own blur ([`coarse_band`]) and one vote come first, or the first search matches a blur and the smoothest source wins (`inpaint_em`'s `enter_level`). |
+//! | lifted levels | no search, one vote; `lift + 1` levels forced on [`coarsenable`] | a call covering over a megapixel (`doc_inpaint::inpaint_lift` = L > 0) does its last search at level `min(L, depth − 1)`. Each finer level takes the coarser field doubled (`Nnf::new`), measures it once and votes once: real source pixels through an upscaled field, at the cost of one distance and one vote per target instead of 14 to 23 sweeps. The margin test of [`should_coarsen`] is skipped for those L levels, or a hole touching all four edges and short of sources would search at full resolution; past them the pyramid deepens as any other does. |
 //! | vote | similarity-weighted mean, always | see below. |
 //!
 //! # The vote is a weighted mean at every step — never winner-take-all
@@ -101,7 +101,9 @@
 //! in a 2000 × 1500 document costs 0.53 s of inpainting and a hole at the
 //! one-megapixel cap costs 6.1 s; the full table, and the split against the
 //! Poisson solve that follows, are in `doc_inpaint`'s module doc, which is
-//! where the caps that bound them live.
+//! where the caps that bound them live. Those times predate
+//! `inpaint_em`'s `enter_level`, which adds five sweeps to the 9 of the finest
+//! level and the 13 of each middle one, and were not taken again.
 
 use crate::inpaint_sample::Sample;
 /// Patch side in pixels. Odd, so a patch has a centre.
@@ -372,12 +374,16 @@ fn box_coarsenable<S: Sample, const C: usize>(
 /// measurement. A box reduction can alias a high-frequency texture away
 /// entirely — period-4 stripes reduce to a CONSTANT whenever the window's
 /// origin is odd — and the finest level then has to invent the structure
-/// itself. That takes three votes, not two: one to see the blurry
-/// prolongation, one to commit the structure the first vote invented, and one
-/// to settle the field against it. Measured on exactly that case (a 16 x 16
-/// hole in period-4 stripes at an odd window origin): at 2 the fill comes back
-/// visibly muddled, at 3 it is byte-exact, and 4 and 5 change nothing. The
-/// finest level is the expensive one, so the count is 3 and not more.
+/// itself. That takes three votes, not two: one to invent it, one to commit
+/// what the first invented, and one to settle the field against it. Measured
+/// on exactly that case (a 16 x 16 hole in period-4 stripes at an odd window
+/// origin): at 2 the fill comes back visibly muddled, at 3 it is byte-exact,
+/// and 4 and 5 change nothing. The finest level is the expensive one, so the
+/// count is 3 and not more. It was measured when the first of those votes
+/// matched the upsampled estimate. A level now enters on a vote of its own
+/// before the count starts (`inpaint_em`'s `enter_level`), which the coarser
+/// level's blur decides; there the stripes are a constant and it has nothing
+/// to decide with, so the count stands.
 pub(crate) fn em_iterations(from_coarsest: usize, levels: usize) -> u32 {
     if from_coarsest == 0 {
         10
@@ -469,13 +475,53 @@ pub(crate) fn reduce<S: Sample, const C: usize>(
     })
 }
 
-/// Writes the bilinear upsample of `coarse`'s colours into `fine`'s hole
-/// pixels, leaving every pixel that carries real data exactly as it is.
+/// The bilinear sample of `coarse`'s colours under the fine pixel `(x, y)`,
+/// over the coarse pixels `admits` keeps, or `None` when it keeps none of
+/// them.
 ///
 /// Coarse cell centres map as `xc = x/2 − 1/4` (the same mapping
 /// `poisson::prolongate` uses). A coarse sample with neither data nor hole
-/// carries no colour and is dropped, the remaining weights renormalized, so a
-/// transparent corner of the window cannot drag the fill toward black.
+/// carries no colour and is dropped whatever `admits` says, the remaining
+/// weights renormalized, so a transparent corner of the window cannot drag
+/// the fill toward black.
+fn upsampled<S: Sample, const C: usize>(
+    coarse: &Plane<S, C>,
+    (x, y): (usize, usize),
+    admits: impl Fn(usize) -> bool,
+) -> Option<[S; C]> {
+    let xc = x as f32 * 0.5 - 0.25;
+    let yc = y as f32 * 0.5 - 0.25;
+    let (x0, y0) = (xc.floor(), yc.floor());
+    let (fx, fy) = (xc - x0, yc - y0);
+    let (x0, y0) = (x0 as i64, y0 as i64);
+    let mut acc = [0f32; C];
+    let mut weight = 0f32;
+    for (dx, dy, wx, wy) in [
+        (0i64, 0i64, 1.0 - fx, 1.0 - fy),
+        (1, 0, fx, 1.0 - fy),
+        (0, 1, 1.0 - fx, fy),
+        (1, 1, fx, fy),
+    ] {
+        let (sx, sy) = (x0 + dx, y0 + dy);
+        if sx < 0 || sy < 0 || sx >= coarse.w as i64 || sy >= coarse.h as i64 {
+            continue;
+        }
+        let j = sy as usize * coarse.w + sx as usize;
+        if !(coarse.data[j] || coarse.hole[j]) || !admits(j) {
+            continue;
+        }
+        let k = wx * wy;
+        for (a, v) in acc.iter_mut().zip(&coarse.rgb[j * C..j * C + C]) {
+            *a += k * v.number();
+        }
+        weight += k;
+    }
+    (weight > 0.0).then(|| acc.map(|a| S::filtered(a / weight)))
+}
+
+/// Writes the bilinear upsample of `coarse`'s colours ([`upsampled`]) into
+/// `fine`'s hole pixels, leaving every pixel that carries real data exactly
+/// as it is.
 pub(crate) fn prolongate<S: Sample, const C: usize>(
     coarse: &Plane<S, C>,
     fine: &mut Plane<S, C>,
@@ -489,42 +535,50 @@ pub(crate) fn prolongate<S: Sample, const C: usize>(
             if !fine.hole[i] {
                 continue;
             }
-            let xc = x as f32 * 0.5 - 0.25;
-            let yc = y as f32 * 0.5 - 0.25;
-            let (x0, y0) = (xc.floor(), yc.floor());
-            let (fx, fy) = (xc - x0, yc - y0);
-            let (x0, y0) = (x0 as i64, y0 as i64);
-            let mut acc = [0f32; C];
-            let mut weight = 0f32;
-            for (dx, dy, wx, wy) in [
-                (0i64, 0i64, 1.0 - fx, 1.0 - fy),
-                (1, 0, fx, 1.0 - fy),
-                (0, 1, 1.0 - fx, fy),
-                (1, 1, fx, fy),
-            ] {
-                let (sx, sy) = (x0 + dx, y0 + dy);
-                if sx < 0 || sy < 0 || sx >= coarse.w as i64 || sy >= coarse.h as i64 {
-                    continue;
-                }
-                let j = sy as usize * coarse.w + sx as usize;
-                if !(coarse.data[j] || coarse.hole[j]) {
-                    continue;
-                }
-                let k = wx * wy;
-                for (a, v) in acc.iter_mut().zip(&coarse.rgb[j * C..j * C + C]) {
-                    *a += k * v.number();
-                }
-                weight += k;
-            }
-            if weight <= 0.0 {
-                continue;
-            }
-            for (v, a) in fine.rgb[i * C..i * C + C].iter_mut().zip(&acc) {
-                *v = S::filtered(*a / weight);
+            if let Some(colour) = upsampled(coarse, (x, y), |_| true) {
+                fine.rgb[i * C..i * C + C].copy_from_slice(&colour);
             }
         }
     }
     Ok(())
+}
+
+/// `fine`'s colours at `coarse`'s resolution: the bilinear upsample
+/// ([`upsampled`]) of the coarser level at EVERY pixel, where [`prolongate`]
+/// writes only the hole's. In these colours the hole's estimate, the pixels
+/// around it and every source are equally blurred, so a patch distance
+/// compares content and not sharpness (`inpaint_em::enter_level`).
+///
+/// A hole pixel reads what [`prolongate`] reads, and so does a pixel a source
+/// mask excludes: both only ever guide a match, as they do at full
+/// resolution. A permitted pixel under an explicit mask reads the coarse
+/// pixels that are permitted themselves and no others. It may be copied from,
+/// and a blur that reached across the mask's edge would let the colour of an
+/// excluded pixel decide whether it is. A pixel left with no sample keeps its
+/// own colour.
+pub(crate) fn coarse_band<S: Sample, const C: usize>(
+    coarse: &Plane<S, C>,
+    fine: &Plane<S, C>,
+    control: JobContext<'_>,
+) -> Result<Vec<S>, String> {
+    control.check()?;
+    let mut band = fine.rgb.clone();
+    for y in 0..fine.h {
+        control.check()?;
+        for x in 0..fine.w {
+            let i = y * fine.w + x;
+            let colour = match (&fine.eligibility, &coarse.eligibility) {
+                (Some(own), Some(permitted)) if own[i] && !fine.hole[i] => {
+                    upsampled(coarse, (x, y), |j| permitted[j])
+                }
+                _ => upsampled(coarse, (x, y), |_| true),
+            };
+            if let Some(colour) = colour {
+                band[i * C..i * C + C].copy_from_slice(&colour);
+            }
+        }
+    }
+    Ok(band)
 }
 
 /// Fills every hole pixel that carries no colour yet, outermost first: each
