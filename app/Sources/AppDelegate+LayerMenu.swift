@@ -69,7 +69,7 @@ extension AppDelegate {
         // The selected layers, as exposures, into a new float document.
         menu.addItem(
             item("Merge Layers to HDR…", #selector(EditorViewController.mergeLayersToHDR(_:))))
-        menu.addItem(submenuItem(lockMenu()))
+        menu.addItem(submenuItem(Self.lockMenu()))
         menu.addItem(submenuItem(labelMenu()))
         menu.addItem(.separator())
         menu.addItem(item("Link Layers", #selector(EditorViewController.linkLayers(_:))))
@@ -189,15 +189,24 @@ extension AppDelegate {
 
     /// Layer ▸ Lock. Each item toggles its own bit over the selection, with
     /// the checkmark showing the active layer's state; Lock All is the three
-    /// bits together (PSD's own spelling), on ⌘/.
-    private func lockMenu() -> NSMenu {
+    /// bits together (PSD's own spelling), on ⌘/. The one Lock menu builder:
+    /// the Layers panel's row menu and its lock badge pop the same items.
+    static func lockMenu() -> NSMenu {
         let menu = NSMenu(title: "Lock")
-        menu.addItem(
-            item("Transparency", #selector(EditorViewController.lockTransparency(_:))))
-        menu.addItem(item("Pixels", #selector(EditorViewController.lockPixels(_:))))
-        menu.addItem(item("Position", #selector(EditorViewController.lockPosition(_:))))
+        menu.addItem(NSMenuItem(
+            title: "Transparency", action: #selector(EditorViewController.lockTransparency(_:)),
+            keyEquivalent: ""))
+        menu.addItem(NSMenuItem(
+            title: "Pixels", action: #selector(EditorViewController.lockPixels(_:)),
+            keyEquivalent: ""))
+        menu.addItem(NSMenuItem(
+            title: "Position", action: #selector(EditorViewController.lockPosition(_:)),
+            keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(item("Lock All", #selector(EditorViewController.lockAll(_:)), "/"))
+        // NSMenuItem's default modifier mask is ⌘, so this is ⌘/.
+        menu.addItem(NSMenuItem(
+            title: "Lock All", action: #selector(EditorViewController.lockAll(_:)),
+            keyEquivalent: "/"))
         return menu
     }
 

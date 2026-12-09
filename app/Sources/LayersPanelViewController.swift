@@ -5,19 +5,21 @@ import AppKit
 // published, no-op or thrown — because `documentDidChange` reduces every notification arriving
 // while the flag is set and `updateHeaderControls` suppresses the slider write-back; without it the
 // panel would keep showing the abandoned drag value. The slider is `isContinuous` at every depth
-// now, and `opacitySliderValue` is the read-only accessor the probe reads.
+// now, and `opacitySliderValue` is the read-only accessor the probe reads. The Fill row's
+// `scrubFill` (`LayersPanelViewController+Fill.swift`) keeps the same rule with `fillDragActive`.
 //
 // The panel's filter changes no document: while it is active `rebuildRows` walks
 // `tree.visibleRows(collapsedHidden: false)` so a match inside a closed group gets its own row
 // and the `mappedToVisibleRows` remap is SKIPPED, so clicking that
 // row selects the entry rather than its closed ancestor; clearing the filter restores both.
 
-/// Right-hand layers panel: blend mode + opacity for the selection on top,
-/// the layer stack (row 0 = TOPMOST entry) in the middle, and the
+/// Right-hand layers panel: blend mode, opacity and fill for the selection on
+/// top, the layer stack (row 0 = TOPMOST entry) in the middle, and the
 /// add/group/adjustment/duplicate/delete buttons below. All edits route
-/// through ImageDocument.applyEdit (or the live-edit API for opacity
-/// scrubs); the footer buttons send the same nil-target actions the Layer
-/// menu uses, so EditorViewController handles both.
+/// through ImageDocument.applyEdit (or the live-edit API for opacity and
+/// fill scrubs); the footer buttons and a row's lock badge send the same
+/// nil-target actions the Layer menu uses, so EditorViewController handles
+/// both.
 ///
 /// The stack is a TREE: a group's children are rows under it, and a closed
 /// group hides them. Rows are therefore no longer `layerCount - 1 - row` —
@@ -93,6 +95,13 @@ final class LayersPanelViewController: NSViewController {
     /// `beginLiveEdit`/`updateLiveEdit`/`endLiveEdit` unchanged.
     var onPrecisionOpacityScrub: ((Double, Bool) -> Void)?
 
+    /// Whether the Fill row is enabled: the editor answers with the Layer
+    /// Style item's lasting rule (`layerFillAvailable`). nil disables it.
+    var canEditLayerFill: (() -> Bool)?
+
+    /// The Fill slider's tick at TYPED depth, as `onPrecisionOpacityScrub`.
+    var onPrecisionFillScrub: ((Double, Bool) -> Void)?
+
     /// A layer drag from ANOTHER document over this panel
     /// (LayerDrag.swift): what it would do, and its drop. The editor answers
     /// both; this panel's own drags stay its reorder.
@@ -107,6 +116,10 @@ final class LayersPanelViewController: NSViewController {
     private let blendContainer = NSView()
     private let opacitySlider = BlockSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let opacityValueLabel = NSTextField(labelWithString: "100%")
+    /// The Fill row: the selection's fill opacity (`LayerFill.swift`), driven
+    /// from `LayersPanelViewController+Fill.swift`, hence internal.
+    let fillSlider = BlockSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    let fillValueLabel = NSTextField(labelWithString: "100%")
     private let layerCountLabel = NSTextField(labelWithString: "")
     /// The filter bar: a name search field and two popups (kind, label). The
     /// filter NEVER changes the document — it narrows the panel and nothing
@@ -148,6 +161,8 @@ final class LayersPanelViewController: NSViewController {
 
     var isReloading = false
     private var opacityDragActive = false
+    /// The Fill row's `opacityDragActive`; internal for `+Fill.swift`.
+    var fillDragActive = false
 
     /// Per-layer thumbnails, reused while a layer's pixel storage is
     /// unchanged. Pruned by `reload()`.
@@ -203,6 +218,13 @@ final class LayersPanelViewController: NSViewController {
 
         blendContainer.addSubview(blendPopup)
 
+        // The header's three rows each lead with a micro label at 12, and
+        // their controls share one column after the widest of them, OPACITY.
+        let blendTitle = NSTextField(labelWithString: "")
+        blendTitle.translatesAutoresizingMaskIntoConstraints = false
+        blendTitle.attributedStringValue = DS.microLabel("Blend")
+        blendTitle.setAccessibilityIdentifier("layers.blendLabel")
+
         let opacityTitle = NSTextField(labelWithString: "")
         opacityTitle.translatesAutoresizingMaskIntoConstraints = false
         opacityTitle.attributedStringValue = DS.microLabel("Opacity")
@@ -217,6 +239,25 @@ final class LayersPanelViewController: NSViewController {
         opacityValueLabel.font = DS.mono(11)
         opacityValueLabel.textColor = DS.textMuted
         opacityValueLabel.alignment = .right
+
+        let fillTitle = NSTextField(labelWithString: "")
+        fillTitle.translatesAutoresizingMaskIntoConstraints = false
+        fillTitle.attributedStringValue = DS.microLabel("Fill")
+
+        fillSlider.translatesAutoresizingMaskIntoConstraints = false
+        fillSlider.isContinuous = true
+        fillSlider.controlSize = .small
+        fillSlider.target = self
+        fillSlider.action = #selector(fillChanged(_:))
+        fillSlider.setAccessibilityIdentifier("layers.fill")
+        fillSlider.setAccessibilityLabel("Fill Opacity")
+        fillSlider.toolTip = "Fill Opacity: fades the layer's pixels, not its effects."
+
+        fillValueLabel.translatesAutoresizingMaskIntoConstraints = false
+        fillValueLabel.font = DS.mono(11)
+        fillValueLabel.textColor = DS.textMuted
+        fillValueLabel.alignment = .right
+        fillValueLabel.setAccessibilityIdentifier("layers.fillValue")
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("layer"))
         column.width = DS.panelWidth - 20
@@ -364,10 +405,14 @@ final class LayersPanelViewController: NSViewController {
         footer.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 12)
 
         root.addSubview(tab)
+        root.addSubview(blendTitle)
         root.addSubview(blendContainer)
         root.addSubview(opacityTitle)
         root.addSubview(opacitySlider)
         root.addSubview(opacityValueLabel)
+        root.addSubview(fillTitle)
+        root.addSubview(fillSlider)
+        root.addSubview(fillValueLabel)
         root.addSubview(filterRow)
         root.addSubview(tableScroll)
         root.addSubview(footerSeparator)
@@ -381,8 +426,11 @@ final class LayersPanelViewController: NSViewController {
             tab.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             tab.heightAnchor.constraint(equalToConstant: DS.tabHeight),
 
+            blendTitle.centerYAnchor.constraint(equalTo: blendContainer.centerYAnchor),
+            blendTitle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+
             blendContainer.topAnchor.constraint(equalTo: tab.bottomAnchor, constant: 12),
-            blendContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            blendContainer.leadingAnchor.constraint(equalTo: opacitySlider.leadingAnchor),
             blendContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             blendContainer.heightAnchor.constraint(equalToConstant: 30),
 
@@ -405,7 +453,19 @@ final class LayersPanelViewController: NSViewController {
                 equalTo: root.trailingAnchor, constant: -12),
             opacityValueLabel.widthAnchor.constraint(equalToConstant: 40),
 
-            filterRow.topAnchor.constraint(equalTo: opacitySlider.bottomAnchor, constant: 10),
+            fillTitle.centerYAnchor.constraint(equalTo: fillSlider.centerYAnchor),
+            fillTitle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+
+            fillSlider.topAnchor.constraint(equalTo: opacitySlider.bottomAnchor, constant: 10),
+            fillSlider.leadingAnchor.constraint(equalTo: opacitySlider.leadingAnchor),
+            fillSlider.trailingAnchor.constraint(
+                equalTo: fillValueLabel.leadingAnchor, constant: -6),
+
+            fillValueLabel.centerYAnchor.constraint(equalTo: fillSlider.centerYAnchor),
+            fillValueLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            fillValueLabel.widthAnchor.constraint(equalToConstant: 40),
+
+            filterRow.topAnchor.constraint(equalTo: fillSlider.bottomAnchor, constant: 10),
             filterRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             filterRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
 
@@ -491,7 +551,7 @@ final class LayersPanelViewController: NSViewController {
         let isLive = (note.userInfo?["isLive"] as? Bool)
             ?? document?.isLiveEditing
             ?? false
-        if isLive || opacityDragActive {
+        if isLive || opacityDragActive || fillDragActive {
             updateHeaderControls()
             return
         }
@@ -718,6 +778,7 @@ final class LayersPanelViewController: NSViewController {
             blendPopup.isEnabled = false
             opacitySlider.isEnabled = false
             opacityValueLabel.stringValue = "—"
+            updateFillRow(nil)
             return
         }
         // Pass Through is offered only while the primary entry is a group —
@@ -741,6 +802,7 @@ final class LayersPanelViewController: NSViewController {
             opacitySlider.doubleValue = info.opacity
             opacityValueLabel.stringValue = "\(Int((info.opacity * 100).rounded()))%"
         }
+        updateFillRow(document)
     }
 
     /// Counts LEAF layers, not entries, filtered or not: a group is a
@@ -1013,6 +1075,7 @@ extension LayersPanelViewController: NSTableViewDataSource, NSTableViewDelegate 
         cell.onEditSource = { [weak self] in
             self?.editLayerSource(idx)
         }
+        cell.onLockBadgeClick = { [weak self] in self?.showLockBadgeMenu(forLayer: idx) }
         cell.onToggleVisible = { [weak self] in
             guard let document = self?.document else { return }
             document.applyEdit(

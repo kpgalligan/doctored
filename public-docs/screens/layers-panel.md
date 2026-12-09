@@ -6,7 +6,8 @@
 ```
 
 The Layers panel, with its tab row (Layers, Channels, Assistant, Info, Navigator, Paths) above a
-Normal blend mode menu, an Opacity slider at 100% and the layer filters. It lists two layers:
+Normal blend mode menu labelled Blend, an Opacity slider at 100%, a Fill slider at 100% and the
+layer filters. It lists two layers:
 Retouch, which is empty, above Background, which shows the photo's thumbnail and is selected.
 Buttons for adding, grouping, adjusting, duplicating and deleting layers sit at the bottom beside
 the count, 2 layers.

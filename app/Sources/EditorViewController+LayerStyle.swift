@@ -23,6 +23,16 @@ extension EditorViewController {
         document?.doc != nil
     }
 
+    /// The Layers panel's Fill row: the Layer Style item's lasting rule, a
+    /// document whose colour mode admits Layer Style (Bitmap and Indexed
+    /// refuse, `validatePrecisionItem`). The transient guards, an attached
+    /// sheet or a canvas session, are left out: the panel's header hears no
+    /// event when they end, and the Opacity row ignores them too.
+    var layerFillAvailable: Bool {
+        let proxy = NSMenuItem(title: "", action: #selector(layerStyle(_:)), keyEquivalent: "")
+        return canEditLayerStyle && validatePrecisionItem(proxy) != false
+    }
+
     var canPasteLayerStyle: Bool {
         canEditLayerStyle && Self.copiedLayerStyle != nil
     }

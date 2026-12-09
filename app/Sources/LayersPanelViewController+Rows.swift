@@ -1,7 +1,7 @@
 import AppKit
 
 /// The layers panel's ROW behaviour: selection, the thumbnail click, the
-/// drag reorder, the disclosure and the row menu — everything that reads
+/// lock badge's menu, the drag reorder, the disclosure and the row menu — everything that reads
 /// `rows`, `tree` and `tableView` rather than building them.
 ///
 /// Split out of `LayersPanelViewController` because the panel gained a tree,
@@ -43,14 +43,19 @@ extension LayersPanelViewController {
         let primary = layerIndex(forRow: tableView.selectedRow) ?? indices[0]
         let selection = LayerSelection(primary: primary, others: Set(indices))
         guard selection != document.layerSelection else { return }
+        adoptPanelSelection(selection, in: document)
+    }
+
+    /// A panel gesture's selection becomes the document's: the row click and
+    /// the ⇧/⌘-click multi-selection (`tableViewSelectionDidChange`), and a
+    /// lock badge's click (`lockBadgeMenu`).
+    func adoptPanelSelection(_ selection: LayerSelection, in document: ImageDocument) {
         // Panel selection only retargets future edits: no undo, no dirty.
         document.setLayerSelection(selection)
         // Recorded HERE, at the gesture, and NOT in `setLayerSelection`:
         // that setter is re-entered by the app itself on every panel reload,
         // after every structural agent edit and from `setGroupExpanded`, so
-        // hooking it would record a step for things the user never did. This
-        // is the row click and the ⇧/⌘-click multi-selection, which is where
-        // AppKit routes both.
+        // hooking it would record a step for things the user never did.
         ActionRecorder.shared.record(Self.selectionRecord(document, selection))
         updateHeaderControls()
         updateButtonStates()
@@ -59,6 +64,60 @@ extension LayersPanelViewController {
         // just dropped any mask target the old layer had).
         refreshTargetRings()
         refreshSelectionStyles()
+    }
+
+    // MARK: - Lock badge
+
+    /// A lock badge's menu: Layer ▸ Lock's own items (`AppDelegate.lockMenu`),
+    /// whose nil-target selectors get the editor's validation, checkmarks and
+    /// undo, acting on the clicked row's layer. That layer becomes the
+    /// PRIMARY first, because every Lock item takes its checkmark and its
+    /// toggle direction from the primary: a row already in the selection
+    /// keeps the set, any other row becomes the whole selection. nil without
+    /// a document or a row for `idx`.
+    func lockBadgeMenu(forLayer idx: Int) -> NSMenu? {
+        guard let document, document.doc != nil, let row = row(forLayerIndex: idx),
+              row < tableView.numberOfRows
+        else { return nil }
+        let current = document.layerSelection
+        if current.primary != idx {
+            if current.contains(idx) {
+                adoptPanelSelection(
+                    LayerSelection(primary: idx, others: current.indices), in: document)
+            } else {
+                isReloading = true
+                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                isReloading = false
+                adoptPanelSelection(.single(idx), in: document)
+            }
+        }
+        return AppDelegate.lockMenu()
+    }
+
+    /// Where the badge's menu opens: the bottom-left corner of the lock glyph
+    /// in the row's CURRENT cell. Looked up after `lockBadgeMenu`, because
+    /// the selection can commit a pending transform whose publish reloads
+    /// the table and replaces every cell. nil when there is no such badge.
+    func lockBadgeAnchor(forLayer idx: Int) -> (badge: LayerBadgeView, point: NSPoint)? {
+        guard let row = row(forLayerIndex: idx), row < tableView.numberOfRows,
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: true)
+                as? LayerCellView
+        else { return nil }
+        cell.layoutSubtreeIfNeeded()
+        let badge = cell.statusBadge
+        guard badge.window != nil, let box = badge.lockBadgeRect else { return nil }
+        return (badge, NSPoint(x: box.minX, y: badge.isFlipped ? box.maxY : box.minY))
+    }
+
+    /// A click on a row's lock glyph: Layer ▸ Lock's menu under the glyph,
+    /// for that row's layer. Beeps when the row or its badge is gone.
+    func showLockBadgeMenu(forLayer idx: Int) {
+        guard let menu = lockBadgeMenu(forLayer: idx), let anchor = lockBadgeAnchor(forLayer: idx)
+        else {
+            NSSound.beep()
+            return
+        }
+        menu.popUp(positioning: nil, at: anchor.point, in: anchor.badge)
     }
 
     /// A panel selection as a step: one row is `set_active_layer`, several
@@ -459,30 +518,12 @@ extension LayersPanelViewController: NSMenuDelegate {
         return item
     }
 
-    /// Lock ▸, the row's copy of the Layer menu's submenu: the same
-    /// nil-target selectors, so the editor's validation puts the checkmarks
-    /// on and disables what does not apply.
+    /// Lock ▸, the Layer menu's own submenu (`AppDelegate.lockMenu`): the
+    /// same nil-target selectors, so the editor's validation puts the
+    /// checkmarks on and disables what does not apply.
     private func lockSubmenuItem() -> NSMenuItem {
-        let submenu = NSMenu(title: "Lock")
-        submenu.addItem(
-            NSMenuItem(
-                title: "Transparency",
-                action: #selector(EditorViewController.lockTransparency(_:)), keyEquivalent: ""))
-        submenu.addItem(
-            NSMenuItem(
-                title: "Pixels",
-                action: #selector(EditorViewController.lockPixels(_:)), keyEquivalent: ""))
-        submenu.addItem(
-            NSMenuItem(
-                title: "Position",
-                action: #selector(EditorViewController.lockPosition(_:)), keyEquivalent: ""))
-        submenu.addItem(.separator())
-        submenu.addItem(
-            NSMenuItem(
-                title: "Lock All",
-                action: #selector(EditorViewController.lockAll(_:)), keyEquivalent: ""))
         let item = NSMenuItem(title: "Lock", action: nil, keyEquivalent: "")
-        item.submenu = submenu
+        item.submenu = AppDelegate.lockMenu()
         return item
     }
 

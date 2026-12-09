@@ -14,7 +14,7 @@ import AppKit
 /// | Handler | UI path it mirrors |
 /// |---|---|
 /// | `groupLayers` / `ungroupLayers` | Layer ▸ New Group (⌘G) / Ungroup Layers (⇧⌘G) |
-/// | `setLayerLock` | Layer ▸ Lock ▸ Transparency / Pixels / Position / All |
+/// | `setLayerLock` | Layer ▸ Lock ▸ Transparency / Pixels / Position / All, and a Layers panel row's lock badge menu |
 /// | `alignLayers` / `distributeLayers` | Layer ▸ Align / Distribute, and the Move bar (`AgentServer+AlignDistribute.swift`) |
 /// | `layerViaCopy` / `layerViaCut` | Layer ▸ Layer Via Copy (⌘J) / Via Cut (⇧⌘J) |
 /// | `mergeVisible` / `stampVisible` | Layer ▸ Merge Visible / Stamp Visible (⇧⌥⌘E) |
@@ -523,7 +523,8 @@ extension AgentServer {
 
     // MARK: - Locks
 
-    /// Mirrors Layer ▸ Lock ▸ Transparency / Pixels / Position / All, over ONE
+    /// Mirrors Layer ▸ Lock ▸ Transparency / Pixels / Position / All (the
+    /// same menu a Layers panel row's lock badge pops), over ONE
     /// layer or — since Phase 12B — a `layers` SET, which is what the menu
     /// item does over a multi-selection.
     ///

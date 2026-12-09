@@ -159,7 +159,7 @@ final class EditorViewController: NSViewController {
     var transformSession: TransformSession?
     var isCommittingTransform = false
 
-    // The open typed OPACITY drag (see PrecisionOpacityDrag, driven from
+    // The open typed OPACITY or FILL drag (see PrecisionOpacityDrag, driven from
     // EditorViewController+OpacityDrag.swift). A stored property cannot live
     // in an extension, so the session STAYS here while everything that reads
     // it moved out — the `transformSession` arrangement above.
@@ -525,6 +525,10 @@ final class EditorViewController: NSViewController {
         }
         layersPanel.onPrecisionOpacityScrub = { [weak self] value, ended in
             self?.precisionOpacityScrubbed(value, ended: ended)
+        }
+        layersPanel.canEditLayerFill = { [weak self] in self?.layerFillAvailable ?? false }
+        layersPanel.onPrecisionFillScrub = { [weak self] value, ended in
+            self?.precisionFillScrubbed(value, ended: ended)
         }
         layersPanel.onAdjustmentEdit = { [weak self] idx in
             self?.editAdjustmentLayer(idx)

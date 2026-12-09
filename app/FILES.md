@@ -359,6 +359,7 @@ Detail belongs in the source file's own header comment.
 - `NativeLayerBlending.swift` — the native mode set the Layers popup, `set_layer_properties` and Actions share; `floatModes`, `cmykModes`; group-only Pass Through.
 - `LayerStyle.swift` — the typed Swift view of the layer style, mirroring the core's JSON key for key; `StyleSlotColor` (hex + wide `linear`).
 - `NativeLayerStyle.swift` — the 16-bit document's whole layer style (fill opacity, the effects, Blend If).
+- `LayerFill.swift` — a layer's fill opacity read and written through its whole style, byte and typed: the Layers panel's Fill row.
 - `LayerStyleList.swift` — the Layer Style sheet's checklist row (`StyleListRow`, with "+" on a repeating kind) and `LayerStyleInstanceBar` (↑, ↓, trash).
 - `PatternOverlay.swift` — pattern value types (`PatternRef`, `PatternNative`, `PatternFill`, `BevelTexture`, `PatternOverlayEffect`, `PatternPreset`), `droppingPatternAnchors()`.
 - `PatternOverlayPane.swift` — the Pattern Overlay pane, and `PatternFillRows` (preset popup, Angle, Scale, Link, Snap to Origin) a Pattern stroke and the bevel's Texture share.
@@ -383,11 +384,12 @@ Detail belongs in the source file's own header comment.
 - `GradientOverlayPane.swift` — Layer Style ▸ Gradient Overlay: blend mode, opacity, every stop and Reverse, Style with Align with Layer, Angle, Scale.
 - `StrokePane.swift` — Layer Style ▸ Stroke: Size, Position, Blend Mode, Opacity and the fill (a colour, a gradient's every stop with Reverse, Style, Dither…).
 - `EditorViewController+LayerStyle.swift` — Layer ▸ Layer Style (Blending Options…, one item per effect, Copy / Paste / Clear), the row menu and a plain raster row's double-click.
-- `LayersPanelViewController.swift` — the right panel's Layers tab; `scrubOpacity` is the one opacity tick body the slider and the UI probe share.
-- `LayersPanelViewController+Rows.swift` — the Layers panel's row behaviour: selection, thumbnail click, drag reorder, disclosure and the row menu.
+- `LayersPanelViewController.swift` — the right panel's Layers tab: the Blend, Opacity and Fill header; `scrubOpacity` is the one opacity tick body the slider and the UI probe share.
+- `LayersPanelViewController+Fill.swift` — the header's Fill row: enablement, the primary's value and `scrubFill`, the one tick body (byte live edit, typed session).
+- `LayersPanelViewController+Rows.swift` — the Layers panel's row behaviour: selection, thumbnail click, the lock badge's Lock menu, drag reorder, disclosure and the row menu.
 - `LayerTree.swift` — one row of the Layers panel as a value (in place of `LayerCellView.configure`'s positional arguments).
 - `LayerSourceEditor.swift` — the one rule for what reopening a layer opens (RAW, fill, adjustment, text, shape, Layer Style); every door asks it.
-- `LayerCellView.swift` — a Layers or Channels row's accent-tinted selection and ring, plus the two opt-in extras only the Layers panel gets.
+- `LayerCellView.swift` — a Layers or Channels row's selection and ring, the Layers panel's two opt-in extras, and the lock/link badges (a closed padlock that takes a click).
 - `LayerSelection.swift` — the Layers panel's selection: one primary entry (`activeLayerIndex`) plus the other entries of a set.
 - `LayerLocks.swift` — a layer's lock flags as an `OptionSet` over the core's `DrLockFlags` (the meaning lives in `doc_lock.rs`; this side names and displays them).
 - `EditorViewController+Locks.swift` — Layer ▸ Lock, the refusal alert the canvas paths use, and the one validation entry the lock items answer through.
@@ -400,7 +402,7 @@ Detail belongs in the source file's own header comment.
 - `NativeMaskApplication.swift` — Layer ▸ Apply Layer Mask at 16 bits and 32-bit float, disabled-mask coverage included.
 - `PrecisionStylePreview.swift` — the Layer Style sheet's 16-bit live preview: bookkeeping style/light edits, a projection reservation, reduced above 4 MP.
 - `PrecisionLayerVia.swift` — Layer Via Copy/Cut at 16 bits and 32-bit float: the typed `layer_via` request, the ⌘J/⇧⌘J canvas action and the MCP branch.
-- `PrecisionOpacityDrag.swift` / `EditorViewController+OpacityDrag.swift` — the Layers panel's opacity drag on a typed document: one capture, one builder for preview and commit; the controller half.
+- `PrecisionOpacityDrag.swift` / `EditorViewController+OpacityDrag.swift` — the Layers panel's Opacity or Fill drag on a typed document: one capture, one builder for preview and commit.
 - `LayerInsertion.swift` — `LayerInsertPosition` is the host side of the CORE's one slot rule (`core/src/layer_insert.rs`, whose module doc IS the rule).
 - `LayerNaming.swift` — a new group's default name ("Group N") and an adjustment or fill layer's (its kind, then "<kind> 2"…): the lowest number no entry carries, for UI and MCP.
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.

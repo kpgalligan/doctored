@@ -177,10 +177,10 @@ final class DisclosureView: NSView {
 ///
 /// One view that draws both rather than two image views in a stack, so a row
 /// with no badges costs exactly zero width and the name field keeps every
-/// point it has today. It deliberately does NOT override `mouseDown`: these
-/// are decoration, so a click on one must fall through the responder chain to
-/// the row and still select or drag it — the opposite of `ThumbnailWellView`
-/// and `DisclosureView`, which swallow because they have their own gesture.
+/// point it has today. The LOCK glyph takes the click, a ⌘-click included,
+/// while the row wires `onLockClick` (the panel pops Layer ▸ Lock's menu for
+/// that row); everywhere else `hitTest` answers nil, so a click on the link
+/// glyph or the gap falls through to the row and still selects or drags it.
 final class LayerBadgeView: NSView {
     /// One badge's box. 14pt matches the thumbnail chips' plate height, so
     /// the row's small marks are all one size.
@@ -207,8 +207,48 @@ final class LayerBadgeView: NSView {
         }
     }
 
+    /// The lock glyph's click; set, the badge answers `hitTest` inside the
+    /// lock glyph's box and nowhere else.
+    var onLockClick: (() -> Void)?
+
     private var badgeCount: Int {
         (locks.isEmpty && inheritedLocks.isEmpty ? 0 : 1) + (linked ? 1 : 0)
+    }
+
+    /// The lock badge's glyph: a CLOSED padlock for every lock, filled for
+    /// Lock All and outlined for a partial lock, so the two still read apart
+    /// at 14pt; the entry's own locks strong or muted, a group's faint and
+    /// only when the entry has none of its own. nil when nothing is locked.
+    static func lockGlyph(locks: LockFlags, inherited: LockFlags)
+        -> (symbol: String, fallback: String, description: String, tint: NSColor)?
+    {
+        if !locks.isEmpty {
+            return locks == .all
+                ? ("lock.fill", "▪", "Locked", DS.textStrong)
+                : ("lock", "▫", "Locked", DS.textMuted)
+        }
+        guard !inherited.isEmpty else { return nil }
+        return inherited == .all
+            ? ("lock.fill", "▪", "Locked by group", DS.textFaint)
+            : ("lock", "▫", "Locked by group", DS.textFaint)
+    }
+
+    /// The lock glyph's 14pt box in this view's coordinates, nil when no lock
+    /// badge draws. The lock is always the first badge.
+    var lockBadgeRect: NSRect? {
+        guard Self.lockGlyph(locks: locks, inherited: inheritedLocks) != nil else { return nil }
+        return badgeBox(at: bounds.minX)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard onLockClick != nil, let box = lockBadgeRect,
+              box.contains(convert(point, from: superview))
+        else { return nil }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onLockClick?()
     }
 
     override var intrinsicContentSize: NSSize {
@@ -226,22 +266,10 @@ final class LayerBadgeView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         var x = bounds.minX
-        if !locks.isEmpty {
-            // A CLOSED padlock only for Lock All; a partial lock draws the
-            // open one, so "everything is frozen" and "one thing is" do not
-            // look the same at 14pt.
+        if let glyph = Self.lockGlyph(locks: locks, inherited: inheritedLocks) {
             drawBadge(
-                symbol: locks == .all ? "lock.fill" : "lock.open",
-                fallback: locks == .all ? "▪" : "▫",
-                description: "Locked", at: x,
-                tint: locks == .all ? DS.textStrong : DS.textMuted)
-            x += Self.side + Self.gap
-        } else if !inheritedLocks.isEmpty {
-            // The same glyph rule, faint: the lock belongs to a group.
-            drawBadge(
-                symbol: inheritedLocks == .all ? "lock.fill" : "lock.open",
-                fallback: inheritedLocks == .all ? "▪" : "▫",
-                description: "Locked by group", at: x, tint: DS.textFaint)
+                symbol: glyph.symbol, fallback: glyph.fallback, description: glyph.description,
+                at: x, tint: glyph.tint)
             x += Self.side + Self.gap
         }
         if linked {
@@ -250,12 +278,16 @@ final class LayerBadgeView: NSView {
         }
     }
 
+    /// One badge's box, starting at `x`, centred on the row.
+    private func badgeBox(at x: CGFloat) -> NSRect {
+        NSRect(x: x, y: bounds.midY - Self.side / 2, width: Self.side, height: Self.side)
+    }
+
     /// One badge, symbol-first with the established text-glyph fallback.
     private func drawBadge(
         symbol: String, fallback: String, description: String, at x: CGFloat, tint: NSColor
     ) {
-        let box = NSRect(
-            x: x, y: bounds.midY - Self.side / 2, width: Self.side, height: Self.side)
+        let box = badgeBox(at: x)
         if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .regular))
         {
@@ -514,6 +546,9 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
     /// it draws (nil on a plain raster layer), for the probes' reopen checks.
     var thumbnailWell: NSView { thumbFrame }
     var kindBadge: String? { thumbView.badge }
+    /// The row's lock and link badges, for the probes' lock-badge checks and
+    /// the panel's anchor for the badge's Lock menu.
+    var statusBadge: LayerBadgeView { badgeView }
     private var hasMask = false
     /// A group has no pixels of its own, so the paint-target ring must never
     /// land on its folder — remembered here because `refreshTargetRings`
@@ -550,6 +585,13 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
     /// document change (`ImageDocument.setGroupExpanded`), because `open` is
     /// persisted in the `.rz` layer record.
     var onToggleExpanded: (() -> Void)?
+
+    /// A click on the row's lock glyph: the panel pops Layer ▸ Lock's menu
+    /// for this row's layer. Set, the badge takes that click (and only that
+    /// one); nil, the badge takes none.
+    var onLockBadgeClick: (() -> Void)? {
+        didSet { badgeView.onLockClick = onLockBadgeClick }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

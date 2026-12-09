@@ -1,7 +1,7 @@
 import AppKit
 
 // `PrecisionOpacityDrag` uses ONE `PrecisionEditorCapture` for the whole drag and ONE builder
-// (`PrecisionOpacityDrag.document(_:opacity:)`) shared by every preview tick and by the commit,
+// (`PrecisionOpacityDrag.document(_:property:value:)`) shared by every preview tick and by the commit,
 // typed all the way down with no `try?` on the publish path. `finish` and `cancel` share a
 // cancel-FIRST prefix — bump the generation, `control?.cancel()`, `renderer.cancel()` (which nils
 // `onRender`, so a late result can never land) — and only THEN does `finish` re-check the capture
@@ -11,10 +11,10 @@ import AppKit
 // `releaseDisplayForWindowClose()`, so a gesture interrupted without an `ended` tick — a window
 // closed mid-drag — drops its capture and its preview there.
 
-/// The Layers panel's continuous OPACITY drag at TYPED depth (Phase 12E-2,
-/// P7-27): one `PrecisionEditorCapture` for the whole gesture, one builder
-/// shared by every preview and by the commit, ONE undo step at release, and a
-/// stale gesture refused by the capture's own sentence.
+/// The Layers panel's continuous OPACITY or FILL drag at TYPED depth (Phase
+/// 12E-2, P7-27): one `PrecisionEditorCapture` for the whole gesture, one
+/// builder shared by every preview and by the commit, ONE undo step at
+/// release, and a stale gesture refused by the capture's own sentence.
 ///
 /// The byte path is unchanged and keeps using
 /// `beginLiveEdit`/`updateLiveEdit`/`endLiveEdit`: a byte gesture holds
@@ -23,6 +23,12 @@ import AppKit
 /// base — it publishes whole handles — so staleness is this session's own
 /// contract, checked against the captured revision.
 final class PrecisionOpacityDrag {
+    /// Which header row the drag scrubs: Opacity (the typed
+    /// `settingLayerOpacity`) or Fill (the layer's whole style with its fill
+    /// set, `RasterDocument.withLayerFillOpacity`).
+    enum Property: Equatable { case opacity, fill }
+
+    let property: Property
     private weak var document: ImageDocument?
     private weak var canvas: ImageCanvasView?
     private let capture: PrecisionEditorCapture
@@ -31,11 +37,12 @@ final class PrecisionOpacityDrag {
     private var generation: UInt64 = 0
     private let delivered = DeliveredGeneration()
 
-    init(_ document: ImageDocument, canvas: ImageCanvasView) throws {
+    init(_ document: ImageDocument, canvas: ImageCanvasView, property: Property = .opacity) throws {
         capture = try PrecisionEditorCapture(document)
         guard capture.facade.precision != nil else {
             throw DoctoredCoreError(message: "A high-depth document is required.")
         }
+        self.property = property
         self.document = document
         self.canvas = canvas
         renderer.onRender = { [weak self] image in
@@ -56,18 +63,26 @@ final class PrecisionOpacityDrag {
     /// drag shows is what the release writes. `nil` means the gesture would
     /// change nothing — the core's own no-op rule, layer by layer.
     ///
-    /// Typed all the way down: the opacity is set through the typed edit, not
-    /// through a byte surrogate, and nothing here uses `try?`.
-    static func document(_ capture: PrecisionEditorCapture, opacity: Double) throws
-        -> RasterDocument? {
+    /// Typed all the way down: the opacity or the fill is set through the
+    /// typed edit, not through a byte surrogate, and nothing here uses `try?`.
+    static func document(_ capture: PrecisionEditorCapture, property: Property, value: Double)
+        throws -> RasterDocument? {
         var current = capture.facade
         var changed = false
         for index in capture.selectedLayers {
             guard let precision = current.precision else {
                 throw DoctoredCoreError(message: "A high-depth document is required.")
             }
-            if let next = try precision.settingLayerOpacity(index, opacity: Float(opacity)) {
-                current = try RasterDocument(precision: next)
+            let next: RasterDocument?
+            switch property {
+            case .opacity:
+                next = try precision.settingLayerOpacity(index, opacity: Float(value))
+                    .map { try RasterDocument(precision: $0) }
+            case .fill:
+                next = try current.withLayerFillOpacity(index, value)
+            }
+            if let next {
+                current = next
                 changed = true
             }
         }
@@ -83,7 +98,7 @@ final class PrecisionOpacityDrag {
         control?.cancel()
         do {
             try capture.requireCurrent(document)
-            guard let next = try Self.document(capture, opacity: opacity) else {
+            guard let next = try Self.document(capture, property: property, value: opacity) else {
                 canvas?.previewImage = nil
                 return
             }
@@ -125,12 +140,26 @@ final class PrecisionOpacityDrag {
         defer { canvas?.previewImage = nil }
         guard let document else { return false }
         try capture.requireCurrent(document)
-        guard let next = try Self.document(capture, opacity: opacity) else { return false }
-        return try capture.publish(
-            next.precision, to: document, name: "Layer Opacity",
-            record: .selectionProperty(
-                "opacity", ActionArgs.number(opacity),
-                selectionCount: capture.selectedLayers.count, note: "Layer Opacity"))
+        guard let next = try Self.document(capture, property: property, value: opacity) else {
+            return false
+        }
+        let count = capture.selectedLayers.count
+        switch property {
+        case .opacity:
+            return try capture.publish(
+                next.precision, to: document, name: "Layer Opacity",
+                record: .selectionProperty(
+                    "opacity", ActionArgs.number(opacity), selectionCount: count,
+                    note: "Layer Opacity"))
+        case .fill:
+            // The primary's whole resulting style, as the Layer Style sheet's Fill change records.
+            return try capture.publish(
+                next.precision, to: document, name: "Layer Fill Opacity",
+                record: .selectionLayerStyle(
+                    json: next.layerStylePayload(capture.layer)?.json(),
+                    layer: capture.facade.layerRef(capture.layer), selectionCount: count,
+                    note: "Layer Fill Opacity"))
+        }
     }
 
     /// The same cancel-first prefix as `finish`, publishing nothing.

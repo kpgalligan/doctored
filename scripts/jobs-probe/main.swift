@@ -768,6 +768,14 @@ do {
         ("layers panel count", verifyLayersPanelCount),
         ("layers panel fill kind", verifyLayersPanelFillKind),
         ("layers panel filter row", verifyLayersPanelFilterRow),
+        // The Layers panel's header rows, its Fill row and Fill scrub at 8 bits and typed
+        // (layers_panel_header.swift); a row's lock badge, its click and its menu
+        // (layers_panel_locks.swift).
+        ("layers panel header rows", verifyLayersPanelHeaderRows),
+        ("layers panel fill row", verifyLayersPanelFillRow),
+        ("layers panel fill scrub 8", verifyLayersPanelFillScrub8),
+        ("layers panel fill scrub typed", verifyLayersPanelFillScrubTyped),
+        ("layers panel lock badge", verifyLayersPanelLockBadge),
         // Color Range's layout, coverage preview and sample removal (color_range_sheet.swift);
         // the canvas checkerboard at fractional zooms (canvas_checkerboard.swift).
         ("color range layout", verifyColorRangeLayout),

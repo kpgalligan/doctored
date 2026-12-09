@@ -115,10 +115,12 @@ extension RasterDocument {
     }
 
     /// The same request as a bookkeeping edit, for the Layer Style sheet's
-    /// 16-bit preview (`PrecisionStylePreview`): main thread only, no
-    /// pixels and never `BackgroundWork`. `scale` is `command`'s. nil for an
-    /// exact no-op; throws the core's refusal, or the busy sentence while a
-    /// background operation holds the worker.
+    /// 16-bit preview (`PrecisionStylePreview`) and the Layers panel's Fill
+    /// drag (`RasterDocument.withLayerFillOpacity`), which publishes its
+    /// result: main thread only, no pixels and never `BackgroundWork`.
+    /// `scale` is `command`'s. nil for an exact no-op; throws the core's
+    /// refusal, or the busy sentence while a background operation holds the
+    /// worker.
     func previewingNativeLayerStyle(_ idx: Int, _ json: String?, scale: Double?) throws -> RasterDocument? {
         try applyingPrecisionBookkeepingEdit(NativeLayerStyle.command(layer: idx, json: json, scale: scale))
     }

@@ -30,10 +30,10 @@
 The Layers panel with six entries. At the top, ROOFTOPS is a text layer with a layer style: its
 thumbnail carries fx and T marks and its row reads text · fx. Badge, below it, is a shape layer.
 Both have a red label tint behind their eye and a link badge at the right end of the row, and
-Badge also shows an open padlock for its position lock. Next comes the group Sky treatment, open
-and selected: its eye sits on a blue label tint, its row reads group · 2 items, and the blend mode
-menu at the top of the panel reads Pass Through. Inside the group, set in under a guide line, Sky
-contrast is an adjustment layer clipped to the layer below it, shown by a bent arrow before its
-thumbnail, and its mask thumbnail is struck through because the mask is turned off. Sky, under it,
-shows the photo beside its mask, white over black. Background is at the bottom, and the count
-reads 5 layers.
+Badge also shows a closed outline padlock for its position lock. Next comes the group Sky
+treatment, open and selected: its eye sits on a blue label tint, its row reads group · 2 items,
+and the Blend menu at the top of the panel reads Pass Through. Inside the group, set in under a
+guide line, Sky contrast is an adjustment layer clipped to the layer below it, shown by a bent
+arrow before its thumbnail, and its mask thumbnail is struck through because the mask is turned
+off. Sky, under it, shows the photo beside its mask, white over black. Background is at the
+bottom, and the count reads 5 layers.

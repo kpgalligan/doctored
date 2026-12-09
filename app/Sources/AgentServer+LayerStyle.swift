@@ -29,7 +29,9 @@ extension AgentServer {
     ]
 
     /// set_layer_style — mirrors Layer > Layer Style… Apply and Clear Layer
-    /// Style: the WHOLE style at once (idempotent); `style` null or absent
+    /// Style, and the Layers panel's Fill row (`fill_opacity`,
+    /// LayersPanelViewController+Fill.swift): the WHOLE style at once
+    /// (idempotent); `style` null or absent
     /// clears, and so does an identity style (the core's rule). The core
     /// validates and canonicalizes; a refused style comes back in-band with
     /// the core's message, which names the offending key.

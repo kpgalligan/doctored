@@ -26,11 +26,12 @@ EditorViewController+Groups.swift, +Arrange.swift, +Locks.swift, +ToolOptions.sw
   selection is grouped without a note. The group's chevron (`DisclosureView`) folds its rows
   away; the panel's Opacity slider (`{"slider": "OPACITY"}`, 0-1) acts on the whole selection,
   here the group, so its children fade together.
-- Layer > Lock > Position toggles the position lock over the selection, and the row shows an
-  open padlock (a closed one for Lock All). A Move drag on a position-locked layer is refused at
-  the press with an app-modal alert naming the layer (`refuseLockedEdit`: "Layer “MATCH DAY” has
-  its position locked."), so the story shows alerts (`alerts: show`) and clicks its OK.
-- The filter bar under Opacity: a name field ("Filter by name") over a kind pop-up (All Kinds,
+- Layer > Lock > Position toggles the position lock over the selection, and the row shows a
+  closed outline padlock (a filled one for Lock All). A Move drag on a position-locked layer is
+  refused at the press with an app-modal alert naming the layer (`refuseLockedEdit`: "Layer
+  “MATCH DAY” has its position locked."), so the story shows alerts (`alerts: show`) and clicks
+  its OK.
+- The filter bar under Fill: a name field ("Filter by name") over a kind pop-up (All Kinds,
   Raster, Adjustment, Text, Shape, Fill, Group, Embedded) and a label pop-up. A filter never
   changes the document: while one is active the panel lists every match, a closed group's
   children included, and the count reads "Filtered N of M" (layers; matching group rows and

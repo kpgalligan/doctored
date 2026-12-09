@@ -1901,6 +1901,44 @@ rect to be at least as wide as Filter by name in its font, both pop-ups at their
 the field and pop-ups inside the panel without overlapping, every footer button at least 29.5 pt
 wide, and at 304 the count's first line to fit its label, which stands at most 36 pt tall.
 
+`layers_panel_header.swift` reads the Layers panel's private header views by reflection and its
+Fill row by the identifiers `layers.fill` and `layers.fillValue`. "layers panel header rows"
+requires, of a standalone panel as the content of a never-shown borderless window at 304 and 240
+pt in the app's Source Sans 3 (`cardWithAppFont`) and at 304 in the probe's own font, with a group
+active, the BLEND, OPACITY and FILL labels to lead at 12 (within 0.5 pt), the blend container and
+both sliders to lead within 0.5 pt of each other, the rows to run blend, opacity, fill, filter bar
+top to bottom without overlapping or leaving the panel, `layers.blendMode` to resolve, and every
+title of the group's blend menu, Pass Through first, to fit the pop-up's title rect when
+selected. "layers panel fill row" requires, on every `colourModeRows` document, the editor's Fill
+slider enabled and reading 100% except on Indexed and Bitmap (disabled, "—"), and on RGB 8 the row
+to read 40% after `set_layer_style` with `fill_opacity` 0.4. "layers panel fill scrub 8" requires,
+on RGB 8 with a drop shadow, a non-ended `scrubFill(0.6)` to leave a live edit at fill 0.6 with
+no undo step, the ended `scrubFill(0.4)` to leave fill 0.4 and the shadow, one step "Layer Fill
+Opacity" and one recorded `set_layer_style` with `fill_opacity` 0.4 naming the layer, undo to
+restore fill 1 with the shadow, a scrub on an unstyled layer to be undone to no style, a no-move
+click to make no step, and a two-layer scrub to set both in one step recorded as the placeholder.
+"layers panel fill scrub typed" requires, at 16 bits, a non-ended tick to leave the document, open
+a `.fill` session and land a preview within 20 s, the ended tick to set fill 0.5 as one "Layer Fill
+Opacity" step recorded as `set_layer_style`, release the session and the preview, and undo to
+restore it; one ended tick to set the fill on RGB 32, Grayscale 8, Lab 8 and CMYK 8; the 16-bit
+Opacity drag to stay one "Layer Opacity" step that leaves the fill; and no alert. Steps are
+counted by `history.cursor`, which an undo moves back.
+
+`layers_panel_locks.swift`'s "layers panel lock badge" requires `LayerBadgeView.lockGlyph` to
+draw `lock` for an own Position lock and an inherited Transparency lock, `lock.fill` for an own and
+an inherited Lock All, and nothing for none; a standalone position-locked, linked badge to answer
+`hitTest` at its lock glyph only while `onLockClick` is set, and never at its link glyph; and, on
+RGB 8 with a position-locked Top over the bottom layer, (a) Top's real cell to hit-test its lock
+glyph to its `statusBadge`; (b) with the bottom layer active, `lockBadgeMenu(forLayer:)` on Top to
+make Top the whole selection recording `set_active_layer`, its items to match
+`AppDelegate.lockMenu()`'s titles, actions and key equivalents, Position to validate on and to
+unlock only Top in one step; (c) with both selected and the bottom layer primary, the call on Top
+to keep both rows selected, make Top the primary recording `set_selected_layers` with Top primary,
+and Position to validate on, and a second call to change and record nothing; (d) after the call on
+the (transparency-locked) bottom layer and a `reload()`, Top's old badge to have no window and
+`lockBadgeAnchor(forLayer:)` to answer the bottom row's current badge, in a window. The case never
+calls `showLockBadgeMenu`, whose pop-up tracks modally.
+
 `color_range_sheet.swift` opens Select ▸ Color Range… on owned documents, resets the dialog's
 stored values first and puts them back after. "color range layout" requires two builds of the
 sheet to place every visible grid control in the same frame; no visible view of the grid to have

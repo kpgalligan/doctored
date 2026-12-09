@@ -653,6 +653,16 @@ extension Array where Element == ActionStep {
             ["layer": ActionArgs.layer(ref), "style": object], note: note)
     }
 
+    /// The Layers panel's Fill row over the selection: one selected layer records its whole
+    /// resulting style, the step the Layer Style sheet's Fill change records; several record the
+    /// visible placeholder, `selectionProperty`'s rule, because `set_layer_style` writes ONE layer.
+    static func selectionLayerStyle(
+        json: String?, layer ref: LayerRef?, selectionCount: Int, note: String
+    ) -> [ActionStep] {
+        guard selectionCount == 1 else { return unrecorded(note) }
+        return setLayerStyle(json: json, layer: ref, note: note)
+    }
+
     static func setGlobalLight(angle: Double, altitude: Double) -> [ActionStep] {
         step(
             "set_global_light",
