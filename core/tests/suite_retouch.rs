@@ -60,6 +60,8 @@ mod content_aware_fill_transparent;
 mod content_aware_large;
 #[path = "content_aware_photographs.rs"]
 mod content_aware_photographs;
+#[path = "content_aware_quality.rs"]
+mod content_aware_quality;
 #[path = "content_aware_tests.rs"]
 mod content_aware_tests;
 #[path = "content_aware_workflow.rs"]

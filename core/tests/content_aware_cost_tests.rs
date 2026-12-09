@@ -261,9 +261,10 @@ mod bench {
     }
 
     /// The same for the shape the margin test used to leave at full
-    /// resolution — a band from corner to corner, whose box is the canvas, so
-    /// `should_coarsen` builds no pyramid for it and the lift's forced depth
-    /// is what keeps its search at half scale.
+    /// resolution — a band from corner to corner, whose box is the canvas.
+    /// `should_coarsen` builds no pyramid for it: the lift's forced depth
+    /// keeps its search at half scale, and `inpaint_em`'s `framing_level`
+    /// builds the coarser levels while the picture holds sources for them.
     #[test]
     #[ignore = "make cancel-bench: a wall-clock verdict"]
     fn a_large_band_fills_in_bounded_time() {

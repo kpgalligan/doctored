@@ -19,9 +19,9 @@
 //!
 //! Every bound was declared in the batch's spec before the first run. The
 //! two shapes at the end are the ones the lift had to be made safe for: a
-//! band whose box touches all four canvas edges (no pyramid by the margin
-//! test, so the lift forces its levels) and a hole too narrow to reduce at
-//! all (the search guard refuses it).
+//! band whose box touches all four canvas edges (its margins say nothing, so
+//! the lift forces its first levels and its sources decide the rest) and a
+//! hole too narrow to reduce at all (the search guard refuses it).
 //!
 //! One test is at lift 0 and is here for the ramp it shares: a hole of
 //! exactly a megapixel with one narrow pair of margins, the shape
@@ -260,9 +260,10 @@ fn a_large_hole_in_a_texture_keeps_its_level_and_its_grain() {
 }
 
 /// The band: a corner-to-corner hole whose bounding box is the whole canvas.
-/// `should_coarsen`'s margin test builds no pyramid for it, so before the
-/// lift's forced depth it would have searched over a megapixel at full
-/// resolution on the single-level schedule. It fills, to the ramp: mean
+/// `should_coarsen`'s margin test builds no pyramid for it: the lift forces
+/// the first levels, so nothing over a megapixel is searched at full
+/// resolution, and `inpaint_em`'s `framing_level` adds the rest while the
+/// picture holds sources for them. It fills, to the ramp: mean
 /// absolute error at most 6 codes, no channel off by more than 48, nothing
 /// outside it moved.
 #[test]

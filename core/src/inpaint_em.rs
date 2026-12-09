@@ -17,7 +17,7 @@ use crate::doc_select::signed_distance_field_with_context;
 use crate::inpaint_plan::RING_MIN;
 use crate::inpaint_sample::Sample;
 use crate::job_control::JobContext;
-use crate::patchmatch::{self, Plane};
+use crate::patchmatch::{self, Plane, PATCH};
 use crate::patchmatch_nnf::Nnf;
 use crate::poisson::COVERED_THRESHOLD;
 
@@ -32,13 +32,18 @@ use crate::poisson::COVERED_THRESHOLD;
 /// extension there, or the mismatch would be zero and the solve would have
 /// nothing to correct.
 ///
+/// The pyramid is as deep as `patchmatch::should_coarsen` says, and a level it
+/// refuses is offered to [`framing_level`], which looks for the sources of a
+/// hole whose box is the window.
+///
 /// `lift` is the call's `doc_inpaint::inpaint_lift`; 0 is the schedule above
 /// and nothing else. With `lift > 0` (the call covers over a megapixel):
 ///
 /// - **Forced depth.** The pyramid is built `lift + 1` levels deep on
 ///   `patchmatch::coarsenable` alone, past `should_coarsen`'s margin test, so
 ///   a hole whose box touches all four edges of its window still gets the
-///   levels its lift needs. Past those, `should_coarsen` decides as before.
+///   levels its lift needs. Past those, `should_coarsen` and then
+///   [`framing_level`] decide as before.
 /// - **Lifted levels.** With `first = min(lift, depth − 1)`, the levels finer
 ///   than `first` do no search: each prolongates the coarser estimate, takes
 ///   the coarser field doubled (`Nnf::new`, which measures every target once)
@@ -66,12 +71,15 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
     while levels.len() < patchmatch::MAX_LEVELS {
         control.check()?;
         let last = &levels[levels.len() - 1];
-        if !(patchmatch::should_coarsen(last)
-            || (levels.len() <= lift && patchmatch::coarsenable(last)))
+        let coarse = if patchmatch::should_coarsen(last)
+            || (levels.len() <= lift && patchmatch::coarsenable(last))
         {
+            patchmatch::reduce(last, control)?
+        } else if let Some(coarse) = framing_level(last, control)? {
+            coarse
+        } else {
             break;
-        }
-        let coarse = patchmatch::reduce(last, control)?;
+        };
         levels.push(coarse);
     }
     let depth = levels.len();
@@ -214,6 +222,75 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
         }
     }
     Ok((source, region))
+}
+
+/// The next coarser level of a plane whose hole frames the window, when the
+/// picture has the sources for one; `None` leaves the pyramid where it is.
+///
+/// `patchmatch::should_coarsen` reads the sources off the margins between the
+/// hole's BOX and the window's edges. A hole that runs along the window's
+/// edges has no margins whatever it leaves inside its box: a transparent
+/// border around a picture, the corner wedges of a rotated canvas, or the two
+/// strips an alignment leaves in opposite corners, joined along the canvas
+/// edge by the resampled frame's 1 px anti-aliased line. Each was filled at
+/// full resolution only, where a target in the middle of a 40 px strip sees
+/// nothing but the onion peel's straight extension of the strip's rim, and
+/// the single-level schedule's ten iterations do not leave it: the fill was
+/// that extension, streaks across the strip (`content_aware_quality`). So
+/// this asks for the sources themselves. Four conditions, each for a reason
+/// of its own:
+///
+/// 1. `patchmatch::coarsenable`: the plane can be halved and still hold a
+///    hole and a patch, as for every other level.
+/// 2. All four margins are under [`PATCH`]. No side of the box holds a source
+///    patch, so the margins say nothing about the sources. A margin of a
+///    patch or more is `should_coarsen`'s to judge, its refusal included: the
+///    per-axis rule stops a pyramid on purpose, and a hole within two patches
+///    of every border has only that thin frame to copy from.
+/// 3. Some complete patch lies wholly in the hole: a target that sees no
+///    known pixel, which is the one thing a coarser level is for. A 3 px
+///    scratch from corner to corner has none. Every one of its targets is
+///    matched on real pixels at full resolution, and a pyramid would only
+///    start it from a blur.
+/// 4. The reduced plane still holds `patchmatch::min_origins` complete source
+///    patches, over the pixels that carry colour and are permitted as
+///    sources. That is the count `build_sources` widens its ring for, so a
+///    level that meets it searches a real set and one that does not would be
+///    filled from a handful of patches, or skipped.
+///
+/// The reduced plane and not the plane itself, in 4, because halving is what
+/// takes sources away. And not the reduced hole's own margins, which looks
+/// like the simpler test: `patchmatch::reduce` makes the last coarse pixel of
+/// an odd side from that edge line alone, so on a canvas of odd size the 1 px
+/// line is still there at every level, and two strips in opposite corners
+/// span the canvas without it.
+fn framing_level<S: Sample, const C: usize>(
+    fine: &Plane<S, C>,
+    control: JobContext<'_>,
+) -> Result<Option<Plane<S, C>>, String> {
+    if !patchmatch::coarsenable(fine) {
+        return Ok(None);
+    }
+    let Some((x0, y0, x1, y1)) = fine.hole_box() else {
+        return Ok(None);
+    };
+    let widest = x0.max(y0).max(fine.w - 1 - x1).max(fine.h - 1 - y1);
+    if widest >= PATCH || patchmatch::sources(&fine.hole, fine.w, fine.h, control)?.is_empty() {
+        return Ok(None);
+    }
+    let coarse = patchmatch::reduce(fine, control)?;
+    let valid: Vec<bool> = match &coarse.eligibility {
+        Some(permitted) => coarse
+            .data
+            .iter()
+            .zip(permitted)
+            .map(|(d, p)| *d && *p)
+            .collect(),
+        None => coarse.data.clone(),
+    };
+    let origins = patchmatch::sources(&valid, coarse.w, coarse.h, control)?.len();
+    let floor = patchmatch::min_origins(coarse.hole.iter().filter(|h| **h).count());
+    Ok((origins >= floor).then_some(coarse))
 }
 
 /// The signed distance to the hole's contour over a window: positive inside,

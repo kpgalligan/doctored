@@ -75,6 +75,13 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
   source patch, and the coarsest level's iteration count follows its hole's size
   (`patchmatch::should_coarsen`, `patchmatch::coarsest_iterations`). Byte and typed output changed at
   every hole size; "without changing legacy byte output" no longer binds this pipeline.
+- **A hole whose box is the canvas (December 2026).** The depth rule reads the sources off the margins between the
+  hole's box and the window, and a hole along every edge has none: Auto-Blend's transparent strips after a sub-pixel
+  alignment (joined by the frame's 1 px anti-aliased edge), a transparent border, a rotated canvas's wedges. Those
+  ran at full resolution only and came back as streaks. When all four margins are under a patch and some target sees
+  no known pixel, `inpaint_em`'s `framing_level` counts the reduced plane's complete source patches instead and adds
+  the level when there are enough; lifted calls deepen the same way past their forced levels. A hairline scratch
+  from corner to corner still runs at one level. The oracles are in `core/tests/content_aware_quality.rs`.
 - **Remove and Content-Aware Move**, at 8 and 16 bits. Remove (`remove_stroke`) makes the painted
   stroke the hole of one Content-Aware Fill at the automatic ring. Content-Aware Move
   (`content_aware_move`) fills the whole outlined region, then heals its original pixels in at the offset

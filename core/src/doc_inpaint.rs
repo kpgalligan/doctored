@@ -179,10 +179,10 @@
 //! (`inpaint_em::inpaint_plane`):
 //!
 //! - the pyramid is built at least `L + 1` levels deep, on
-//!   `patchmatch::coarsenable` alone — the margin test that leaves a hole
-//!   touching all four edges of its window at one level is skipped for those
-//!   levels, because that single level would be the full-resolution search
-//!   the lift exists to avoid;
+//!   `patchmatch::coarsenable` alone — the margin and source tests that can
+//!   leave a hole touching all four edges of its window at one level are
+//!   skipped for those levels, because that single level would be the
+//!   full-resolution search the lift exists to avoid;
 //! - with `first = min(L, depth − 1)`, level `first` and the coarser ones run
 //!   the ordinary schedule, and each level finer than `first` takes the
 //!   coarser field doubled, measures it once and votes once, with no search;
@@ -199,7 +199,9 @@
 //! the same batch changed how deep a pyramid is built and how long its
 //! coarsest level runs (`patchmatch::should_coarsen`'s per-axis rule and
 //! `patchmatch::coarsest_iterations`), because a hole with one narrow pair of
-//! margins was being filled from its wide sides only.
+//! margins was being filled from its wide sides only. A later batch gave a
+//! hole whose box is its window a pyramid too (`inpaint_em`'s
+//! `framing_level`).
 //!
 //! **What a lifted fill is, and is not.** The search and its EM iterations
 //! run at `1/2^L` scale, so structure larger than about `PATCH·2^L` pixels
@@ -210,7 +212,7 @@
 //! synthetic (`content_aware_large`): a flat field comes back byte for byte;
 //! a column ramp with a 1200 x 1000 hole comes back to a mean absolute error
 //! of 0.12 codes (largest 4); a corner-to-corner band of 1.14 MP in the
-//! same ramp, 4.60 (largest 31); a 1200 x 1100 hole in a random two-colour
+//! same ramp, 0.086 (largest 4); a 1200 x 1100 hole in a random two-colour
 //! 3 px texture keeps the picture's mean to 1.0 code and 0.91 of its mean
 //! squared horizontal step; and the same seed gives the same bytes. The
 //! typed kernel on the same ramp ×257 with narrower margins (1600 x 1300, a
@@ -225,12 +227,14 @@
 //! declared before the run): a 2000 x 2000 hole — 4 MP, the most lift 1
 //! takes — in a 3000 x 2600 column ramp fills in 11.6 s against a 30 s
 //! bound, and a 3.63 MP corner-to-corner band in the same picture in 16.2 s
-//! against 60 s. The band costs more per pixel because its forced pyramid is
-//! two levels deep, so its searched level is the coarsest and runs the
-//! coarsest schedule. Those times are with the per-axis rule and the sized
+//! against 60 s. Those times are with the per-axis rule and the sized
 //! coarsest count; before them the same bench measured 14.3 s and 16.7 s
 //! (the hole's pyramid is now one level shallower, with 78 iterations at its
-//! coarsest level; the band's schedule did not change).
+//! coarsest level). The times of canvas-spanning holes wider than a patch
+//! (the band's here, the 17 px scratches' under "Measured cost") predate
+//! `inpaint_em`'s `framing_level` and were not taken again. The band's
+//! pyramid was then its forced two levels, so its searched level ran the
+//! coarsest schedule; it is now as deep as its sources allow.
 //!
 //! **Memory.** The admission formulas did not change, and one lifted case per
 //! depth was measured against them (`examples/inpaint_lift_admission.rs`):
