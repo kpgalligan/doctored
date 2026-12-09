@@ -13,6 +13,12 @@ The Gradient Stops dialog. Under a hint on adding, moving and removing stops and
 the ramp runs from orange through a translucent white, where a checkerboard shows through, to dark
 blue, with opacity midpoint diamonds above it. The stop bar below holds three stops, the orange
 one selected, with colour midpoint diamonds between them; the second sits closer to the white
-stop. The selected stop's Position 0%, Opacity 100% and Color, an orange well, follow, with the
-Midpoint field empty until a diamond is chosen, then Smoothness 80%, and Use Foreground →
-Background, Cancel and Apply.
+stop. Next comes the Preset pull-down, which lists the built-in gradients (Foreground →
+Background, Foreground → Transparent, Black → White, Spectrum and Copper), your saved gradients
+and Save Preset…; the muted label beside it names the last preset chosen or saved, with
+"(edited)" after a change, and is empty here because none was chosen. The selected stop's
+Position 0%, Opacity 100% and Color, an orange well, follow, with the Midpoint field empty until a
+diamond is chosen, then Smoothness 80%, and Use Foreground → Background, Cancel and Apply. Use
+Foreground → Background puts the two swatches back in the editor and leaves the dialog open, and
+choosing the Foreground → Background preset does the same; Apply then keeps the tool following
+the swatches unless a stop is changed first.

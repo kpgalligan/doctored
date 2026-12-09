@@ -471,7 +471,8 @@ extension AgentServer {
                             "style": ["type": "string", "enum": GradientFill.styles],
                             "angle": [
                                 "type": "number",
-                                "description": "Degrees; 0 runs left to right, 90 bottom to top.",
+                                "description": "Degrees; 0 runs left to right, 90 bottom to top; "
+                                    + Self.radialReachClause + ".",
                             ],
                             "scale": ["type": "number", "minimum": 0.1, "maximum": 1.5],
                             "reverse": ["type": "boolean"],
@@ -548,7 +549,8 @@ extension AgentServer {
                             "style": ["type": "string", "enum": GradientFill.styles],
                             "angle": [
                                 "type": "number",
-                                "description": "Degrees; 0 runs left to right, 90 bottom to top.",
+                                "description": "Degrees; 0 runs left to right, 90 bottom to top; "
+                                    + Self.radialReachClause + ".",
                             ],
                             "scale": ["type": "number", "minimum": 0.1, "maximum": 1.5],
                             "reverse": ["type": "boolean"],

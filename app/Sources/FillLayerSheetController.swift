@@ -61,11 +61,11 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
                 + "size. Paint on the layer's mask to choose where it shows."
         } else if let gradient = payload.gradient {
             content = gradientContent(gradient)
-            hint = "The gradient spans the whole canvas and follows it when the canvas changes "
-                + "size, or with Align with Layer the bounds of the layer's mask. Paint on the "
-                + "layer's mask to choose where it shows; an aligned gradient takes a new mask's "
-                + "bounds the next time it is re-rendered (Apply after changing a setting here, "
-                + "or a canvas change)."
+            hint = "The gradient spans the whole canvas and follows its size, or with Align "
+                + "with Layer the bounds of the layer's mask; a Radial reaches the edge along "
+                + "Angle. Paint on the mask to choose where it shows; an aligned gradient takes "
+                + "a new mask's bounds when next re-rendered (Apply after changing a setting "
+                + "here, or a canvas change)."
         } else {
             content = solidContent(payload.color ?? [0, 0, 0, 1])
             hint = "The color covers the whole canvas and follows it when the canvas changes "
@@ -117,6 +117,9 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
             DSField.style(field)
             field.widthAnchor.constraint(equalToConstant: 62).isActive = true
         }
+        angleField.toolTip = "Degrees: 0 runs left to right, 90 bottom to top. A Radial's radius "
+            + "reaches the edge along this angle (half the width at 0°, half the height at 90°), "
+            + "times Scale."
         reverseBox.state = gradient.reverse ? .on : .off
         reverseBox.font = DS.sans(13)
         reverseBox.identifier = NSUserInterfaceItemIdentifier("fill-layer-reverse")

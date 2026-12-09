@@ -5,9 +5,11 @@ import Foundation
 // `gradient.stops` and a gradient map's `params.gradient.stops` (add_adjustment_layer,
 // edit_adjustment_layer, apply_filter; converted to the document's numbers by
 // `gradientMapPresetArguments`, the Gradient Map dialog's Gradient pop-up) accept `{"name": …}`
-// for a library gradient, resolved by the dispatcher before any handler
-// (`gradientPresetArguments`), so a recorded step carries the stops and replays without the
-// library.
+// for a library gradient or a fixed built-in (`GradientPresetLibrary.named`: the library's
+// first), resolved by the dispatcher before any handler (`gradientPresetArguments`), so a
+// recorded step carries the stops and replays without the library. The two built-ins that read
+// the shared colours refuse there: the colours are exempt from parity (app/CLAUDE.md), so no
+// tool reads them.
 
 /// The user's gradient library over MCP.
 ///
@@ -37,7 +39,8 @@ extension AgentServer {
         "export_gradients": [.nonRecordable, .documentFree],
     ]
 
-    /// Mirrors the Preset popup's rows: the library, by name.
+    /// Mirrors the Preset popup's rows: the library, by name, and the fixed built-ins
+    /// (`builtins`; `gradients` stays the library alone).
     func listGradients(_ a: [String: Any]) throws -> String {
         try gradientLibrary {
             let listing = try GradientPresetLibrary.listing()
@@ -46,6 +49,7 @@ extension AgentServer {
             }
             return try jsonResult([
                 "gradients": rows,
+                "builtins": GradientBuiltIn.fixedPresets.map(\.fields),
                 "broken": listing.broken.map(\.json),
                 "maximum_gradients": GradientPresetCodec.maximumEntries,
             ])
@@ -158,7 +162,8 @@ extension AgentServer {
     /// stops in the target document's numbers (`GradientPreset.mapStops`; a CMYK document's as
     /// ink, `GradientFill.mapInkStops`), its smoothness where the call gives none, and method
     /// classic where the call names none. No document: the arguments unchanged, for the handler
-    /// to refuse.
+    /// to refuse. A fixed built-in's name resolves too (`GradientPresetLibrary.named`), though the
+    /// pop-up lists the library alone: its own fixed ramps stand where the built-ins would.
     private func gradientMapPresetArguments(tool: String, arguments: [String: Any]) throws
         -> [String: Any] {
         guard ["add_adjustment_layer", "edit_adjustment_layer", "apply_filter"].contains(tool),

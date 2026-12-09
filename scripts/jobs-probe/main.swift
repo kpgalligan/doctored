@@ -367,6 +367,12 @@ do {
         ("gradient presets", verifyGradientPresets),
         // #18: the Layer Style panes' stop editor (style_gradient_stops.swift).
         ("style gradient stops", verifyStyleGradientStops),
+        // The stop editor's reset, Preset name label and built-ins, and the Gradient Fill
+        // dialog's Radial rule (gradient_stop_editor.swift).
+        ("gradient stops reset", verifyGradientStopsReset),
+        ("gradient preset name", verifyGradientPresetName),
+        ("gradient built-ins", verifyGradientBuiltIns),
+        ("gradient fill radial rule", verifyGradientFillRadialRule),
         // #18: the Magic Eraser tool (magic_eraser.swift).
         ("magic eraser", verifyMagicEraser),
         // #18: the Background Eraser tool (background_eraser.swift).

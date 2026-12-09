@@ -1,6 +1,12 @@
 import Foundation
 
 extension AgentServer {
+    /// How far a Radial gradient reaches (the core's `radial_extent`), said in
+    /// `set_layer_style`'s gradient object and the fill-layer tools' `angle`.
+    static let radialReachClause = "a radial's radius runs from the centre of the box the "
+        + "gradient spans to that box's edge along angle, times scale: at angle 0 half the "
+        + "box's width, at 90 half its height"
+
     @inline(never)
     func maskStyleCatalog(_ schema: CatalogSchema) -> [[String: Any]] {
         let docID = schema.docID
@@ -205,7 +211,8 @@ extension AgentServer {
                     + "back only when not 0.5, ignored on a glow; outside the range refused), "
                     + "style linear|radial|angle|"
                     + "reflected|diamond (and shape_burst on a stroke only: the ramp runs "
-                    + "across the band, outer edge to inner), angle 90, scale 0.1..1.5, "
+                    + "across the band, outer edge to inner), angle 90, scale 0.1..1.5 ("
+                    + Self.radialReachClause + "), "
                     + "reverse false, align_with_layer true, dither false, smoothness 1 "
                     + "(Smoothness as a fraction: 1 the Classic ramp, 0 linear, "
                     + "between them the two blended; written back only when below 1)}. Blend names are "

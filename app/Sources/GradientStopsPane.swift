@@ -19,16 +19,28 @@ import AppKit
 /// pane; `showsMidpoints` false hides the diamonds and the Midpoint field,
 /// for a gradient whose midpoints the core does not keep (a glow's).
 ///
-/// One value in (`fill`), one closure out (`onChange`, fired for an edit made
-/// here and never for an assignment from outside).
+/// One value in (`fill`), one closure out for the stops (`onChange`, fired for
+/// an edit made here and never for an assignment from outside).
 ///
-/// The Preset row (`GradientPresetRow`) lists the user's gradient library and
-/// Save Preset…: choosing a gradient replaces the stops (`onChange`) and hands
-/// its Smoothness to the host (`onPresetSmoothness`); Save reads the stops here
-/// and the host's Smoothness (`currentSmoothness`).
+/// The Preset row (`GradientPresetRow`) lists the read-only built-ins, the
+/// user's gradient library and Save Preset…: choosing a gradient replaces the
+/// stops (`onChange`) and hands its Smoothness to the host
+/// (`onPresetSmoothness`), and a built-in then fires `onBuiltInChosen`; Save
+/// reads the stops here and the host's Smoothness (`currentSmoothness`). A
+/// muted label after the pull-down names the last preset chosen or saved here,
+/// with "(edited)" once an edit is made here; an outside `fill` whose stops
+/// differ from the editor's clears it, and one that echoes the same stops (a
+/// style row's `reload()`) keeps it. Information only: Save never overwrites.
 final class GradientStopsPane: NSView, NSTextFieldDelegate {
     private let editor = GradientEditorView(frame: NSRect(x: 0, y: 0, width: 376, height: 72))
     private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// The last preset chosen or saved here (`presetName`), muted, after the pull-down.
+    private let presetNameLabel = NSTextField(labelWithString: "")
+    /// The last preset chosen or saved here; nil until one is, and after an outside `fill`
+    /// whose stops differ.
+    private var presetName: String?
+    /// Whether an edit was made here since `presetName` was set.
+    private var presetEdited = false
     private let positionField = NSTextField(string: "")
     private let opacityField = NSTextField(string: "")
     /// The selected diamond's midpoint, 5…95 % of its segment; disabled with
@@ -46,11 +58,23 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
     var onPresetSmoothness: ((Double) -> Void)?
     /// The host's Smoothness as a fraction, which Save Preset… stores.
     var currentSmoothness: (() -> Double)?
+    /// A built-in picked in the Preset row, after its stops are applied (after `onChange`).
+    var onBuiltInChosen: ((GradientBuiltIn) -> Void)?
+
+    /// The name label's text, for a probe: empty, the preset's name, or the name and
+    /// " (edited)".
+    var presetLabel: String { presetNameLabel.stringValue }
 
     var fill: GradientFill {
         get { editor.fill }
         set {
+            let shown = editor.fill.stops
             editor.fill = newValue
+            if editor.fill.stops != shown {
+                presetName = nil
+                presetEdited = false
+                showPresetName()
+            }
             syncStopControls()
         }
     }
@@ -86,18 +110,28 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
         presetPopup.action = #selector(presetChosen(_:))
         presetPopup.font = DS.sans(12)
         presetPopup.identifier = NSUserInterfaceItemIdentifier("gradient-preset")
+        presetNameLabel.font = DS.sans(12)
+        presetNameLabel.textColor = DS.textMuted
+        presetNameLabel.lineBreakMode = .byTruncatingTail
+        presetNameLabel.maximumNumberOfLines = 1
+        presetNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        presetNameLabel.identifier = NSUserInterfaceItemIdentifier("gradient-preset-name")
+        let presetRow = NSStackView(views: [presetPopup, presetNameLabel])
+        presetRow.orientation = .horizontal
+        presetRow.alignment = .centerY
+        presetRow.spacing = 8
 
         let midpoint: [NSView] = showsMidpoints
             ? [fieldLabel("Midpoint:"), percentRow(midpointField)] : []
         let rows: [[NSView]] = compact
             ? [
-                [fieldLabel("Preset:"), presetPopup],
+                [fieldLabel("Preset:"), presetRow],
                 [fieldLabel("Position:"), percentRow(positionField),
                  fieldLabel("Opacity:"), percentRow(opacityField)],
                 [fieldLabel("Color:"), colorWell] + midpoint,
             ]
             : [
-                [fieldLabel("Preset:"), presetPopup],
+                [fieldLabel("Preset:"), presetRow],
                 [fieldLabel("Position:"), percentRow(positionField)],
                 [fieldLabel("Opacity:"), percentRow(opacityField)],
                 [fieldLabel("Color:"), colorWell],
@@ -125,6 +159,8 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
             editor.heightAnchor.constraint(equalToConstant: 72),
             colorWell.widthAnchor.constraint(equalToConstant: 44),
             colorWell.heightAnchor.constraint(equalToConstant: 24),
+            // A long preset name truncates instead of widening the pane.
+            presetRow.trailingAnchor.constraint(lessThanOrEqualTo: editor.trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -142,33 +178,63 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
 
     private func editorChanged() {
         syncStopControls()
+        editMade()
+    }
+
+    /// Every edit made here (the ramp, the colour well, Position, Opacity, Midpoint): the named
+    /// preset, if any, is marked edited, then `onChange`.
+    private func editMade() {
+        if presetName != nil { presetEdited = true }
+        showPresetName()
         onChange?(editor.fill)
     }
 
-    /// The Preset row: a library gradient, or Save Preset….
+    /// The name label: the preset's name, with " (edited)" after an edit; empty with none.
+    private func showPresetName() {
+        let text = presetName.map { presetEdited ? "\($0) (edited)" : $0 } ?? ""
+        presetNameLabel.stringValue = text
+        presetNameLabel.toolTip = text.isEmpty ? nil : text
+    }
+
+    /// The Preset row: a built-in, a library gradient, or Save Preset….
     @objc private func presetChosen(_ sender: NSPopUpButton) {
         if sender.selectedItem?.title == GradientPresetRow.saveTitle {
-            let saved = GradientPresetRow.promptSave(
-                stops: editor.fill.stops, smoothness: currentSmoothness?() ?? 1)
-            if saved != nil { GradientPresetRow.fill(presetPopup) }
+            if let saved = GradientPresetRow.promptSave(
+                stops: editor.fill.stops, smoothness: currentSmoothness?() ?? 1) {
+                showSavedPreset(saved)
+            }
             return
         }
+        let builtIn = sender.selectedItem?.representedObject as? GradientBuiltIn
         guard let preset = GradientPresetRow.preset(for: sender.selectedItem) else { return }
         applyPreset(preset)
+        if let builtIn { onBuiltInChosen?(builtIn) }
+    }
+
+    /// What Save Preset… does after the library write: the row lists the saved gradient and the
+    /// label names it, unedited, since the stops shown are the ones saved.
+    private func showSavedPreset(_ preset: GradientPreset) {
+        GradientPresetRow.fill(presetPopup)
+        presetName = preset.name
+        presetEdited = false
+        showPresetName()
     }
 
     /// `preset`'s stops in place of the pane's, as an edit made here (`onChange`), and its
-    /// Smoothness to the host.
+    /// Smoothness to the host; the label then names it, unedited.
     func applyPreset(_ preset: GradientPreset) {
         var fill = editor.fill
         fill.stops = preset.stops
         editor.fill = fill
         editor.selectedStop = 0
         editorChanged()
+        presetName = preset.name
+        presetEdited = false
+        showPresetName()
         onPresetSmoothness?(preset.smoothness)
     }
 
-    /// The Preset row's titles, for a probe: the face, the library, Save Preset….
+    /// The Preset row's titles, for a probe: the face, the built-ins, the library, Save Preset….
     var presetTitles: [String] { presetPopup.itemTitles }
 
     /// The selected stop's index, for a probe: assigning it selects that stop
@@ -193,7 +259,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
     @objc private func colorPicked(_ sender: NSColorWell) {
         guard !isSyncing, selectedStop() != nil else { return }
         editor.setColor(LayerStyleColor.hex(sender.color), forStop: editor.selectedStop)
-        onChange?(editor.fill)
+        editMade()
     }
 
     /// The two fields edit live: every keystroke moves or fades the stop, and
@@ -209,7 +275,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
             guard let midpoint = editor.selectedMidpoint else { return }
             editor.setMidpoint(min(max(field.doubleValue, 5), 95) / 100, for: midpoint)
             syncStopControls(except: field)
-            onChange?(editor.fill)
+            editMade()
             return
         }
         guard selectedStop() != nil else { return }
@@ -223,7 +289,7 @@ final class GradientStopsPane: NSView, NSTextFieldDelegate {
             return
         }
         syncStopControls(except: field)
-        onChange?(editor.fill)
+        editMade()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

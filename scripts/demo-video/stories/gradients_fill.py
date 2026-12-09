@@ -10,10 +10,11 @@ EditorViewController+ToolOptions.gradientClusters), which opens GradientStopsShe
 the shared stop editor (GradientStopsPane: the ramp, GradientEditorView, 376 x 72 pt, then
 Preset, Position, Opacity, Color, Midpoint, and the sheet's Smoothness; about 420 x 464 pt). A
 fresh take's sheet opens on Foreground -> Background (black to white), since the tool stores no
-stops yet. The Preset pull-down (`gradient-preset`, GradientPresetRow) lists only the user's
-library (there are no built-ins), so the setup saves two gradients there with `save_gradient`
-(the take's DR_GRADIENTS_DIR is its own private folder): Dusk (navy at 90 %, pink at 60 %, a clear
-amber) and Vignette (clear black to 80 % black from the middle out). Choosing Dusk replaces the
+stops yet. The Preset pull-down (`gradient-preset`, GradientPresetRow) lists the five built-ins
+above the user's library; the setup saves the two gradients the story uses there with
+`save_gradient` (the take's DR_GRADIENTS_DIR is its own private folder): Dusk (navy at 90 %,
+pink at 60 %, a clear amber) and Vignette (clear black to 80 % black from the middle out).
+Choosing Dusk replaces the
 stops, so a retake in the same launch, whose tool options persist, starts from the preset's
 pink stop at 50 % again. A stop is dragged on the ramp's stop bar (GradientEditorView.mouseDown
 and mouseDragged: a press within 9 pt of a marker, the bar the bottom 20 pt of the view); the

@@ -111,19 +111,31 @@ extension EditorViewController {
     }
 }
 
-/// The stop editor's Preset row (`GradientStopsPane`): a popup of the library's gradients by
-/// name and Save Preset…. Choosing a gradient hands its stops and Smoothness to the pane; Save
-/// asks a name and writes the pane's stops at the host's Smoothness.
+/// The stop editor's Preset row (`GradientStopsPane`): a pull-down of the read-only built-ins
+/// (`GradientBuiltIn`), the library's gradients by name, and Save Preset…. Choosing one hands its
+/// stops and Smoothness to the pane; Save asks a name and writes the pane's stops at the host's
+/// Smoothness. Foreground → Background and Foreground → Transparent take the rail's colours when
+/// picked, as explicit stops: the Gradient Fill dialog and the Layer Style rows keep those colours
+/// (there is no rail for them to follow), and only the Gradient tool's sheet treats Foreground →
+/// Background as its reset (`GradientStopsSheetController`). The Gradient Map dialog's Gradient
+/// pop-up lists the library alone (`addLibraryItems`): its own Black → White, White → Black and
+/// Foreground → Background are its fixed ramps, and a stop's opacity means something else there.
 enum GradientPresetRow {
     /// The popup's title row (a pull-down's first item is its face).
     static let title = "Presets"
     static let saveTitle = "Save Preset…"
 
-    /// Fills `popup` (a pull-down): the face, the library's gradients, then Save Preset….
+    /// Fills `popup` (a pull-down): the face, the built-ins (`representedObject` = the
+    /// `GradientBuiltIn`), the library's gradients after a separator, then Save Preset….
     static func fill(_ popup: NSPopUpButton) {
         popup.removeAllItems()
         popup.addItem(withTitle: title)
-        addLibraryItems(to: popup, separated: false)
+        for builtIn in GradientBuiltIn.allCases {
+            let item = NSMenuItem(title: builtIn.rawValue, action: nil, keyEquivalent: "")
+            item.representedObject = builtIn
+            popup.menu?.addItem(item)
+        }
+        addLibraryItems(to: popup, separated: true)
         popup.menu?.addItem(.separator())
         popup.addItem(withTitle: saveTitle)
     }
@@ -143,10 +155,31 @@ enum GradientPresetRow {
         }
     }
 
-    /// The library gradient `item` names, nil for the face and Save Preset….
+    /// The gradient `item` names: a built-in (the two swatch ones from the shared colours as they
+    /// are now) or a library gradient; nil for the face and Save Preset….
     static func preset(for item: NSMenuItem?) -> GradientPreset? {
+        if let builtIn = item?.representedObject as? GradientBuiltIn {
+            let shared = ToolOptionsStore.shared.sharedState
+            let swatches = swatchStops(
+                foreground: TextLayer.color(fromHex: shared.foreground) ?? .black,
+                background: TextLayer.color(fromHex: shared.background) ?? .white)
+            return builtIn.preset(foreground: swatches[0], background: swatches[1])
+        }
         guard let name = item?.representedObject as? String else { return nil }
         return GradientPresetLibrary.presets.first { $0.name == name }
+    }
+
+    /// The two rail swatches as a ramp's end stops: each colour's authored `#rrggbb` at its own
+    /// alpha, foreground at 0 and background at 1.
+    static func swatchStops(foreground: NSColor, background: NSColor) -> [GradientStop] {
+        [
+            GradientStop(
+                position: 0, color: LayerStyleColor.hex(foreground),
+                opacity: Double(foreground.alphaComponent)),
+            GradientStop(
+                position: 1, color: LayerStyleColor.hex(background),
+                opacity: Double(background.alphaComponent)),
+        ]
     }
 
     /// Save Preset…: a name alert; saves `stops` at `smoothness` and answers the saved preset,

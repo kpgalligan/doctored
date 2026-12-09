@@ -116,6 +116,70 @@ struct GradientPreset: Equatable {
     }
 }
 
+/// Doctored's read-only gradients, in the stop editor's Preset row above the library
+/// (`GradientPresetRow`), in menu order. Foreground → Background and Foreground → Transparent
+/// read the rail's shared colours when picked (`readsSwatches`), so their stops are those
+/// colours at that moment; the other three are fixed ramps, which `list_gradients` lists and
+/// `{"name": …}` resolves. Every built-in is at Smoothness 1 with no midpoints, and none is a
+/// library file: its name cannot be saved over, deleted or exported, and an import of it is
+/// renamed (`GradientPresetLibrary`).
+enum GradientBuiltIn: String, CaseIterable {
+    case foregroundToBackground = "Foreground → Background"
+    case foregroundToTransparent = "Foreground → Transparent"
+    case blackToWhite = "Black → White"
+    case spectrum = "Spectrum"
+    case copper = "Copper"
+
+    /// Whether the stops come from the shared foreground and background colours.
+    var readsSwatches: Bool { fixedStops == nil }
+
+    /// The built-in as a preset: a swatch built-in reads `foreground`'s and `background`'s
+    /// colour and opacity (Foreground → Transparent ends on the foreground's colour at opacity
+    /// 0); a fixed one ignores them.
+    func preset(foreground: GradientStop, background: GradientStop) -> GradientPreset {
+        if let fixedPreset { return fixedPreset }
+        let end = self == .foregroundToBackground
+            ? GradientStop(position: 1, color: background.color, opacity: background.opacity)
+            : GradientStop(position: 1, color: foreground.color, opacity: 0)
+        let start = GradientStop(position: 0, color: foreground.color, opacity: foreground.opacity)
+        return GradientPreset(name: rawValue, stops: [start, end], smoothness: 1)
+    }
+
+    /// A fixed built-in's preset; nil for the two that read the swatches.
+    var fixedPreset: GradientPreset? {
+        fixedStops.map { GradientPreset(name: rawValue, stops: $0, smoothness: 1) }
+    }
+
+    /// Black → White, Spectrum and Copper: what `list_gradients` lists as `builtins`.
+    static var fixedPresets: [GradientPreset] { allCases.compactMap(\.fixedPreset) }
+
+    /// The built-in `name` names, matched as the library matches names (normalized, case
+    /// folded); nil for any other name.
+    static func named(_ name: String) -> GradientBuiltIn? {
+        typealias Library = GradientPresetLibrary.Library
+        guard let normalized = try? Library.normalizedName(name) else { return nil }
+        return allCases.first { Library.key($0.rawValue) == Library.key(normalized) }
+    }
+
+    /// The fixed ramps' stops, opaque `#rrggbb`: Spectrum runs the hue circle red to red in six
+    /// even steps; Copper runs a dark oxide through the metal to a pale highlight.
+    private var fixedStops: [GradientStop]? {
+        let stops: [(Double, String)]
+        switch self {
+        case .foregroundToBackground, .foregroundToTransparent:
+            return nil
+        case .blackToWhite:
+            stops = [(0, "#000000"), (1, "#ffffff")]
+        case .spectrum:
+            stops = [(0, "#ff0000"), (0.17, "#ffff00"), (0.33, "#00ff00"), (0.5, "#00ffff"),
+                     (0.67, "#0000ff"), (0.83, "#ff00ff"), (1, "#ff0000")]
+        case .copper:
+            stops = [(0, "#3d1c0a"), (0.5, "#b87333"), (1, "#f6d3b3")]
+        }
+        return stops.map { GradientStop(position: $0.0, color: $0.1, opacity: 1) }
+    }
+}
+
 /// The gradient library's codec on the shared `PreferenceLibrary` contract
 /// (`PreferenceLibrary.swift`'s header): one `GradientPreset` per file.
 enum GradientPresetCodec: PreferenceLibraryCodec {
@@ -140,9 +204,13 @@ enum GradientPresetCodec: PreferenceLibraryCodec {
 /// The user's gradient library (`DR_GRADIENTS_DIR`) and Doctored's own gradient
 /// file, which exchanges it between machines: `{"doctored_gradients": 1,
 /// "gradients": [<a library file's object>, …]}`, extension
-/// `.doctoredgradients`. There are no built-ins: the Gradient tool's
-/// Foreground → Background ramp stays its default. Writes are PREFERENCES:
-/// outside document Undo and never Action steps. A call naming a library
+/// `.doctoredgradients`. The read-only built-ins (`GradientBuiltIn`) are no
+/// library files, but their names are reserved here: `save` refuses one,
+/// `delete(name:)` and `exportFile` refuse a name only a built-in holds, and
+/// `importFile` renames an entry that takes one. `named` falls back to the
+/// fixed built-ins after the library, so a gradient saved under a built-in's
+/// name before the built-ins existed still lists and resolves first. Writes are
+/// PREFERENCES: outside document Undo and never Action steps. A call naming a
 /// gradient (`{"name": …}` in place of `stops`) is resolved before any handler
 /// runs (`resolvedArguments`), so a recorded step carries the stops.
 enum GradientPresetLibrary {
@@ -173,23 +241,52 @@ enum GradientPresetLibrary {
         try Library.listing()
     }
 
+    /// The gradient `name` names: the library's, else a fixed built-in's. A built-in that reads
+    /// the swatches refuses, since no tool reads the app's shared colours; any other name keeps
+    /// the library's refusal.
     static func named(_ name: String) throws -> GradientPreset {
-        try Library.named(name)
+        guard let builtIn = GradientBuiltIn.named(name) else { return try Library.named(name) }
+        let normalized = try Library.normalizedName(name)
+        if let saved = try libraryEntry(normalized) { return saved }
+        guard let preset = builtIn.fixedPreset else {
+            throw DoctoredCoreError(message: "“\(normalized)” reads the app's foreground and "
+                + "background colours, which no tool reads; pass its stops.")
+        }
+        return preset
     }
 
+    /// Saves `stops` at `smoothness` under `name`; refuses a built-in's name, and a name in use
+    /// unless `replace`.
     @discardableResult
     static func save(name: String, stops: [GradientStop], smoothness: Double, replace: Bool) throws
         -> GradientPreset {
         let preset = try GradientPreset.validated(name: name, stops: stops, smoothness: smoothness)
+        guard GradientBuiltIn.named(preset.name) == nil else {
+            throw DoctoredCoreError(message: "“\(preset.name)” is a built-in gradient; choose "
+                + "another name.")
+        }
         cache = nil
         defer { cache = nil }
         return try Library.save(preset, replace: replace)
     }
 
+    /// Removes the library gradient `name` names; refuses a name only a built-in holds.
     static func delete(name: String) throws {
         cache = nil
         defer { cache = nil }
+        if GradientBuiltIn.named(name) != nil {
+            let normalized = try Library.normalizedName(name)
+            guard try libraryEntry(normalized) != nil else {
+                throw DoctoredCoreError(message: "“\(normalized)” is a built-in gradient and "
+                    + "cannot be deleted.")
+            }
+        }
         try Library.delete(name: name)
+    }
+
+    /// The library gradient under the normalized `name`, matched case folded; nil when none.
+    private static func libraryEntry(_ name: String) throws -> GradientPreset? {
+        try Library.entries().first { Library.key($0.name) == Library.key(name) }
     }
 
     static func delete(file: String) throws {
@@ -199,15 +296,20 @@ enum GradientPresetLibrary {
     }
 
     /// Writes the library's gradients — all, or those `names` names — as one
-    /// gradient file at `url`; returns the names written.
+    /// gradient file at `url`; returns the names written. A name only a
+    /// built-in holds refuses: every copy of Doctored has it.
     static func exportFile(to url: URL, names: [String]?) throws -> [String] {
         let entries = try Library.entries()
         let chosen = try names.map { list in
             try list.map { name -> GradientPreset in
                 let normalized = try Library.normalizedName(name)
-                guard let preset = entries.first(where: { Library.key($0.name) == Library.key(normalized) })
-                else { throw DoctoredCoreError(message: "No gradient named “\(normalized)”.") }
-                return preset
+                let key = Library.key(normalized)
+                if let preset = entries.first(where: { Library.key($0.name) == key }) { return preset }
+                guard GradientBuiltIn.named(normalized) == nil else {
+                    throw DoctoredCoreError(message: "“\(normalized)” is a built-in gradient: every "
+                        + "copy of Doctored has it, so it is not exported.")
+                }
+                throw DoctoredCoreError(message: "No gradient named “\(normalized)”.")
             }
         } ?? entries
         guard !chosen.isEmpty else {
@@ -236,8 +338,8 @@ enum GradientPresetLibrary {
 
     /// Reads one gradient file into the library. Each entry goes through the
     /// library file's own strict decode; one that fails is skipped by name and
-    /// reason, never a refusal of the whole file. A name already taken
-    /// becomes “Name 2”, “Name 3”…
+    /// reason, never a refusal of the whole file. A name already taken, or a
+    /// built-in's, becomes “Name 2”, “Name 3”…
     static func importFile(_ url: URL) throws -> ImportResult {
         let object = try readFile(url)
         guard let entries = object["gradients"] as? [Any] else {
@@ -249,6 +351,7 @@ enum GradientPresetLibrary {
         }
         var result = ImportResult()
         var taken = Set(((try? Library.entries()) ?? []).map { Library.key($0.name) })
+            .union(GradientBuiltIn.allCases.map { Library.key($0.rawValue) })
         cache = nil
         defer { cache = nil }
         for (index, raw) in entries.enumerated() {
@@ -297,15 +400,16 @@ enum GradientPresetLibrary {
 
     // MARK: - `{"name": …}` in place of stops
 
-    /// The library gradient a `stops` value names: `{"name": …}`, that one key alone.
+    /// The gradient a `stops` value names: `{"name": …}`, that one key alone.
     static func referencedName(_ value: Any?) -> String? {
         guard let object = value as? [String: Any], object.count == 1,
               let name = object["name"] as? String else { return nil }
         return name
     }
 
-    /// `arguments` with a library gradient named in place of a stops array
-    /// resolved to the gradient's stops — `gradient`'s `stops`, and a fill
+    /// `arguments` with a gradient named in place of a stops array (`named`: a
+    /// library gradient or a fixed built-in) resolved to the gradient's stops —
+    /// `gradient`'s `stops`, and a fill
     /// layer's `gradient.stops` — and its Smoothness where the call gives none.
     /// Asked once by the MCP dispatcher before any handler, so the handlers at
     /// every depth parse plain stops and the recorded step carries them.

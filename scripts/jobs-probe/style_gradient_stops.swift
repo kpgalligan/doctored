@@ -5,8 +5,9 @@ import AppKit
 // EVERY stop. On an 8-bit and a 16-bit document, for each effect: the sheet opened on it shows the
 // three stops the layer's style holds; recolouring the inner stop and pressing OK stores that stop
 // (the read-back is the style `get_document` reports, `AgentServer.layerStyleFields`) with the
-// gradient's other keys unchanged; a second sheet's library preset stores its four stops, and on the
-// Gradient Overlay and the Stroke its Smoothness. A colour glow switched to Fill: Gradient shows the
+// gradient's other keys unchanged; a second sheet's library preset is named by the Preset row's
+// label ("(edited)" after an edit) and stores its four stops, and on the Gradient Overlay and the
+// Stroke its Smoothness. A colour glow switched to Fill: Gradient shows the
 // two seeded stops. On a CMYK document a recoloured glow stop carries the new colour's ink, and the
 // stop left alone keeps its ink exactly (`LayerStyle.mappingColourSlots`).
 
@@ -175,6 +176,15 @@ private func styleStopsCase(_ kind: LayerStyleEffectKind, sixteen: Bool, preset:
     // Pass 2: a library preset's four stops (and Smoothness where the effect keeps one).
     let (second, presetPane) = try openSheet(controller, kind, tag: tag)
     presetPane.applyPreset(preset)
+    // The pane's label names the preset through the sheet's reload of the same stops, and an
+    // edit that leaves them as they are (stop 0 is already black) marks it edited.
+    try pumpUntil({ !BackgroundWork.occupied }, seconds: 30)
+    try require(presetPane.presetLabel == preset.name,
+                "\(tag) the label names the preset: \(presetPane.presetLabel)")
+    presetPane.selectedStopIndex = 0
+    presetPane.pick(NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+    try require(presetPane.presetLabel == "\(preset.name) (edited)",
+                "\(tag) an edit marks the label: \(presetPane.presetLabel)")
     try pressOK(second, document, tag: tag)
     guard let replaced = effectGradient(document.doc?.layerStylePayload(1), kind) else {
         throw ProbeFailure(description: "\(tag) the effect is gone after the preset")

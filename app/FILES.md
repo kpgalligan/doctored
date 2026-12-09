@@ -763,8 +763,8 @@ Detail belongs in the source file's own header comment.
 - `SelectionFillStroke.swift` / `FillSheetController.swift` / `StrokeSheetController.swift` / `EditorViewController+FillStroke.swift` — Edit ▸ Fill… and Edit ▸ Stroke…, and the fill chords.
 - `EditorViewController+PatternFill.swift` — Edit ▸ Fill…'s Pattern contents at 8 bits (`applyPatternFill`); the typed commit is `+PrecisionFillStroke`'s.
 - `PaintOnlyBlend.swift` — Behind and Clear, the paint-only modes: which colour modes offer them and the one refusal UI and MCP ask before the core.
-- `GradientPresetLibrary.swift` — the user gradient library (`DR_GRADIENTS_DIR`): `GradientPreset`, its codec, `.doctoredgradients` files, `{name}` resolution for the dispatcher.
-- `EditorViewController+GradientLibrary.swift` — Edit ▸ Gradients (Delete, Import, Export) and `GradientPresetRow`, the stop editor's Preset popup and Save Preset….
+- `GradientPresetLibrary.swift` — the user gradient library (`DR_GRADIENTS_DIR`): `GradientPreset`, its codec, `.doctoredgradients` files, the read-only `GradientBuiltIn` ramps, `{name}` resolution.
+- `EditorViewController+GradientLibrary.swift` — Edit ▸ Gradients (Delete, Import, Export) and `GradientPresetRow`, the stop editor's Preset popup (built-ins, library) and Save Preset….
 - `AgentServer+Gradients.swift` — the gradient library's MCP tools (`list_`/`save_`/`delete_gradient`, `import_`/`export_gradients`) and the dispatcher's `{name}` pass.
 - `AgentCatalog+Gradients.swift` — the catalog entries for the five gradient library tools.
 - `EditorViewController+PaintOnlyBlend.swift` — the UI's Behind and Clear refusal (fill alert) and whether the Fill… and Stroke… sheets list them.

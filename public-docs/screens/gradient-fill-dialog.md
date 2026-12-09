@@ -9,9 +9,13 @@
 ```
 
 The Gradient Fill dialog, reopened on a gradient fill layer. A hint says the gradient spans the
-whole canvas, or with Align with Layer the bounds of the layer's mask, and that painting on the
-mask chooses where it shows. Below it, the stop editor shows the ramp from navy through rose to
-amber, with three colour stops under it, the first one selected, and midpoint diamonds between
-them. The selected stop's Position (0%), Opacity (100%) and Color follow, with the Midpoint field
-empty because no diamond is selected. Then Style is Linear, Angle 90°, Scale 100% and Smoothness
-80%, with Reverse and Align with Layer unchecked, above Cancel and Apply.
+whole canvas, or with Align with Layer the bounds of the layer's mask, that a Radial reaches the
+edge along Angle (Angle's tooltip adds half the width at 0°, half the height at 90°), and that
+painting on the mask chooses where it shows. Below it, the stop editor shows the ramp from navy through rose to amber,
+with three colour stops under it, the first one selected, and midpoint diamonds between them.
+Next comes the Preset pull-down, with the built-in gradients, your saved gradients and Save
+Preset…, and beside it an empty name label, which names a preset once one is chosen and adds
+"(edited)" after a change. The selected stop's Position (0%), Opacity (100%) and Color follow,
+with the Midpoint field empty because no diamond is selected. Then Style is Linear, Angle 90°,
+Scale 100% and Smoothness 80%, with Reverse and Align with Layer unchecked, above Cancel and
+Apply.
