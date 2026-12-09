@@ -29,14 +29,13 @@ use crate::adjust_calibrated::{parse_scratch, validate_context_with_job};
 use crate::doc::DrDocument;
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_group::{self, RenderBudget, MAX_GROUP_BUFFER_PIXELS};
-use crate::doc_regional_budget::materialization_charges;
+use crate::doc_regional_budget::materialization_bytes;
 use crate::doc_regional_guide::{render_staged, stage_nested};
 use crate::doc_regional_progress::Run;
 use crate::doc_regional_run::SampleRun;
 use crate::doc_regional_tree::Level;
-use crate::doc_regional_walk::{renders_planes, style_of, Walk};
+use crate::doc_regional_walk::Walk;
 use crate::job_control::{DrJobControl, JobContext, EVERY_INTERVAL};
-use crate::precision_style_render::style_scratch;
 use crate::regional::{RegionRequest, RegionalPlan};
 use crate::regional_guide::{input_halo, plan_levels, Enclosure, Last};
 use crate::regional_plan::area;
@@ -358,33 +357,16 @@ impl DrDocument {
         // releases before the next, as `rendered_group` does).
         let budget = RenderBudget::new(group_pixels);
         for &(at, clip, depth) in &walk.materializations {
-            let Some((rect, peak, uncharged)) =
-                materialization_charges(&self.layers, at, walk.env, clip, depth, &budget)?
-            else {
-                continue;
-            };
-            let entry = &self.layers[at.idx];
-            let pixels = ((rect.2 - rect.0) as u64) * ((rect.3 - rect.1) as u64);
-            // The f32 buffers of the nest at its peak, the synthetic's RGBA8,
-            // its cropped mask and — only when the reference renders them —
-            // its planes (`style_scratch` refuses past `MAX_PIXELS`, where
-            // `rendered` renders no effect), and (13A-5c-3) the buffers the
-            // reference allocates inside the nest without a budget charge.
-            let planes = match style_of(entry) {
-                Some(style) if renders_planes(entry, style, Some(rect)) => {
-                    let dims = ((rect.2 - rect.0) as u32, (rect.3 - rect.1) as u32);
-                    style_scratch(style, dims, false, None)?.0
-                }
-                _ => 0,
-            };
-            let mask = u64::from(entry.mask_enabled && entry.mask.is_some()) * pixels;
-            walk.materialization_scratch = walk.materialization_scratch.saturating_add(
-                peak.saturating_mul(16)
-                    .saturating_add(pixels * 4)
-                    .saturating_add(mask)
-                    .saturating_add(planes)
-                    .saturating_add(uncharged),
-            );
+            walk.materialization_scratch =
+                walk.materialization_scratch
+                    .saturating_add(materialization_bytes(
+                        &self.layers,
+                        at,
+                        walk.env,
+                        clip,
+                        depth,
+                        &budget,
+                    )?);
         }
         let output = request.output_dims((self.width, self.height))?;
         let pixels = u64::from(output.0) * u64::from(output.1);

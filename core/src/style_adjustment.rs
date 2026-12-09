@@ -308,8 +308,9 @@ impl Adjusted<'_> {
 /// properties when the mask is enabled, so `Layer::active_mask` aligns it
 /// exactly as the unstyled path does. It keeps the adjustment layer's
 /// identity, mode, opacity, style, visibility and clip flag, and carries no
-/// meta.
-fn shape_layer(layer: &Layer, env: CompositeEnv<'_>) -> Layer {
+/// meta. `render_scratch::projection_scratch_bytes` reads it too, to charge
+/// the style buffers this layer composites with.
+pub(crate) fn shape_layer(layer: &Layer, env: CompositeEnv<'_>) -> Layer {
     let masked = layer.mask_enabled && layer.mask.is_some();
     let (offset, (w, h)) = if masked {
         (layer.offset, layer.pixels.dimensions())

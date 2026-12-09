@@ -341,6 +341,74 @@ fn a_fill_limited_to_its_admission_completes() {
     );
 }
 
+/// A full-canvas plasma raster punched with a grid of transparent squares,
+/// varied by `seed`.
+fn punched_plasma(w: u32, h: u32, seed: u32) -> RgbaImage {
+    RgbaImage::from_fn(w, h, |x, y| {
+        let c = plasma(x + 31 * seed, y + 17 * seed);
+        let a = if (x / 20 + y / 20 + seed).is_multiple_of(3) {
+            0
+        } else {
+            255
+        };
+        Rgba([c[0], c[1], c[2], a])
+    })
+}
+
+/// A 300×200 Background raster, `k` sibling isolated groups in
+/// `regional_sampling_tree_cancel.rs`'s (siblings) shape — each holding a
+/// full-canvas raster with a clipped Screen member and carrying the fullest
+/// style — and a canvas-sized Curves with a non-identity Blend If on top.
+fn styled_groups_under_curves(k: u32) -> DrDocument {
+    use doctored_core::doc::BlendMode;
+    let (w, h) = (300u32, 200u32);
+    let mut doc = doc_of(w, h, plasma);
+    for i in 0..k {
+        let at = doc.layers.len() - 1;
+        let next = doc
+            .adding_image_layer(at, punched_plasma(w, h, i), "Raster")
+            .expect("add layer");
+        let mut next = next
+            .adding_image_layer(at + 1, punched_plasma(w, h, i + 7), "Member")
+            .expect("add layer");
+        let member = &mut next.layers[at + 2];
+        member.clipped = true;
+        member.blend = BlendMode::Screen;
+        member.opacity = 0.8;
+        let (mut next, g, ..) = next
+            .group_layers(&[at + 1, at + 2], "Group")
+            .expect("group");
+        next.layers[g].blend = BlendMode::Normal;
+        doc = styled(&next, g, &fullest_style());
+    }
+    let at = doc.layers.len() - 1;
+    let mut doc = doc
+        .adding_image_layer(at, RgbaImage::new(w, h), "Curves")
+        .expect("add layer");
+    let curves = doc.layers.len() - 1;
+    doc.layers[curves].meta =
+        Some(adjust_meta("curves", "{\"rgb\":[[0,0],[128,170],[255,255]]}").into());
+    styled(
+        &doc,
+        curves,
+        "{\"blend_if\":{\"channel\":\"gray\",\"this_layer\":[0,0,128,128],\
+         \"underlying\":[0,0,255,255]}}",
+    )
+}
+
+/// Ignore Adjustments cuts the styled Curves the whole-stack regional
+/// admission refuses, so the plate takes the Tree arm, whose preparation
+/// holds every styled group's materialization at once while the projection
+/// estimate charges one group's at a time: k = 4 is the smallest the fill
+/// refused under an admission without the materialization term
+/// (`DrDocument::plate_materialization_bytes` in `plate_scratch_bound`).
+#[test]
+fn a_cut_tree_plate_fits_the_fill_admission() {
+    let mut r = request((40, 30, 30, 26), 0, "all", "layer", false);
+    r["ignore_adjustments"] = json!(true);
+    fill_within_admission(&styled_groups_under_curves(4), &r);
+}
+
 /// Three separate 4 × 4 squares in the 30 × 26 box are three starts,
 /// so the edit re-admits at the metadata figure less `(780 − 3)` records: a
 /// control limited to exactly that returns without error and releases its

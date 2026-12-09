@@ -12,6 +12,14 @@
 //! pass-through's owned mask crop (`unit_buffers`) — which the plan adds to
 //! the nest's scratch; the `RenderBudget` charges are untouched. The
 //! contract is `regional`'s module doc.
+//!
+//! Two other readers walk the same mirror rather than a second one:
+//! `render_scratch::projection_scratch_bytes` charges the full frame's group
+//! machinery through [`level_charges`] (the root level and each group's raw
+//! projection) and a styled adjustment's style buffers through
+//! [`styled_adjustment_bytes`]; `doc_regional_plate`'s
+//! `plate_materialization_bytes` sums [`materialization_bytes`] over every
+//! effect-styled group.
 
 use crate::adjust::Adjustment;
 use crate::doc::{Layer, LayerKind};
@@ -83,13 +91,74 @@ pub(crate) fn materialization_charges(
     Ok(Some((rect, pixels + inner, uncharged)))
 }
 
+/// One materialized group's whole term in bytes (moved out of
+/// `regional_admission`'s loop): 0 when [`materialization_charges`] answers
+/// `None`, else the f32 buffers of the nest at its peak (16 B per charged
+/// pixel), the synthetic's RGBA8, its cropped mask and — only when the
+/// reference renders them — its planes (`style_scratch` refuses past
+/// `MAX_PIXELS`, where `rendered` renders no effect), and (13A-5c-3) the
+/// buffers the reference allocates inside the nest without a budget charge.
+pub(crate) fn materialization_bytes(
+    layers: &[Layer],
+    at: doc_group::Unit,
+    env: CompositeEnv<'_>,
+    clip: Rect,
+    depth: u16,
+    budget: &RenderBudget,
+) -> Result<u64, String> {
+    let Some((rect, peak, uncharged)) =
+        materialization_charges(layers, at, env, clip, depth, budget)?
+    else {
+        return Ok(0);
+    };
+    let entry = &layers[at.idx];
+    let pixels = ((rect.2 - rect.0) as u64) * ((rect.3 - rect.1) as u64);
+    let planes = match style_of(entry) {
+        Some(style) if renders_planes(entry, style, Some(rect)) => {
+            let dims = ((rect.2 - rect.0) as u32, (rect.3 - rect.1) as u32);
+            style_scratch(style, dims, false, None)?.0
+        }
+        _ => 0,
+    };
+    let mask = u64::from(entry.mask_enabled && entry.mask.is_some()) * pixels;
+    Ok(peak
+        .saturating_mul(16)
+        .saturating_add(pixels * 4)
+        .saturating_add(mask)
+        .saturating_add(planes)
+        .saturating_add(uncharged))
+}
+
+/// A STYLED adjustment's style buffers, which the walk cannot see (`style_of`
+/// answers `None` for an adjustment, yet `composite_styled_adjustment_into`
+/// composites its `style_adjustment::shape_layer` through
+/// `composite_styled_into`): the larger of what [`lone`] gives a raster with
+/// that style — the Blend If snapshot, band stores, package strips and routed
+/// unit pass, `kplanes` 2 covering a member of a snapshotting run — and what
+/// [`unit_buffers`] gives it as a clip base (its style extras beside the unit
+/// buffer), over accumulator `acc`. The real entry's guide, a base's members
+/// and a pass-through level's snapshot are the walk's. `u64::MAX` when either
+/// refuses.
+pub(crate) fn styled_adjustment_bytes(shape: &Layer, acc: Rect) -> u64 {
+    let dims = shape.pixels.dimensions();
+    match (
+        lone(shape, dims, acc, 2),
+        unit_buffers(shape, dims, false, &[], acc, true),
+    ) {
+        (Ok(alone), Ok(base)) => alone.max(base),
+        _ => u64::MAX,
+    }
+}
+
 /// `composite_level_into`'s charge points over `level` onto an accumulator
 /// covering `acc`: the peak of its units (each releases before the next),
 /// as `(charged pixels, uncharged bytes)`. `shallow`: this level composites
 /// under a Shallow snapshot (it is the children of a pass-through unit whose
 /// `level_wants_shallow` holds — plain or gated pass — or of a pass-through
-/// inside such a level); `false` at a nest root.
-fn level_charges(
+/// inside such a level); `false` at a nest root. It also answers the full
+/// frame's root level and a group's raw projection
+/// (`render_scratch::projection_scratch_bytes`).
+pub(crate) fn level_charges(
     layers: &[Layer],
     level: &[doc_group::Unit],
     env: CompositeEnv<'_>,

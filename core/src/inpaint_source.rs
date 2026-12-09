@@ -50,7 +50,13 @@
 //! reserves `projection_scratch_bytes` less the plate `base` already counts.
 //! The tiled path and the fallback add `context_scratch`, the
 //! description-context parse's peak (0 under a modelled profile); the tree's
-//! preparation already holds it.
+//! preparation already holds it. The admission-time bound
+//! ([`plate_scratch_bound`]) covers the tree's preparation term by term: its
+//! masks, style planes and parse sit inside `projection_scratch_bytes − 20n`
+//! (the same mask term, 128 B/px planes, one parse), and its
+//! materializations — every effect-styled group held at once, where the
+//! projection charges the full frame's one group at a time — inside
+//! `DrDocument::plate_materialization_bytes`.
 //!
 //! **The predicate pass (13B-9b, 13A's items 14 and 15).** The predicate pass
 //! runs inside `base + context_scratch`, reserved before it; under a
@@ -95,7 +101,7 @@
 //! cancels per row, bound `T_f + c_row` (stated and bounded by 13B-9c). Tiles and FullFrame reserve `context_scratch`
 //! beside their render term (`tile_scratch_bytes` / `projection_scratch_bytes`), the tree's
 //! preparation holds it, and `promote_flattened_plan` covers all three (its non-cooperative arm
-//! adds `(20·tile − 16·n)⁺`). Asking over the CUT stack is what lets ignoring adjustments reach a
+//! adds `(20·tile − 16·n)⁺` and `plate_materialization_bytes`). Asking over the CUT stack is what lets ignoring adjustments reach a
 //! cheaper arm instead of being forced full-frame by the entry it is cutting.
 //! `DrDocument::retouch_plate_full_frame` (`retouch_sampling.rs`, `#[doc(hidden)]`) is the
 //! full-frame reference seam the cut-plate tests compare against.
@@ -225,12 +231,14 @@ pub(crate) fn tile_scratch_bytes(layers: &[Layer], cut: Cut<'_>) -> u64 {
 /// non-layer-only mode and cut, metadata only — an admission's plate term.
 /// Plan-time [`pointwise`] documents tile whatever the cut, so the uncut
 /// [`tile_scratch_bytes`] covers the tiled arm (a cut only removes terms).
-/// Otherwise `projection_scratch_bytes + (20·tile_pixels − 16n)⁺` covers the
-/// full-frame fallback (the projection less the plate) and the Tree arm
-/// (`20·tile + preparation`): `DrDocument::promote_flattened_plan`'s
-/// non-cooperative render term is the master of that argument, term by term.
-/// Both tiled and fallback add `context_scratch`; the tree's preparation
-/// already holds it, so adding it there only over-reserves.
+/// Otherwise `projection_scratch_bytes + (20·tile_pixels − 16n)⁺ +
+/// plate_materialization_bytes` covers the full-frame fallback (the
+/// projection less the plate) and the Tree arm (`20·tile + preparation`,
+/// whose materializations the last term bounds under any cut):
+/// `DrDocument::promote_flattened_plan`'s non-cooperative render term is the
+/// master of that argument, term by term. Both tiled and fallback add
+/// `context_scratch`; the tree's preparation already holds it, so adding it
+/// there only over-reserves.
 pub(crate) fn plate_scratch_bound(doc: &DrDocument) -> Result<u64, String> {
     let context = context_scratch(&doc.layers, &doc.profile)
         .ok_or("layer metadata exceeds the native slot limit")?;
@@ -241,6 +249,7 @@ pub(crate) fn plate_scratch_bound(doc: &DrDocument) -> Result<u64, String> {
         let tile = crate::doc_regional_plate::tile_pixels((doc.width, doc.height));
         crate::render_scratch::projection_scratch_bytes(doc)
             .saturating_add(tile.saturating_mul(20).saturating_sub(n.saturating_mul(16)))
+            .saturating_add(doc.plate_materialization_bytes())
     };
     Ok(arm.saturating_add(context))
 }

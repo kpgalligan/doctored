@@ -11,7 +11,8 @@
 //! 256 KiB` (`plan` the full-canvas regional plan at divisor 1, `n = W·H`,
 //! `tile = 1024·64`, 1 MiB `ffi_heal`'s bookkeeping), which the full-frame
 //! fallback cannot meet (it needs ≥ `projection_scratch_bytes + 1 MiB`, ≥
-//! 76·n for a group); cut plates (Current and Below, ignore adjustments) equal
+//! 36·n for a group that isolates or gates over the canvas: the 20·n base
+//! and that level's 16 B/px buffer); cut plates (Current and Below, ignore adjustments) equal
 //! `DrDocument::retouch_plate_full_frame`; cancels PARKED inside the tree's
 //! preparation and inside its tile loop, both under `L`, return nothing and
 //! hold nothing; the 16-bit promotion stays inside its own plan, including on
@@ -49,7 +50,7 @@ use serde_json::Value;
 
 use crate::common;
 use common::probe::*;
-use common::{adjust_meta, img_pixels, opaque_pattern, styled, take_err_string};
+use common::{adjust_meta, fullest_style, img_pixels, opaque_pattern, styled, take_err_string};
 
 use crate::region_plan;
 use crate::resource_report;
@@ -622,12 +623,39 @@ fn small_group() -> DrDocument {
     grouped(&doc, &[1, 2], BlendMode::Normal).0
 }
 
+/// (siblings): `k` sibling isolated groups over the 600×40 Background, each
+/// holding a full-canvas `holed` raster with a clipped `holed` member and
+/// carrying the fullest style. The projection estimate charges one group's
+/// nest at a time, as the full frame renders them, while the Tree arm's
+/// preparation holds every effect-styled group's materialization at once:
+/// k = 4 is the smallest the promotion refused under a plan without the
+/// materialization term (`DrDocument::plate_materialization_bytes`).
+fn styled_siblings(k: u32) -> DrDocument {
+    let mut doc = background(600, 40);
+    for i in 0..k {
+        let base = with_raster(&doc, holed(600, 40, 30 + i), (0, 0), BlendMode::Normal, 1.0);
+        let mut next = with_raster(
+            &base,
+            holed(600, 40, 40 + i),
+            (0, 0),
+            BlendMode::Screen,
+            0.8,
+        );
+        let member = top(&next);
+        next.layers[member].clipped = true;
+        let (next, g) = grouped(&next, &[member - 1, member], BlendMode::Normal);
+        doc = styled(&next, g, &fullest_style());
+    }
+    doc
+}
+
 #[test]
 fn the_promotion_stays_inside_its_plan_through_the_tree() {
     promotes_within_its_plan("(a)", &tree_case("a").0);
     promotes_within_its_plan("(e)", &tree_case("e").0);
     promotes_within_its_plan("(t1)", &small_styled());
     promotes_within_its_plan("(t2)", &small_group());
+    promotes_within_its_plan("(siblings)", &styled_siblings(4));
     // The plan arm's new term is visible on (t1): `(20·tile − 16·n)⁺ = 4·n`
     // above the projection estimate plus the plan's four bookkeeping units
     // (4 MiB; (t1) carries no metadata, so context and metadata parse are 0).

@@ -44,6 +44,11 @@ and untitled documents, an enumerable memory-budgeted history, and named snapsho
   "Recovery off", whose click opens it. It opens with the newest copy chosen; Recover Copy is the default button
   and a double-click recovers; a recover that empties the list closes it unless the copy came back with a
   warning. Its status line says undo history is not kept, also beside the off-notices.
+- **A reopen refusal names its largest part** (`RecoveryCapacity.validate`): the current state's layers, the
+  session snapshots, or the larger stage (decoding the copy or drawing the reopened document), with its size, and
+  gives recovery's own remedy — save the snapshots as `.drsnapshot` files and remove them, or merge or flatten
+  layers, reduce the image size, or (high depth) lower its depth. Not the shared job remedy ("a smaller image or
+  region"), which does not fit a small layered document.
 - **Shared host archive** (`app/Sources/EditingStateArchive.swift`) wraps an unchanged native `.doctored` image plus
   selection, layer targeting and export settings; its schema is independent of DRDC (v1 then; now v4, adding
   typed/float storage and the linear-light tag). Names, geometry, indices, targets, versions and metadata sizes

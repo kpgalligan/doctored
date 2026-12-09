@@ -83,20 +83,26 @@ impl DrDocument {
             )
         } else {
             // The Tree arm (13A-5c-2b) reserves `base + 20·tile + preparation`,
-            // `base = 4n + 4·BK`, and `preparation ≤ projection_scratch_bytes −
-            // 20n` term by term: masks are the same `MaskProperties::
-            // scratch_bytes` plus plane; styles `style_scratch(..).0` ≤ 128·P,
-            // 0 for an effect-less style where the projection still charges
-            // 16·P (`render_scratch.rs`, `doc_regional_walk::renders_planes`);
-            // materialization `16·peak + 5·pixels + planes` ≤ 56·depth·n. So
-            // this arm covers the Tree reservation exactly when it also covers
-            // `20·tile` against the accumulator's 16n — which fails only where
-            // `20·tile > 16n` (W < 1280 with H ≤ 64, or W ≤ 1024 with H < 80),
-            // hence the difference added here. The FullFrame fallback's
-            // reservation is `projection_scratch_bytes` less the plate.
+            // `base = 4n + 4·BK`, and preparation = masks + styles +
+            // materialization + parse ≤ (projection_scratch_bytes − 20n) +
+            // `plate_materialization_bytes`, term by term: masks are the same
+            // `MaskProperties::scratch_bytes` plus plane; styles
+            // `style_scratch(..).0` ≤ 128·P, 0 for an effect-less style where
+            // the projection still charges 16·P (`render_scratch.rs`,
+            // `doc_regional_walk::renders_planes`); materialization — every
+            // effect-styled group's `16·peak + 4·pixels + mask + planes +
+            // uncharged`, held at once — ≤ `plate_materialization_bytes`, which
+            // sums exactly that at the canvas clip under any cut; the parse ≤
+            // the projection's own `parse_scratch`. So this arm covers the Tree
+            // reservation exactly when it also covers `20·tile` against the
+            // accumulator's 16n — which fails only where `20·tile > 16n` (W <
+            // 1280 with H ≤ 64, or W ≤ 1024 with H < 80), hence the difference
+            // added here. The FullFrame fallback's reservation is
+            // `projection_scratch_bytes` less the plate.
             let tile = crate::doc_regional_plate::tile_pixels((self.width, self.height));
             crate::render_scratch::projection_scratch_bytes(self)
                 .saturating_add(tile.saturating_mul(20).saturating_sub(n.saturating_mul(16)))
+                .saturating_add(self.plate_materialization_bytes())
         };
         // The description-context parse `sampling_source` reserves in either
         // arm (string lengths only; parses nothing), so the plan covers every

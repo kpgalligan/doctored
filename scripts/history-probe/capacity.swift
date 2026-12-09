@@ -65,6 +65,7 @@ func verifyRecoveryCapacity() throws {
     try require(capacityRefuses(varied, limit: 550) && capacityRefuses(varied, limit: 549)
                 && capacityRefuses(varied, limit: 0),
                 "The admission boundary is strictly below the working limit, including zero")
+    var variedMessage = ""
     do {
         _ = try RecoveryCapacity.validate(varied, limit: 550)
         throw ProbeFailure(description: "Varied recovery set admitted at its own peak")
@@ -72,7 +73,23 @@ func verifyRecoveryCapacity() throws {
         try require(refusal.stage == .reopen && refusal.neededBytes == variedPeak && refusal.limitBytes == 550
                     && refusal.message.hasPrefix(RecoveryCapacity.offPrefix),
                     "A reopen refusal is a .reopen Refusal reporting the peak it needs")
+        variedMessage = refusal.message
     }
+    // One state whose projection dominates (10 retained, 10 temporary, 900 projection).
+    let drawn = capacityCapture(try capacityState(base, retained: 10, decode: 20, projection: 900))
+    var drawnMessage = ""
+    do {
+        _ = try RecoveryCapacity.validate(drawn, limit: 500)
+        throw ProbeFailure(description: "A projection-led recovery set admitted over its limit")
+    } catch let refusal as RecoveryCapacity.Refusal {
+        drawnMessage = refusal.message
+    }
+    try require(variedMessage.contains("the largest part is its session snapshots")
+                && variedMessage.contains("Save session snapshots as .drsnapshot files")
+                && drawnMessage.contains("the largest part is drawing the reopened document")
+                && !drawnMessage.contains(RasterResources.smallerJobRemedy),
+                "A reopen refusal names its largest part and recovery's own remedy: "
+                + "\(variedMessage) | \(drawnMessage)")
     print("PASS: recovery capacity independently counts duplicated sources, retained sum, sequential peak and strict admission boundary")
 
     let directory = URL(fileURLWithPath: rootPath).appendingPathComponent("capacity-\(UUID().uuidString)")

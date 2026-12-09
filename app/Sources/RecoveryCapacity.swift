@@ -32,6 +32,39 @@ enum RecoveryCapacity {
         ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .memory)
     }
 
+    /// The parts of a reopen's peak a refusal names: the current state's
+    /// reopened layers, the session snapshots' retained sum, and the larger of
+    /// the two sequential stages (the decode's temporary bytes or the
+    /// projection of the current state).
+    enum ReopenPart {
+        case layers, snapshots, decode, projection
+
+        var label: String {
+            switch self {
+            case .layers: return "the document's layers"
+            case .snapshots: return "its session snapshots"
+            case .decode: return "decoding the recovery copy"
+            case .projection: return "drawing the reopened document"
+            }
+        }
+    }
+
+    /// Recovery's own advice for the part that dominates the reopen: the
+    /// snapshots are removed from the session, anything else is made smaller
+    /// in the document itself (merging or flattening, the image size, or a
+    /// high-depth document's depth). Not the shared job remedies, which ask
+    /// for a smaller image or region even when the document is small.
+    static func reopenRemedy(_ part: ReopenPart, highDepth: Bool) -> String {
+        if part == .snapshots {
+            return "Save session snapshots as .drsnapshot files and remove them from the session "
+                + "to turn it back on."
+        }
+        return highDepth
+            ? "Merge or flatten layers, reduce the image size, or lower its depth with "
+                + "Image ▸ Mode ▸ Convert Precision… to turn it back on."
+            : "Merge or flatten layers, or reduce the image size, to turn it back on."
+    }
+
     @discardableResult
     static func validate(_ captured: RecoveryStore.Captured,
                          limit: UInt64 = RasterResources.shared.workingLimit) throws -> UInt64 {
@@ -46,13 +79,21 @@ enum RecoveryCapacity {
         // Recovery prepares the current composite after loading every snapshot.
         // Include the declared core projection fallback and final output; host
         // object/allocator overhead remains an estimate, as in Phase 4 admission.
-        let peak = retained + max(temporary, captured.state.projectionScratchEstimate)
+        let projection = captured.state.projectionScratchEstimate
+        let peak = retained + max(temporary, projection)
         guard peak < limit else {
-            let remedy = captured.snapshots.isEmpty ? captured.state.refusalRemedy
-                : "Save session snapshots as .drsnapshot files and remove them from the session, or reduce the document."
+            let layers = captured.state.reopenedRetainedEstimate
+            var parts: [(ReopenPart, UInt64)] = [(.layers, layers)]
+            if !captured.snapshots.isEmpty { parts.append((.snapshots, retained - layers)) }
+            parts.append(temporary >= projection ? (.decode, temporary) : (.projection, projection))
+            // The largest by bytes; the first listed wins a tie.
+            var largest = parts[0]
+            for part in parts.dropFirst() where part.1 > largest.1 { largest = part }
+            let remedy = reopenRemedy(largest.0, highDepth: captured.state.document.isHighDepth)
             throw Refusal(stage: .reopen, neededBytes: peak, inUseBytes: 0, limitBytes: limit, message:
                 "\(offPrefix) this recovery set would need \(memory(peak)) when reopened, "
-                + "at least the \(memory(limit)) working limit. " + remedy)
+                + "at least the \(memory(limit)) working limit; the largest part is "
+                + "\(largest.0.label) at \(memory(largest.1)). \(remedy)")
         }
         return peak
     }

@@ -42,13 +42,16 @@
 
 use image::RgbaImage;
 
-use crate::doc::DrDocument;
+use crate::doc::{DrDocument, LayerKind};
 use crate::doc_evaluation::encode_projection_with_job;
-use crate::doc_group::RenderBudget;
+use crate::doc_group::{subtree, RenderBudget, Unit};
+use crate::doc_regional_budget::materialization_bytes;
 use crate::doc_regional_progress::Run;
 use crate::doc_regional_run::SampleRun;
+use crate::doc_regional_walk::style_of;
 use crate::job_control::JobContext;
 use crate::regional::RegionRequest;
+use crate::style::LayerStyle;
 use crate::style_composite::{CompositeEnv, Cut};
 use crate::style_knockout::KnockoutBackdrop;
 
@@ -63,6 +66,52 @@ pub(crate) fn tile_pixels(canvas: (u32, u32)) -> u64 {
 }
 
 impl DrDocument {
+    /// What the Tree arm's preparation may hold for materialized groups, at
+    /// most, under ANY cut: Σ `doc_regional_budget::materialization_bytes`
+    /// over every group entry whose style has enabled effects (the style half
+    /// of the walk's `materialized`), each at the canvas clip and its own
+    /// depth against a fresh budget, `Cut::NONE`. `u64::MAX` when one refuses
+    /// (the nesting limit, the group budget). No admission runs.
+    ///
+    /// Why it bounds a cut admission's `materialization_scratch`: the walk
+    /// pushes each materialized group at most once (`collect &&
+    /// !materialized`), at a clip within the canvas, and reads isolation from
+    /// the document's `visible` flags rather than the cut; a cut only skips
+    /// entries, and every charge grows with the clip. So a refusal the uncut
+    /// admission raises (`STYLED_ADJUSTMENT`, `PACKAGED_BASE`) that a cut
+    /// removes is still covered, and so is the Tree arm holding every
+    /// effect-styled group's materialization at once — which the projection
+    /// estimate, a full frame's peak with one group rendered at a time, does
+    /// not cover.
+    pub(crate) fn plate_materialization_bytes(&self) -> u64 {
+        let env = self.composite_env(None, None);
+        let canvas = (0, 0, i64::from(self.width), i64::from(self.height));
+        let mut bytes = 0u64;
+        for (g, entry) in self.layers.iter().enumerate() {
+            if entry.kind != LayerKind::Group
+                || !style_of(entry).is_some_and(LayerStyle::has_enabled_effects)
+            {
+                continue;
+            }
+            let at = Unit {
+                start: subtree(&self.layers, g).start,
+                idx: g,
+            };
+            match materialization_bytes(
+                &self.layers,
+                at,
+                env,
+                canvas,
+                entry.depth,
+                &RenderBudget::default(),
+            ) {
+                Ok(term) => bytes = bytes.saturating_add(term),
+                Err(_) => return u64::MAX,
+            }
+        }
+        bytes
+    }
+
     /// `flattened_cut(group_pixels, cut)` byte for byte, through the regional tree resolved ONCE
     /// over the canvas clip and sampled per tile; `base` is the caller's already-reserved working
     /// set. Errors: the admission's own (`regional`'s sentences), "operation cancelled",

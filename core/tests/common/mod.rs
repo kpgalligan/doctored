@@ -888,6 +888,42 @@ pub fn styled(doc: &DrDocument, idx: usize, json: &str) -> DrDocument {
     }
 }
 
+/// The fullest style: ten instances of each repeating kind, one of each other
+/// kind — the heaviest materialization a styled group can carry, for the
+/// plate-admission pins.
+pub fn fullest_style() -> String {
+    let mut effects = Vec::new();
+    for i in 0..10 {
+        effects.push(format!(
+            "{{\"type\":\"drop_shadow\",\"distance\":{},\"size\":{}}}",
+            i + 1,
+            i + 2
+        ));
+        effects.push(format!(
+            "{{\"type\":\"inner_shadow\",\"distance\":{},\"size\":{}}}",
+            i + 1,
+            i + 2
+        ));
+        effects.push(format!("{{\"type\":\"stroke\",\"size\":{}}}", i + 1));
+        effects.push(format!(
+            "{{\"type\":\"color_overlay\",\"color\":\"#{:02x}8040\",\"opacity\":0.1}}",
+            i * 20
+        ));
+        effects.push(
+            "{\"type\":\"gradient_overlay\",\"opacity\":0.1,\"gradient\":{\"stops\":[\
+             {\"position\":0,\"color\":\"#102030\",\"opacity\":1},\
+             {\"position\":1,\"color\":\"#f0e0d0\",\"opacity\":1}]}}"
+                .to_string(),
+        );
+    }
+    effects.push("{\"type\":\"outer_glow\",\"size\":6}".into());
+    effects.push("{\"type\":\"pattern_overlay\",\"pattern\":{\"preset\":\"stripes\"}}".into());
+    effects.push("{\"type\":\"satin\",\"distance\":2,\"size\":4}".into());
+    effects.push("{\"type\":\"inner_glow\",\"size\":5}".into());
+    effects.push("{\"type\":\"bevel_emboss\",\"size\":5}".into());
+    format!("{{\"effects\":[{}]}}", effects.join(","))
+}
+
 /// A strict [`LayerStyle::from_json`] that panics with the core's message:
 /// the model tests' parser, and — wrapped in a fresh `Arc` — the empty-cache
 /// oracle every cached projection is held to.

@@ -191,6 +191,16 @@ Each `DONE` entry keeps what shipped and what a later batch must hold. The measu
   The 8-bit reader's layer decode uses `into_rgba8()`. The archive charges the 8-bit projection at P + ⌈P/4⌉.
   Gate: ≥ 1.25×, or ≥ 1.15× for the two structural-bound cases (orchestrator ruling).
   `core/tests/native_reopen_plan8.rs`.
+- `DONE` — The 8-bit projection estimate P (`render_scratch::projection_scratch_bytes`) charges 20n; the group
+  machinery at the reference's own charge points (`doc_regional_budget::level_charges` over the root and over each
+  group's raw projection, 16 B per charged pixel plus the uncharged buffers), not 56n per nesting level for any
+  group; one description parse (`parse_scratch`), not 32n for any meta; a styled adjustment through the shape it
+  renders as (`styled_adjustment_bytes`, 8 B/px interior); masks, styles and knockout snapshots as before. A plain
+  document stays exactly 20n; a 3264×2448 page with three grouped shapes and a text layer went from 164n to 20n +
+  one parse. The plate arms (`plate_scratch_bound`, `promote_flattened_plan`) add `plate_materialization_bytes`:
+  every effect-styled group's materialization at the canvas clip, which the Tree arm holds at once. Counting
+  allocator: `core/tests/projection_estimate_memory.rs`. The archive's ⌈P/4⌉ was measured on a one-layer
+  document, whose P this leaves unchanged.
 - `DONE` — The 16/32-bit display preparation is charged as the max of its two sequential stages:
   `projectionScratchEstimate()` = max(`render_scratch_bytes`, `render_output_bytes` + `display_scratch_bytes`) +
   `display_overhead_bytes`, three additive descriptor keys (display scratch 4·n + 1 MiB at u16, 12·n + 1 MiB at
