@@ -16,21 +16,42 @@ import AppKit
 // pointer is inverse-mapped through the layer's 2×2 map, the local box
 // resizes exactly as an axis-aligned one would, and the anchor is
 // renormalized so the un-dragged corner stays pinned on the canvas — a
-// rotated rectangle therefore grows along its own axes. The overlay draws
-// the local path under the same placement the renderer uses, stroke
-// width scaling with the map, so what is previewed is what commits.
+// rotated rectangle therefore grows along its own axes. The box and its
+// handles are drawn, and pressed, just outside everything the shape paints
+// (`ShapeToolPreview.chromeQuad`); a handle drag carries its press's offset
+// from the box's own handle, so the edge never jumps to the pointer.
+//
+// IN ITS PLACE IN THE STACK. A shape in flight is previewed as the document
+// its commit would publish (ShapeStackPreview.swift): a new shape's drag
+// above the active layer, a reopened layer in its own slot, each with the
+// slot's opacity, blend mode, mask and style under the layers above it,
+// built from the same payload the commit builds (`newShapePayload`,
+// `editedShapePayload`). Until a render lands for the current geometry —
+// and while it is dragged on past one — a new shape draws the plain overlay
+// (the style's colours) over the document and a re-edit over the composite
+// without its layer;
+// once one lands only the chrome is drawn over it. The render is unproofed
+// SDR like every preview picture, so while a channel replaces the composite,
+// or the canvas draws a proof, an exposed or an HDR view (`proofImage`), a
+// new shape keeps the overlay over that picture with no render, and a
+// re-edit shows its unproofed picture throughout.
 extension EditorViewController {
     /// The canvas's drag committed: build the payload from the options
     /// bar's style and add the layer above the active one — the same
     /// addingDescribedLayer op a text commit uses.
     func commitShapeLayer(box: CGRect, flipped: Bool) {
-        guard let doc = document?.doc else { return }
-        let kind: String
-        switch currentTool {
-        case .shapeEllipse: kind = "ellipse"
-        case .shapeLine: kind = "line"
-        default: kind = "rect"
-        }
+        guard let built = newShapePayload(box: box, flipped: flipped, tool: currentTool) else { return }
+        commitNewShapeLayer(built.payload, anchor: built.anchor)
+    }
+
+    /// The payload and anchor a new shape's drag commits: the options bar's style (the store's,
+    /// as the commit reads it) in the document's authoring ink. The box's top-left lands on whole
+    /// pixels (a new shape is never transformed) — the placement rule every interactive commit
+    /// follows.
+    func newShapePayload(box: CGRect, flipped: Bool, tool: EditorTool)
+        -> (payload: ShapeLayerPayload, anchor: CGPoint)? {
+        guard let doc = document?.doc else { return nil }
+        let kind = tool == .shapeEllipse ? "ellipse" : tool == .shapeLine ? "line" : "rect"
         let options = ToolOptionsStore.shared.shape
         let payload = ShapeLayerPayload(
             kind: kind,
@@ -43,10 +64,7 @@ extension EditorViewController {
             ink: doc.authoringInk,
             strokeJoin: options.strokeJoin, strokeDash: options.strokeDash,
             strokeAlign: options.strokeAlign)
-        // The box's top-left lands on whole pixels (a new shape is never
-        // transformed) — the placement rule every interactive commit follows.
-        commitNewShapeLayer(
-            payload, anchor: DescribedLayer.placementAnchor(box.origin, transform: .identity))
+        return (payload, DescribedLayer.placementAnchor(box.origin, transform: .identity))
     }
 
     /// Adds `payload` as a new shape layer above the active one with its box's top-left at
@@ -73,6 +91,69 @@ extension EditorViewController {
         }
         guard document.doc !== before else { return }
         setActiveLayer(min(landing, document.doc.layerCount - 1))
+    }
+
+    // MARK: - The stacked preview
+
+    /// The canvas's shape drag changed (`onShapePreviewChange`): a new shape's tick asks the stack
+    /// for its render and shows it once landed; nil (released, cancelled, a tool change) ends it.
+    /// A tick the canvas marked `stacked` is this method's own and is left alone.
+    func shapePreviewChanged(_ preview: ShapeToolPreview?) {
+        guard shapeEditSession == nil else { return }
+        guard let preview else {
+            guard let stack = shapeStack else { return }
+            stack.end()
+            shapeStack = nil
+            canvas.previewImage = nil
+            return
+        }
+        guard !preview.stacked, let document, let doc = document.doc else { return }
+        // A channel in place of the composite, or a proofed, exposed or HDR picture: the overlay
+        // over that picture, never an unproofed render flipping against it.
+        if canvas.channelDisplay?.replacesComposite == true || canvas.proofImage != nil {
+            if let stack = shapeStack {
+                stack.end()
+                shapeStack = nil
+                canvas.previewImage = nil
+            }
+            return
+        }
+        if shapeStack == nil || shapeStack?.source !== doc {
+            shapeStack?.end()
+            let stack = ShapeStackPreview(source: doc, slot: .insert(above: document.activeLayerIndex),
+                                          fallback: nil)
+            stack.onLanded = { [weak self] in self?.shapeStackLanded() }
+            shapeStack = stack
+        }
+        guard let stack = shapeStack,
+              let built = newShapePayload(box: preview.box, flipped: preview.flipped,
+                                          tool: preview.kind) else { return }
+        let shown = stack.display(ShapeStackPreview.Key(payload: built.payload, anchor: built.anchor)) {
+            try self.shapeInked(built.payload, in: stack.source, replacing: nil)
+        }
+        if canvas.previewImage !== shown.image { canvas.previewImage = shown.image }
+        if shown.stacked { canvas.shapePreview?.stacked = true }
+    }
+
+    /// The document changed under a new shape's drag: its stack renders a stale revision, so it
+    /// ends; a picture it had landed gives way to the overlay, which asks again on this revision.
+    /// A re-edit's stack ends with its session (`imageDidChange`).
+    func shapeStackDocumentDidChange() {
+        guard shapeEditSession == nil, let stack = shapeStack, stack.source !== document?.doc else {
+            return
+        }
+        stack.end()
+        shapeStack = nil
+        if canvas.shapePreview?.stacked == true { canvas.shapePreview?.stacked = false }
+    }
+
+    /// A render landed: whoever asked shows it.
+    private func shapeStackLanded() {
+        if shapeEditSession != nil {
+            pushShapeEditOverlay()
+        } else {
+            shapePreviewChanged(canvas.shapePreview)
+        }
     }
 
     /// The options bar's shape style, resolved for the canvas preview. An
@@ -183,10 +264,17 @@ extension EditorViewController {
             flipped: payload.flipped,
             outline: payload.path, openedSize: size,
             outlineAxes: payload.path?.scalingAxes(in: size) ?? (true, true))
-        // Hide the layer's raster under the session, or the old shape
-        // ghosts behind every adjustment — the text session's rule. An
+        // The session previews the layer re-rendered in its own slot
+        // (ShapeStackPreview.swift). Until a render lands for a changed box
+        // or style, the composite without the layer is shown under the
+        // overlay, or the old shape would ghost behind every adjustment. An
         // already-hidden layer has nothing to hide (nil is correct).
-        canvas.previewImage = (try? doc.withLayerVisible(idx, false)).flatMap { PreparedDocumentEdit($0).preview }
+        shapeStack?.end()
+        let stack = ShapeStackPreview(
+            source: doc, slot: .replace(idx),
+            fallback: (try? doc.withLayerVisible(idx, false)).flatMap { PreparedDocumentEdit($0).preview })
+        stack.onLanded = { [weak self] in self?.shapeStackLanded() }
+        shapeStack = stack
         pushShapeEditOverlay()
     }
 
@@ -199,12 +287,46 @@ extension EditorViewController {
         }
     }
 
+    /// The session's overlay and the picture under it. Untouched, or put back exactly as it was,
+    /// the document's own composite already holds the layer in its place (while a proof or an HDR
+    /// view is drawn, its unproofed picture, so the session stays unproofed throughout); with a
+    /// channel in place of the composite, the composite without the layer under the overlay;
+    /// otherwise the stack's render of the edited payload once it lands, that picture until then.
     private func pushShapeEditOverlay() {
         guard let session = shapeEditSession else {
             canvas.shapeEditOverlay = nil
             return
         }
-        canvas.shapeEditOverlay = ShapeToolPreview(
+        var overlay = shapeEditPreview(session)
+        let edited = editedShapePayload(session)
+        let shown: ShapeStackPreview.Display
+        if let stack = shapeStack, let doc = document?.doc {
+            if !session.dirty || edited.map({
+                shapeEditUnchanged($0.payload, anchor: $0.anchor, layer: session.layer, in: doc)
+            }) == true {
+                shown = ShapeStackPreview.Display(
+                    stacked: true, image: canvas.proofImage == nil ? nil : canvas.image)
+            } else if canvas.channelDisplay?.replacesComposite == true {
+                shown = ShapeStackPreview.Display(stacked: false, image: stack.fallback)
+            } else if let edited {
+                shown = stack.display(ShapeStackPreview.Key(payload: edited.payload, anchor: edited.anchor)) {
+                    try self.shapeInked(edited.payload, in: stack.source, replacing: session.layer)
+                }
+            } else {
+                shown = ShapeStackPreview.Display(stacked: false, image: stack.fallback)
+            }
+        } else {
+            shown = ShapeStackPreview.Display(stacked: false, image: canvas.previewImage)
+        }
+        if canvas.previewImage !== shown.image { canvas.previewImage = shown.image }
+        overlay.stacked = shown.stacked
+        canvas.shapeEditOverlay = overlay
+    }
+
+    /// The session as the canvas draws it: the local box under the placement, in the canvas's
+    /// shape style.
+    private func shapeEditPreview(_ session: ShapeEditSession) -> ShapeToolPreview {
+        ShapeToolPreview(
             kind: Self.shapeTool(for: session.kind), box: session.localBox,
             placement: session.placement, flipped: session.flipped, style: canvas.shapeStyle,
             outline: session.scaledOutline)
@@ -215,14 +337,18 @@ extension EditorViewController {
     func shapeEditMouseDown(_ point: CGPoint) {
         guard var session = shapeEditSession else { return }
         let slop = ImageCanvasView.transformHandleSize / canvas.magnification
-        let quad = session.quad
+        // Pressed where they are drawn: just outside the shape's paint.
+        let quad = shapeEditPreview(session).chromeQuad(magnification: canvas.magnification)
         if let handle = Self.shapeHandleIndex(at: point, quad: quad, slop: slop) {
             session.drag = .handle(handle, start: (session.anchor, session.size))
             session.pressPoint = point
+            let own = ImageCanvasView.transformHandlePoints(session.quad)[handle]
+            session.grabOffset = CGVector(dx: own.x - point.x, dy: own.y - point.y)
             shapeEditSession = session
         } else if Self.quadGrabs(point, quad: quad, slop: slop) {
             session.drag = .move(grab: point, start: session.anchor)
             session.pressPoint = point
+            session.grabOffset = .zero
             shapeEditSession = session
         } else {
             // Clicking away commits, and only commits — the text session's
@@ -302,7 +428,14 @@ extension EditorViewController {
            hypot(rawPoint.x - press.x, rawPoint.y - press.y) * canvas.magnification < 2 {
             return
         }
-        let point = snapShapeEditPoint(rawPoint, drag: drag, modifiers)
+        // A handle was pressed where it is drawn, outside the box: the box's
+        // own handle follows the pointer by the press's offset from it, and
+        // that is the point that snaps.
+        var grabbed = rawPoint
+        if case .handle = drag {
+            grabbed = CGPoint(x: rawPoint.x + session.grabOffset.dx, y: rawPoint.y + session.grabOffset.dy)
+        }
+        let point = snapShapeEditPoint(grabbed, drag: drag, modifiers)
         switch drag {
         case let .handle(index, start):
             // The pointer goes into the shape's own space (relative to the
@@ -363,12 +496,13 @@ extension EditorViewController {
     /// Answers true when no session remains (none, untouched, unchanged or
     /// published). A refused commit (a lock alert, the core's sentence
     /// presented by `applyEdit`, or a beep) answers false and leaves the
-    /// session, its overlay, the hidden-layer preview and the canvas's shape
-    /// style exactly as they were — the text session's rule.
+    /// session, its overlay, the picture under it, the stack's landed render
+    /// and the canvas's shape style exactly as they were — the text
+    /// session's rule.
     @discardableResult
     func commitShapeEditSession() -> Bool {
         guard let session = shapeEditSession, let document = document,
-              let doc = document.doc
+              let doc = document.doc, let edited = editedShapePayload(session)
         else {
             endShapeEditSession()
             return true
@@ -378,41 +512,11 @@ extension EditorViewController {
             return true
         }
         let idx = session.layer
-        // The session cannot change the map — only a Free Transform does —
-        // so the layer's own transform re-attaches to the edited box.
-        let old = doc.displayedShapePayload(idx)
-        let transform = session.transform
-        // The style the OVERLAY drew with — this window's canvas style,
-        // not the app-global store, which another window's bar may have
-        // changed since: what was previewed is what commits.
-        let style = canvas.shapeStyle
-        let payload = ShapeLayerPayload(
-            kind: session.kind,
-            w: Double(session.size.width), h: Double(session.size.height),
-            flipped: session.flipped,
-            fill: style.fill,
-            stroke: style.stroke,
-            strokeWidth: Double(style.strokeWidth),
-            radius: Double(style.radius),
-            transform: transform,
-            ink: doc.authoringInk,
-            strokeJoin: style.join, strokeDash: style.dash, strokeAlign: style.align,
-            path: session.scaledOutline)
-        // The layer's own EXACT anchor unless a drag moved it — a restyle
-        // from the bar must not nudge the shape by the half pixel the
-        // whole-pixel rule would round a fraction left by a Free Transform
-        // (nor demote it to version 1); a drag's delta lands on whole pixels
-        // for an untransformed shape and exactly under a map (a re-box on a
-        // rotated shape keeps its un-dragged corner pinned exactly).
-        let anchor = DescribedLayer.placementAnchor(
-            from: session.openedAnchor, to: session.anchor, transform: transform)
+        let (payload, anchor) = edited
         // Reopened and put back exactly as it was (dragged away and back,
         // a style nudged and reverted): no edit, no undo step — the text
-        // commit's rule, on values rather than the intent flag. The
-        // session's payload carries fraction [0, 0] by construction; the
-        // anchor comparison covers the fraction.
-        if let old = old, old.withOriginFraction(.zero) == payload,
-           doc.describedAnchor(idx) == anchor {
+        // commit's rule, on values rather than the intent flag.
+        if shapeEditUnchanged(payload, anchor: anchor, layer: idx, in: doc) {
             endShapeEditSession()
             return true
         }
@@ -432,6 +536,8 @@ extension EditorViewController {
         // publication the core refused on a transparency-locked layer is the
         // lock's: it answers nothing, so the lock alert is the one shown.
         var threw = false
+        // The preview's render in flight must leave before the commit admits.
+        shapeStack?.releaseForCommit()
         document.applyEdit(
             "Edit Shape Layer",
             record: .editShapeLayer(
@@ -450,6 +556,8 @@ extension EditorViewController {
         // only then — named here, after the fact, instead of a bare beep.
         if document.doc === beforeEdit {
             if !threw { refuseLockedRerender(layer: idx) }
+            // The release dropped a render that had not landed: ask again.
+            pushShapeEditOverlay()
             return false
         }
         endShapeEditSession()
@@ -461,27 +569,74 @@ extension EditorViewController {
         endShapeEditSession()
     }
 
-    /// Clears the session, its overlay and the hidden-layer preview.
+    /// Clears the session, its overlay, its stack and the picture under it.
     func endShapeEditSession() {
         shapeEditSession = nil
+        shapeStack?.end()
+        shapeStack = nil
         canvas.shapeEditOverlay = nil
         canvas.previewImage = nil
     }
 
-    /// `payload` in `doc`'s ink (`inkedArtwork`): the swatches' stored inks, the shape options'
-    /// picked fill and stroke inks and, re-editing, the layer's own among the matches. nil, with
-    /// the error presented, when the colours cannot be converted.
+    /// The payload and anchor a re-edit commits. The session cannot change the map — only a Free
+    /// Transform does — so the layer's own transform re-attaches to the edited box. The style is
+    /// the one the OVERLAY drew with — this window's canvas style, not the app-global store, which
+    /// another window's bar may have changed since: what was previewed is what commits. The anchor
+    /// is the layer's own EXACT one unless a drag moved it — a restyle from the bar must not nudge
+    /// the shape by the half pixel the whole-pixel rule would round a fraction left by a Free
+    /// Transform (nor demote it to version 1); a drag's delta lands on whole pixels for an
+    /// untransformed shape and exactly under a map (a re-box on a rotated shape keeps its
+    /// un-dragged corner pinned exactly).
+    func editedShapePayload(_ session: ShapeEditSession)
+        -> (payload: ShapeLayerPayload, anchor: CGPoint)? {
+        guard let doc = document?.doc else { return nil }
+        let style = canvas.shapeStyle
+        let payload = ShapeLayerPayload(
+            kind: session.kind,
+            w: Double(session.size.width), h: Double(session.size.height),
+            flipped: session.flipped,
+            fill: style.fill,
+            stroke: style.stroke,
+            strokeWidth: Double(style.strokeWidth),
+            radius: Double(style.radius),
+            transform: session.transform,
+            ink: doc.authoringInk,
+            strokeJoin: style.join, strokeDash: style.dash, strokeAlign: style.align,
+            path: session.scaledOutline)
+        let anchor = DescribedLayer.placementAnchor(
+            from: session.openedAnchor, to: session.anchor, transform: session.transform)
+        return (payload, anchor)
+    }
+
+    /// Whether `payload` at `anchor` is layer `layer` exactly as `doc` holds it. The session's
+    /// payload carries fraction [0, 0] by construction; the anchor comparison covers the fraction.
+    func shapeEditUnchanged(_ payload: ShapeLayerPayload, anchor: CGPoint, layer: Int,
+                            in doc: RasterDocument) -> Bool {
+        guard let old = doc.displayedShapePayload(layer) else { return false }
+        return old.withOriginFraction(.zero) == payload && doc.describedAnchor(layer) == anchor
+    }
+
+    /// `payload` in `doc`'s ink (`shapeInked`); nil, with the error presented, when the colours
+    /// cannot be converted.
     private func inkedShape(_ payload: ShapeLayerPayload, in doc: RasterDocument,
                             replacing: Int?) -> ShapeLayerPayload? {
-        let matches = CmykInkMatch.swatches(paint: paintColor, background: backgroundColor)
-            + ToolOptionsStore.shared.shape.inkMatches
         do {
-            guard case let .shape(inked) = try doc.inkedArtwork(.shape(payload), replacing: replacing,
-                                                                swatches: matches) else { return payload }
-            return inked
+            return try shapeInked(payload, in: doc, replacing: replacing)
         } catch {
             _ = document?.presentError(error)
             return nil
         }
+    }
+
+    /// `payload` in `doc`'s ink (`inkedArtwork`): the swatches' stored inks, the shape options'
+    /// picked fill and stroke inks and, re-editing, the layer's own among the matches — what a
+    /// commit records and renders, and so what the stacked preview renders.
+    private func shapeInked(_ payload: ShapeLayerPayload, in doc: RasterDocument,
+                            replacing: Int?) throws -> ShapeLayerPayload {
+        let matches = CmykInkMatch.swatches(paint: paintColor, background: backgroundColor)
+            + ToolOptionsStore.shared.shape.inkMatches
+        guard case let .shape(inked) = try doc.inkedArtwork(.shape(payload), replacing: replacing,
+                                                            swatches: matches) else { return payload }
+        return inked
     }
 }

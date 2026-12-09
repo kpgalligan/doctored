@@ -96,6 +96,15 @@ struct ShapeToolPreview {
     /// A path shape's outline in `box`'s space, already scaled to it (a reopened path shape's
     /// session, `ShapeEditSession.scaledOutline`); nil for the box kinds.
     var outline: ShapeOutline?
+    /// True while the canvas's preview picture is the commit's own render with the shape in its
+    /// place in the stack (ShapeStackPreview.swift): then only the chrome is drawn over it, never
+    /// the style's colours over the layers above.
+    var stacked = false
+
+    /// How far outside the shape's raster bound its re-edit box runs, in screen points,
+    /// perpendicular on the canvas: a handle's side, so a handle square (half-diagonal 5.7 pt)
+    /// clears everything the shape paints by 2.3 pt whatever the map.
+    static let chromeGap: CGFloat = ImageCanvasView.transformHandleSize
 
     /// Geometry from a drag: Shift constrains rect/ellipse to a square and
     /// a line to the nearer of horizontal / vertical / 45°.
@@ -262,13 +271,37 @@ struct ShapeToolPreview {
         var shift = CGAffineTransform(translationX: box.minX, y: box.minY)
         return outline.copy(using: &shift)
     }
+
+    /// The re-edit box on the canvas (TL, TR, BR, BL), which its line and handles are drawn on
+    /// and pressed at. A line's is its own box, the handles on its endpoints. Any other kind's is
+    /// the commit's raster bound (`ShapeLayer.sourceRect`: the stroke as aligned plus 2 px, and a
+    /// path shape's miter tips) grown by `chromeGap` screen points, so neither the line nor a
+    /// handle covers anything the shape paints. The gap is taken per axis in the shape's own space
+    /// so that it is `chromeGap` perpendicular on the canvas under any map: an edge x = const
+    /// moved δ along x moves |det| · δ / |(c, d)| across the edge's own direction (c, d).
+    func chromeQuad(magnification: CGFloat) -> [CGPoint] {
+        guard kind != .shapeLine else { return placement.quad(of: box) }
+        var payload = outlinePayload
+        if style.stroke == nil { payload.strokeWidth = 0 }
+        let bound = ShapeLayer.sourceRect(payload).offsetBy(dx: box.minX, dy: box.minY)
+        let (a, b, c, d) = (placement.a, placement.b, placement.c, placement.d)
+        let det = a * d - b * c
+        var dx = Self.chromeGap, dy = Self.chromeGap
+        if magnification.isFinite, magnification > 0, abs(det) >= 1e-9 {
+            let gap = Self.chromeGap / magnification
+            let x = gap * hypot(c, d) / abs(det), y = gap * hypot(a, b) / abs(det)
+            if x.isFinite, y.isFinite { (dx, dy) = (x, y) }
+        }
+        return placement.quad(of: bound.insetBy(dx: -dx, dy: -dy))
+    }
 }
 
 /// A shape layer reopened for editing (the layers panel's double-click):
 /// which layer, the box being adjusted, and the drag in flight. Owned by
 /// EditorViewController (the +Shapes extension drives it); the canvas
-/// draws `shapeEditOverlay` and routes the gesture, the crop session's
-/// division of labor. Styling is deliberately NOT here — the session reads
+/// draws `shapeEditOverlay` — the chrome, over the layer re-rendered in its
+/// place in the stack (ShapeStackPreview.swift) — and routes the gesture,
+/// the crop session's division of labor. Styling is deliberately NOT here — the session reads
 /// the options bar's live shape style, which editShapeLayer seeds from the
 /// layer's own payload on open.
 ///
@@ -324,6 +357,10 @@ struct ShapeEditSession {
     /// (`ShapeOutline.scalingAxes(in: openedSize)`), taken once at open; a
     /// handle drag keeps the size of any other. Both for the box kinds.
     var outlineAxes: (x: Bool, y: Bool) = (true, true)
+    /// A handle drag's offset from the press to the box's own handle: the handles are drawn and
+    /// pressed outside the box (`ShapeToolPreview.chromeQuad`), and the box edge follows the
+    /// pointer by this offset, so it never jumps to the pointer. Zero for a move.
+    var grabOffset: CGVector = .zero
 
     /// The local box: the origin is the anchor by construction.
     var localBox: CGRect {
@@ -360,7 +397,24 @@ extension ImageCanvasView {
     /// preview's own space and drawn under its placement, so a reopened
     /// rotated shape previews rotated — and its stroke width scales with
     /// the map exactly as the renderer's does.
+    ///
+    /// A `stacked` preview's colours are already in the canvas's picture, in
+    /// their place in the stack: only the shape's own path is outlined, in
+    /// canvas space so the line keeps its screen width whatever the map.
     func drawShapePreview(_ preview: ShapeToolPreview) {
+        if preview.stacked {
+            let path = preview.outlinePath() ?? Self.boxPreviewPath(preview)
+            let p = preview.placement
+            path.transform(using: AffineTransform(m11: p.a, m12: p.b, m21: p.c, m22: p.d,
+                                                  tX: p.tx, tY: p.ty))
+            path.lineWidth = 3 / magnification
+            NSColor.black.withAlphaComponent(0.45).setStroke()
+            path.stroke()
+            path.lineWidth = 1 / magnification
+            NSColor.white.withAlphaComponent(0.95).setStroke()
+            path.stroke()
+            return
+        }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }
@@ -414,15 +468,17 @@ extension ImageCanvasView {
         return path
     }
 
-    /// A reopened shape's editing chrome: the live preview plus a hairline
-    /// box through the placed quad and the eight handles at its corners and
-    /// edge midpoints (the Free Transform box's layout and style, so
-    /// handles read the same everywhere). The chrome is drawn in CANVAS
-    /// space, not under the placement, so the handle squares keep their
-    /// screen size whatever the map.
+    /// A reopened shape's editing chrome: the live preview (unless the
+    /// canvas's picture already holds the shape in its place, `stacked`)
+    /// plus a hairline box through `chromeQuad` — just outside everything
+    /// the shape paints — and the eight handles at its corners and edge
+    /// midpoints (the Free Transform box's layout and style, so handles read
+    /// the same everywhere). The chrome is drawn in CANVAS space, not under
+    /// the placement, so the handle squares keep their screen size whatever
+    /// the map.
     func drawShapeEditOverlay(_ preview: ShapeToolPreview) {
-        drawShapePreview(preview)
-        let corners = preview.placement.quad(of: preview.box)
+        if !preview.stacked { drawShapePreview(preview) }
+        let corners = preview.chromeQuad(magnification: magnification)
         guard corners.count == 4 else { return }
         let scale = magnification
         let box = NSBezierPath()

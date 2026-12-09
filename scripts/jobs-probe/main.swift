@@ -454,6 +454,10 @@ do {
         ("path fill and stroke sheets", verifyPathFillStrokeSheets),
         // A path shape's outline as the current path (path_shape_outline.swift).
         ("path shape outline target", verifyPathShapeOutlineTarget),
+        // A shape in flight in its place in the stack, and its re-edit box clear of its paint
+        // (shape_stack_preview.swift).
+        ("shape stacked preview", verifyShapeStackedPreview),
+        ("shape edit chrome", verifyShapeEditChrome),
         // Layer ▸ Place Text on Path / Remove Text from Path (text_on_path.swift).
         ("text on a path", verifyTextOnPath),
         // A straight text layer's raster covers its glyphs' ink (text_ink_rect.swift).

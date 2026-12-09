@@ -174,7 +174,7 @@ struct ArtworkGeometryWork {
     var scratchBytes: UInt64 {
         guard !members.isEmpty else { return 0 }
         return members.reduce(NativeArtworkEvaluation.coverageBookkeepingBytes) {
-            // A CMYK member adds its render's margin (`cmykNativeArtwork`'s plan).
+            // A CMYK member adds its render's margin (`cmykNativeArtworkPlan`'s).
             let ink = $1.evaluation.cmyk ? NativeArtworkEvaluation.cmykMarginPerPixel
                 &* UInt64($1.evaluation.width * $1.evaluation.height) &+ UInt64(profile.count) &* 64 : 0
             return $0 &+ $1.evaluation.ownScratchBytes &+ ink

@@ -87,11 +87,12 @@ func verifyConvertPathToShape() throws {
     // The re-edit session carries the outline; a handle drag scales it with the box.
     controller.editShapeLayer(index)
     guard let session = controller.shapeEditSession,
-          controller.canvas.shapeEditOverlay?.outline == outline else {
+          let overlay = controller.canvas.shapeEditOverlay, overlay.outline == outline else {
         throw ProbeFailure(description: "\(tag) the re-edit session has no outline")
     }
-    let quad = session.quad
-    let right = CGPoint(x: (quad[1].x + quad[2].x) / 2, y: (quad[1].y + quad[2].y) / 2)
+    // The R handle where it is drawn, outside the shape's paint.
+    let right = ImageCanvasView.transformHandlePoints(
+        overlay.chromeQuad(magnification: controller.canvas.magnification))[5]
     controller.shapeEditMouseDown(right)
     let width = session.size.width
     controller.shapeEditMouseDragged(CGPoint(x: right.x + width, y: right.y), [])

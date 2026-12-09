@@ -433,11 +433,12 @@ func verifyTextInkRect() throws {
         let shapeEditor = try editor(shapes)
         let rect = try lockedRect(shapes, ["fill_rgba": [0.2, 0.4, 0.8, 1]])
         shapeEditor.editShapeLayer(rect.layer)
-        guard let session = shapeEditor.shapeEditSession else {
+        guard shapeEditor.shapeEditSession != nil, let overlay = shapeEditor.canvas.shapeEditOverlay else {
             throw ProbeFailure(description: "the locked shape did not reopen")
         }
-        let quad = session.quad
-        let right = CGPoint(x: (quad[1].x + quad[2].x) / 2, y: (quad[1].y + quad[2].y) / 2)
+        // The R handle where it is drawn, outside the shape's paint.
+        let right = ImageCanvasView.transformHandlePoints(
+            overlay.chromeQuad(magnification: shapeEditor.canvas.magnification))[5]
         let alertsBefore = AutomationAlerts.recorded.count
         shapeEditor.shapeEditMouseDown(right)
         shapeEditor.shapeEditMouseDragged(CGPoint(x: right.x + 40, y: right.y), [.control])

@@ -364,12 +364,13 @@ extension RasterDocument {
         }
     }
 
-    /// `nativeArtwork`'s CMYK arm (NativeArtworkEvaluation.swift): the description sized and
+    /// `nativeArtworkPlan`'s CMYK arm (NativeArtworkEvaluation.swift): the description sized and
     /// placed as the RGB arm does, separated into ink (`cmykArtwork`, the replaced layer's own inks
-    /// among the matches), captured on the main thread and assembled and published by the core.
-    func cmykNativeArtwork(_ description: LayerDescription, anchor: CGPoint, layer: Int, replacing: Bool,
-                           name: String, position: LayerInsertPosition,
-                           matching: [CmykInkMatch]) throws -> RasterDocument? {
+    /// among the matches) and captured on the main thread; the plan's run assembles and publishes
+    /// it in the core.
+    func cmykNativeArtworkPlan(_ description: LayerDescription, anchor: CGPoint, layer: Int,
+                               replacing: Bool, name: String, position: LayerInsertPosition,
+                               matching: [CmykInkMatch]) throws -> NativeArtworkPlan {
         guard let precision else { throw NativeArtworkEvaluation.failure("Ink artwork needs a CMYK document.") }
         let previous = replacing ? LayerDescription.decode(layerMeta(layer)) : nil
         let own = try previous.map { try cmykMatches(of: $0) } ?? []
@@ -398,21 +399,8 @@ extension RasterDocument {
         let pixels = UInt64(evaluation.width * evaluation.height)
         let scratch = evaluation.scratchBytes + NativeArtworkEvaluation.cmykMarginPerPixel * pixels
             + UInt64(profile.count) * 64
-        CmykArtworkPlan.lastBytes = scratch
-        let steps = Double(evaluation.parts.count + 2)
-        return try withExtendedLifetime(metadata) {
-            try PrecisionCapturedWork.run(scratchEstimate: scratch, title: "Rendering Retained Artwork") { control in
-                let parts = try evaluation.components(control: control)
-                return try control.withChildOperation(from: (steps - 1) / steps, to: 1) { child in
-                    guard let published = try precision.publishingCmykArtwork(
-                        layer: layer, replacing: replacing, position: position,
-                        width: evaluation.width, height: evaluation.height, components: parts.json,
-                        samples: parts.samples, intrinsic: parts.intrinsic,
-                        x: evaluation.offsetX, y: evaluation.offsetY, name: name, description: json,
-                        control: child) else { return nil }
-                    return try RasterDocument(precision: published)
-                }
-            }
-        }
+        return NativeArtworkPlan(target: .cmyk(precision), evaluation: evaluation, json: json,
+                                 metadata: metadata, layer: layer, replacing: replacing,
+                                 position: position, name: name, scratchBytes: scratch)
     }
 }

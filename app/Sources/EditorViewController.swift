@@ -203,6 +203,8 @@ final class EditorViewController: NSViewController {
     var cropSession: CropSession?
     var isCommittingPrecisionCrop = false
     var shapeEditSession: ShapeEditSession?
+    /// The stacked render of a shape in flight (EditorViewController+Shapes.swift).
+    var shapeStack: ShapeStackPreview?
 
     // What brush/eraser edit (see PaintTarget), plus the layer it was chosen
     // for: selecting a different layer drops the choice back to .layer.
@@ -420,6 +422,7 @@ final class EditorViewController: NSViewController {
         canvas.onShapeCommit = { [weak self] box, flipped in
             self?.commitShapeLayer(box: box, flipped: flipped)
         }
+        canvas.onShapePreviewChange = { [weak self] preview in self?.shapePreviewChanged(preview) }
         canvas.onShapeEditMouseDown = { [weak self] point in self?.shapeEditMouseDown(point) }
         canvas.onShapeEditMouseDragged = { [weak self] point, modifiers in
             self?.shapeEditMouseDragged(point, modifiers)
@@ -1312,6 +1315,7 @@ final class EditorViewController: NSViewController {
         magneticLassoDocumentDidChange()
         puppetWarpDocumentDidChange()
         perspectiveWarpDocumentDidChange()
+        shapeStackDocumentDidChange()
         toolOptionsDocumentDidChange(note)
         // The document moved underneath an open transform session — only an
         // agent edit can do this, since every user-driven edit is blocked

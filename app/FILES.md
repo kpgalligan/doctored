@@ -193,8 +193,9 @@ Detail belongs in the source file's own header comment.
 - `ShapeLayer.swift` — shape layers: `ShapeLayerPayload`, the JSON description in the layer's meta (the source of truth; the raster is its cache), and `ShapeLayer`'s render.
 - `ShapeOutline.swift` — the `path` shape kind's outline (payload 7; 8 when it holds subpath ops): box-local anchors, `placed`, re-box scaling, the stroker-free source rect, the held-ops refusal.
 - `ShapeOutlineTarget.swift` — a path shape's outline as a path target: canvas ↔ box-local under the map, `commitShapeOutline` (one re-render step).
-- `ShapeTool.swift` — the style a shape drags with: the options bar's fill, stroke, weight and corner radius, resolved to native types.
+- `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
+- `ShapeStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` run and display on the preview worker.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.
 - `DescribedDrawingPlan.swift` — one geometry/drawing plan for coloured rasters and typed scalar coverage; a text plan holds TextKit objects and is main-thread-only.

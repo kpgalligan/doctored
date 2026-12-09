@@ -601,8 +601,13 @@ final class ImageCanvasView: NSView {
     // Shape tools: the live drag preview (geometry in ShapeTool.swift) and
     // the style it draws with, kept current by EditorViewController.
     var shapePreview: ShapeToolPreview? {
-        didSet { needsDisplay = true }
+        didSet {
+            needsDisplay = true
+            onShapePreviewChange?(shapePreview)
+        }
     }
+    /// Every change of `shapePreview`, nil included: the controller's stacked render.
+    var onShapePreviewChange: ((ShapeToolPreview?) -> Void)?
     var shapeStyle = ShapeToolStyle()
     /// Fired when a shape drag commits: the shape's box and, for a line,
     /// whether it runs bottom-left → top-right.

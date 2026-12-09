@@ -18,9 +18,10 @@ named Rectangle (ShapeLayer.layerName), whose pixels are drawn from the descript
 layer (kind, box, fill, stroke, weight, radius, join, dash, alignment), as one undo step, Add
 Rectangle Layer. A double-click on the layer's row in the Layers panel
 (LayersPanelViewController.rowDoubleClicked -> editLayerSource -> editShapeLayer) reopens it: the
-options bar takes the layer's own style, the layer's pixels hide under a live overlay with eight
-handles, a handle drag re-boxes it, a bar change restyles it, and a click away on the canvas
-commits (commitShapeEditSession: one Edit Shape Layer step, drawn again from the description).
+options bar takes the layer's own style, the layer stays in its place in the stack, re-rendered as
+the box changes, in a box with eight handles just outside its stroke; a handle drag re-boxes it, a
+bar change restyles it, and a click away on the canvas commits (commitShapeEditSession: one Edit
+Shape Layer step, drawn again from the description).
 
 The double-click is on `{"row": name}` (DV-21): a Layers row by its layer name, aimed at its kind
 line ("shape", `LayerCellView.kindLabel`), which takes no clicks, so the table gets both presses
@@ -40,10 +41,7 @@ jellyfish; dotted reads as round cream dots at 14 px (dashed as short bars); re-
 Take 1 (2026-12-06) ran clean, with two changes after it: the Radius field is too narrow for a
 three-digit value ("120 p", reported), so the reopened corners go to 90; and the last move rests
 the pointer below the redrawn box rather than on it. Take 2 pointed at the new row with
-{"row"}, whose arrow covered the word "shape", so take 3 points at the row's eye again. The reopened box's hairline runs along the
-stroke's centre line and its corner handles sit on the corners, so at radius 40 the reopened
-shape reads square-cornered until the radius grows (reported; a foreground trial's window
-captures show the overlay's fill and dots exactly where the layer's are).
+{"row"}, whose arrow covered the word "shape", so take 3 points at the row's eye again.
 
 Retakes run in the same launch and the shape options persist, so the first beat types every
 value it shows (14, 40) and picks Dotted, whatever the last attempt left.
@@ -64,9 +62,14 @@ def beats(width, height):
     water = at(1700, 1080)     # the open water the rectangle goes into
     top_left = at(1300, 900)   # the drag: the box's corners
     bottom_right = at(2100, 1250)
-    handle = at(1300, 1250)    # the reopened box's bottom-left handle (its corner)
-    grown = at(1150, 1350)     # where that handle is dragged: 950 x 450 from the same top right
-    # (its foot about y 0.81, above a two-line caption at the fitted zoom)
+    # The reopened box's bottom-left handle as drawn: outside the shape's raster bound (9 px of
+    # padded stroke, ShapeLayer.sourceRect at 14 px centred) by 8 pt, about 23 px at the fitted
+    # zoom (~0.34), so about 32 px out on each axis from the corner at (1300, 1250).
+    handle = at(1268, 1282)
+    # Where that handle is dragged: the same 150 x 100 move, which the grab offset carries to the
+    # box's own corner, so it is still 950 x 450 from the same top right (its foot about y 0.81,
+    # above a two-line caption at the fitted zoom).
+    grown = at(1118, 1382)
     away = at(620, 1180)       # a click away from the box, in the water left of it
     rest = at(1650, 1440)      # where the pointer rests at the end: below the grown box's foot
 

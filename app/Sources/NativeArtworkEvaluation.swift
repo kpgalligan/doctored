@@ -389,6 +389,62 @@ enum NativeArtwork {
     }
 }
 
+/// `nativeArtwork` in its two halves: `RasterDocument.nativeArtworkPlan` is the main-thread half
+/// (the description fitted, inked and placed, its drawing captured and evaluated, its metadata
+/// leased) and `run` the worker half (the render and the publication), so a preview runs the very
+/// render a commit runs (ShapeStackPreview.swift). Value-only: the source handle, the evaluation,
+/// the JSON, the profile, the leases and the slot.
+struct NativeArtworkPlan {
+    /// What the render publishes into: an RGB-shaped document with its profile, or a CMYK
+    /// document's typed handle, which renders ink (CmykArtwork.swift).
+    enum Target {
+        case rgb(RasterDocument, profile: Data)
+        case cmyk(RasterPrecisionDocument)
+    }
+
+    let target: Target
+    let evaluation: NativeArtworkEvaluation
+    let json: String
+    /// The description's and profile's bytes, held for the plan's life.
+    let metadata: PrecisionEditPayload
+    let layer: Int
+    let replacing: Bool
+    let position: LayerInsertPosition
+    let name: String
+    /// What a run admits: the evaluation's scratch and the profile's transform (64 B per profile
+    /// byte), and in a CMYK document the core's assembled ink samples
+    /// (`NativeArtworkEvaluation.cmykMarginPerPixel`).
+    let scratchBytes: UInt64
+
+    /// The render and the publication, on any thread: the coverage parts first, then the
+    /// publication in the last step of `parts.count + 2`. nil when the core publishes nothing.
+    func run(control: RasterJobControl) throws -> RasterDocument? {
+        try withExtendedLifetime(metadata) {
+            switch target {
+            case let .rgb(source, profile):
+                let image = try evaluation.compute(profile: profile, control: control)
+                return try control.withChildOperation(from: Double(evaluation.parts.count + 1) / Double(evaluation.parts.count + 2), to: 1) {
+                    try source.publishingArtwork(image, layer: layer, replacing: replacing,
+                        position: position, x: evaluation.offsetX, y: evaluation.offsetY,
+                        name: name, description: json, control: $0)
+                }
+            case let .cmyk(precision):
+                let steps = Double(evaluation.parts.count + 2)
+                let parts = try evaluation.components(control: control)
+                return try control.withChildOperation(from: (steps - 1) / steps, to: 1) { child in
+                    guard let published = try precision.publishingCmykArtwork(
+                        layer: layer, replacing: replacing, position: position,
+                        width: evaluation.width, height: evaluation.height, components: parts.json,
+                        samples: parts.samples, intrinsic: parts.intrinsic,
+                        x: evaluation.offsetX, y: evaluation.offsetY, name: name, description: json,
+                        control: child) else { return nil }
+                    return try RasterDocument(precision: published)
+                }
+            }
+        }
+    }
+}
+
 extension RasterDocument {
     /// `layer` is the target when `replacing`, and the placement ANCHOR
     /// otherwise; `position` names the slot relative to it (12E-2b). The
@@ -401,10 +457,27 @@ extension RasterDocument {
                        replacing: Bool, name: String,
                        position: LayerInsertPosition = .above,
                        matching: [CmykInkMatch] = []) throws -> RasterDocument? {
+        let plan = try nativeArtworkPlan(description, anchor: anchor, layer: layer,
+                                         replacing: replacing, name: name, position: position,
+                                         matching: matching)
+        if isCmyk { CmykArtworkPlan.lastBytes = plan.scratchBytes }
+        return try withExtendedLifetime(plan) {
+            try PrecisionCapturedWork.run(scratchEstimate: plan.scratchBytes,
+                                          title: "Rendering Retained Artwork") { try plan.run(control: $0) }
+        }
+    }
+
+    /// `nativeArtwork`'s main-thread half (`NativeArtworkPlan`), with its parameters. Main only:
+    /// the drawing is captured here.
+    func nativeArtworkPlan(_ description: LayerDescription, anchor: CGPoint, layer: Int,
+                           replacing: Bool, name: String,
+                           position: LayerInsertPosition = .above,
+                           matching: [CmykInkMatch] = []) throws -> NativeArtworkPlan {
         // A CMYK document renders ink (CmykArtwork.swift).
         if isCmyk {
-            return try cmykNativeArtwork(description, anchor: anchor, layer: layer, replacing: replacing,
-                                         name: name, position: position, matching: matching)
+            return try cmykNativeArtworkPlan(description, anchor: anchor, layer: layer,
+                                             replacing: replacing, name: name, position: position,
+                                             matching: matching)
         }
         // The description is published, and rendered, in the document's own
         // ink: a description from another depth is rewritten so
@@ -432,15 +505,8 @@ extension RasterDocument {
             float: isFloat)
         let metadata = try PrecisionEditPayload.admitted(bytes: UInt64(json.utf8.count) * 2 + UInt64(profile.count) * 2 + 4096)
         let scratch = evaluation.scratchBytes + UInt64(profile.count) * 64
-        return try withExtendedLifetime(metadata) {
-            try PrecisionCapturedWork.run(scratchEstimate: scratch, title: "Rendering Retained Artwork") { control in
-                let image = try evaluation.compute(profile: profile, control: control)
-                return try control.withChildOperation(from: Double(evaluation.parts.count + 1) / Double(evaluation.parts.count + 2), to: 1) {
-                    try self.publishingArtwork(image, layer: layer, replacing: replacing,
-                        position: position, x: evaluation.offsetX, y: evaluation.offsetY,
-                        name: name, description: json, control: $0)
-                }
-            }
-        }
+        return NativeArtworkPlan(target: .rgb(self, profile: profile), evaluation: evaluation,
+                                 json: json, metadata: metadata, layer: layer, replacing: replacing,
+                                 position: position, name: name, scratchBytes: scratch)
     }
 }

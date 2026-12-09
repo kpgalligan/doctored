@@ -6,14 +6,14 @@ import Foundation
 // explicitly (`ScopedAnalysis`, `NativeScalarStatistics`) keep doing so. The other preview owners
 // whose worker re-reads the registry use it too: the 8-bit `TransformMaskPreview` geometry stage,
 // `MaskSheetPreview`, `PrecisionProfileEditing`'s preview, the typed Evaluation sheet preview,
-// `PrecisionOpacityDrag`, the Convert to Profile sheet's retained-state preview and
-// `PrecisionAdjustmentSession`'s preview. Use it only when every byte of the reservation is charged
-// by the worker's own stages: bytes held in Swift across stages go in a `PrecisionEditPayload`
-// lease instead (the adjustment preview's coverage — only a `.create` insertion's
-// u16 selection mask, n×2, because a destructive edit's coverage is its own `PrecisionScalarBuffer`
-// payload and its core plan charges canvas×2; a described-artwork stage's scratch in
-// `TransformMaskPreview` and `PrecisionGeometryGesture`, which keeps earlier parts' coverage live
-// while later parts admit), and the reservation is the rest. The adjustment preview
+// `PrecisionOpacityDrag`, the Convert to Profile sheet's retained-state preview,
+// `PrecisionAdjustmentSession`'s preview and both stages of `ShapeStackPreview`. Use it only when
+// every byte of the reservation is charged by the worker's own stages: bytes held in Swift across
+// stages go in a `PrecisionEditPayload` lease instead (the adjustment preview's coverage — only a
+// `.create` insertion's u16 selection mask, n×2, because a destructive edit's coverage is its own
+// `PrecisionScalarBuffer` payload and its core plan charges canvas×2; a described-artwork stage's
+// scratch in `TransformMaskPreview`, `PrecisionGeometryGesture` and `ShapeStackPreview`, which keeps
+// earlier parts' coverage live while later parts admit), and the reservation is the rest. The adjustment preview
 // (`PrecisionAdjustmentSession` and `PrecisionProxySource`) reserves
 // `PrecisionCapturedEdit.previewReservationBytes(display:)`: for a selected edit, whose compute and
 // display preparation run one after the other, max(core scratch, the plan's `output_bytes` +
@@ -21,9 +21,9 @@ import Foundation
 //
 // A commit releases its own cancelled preview's `SelectionWorkBudget` reservation before admission:
 // byte Free Transform, ⌘T and Move Selected via
-// `TransformMaskPreview.cancelReleasingReservations`, and the 16-bit gestures in
-// `PrecisionGeometryGesture.finish` — `PreviewRenderer.cancel()` drops a not-yet-run debounced
-// request's closure at once.
+// `TransformMaskPreview.cancelReleasingReservations`, the 16-bit gestures in
+// `PrecisionGeometryGesture.finish`, and a shape in flight via `ShapeStackPreview.releaseForCommit`
+// and `end` — `PreviewRenderer.cancel()` drops a not-yet-run debounced request's closure at once.
 
 /// Preview closures can outlive their sheet and cooperative cancellation. A
 /// reservation follows the closure's actual lifetime, including a debounced or

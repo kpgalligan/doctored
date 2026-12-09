@@ -1586,6 +1586,23 @@ headroom 4, sees HDR Preview displayed without the channel, standing down with i
 the base 255 beside the ink), engaging again when the spot row's eye is off and standing down when
 it is on, and engaging after one undo of the add.
 
+"shape stacked preview" and "shape edit chrome" (`shape_stack_preview.swift`) check a shape in
+flight in its place in the stack (ShapeStackPreview.swift) and its re-edit box. The first, at 8 and
+16 bits, at 32-bit float and in CMYK 8, adds two rect shapes (the upper Multiply) with the
+Background active, drags a Rectangle by canvas mouse events until the drag's preview is stacked,
+and requires the canvas's picture then to equal the committed document's preview byte for byte
+(both drawn into one RGBA8 sRGB context), the new layer at index 1; at opacity 0.5 that layer
+reopens with no picture of its own and the overlay stacked, and its R handle, pressed where it is
+drawn and dragged 30 px with ⌃, adds 30 to the width and lands a stacked picture equal to the
+commit's. At 8 bits with Proof Colors on, a drag tick makes no stack, no picture and no stacked
+overlay, and a reopen shows `canvas.image`, stacked. The second, at 100 %, reopens 14 px stroked rects
+(radius 40) inside, centred and outside, one rotated 30°, a 120 × 80 one sheared [1, 3, 0, 1] and a
+mitered triangle path shape, and requires the box line (3 pt) and the eight handle squares (8 pt and
+their 1-pt edge), rasterized antialiased, to touch none of the layer's painted pixels, each drawn
+handle to press to itself, and R dragged 20 px along the box's own x to add exactly 20 to the
+width; a 14 px line's box and handles are its own, TL and BR on its endpoints. Both restore the
+shape options they set. No window on screen.
+
 "text ink rect" (`text_ink_rect.swift`, designs/text-ink-rect.md) checks that a straight text
 layer's raster covers its glyphs' ink, each section reporting its own failure. (a) Zapfino's
 "Zapfino" at 48 pt leaves the raster's outermost ring clear for left, center and right, baseline
