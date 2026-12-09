@@ -835,6 +835,11 @@ do {
         ("demo step messages", verifyDemoStepMessages),
         ("demo front windows", verifyDemoFrontWindows),
         ("field text assistance", verifyFieldTextAssistance),
+        // View ▸ Dim Outside Selection and Select ▸ Quick Mask Options… (selection_washes.swift).
+        ("selection wash toggle", verifySelectionWashToggle),
+        ("quick mask tint options", verifyQuickMaskTintOptions),
+        ("quick mask tint strokes", verifyQuickMaskTintStrokes),
+        ("view wash items validate", verifyViewWashItemsValidate),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

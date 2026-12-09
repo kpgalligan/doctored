@@ -780,6 +780,8 @@ Detail belongs in the source file's own header comment.
 - `GradientRamp.swift` / `EditorViewController+GradientTool.swift` — the Gradient tool's resolved ramp (stops, shape, legacy two-colour path) and its 8-bit layer commit.
 - `GradientStopsPane.swift` / `GradientStopsSheetController.swift` — the stop editor the fill-layer dialog, the Gradient tool's Edit… sheet and the style panes share.
 - `QuickMaskEdits.swift` / `EditorViewController+QuickMaskEdits.swift` / `AgentServer+QuickMaskEdits.swift` — Gaussian Blur and Gradient in Quick Mask, UI and MCP.
+- `QuickMaskTint.swift` — Quick Mask's rubylith colour, opacity and side: read from and written to `ViewToolOptions`, its fill colour and alpha source. Display only.
+- `QuickMaskOptionsSheetController.swift` / `EditorViewController+QuickMaskOptions.swift` — Select ▸ Quick Mask Options…. No MCP twin: an app-wide view preference.
 - `SelectionCanvasMap.swift` — the selection carried through crop, canvas size, rotate, flip and image size: `CanvasSelection.carried`, `selectionCarried`.
 - `EditorViewController+ScreenChrome.swift` — the screen keys (Tab, Shift+Tab, F); `setToolChromeVisible` is the ONE writer of `toolChromeVisible`.
 - `Guides.swift` — the value types behind rulers, guides, grid and snapping: a guide as the canvas sees it, the one view-preference bundle pushed into the canvas, the ruler unit.
@@ -787,7 +789,7 @@ Detail belongs in the source file's own header comment.
 - `GuideDragSession.swift` — a guide drag in flight, out of a ruler or moved on the canvas: one stored property on the canvas, the geometry here.
 - `NewGuideSheetController.swift` — View ▸ New Guide…: an orientation and a position in the ruler's current unit.
 - `EditorViewController+Guides.swift` — the guide gestures and the two guide commands: everything that edits a document's guides.
-- `EditorViewController+Rulers.swift` — View ▸ Rulers, the ruler unit, guides, guide lock and colour, grid and snap toggles (app-wide preferences) and their change notification.
+- `EditorViewController+Rulers.swift` — View ▸ Rulers, ruler unit, guides, guide lock and colour, grid, snap and the outside-selection wash (app-wide preferences) and their change notification.
 - `ImageCanvasView+Guides.swift` — the canvas's guide drawing and its hover cursor.
 - `ImageCanvasView+Grid.swift` — the document grid, the pixel lattice and the Smart Guides' drawing, from the values the controller pushed in.
 - `SnapEngine.swift` — the one snapping engine: every drag that can snap (Move, Free Transform, crop, shapes, marquees, guides) asks it and nothing else.

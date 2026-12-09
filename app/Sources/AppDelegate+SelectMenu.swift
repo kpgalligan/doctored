@@ -66,6 +66,9 @@ extension AppDelegate {
         quickMask.badge = NSMenuItemBadge(string: "Q")
         quickMask.toolTip = ToolKeys.quickMaskHint
         menu.addItem(quickMask)
+        // The rubylith's colour, opacity and side, a view preference; no key equivalent.
+        menu.addItem(
+            item("Quick Mask Options…", #selector(EditorViewController.showQuickMaskOptions(_:))))
         return menu
     }
 

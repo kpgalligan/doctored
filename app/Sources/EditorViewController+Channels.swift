@@ -165,9 +165,10 @@ extension EditorViewController {
             base = nil
         }
         var overlays: [ChannelDisplay.Overlay] = []
-        // The layer mask washes on Quick Mask's terms: red at 0.5 over what
-        // the mask HIDES. It carries no options of its own. A row serving as
-        // the BASE is not also a wash over itself.
+        // The layer mask washes red at 0.5 over what the mask HIDES, Quick
+        // Mask's DEFAULT side; it carries no options of its own and does not
+        // follow Quick Mask Options. A row serving as the BASE is not also a
+        // wash over itself.
         //
         // The wash is CLIPPED to the layer's own rect. `layerPlane` reads a
         // mask canvas-sized with 0 outside that rect (there is nothing out

@@ -428,8 +428,8 @@ The design record behind each area is in the repository's
   grayscale thumbnail and carries an eye: RGB shows the colour image, a
   single colour plane's eye shows that plane in grayscale, and a channel's
   eye washes it over the picture as a rubylith in its own colour, opacity
-  and polarity (Color Indicates: Masked Areas by default — the same side
-  Quick Mask washes). Selecting a row *is* the edit target: with Red
+  and polarity (Color Indicates: Masked Areas by default — the side
+  Quick Mask washes by default). Selecting a row *is* the edit target: with Red
   selected the brush, eraser, fill, gradient and every destructive
   Filters/Adjustments item run on that document-depth scalar plane of the active layer
   (previewing in grayscale and committing what they previewed), leaving the
@@ -2166,7 +2166,9 @@ The design record behind each area is in the repository's
   pixel whose colour lies in the selected pixels' range on the Magic Wand's
   keys (less, on each key, the tenth of them at either extreme) widened by
   the Magic Wand tolerance, or paint them directly in Quick Mask
-  mode (Q — the selection becomes a red rubylith overlay the brush adds
+  mode (Q — the selection becomes a rubylith overlay (red at 50% over the
+  unselected area by default; Select ▸ Quick Mask Options… sets its colour,
+  opacity and side) the brush adds
   to and the eraser removes from, and Filters ▸ Blur ▸ Gaussian Blur… and the Gradient
   tool work on it too; toggling back out converts the buffer
   into the selection, and an empty one deselects), and the marching ants
@@ -2175,7 +2177,7 @@ The design record behind each area is in the repository's
   contour — disjoint pieces and holes each get their own
   dashed loop; selections confine brush, eraser, fill, gradient, filters and
   destructive adjustments, dim
-  the outside, and define Crop. Delete (Edit > Clear, ⌫) clears the
+  the outside (unless View ▸ Dim Outside Selection is off), and define Crop. Delete (Edit > Clear, ⌫) clears the
   selected region of the active layer to transparency in one undo step
   (it stands down while a polygonal or magnetic lasso is open or a marquee,
   freehand-lasso or Quick Selection drag is in flight, so ⌫ never erases pixels

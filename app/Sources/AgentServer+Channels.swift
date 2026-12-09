@@ -675,7 +675,7 @@ extension AgentServer {
     }
 
     /// The rubylith a new channel gets when `overlay_color` is absent: red,
-    /// the core's own default and the colour Quick Mask washes in.
+    /// the core's own default.
     static var defaultOverlayColor: NSColor {
         NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
     }

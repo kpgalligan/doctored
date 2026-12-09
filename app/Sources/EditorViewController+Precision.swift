@@ -25,7 +25,9 @@ extension EditorViewController {
         "togglePanels:",
         // View ▸ Hide Path clears the current path, UI state never persisted or undoable; no
         // MCP twin (the view-preference exemption).
-        "hideCurrentPath:"]
+        "hideCurrentPath:",
+        // Select ▸ Quick Mask Options…: the tint is a view preference, no MCP twin.
+        "showQuickMaskOptions:"]
 
     /// Window items that read no pixels through a byte-only path.
     /// - Layer Comps: the `*_layer_comp` tools answer at both depths, and
@@ -53,7 +55,7 @@ extension EditorViewController {
     /// View preferences operate independently of document pixel storage.
     private static let viewOnlyActionPrefixes: [String] = ["toggleRuler", "toggleGrid", "toggleSnap",
         "setRulerUnit", "setGuideColor", "toggleGuides", "toggleLockGuides", "toggleColorSamplers",
-        "toggleShowClipping"]
+        "toggleShowClipping", "toggleSelectionWash"]
 
     /// `nil` from the precision gate for these hands the item to the existing
     /// rules exactly as at 8 bits (`validateViewChromeItem`, `validateViewsItem`,

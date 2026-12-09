@@ -271,6 +271,7 @@ extension EditorViewController {
     /// state from the stored value, enabled whenever there is a document,
     /// fixed titles: View ▸ Rulers is checked rather than retitled, and one
     /// convention for the block beats two.
+    /// Select ▸ Quick Mask Options… answers here too, unchecked: a view preference.
     func validateViewChromeItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         guard let action = item.action else { return nil }
         let view = ToolOptionsStore.shared.view
@@ -287,6 +288,10 @@ extension EditorViewController {
             return chromeItem(item, checked: view.snapEnabled)
         case #selector(toggleShowClipping(_:)):
             return chromeItem(item, checked: view.showClipping)
+        case #selector(toggleSelectionWash(_:)):
+            return chromeItem(item, checked: view.selectionWash)
+        case #selector(showQuickMaskOptions(_:)):
+            return document?.doc != nil
         case #selector(setRulerUnit(_:)):
             return chromeItem(item, checked: item.tag == view.rulerUnitIndex)
         case #selector(setGuideColor(_:)):
@@ -473,6 +478,13 @@ extension EditorViewController {
 
     @objc func snapToNone(_ sender: Any?) {
         ToolOptionsStore.shared.view.snapTargets = SnapTarget([]).rawValue
+        viewChromeChanged()
+    }
+
+    /// View ▸ Dim Outside Selection: the canvas's wash outside the selection;
+    /// the marching ants draw either way.
+    @objc func toggleSelectionWash(_ sender: Any?) {
+        ToolOptionsStore.shared.view.selectionWash.toggle()
         viewChromeChanged()
     }
 

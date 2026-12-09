@@ -173,7 +173,12 @@ final class ImageCanvasView: NSView {
     /// syncCanvasPaintState rather than nine of each (CanvasChromeSettings
     /// carries the argument). The canvas still never reads ToolOptionsStore.
     var chrome = CanvasChromeSettings() {
-        didSet { needsDisplay = true }
+        didSet {
+            if chrome.quickMaskTint.marksSelected != oldValue.quickMaskTint.marksSelected {
+                quickMaskTintSideChanged()
+            }
+            needsDisplay = true
+        }
     }
     /// The document's guides, cached on every document change so a redraw
     /// and a hit test cross the FFI boundary not at all.
@@ -886,8 +891,8 @@ final class ImageCanvasView: NSView {
     // buffer under a rubylith tint. Pure per-editor VIEW state — it never
     // writes persisted state. Mode changes and strokes are transient undo
     // entries owned by ImageDocument, like the selection they stand in for. `quickMaskImage` is the tint's
-    // alpha source (grayscale 255 − coverage), rebuilt whenever the
-    // coverage on display changes.
+    // alpha source (`chrome.quickMaskTint.alphaSource`), rebuilt whenever the
+    // coverage on display or the side the tint marks changes.
     /// A colour plane or an alpha channel on display (ChannelDisplay.swift):
     /// its base replaces the projection and its overlays wash over it. Pure
     /// VIEW state pushed in by EditorViewController+Channels; nil = the
@@ -1401,7 +1406,9 @@ final class ImageCanvasView: NSView {
     }
 
     private func drawSelection(_ selection: CanvasSelection) {
-        // Dim everything outside the selected region.
+        // Dim everything outside the selected region, unless View ▸ Dim
+        // Outside Selection is off (the marching ants draw regardless).
+        guard chrome.selectionWash else { return }
         if let outline = selection.path {
             let dimPath = NSBezierPath(rect: bounds)
             dimPath.append(outline)
@@ -1705,12 +1712,17 @@ final class ImageCanvasView: NSView {
         quickMaskImage = nil
     }
 
-    /// Rebuilds the rubylith's alpha source from `coverage`: grayscale
-    /// 255 − coverage, so UNSELECTED areas carry the red tint once
-    /// drawQuickMaskOverlay scales it by 0.5.
+    /// Rebuilds the rubylith's alpha source from `coverage` on the side
+    /// Quick Mask Options marks (`QuickMaskTint.alphaSource`).
     private func rebuildQuickMaskImage(from coverage: [UInt8]) {
         quickMaskImage = CanvasSelection.grayImage(
-            coverage.map { 255 - $0 }, quickMaskWidth, quickMaskHeight)
+            chrome.quickMaskTint.alphaSource(coverage), quickMaskWidth, quickMaskHeight)
+    }
+
+    /// The tint changed sides: rebuild the coverage on display, stroke included.
+    private func quickMaskTintSideChanged() {
+        guard quickMaskActive else { return }
+        rebuildQuickMaskImage(from: strokeOnQuickMask ? quickMaskComposited() : quickMaskBuffer)
     }
 
     /// The buffer with the in-progress stroke's overlay composited over it
@@ -1731,10 +1743,11 @@ final class ImageCanvasView: NSView {
         return result
     }
 
-    /// The rubylith: red tint with per-pixel alpha 0.5 × (1 − coverage/255)
-    /// — unselected areas red, selected areas clear. The grayscale mask
-    /// multiplies the clip's alpha per pixel (the clipOutside convention),
-    /// and the 0.5 rides in the fill color.
+    /// The rubylith: Quick Mask Options' colour at its opacity, scaled per
+    /// pixel by the alpha source (the unselected area by default, the
+    /// selected one under Selected Areas). The grayscale mask multiplies
+    /// the clip's alpha per pixel (the clipOutside convention), and the
+    /// opacity rides in the fill color.
     private func drawQuickMaskOverlay(in context: CGContext) {
         guard let mask = quickMaskImage else { return }
         context.saveGState()
@@ -1742,7 +1755,7 @@ final class ImageCanvasView: NSView {
         context.scaleBy(x: 1, y: -1)
         let rect = CGRect(origin: .zero, size: bounds.size)
         context.clip(to: rect, mask: mask)
-        context.setFillColor(NSColor.systemRed.withAlphaComponent(0.5).cgColor)
+        context.setFillColor(chrome.quickMaskTint.fillColor)
         context.fill(rect)
         context.restoreGState()
     }

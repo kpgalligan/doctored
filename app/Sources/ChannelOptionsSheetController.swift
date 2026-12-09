@@ -111,7 +111,7 @@ final class ChannelOptionsSheetController: NSViewController {
             title: "Channel Options",
             hint: "The rubylith a channel is drawn in over the image. Display only — it is "
                 + "never part of the picture. Masked Areas (the default) washes where the "
-                + "channel is black, exactly like Quick Mask.",
+                + "channel is black, the side Quick Mask washes by default.",
             content: grid,
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton,

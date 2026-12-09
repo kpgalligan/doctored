@@ -31,6 +31,11 @@ without making them persistent document state.
   little-endian `UInt32` lengths + bytes, base64 (`app/Sources/QuickMaskStroke.swift`), validated before
   applying, canvas-absolute, one shared Rust source-over kernel for preview and replay.
 - **Selections are not written to `.doctored`**; saved channels are the persistent workflow. No native version change.
+- **The selection's on-canvas display is a view preference** (`ViewToolOptions`, pushed through
+  `CanvasChromeSettings`): View ▸ Dim Outside Selection (the 35 % black wash, on by default; the
+  marching ants draw either way) and Select ▸ Quick Mask Options… (`QuickMaskTint`: `#FF3B30` at 50 %
+  over Masked Areas by default, or over Selected Areas). No undo step or MCP twin, and never a change to
+  what a stroke does.
 
 ## Rejected alternatives
 - Filtering a cropped selection — treats the selection edge as an image edge.

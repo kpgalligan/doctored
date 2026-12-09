@@ -49,6 +49,9 @@ extension AppDelegate {
             item(
                 "Show Clipping", #selector(EditorViewController.toggleShowClipping(_:)), "j",
                 [.command, .option]))
+        // The wash outside the selection, a view preference; no key equivalent.
+        menu.addItem(
+            item("Dim Outside Selection", #selector(EditorViewController.toggleSelectionWash(_:))))
         // A view-only exposure for a 32-bit float window, in stops. No
         // key equivalent (EditorViewController+ViewExposure.swift).
         menu.addItem(

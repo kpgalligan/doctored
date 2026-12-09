@@ -222,7 +222,7 @@ struct ChannelDisplay {
     /// The rubylith: flip the CTM, clip to the wash's alpha source, fill the
     /// colour at its opacity — `ImageCanvasView.drawQuickMaskOverlay`'s
     /// recipe, with the channel's own colour and opacity substituted for
-    /// Quick Mask's hard-coded red at 0.5.
+    /// Quick Mask's tint (`QuickMaskTint`).
     ///
     /// Sheet previews render the captured result's base image. Cached washes
     /// belong to the unedited document, so they stand down until Apply or

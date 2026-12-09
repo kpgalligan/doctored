@@ -110,6 +110,10 @@ struct CanvasChromeSettings: Equatable {
     /// ten), pushed in rather than read from the store: the canvas may not
     /// reach `ToolOptionsStore`.
     var moveNudgeStep = 1
+    /// View ▸ Dim Outside Selection (`view.selectionWash`).
+    var selectionWash = true
+    /// Select ▸ Quick Mask Options… (`QuickMaskTint(view:)`).
+    var quickMaskTint = QuickMaskTint()
 
     init() {}
 
@@ -128,6 +132,9 @@ struct CanvasChromeSettings: Equatable {
         gridSubdivisions = max(1, view.gridSubdivisions)
         pixelGridMode = min(max(view.pixelGridIndex, 0), 2)
         moveNudgeStep = Int(min(max(store.move.nudgeStep, 1), 100).rounded())
+        // Above the grid's early return: a degenerate spacing must not drop these.
+        selectionWash = view.selectionWash
+        quickMaskTint = QuickMaskTint(view: view)
         let spacing = view.gridSpacing
         guard spacing.isFinite, spacing > 0 else { return }
         let perUnitX = unit.pixelsPerUnit(axis: .vertical, ppi: ppi, canvas: canvas)

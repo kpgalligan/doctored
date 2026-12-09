@@ -524,6 +524,20 @@ struct ViewToolOptions: Codable, Equatable {
     var colorSamplerReadoutIndex = 0
     /// View ▸ Show Clipping: the canvas clipping overlay.
     var showClipping = false
+    /// View ▸ Dim Outside Selection: the canvas's 35 % black wash outside the selection; off,
+    /// the marching ants alone draw it. A view preference: no undo, no dirty flag, no Action
+    /// step and no MCP twin (app/CLAUDE.md's exemption).
+    var selectionWash = true
+    /// Select ▸ Quick Mask Options…'s Color, "#RRGGBB" in sRGB (`QuickMaskTint`). A view
+    /// preference: no undo, no dirty flag, no Action step and no MCP twin (app/CLAUDE.md).
+    var quickMaskColor = QuickMaskTint.defaultColorHex
+    /// Select ▸ Quick Mask Options…'s Opacity in percent, 0…100. A view preference: no undo,
+    /// no dirty flag, no Action step and no MCP twin (app/CLAUDE.md).
+    var quickMaskOpacity: Double = QuickMaskTint.defaultOpacityPercent
+    /// Select ▸ Quick Mask Options…'s Color Indicates: false Masked Areas, true Selected Areas.
+    /// Display only, and a view preference: no undo, no dirty flag, no Action step and no MCP
+    /// twin (app/CLAUDE.md).
+    var quickMaskMarksSelected = false
 }
 
 /// Cross-tool state that is nobody's option in particular: the rail's two
