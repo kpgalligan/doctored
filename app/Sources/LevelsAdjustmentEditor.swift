@@ -56,6 +56,11 @@ final class LevelsAdjustmentEditor: NSViewController {
     private let aboveIndex: Int
     private let renderer = PreviewRenderer()
     private let precisionSession: PrecisionAdjustmentSession?
+    /// The 8-bit reduced interims a drag shows (`AdjustmentInterim`): the create and edit
+    /// stack's divisor, and the destructive arm's reduced capture; nil where the dialog
+    /// previews at full size only.
+    private let interimDivisor: Int?
+    private let reducedCapture: ProxySourceLoader<OperationCapture>?
     /// The ⌥-drag Black/White display and the After plot.
     private let feedback: ToneSheetFeedback
     var onCommitted: ((Int) -> Void)?
@@ -159,6 +164,8 @@ final class LevelsAdjustmentEditor: NSViewController {
         }
         stages = LevelsMeta.stages(in: original)
         precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: mode)
+        interimDivisor = precisionSession == nil && !destructive ? AdjustmentInterim.divisor(for: baseDoc) : nil
+        reducedCapture = precisionSession == nil ? AdjustmentInterim.reducedCapture(of: capture) : nil
         let target = capture?.target ?? precisionSession?.histogramCapture.target
         scalarTarget = destructive && target.map { $0 != .layer } == true
         // A mask is gray coverage at every mode, so it keeps the gray channel, histogram and Auto.
@@ -493,27 +500,39 @@ final class LevelsAdjustmentEditor: NSViewController {
         let clip = feedback.clip, box = feedback.isActive ? feedback.box : nil
         if case .destructive = mode {
             guard let capture else { return }
-            renderer.request {
+            // A drag shows the same op on the reduced capture once it is built.
+            let reduced = reducedCapture?.source
+            renderer.request({
                 capture.preview({ capture.adjustmentImage($0, op: "levels", params: params) },
                                 clip: clip, box: box)
-            }
+            }, interim: reduced.map { proxy in {
+                proxy.preview({ proxy.adjustmentImage($0, op: "levels", params: params) },
+                              clip: clip, box: box)
+            } })
             return
         }
         guard let meta = AdjustmentLayerPayload(op: .levels, params: params).json() else { return }
-        renderer.request {
-            let previewDoc: RasterDocument?
+        let compose: () -> RasterDocument? = {
             switch mode {
             case .create(let selection):
-                previewDoc = baseDoc.addingAdjustmentLayer(
+                return baseDoc.addingAdjustmentLayer(
                     active: above, name: name, meta: meta, selection: selection)
             case .edit(let idx, _):
-                previewDoc = baseDoc.withLayerMeta(idx, meta)
+                return baseDoc.withLayerMeta(idx, meta)
             case .destructive:
-                previewDoc = nil
+                return nil
             }
-            return ToneSheetFeedback.byteFrame(previewDoc?.flattened(), colorSpace: baseDoc.colorSpace,
-                                               clip: clip, box: box)
         }
+        // A drag shows the same stack at the reduced divisor first.
+        let limit = RasterResources.shared.workingLimit
+        renderer.request({
+            ToneSheetFeedback.byteFrame(compose()?.flattened(), colorSpace: baseDoc.colorSpace,
+                                        clip: clip, box: box)
+        }, interim: interimDivisor.map { divisor in {
+            ToneSheetFeedback.byteFrame(
+                AdjustmentInterim.composite(compose(), divisor: divisor, maxOutputBytes: limit),
+                colorSpace: baseDoc.colorSpace, clip: clip, box: box)
+        } })
     }
 
     @objc private func sliderChanged(_ sender: Any?) {
@@ -625,10 +644,22 @@ final class LevelsAdjustmentEditor: NSViewController {
         guard fineControls?.accept() != false else { return }
         let params = self.params
         renderer.cancel()
-        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        // The preview stays up until the publication replaces it, and a new layer publishes
+        // before the sheet is dismissed (`AdjustmentSheet`'s rules).
         let docBeforeApply = document.doc
         defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
+        if case .create = mode {
+            commit(params)
+            dismiss(self)
+            return
+        }
         dismiss(self)
+        commit(params)
+    }
+
+    /// What Apply publishes: nothing for an unchanged edit, the precision session's commit at
+    /// high depth, else the 8-bit arm of the mode.
+    private func commit(_ params: [String: Any]) {
         // Closing the dialog with an unchanged adjustment must not register
         // an undo step or dirty the file, at either depth.
         if case .edit(_, let payload) = mode, LevelsMeta.sameEffect(params, payload.params) {

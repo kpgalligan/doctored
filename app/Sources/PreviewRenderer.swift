@@ -33,8 +33,10 @@ final class PreviewRenderer {
     private var debouncedInterim: (() -> CGImage?)?
     private(set) var isRendering = false
     private var debounce: DispatchWorkItem?
-    /// The stream's deadline. Armed only while `debounce` is, so `debounce`
-    /// nil still means nothing is waiting to start.
+    /// The stream's deadline. Armed while `debounce` is, and kept by
+    /// `dropPending(keepingDeadline: true)` with nothing waiting (it then
+    /// starts nothing unless a request came), so `debounce` nil still means
+    /// nothing is waiting to start.
     private var throttle: DispatchWorkItem?
 
     var onRender: ((CGImage?) -> Void)?
@@ -96,11 +98,16 @@ final class PreviewRenderer {
     }
 
     /// Drops the debounced and pending closures; `onRender` and an in-flight render stay.
-    func dropPending() {
+    /// `keepingDeadline` leaves the stream's `maxWait` deadline armed, so the next request
+    /// keeps it: a caller that drops and re-requests on every change
+    /// (`StagedPreview.supersede()`) still starts a render within `maxWait` of the first.
+    func dropPending(keepingDeadline: Bool = false) {
         debounce?.cancel()
         debounce = nil
-        throttle?.cancel()
-        throttle = nil
+        if !keepingDeadline {
+            throttle?.cancel()
+            throttle = nil
+        }
         debounced = nil
         debouncedInterim = nil
         pending = nil

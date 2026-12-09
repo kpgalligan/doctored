@@ -2,10 +2,13 @@ import AppKit
 
 // "fade sheet" (v1, `designs/v1-shortcuts-fade.md`): Edit ▸ Fade… through its own item and sheet
 // at 8 and 16 bits — after Image ▸ Adjustments ▸ Invert the item validates titled "Fade Invert…",
-// the sheet at 50 % previews with the document untouched, Apply is ONE "Fade Invert" step in place
-// of "Invert" (the history keeps its entry count) recorded as `fade`, and one undo restores the
-// original; a selection change makes the item unavailable. At 32 bits the Mode popup lists only
-// the modes a float document admits (no Screen).
+// at 16 bits a sheet cancelled with its Opacity field still editing, still held, keeps no preview
+// reservation and leaves the Invert step, the sheet at 30 % previews with the document untouched,
+// 50 typed into the Opacity field without Return is what Apply fades at, Apply is ONE "Fade
+// Invert" step in place of "Invert" (the history keeps its entry count) recorded as `fade`, the
+// closed sheet, still held, keeps no preview reservation, and one undo restores the original; a
+// selection change makes the item unavailable. At 32 bits the Mode popup lists only the modes a
+// float document admits (no Screen).
 
 /// The Fade sheet `showFade(_:)` just presented on `controller`.
 private func fadeSheet(_ controller: EditorViewController, _ tag: String) throws
@@ -19,6 +22,44 @@ private func fadeSheet(_ controller: EditorViewController, _ tag: String) throws
     try pumpUntil({ opened()?.view.window?.isVisible == true }, seconds: 30)
     guard let sheet = opened() else { throw ProbeFailure(description: "\(tag) no Fade sheet") }
     return sheet
+}
+
+/// Cancel with the Opacity field still editing: the field ends editing as the sheet closes and
+/// sends its action, so the closed sheet, while something still holds it, must keep no preview
+/// reservation (a 16-bit preview reserves scratch; an 8-bit one reserves nothing). The canvas
+/// keeps no preview and the document keeps its step.
+private func verifyFadeCancel(_ controller: EditorViewController, _ document: ImageDocument,
+                              _ tag: String) throws {
+    let canvas: ImageCanvasView = controller.canvas
+    let before = document.doc, entries = document.history.entries.count
+    let reserved = SelectionWorkBudget.scratchBytes
+    let sheet = try fadeSheet(controller, tag)
+    try withExtendedLifetime(sheet) {
+        let slider = try uiControl(sheet.view, id: "fade.opacity", as: NSSlider.self)
+        slider.doubleValue = 30
+        try uiSend(slider, "\(tag) Cancel: the Opacity slider")
+        try pumpUntil({ canvas.previewImage != nil }, seconds: 60)
+        let field = try uiControl(sheet.view, id: "fade.opacity.field", as: NSTextField.self)
+        if field.currentEditor() == nil { _ = sheet.view.window?.makeFirstResponder(field) }
+        try require(field.currentEditor() != nil, "\(tag) Cancel: the Opacity field is being edited")
+        guard let cancel = buttons(sheet.view).first(where: { $0.keyEquivalent == "\u{1b}" }) else {
+            throw ProbeFailure(description: "\(tag) no Cancel button")
+        }
+        try uiSend(cancel, "\(tag) Cancel")
+        try pumpUntil({ sheet.view.window?.isVisible != true }, seconds: 30)
+        do {
+            try pumpUntil({ SelectionWorkBudget.scratchBytes <= reserved }, seconds: 10)
+        } catch {
+            let left = SelectionWorkBudget.scratchBytes
+            throw ProbeFailure(description: "\(tag) the cancelled sheet still holds "
+                + "\(left > reserved ? left - reserved : 0) B of preview reservations")
+        }
+    }
+    try require(canvas.previewImage == nil, "\(tag) Cancel leaves no preview")
+    try require(document.doc === before && document.history.entries.count == entries
+                && document.undoManager?.undoActionName == "Invert",
+                "\(tag) Cancel leaves the Invert step: \(document.history.entries.map(\.name))")
+    print("PASS: \(tag) Cancel with the Opacity field editing keeps no preview reservation")
 }
 
 /// The Edit ▸ Fade… item as the editor validates it: (enabled, title).
@@ -54,16 +95,29 @@ private func verifyFadeSheet(depth: Int) throws {
     let (enabled, title) = fadeItem(controller)
     try require(enabled && title == "Fade Invert…", "\(tag) the item after Invert: \(enabled) \(title)")
     let entries = document.history.entries.count
+    if depth == 16 { try verifyFadeCancel(controller, document, tag) }
 
+    let reserved = SelectionWorkBudget.scratchBytes
+    var opened: FadeSheetController?
     let recorded = try uiRecorded {
         let sheet = try fadeSheet(controller, tag)
+        opened = sheet
         let slider = try uiControl(sheet.view, id: "fade.opacity", as: NSSlider.self)
         try require(slider.doubleValue == 100, "\(tag) Opacity opens at 100: \(slider.doubleValue)")
-        slider.doubleValue = 50
+        slider.doubleValue = 30
         try uiSend(slider, "\(tag) the Opacity slider")
         try pumpUntil({ canvas.previewImage != nil }, seconds: 60)
         try require(document.doc === inverted && document.history.entries.count == entries,
                     "\(tag) the preview leaves the document untouched")
+        // 50 typed into the focused Opacity field, no Return: the slider still holds 30.
+        let field = try uiControl(sheet.view, id: "fade.opacity.field", as: NSTextField.self)
+        guard let window = sheet.view.window, window.makeFirstResponder(field),
+              let typing = field.currentEditor() as? NSTextView else {
+            throw ProbeFailure(description: "\(tag) the Opacity field is not being edited")
+        }
+        typing.selectAll(nil)
+        typing.insertText("50", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try require(slider.doubleValue == 30, "\(tag) typing alone moved the slider to \(slider.doubleValue)")
         guard let apply = buttons(sheet.view).first(where: { $0.keyEquivalent == "\r" }) else {
             throw ProbeFailure(description: "\(tag) no Apply button")
         }
@@ -71,7 +125,22 @@ private func verifyFadeSheet(depth: Int) throws {
         try pumpUntil({ document.doc !== inverted && sheet.view.window?.isVisible != true
                         && !BackgroundWork.occupied && DocumentJobs.active == nil }, seconds: 60)
     }
+    // The closed sheet, while something still holds it, keeps no preview reservation: Apply
+    // ends the Opacity field's editing before `closePreview()`, which releases the preview that
+    // edit requested.
+    try withExtendedLifetime(opened) {
+        do {
+            try pumpUntil({ SelectionWorkBudget.scratchBytes <= reserved }, seconds: 10)
+        } catch {
+            let left = SelectionWorkBudget.scratchBytes
+            throw ProbeFailure(description: "\(tag) the closed sheet still holds "
+                + "\(left > reserved ? left - reserved : 0) B of preview reservations")
+        }
+    }
     try require(canvas.previewImage == nil, "\(tag) Apply leaves no preview")
+    let applied = recorded.first?.arguments["opacity"] as? Double
+    try require(applied == 0.5, "\(tag) Apply fades at the 50 typed without Return: recorded "
+                + "\(applied.map { String($0) } ?? "nothing")")
     try require(document.history.entries.count == entries
                 && document.undoManager?.undoActionName == "Fade Invert",
                 "\(tag) one \"Fade Invert\" step in place of Invert: "
@@ -102,7 +171,8 @@ private func verifyFadeSheet(depth: Int) throws {
     try require(fadeItem(controller).0, "\(tag) the second Invert is fadeable")
     _ = try select(document, side: 40)
     try require(!fadeItem(controller).0, "\(tag) a selection change makes Fade unavailable")
-    print("PASS: \(tag) Fade Invert at 50 % previews, replaces the step, records `fade` and undoes")
+    print("PASS: \(tag) Fade Invert previews, applies at the 50 % typed without Return, "
+          + "replaces the step, records `fade` and undoes")
 }
 
 /// At 32 bits the Mode popup offers only what a float document admits.

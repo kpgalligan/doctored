@@ -728,11 +728,15 @@ do {
         ("precision reply modes", verifyPrecisionReplyModes),
         // Image ▸ Apply Image…'s Scale and Offset typed without Return and applied.
         ("apply image typed scale", verifyApplyImageTypedScale),
-        // Previews during a stream of requests (preview_drags.swift), previews kept through
-        // Apply (preview_through_apply.swift), and the sheet card's title and height
-        // (sheet_chrome.swift).
+        // Previews during a stream of requests (preview_drags.swift; at 16 and 32 bits,
+        // precision_preview_drags.swift), previews kept through Apply and a new layer's row at
+        // the sheet's dismissal (preview_through_apply.swift), and the sheet card's title and
+        // height (sheet_chrome.swift).
         ("preview renderer throttle", verifyPreviewRendererThrottle),
         ("adjustment preview drag", verifyAdjustmentPreviewDrag),
+        ("staged preview drag", verifyStagedPreviewDrag),
+        ("precision adjustment drag", verifyPrecisionAdjustmentDrag),
+        ("adjustment layer row at dismiss", verifyAdjustmentLayerRowAtDismiss),
         ("view exposure drag", verifyViewExposureDrag),
         ("preview kept through apply", verifyPreviewKeptThroughApply),
         ("sheet window titles", verifySheetWindowTitles),

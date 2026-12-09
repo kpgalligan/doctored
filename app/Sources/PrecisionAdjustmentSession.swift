@@ -63,13 +63,16 @@ final class PrecisionAdjustmentSession {
                 self.previewStatus.stringValue = error.localizedDescription
             }
         }
-        // A proxy is smaller than the canvas, so the Color Samplers read "—"
-        // (no projection) until the exact stage restores their readings.
+        // A proxy, or an older request's exact shown as an interim while a newer one is
+        // computed (`StagedPreview`): the Color Samplers read "—" (no projection) until the
+        // current exact restores their readings, and no status is set. A Levels/Curves interim
+        // takes its own After frame and ⌥ marking: exacts run one at a time, each delivered
+        // before the next is planned, so the frame `present` takes is that exact's own.
         renderer.onProxy = { [weak self] image in
             guard let self, !self.finished, let document = self.document,
                   (try? self.capture.requireCurrent(document)) != nil else { return }
             self.canvas?.previewPrecisionSource = nil
-            self.canvas?.previewImage = image
+            if let feedback = self.feedback { feedback.present(image, on: self.canvas) } else { self.canvas?.previewImage = image }
         }
     }
 
@@ -189,11 +192,12 @@ final class PrecisionAdjustmentSession {
         generation &+= 1
         let generation = generation
         latestProxy = nil
-        control?.cancel()
-        renderer.cancelCompute?()
         // The previous request is superseded even if this one is refused, so
         // its pending proxy or exact cannot land over the refusal status, and
         // its not-yet-run closures (and their reservations) are released now.
+        // An exact in flight is not cancelled here: it lands as an interim,
+        // unless the requests rest first or a newer picture outranks it
+        // (`StagedPreview`), so a drag shows results while it lasts.
         renderer.supersede()
         do {
             try capture.requireCurrent(document)
@@ -274,8 +278,9 @@ final class PrecisionAdjustmentSession {
                         failure.set(generation: generation, message: nil)
                         return image
                     }
-                    // The display stage polls its own control, which the next
-                    // request and `cancel()` cancel with the compute's.
+                    // The display stage polls its own control, which
+                    // `StagedPreview`'s rest and outranked rules and `cancel()`
+                    // cancel with the compute's.
                     let prepared = PreparedDocumentEdit(facade, control: displayControl)
                     guard !displayControl.isCancelled, !token.isCancelled else { return nil }
                     if !cmyk, let box, let projection = prepared.precisionProjection { box.set(Self.afterFrame(projection, facade: facade)) }

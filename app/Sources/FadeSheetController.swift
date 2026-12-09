@@ -26,6 +26,12 @@ final class FadeSheetController: NSViewController {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let renderer = PreviewRenderer()
     private var previewControl: RasterJobControl?
+    /// Set by Apply and Cancel. The Opacity field, still editing after Cancel,
+    /// ends editing as the sheet closes and sends its action; a request then
+    /// would reserve a typed preview's scratch and keep it in `cancelCompute`
+    /// for as long as AppKit keeps this controller, so a closed sheet requests
+    /// nothing.
+    private var closed = false
 
     init(editor: EditorViewController, candidate: FadeCandidate) {
         self.editor = editor
@@ -115,6 +121,7 @@ final class FadeSheetController: NSViewController {
     /// The canvas shows the faded result; nil (the document as it is) when
     /// the fade changes nothing.
     private func requestPreview() {
+        guard !closed else { return }
         status.stringValue = ""
         let inputs = self.inputs, mode = self.mode, opacity = self.opacity
         let after = candidate.after
@@ -166,6 +173,7 @@ final class FadeSheetController: NSViewController {
     }
 
     private func closePreview() {
+        closed = true
         previewControl?.cancel()
         previewControl = nil
         renderer.cancel()
@@ -173,6 +181,10 @@ final class FadeSheetController: NSViewController {
     }
 
     @objc private func applyClicked(_ sender: Any?) {
+        // A value typed into the Opacity field without Return reaches the
+        // slider (`fieldChanged`) before Apply reads it; the preview that
+        // edit requests is released by `closePreview()`.
+        view.window?.makeFirstResponder(nil)
         let mode = self.mode, opacity = self.opacity
         closePreview()
         dismiss(self)

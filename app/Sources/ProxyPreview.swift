@@ -3,8 +3,12 @@ import AppKit
 // This file holds `ProxyScale` (over 4 MP, or a costlier kernel's own `minCanvasPixels`, such as
 // Depth Blur's 1 MP: `k = ceil(sqrt(W·H / 262,144))`, proxy `W/k × H/k`),
 // `StagedPreview` (a proxy and an exact `PreviewRenderer` under one generation counter: the proxy
-// runs first, its generation's exact is queued only once it lands, any older delivery is dropped,
-// `lateProxy` serves a source that arrived after the request), `ProxySourceLoader` (built once per
+// runs first, its generation's exact is queued only once it lands, an older generation's landing
+// is an interim through `onProxy` while the current request stands, its exact has not landed and
+// nothing newer was shown, an exact in flight is cancelled once the requests rest on a held exact
+// or a newer picture outranks it, `lateProxy` serves a source that arrived after the request),
+// `AdjustmentInterim` (the reduced picture an 8-bit adjustment drag shows: the composed stack at
+// `ProxyScale`'s divisor, or the same op on a reduced capture), `ProxySourceLoader` (built once per
 // sheet or gesture off main, published on main through a lock-guarded slot, so a released or
 // `discard()`ed loader's product is freed when the build returns), `ByteFilterPreview` (8 bits: the
 // proxy on `OperationCapture.proxy`, then the exact under a fresh single-use `RasterJobControl` the
@@ -24,8 +28,9 @@ import AppKit
 
 // Staged, cancellable slider-filter previews. A heavy filter sheet on a
 // large canvas first shows a downscaled PROXY of its result, then the exact
-// full-resolution preview; every superseded exact render is cancelled. Apply
-// never sees a proxy: commits run the full-resolution kernel exactly as before.
+// full-resolution preview; a superseded exact is cancelled (8 bits, per
+// request) or lands as an interim (`StagedPreview`'s rules). Apply never sees
+// a proxy or an interim: commits run the full-resolution kernel exactly as before.
 // The decisions and the before/after latency are in
 // designs/phase-9f-selected-tone-status.md.
 
@@ -67,13 +72,26 @@ private final class GenerationBox {
 }
 
 /// Two `PreviewRenderer`s — a proxy queue and an exact queue — under one
-/// generation counter. Each request bumps the generation and any delivery from
-/// an older one is dropped, so a stale render never replaces a newer one. The
-/// proxy runs first; that generation's exact is queued only once its proxy has
-/// landed, so while a slider drags only proxies run. A nil proxy is not shown
-/// and its exact still runs; a proxy that lands after its generation's exact is
-/// dropped. A closure whose generation is already superseded when the queue
-/// reaches it returns nil without running.
+/// generation counter. Each request bumps the generation. The proxy runs first;
+/// that generation's exact is queued only once its proxy has landed, so while a
+/// slider drags only proxies run. A nil proxy is not shown and its exact still
+/// runs; a proxy that lands after its generation's exact is dropped. A closure
+/// whose generation is already superseded when the queue reaches it returns nil
+/// without running. The queues' `maxWait` deadline survives `supersede()`, so a
+/// drag starts a stage while it lasts.
+///
+/// INTERIMS: an older generation's landed proxy, or its non-nil exact, is shown
+/// through `onProxy` while the current generation's request stands (made, and
+/// not superseded, cancelled or refused), its exact has not landed, and the
+/// landing is newer than the last picture shown (by generation; at an equal
+/// one an exact beats a proxy). A stale render never replaces a newer one, and
+/// a stale landing never queues an exact. At rest the last delivery is the
+/// current generation's exact.
+///
+/// An exact in flight is not cancelled by a request; it is cancelled (once,
+/// through `cancelCompute`) when the requests rest for `debounceDelay` while a
+/// held `makeExact` waits on it, so the newest exact starts, and when a newer
+/// picture is about to be shown through `onProxy`, which it could never follow.
 final class StagedPreview {
     private let proxyRenderer = PreviewRenderer()
     private let exactRenderer = PreviewRenderer()
@@ -87,10 +105,22 @@ final class StagedPreview {
     /// that generation's proxy is still to be delivered.
     private var heldMakeExact: (() -> (() -> CGImage?)?)?
     private var proxyPending = false
+    /// The current generation's request stands: an older landing may be an interim.
+    private var showsInterims = false
+    /// The last picture delivered through `onProxy` or `onRender`.
+    private var shown: (generation: UInt64, exact: Bool) = (0, false)
+    /// The generation of the exact last queued; nil once the exact in flight
+    /// was cancelled, so it is never cancelled twice. Written on main when the
+    /// exact is queued (`exactDelivery` names it only once it starts).
+    private var exactQueued: UInt64?
+    /// The rest rule's timer, re-armed by every request.
+    private var restTimer: Timer?
 
     /// The exact stage, as `PreviewRenderer.onRender`, current generation only.
     var onRender: ((CGImage?) -> Void)?
-    /// The proxy stage, current generation only.
+    /// Every picture that is not the current generation's exact: that
+    /// generation's proxy, or an older generation's landed proxy or exact shown
+    /// as an interim (the class doc's rule). The name predates the interims.
     var onProxy: ((CGImage) -> Void)?
     /// Forwarded as the exact `PreviewRenderer.cancelCompute`.
     var cancelCompute: (() -> Void)? {
@@ -104,14 +134,16 @@ final class StagedPreview {
         exactRenderer.onIdle = { [weak self] in self?.runHeldMakeExact() }
     }
 
+    deinit {
+        restTimer?.invalidate()
+    }
+
     func request(_ exact: @escaping () -> CGImage?) {
         request(proxy: nil, exact: exact)
     }
 
     func request(proxy: (() -> CGImage?)?, exact: @escaping () -> CGImage?) {
-        generation &+= 1
-        latest.set(generation)
-        exactLanded = false
+        begin()
         heldMakeExact = nil
         proxyPending = false
         guard let proxy else {
@@ -127,13 +159,12 @@ final class StagedPreview {
     /// runs on main once this generation's proxy has been delivered (at once
     /// when proxy is nil) AND the exact renderer is idle, only if the
     /// generation is still current; its non-nil result is queued as this
-    /// generation's exact, nil queues nothing. A newer request, `supersede()`
-    /// or `cancel()` drops a not-yet-run makeExact, so a superseded exact has
-    /// returned before the next one is planned and reserved.
+    /// generation's exact, nil (a refusal) queues nothing and shows no interim
+    /// afterwards. A newer request, `supersede()` or `cancel()` drops a
+    /// not-yet-run makeExact, so a superseded exact has returned before the
+    /// next one is planned and reserved.
     func request(proxy: (() -> CGImage?)?, makeExact: @escaping () -> (() -> CGImage?)?) {
-        generation &+= 1
-        latest.set(generation)
-        exactLanded = false
+        begin()
         heldExact = nil
         heldMakeExact = makeExact
         proxyPending = proxy != nil
@@ -149,22 +180,29 @@ final class StagedPreview {
     }
 
     /// Ends the current generation without starting another: anything still
-    /// queued or in flight for it is dropped on delivery, and its held exact
-    /// never runs (releasing what it retains). Called before a request is
-    /// planned, so one refused before it reaches `request` shows nothing stale.
+    /// queued for it is dropped, its held exact never runs (releasing what it
+    /// retains), and no interim is shown until the next request. A render in
+    /// flight finishes and may land as that request's interim; the queues'
+    /// deadline is kept. Called before a request is planned, so one refused
+    /// before it reaches `request` shows nothing stale.
     func supersede() {
         generation &+= 1
         latest.set(generation)
+        showsInterims = false
         heldExact = nil
         heldMakeExact = nil
-        proxyRenderer.dropPending()
-        exactRenderer.dropPending()
+        proxyRenderer.dropPending(keepingDeadline: true)
+        exactRenderer.dropPending(keepingDeadline: true)
     }
 
     /// Also drops a held, not-yet-queued exact closure (and what it retains).
     func cancel() {
         heldExact = nil
         heldMakeExact = nil
+        showsInterims = false
+        exactQueued = nil
+        restTimer?.invalidate()
+        restTimer = nil
         proxyRenderer.cancel()
         exactRenderer.cancel()
     }
@@ -175,10 +213,42 @@ final class StagedPreview {
         exactRenderer.waitUntilIdle()
     }
 
+    /// A new generation whose request stands, and the rest rule re-armed.
+    private func begin() {
+        generation &+= 1
+        latest.set(generation)
+        exactLanded = false
+        showsInterims = true
+        restTimer?.invalidate()
+        let timer = Timer(timeInterval: PreviewRenderer.debounceDelay, repeats: false) { [weak self] _ in
+            self?.rested()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
+    }
+
+    /// The rest rule: the requests rested while the current generation's
+    /// `makeExact` waits on an older exact in flight, so that exact is
+    /// cancelled and the newest one is planned as soon as it returns.
+    private func rested() {
+        restTimer = nil
+        guard heldMakeExact != nil, exactRenderer.isRendering else { return }
+        cancelExactInFlight()
+    }
+
+    /// Cancels the exact in flight once (`exactQueued` nil means it already
+    /// was). A nil `cancelCompute` (`ByteFilterPreview`, which cancels its own
+    /// control per request) makes this a no-op.
+    private func cancelExactInFlight() {
+        guard exactQueued != nil else { return }
+        exactQueued = nil
+        exactRenderer.cancelCompute?()
+    }
+
     private func runHeldMakeExact() {
         guard !proxyPending, !exactRenderer.isRendering, let make = heldMakeExact else { return }
         heldMakeExact = nil
-        if let exact = make() { queueExact(exact) }
+        if let exact = make() { queueExact(exact) } else { showsInterims = false }
     }
 
     private func queueProxy(_ proxy: @escaping () -> CGImage?) {
@@ -191,15 +261,40 @@ final class StagedPreview {
 
     private func queueExact(_ exact: @escaping () -> CGImage?) {
         let generation = generation, delivery = exactDelivery, latest = latest
+        exactQueued = generation
         exactRenderer.request {
             delivery.set(generation)
             return latest.value == generation ? exact() : nil
         }
     }
 
+    /// Every `onProxy` delivery. The outranked rule first: an exact in flight
+    /// older than this picture (`exactQueued` below its generation) could
+    /// never be shown after it, so it is cancelled before the delivery.
+    private func showProxy(_ image: CGImage, generation landed: UInt64, exact: Bool) {
+        if exactRenderer.isRendering, let queued = exactQueued, queued < landed {
+            cancelExactInFlight()
+        }
+        shown = (landed, exact)
+        onProxy?(image)
+    }
+
+    /// An older generation's landing: shown as an interim under the class
+    /// doc's rule, or dropped.
+    private func showInterim(_ image: CGImage?, generation landed: UInt64, exact: Bool) {
+        guard let image, showsInterims, !exactLanded,
+              landed > shown.generation || (landed == shown.generation && exact && !shown.exact)
+        else { return }
+        showProxy(image, generation: landed, exact: exact)
+    }
+
     private func proxyLanded(_ image: CGImage?) {
-        guard proxyDelivery.value == generation else { return }
-        if let image, !exactLanded { onProxy?(image) }
+        let landed = proxyDelivery.value
+        guard landed == generation else {
+            showInterim(image, generation: landed, exact: false)
+            return
+        }
+        if let image, !exactLanded { showProxy(image, generation: landed, exact: false) }
         if let exact = heldExact {
             heldExact = nil
             queueExact(exact)
@@ -209,9 +304,62 @@ final class StagedPreview {
     }
 
     private func exactArrived(_ image: CGImage?) {
-        guard exactDelivery.value == generation else { return }
+        let landed = exactDelivery.value
+        guard landed == generation else {
+            showInterim(image, generation: landed, exact: true)
+            return
+        }
         exactLanded = true
+        shown = (landed, true)
         onRender?(image)
+    }
+}
+
+/// The reduced picture an 8-bit adjustment drag shows before its full render
+/// (`PreviewRenderer`'s interim): a new or edited adjustment layer's stack
+/// through the regional compositor at `ProxyScale`'s divisor, or a destructive
+/// adjustment's op on a reduced capture. Apply never sees one: the full render
+/// at rest is the op Apply commits.
+enum AdjustmentInterim {
+    /// `ProxyScale`'s divisor for `doc`'s canvas; nil for a high-depth
+    /// document or one at or below `ProxyScale.minCanvasPixels`, which
+    /// previews at full size only.
+    static func divisor(for doc: RasterDocument?) -> Int? {
+        guard let doc, !doc.isHighDepth else { return nil }
+        return ProxyScale(width: doc.width, height: doc.height)?.divisor
+    }
+
+    /// `doc`'s whole canvas through the regional compositor at `divisor` (a
+    /// preview only). A stack the core does not evaluate regionally refuses by
+    /// name, and then the full flattened image is answered instead, so the
+    /// interim is never nil for a document the full path renders.
+    static func composite(_ doc: RasterDocument?, divisor: Int, maxOutputBytes: UInt64) -> RasterImage? {
+        guard let doc else { return nil }
+        let region = RegionRenderRequest(x: 0, y: 0, width: doc.width, height: doc.height,
+                                         previewDivisor: divisor)
+        if let reduced = try? doc.renderRegion(region, maxOutputBytes: maxOutputBytes) { return reduced }
+        return doc.flattened()
+    }
+
+    /// A destructive sheet's reduced capture (`OperationCapture.proxy`), built
+    /// once off main; nil at or below `ProxyScale.minCanvasPixels`.
+    static func reducedCapture(of capture: OperationCapture?) -> ProxySourceLoader<OperationCapture>? {
+        guard let capture, !capture.doc.isHighDepth,
+              let scale = ProxyScale(width: capture.doc.width, height: capture.doc.height)
+        else { return nil }
+        return ProxySourceLoader(build: { try capture.proxy(scale) }, onReady: {})
+    }
+
+    /// `params` on a capture `factor` times smaller: Shadows/Highlights'
+    /// `radius` is divided by it, so the interim looks like the full-size
+    /// result; every other value is kept.
+    static func reducedParams(_ params: [String: Any], op: AdjustmentLayerOp,
+                              factor: Double) -> [String: Any] {
+        guard op == .shadowsHighlights, factor > 0,
+              let radius = (params["radius"] as? NSNumber)?.doubleValue else { return params }
+        var reduced = params
+        reduced["radius"] = radius / factor
+        return reduced
     }
 }
 

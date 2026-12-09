@@ -133,8 +133,9 @@ masks, colour planes and channels, selection-scoped, recorded, ⌃F-repeatable, 
 - The calibration, memory-gate and drive tables are in the archived original.
 
 ## Staged, cancellable slider previews (2026-10-02)
-The heavy slider-filter sheets show a downscaled **proxy** first, then the exact full-resolution preview, and every
-superseded exact render is **cancelled**, at 8 and 16 bits. Apply and MCP `apply_filter` never see a proxy.
+The heavy slider-filter sheets show a downscaled **proxy** first, then the exact full-resolution preview. A
+superseded exact render is **cancelled** per request at 8 bits; at 16 and 32 bits it lands as an interim unless
+the rest or outranked rule cancels it (Ordering, below). Apply and MCP `apply_filter` never see a proxy.
 - **The `dr_image_filter_op` fold.** `dr_image_filter_op` dispatches seven ops: `box_blur`, `surface_blur`, `add_grain`,
   `unsharp_mask`, `high_pass`, `dust_and_scratches`, `reduce_noise`. The four photographic byte exports are
   deleted end to end. Parameters go through `SelectedFilter::parse`, so keys, ranges and defaults are the 16-bit
@@ -144,9 +145,10 @@ superseded exact render is **cancelled**, at 8 and 16 bits. Apply and MCP `apply
   became the op `blur` (below).
 - **Cancellation.** At 8 bits `dr_image_filter_op` takes an optional single-use `control` (`DrJobControl`): each
   exact preview gets a fresh one and the next request cancels it. A cancel answers "operation cancelled";
-  controlled output equals uncontrolled (`core/tests/filter_preview_cancel.rs`). At 16 bits
-  `PrecisionAdjustmentSession.requestEdit` already cancelled. The 8-bit Gaussian preview is now cancelled the
-  same way (`dr_image_filter_op` `blur`).
+  controlled output equals uncontrolled (`core/tests/filter_preview_cancel.rs`). At 16 and 32 bits
+  `PrecisionAdjustmentSession` cancels no exact per request; `StagedPreview` cancels one in flight by the rest
+  and outranked rules (Ordering, below). The 8-bit Gaussian preview is cancelled the same way as the other 8-bit
+  ops (`dr_image_filter_op` `blur`).
 - **Proxy scale.** Only above 4,194,304 px (Depth Blur's sheet above 1,048,576, `DepthBlurRun.proxyMinCanvasPixels`:
   its exact stage runs two full-resolution guided-filter passes and a disc that grows with the long side, so a
   3–4 MP photo needs a proxy too): `k = ceil(sqrt(W·H / 262,144))`, the proxy `W/k × H/k`, the factor
@@ -156,9 +158,16 @@ superseded exact render is **cancelled**, at 8 and 16 bits. Apply and MCP `apply
 - **Which sheets.** Those seven get a proxy; Add Grain, Add Noise, Pixelate, Hue Rotate, Threshold and Posterize
   do not. Every `SliderSheetController` sheet gets the generation filter. No proxy at 32-bit float, on 16-bit
   scalar targets or in Quick Mask; tone sheets are out of scope.
-- **Ordering** (`StagedPreview`, `ProxyPreview.swift`). Each request bumps a generation and older deliveries are
-  dropped. A generation's exact is queued only once its proxy has landed, so a drag runs proxies only. Proxy
-  sources are built once per sheet off main (`ProxySourceLoader`). Color Samplers read "—" under a proxy.
+- **Ordering** (`StagedPreview`, `ProxyPreview.swift`). Each request bumps a generation; a generation's exact is
+  queued only once its proxy has landed, so a drag runs proxies only. An older generation's landed proxy or
+  exact is an interim through `onProxy` while the current request stands (not superseded, cancelled or
+  refused), its exact has not landed and it is newer than the last picture shown; it sets no status and no
+  sampler projection. An exact in flight is not cancelled per request: it is cancelled when the requests rest
+  for the debounce while a held exact waits on it, or when a newer picture is about to be shown. The queues'
+  `maxWait` deadline survives `supersede()`, so 16- and 32-bit adjustment drags (both precision sessions) show
+  results while they last. 8-bit Levels, Curves, the destructive adjustments and the adjustment-layer sheets
+  show a reduced interim during a drag (`AdjustmentInterim`) and the full render at rest. Proxy sources are
+  built once per sheet off main (`ProxySourceLoader`). Color Samplers read "—" under a proxy or interim.
 - Typed geometry previews are not covered here; a 16-bit ⌘T or Crop straighten has its own reduced-resolution
   preview (`GeometryProxyPreview.swift`, under Open items).
 - The before/after latency table is in the archived original (24 MP 8-bit Surface Blur: first visible update

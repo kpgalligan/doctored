@@ -38,11 +38,15 @@ enum AdjustmentSheetMode {
 /// `AdjustmentLayerSheetController`'s: handles captured in `init` (so an
 /// agent edit mid-sheet cannot move the ground under the preview), a
 /// `PreviewRenderer` debounced with a maximum wait (so a drag still renders;
-/// an 8-bit layer's create and edit previews show a reduced render of the
-/// same stack while it lasts) whose closures capture VALUES only, first paint
-/// in `viewDidAppear` behind `didRequestInitialPreview`, and the fixed
-/// teardown `renderer.cancel()` → `dismiss(self)` → commit, the preview kept
-/// until the publication replaces it and cleared when nothing was published.
+/// at 8 bits a large canvas shows a reduced interim while it lasts — a layer's
+/// create and edit previews the same stack at `ProxyScale`'s divisor, a
+/// destructive one the same op on a reduced capture — and the full render at
+/// rest) whose closures capture VALUES only, first paint in `viewDidAppear`
+/// behind `didRequestInitialPreview`, and the fixed teardown `renderer.cancel()`
+/// → `dismiss(self)` → commit, except that a NEW layer commits before the sheet
+/// is dismissed (so the Layers panel lists its row as the sheet closes), the
+/// preview kept until the publication replaces it and cleared when nothing was
+/// published.
 class AdjustmentSheet: NSViewController {
     let op: AdjustmentLayerOp
     let document: ImageDocument
@@ -83,6 +87,9 @@ class AdjustmentSheet: NSViewController {
     /// The 8-bit create and edit previews' reduced-render divisor
     /// (`ProxyScale`'s), nil where the sheet previews at full size only.
     private let interimDivisor: Int?
+    /// The 8-bit destructive preview's reduced capture, nil where the sheet
+    /// previews at full size only (`AdjustmentInterim.reducedCapture`).
+    private let reducedCapture: ProxySourceLoader<OperationCapture>?
     private var didRequestInitialPreview = false
     /// Retained so a row's closure outlives the call that built it —
     /// AppKit targets are unowned.
@@ -151,11 +158,8 @@ class AdjustmentSheet: NSViewController {
         precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: mode)
         let flattensStack: Bool
         if case .destructive = mode { flattensStack = false } else { flattensStack = true }
-        if precisionSession == nil, flattensStack, let base = baseDoc, !base.isHighDepth {
-            interimDivisor = ProxyScale(width: base.width, height: base.height)?.divisor
-        } else {
-            interimDivisor = nil
-        }
+        interimDivisor = precisionSession == nil && flattensStack ? AdjustmentInterim.divisor(for: baseDoc) : nil
+        reducedCapture = precisionSession == nil ? AdjustmentInterim.reducedCapture(of: capture) : nil
         super.init(nibName: nil, bundle: nil)
         renderer.onRender = { [weak self] cgImage in
             self?.canvas?.previewImage = cgImage
@@ -502,9 +506,7 @@ class AdjustmentSheet: NSViewController {
         case .destructive:
             guard let capture = capture else { return }
             let operation = destructiveOperation(capture: capture, params: params)
-            renderer.request {
-                capture.preview(operation)
-            }
+            renderer.request({ capture.preview(operation) }, interim: reducedInterim(capture, params))
         case .create(let selection):
             guard let meta = metaJSON(params) else { return }
             let above = aboveIndex
@@ -528,21 +530,22 @@ class AdjustmentSheet: NSViewController {
     private func interim(_ compose: @escaping () -> RasterDocument?) -> (() -> CGImage?)? {
         guard let divisor = interimDivisor else { return nil }
         let limit = RasterResources.shared.workingLimit
-        return { Self.interimPreview(compose(), divisor: divisor, maxOutputBytes: limit) }
+        return {
+            guard let doc = compose() else { return nil }
+            return AdjustmentInterim.composite(doc, divisor: divisor, maxOutputBytes: limit)?
+                .makeCGImage(in: doc.colorSpace)
+        }
     }
 
-    /// `doc`'s whole canvas through the regional compositor at `divisor` (a preview only). A
-    /// stack the core does not evaluate regionally refuses by name, and then the full flattened
-    /// image is shown instead, so the interim is never nil for a document the full path renders.
-    private static func interimPreview(_ doc: RasterDocument?, divisor: Int,
-                                       maxOutputBytes: UInt64) -> CGImage? {
-        guard let doc else { return nil }
-        let region = RegionRenderRequest(x: 0, y: 0, width: doc.width, height: doc.height,
-                                         previewDivisor: divisor)
-        if let reduced = try? doc.renderRegion(region, maxOutputBytes: maxOutputBytes) {
-            return reduced.makeCGImage(in: doc.colorSpace)
-        }
-        return doc.flattened()?.makeCGImage(in: doc.colorSpace)
+    /// A destructive drag's interim: the same op on the reduced capture, once it is built; nil
+    /// before then and where the sheet previews at full size only.
+    private func reducedInterim(_ capture: OperationCapture,
+                                _ params: [String: Any]) -> (() -> CGImage?)? {
+        guard let proxy = reducedCapture?.source else { return nil }
+        let factor = Double(capture.doc.width) / Double(proxy.doc.width)
+        let operation = destructiveOperation(
+            capture: proxy, params: AdjustmentInterim.reducedParams(params, op: op, factor: factor))
+        return { proxy.preview(operation) }
     }
 
     @objc private func applyClicked(_ sender: Any?) {
@@ -557,8 +560,6 @@ class AdjustmentSheet: NSViewController {
             return
         }
         let params = evaluatedParams()
-        let operation = capture.map { destructiveOperation(capture: $0, params: params) }
-        let record = destructiveRecord(params: params, target: capture?.agentTarget ?? "layer")
         renderer.cancel()
         // A destructive apply and a new or edited adjustment layer publish synchronously, at
         // every depth, and the publication swaps the canvas's image and clears this preview in
@@ -569,13 +570,31 @@ class AdjustmentSheet: NSViewController {
         // clears it here only when nothing was published.
         let docBeforeApply = document.doc
         defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
+        // A NEW layer publishes before the sheet is dismissed: the publication (the composite,
+        // or the 16-bit display preparation) runs on main and the Layers panel reloads on its
+        // notification, so dismissed first, the sheet was gone while the panel still showed the
+        // old stack. Every exit of the commit, a refusal included, then dismisses. A destructive
+        // apply and a layer edit keep dismissing first.
+        if case .create = mode {
+            commit(params)
+            dismiss(self)
+            return
+        }
         dismiss(self)
+        commit(params)
+    }
+
+    /// What Apply publishes: the precision session's commit at high depth, else the 8-bit arm
+    /// of the mode.
+    private func commit(_ params: [String: Any]) {
         if let precisionSession { precisionSession.commit(op: op, params: params, onCommitted: onCommitted); return }
         switch mode {
         case .destructive:
             // The DESTRUCTIVE half of an adjustment is `apply_filter` with
             // the op's own name as the filter and its parameters in `params`
             // — the same shape `applyingAdjustment` takes.
+            let operation = capture.map { destructiveOperation(capture: $0, params: params) }
+            let record = destructiveRecord(params: params, target: capture?.agentTarget ?? "layer")
             document.applyCapturedOperation(capture, op.displayName, record: record) {
                 operation?($0)
             }
@@ -584,8 +603,8 @@ class AdjustmentSheet: NSViewController {
                 NSSound.beep()
                 return
             }
-            // The revision guard above keeps the preview's document and
-            // colour profile current; use its captured insertion point too.
+            // `applyClicked`'s revision guard keeps the preview's document
+            // and colour profile current; use its captured insertion point too.
             let below = aboveIndex
             let before = document.doc
             let layerName = before?.unusedLayerName(op.displayName) ?? op.displayName

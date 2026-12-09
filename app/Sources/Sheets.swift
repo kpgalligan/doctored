@@ -983,6 +983,8 @@ final class AdjustmentLayerSheetController: NSViewController {
     private let aboveIndex: Int
     private let renderer = PreviewRenderer()
     private let precisionSession: PrecisionAdjustmentSession?
+    /// The 8-bit drag's reduced-interim divisor (`AdjustmentInterim`), nil at full size only.
+    private let interimDivisor: Int?
     private var sliders: [NSSlider] = []
     private var valueLabels: [NSTextField] = []
     private var didRequestInitialPreview = false
@@ -1003,6 +1005,7 @@ final class AdjustmentLayerSheetController: NSViewController {
         self.baseDoc = document.doc
         self.aboveIndex = document.activeLayerIndex
         precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: AdjustmentSheetMode.from(mode))
+        interimDivisor = precisionSession == nil ? AdjustmentInterim.divisor(for: baseDoc) : nil
         super.init(nibName: nil, bundle: nil)
         renderer.onRender = { [weak self] cgImage in
             self?.feedback.present(cgImage, on: self?.canvas)
@@ -1116,17 +1119,21 @@ final class AdjustmentLayerSheetController: NSViewController {
         let mode = mode
         let above = aboveIndex
         let name = op.displayName
-        renderer.request {
-            let previewDoc: RasterDocument?
+        let compose: () -> RasterDocument? = {
             switch mode {
             case .create(let selection):
-                previewDoc = baseDoc.addingAdjustmentLayer(
-                    active: above, name: name, meta: meta, selection: selection)
+                return baseDoc.addingAdjustmentLayer(active: above, name: name, meta: meta, selection: selection)
             case .edit(let idx, _):
-                previewDoc = baseDoc.withLayerMeta(idx, meta)
+                return baseDoc.withLayerMeta(idx, meta)
             }
-            return ToneSheetFeedback.byteFrame(previewDoc?.flattened(), colorSpace: baseDoc.colorSpace, clip: clip, box: box)
         }
+        let limit = RasterResources.shared.workingLimit
+        renderer.request({
+            ToneSheetFeedback.byteFrame(compose()?.flattened(), colorSpace: baseDoc.colorSpace, clip: clip, box: box)
+        }, interim: interimDivisor.map { divisor in {
+            ToneSheetFeedback.byteFrame(AdjustmentInterim.composite(compose(), divisor: divisor, maxOutputBytes: limit),
+                                        colorSpace: baseDoc.colorSpace, clip: clip, box: box)
+        } })
     }
 
     @objc private func sliderChanged(_ sender: Any?) {
@@ -1152,10 +1159,16 @@ final class AdjustmentLayerSheetController: NSViewController {
         guard fineControls?.accept() != false else { return }
         let values = mappedValues()
         renderer.cancel()
-        // The preview stays up until the publication replaces it (`AdjustmentSheet`'s rule).
+        // The preview stays up until the publication replaces it, and a new layer publishes
+        // before the sheet is dismissed (`AdjustmentSheet`'s rules).
         let docBeforeApply = document.doc
         defer { if document.doc === docBeforeApply { canvas?.previewImage = nil } }
+        if case .create = mode { commit(values); dismiss(self); return }
         dismiss(self)
+        commit(values)
+    }
+
+    private func commit(_ values: [Double]) {
         if let precisionSession { precisionSession.commit(meta: metaJSON(values), onCommitted: onCommitted); return }
         guard let meta = metaJSON(values) else {
             NSSound.beep()

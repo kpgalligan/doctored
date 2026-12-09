@@ -7,8 +7,10 @@ import AppKit
 // controls and presses its own Apply, with a recorder on the canvas's preview hook that still
 // calls the editor's closure. Two guards: an unchanged Levels layer edit clears the preview and
 // publishes nothing, and a high-depth Levels on a layer mask (the scalar preview session)
-// changed once and cancelled at once delivers no preview after Cancel. Private controls are
-// read by reflection, so the file names no product API made for it.
+// changed once and cancelled at once delivers no preview after Cancel. "adjustment layer row at
+// dismiss": a new adjustment layer publishes while its sheet is still attached, and when the
+// sheet ends the Layers panel already lists the new layer as its selected row. Private controls
+// are read by reflection, so the file names no product API made for it.
 
 /// A case's failed checks, collected so one run names every one of them.
 private final class KeptFindings {
@@ -318,4 +320,80 @@ func verifyPreviewKeptThroughApply() throws {
         + "to Profile, Evaluation and Layer Style keep the preview until the publication and "
         + "leave none; an unchanged Levels edit clears it and publishes nothing; a 16-bit mask "
         + "Levels cancelled at once delivers nothing after Cancel")
+}
+
+/// One "adjustment layer row at dismiss" row: a fresh 160 × 120 document at `depth`, the
+/// new-layer sheet `open` brings up, then `keptApply` with two recorders: at the publication's
+/// non-live image notification the sheet's window must still be the editor window's attached
+/// sheet, and when that sheet ends the Layers panel must list the new layer (index 1, above the
+/// fixture's one layer) as its selected row.
+private func keptRowAtDismiss(_ row: String, depth: Int, _ findings: KeptFindings,
+                              open: (EditorViewController) -> Void) throws {
+    let document = depth == 8
+        ? try fixture(width: 160, height: 120) : try precisionFixture(width: 160, height: 120)
+    defer { document.close() }
+    let controller = try editor(document)
+    guard let window = controller.view.window else {
+        throw ProbeFailure(description: "\(row): no editor window")
+    }
+    let sheet = try keptOpen(controller, NSViewController.self, row) { open(controller) }
+    let sheetWindow = sheet.view.window
+    let before = document.doc
+    var attachedAtPublication: Bool?
+    var rowAtEnd: String?
+    let center = NotificationCenter.default
+    let published = center.addObserver(forName: .imageDocumentImageDidChange, object: document,
+                                       queue: nil) { note in
+        guard attachedAtPublication == nil, document.doc !== before,
+              (note.userInfo?["isLive"] as? Bool) != true else { return }
+        attachedAtPublication = sheetWindow != nil && window.attachedSheet === sheetWindow
+    }
+    let ended = center.addObserver(forName: NSWindow.didEndSheetNotification, object: window,
+                                   queue: nil) { _ in
+        guard rowAtEnd == nil else { return }
+        let rows = controller.layersPanel?.rows ?? []
+        rowAtEnd = rows.map { "\($0.index)\($0.isAdjustment ? "a" : "")\($0.isSelected ? "*" : "")" }
+            .joined(separator: " ")
+    }
+    defer {
+        center.removeObserver(published)
+        center.removeObserver(ended)
+    }
+    try keptApply(row, document, controller, sheet, findings)
+    findings.check(attachedAtPublication == true, "\(row): the sheet was "
+                   + (attachedAtPublication == nil ? "never seen at a publication"
+                      : "no longer attached when the publication was announced"))
+    let selectedNew = rowAtEnd.map { $0.split(separator: " ").contains("1a*") } == true
+    findings.check(selectedNew, "\(row): when the sheet ended the Layers panel rows were "
+                   + (rowAtEnd.map { "[\($0)]" } ?? "never read") + ", not the new layer 1 selected")
+}
+
+/// "adjustment layer row at dismiss": Apply on a new adjustment layer publishes while its sheet is
+/// still attached, so the Layers panel lists the new layer, selected, when the sheet ends.
+func verifyAdjustmentLayerRowAtDismiss() throws {
+    let tag = "[adjustment layer row at dismiss]"
+    let findings = KeptFindings(tag)
+    let rows: [(String, Int, (EditorViewController) throws -> Void)] = [
+        ("New Channel Mixer layer 8-bit", 8,
+         { $0.newAdjustmentLayerOp(try keptMenuItem(.channelMixer)) }),
+        ("New Levels layer 8-bit", 8, { $0.newAdjustmentLayerLevels(nil) }),
+        ("New Curves layer 8-bit", 8, { $0.newAdjustmentLayerCurves(nil) }),
+        ("New Posterize layer 8-bit", 8, { $0.newAdjustmentLayerPosterize(nil) }),
+        ("New Hue/Saturation layer 16-bit", 16,
+         { $0.newAdjustmentLayerOp(try keptMenuItem(.hueSaturation)) }),
+    ]
+    for (name, depth, open) in rows {
+        do {
+            var openError: Error?
+            try keptRowAtDismiss(name, depth: depth, findings) { controller in
+                do { try open(controller) } catch { openError = error }
+            }
+            if let openError { throw openError }
+        } catch { findings.check(false, "\(name): \(error)") }
+    }
+    try findings.finish()
+    print("PASS: adjustment layer row at dismiss — a new Channel Mixer, Levels, Curves and "
+        + "Posterize layer at 8 bits and a new Hue/Saturation layer at 16 bits publish with the "
+        + "sheet still attached, and the Layers panel lists the new layer selected when the sheet "
+        + "ends; each keeps its preview through Apply and leaves none")
 }

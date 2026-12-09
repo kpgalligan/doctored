@@ -2,13 +2,14 @@ import AppKit
 
 // "preview renderer throttle", "adjustment preview drag" and "view exposure drag": a stream of
 // requests closer together than the preview debounce still renders while it lasts. A bare
-// `PreviewRenderer` delivers during a stream of requests 16 ms apart; the 8-bit New Adjustment
-// Layer ▸ Hue/Saturation sheet shows reduced previews during a Hue drag and the full render after
-// it, which equals what Apply publishes; View ▸ 32-bit Exposure lands earlier exposures while its
-// stops keep changing and is displayed only once the last one's render lands. The verdicts are
-// counts, order and bytes, never a duration, and none depends on two requests arriving within the
-// debounce of each other. Private members are read by reflection, so the file names no product
-// API made for it.
+// `PreviewRenderer` delivers during a stream of requests 16 ms apart; the 8-bit Hue/Saturation,
+// Levels and Curves dialogs (new layer and destructive) and a New Threshold layer show reduced
+// previews during a drag and the full render after it, which equals what Apply publishes (a drag
+// sends values until a reduced one lands, then three more, or 400); View ▸ 32-bit Exposure lands
+// earlier exposures while its stops keep changing and is displayed only once the last one's
+// render lands. The verdicts are counts, order and bytes, never a duration, and none depends on
+// two requests arriving within the debounce of each other. Private members are read by
+// reflection, so the file names no product API made for it.
 
 /// A case's failed checks, collected so one run names every one of them.
 private final class DragFindings {
@@ -234,18 +235,20 @@ private func dragSlider(labeled label: String, in root: NSView) -> NSSlider? {
 
 private func dragBytes(_ image: CGImage?) -> Data? { image?.dataProvider?.data as Data? }
 
-/// "adjustment preview drag": an 8-bit 2400 × 1800 document's New Adjustment Layer ▸
-/// Hue/Saturation sheet opens on one full-size preview, shows narrower previews while the Hue
-/// slider moves 16 ms at a time and never a nil one, and ends on a full-size preview equal to
-/// what Apply publishes.
-func verifyAdjustmentPreviewDrag() throws {
-    let tag = "[adjustment preview drag]"
-    let findings = DragFindings(tag)
+/// One "adjustment preview drag" row on a fresh 8-bit 2400 × 1800 document: the sheet `open`
+/// brings up opens on one full-width preview (a destructive row first waits for its reduced
+/// capture, read by reflection), shows a narrower preview before the last of `send`'s values
+/// 16 ms apart (sent until one lands, then three more, or 400) and never a nil one, and once
+/// idle shows a full-width preview equal to what Apply publishes. Answers the narrower count.
+private func dragAdjustmentRow<T: NSViewController>(
+    _ row: String, _ findings: DragFindings, _ type: T.Type, destructive: Bool,
+    open: (EditorViewController) -> Void, send: (T, Int) throws -> Void
+) throws -> Int {
     let document = try fixture(width: 2400, height: 1800)
     defer { document.close() }
     let controller = try editor(document)
     let canvas = controller.canvas
-    guard let base = document.doc else { throw ProbeFailure(description: "\(tag) no document") }
+    guard let base = document.doc else { throw ProbeFailure(description: "\(row): no document") }
     let width = base.width
 
     var deliveries: [(width: Int?, sent: Int)] = []
@@ -257,67 +260,164 @@ func verifyAdjustmentPreviewDrag() throws {
     }
     defer { canvas.onPreviewImageChange = previous }
 
-    guard let index = AdjustmentMenuOrder.newOps.firstIndex(of: .hueSaturation) else {
-        throw ProbeFailure(description: "\(tag) no Hue/Saturation tag")
-    }
-    let item = NSMenuItem(title: "Hue/Saturation…", action: nil, keyEquivalent: "")
-    item.tag = index
     let known = (controller.presentedViewControllers ?? []).map(ObjectIdentifier.init)
-    controller.newAdjustmentLayerOp(item)
+    open(controller)
     let opened = {
-        (controller.presentedViewControllers ?? []).compactMap { $0 as? HueSaturationSheet }
+        (controller.presentedViewControllers ?? []).compactMap { $0 as? T }
             .last { !known.contains(ObjectIdentifier($0)) }
     }
     try pumpUntil({ opened()?.view.window?.isVisible == true }, seconds: 30)
-    guard let sheet = opened() else {
-        throw ProbeFailure(description: "\(tag) no Hue/Saturation sheet")
-    }
+    guard let sheet = opened() else { throw ProbeFailure(description: "\(row): no \(T.self)") }
     guard let renderer = dragMember(sheet, "renderer") as? PreviewRenderer else {
-        throw ProbeFailure(description: "\(tag) the sheet's preview renderer is missing")
+        throw ProbeFailure(description: "\(row): the sheet's preview renderer is missing")
     }
     try pumpUntil({ canvas.previewImage != nil && dragIdle(renderer) }, seconds: 60)
     let opening = deliveries.compactMap(\.width)
     findings.check(opening == [width],
-                   "the opening preview is not one full-width (\(width)) delivery: \(opening)")
-
-    guard let hue = dragSlider(labeled: "Hue:", in: sheet.view) else {
-        throw ProbeFailure(description: "\(tag) no Hue slider")
+                   "\(row): the opening preview is not one full-width (\(width)) delivery: \(opening)")
+    if destructive {
+        if let loader = dragMember(sheet, "reducedCapture") as? ProxySourceLoader<OperationCapture> {
+            try pumpUntil({ loader.source != nil }, seconds: 60)
+        } else {
+            findings.check(false, "\(row): the sheet has no reduced capture")
+        }
     }
+
     deliveries = []
-    let values = (0..<40).map { -100.0 + 5.0 * Double($0) }
-    for value in values {
-        hue.doubleValue = value
-        try uiSend(hue, "\(tag) Hue \(value)")
+    var landedAt: Int?
+    while sent < 400 {
+        try send(sheet, sent)
         sent += 1
         RunLoop.main.run(until: Date().addingTimeInterval(0.016))
+        if landedAt == nil, deliveries.contains(where: { ($0.width ?? width) < width }) {
+            landedAt = sent
+        }
+        if let landedAt, sent >= landedAt + 3 { break }
     }
+    let total = sent
     try pumpUntil({ dragIdle(renderer) }, seconds: 60)
     let drag = deliveries
-    let narrower = drag.filter { $0.sent < values.count && ($0.width ?? width) < width }
+    let narrower = drag.filter { $0.sent < total && ($0.width ?? width) < width }
     findings.check(!narrower.isEmpty,
-                   "no narrower-than-\(width) preview before the last of \(values.count) Hue "
-                   + "values: \(drag.map { "\($0.width.map(String.init) ?? "nil")@\($0.sent)" })")
-    findings.check(!drag.contains { $0.width == nil }, "a nil preview during the drag")
+                   "\(row): no narrower-than-\(width) preview before the last of \(total) values: "
+                   + "\(drag.suffix(8).map { "\($0.width.map(String.init) ?? "nil")@\($0.sent)" })")
+    findings.check(!drag.contains { $0.width == nil }, "\(row): a nil preview during the drag")
     let last = canvas.previewImage
     findings.check(last?.width == width && drag.last?.width == width,
-                   "the preview at rest is not full width: \(last?.width ?? 0)")
+                   "\(row): the preview at rest is not full width: \(last?.width ?? 0)")
 
     guard let apply = buttons(sheet.view).first(where: { $0.keyEquivalent == "\r" }) else {
-        throw ProbeFailure(description: "\(tag) no Apply button")
+        throw ProbeFailure(description: "\(row): no Apply button")
     }
-    try uiSend(apply, "\(tag) Apply")
+    try uiSend(apply, "\(row) Apply")
     try pumpUntil({ sheet.view.window?.isVisible != true && !BackgroundWork.occupied
                     && DocumentJobs.active == nil }, seconds: 60)
     guard let published = document.doc, published !== base else {
-        throw ProbeFailure(description: "\(tag) Apply published nothing")
+        throw ProbeFailure(description: "\(row): Apply published nothing")
     }
     let applied = published.flattened()?.makeCGImage(in: published.colorSpace)
     findings.check(dragBytes(last) != nil && dragBytes(last) == dragBytes(applied),
-                   "the preview at rest differs from the published document's flattened image")
+                   "\(row): the preview at rest differs from the published document's flattened image")
+    return narrower.count
+}
+
+/// A New Adjustment Layer or Image ▸ Adjustments menu item for `op`.
+private func dragMenuItem(_ op: AdjustmentLayerOp) throws -> NSMenuItem {
+    guard let index = AdjustmentMenuOrder.newOps.firstIndex(of: op) else {
+        throw ProbeFailure(description: "no menu tag for \(op.displayName)")
+    }
+    let item = NSMenuItem(title: op.displayName, action: nil, keyEquivalent: "")
+    item.tag = index
+    return item
+}
+
+/// Sets `slider` to `value` and sends its action.
+private func dragSet(_ slider: NSSlider?, _ value: Double, _ what: String) throws {
+    guard let slider else { throw ProbeFailure(description: "\(what): no slider") }
+    slider.doubleValue = value
+    try uiSend(slider, what)
+}
+
+/// "adjustment preview drag": on an 8-bit 2400 × 1800 document, New Adjustment Layer ▸
+/// Hue/Saturation, Image ▸ Adjustments ▸ Hue/Saturation, Levels, a New Levels layer, Curves, a
+/// New Curves layer and a New Threshold layer each open on one full-size preview, show narrower
+/// previews while a control moves 16 ms at a time and never a nil one, and end on a full-size
+/// preview equal to what Apply publishes.
+func verifyAdjustmentPreviewDrag() throws {
+    let findings = DragFindings("[adjustment preview drag]")
+    let hueSaturation = try dragMenuItem(.hueSaturation)
+    let hue: (HueSaturationSheet, Int) throws -> Void = { sheet, index in
+        try dragSet(dragSlider(labeled: "Hue:", in: sheet.view),
+                    -170 + 5 * Double(index % 68), "Hue")
+    }
+    let black: (LevelsAdjustmentEditor, Int) throws -> Void = { sheet, index in
+        try dragSet(try uiControl(sheet.view, id: "levels-black", as: NSSlider.self),
+                    0.01 * Double(1 + index % 50), "Levels black")
+    }
+    let middle: (CurvesAdjustmentSheetController, Int) throws -> Void = { sheet, index in
+        guard let curve = uiViews(sheet.view, as: CurveEditorView.self).first else {
+            throw ProbeFailure(description: "no curve")
+        }
+        let points = [CurvePoint(x: 0, y: 0), CurvePoint(x: 128, y: Double(140 + index % 100)),
+                      CurvePoint(x: 255, y: 255)]
+        curve.points = points
+        curve.onPointsChanged?(points)
+    }
+    let rows: [(String, () throws -> Int)] = [
+        ("New Hue/Saturation layer", {
+            try dragAdjustmentRow("New Hue/Saturation layer", findings, HueSaturationSheet.self,
+                                  destructive: false, open: { $0.newAdjustmentLayerOp(hueSaturation) },
+                                  send: hue)
+        }),
+        ("Hue/Saturation", {
+            try dragAdjustmentRow("Hue/Saturation", findings, HueSaturationSheet.self,
+                                  destructive: true, open: { $0.showAdjustmentSheet(hueSaturation) },
+                                  send: hue)
+        }),
+        ("Levels", {
+            try dragAdjustmentRow("Levels", findings, LevelsAdjustmentEditor.self,
+                                  destructive: true, open: { $0.showLevels(nil) }, send: black)
+        }),
+        ("New Levels layer", {
+            try dragAdjustmentRow("New Levels layer", findings, LevelsAdjustmentEditor.self,
+                                  destructive: false, open: { $0.newAdjustmentLayerLevels(nil) },
+                                  send: black)
+        }),
+        ("Curves", {
+            try dragAdjustmentRow("Curves", findings, CurvesAdjustmentSheetController.self,
+                                  destructive: true, open: { $0.showCurves(nil) }, send: middle)
+        }),
+        ("New Curves layer", {
+            try dragAdjustmentRow("New Curves layer", findings,
+                                  CurvesAdjustmentSheetController.self, destructive: false,
+                                  open: { $0.newAdjustmentLayerCurves(nil) }, send: middle)
+        }),
+        ("New Threshold layer", {
+            try dragAdjustmentRow("New Threshold layer", findings,
+                                  AdjustmentLayerSheetController.self, destructive: false,
+                                  open: { controller in
+                guard let document = controller.document,
+                      let sheet = AdjustmentLayerSheetController.make(
+                        op: .threshold, document: document, canvas: controller.canvas,
+                        mode: .create(selection: nil)) else { return }
+                controller.presentAsSheet(sheet)
+            }) { sheet, index in
+                try dragSet(uiViews(sheet.view, as: NSSlider.self).first,
+                            0.2 + 0.005 * Double(index % 100), "Threshold level")
+            }
+        }),
+    ]
+    var counts: [String] = []
+    for (name, row) in rows {
+        do {
+            let narrower = try row()
+            counts.append("\(name) \(narrower)")
+        } catch { findings.check(false, "\(name): \(error)") }
+    }
     try findings.finish()
-    print("PASS: adjustment preview drag — one full-width opening preview; \(narrower.count) "
-        + "narrower preview(s) during \(values.count) Hue values 16 ms apart and no nil one; the "
-        + "full-width preview at rest equals the published document byte for byte")
+    print("PASS: adjustment preview drag — one full-width opening preview each; narrower "
+        + "preview(s) before a drag's last value (" + counts.joined(separator: ", ") + ") and no "
+        + "nil one; each full-width preview at rest equals the published document byte for byte")
 }
 
 /// "view exposure drag": 40 exposures from -4 to +2 stops 16 ms apart land earlier exposures on

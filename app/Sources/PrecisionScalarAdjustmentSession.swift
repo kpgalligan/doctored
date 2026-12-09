@@ -2,13 +2,16 @@ import AppKit
 
 /// Scalar previews evaluate the same native candidate as Apply and explicitly
 /// reduce only its grayscale display. The source owner/target/selection are
-/// captured when the existing adjustment sheet opens.
+/// captured when the existing adjustment sheet opens. Previews run on
+/// `StagedPreview`'s exact stage under its rules, as `PrecisionAdjustmentSession`'s
+/// do: an exact in flight lands as an interim while a drag lasts, and the next
+/// one is planned and reserved once it has returned.
 final class PrecisionScalarAdjustmentSession {
     private weak var document: ImageDocument?
     private weak var canvas: ImageCanvasView?
     private let capture: PrecisionEditorCapture
     private let previewBase: ChannelBase
-    private let renderer = PreviewRenderer()
+    private let renderer = StagedPreview()
     private var control: RasterJobControl?
     private var generation: UInt64 = 0
     private let result = ScalarPreviewResult()
@@ -27,12 +30,31 @@ final class PrecisionScalarAdjustmentSession {
                 self.status.stringValue = delivered.1 ?? ""
             } catch { self.canvas?.previewImage = nil; self.status.stringValue = error.localizedDescription }
         }
+        // An older request's render, shown while a newer one is computed; it sets no status.
+        renderer.onProxy = { [weak self] image in
+            guard let self, let document = self.document,
+                  (try? self.capture.requireCurrent(document)) != nil else { return }
+            self.canvas?.previewImage = image
+        }
     }
 
     func request(filter: String, params: [String: Any]) {
         guard let document else { return }
         generation &+= 1; let generation = generation
-        control?.cancel()
+        // Superseded even if this request is refused, so nothing older lands over the refusal.
+        renderer.supersede()
+        do {
+            try capture.requireCurrent(document)
+        } catch { canvas?.previewImage = nil; status.stringValue = error.localizedDescription; return }
+        renderer.request(proxy: nil) { [weak self] in
+            self?.exactWork(filter: filter, params: params, generation: generation)
+        }
+    }
+
+    /// The exact stage, planned and reserved on main once no older exact is in flight; a
+    /// refusal clears the preview and shows why.
+    private func exactWork(filter: String, params: [String: Any], generation: UInt64) -> (() -> CGImage?)? {
+        guard let document, self.generation == generation else { return nil }
         do {
             try capture.requireCurrent(document)
             let edit = try PrecisionScalarOperations.filter(capture, filter: filter, params: params)
@@ -42,7 +64,7 @@ final class PrecisionScalarAdjustmentSession {
             let previewControl = reservation.control
             renderer.cancelCompute = { previewControl.cancel() }
             let captured = capture, result = result, base = previewBase
-            renderer.request { reservation.run { token in
+            return { reservation.run { token in
                 do {
                     let source = try edit.compute(control: token, ownReservation: reservedBytes) ?? captured.source
                     guard !token.isCancelled else { return nil }
@@ -52,7 +74,7 @@ final class PrecisionScalarAdjustmentSession {
                     return token.isCancelled ? nil : image
                 } catch { result.set(generation, error.localizedDescription); return nil }
             } }
-        } catch { canvas?.previewImage = nil; status.stringValue = error.localizedDescription }
+        } catch { canvas?.previewImage = nil; status.stringValue = error.localizedDescription; return nil }
     }
 
     /// `name` and `onLateBusy`: as in

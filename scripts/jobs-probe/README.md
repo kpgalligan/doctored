@@ -1395,10 +1395,14 @@ removed row and a named add row each ask for exactly their edits, and "5.5" as
 an integer is refused by sentence.
 
 "fade sheet" (`ui_fade.swift`, v1) runs Image ▸ Adjustments ▸ Invert at 8 and 16
-bits; Edit ▸ Fade… then validates titled "Fade Invert…", its sheet at 50 %
-previews with the document untouched, and Apply is one "Fade Invert" step in
+bits; Edit ▸ Fade… then validates titled "Fade Invert…"; at 16 bits a sheet
+cancelled with its Opacity field still editing, still held, keeps no preview
+reservation and leaves the Invert step; its sheet at 30 %
+previews with the document untouched, 50 typed into the focused Opacity field
+without Return is what Apply fades at, and Apply is one "Fade Invert" step in
 place of "Invert" (the history keeps its entry count) recorded as `fade`
-{opacity 0.5, mode Normal}, at 8 bits mid-grey within one code; one undo restores
+{opacity 0.5, mode Normal}, the closed sheet, still held, keeps no preview
+reservation, at 8 bits mid-grey within one code; one undo restores
 the original, and a selection change after a second Invert disables the item. At
 32 bits (`floatFixture`) the sheet's Mode popup lists exactly
 `NativeLayerBlending.floatModes`, Screen omitted.
@@ -1779,10 +1783,26 @@ deliveries in request order and the last request's full render last; the same st
 interims shows an interim before the last request and still ends on the last full render, a
 lone request runs no interim, `cancel()` lets nothing deliver or run that was waiting, and
 `dropPending()` lets only the render in flight deliver.
-"adjustment preview drag" opens New Adjustment Layer ▸ Hue/Saturation on an 8-bit 2400 × 1800
-document and requires one full-width opening preview, a narrower preview and no nil one during
-40 Hue values 16 ms apart, and a full-width preview at rest equal byte for byte to what Apply
+"adjustment preview drag" opens, each on a fresh 8-bit 2400 × 1800 document, New Adjustment
+Layer ▸ Hue/Saturation, Image ▸ Adjustments ▸ Hue/Saturation, Levels, a New Levels layer, Curves
+(the middle point), a New Curves layer and a New Threshold layer, and requires one full-width
+opening preview (a destructive row first waits for its `reducedCapture`'s source), a narrower
+preview before a drag's last value and no nil one (values 16 ms apart until a narrower one lands,
+then three more, or 400), and a full-width preview at rest equal byte for byte to what Apply
 publishes.
+"staged preview drag" (`precision_preview_drags.swift`) drives a bare `StagedPreview` with
+requests 16 ms apart (`supersede()`, then `request(proxy:makeExact:)`, a 30 ms exact, and in
+the second stream a 30 ms proxy) and requires a picture through `onProxy` before the last request,
+the deliveries in increasing request order and the last request's exact through `onRender` last;
+an exact blocked until its own `cancelCompute` runs is cancelled once one newer request rests and
+the newer exact is delivered last; once a request's `makeExact` refuses, an older proxy still in
+flight is not delivered; and a newer plain request's proxy is delivered only after the exact in
+flight was cancelled.
+"precision adjustment drag" drags the Hue of a 16-bit New Hue/Saturation layer (1200 × 1000),
+32-bit Levels' Black (`floatFixture`) and a 16-bit layer mask's Levels Output white (the scalar
+session) and requires a preview before the drag's last value and no nil one, the 32-bit After plot
+changed before the last value, and once the session is idle the canvas preview equal byte for byte
+to the document's display after Apply.
 "view exposure drag" sets 40 exposures from −4 to +2 stops 16 ms apart on the float fixture and
 requires an earlier exposure landed before the last change, the landed stops increasing, +2 not
 displayed right after the last change and, once displayed, equal to a direct render of +2; a
@@ -1794,6 +1814,11 @@ Apply Image, Calculations, Convert to Profile, Evaluation and Layer Style, and r
 preview while the document still holds its pre-Apply handle, a publication and no preview left
 up; an unchanged Levels layer edit clears the preview and publishes nothing, and a 16-bit mask
 Levels changed and cancelled at once delivers no preview after Cancel.
+"adjustment layer row at dismiss" applies a new Channel Mixer, Levels, Curves and Posterize layer
+at 8 bits and a new Hue/Saturation layer at 16 bits (160 × 120) and requires the sheet's window to
+be the editor window's attached sheet at the publication's non-live image notification, the
+Layers panel's rows to list the new layer 1 selected at `NSWindow.didEndSheetNotification`, and
+the "preview kept through apply" lines.
 "sheet window titles" (`sheet_chrome.swift`) requires the window of Levels, a new Hue/Saturation
 layer, Gaussian Blur, a new Solid Color fill layer and Liquify to carry the card's heading.
 "sheet hugs content" requires the Solid Color fill layer sheet (under 240 pt), Feather and Levels

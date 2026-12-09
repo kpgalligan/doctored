@@ -573,7 +573,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+ArtHistoryBrush.swift` — `art_history_brush_stroke`: the byte handler and the typed (8-bit CMYK) job; its target refusal.
 - `PrecisionRetouchBrushTools.swift` — the five stroke tools' 16-bit twins (four at 32-bit float too): one `DocumentJobs` job each through `PrecisionStrokeWork.Kind`.
 - `AgentCatalog+RetouchBrushes.swift` — `retouchBrushCatalog`, the five retouch-brush tools' catalog entries.
-- `ProxyPreview.swift` — the staged, cancellable slider-filter previews, the seam's one `DispatchQueue` besides `PreviewRenderer`'s (`ProxySourceLoader`'s private utility queue).
+- `ProxyPreview.swift` — staged slider-filter previews and their interims, `AdjustmentInterim`; the seam's one `DispatchQueue` besides `PreviewRenderer`'s (`ProxySourceLoader`'s queue).
 - `GeometryProxyPreview.swift` — the reduced-resolution 16-bit ⌘T / Crop straighten preview: `GeometryProxyScale` (sized from the commit plan's work units) and the proxy source.
 - `RawDevelopmentRecipe.swift` / `RawOutputSpace.swift` / `RawSourceWork.swift` — retained camera RAW originals, dense recipes, the captured decoder; 16-bit SDR or 32-bit float (linear) master.
 - `RawSourcePlacement.swift` / `RawSidecar.swift` — Place/Replace/Update of a camera RAW file as a retained RAW layer, sized by resolution; the `.xmp` sidecar's exposure.
