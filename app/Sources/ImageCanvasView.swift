@@ -630,6 +630,9 @@ final class ImageCanvasView: NSView {
     var onShapeEditCommit: (() -> Void)?
     /// Escape.
     var onShapeEditCancel: (() -> Void)?
+    /// A Shape tool's double-click with no session open, unclamped: true when it reopened the
+    /// active shape layer (EditorViewController+ShapeReopen.swift).
+    var onShapeDoubleClick: ((CGPoint) -> Bool)?
 
     // Zoom and hand gestures. Zoom reports; the editor owns magnification.
     var onZoomClick: ((_ point: CGPoint, _ out: Bool) -> Void)?
@@ -1959,6 +1962,11 @@ final class ImageCanvasView: NSView {
                     // legitimately sit beyond the canvas edge.
                     onShapeEditMouseDown?(convert(event.locationInWindow, from: nil))
                 }
+            } else if event.clickCount >= 2,
+                      onShapeDoubleClick?(convert(event.locationInWindow, from: nil)) == true {
+                // Reopened the active shape: the first click's anchor goes, so no
+                // zero-size shape is left (EditorViewController+ShapeReopen.swift).
+                shapeAnchor = nil
             } else {
                 shapeAnchor = point
             }

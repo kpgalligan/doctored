@@ -63,14 +63,19 @@ struct OptionDescriptor {
     /// Re-evaluated on every refresh; a disabled control dims to 42% and
     /// ignores input.
     let isEnabled: () -> Bool
+    /// The control's tooltip and accessibility help, in the bar and in More; nil leaves the
+    /// control's own tooltip (a swatch's "Color") alone.
+    let toolTip: String?
 
     init(id: String, microLabel: String? = nil, overflowLabel: String,
-         kind: OptionControlKind, isEnabled: @escaping () -> Bool = { true }) {
+         kind: OptionControlKind, isEnabled: @escaping () -> Bool = { true },
+         toolTip: String? = nil) {
         self.id = id
         self.microLabel = microLabel
         self.overflowLabel = overflowLabel
         self.kind = kind
         self.isEnabled = isEnabled
+        self.toolTip = toolTip
     }
 }
 
@@ -200,6 +205,10 @@ final class ToolOptionsBar: NSView {
                 let control = makeControl(for: descriptor)
                 control.identifier = NSUserInterfaceItemIdentifier(descriptor.id)
                 control.focusView.setAccessibilityLabel(descriptor.overflowLabel)
+                if let tip = descriptor.toolTip {
+                    control.toolTip = tip
+                    control.focusView.setAccessibilityHelp(tip)
+                }
                 addSubview(control)
                 width += control.intrinsicContentSize.width
                 units.append((label: microLabel, control: control))
@@ -401,6 +410,10 @@ final class ToolOptionsBar: NSView {
                 let control = makeOverflowControl(for: descriptor)
                 control.identifier = NSUserInterfaceItemIdentifier(descriptor.id)
                 control.focusView.setAccessibilityLabel(descriptor.overflowLabel)
+                if let tip = descriptor.toolTip {
+                    control.toolTip = tip
+                    control.focusView.setAccessibilityHelp(tip)
+                }
                 let size = control.intrinsicContentSize
                 let rowHeight = max(DS.controlHeight, size.height)
                 control.frame = NSRect(
@@ -413,7 +426,7 @@ final class ToolOptionsBar: NSView {
                 label.font = DS.sans(12)
                 label.textColor = DS.textMuted
                 label.lineBreakMode = .byTruncatingTail
-                label.toolTip = descriptor.overflowLabel
+                label.toolTip = descriptor.toolTip ?? descriptor.overflowLabel
                 let labelSize = label.intrinsicContentSize
                 let available = max(0, control.frame.minX - 10 - 8)
                 label.frame = NSRect(

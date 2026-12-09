@@ -7,9 +7,12 @@ import AppKit
 // as a new parametric layer — pixels rendered by ShapeLayer through the
 // layer's transform, description in the layer's meta, position in the
 // layer's offset (the anchor rule in DescribedLayer.swift, so Move keeps
-// the description honest). Double-clicking a shape layer in the layers
-// panel reopens that description as an editable box (ShapeEditSession
-// below). Mirrored for the agent by `add_shape_layer` and `edit_shape_layer`.
+// the description honest). A shape layer's description reopens as an
+// editable box (ShapeEditSession below) from a double-click on its Layers
+// row or its thumbnail, a Shape tool's double-click on its box, Layer ▸ Edit
+// Shape and the row menu's Edit Shape (EditorViewController+ShapeReopen.swift),
+// each where `LayerSourceEditor` says it reopens. Mirrored for the agent by
+// `add_shape_layer` and `edit_shape_layer`.
 //
 // RE-EDITING UNDER A MAP. A transformed shape reopens with its handles on
 // the placed quad, and every re-box happens in the shape's OWN space: the
@@ -191,9 +194,11 @@ extension EditorViewController {
         }
     }
 
-    // MARK: - Re-editing (the layers panel's double-click)
+    // MARK: - Re-editing
 
-    /// Double-clicking a SHAPE layer in the layers panel: switch to the
+    /// Reopening a SHAPE layer — its Layers row's or thumbnail's double-click,
+    /// a Shape tool's double-click on its box, Layer ▸ Edit Shape or the row
+    /// menu's Edit Shape (EditorViewController+ShapeReopen.swift): switch to the
     /// matching shape tool and reopen the layer's description as an
     /// editable box — editTextLayer's shape-layer sibling. The options bar
     /// takes over the layer's own fill, stroke, weight and radius; handle
@@ -250,20 +255,7 @@ extension EditorViewController {
         canvas.shapeStyle.fill = payload.fillColor
         canvas.shapeStyle.stroke = payload.strokeColor
         optionsBar.refreshValues()
-        // The layer's anchor IS the shape box's top-left — the commit's
-        // placement rule, inverted (DescribedLayer.swift) — and the
-        // session keeps it EXACT: a transformed shape's anchor is
-        // fractional, and rounding it here would shift the reopened quad
-        // off the layer's pixels and register a phantom edit on commit.
-        let size = CGSize(width: CGFloat(payload.w), height: CGFloat(payload.h))
-        shapeEditSession = ShapeEditSession(
-            layer: idx, kind: payload.kind,
-            anchor: anchor, openedAnchor: anchor,
-            size: size,
-            transform: payload.transform,
-            flipped: payload.flipped,
-            outline: payload.path, openedSize: size,
-            outlineAxes: payload.path?.scalingAxes(in: size) ?? (true, true))
+        shapeEditSession = Self.reopenedShapeSession(idx, payload: payload, anchor: anchor)
         // The session previews the layer re-rendered in its own slot
         // (ShapeStackPreview.swift). Until a render lands for a changed box
         // or style, the composite without the layer is shown under the
@@ -276,6 +268,25 @@ extension EditorViewController {
         stack.onLanded = { [weak self] in self?.shapeStackLanded() }
         shapeStack = stack
         pushShapeEditOverlay()
+    }
+
+    /// The session a reopen of layer `idx` opens with (`editShapeLayer`, and the box a Shape
+    /// tool's double-click tests in `shapeToolDoubleClicked`). The layer's anchor IS the shape
+    /// box's top-left — the commit's placement rule, inverted (DescribedLayer.swift) — and the
+    /// session keeps it EXACT: a transformed shape's anchor is fractional, and rounding it here
+    /// would shift the reopened quad off the layer's pixels and register a phantom edit on commit.
+    static func reopenedShapeSession(
+        _ idx: Int, payload: ShapeLayerPayload, anchor: CGPoint
+    ) -> ShapeEditSession {
+        let size = CGSize(width: CGFloat(payload.w), height: CGFloat(payload.h))
+        return ShapeEditSession(
+            layer: idx, kind: payload.kind,
+            anchor: anchor, openedAnchor: anchor,
+            size: size,
+            transform: payload.transform,
+            flipped: payload.flipped,
+            outline: payload.path, openedSize: size,
+            outlineAxes: payload.path?.scalingAxes(in: size) ?? (true, true))
     }
 
     /// The shape tool a payload kind reopens with.
@@ -323,13 +334,16 @@ extension EditorViewController {
         canvas.shapeEditOverlay = overlay
     }
 
-    /// The session as the canvas draws it: the local box under the placement, in the canvas's
-    /// shape style.
-    private func shapeEditPreview(_ session: ShapeEditSession) -> ShapeToolPreview {
+    /// The session as the canvas draws it: the local box under the placement, in `style` (the
+    /// canvas's shape style unless given; `shapeToolDoubleClicked` passes the layer's own, the
+    /// style the reopen will set).
+    func shapeEditPreview(
+        _ session: ShapeEditSession, style: ShapeToolStyle? = nil
+    ) -> ShapeToolPreview {
         ShapeToolPreview(
             kind: Self.shapeTool(for: session.kind), box: session.localBox,
-            placement: session.placement, flipped: session.flipped, style: canvas.shapeStyle,
-            outline: session.scaledOutline)
+            placement: session.placement, flipped: session.flipped,
+            style: style ?? canvas.shapeStyle, outline: session.scaledOutline)
     }
 
     // MARK: - Re-edit gesture

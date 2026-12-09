@@ -105,6 +105,8 @@ extension AppDelegate {
         menu.addItem(item("New Guide…", #selector(EditorViewController.newGuide(_:))))
         menu.addItem(item("Show Color Samplers", #selector(EditorViewController.toggleColorSamplers(_:))))
         menu.addItem(item("Clear Color Samplers", #selector(EditorViewController.clearColorSamplers(_:))))
+        // The current path's outline and handles off the canvas (EditorViewController+Paths.swift).
+        menu.addItem(item("Hide Path", #selector(EditorViewController.hideCurrentPath(_:))))
         menu.addItem(submenuItem(guideColorMenu()))
         menu.addItem(.separator())
         menu.addItem(item("Show Grid", #selector(EditorViewController.toggleGrid(_:)), "'"))

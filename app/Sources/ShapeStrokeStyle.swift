@@ -1,7 +1,9 @@
 import AppKit
 
 // The shape tools' stroke styles: the options bar's Corner style,
-// Dash pattern and Align stroke. A shape layer's payload carries them
+// Dash pattern and Align stroke (the pop-ups labelled Corners, Dash and
+// Align; a solid stroke's dash reads "Solid", its raw value staying "none",
+// which MCP and the stored payload use). A shape layer's payload carries them
 // (`ShapeLayerPayload.strokeJoin` / `strokeDash` / `strokeAlign`, written only
 // when off their defaults, at payload version 5) and `ShapeLayer.strokeOutline`
 // is the ONE place they become geometry: the byte renderer, the native
@@ -41,7 +43,7 @@ enum ShapeStrokeDash: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .none: return "None"
+        case .none: return "Solid"
         case .dashed: return "Dashed"
         case .dotted: return "Dotted"
         }

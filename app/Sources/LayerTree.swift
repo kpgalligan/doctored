@@ -37,6 +37,10 @@ struct LayerRowModel {
     /// A fill layer's kind as its meta line reads it ("color fill",
     /// "gradient fill", "pattern fill"); nil on every other row.
     let fillKind: String?
+    /// Whether the thumbnail's double-click reopens the layer's source: `LayerSourceEditor`'s
+    /// answer, set by the panel from the flags above, so the thumbnail never claims a double-click
+    /// `editLayerSource` would refuse.
+    var reopensSource = false
     let clipped: Bool
     let hasStyle: Bool
     let locks: LockFlags

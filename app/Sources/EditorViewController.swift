@@ -430,6 +430,7 @@ final class EditorViewController: NSViewController {
         canvas.onShapeEditMouseUp = { [weak self] in self?.shapeEditSession?.drag = nil }
         canvas.onShapeEditCommit = { [weak self] in self?.commitShapeEditSession() }
         canvas.onShapeEditCancel = { [weak self] in self?.cancelShapeEditSession() }
+        canvas.onShapeDoubleClick = { [weak self] in self?.shapeToolDoubleClicked(at: $0) ?? false }
         canvas.onCursorMove = { [weak self] point in self?.cursorMoved(to: point) }
         // Guides (EditorViewController+Guides.swift): the canvas routes the
         // press, the drag, the release, ⌫ and Escape; the geometry is the
@@ -2634,9 +2635,10 @@ extension EditorViewController: NSUserInterfaceValidations {
         if let handled = validateDefinePatternItem(item) ?? validateGradientLibraryItem(item) {
             return handled
         }
-        // New Fill Layer (+FillLayers.swift) and Blur in Quick Mask (+QuickMaskEdits.swift).
+        // New Fill Layer (+FillLayers.swift), Blur in Quick Mask (+QuickMaskEdits.swift), the
+        // Paths items (+Paths.swift) and Edit Shape (+ShapeReopen.swift).
         if let handled = validateFillLayerItem(item) ?? validateQuickMaskEditItem(item)
-            ?? validatePathsItem(item) { return handled }
+            ?? validatePathsItem(item) ?? validateEditShapeItem(item) { return handled }
 
         // Every item this phase added — group, ungroup, the locks, align,
         // distribute, link, arrange, via copy/cut, merge/stamp visible —

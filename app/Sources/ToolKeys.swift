@@ -24,6 +24,12 @@ final class ToolKeys {
     /// colours.
     static let reservedKeys: Set<String> = ["q", "f", "x", "d"]
 
+    /// Select ▸ Quick Mask Mode's tooltip and the selection bar's Quick Mask checkbox's: the
+    /// canvas's bare Q, which the menu item shows as its badge rather than a key equivalent (one
+    /// would steal the letter from text editing). Unconditional: Q is reserved (`reservedKeys`),
+    /// so no tool can take it, on assignment or when a stored set is read.
+    static let quickMaskHint = "Press Q on the canvas to turn Quick Mask Mode on or off."
+
     /// identifier → key, or nil for a key the user removed. Empty means every default.
     private(set) var overrides: [String: String?] = [:]
 

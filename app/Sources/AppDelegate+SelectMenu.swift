@@ -48,6 +48,10 @@ extension AppDelegate {
         // The selection's outline traced into the work path
         // (EditorViewController+Paths.swift, MCP `selection_to_path`).
         menu.addItem(item("Make Work Path…", #selector(EditorViewController.makeWorkPath(_:))))
+        // …and back: the current path as the selection, the Paths panel's Make Selection…
+        // (MCP `path_to_selection`).
+        menu.addItem(
+            item("Make Selection from Path…", #selector(EditorViewController.makeSelectionFromPath(_:))))
         menu.addItem(submenuItem(portraitMatteMenu()))
         menu.addItem(.separator())
         menu.addItem(
@@ -56,8 +60,12 @@ extension AppDelegate {
         // Deliberately NO key equivalent: the bare Q toggles the mode from
         // the canvas's keyDown alongside the tool keys, so it can never
         // steal the letter from text editing (the Edit > Clear ⌫ hazard).
-        menu.addItem(
-            item("Quick Mask Mode", #selector(EditorViewController.toggleQuickMask(_:))))
+        // The item shows the key as a badge and says so in its tooltip
+        // instead (`ToolKeys.quickMaskHint`).
+        let quickMask = item("Quick Mask Mode", #selector(EditorViewController.toggleQuickMask(_:)))
+        quickMask.badge = NSMenuItemBadge(string: "Q")
+        quickMask.toolTip = ToolKeys.quickMaskHint
+        menu.addItem(quickMask)
         return menu
     }
 

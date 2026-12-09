@@ -6,8 +6,8 @@ the slot groups Rectangle, Ellipse and Line, and Rectangle is its member on a ta
 preferences). Its options bar (EditorViewController+ToolOptions.shapeClusters) holds the Fill
 well (`shape.fill`), the Stroke well (`shape.stroke`) with the stroke weight beside it
 (`shape.weight`, a field in px, 0-200), Radius (`shape.radius`, 0-500, rectangles only) and
-three pop-ups with no label: the corner style (`shape.cornerstyle`: Miter, Round, Bevel), the
-dash pattern (`shape.dash`: None, Dashed, Dotted) and the stroke's alignment
+three pop-ups labelled Corners, Dash and Align: the corner style (`shape.cornerstyle`: Miter,
+Round, Bevel), the dash pattern (`shape.dash`: Solid, Dashed, Dotted) and the stroke's alignment
 (`shape.alignstroke`). At 8 bits the two wells open the macOS Colors panel, which the driver
 cannot reach (#156 covers the two pickers), so the story keeps the house fill and stroke, the
 store's defaults (ToolOptions.ShapeToolOptions: fill #C96F4A, stroke #E8E2D4).
@@ -25,8 +25,9 @@ Shape Layer step, drawn again from the description).
 
 The double-click is on `{"row": name}` (DV-21): a Layers row by its layer name, aimed at its kind
 line ("shape", `LayerCellView.kindLabel`), which takes no clicks, so the table gets both presses
-and sends its double action. The name field renames on a click and the thumbnail swallows clicks
-(and has no double-click for a shape layer, reported), so neither reopens it.
+and sends its double action. The name field renames on a click, so it does not reopen it; the
+thumbnail's double-click, Layer > Edit Shape, the row menu's Edit Shape and a Shape-tool
+double-click on the box reopen it too (LayerSourceEditor, EditorViewController+ShapeReopen).
 
 The photo is jellyfish-blue.jpg (Lance Anderson on Unsplash, picsum 581), 2509 x 1672: blue
 jellyfish trailing tentacles through pale water that deepens to blue at the foot, with open water

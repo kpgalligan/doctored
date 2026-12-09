@@ -2,8 +2,8 @@ import AppKit
 
 /// The controller half of the Paths panel (PathsPanelViewController.swift): the tab, the
 /// document's current path, and the commands the panel's footer and row menu, Select ▸ Make Work
-/// Path… and the menu bar send. Each command has an MCP twin in `AgentServer+Paths.swift` and
-/// records it:
+/// Path… and the menu bar send. Each command but View ▸ Hide Path (view state, `hideCurrentPath`)
+/// has an MCP twin in `AgentServer+Paths.swift` and records it:
 ///
 /// | Command | Records |
 /// |---|---|
@@ -12,7 +12,7 @@ import AppKit
 /// | Delete Path | `delete_path` |
 /// | Clipping Path | `set_clipping_path` |
 /// | Clipping Path Flatness… | `set_clipping_path` with `flatness` |
-/// | Make Selection… | `path_to_selection` |
+/// | Make Selection…, Select ▸ Make Selection from Path… | `path_to_selection` |
 /// | Fill Path, Fill Path… | `fill_path` (the sheet: +PathSelect) |
 /// | Stroke Path, Stroke Path… | `stroke_path` (the sheet: +PathSelect) |
 /// | Make Work Path… | `selection_to_path` |
@@ -355,7 +355,8 @@ extension EditorViewController {
 
     // MARK: - Selection
 
-    /// Paths panel ▸ Make Selection…: the dialog, then `path_to_selection`.
+    /// Paths panel ▸ Make Selection… and Select ▸ Make Selection from Path…: the dialog, then
+    /// `path_to_selection`, its note naming the door it came through.
     @objc func makeSelectionFromPath(_ sender: Any?) {
         guard let document, let current = currentPathStep(selectedOnly: true),
               !current.shape.isEmpty, !document.quickMaskActive
@@ -363,6 +364,8 @@ extension EditorViewController {
             NSSound.beep()
             return
         }
+        let note = (sender as? NSMenuItem)?.menu?.title == "Select"
+            ? "Select ▸ Make Selection from Path…" : "Paths panel ▸ Make Selection…"
         let sheet = PathSelectionSheetController(hasSelection: canvas.selection != nil) {
             [weak self] feather, antiAlias, mode in
             // The path is read again at commit: the sheet does not stop the
@@ -378,10 +381,21 @@ extension EditorViewController {
             arguments["feather"] = ActionArgs.number(feather)
             arguments["anti_alias"] = antiAlias
             self.runPathStep(
-                "path_to_selection", arguments, undoName: "Make Selection",
-                note: "Paths panel ▸ Make Selection…")
+                "path_to_selection", arguments, undoName: "Make Selection", note: note)
         }
         presentAsSheet(sheet)
+    }
+
+    /// View ▸ Hide Path: no current path, so the canvas drops its outline and handles and the
+    /// panel deselects its row. The current path is UI state like the paint target (never
+    /// persisted, never undoable), so the item has no MCP twin: the view-preference exemption
+    /// (app/CLAUDE.md). Selecting a row in the Paths panel shows it again.
+    @objc func hideCurrentPath(_ sender: Any?) {
+        guard document?.currentPath != nil else {
+            NSSound.beep()
+            return
+        }
+        setCurrentPath(nil)
     }
 
     /// Select ▸ Make Work Path…, and the panel's own item: the dialog, then
@@ -540,6 +554,8 @@ extension EditorViewController {
             return !document.quickMaskActive && drawn()
         case #selector(makeWorkPath(_:)):
             return !document.quickMaskActive && canvas.selection != nil
+        case #selector(hideCurrentPath(_:)):
+            return document.currentPath != nil
         case #selector(duplicateCurrentPath(_:)):
             return currentListPath() != nil
         case #selector(toggleClippingPath(_:)):

@@ -195,6 +195,7 @@ Detail belongs in the source file's own header comment.
 - `ShapeOutlineTarget.swift` — a path shape's outline as a path target: canvas ↔ box-local under the map, `commitShapeOutline` (one re-render step).
 - `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
+- `EditorViewController+ShapeReopen.swift` — a shape layer's other doors: a Shape tool's double-click on its box, Layer ▸ Edit Shape and the row menu's Edit Shape.
 - `ShapeStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` run and display on the preview worker.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.
@@ -384,6 +385,7 @@ Detail belongs in the source file's own header comment.
 - `LayersPanelViewController.swift` — the right panel's Layers tab; `scrubOpacity` is the one opacity tick body the slider and the UI probe share.
 - `LayersPanelViewController+Rows.swift` — the Layers panel's row behaviour: selection, thumbnail click, drag reorder, disclosure and the row menu.
 - `LayerTree.swift` — one row of the Layers panel as a value (in place of `LayerCellView.configure`'s positional arguments).
+- `LayerSourceEditor.swift` — the one rule for what reopening a layer opens (RAW, fill, adjustment, text, shape, Layer Style); every door asks it.
 - `LayerCellView.swift` — a Layers or Channels row's accent-tinted selection and ring, plus the two opt-in extras only the Layers panel gets.
 - `LayerSelection.swift` — the Layers panel's selection: one primary entry (`activeLayerIndex`) plus the other entries of a set.
 - `LayerLocks.swift` — a layer's lock flags as an `OptionSet` over the core's `DrLockFlags` (the meaning lives in `doc_lock.rs`; this side names and displays them).

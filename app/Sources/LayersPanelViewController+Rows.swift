@@ -382,6 +382,17 @@ extension LayersPanelViewController: NSMenuDelegate {
             menu.addItem(NSMenuItem(title: "Rasterize RAW Layer",
                 action: #selector(EditorViewController.rasterizeEmbeddedImage(_:)), keyEquivalent: ""))
         }
+        // Edit Shape, on a shape row only: the Layer menu's nil-target action, carrying the
+        // CLICKED row's layer as its represented object. A right-click on a row that is already
+        // selected keeps the selection, so the primary (the active layer) may be another layer;
+        // the item opens the shape that was clicked.
+        if let document, LayerSourceEditor.of(idx, in: document) == .shape {
+            let editShape = NSMenuItem(
+                title: "Edit Shape", action: #selector(EditorViewController.editShape(_:)),
+                keyEquivalent: "")
+            editShape.representedObject = idx
+            menu.addItem(editShape)
+        }
         menu.addItem(.separator())
         // Structure — the same nil-target actions the Layer menu sends, so
         // they inherit the editor's validation (Group needs a selection

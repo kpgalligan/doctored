@@ -22,7 +22,10 @@ extension EditorViewController {
         "setGridSpacing:", "setGridSubdivisions:", "snapToAll:", "snapToNone:",
         "showViewExposure:",
         "resetViewExposure:",
-        "togglePanels:"]
+        "togglePanels:",
+        // View ▸ Hide Path clears the current path, UI state never persisted or undoable; no
+        // MCP twin (the view-preference exemption).
+        "hideCurrentPath:"]
 
     /// Window items that read no pixels through a byte-only path.
     /// - Layer Comps: the `*_layer_comp` tools answer at both depths, and
@@ -467,6 +470,9 @@ extension EditorViewController {
                 // (`artwork_render::render_float`). MCP twins
                 // `rasterize_artwork` and the text/shape tools, `.floatTool`.
                 "rasterizeArtwork:", "editArtworkColors:",
+                // Layer ▸ Edit Shape and the row menu's Edit Shape reopen a shape layer's box;
+                // no MCP twin, because reopening edits nothing (`edit_shape_layer` is the edit's).
+                "editShape:",
                 // Layer ▸ Replace Missing Fonts… re-renders text through the
                 // same path. MCP twin `replace_missing_fonts`, `.floatTool`.
                 "replaceMissingFonts:",
@@ -591,6 +597,9 @@ extension EditorViewController {
         // Layer Content Options….
         "newSolidColorFillLayer:", "newGradientFillLayer:", "newPatternFillLayer:",
         "layerContentOptions:",
+        // Layer ▸ Edit Shape and the row menu's Edit Shape; no MCP twin, because reopening edits
+        // nothing (`edit_shape_layer` is the edit's).
+        "editShape:",
         "placeEmbeddedImage:", "rasterizeEmbeddedImage:",
         "placeLinkedImage:", "redevelopRaw:", "showRawSource:", "migrateRawDecoder:", "showRawPresets:", "synchronizeRawSettings:",
         "toggleLayersPanel:", "showChannels:", "undo:", "redo:", "zoomInAction:", "zoomOutAction:",

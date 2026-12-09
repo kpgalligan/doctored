@@ -9,6 +9,8 @@ extension AppDelegate {
         menu.addItem(submenuItem(newAdjustmentLayerMenu()))
         menu.addItem(
             item("Layer Content Options…", #selector(EditorViewController.layerContentOptions(_:))))
+        // Reopens the active shape layer's box (EditorViewController+ShapeReopen.swift).
+        menu.addItem(item("Edit Shape", #selector(EditorViewController.editShape(_:))))
         menu.addItem(item("Place Embedded…", #selector(EditorViewController.placeEmbeddedImage(_:))))
         menu.addItem(item("Place Linked…", #selector(EditorViewController.placeLinkedImage(_:))))
         menu.addItem(item("Redevelop RAW…", #selector(EditorViewController.redevelopRaw(_:))))

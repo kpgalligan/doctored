@@ -464,6 +464,12 @@ do {
         // (shape_stack_preview.swift).
         ("shape stacked preview", verifyShapeStackedPreview),
         ("shape edit chrome", verifyShapeEditChrome),
+        // Every door back into a shape layer, the shape bar's labels, Make Selection from Path…
+        // and Hide Path, and Quick Mask's Q (shape_path_entries.swift).
+        ("shape reopen entries", verifyShapeReopenEntries),
+        ("shape bar labels", verifyShapeBarLabels),
+        ("path menu entries", verifyPathMenuEntries),
+        ("quick mask key hint", verifyQuickMaskKeyHint),
         // Layer ▸ Place Text on Path / Remove Text from Path (text_on_path.swift).
         ("text on a path", verifyTextOnPath),
         // A straight text layer's raster covers its glyphs' ink (text_ink_rect.swift).

@@ -615,7 +615,7 @@ final class LayersPanelViewController: NSViewController {
         rows = tree.visibleRows(collapsedHidden: !active).compactMap { idx -> LayerRowModel? in
             guard let info = doc.layerInfo(idx) else { return nil }
             guard !active || filter.matches(doc, idx) else { return nil }
-            return LayerRowModel(
+            var row = LayerRowModel(
                 index: idx,
                 info: info,
                 depth: info.depth,
@@ -644,6 +644,12 @@ final class LayersPanelViewController: NSViewController {
                 thumbnail: nil,
                 maskThumbnail: nil,
                 paintTarget: paintTarget)
+            // The thumbnail's double-click target, from the flags just read: no payload twice.
+            row.reopensSource = LayerSourceEditor.resolve(
+                rawSource: row.isRawSource, retainedSource: row.isEmbeddedImage,
+                fill: row.fillKind != nil, adjustment: row.isAdjustment, text: row.isText,
+                shape: row.isShape, in: document)?.reopensSource == true
+            return row
         }
     }
 
@@ -1054,35 +1060,27 @@ extension LayersPanelViewController: NSTableViewDataSource, NSTableViewDelegate 
         return view
     }
 
-    /// Routes "edit this layer's source" to the editor by layer kind — the
-    /// kinds are mutually exclusive (one meta slot). A plain raster layer has
-    /// no source to reopen, so its double-click opens Layer Style instead;
-    /// described layers keep their own editors and reach Layer Style through
-    /// the row menu. Both the row's double-click
-    /// and the thumbnail's own land here.
+    /// Routes "edit this layer's source" to the editor by what `LayerSourceEditor`
+    /// answers — the one rule every door back into a layer asks. A plain raster
+    /// layer has no source to reopen, so its double-click opens Layer Style
+    /// instead; described layers keep their own editors and reach Layer Style
+    /// through the row menu. Both the row's double-click and the thumbnail's own
+    /// land here.
     func editLayerSource(_ idx: Int) {
-        guard let doc = document?.doc else { return }
-        if doc.hasRetainedRawSource(idx) {
-            document?.activeLayerIndex = idx
+        guard let document, let editor = LayerSourceEditor.of(idx, in: document) else { return }
+        switch editor {
+        case .raw:
+            document.activeLayerIndex = idx
             NSApp.sendAction(#selector(EditorViewController.redevelopRaw(_:)), to: nil, from: self)
-            return
-        }
-        // A retained source that is not a RAW layer (one from an older file
-        // that the open could not rasterize) has nothing to reopen.
-        if doc.hasRetainedSource(idx) { return }
-        // A fill layer's dialog re-renders it at every depth.
-        if doc.fillPayload(idx) != nil {
+        case .fill:
             onFillEdit?(idx)
-            return
-        }
-        guard !doc.isHighDepth || doc.layerIsAdjustment(idx) else { return }
-        if doc.layerIsAdjustment(idx) {
+        case .adjustment:
             onAdjustmentEdit?(idx)
-        } else if doc.textPayload(idx) != nil {
+        case .text:
             onTextEdit?(idx)
-        } else if doc.shapePayload(idx) != nil {
+        case .shape:
             onShapeEdit?(idx)
-        } else {
+        case .layerStyle:
             onLayerStyleEdit?(idx)
         }
     }

@@ -422,6 +422,9 @@ enum LabDocument {
         "layerContentOptions:", "rasterizeArtwork:", "editArtworkColors:", "replaceMissingFonts:",
         // Layer ▸ Place Text on Path / Remove Text from Path and Warp Text… (`edit_text_layer`).
         "placeTextOnPath:", "removeTextFromPath:", "showWarpText:",
+        // Layer ▸ Edit Shape and the row menu's Edit Shape; no MCP twin, because reopening edits
+        // nothing (`edit_shape_layer` is the edit's).
+        "editShape:",
         "makeWorkPath:",
         "makeSelectionFromPath:", "duplicateCurrentPath:", "deleteCurrentPath:", "fillCurrentPath:",
         "combinePaths:", "convertPathToShape:",

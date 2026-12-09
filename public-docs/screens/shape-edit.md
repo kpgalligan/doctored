@@ -21,11 +21,12 @@ lists Ellipse and the selected Rectangle, both shape layers, above Background.
 ## bar
 
 The shape options bar for the reopened rectangle: an orange Fill well, a white Stroke well, a
-stroke weight of 10 px, Radius 36 px, and three pop-ups reading Miter, None and Center for the
-corner style, the dash pattern and the stroke's alignment, with More at the right end.
+stroke weight of 10 px, Radius 36 px, and three pop-ups labelled Corners, Dash and Align reading
+Miter, Solid and Center for the corner style, the dash pattern and the stroke's alignment, with
+More at the right end.
 
 ## panel
 
 The Layers panel with two shape layers above Background: Ellipse, with a round blue thumbnail, and
-the selected Rectangle, with an orange bar for a thumbnail, each reading shape. The count reads 3
-layers.
+the selected Rectangle, with an orange bar for a thumbnail, each reading shape and each thumbnail
+carrying a □ mark. The count reads 3 layers.

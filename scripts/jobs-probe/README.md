@@ -1630,6 +1630,35 @@ handle to press to itself, and R dragged 20 px along the box's own x to add exac
 width; a 14 px line's box and handles are its own, TL and BR on its endpoints. Both restore the
 shape options they set. No window on screen.
 
+"shape reopen entries", "shape bar labels", "path menu entries" and "quick mask key hint"
+(`shape_path_entries.swift`) check every door back into a shape layer (`LayerSourceEditor`) and the
+menu entries beside it. The file reaches the reopen rule only through its doors and names each new
+selector by string, so it compiles on the code before them with only `LayerCellView`'s
+`thumbnailWell` and `kindBadge` added. The first, at RGB 8, RGB 16 and Grayscale 8 (160 × 120 at
+100 %), adds shape A, a text layer, a solid fill, a plain layer and shape B, then: a clickCount-2
+press on each thumbnail opens A's or B's session, a text session and the fill's sheet, and nothing
+on the plain layer, the shape thumbnails badged □ and the fill ■ with "double-click" in their
+tooltips; the row menu (`clickedRow` swapped as `history-probe/recovery_window.swift` does, then
+`menuNeedsUpdate`) holds Edit Shape on the two shape rows only, and with A and B selected and B
+primary, or A and the plain layer with the plain layer primary, a right-click on A keeps the
+selection and its Edit Shape validates and opens A; the Layer menu's Edit Shape validates with B
+active and not with the plain layer, opens B, and that session widened 12 px from its R handle
+commits a wider payload; with Rectangle current and B active, a double-click (two presses, the
+second clickCount 2) at B's box centre opens B with the layer count unchanged, one at (20, 100)
+opens nothing, and a ⌃ click-drag inside B adds one layer. Then, in every colour-mode row
+(`colourModeRows`), Edit Shape validates exactly where `add_shape_layer` succeeds. The second
+requires the Rectangle bar's micro labels CORNERS, DASH and ALIGN, `shape.dash` reading Solid at
+the default options with `ShapeStrokeDash.none`'s raw value still "none", and the Fill and Stroke
+swatches' tooltip still "Color". The third requires Make Selection from Path… directly after Make
+Work Path… in the built Select menu and Hide Path in View; in every colour-mode row, with
+`select_rect` + `selection_to_path`'s work path current and the Paths tab shown, both validate and
+a row is selected, Hide Path leaves no current path, no selected row and no Pen target, and then
+neither validates. The fourth requires the built Quick Mask Mode item titled as before with no key
+equivalent, badge Q and the hint sentence (a literal in the file) as its tooltip, the selection
+bar's `select.quickmask` control carrying it as tooltip and accessibility help, and
+`ToolKeys.validated("q")` to throw. The cases restore the shape and text options they change and
+close every document. No window on screen.
+
 "text ink rect" (`text_ink_rect.swift`, designs/text-ink-rect.md) checks that a straight text
 layer's raster covers its glyphs' ink, each section reporting its own failure. (a) Zapfino's
 "Zapfino" at 48 pt leaves the raster's outermost ring clear for left, center and right, baseline

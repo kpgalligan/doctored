@@ -803,7 +803,7 @@ func verifyOptionsBarAt1280() throws {
         (.select, []), (.ellipseSelect, []), (.lasso, []), (.freehandLasso, []), (.subject, []),
         (.wand, ["select.grow", "select.border", "select.smooth", "select.quickmask", "select.save"]),
         (.quickSelect, []), (.crop, ["crop.grid", "crop.snap"]), (.gradient, []),
-        (.shapeEllipse, []), (.blurBrush, paint),
+        (.shapeRect, []), (.shapeEllipse, []), (.shapeLine, []), (.blurBrush, paint),
         (.backgroundEraser, ["backgroundEraser.sampling", "backgroundEraser.limits",
                              "backgroundEraser.tolerance", "backgroundEraser.protect"]),
     ]

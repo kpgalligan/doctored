@@ -248,7 +248,9 @@ extension EditorViewController {
                     kind: .checkbox(
                         label: "Quick Mask",
                         get: { [weak self] in self?.canvas.quickMaskActive ?? false },
-                        set: { [weak self] _ in self?.toggleQuickMask(nil) })),
+                        set: { [weak self] _ in self?.toggleQuickMask(nil) }),
+                    // The canvas's own Q toggles it too (`ToolKeys.quickMaskHint`).
+                    toolTip: ToolKeys.quickMaskHint),
                 OptionDescriptor(
                     id: "select.save", overflowLabel: "Save selection",
                     kind: .button(
@@ -1464,7 +1466,7 @@ extension EditorViewController {
             ]),
             OptionCluster([
                 OptionDescriptor(
-                    id: "shape.cornerstyle", overflowLabel: "Corner style",
+                    id: "shape.cornerstyle", microLabel: "Corners", overflowLabel: "Corner style",
                     kind: .popup(
                         width: 84, items: ShapeStrokeJoin.allCases.map { $0.title },
                         get: { ToolOptionsStore.shared.shape.strokeJoin.index },
@@ -1473,7 +1475,7 @@ extension EditorViewController {
                             self?.shapeStyleEdited()
                         })),
                 OptionDescriptor(
-                    id: "shape.dash", overflowLabel: "Dash pattern",
+                    id: "shape.dash", microLabel: "Dash", overflowLabel: "Dash pattern",
                     kind: .popup(
                         width: 84, items: ShapeStrokeDash.allCases.map { $0.title },
                         get: { ToolOptionsStore.shared.shape.strokeDash.index },
@@ -1482,7 +1484,7 @@ extension EditorViewController {
                             self?.shapeStyleEdited()
                         })),
                 OptionDescriptor(
-                    id: "shape.alignstroke", overflowLabel: "Align stroke",
+                    id: "shape.alignstroke", microLabel: "Align", overflowLabel: "Align stroke",
                     kind: .popup(
                         width: 84, items: ShapeStrokeAlign.allCases.map { $0.title },
                         get: { ToolOptionsStore.shared.shape.strokeAlign.index },

@@ -208,6 +208,10 @@ enum CmykDocument {
         "newPatternFillLayer:",
         // Layer ▸ Layer Content Options… reopens a fill's dialog.
         "layerContentOptions:",
+        // Layer ▸ Edit Shape and the row menu's Edit Shape reopen a shape layer's box on its sRGB
+        // appearance; no MCP twin, because reopening edits nothing (`edit_shape_layer` is the
+        // edit's).
+        "editShape:",
         "rasterizeArtwork:",
         "editArtworkColors:",
         // Layer ▸ Replace Missing Fonts…, its stored inks kept (`replace_missing_fonts`).

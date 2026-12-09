@@ -280,9 +280,10 @@ final class LayerBadgeView: NSView {
 /// Draws a thumbnail aspect-fit (never upscaled) inside a well, plus — for a
 /// DISABLED layer mask — a diagonal slash across it, and — for a layer that
 /// carries a description — a corner badge naming its kind ("T" for text,
-/// "◐" for an adjustment layer; a layer is one OR the other, never both),
-/// and — for a styled layer — an "fx" chip in the opposite corner (a text
-/// layer can carry a style, so the two chips coexist).
+/// "◐" for an adjustment layer, "□" for a shape, "■" for a fill, "◇" for an
+/// embedded image; a layer is one kind only), and — for a styled layer — an
+/// "fx" chip in the opposite corner (a text layer can carry a style, so the
+/// two chips coexist).
 ///
 /// With no image it can instead draw a centred SYMBOL: that is what a GROUP
 /// row shows, since a group has no pixels of its own and rendering its
@@ -509,6 +510,10 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
     /// `{"disclosure"}` target.
     var disclosureControl: NSView? { isGroupRow ? disclosure : nil }
     var kindLabel: NSTextField { metaLabel }
+    /// The layer's own thumbnail well (its double-click reopens the source) and the kind badge
+    /// it draws (nil on a plain raster layer), for the probes' reopen checks.
+    var thumbnailWell: NSView { thumbFrame }
+    var kindBadge: String? { thumbView.badge }
     private var hasMask = false
     /// A group has no pixels of its own, so the paint-target ring must never
     /// land on its folder — remembered here because `refreshTargetRings`
@@ -535,8 +540,10 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
     var onLoadSelection: ((PaintTarget, SelectionCombineMode) -> Void)?
     /// Double-clicking the layer's own thumbnail (the badged one, not the
     /// mask's) reopens whatever the layer was made from — a text layer's
-    /// on-canvas editor, an adjustment layer's options dialog. Unset on a
-    /// plain raster layer, which has no source to reopen.
+    /// on-canvas editor, a shape layer's re-edit box, an adjustment or fill
+    /// layer's dialog, a RAW layer's development. Wired only where the row
+    /// says so (`LayerRowModel.reopensSource`): never on a plain raster
+    /// layer, which has no source to reopen.
     var onEditSource: (() -> Void)?
 
     /// A GROUP row's disclosure was clicked. Not an undo step, but a real
@@ -834,36 +841,48 @@ final class LayerCellView: NSView, NSTextFieldDelegate {
             ? ThumbnailImageView.Glyph(symbol: "folder", fallback: "▤", description: "Group")
             : nil
         thumbView.alphaValue = info.visible ? 1.0 : 0.35
-        // A text layer is still editable as text: say so on the thumbnail,
-        // and the badge goes away the moment the description is dropped. An
-        // adjustment layer badges ◐ the same way (the two are mutually
-        // exclusive — one meta slot, one type). Either double-clicks back to
-        // its source, as a RAW layer does; a plain raster layer has none.
-        let described = isText || isAdjustment || model.isEmbeddedImage
-        thumbView.badge = model.isEmbeddedImage ? "◇" : (isText ? "T" : (isAdjustment ? "◐" : nil))
+        // A described layer is still editable as what it was made from: say
+        // so on the thumbnail, and the badge goes away the moment the
+        // description is dropped — T for text, ◐ for an adjustment, □ for a
+        // shape, ■ for a fill, ◇ for an embedded image (mutually exclusive:
+        // one meta slot, one type). The thumbnail double-clicks back to its
+        // source exactly where `editLayerSource` reopens it
+        // (`model.reopensSource`, `LayerSourceEditor`); a plain raster layer
+        // has none.
+        let described = model.reopensSource
+        let isFill = model.fillKind != nil
+        thumbView.badge = model.isEmbeddedImage ? "◇"
+            : isText ? "T" : isAdjustment ? "◐" : isShape ? "□" : isFill ? "■" : nil
         // The style chip is independent of the kind: a styled text layer
         // shows both. The badge is driven by the cheap has-style query only
         // (listing the effects would need the style decoded per row).
         thumbView.styleBadge = hasStyle ? "fx" : nil
         thumbFrame.onDoubleClick = described ? { [weak self] in self?.onEditSource?() } : nil
+        let kindSentence: String
         if model.isGroup {
             // A group has no pixels to paint and no source to reopen; the
             // well is still a click target, because clicking it selects the
             // group like any other row.
-            thumbFrame.toolTip = "Layer group"
+            kindSentence = "Layer group"
         } else if model.isEmbeddedImage {
-            thumbFrame.toolTip = "RAW layer — double-click to redevelop it (Layer ▸ RAW Source… shows the camera file); Free Transform re-renders from the development"
+            kindSentence = model.isRawSource
+                ? "RAW layer — double-click to redevelop it (Layer ▸ RAW Source… shows the camera file); Free Transform re-renders from the development"
+                : "Image source layer"
         } else if isText {
-            thumbFrame.toolTip =
-                "Text layer — double-click to edit the text (painting rasterizes it)"
+            kindSentence = "Text layer — double-click to edit the text (painting rasterizes it)"
         } else if isAdjustment {
-            thumbFrame.toolTip = "Adjustment layer — double-click for options"
+            kindSentence = "Adjustment layer — double-click for options"
+        } else if isShape {
+            kindSentence = "Shape layer — double-click to edit the shape, or Layer ▸ Edit Shape "
+                + "(painting rasterizes it)"
+        } else if isFill {
+            kindSentence = "Fill layer — double-click for its options (Layer ▸ Layer Content Options…)"
         } else {
-            thumbFrame.toolTip = "Paint on the layer"
+            kindSentence = "Paint on the layer"
         }
-        if hasStyle {
-            thumbFrame.toolTip = (thumbFrame.toolTip ?? "") + " — has layer effects"
-        }
+        thumbFrame.toolTip = hasStyle ? kindSentence + " — has layer effects" : kindSentence
+        // The kind line names the same affordance, for a pointer resting on the row.
+        metaLabel.toolTip = described ? kindSentence : nil
         let symbol = info.visible ? "eye" : "eye.slash"
         let label = info.visible ? "Visible" : "Hidden"
         if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) {
