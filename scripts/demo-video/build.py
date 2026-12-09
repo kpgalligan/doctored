@@ -140,6 +140,46 @@ def step_seconds(step, cut=False):
     return step.get("seconds", 0) + expect + typing + step.get("settle", 0.3) + extra
 
 
+def check_cues(story, beats):
+    """Stops the build before any line is voiced when a cue is not in its line: each app beat's
+    cues (those `segments` keeps, which `record_once` waits on), each found from where the last
+    ended, and each explainer overlay's `mark_words`, in order from its line's start (as
+    `mark_fractions` reads them), all through `voice.cue_index`, the take's own matcher. A cue
+    missing from its line used to stop the take mid-recording. Every miss is listed, and one
+    that a match ignoring case would find says where, since cues match case."""
+    misses = []
+
+    def miss(label, kind, word, text, after):
+        line = f"{label}: {kind} {word!r} is not in its line after character {after}"
+        found = text.lower().find(word.lower(), after)
+        if found >= 0:
+            line += (f"; {text[found:found + len(word)]!r} at character {found} differs only "
+                     "in case (cues match case)")
+        misses.append(line)
+
+    for beat in beats:
+        cursor = 0
+        for cue, _, _ in segments(beat):
+            if cue is None:
+                continue
+            index = voice.cue_index(beat["say"], cue, cursor)
+            if index < 0:
+                miss(f"beat {beat['name']!r}", "cue", cue, beat["say"], cursor)
+            else:
+                cursor = index + len(cue)
+    for number, beat in enumerate(story.get("explain", [])):
+        for overlay in beat.get("overlays", []):
+            at = 0
+            for word in overlay.get("mark_words") or []:
+                index = voice.cue_index(beat["say"], word, at)
+                if index < 0:
+                    miss(f"explain[{number}]", "mark word", word, beat["say"], at)
+                else:
+                    at = index + len(word)
+    if misses:
+        raise SystemExit("cues not in their lines:\n  " + "\n  ".join(misses))
+
+
 # --------------------------------------------------------------- recording
 
 def owner_prefs():
@@ -148,11 +188,45 @@ def owner_prefs():
     return plistlib.loads(out.stdout) if out.returncode == 0 and out.stdout else {}
 
 
+def owner_app_pids(bundle_id=OWNER_DOMAIN):
+    """The pids of the apps LaunchServices lists under exactly this bundle identifier
+    (`lsappinfo find bundleid=`, which matches it whole, case included): the person's own
+    Doctored, never the take's copy, which runs under an identifier of its own
+    (`take.demo_copy`). Never matched by process name, which the copy shares. A Debug build
+    runs under the person's identifier, so an owned Debug instance counts as theirs."""
+    found = subprocess.run(["lsappinfo", "find", f"bundleid={bundle_id}"],
+                           capture_output=True, text=True).stdout
+    pids = set()
+    # `ASN:0x0-0x13013-"Finder":`: the number alone, since a name may hold spaces.
+    for asn in re.findall(r"ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+", found):
+        info = subprocess.run(["lsappinfo", "info", "-only", "pid", asn],
+                              capture_output=True, text=True).stdout
+        match = re.search(r'"pid"=(\d+)', info)
+        if match:
+            pids.add(int(match.group(1)))
+    return pids
+
+
+class OwnerWatch:
+    """Whether the person's own Doctored (`owner_app_pids`) was running at any poll of a take:
+    at the preference snapshots, the take's copy's launch and quit, and around each idle wait.
+    take.json's `owner_app_ran` then tells a preference the person changed from one the take
+    did (`owner_prefs_changed`)."""
+
+    def __init__(self):
+        self.ran = False
+
+    def poll(self):
+        self.ran = self.ran or bool(owner_app_pids())
+        return self.ran
+
+
 def segments(beat, folders=None):
     """A beat's steps split at its cues: [(cue or None, lead, steps)]. A cue step,
     `{"cue": "words", "lead": seconds}`, is the builder's own: the steps after it start when
     the narration reaches those words (less `lead`, 0.15 s by default). A panel step's
-    `folder` is changed to the absolute path `folders` maps it to (`panel_folders`)."""
+    `folder` and `file` are changed to the absolute paths `folders` maps them to
+    (`panel_folders`); with no `folders` (the plan's cue check) they stay as written."""
     out = [(None, 0.0, [])]
     for step in beat["steps"]:
         if "cue" in step:
@@ -160,8 +234,8 @@ def segments(beat, folders=None):
         else:  # a step's `chip`, `cut` and `expect` are the builder's own too (assemble)
             sent = {k: v for k, v in step.items() if k not in BUILDER_KEYS}
             for key in ("folder", "file"):
-                if sent.get("action") == "panel" and key in sent:
-                    sent[key] = str((folders or {})[sent[key]])
+                if sent.get("action") == "panel" and key in sent and folders is not None:
+                    sent[key] = str(folders[sent[key]])
             out[-1][2].append(sent)
     if not out[0][2]:  # a beat that opens on a cue still needs a run to mark its start
         out[0] = (None, 0.0, [{"action": "wait", "seconds": 0, "settle": 0}])
@@ -229,11 +303,22 @@ def run_terminal_step(term, step, host_now):
     return rows
 
 
-def wait_for_idle(seconds):
+def wait_for_idle(seconds, watch=None):
+    """Waits until the Mac has had `seconds` without hardware input, polling `watch` (an
+    `OwnerWatch`) as it starts, every 2 s while it waits and as it ends: the person may use
+    their own Doctored while the take waits for them."""
+    if watch is not None:
+        watch.poll()
     if take.idle_seconds() < seconds:
         log(f"waiting for {seconds:.0f} s without keyboard or mouse input")
+    polled = time.monotonic()
     while take.idle_seconds() < seconds:
         time.sleep(0.25)
+        if watch is not None and time.monotonic() - polled >= 2:
+            watch.poll()
+            polled = time.monotonic()
+    if watch is not None:
+        watch.poll()
 
 
 def setup_arguments(entry):
@@ -501,7 +586,10 @@ def record_once(fj, client, photo, beats, work, view, content, setup=(), exports
 def record(story, beats, photo, work, idle, attempts):
     folder = Path(tempfile.mkdtemp(prefix="demo-video-"))
     fj = app = socket = copy = term = None
-    before = owner_prefs()
+    # The person's preferences are read when the take's copy launches and when it quits, not
+    # across the idle waits, and whether their own Doctored ran is polled at both and around
+    # each wait (`OwnerWatch`), so a change of theirs is told from the take's.
+    watch = OwnerWatch()
     store = take.models_store() if story.get("models") else None
     store_before = take.store_state(store) if store else {}
     # A story whose screen shows the app's own path (Settings ▸ MCP's helper line) puts the
@@ -535,6 +623,8 @@ def record(story, beats, photo, work, idle, attempts):
                                         alerts=story.get("alerts", "record"),
                                         assistant=story.get("assistant", False))
 
+        before = owner_prefs()
+        watch.poll()
         app, client, socket = launch()
         content = tuple(story.get("content", (take.CONTENT_W, take.CONTENT_H)))
         # A story that needs layers a photo lacks opens a prepared document (`document`, in
@@ -601,7 +691,7 @@ def record(story, beats, photo, work, idle, attempts):
                     timeout=session.get("timeout", 75), live=live, working_limit=limit,
                     models=story.get("models", False))
                 log(f"unsaved session left its recovery copy: {seeded.get('recovery_id', '?')}")
-            wait_for_idle(idle)
+            wait_for_idle(idle, watch)
             exports = take.exports_folder(folder)
             try:
                 if term is not None:
@@ -634,6 +724,8 @@ def record(story, beats, photo, work, idle, attempts):
         if term is not None:
             term.stop()
         stop_app(app, socket)
+        after = owner_prefs()
+        watch.poll()
         take.withdraw_cloud(folder)
         if fj is not None:
             fj.stop()
@@ -650,7 +742,6 @@ def record(story, beats, photo, work, idle, attempts):
                 with open(work / "assistant-usage.json", "w") as f:
                     json.dump(spent, f, indent=1)
         shutil.rmtree(folder, ignore_errors=True)
-    after = owner_prefs()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     # The model store is read only to a take: any file it added or changed is named here.
     store_after = take.store_state(store) if store else {}
@@ -662,6 +753,7 @@ def record(story, beats, photo, work, idle, attempts):
              "marks": result["marks"], "history": result["history"],
              "histories": result["histories"], "attempt": result["attempt"],
              "recorded_seconds": result["seconds"], "owner_prefs_changed": changed,
+             "owner_app_ran": watch.ran,
              "models_store_changed": store_changed, "exports": result["exports"],
              "region": result["region"], "terminal": result["terminal"]}
     with open(work / "run-log.json", "w") as f:
@@ -1248,6 +1340,7 @@ def main():
                 (VIDEOS / "photos" / name).is_file() or name in made)):
             raise SystemExit(f"panel file {name!r}: a file in the photos folder, or one the "
                              "story's files entry makes")
+    check_cues(story, beats)  # before any line is voiced, so a missing cue costs no take
     out = VIDEOS / "out" / story["slug"]
     work = out / "work"
     (work / "takes").mkdir(parents=True, exist_ok=True)
@@ -1288,10 +1381,11 @@ def main():
         with take.take_lock():
             saved = record(story, beats, photo, work, options.idle, options.attempts)
         log(f"take {saved['attempt']}: history {saved['history']}; owner prefs changed: "
-            f"{saved['owner_prefs_changed'] or 'none'}")
+            f"{saved['owner_prefs_changed'] or 'none'}"
+            + ("; the owner's Doctored ran during the take" if saved["owner_app_ran"] else ""))
     report = {"take": {k: saved.get(k) for k in ("movie", "history", "histories", "attempt",
-                                                  "owner_prefs_changed", "models_store_changed",
-                                                  "exports")},
+                                                  "owner_prefs_changed", "owner_app_ran",
+                                                  "models_store_changed", "exports")},
               "built": datetime.datetime.now().isoformat(timespec="seconds"),
               "format": story["format"], "pages": story.get("pages", []),
               "photo": story["photo"],  # catalog.py reads these three

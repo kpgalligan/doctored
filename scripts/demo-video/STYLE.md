@@ -33,7 +33,9 @@ the seconds it keeps, as the video will (the recording still counts its whole `e
 ## Timing
 
 - A cue, `{"cue": "words", "lead": s}`, starts the steps after it when the narration reaches
-  those words. Put the click that a line names on its words ("This is before").
+  those words. Put the click that a line names on its words ("This is before"). A beat's cues
+  match its line's words in order, case included, and `build.py` checks every cue and explainer
+  `mark_words` against their lines before it voices anything.
 - Hold every visible result at least 2 s before the next change (`settle`, a beat's `tail`,
   `min`). A result shown for half a second is a retake.
 - Slow work is waited for, never guessed: `wait {until: {"button": "Apply"}}` or
@@ -74,9 +76,8 @@ would cover the stroke.
   to that document: the builder sets its view and prepares its window, which takes the recorded
   frame and the front. `"document": "new"` moves them to the document the last beat opened (a
   merge's result, Build Sheet's sheet), which the driver opens on the recorded frame. End the
-  beat that opens it on steps that post nothing (`wait {until: "idle"}`), or the run re-keys the
-  source window over it. A timed `wait {seconds}` is not one: it takes the front check, so hold
-  the new window with the beat's `tail` (merge-hdr's take 4 showed the source for 1.2 s). Every document an attempt opened is closed at its end, and
+  beat that opens it on steps that post nothing (`wait`, timed or `{until: "idle"}`), or the run
+  re-keys the source window over it. Every document an attempt opened is closed at its end, and
   report.json's `take.histories` holds each one's history.
 
 ## Panels and save panels
@@ -255,7 +256,9 @@ than the default 720 pt (`taller_than_default`, whatever `content` the story set
    is cut off, no chip covers what matters.
 3. report.json: the history holds the edits the story made, `owner_prefs_changed` and
    `models_store_changed` are empty, loudness is -14 LUFS, and each `dialog_overflows` row is
-   reported as dialog-too-tall.
+   reported as dialog-too-tall. With `owner_app_ran` true, a changed key may be the owner's own
+   Doctored's, not the take's. run-log.json's `kind: front` rows name every window over the
+   recorded window: file a panel no step opened with its row.
 4. `python3 scripts/demo-video/catalog.py` adds it to `~/devel/doctored-videos/catalog.json`
    and `CATALOG.md`, and `python3 scripts/demo-video/pages.py` gives it a page on the docs site.
 5. `python3 scripts/demo-video/publish.py` uploads it to Bunny Stream with its captions, chapters

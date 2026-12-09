@@ -9,6 +9,19 @@ struct DemoDriverError: Error, LocalizedError {
     var errorDescription: String? { message }
 }
 
+extension DemoDriverError {
+    /// A refusal of one step, named as the path guard names it: `steps[N]: message`.
+    init(step index: Int, _ message: String) {
+        self.init(message: "\(DemoStep.place(index)): \(message)")
+    }
+}
+
+extension DemoStep {
+    /// A step's place in the run's `steps`, as every refusal and failure names it:
+    /// `steps[N]`, counted from 0 like the array, so no reader has to guess the base.
+    static func place(_ index: Int) -> String { "steps[\(index)]" }
+}
+
 /// Where a step acts, resolved in the app's modal window, a sheet attached to the document's
 /// window or the window itself, at the moment the step begins.
 enum DemoTarget {
@@ -73,7 +86,7 @@ enum DemoTarget {
     /// `{"tab": …}`, `{"swatch": …}`, `{"rail": …}`, `{"row": …}`, `{"disclosure": …}`,
     /// `{"navigator": [x, y]}` or `{"screen": [x, y]}`.
     static func parse(_ value: Any?, step: Int) throws -> DemoTarget {
-        let usage = DemoDriverError(message: "Step \(step): target is one of {\"id\": …} "
+        let usage = DemoDriverError(step: step, "target is one of {\"id\": …} "
             + "or {\"tool\": …} (with \"at\": [x, y] beside it for a point inside), "
             + "{\"button\": …}, {\"slider\": …}, {\"canvas\": [x, y]}, "
             + "{\"curve\": [input, output]} or {\"curve\": [input]}, {\"eye\": …}, {\"mask\": …}, "
@@ -87,7 +100,7 @@ enum DemoTarget {
             guard object["id"] != nil || object["tool"] != nil,
                   (0...1).contains(fraction.x), (0...1).contains(fraction.y)
             else {
-                throw DemoDriverError(message: "Step \(step): at is [x, y], each a fraction 0…1 "
+                throw DemoDriverError(step: step, "at is [x, y], each a fraction 0…1 "
                     + "of an {\"id\": …} target's bounds or a {\"tool\": …} target's slot, "
                     + "from its top left.")
             }
@@ -97,7 +110,7 @@ enum DemoTarget {
         // `{"row": -1}`: a row by its index rather than its name.
         if key == "row", let number = raw as? NSNumber, !(raw is String) {
             guard let index = Int(exactly: number.doubleValue) else {
-                throw DemoDriverError(message: "Step \(step): row is a name or a whole index.")
+                throw DemoDriverError(step: step, "row is a name or a whole index.")
             }
             return .rowAt(index)
         }
@@ -105,7 +118,7 @@ enum DemoTarget {
         case "id", "button", "slider", "tool", "eye", "mask", "tab", "swatch", "rail", "row",
              "disclosure":
             guard let text = raw as? String, !text.isEmpty else {
-                throw DemoDriverError(message: "Step \(step): target \(key) is a non-empty string.")
+                throw DemoDriverError(step: step, "target \(key) is a non-empty string.")
             }
             switch key {
             case "id":
@@ -121,14 +134,14 @@ enum DemoTarget {
             case "disclosure": return .disclosure(text)
             case "rail":
                 guard let part = ToolRailView.SwatchPart(rawValue: text) else {
-                    throw DemoDriverError(message: "Step \(step): rail is "
+                    throw DemoDriverError(step: step, "rail is "
                         + ToolRailView.SwatchPart.allCases.map(\.rawValue).joined(separator: ", ")
                         + ".")
                 }
                 return .rail(part)
             default:
                 guard let tool = EditorTool.named(text) else {
-                    throw DemoDriverError(message: "Step \(step): no tool is named \(text).")
+                    throw DemoDriverError(step: step, "no tool is named \(text).")
                 }
                 return .tool(tool, at: at)
             }
@@ -143,22 +156,25 @@ enum DemoTarget {
             guard let input = values.first, (1...2).contains(values.count),
                   values.count == (raw as? [Any])?.count, values.allSatisfy({ (0...255).contains($0) })
             else {
-                throw DemoDriverError(message: "Step \(step): curve is [input, output] or [input], "
+                throw DemoDriverError(step: step, "curve is [input, output] or [input], "
                     + "each 0…255.")
             }
             return .curve(input: input, output: values.count == 2 ? values[1] : nil)
         default:
-            throw DemoDriverError(message: "Step \(step): \(key) is not a target kind.")
+            throw DemoDriverError(step: step, "\(key) is not a target kind.")
         }
     }
 
-    /// `[x, y]` as numbers.
-    static func point(_ raw: Any?, step: Int, name: String) throws -> CGPoint {
+    /// `[x, y]` as numbers. `step` is nil for an argument outside the steps (`demo_run`'s
+    /// `start`), whose refusal names only the argument.
+    static func point(_ raw: Any?, step: Int?, name: String) throws -> CGPoint {
         guard let pair = raw as? [Any], pair.count == 2,
               let x = (pair[0] as? NSNumber)?.doubleValue,
               let y = (pair[1] as? NSNumber)?.doubleValue, x.isFinite, y.isFinite
         else {
-            throw DemoDriverError(message: "Step \(step): \(name) is [x, y].")
+            let message = "\(name) is [x, y]."
+            throw step.map { DemoDriverError(step: $0, message) }
+                ?? DemoDriverError(message: message)
         }
         return CGPoint(x: x, y: y)
     }
@@ -228,7 +244,7 @@ enum DemoCondition {
         case "selection": return .selection
         case "idle": return .idle
         default:
-            throw DemoDriverError(message: "Step \(step): until is \"selection\", \"idle\" or a "
+            throw DemoDriverError(step: step, "until is \"selection\", \"idle\" or a "
                 + "target.")
         }
     }
@@ -252,27 +268,40 @@ struct DemoKey {
         "return": 36, "tab": 48, "space": 49, "delete": 51, "esc": 53,
         "left": 123, "right": 124, "down": 125, "up": 126,
     ]
+    /// Other spellings of a named key. A key is logged under the name it stands for, so the
+    /// log and a video's key chips read `esc` and `return` however a story spells them.
+    private static let aliases: [String: String] = ["escape": "esc", "enter": "return"]
     private static let modifiers: [String: CGEventFlags] = [
         "cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl,
     ]
 
+    /// Every key name a step's last key may be, sorted: the named keys and their aliases.
+    static var names: [String] { (Array(named.keys) + Array(aliases.keys)).sorted() }
+
     static func parse(_ text: String, step: Int) throws -> DemoKey {
         let tokens = text.lowercased().split(separator: "+").map(String.init)
         guard let last = tokens.last, !last.isEmpty else {
-            throw DemoDriverError(message: "Step \(step): keys is spelled like cmd+shift+z.")
+            throw DemoDriverError(step: step, "keys is spelled like cmd+shift+z.")
         }
         var flags: CGEventFlags = []
         for token in tokens.dropLast() {
             guard let flag = modifiers[token] else {
                 throw DemoDriverError(
-                    message: "Step \(step): \(token) is not a modifier (cmd, shift, opt, ctrl).")
+                    step: step, "\(token) is not a modifier (cmd, shift, opt, ctrl).")
             }
             flags.insert(flag)
         }
-        guard let code = named[last] ?? code(for: last) else {
-            throw DemoDriverError(message: "Step \(step): no key on this layout types \(last).")
+        let key = aliases[last] ?? last
+        guard let code = named[key] ?? code(for: key) else {
+            // A word that names no key is a misspelt name, not a character the layout lacks.
+            if last.count > 1 {
+                throw DemoDriverError(step: step, "\(last) is not a key name; the last key is one "
+                    + "character or one of " + names.joined(separator: ", ") + ".")
+            }
+            throw DemoDriverError(step: step, "no key on this layout types \(last).")
         }
-        return DemoKey(spelled: tokens.joined(separator: "+"), code: code, flags: flags)
+        return DemoKey(spelled: (tokens.dropLast() + [key]).joined(separator: "+"), code: code,
+                       flags: flags)
     }
 
     /// One typed character as a key press on the CURRENT layout: the key that types it
@@ -284,7 +313,7 @@ struct DemoKey {
         guard let source = CGEventSource(stateID: .privateState),
               !character.isNewline, character.unicodeScalars.allSatisfy({ $0.value >= 0x20 })
         else {
-            throw DemoDriverError(message: "Step \(step): type takes printable text; no Return, "
+            throw DemoDriverError(step: step, "type takes printable text; no Return, "
                 + "tab or control character.")
         }
         for flags in [CGEventFlags(), .maskShift] {
@@ -300,7 +329,7 @@ struct DemoKey {
                 }
             }
         }
-        throw DemoDriverError(message: "Step \(step): no key on this layout types \(text).")
+        throw DemoDriverError(step: step, "no key on this layout types \(text).")
     }
 
     /// The virtual key the CURRENT layout translates to `character` unshifted (the probes'
@@ -400,11 +429,11 @@ struct DemoStep {
         return false
     }
 
-    /// The step posts no event (a wait for a condition, a window placed, a panel answered by
-    /// its own action), so it needs no key window in an active app.
+    /// The step posts no event (a wait, timed or for a condition, a window placed, a panel
+    /// answered by its own action), so it needs no key window in an active app.
     var postsNothing: Bool {
         switch action {
-        case .waitUntil, .place, .panel: return true
+        case .wait, .waitUntil, .place, .panel: return true
         default: return false
         }
     }
@@ -469,30 +498,30 @@ struct DemoStep {
     /// window outside its frame, where nothing a person sees would take it.
     private static func refuseScreen(_ target: DemoTarget, step: Int) throws {
         guard case .screen = target else { return }
-        throw DemoDriverError(message: "Step \(step): a {\"screen\": [x, y]} target is for a move "
+        throw DemoDriverError(step: step, "a {\"screen\": [x, y]} target is for a move "
             + "only.")
     }
 
     private static func parse(_ value: Any, step: Int) throws -> DemoStep {
         guard let object = value as? [String: Any], let kind = object["action"] as? String else {
-            throw DemoDriverError(message: "Step \(step): each step has an action.")
+            throw DemoDriverError(step: step, "each step has an action.")
         }
         if let allowed = keys[kind],
            let extra = object.keys.sorted().first(where: {
                !allowed.contains($0) && !["action", "glide", "settle"].contains($0)
            }) {
-            throw DemoDriverError(message: "Step \(step): \(kind) takes no \(extra) (it reads "
+            throw DemoDriverError(step: step, "\(kind) takes no \(extra) (it reads "
                 + (allowed.sorted() + ["glide", "settle"]).joined(separator: ", ") + ").")
         }
         var modifiers: NSEvent.ModifierFlags = []
         if let raw = object["modifiers"] {
             guard let names = raw as? [String], !names.isEmpty else {
-                throw DemoDriverError(message: "Step \(step): modifiers is a list such as [\"opt\"].")
+                throw DemoDriverError(step: step, "modifiers is a list such as [\"opt\"].")
             }
             for name in names {
                 guard let flag = mouseModifiers[name.lowercased()] else {
                     throw DemoDriverError(
-                        message: "Step \(step): \(name) is not a modifier (cmd, shift, opt, ctrl).")
+                        step: step, "\(name) is not a modifier (cmd, shift, opt, ctrl).")
                 }
                 modifiers.insert(flag)
             }
@@ -503,7 +532,7 @@ struct DemoStep {
         func seconds(_ key: String, _ fallback: Double, most: Double = 60) throws -> Double {
             let value = number(key) ?? fallback
             guard value.isFinite, value >= 0, value <= most else {
-                throw DemoDriverError(message: "Step \(step): \(key) is 0…\(Int(most)) seconds.")
+                throw DemoDriverError(step: step, "\(key) is 0…\(Int(most)) seconds.")
             }
             return value
         }
@@ -514,12 +543,12 @@ struct DemoStep {
         case "click":
             let count = Int(number("count") ?? 1)
             guard (1...3).contains(count) else {
-                throw DemoDriverError(message: "Step \(step): count is 1, 2 or 3.")
+                throw DemoDriverError(step: step, "count is 1, 2 or 3.")
             }
             var state: Bool?
             if let raw = object["state"] {
                 guard let wanted = raw as? Bool, count == 1 else {
-                    throw DemoDriverError(message: "Step \(step): state is true or false, on a "
+                    throw DemoDriverError(step: step, "state is true or false, on a "
                         + "single click.")
                 }
                 state = wanted
@@ -529,19 +558,19 @@ struct DemoStep {
             action = .click(target, count: count, state: state)
         case "slide":
             guard let value = number("value"), value.isFinite else {
-                throw DemoDriverError(message: "Step \(step): slide needs a numeric value.")
+                throw DemoDriverError(step: step, "slide needs a numeric value.")
             }
             let target = try DemoTarget.parse(object["target"], step: step)
             switch target {
             case .slider, .identifier: break
             default:
-                throw DemoDriverError(message: "Step \(step): slide's target is {\"slider\": …} "
+                throw DemoDriverError(step: step, "slide's target is {\"slider\": …} "
                     + "or the {\"id\": …} of a slider.")
             }
             action = .slide(target, value: value, seconds: try seconds("seconds", 0.8))
         case "stroke":
             guard let raw = object["points"] as? [Any], raw.count >= 2, raw.count <= 4096 else {
-                throw DemoDriverError(message: "Step \(step): points is 2…4096 [x, y] pairs.")
+                throw DemoDriverError(step: step, "points is 2…4096 [x, y] pairs.")
             }
             let points = try raw.map { try DemoTarget.point($0, step: step, name: "a point") }
             action = .stroke(points, seconds: try seconds("seconds", 1.2))
@@ -556,7 +585,7 @@ struct DemoStep {
                 let offset = try DemoTarget.point(by, step: step, name: "by")
                 end = .offset(CGVector(dx: offset.x, dy: offset.y))
             default:
-                throw DemoDriverError(message: "Step \(step): drag takes to (a target) or by "
+                throw DemoDriverError(step: step, "drag takes to (a target) or by "
                     + "([dx, dy] in points, y down), one of them.")
             }
             let from = try DemoTarget.parse(object["from"], step: step)
@@ -564,23 +593,23 @@ struct DemoStep {
             action = .drag(from, to: end, seconds: try seconds("seconds", 0.8))
         case "choose":
             guard let item = object["item"] as? String, !item.isEmpty else {
-                throw DemoDriverError(message: "Step \(step): choose needs item, a menu item's title.")
+                throw DemoDriverError(step: step, "choose needs item, a menu item's title.")
             }
             let target = try DemoTarget.parse(object["target"], step: step)
             guard case .identifier = target else {
-                throw DemoDriverError(message: "Step \(step): choose's target is {\"id\": …}.")
+                throw DemoDriverError(step: step, "choose's target is {\"id\": …}.")
             }
             action = .choose(target, item: item)
         case "pick":
             let hex = (object["color"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
             guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let value = UInt32(hex, radix: 16)
             else {
-                throw DemoDriverError(message: "Step \(step): pick needs color, six hex digits "
+                throw DemoDriverError(step: step, "pick needs color, six hex digits "
                     + "of an sRGB colour such as FA8C32.")
             }
             let target = try DemoTarget.parse(object["target"], step: step)
             guard case .identifier = target else {
-                throw DemoDriverError(message: "Step \(step): pick's target is the {\"id\": …} "
+                throw DemoDriverError(step: step, "pick's target is the {\"id\": …} "
                     + "of a colour well or a view holding one.")
             }
             let color = NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
@@ -592,33 +621,33 @@ struct DemoStep {
             switch target {
             case .identifier, .button, .slider: break
             default:
-                throw DemoDriverError(message: "Step \(step): scroll's target is {\"id\": …}, "
+                throw DemoDriverError(step: step, "scroll's target is {\"id\": …}, "
                     + "{\"button\": …} or {\"slider\": …}.")
             }
             action = .scroll(target, seconds: try seconds("seconds", 0.8))
         case "key":
             guard let keys = object["keys"] as? String else {
-                throw DemoDriverError(message: "Step \(step): key needs keys, like cmd+z.")
+                throw DemoDriverError(step: step, "key needs keys, like cmd+z.")
             }
             action = .key(try DemoKey.parse(keys, step: step))
         case "type":
             guard let text = object["text"] as? String, (1...200).contains(text.count) else {
-                throw DemoDriverError(message: "Step \(step): type needs text, 1…200 characters.")
+                throw DemoDriverError(step: step, "type needs text, 1…200 characters.")
             }
             let rate = number("rate") ?? 10
             guard rate.isFinite, (1...40).contains(rate) else {
-                throw DemoDriverError(message: "Step \(step): rate is 1…40 characters a second.")
+                throw DemoDriverError(step: step, "rate is 1…40 characters a second.")
             }
             action = .type(try text.map { try DemoKey.typing($0, step: step) }, rate: rate)
         case "menu":
             guard let path = object["path"] as? [String], path.count >= 2 else {
                 throw DemoDriverError(
-                    message: "Step \(step): path is the menu's titles, like [\"Edit\", \"Undo\"].")
+                    step: step, "path is the menu's titles, like [\"Edit\", \"Undo\"].")
             }
             var state: Bool?
             if let raw = object["state"] {
                 guard let wanted = raw as? Bool else {
-                    throw DemoDriverError(message: "Step \(step): state is true or false: the "
+                    throw DemoDriverError(step: step, "state is true or false: the "
                         + "toggle's checkmark the step leaves.")
                 }
                 state = wanted
@@ -634,60 +663,60 @@ struct DemoStep {
             }
         case "place":
             guard let title = object["window"] as? String, !title.isEmpty else {
-                throw DemoDriverError(message: "Step \(step): place needs window, a window's "
+                throw DemoDriverError(step: step, "place needs window, a window's "
                     + "title such as Styles.")
             }
             let at = try DemoTarget.point(object["at"], step: step, name: "at")
             guard (0...1).contains(at.x), (0...1).contains(at.y) else {
-                throw DemoDriverError(message: "Step \(step): at is [x, y], each a fraction 0…1 "
+                throw DemoDriverError(step: step, "at is [x, y], each a fraction 0…1 "
                     + "of the run's window's content from its top left.")
             }
             action = .place(title, at: at)
         case "panel":
             guard let raw = object["answer"] as? String, let answer = DemoPanelAnswer(rawValue: raw)
             else {
-                throw DemoDriverError(message: "Step \(step): panel's answer is save, cancel, "
+                throw DemoDriverError(step: step, "panel's answer is save, cancel, "
                     + "choose or open.")
             }
             var path: URL?
             if let raw = object["folder"] {
                 guard answer == .choose, let text = raw as? String, text.hasPrefix("/") else {
-                    throw DemoDriverError(message: "Step \(step): folder is an absolute path, on "
+                    throw DemoDriverError(step: step, "folder is an absolute path, on "
                         + "a choose answer.")
                 }
                 path = URL(fileURLWithPath: text, isDirectory: true)
             } else if answer == .choose {
-                throw DemoDriverError(message: "Step \(step): choose needs folder, the absolute "
+                throw DemoDriverError(step: step, "choose needs folder, the absolute "
                     + "path the open panel shows and chooses.")
             }
             if let raw = object["file"] {
                 guard answer == .open, let text = raw as? String, text.hasPrefix("/") else {
-                    throw DemoDriverError(message: "Step \(step): file is an absolute path, on "
+                    throw DemoDriverError(step: step, "file is an absolute path, on "
                         + "an open answer.")
                 }
                 path = URL(fileURLWithPath: text, isDirectory: false)
             } else if answer == .open {
-                throw DemoDriverError(message: "Step \(step): open needs file, the absolute path "
+                throw DemoDriverError(step: step, "open needs file, the absolute path "
                     + "File ▸ Open… opens next.")
             }
             var ahead = false
             if let raw = object["ahead"] {
                 guard let flag = raw as? Bool, !flag || answer == .choose || answer == .open
                 else {
-                    throw DemoDriverError(message: "Step \(step): ahead is true or false, and "
+                    throw DemoDriverError(step: step, "ahead is true or false, and "
                         + "true only on a choose or open answer.")
                 }
                 ahead = flag
             }
             guard answer != .open || ahead else {
-                throw DemoDriverError(message: "Step \(step): an open answer is given ahead "
+                throw DemoDriverError(step: step, "an open answer is given ahead "
                     + "(ahead: true), before the File ▸ Open… menu step; the system open panel "
                     + "is never shown.")
             }
             action = .panel(answer, path: path, seconds: try seconds("seconds", 0, most: 10),
                             ahead: ahead)
         default:
-            throw DemoDriverError(message: "Step \(step): \(kind) is not an action (move, click, "
+            throw DemoDriverError(step: step, "\(kind) is not an action (move, click, "
                 + "slide, stroke, drag, choose, pick, scroll, key, type, menu, wait, place, "
                 + "panel).")
         }

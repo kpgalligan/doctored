@@ -74,11 +74,11 @@ extension AgentServer {
                 if case .panel(let answer, let path?, _, _) = step.action {
                     let opens = answer == .open
                     try AgentPathGuard.shared.check(path.path, access: opens ? .read : .write,
-                                                    argument: "steps[\(index)]."
+                                                    argument: DemoStep.place(index) + "."
                                                         + (opens ? "file" : "folder"))
                 }
             }
-            let start = try a["start"].map { try DemoTarget.point($0, step: 0, name: "start") }
+            let start = try a["start"].map { try DemoTarget.point($0, step: nil, name: "start") }
             let run = try DemoRun.start(steps: steps, window: window, start: start)
             return try jsonResult(["ok": true, "run": run.id, "steps": steps.count,
                                    "started": run.startedAt])

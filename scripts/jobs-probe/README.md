@@ -2051,6 +2051,25 @@ the ruler origin still at 0, 0, undone in one step; 20000 × 5001 and, with ten 
 5000 to record their refusals and change nothing. On a 20100 × 10 fixture the line is valid at
 open, Relative reads "0" and "+5", "+1" names the 20,100 bound, and Apply makes 20100 × 15.
 
+`demo_driver.swift` covers the demo driver's timed wait, step messages and front-window rows, and
+the text assistance styled fields turn off. Its three run cases require `DR_BACKGROUND=1` and an
+inactive app, run a `DemoRun` over a 64 × 48 fixture window and post no event. "demo timed wait"
+requires a timed wait's `postsNothing` and a run of `wait {seconds: 0.2}` to end done with no
+`kind: activate` row. "demo step messages" requires an unknown action, a one-number canvas point
+and the key name `escap` to be refused naming `steps[N]` (the last listing every key name), `escape`
+to parse as `esc` (code 53) and `cmd+Enter` as `cmd+return` (code 36, Command), and a wait for a
+missing view to fail as `steps[0] (wait): … did not appear within 0.3 s.`. "demo front windows"
+first requires a poll over a deferred window never shown (window number 0 or less, as a closed
+run window's can be) to list nothing rather than trap, then
+orders a borderless window inside the run's window and one beside it, moves the first 10 pt 0.4 s
+into a 1 s run, and requires two `kind: front` rows for it (own, its class, the probe's pid, the
+window server's frames before and after the move, which on an unlocked screen are AppKit's) and
+none for the other or the run's window; it falls back to transparent on-screen windows when the
+window server lists none off screen. "field text assistance" requires a `DSField.style` field and
+the first field of Image Size, Contact Sheet, Duotone and Indexed Color, loaded unpresented, to
+have `isAutomaticTextCompletionEnabled` (the Touch Bar's candidate list) and, on macOS 15.2 and
+later, `allowsWritingTools` off.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

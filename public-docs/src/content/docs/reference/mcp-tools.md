@@ -3702,7 +3702,7 @@ Video takes only: refuses unless the demo driver is enabled for this launch (DR_
 
 ## `demo_run`
 
-Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). Starts a scripted run over the document's window and answers its id at once. Each step's events are posted to the app's own event queue in real time, so the controls, the canvas and the menus respond as they do to a person's hands; the real pointer never moves. Poll demo_status until it ends. One run at a time.
+Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). Starts a scripted run over the document's window and answers its id at once. Each step's events are posted to the app's own event queue in real time, so the controls, the canvas and the menus respond as they do to a person's hands; the real pointer never moves. Poll demo_status until it ends. One run at a time. A refusal or a failure names its step steps[N], counted from 0.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
@@ -3712,7 +3712,7 @@ Video takes only: refuses unless the demo driver is enabled for this launch (DR_
 
 ## `demo_status`
 
-Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, typed character, menu, pop-up and colour choice, placed window (kind place: its new frame; modal: true for a modal window the run centred, with from: its frame before) and panel answer (kind panel: answer, the key a hand would press, the panel's folder and name) with its host time t (CMClock host seconds) and global point, and each sheet, modal window or panel in front once its frame holds still (kind dialog: title, controller, modal, panel, frame, the window's content rect, and past: how far it reaches past each content edge).
+Video takes only: refuses unless the demo driver is enabled for this launch (DR_DEMO_DRIVER=1). A run's state (running, done or failed), its step, and the failure when it failed. Once it ends, log lists every pointer position, press, release (drawn_only when not posted), key, typed character, menu, pop-up and colour choice, placed window (kind place: its new frame; modal: true for a modal window the run centred, with from: its frame before) and panel answer (kind panel: answer, the key a hand would press, the panel's folder and name) with its host time t (CMClock host seconds) and global point, and each sheet, modal window or panel in front once its frame holds still (kind dialog: title, controller, modal, panel, frame, the window's content rect, and past: how far it reaches past each content edge), and each window of any app over the run's window, logged when it first shows there and whenever it moves (kind front: window_number, owner, pid, own (this app's), layer, alpha, sharing and frame; class and title for the app's own windows, name for another app's when the window server gives one).
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |

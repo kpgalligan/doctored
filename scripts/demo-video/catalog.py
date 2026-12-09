@@ -130,6 +130,8 @@ def entry(folder, story, credit_rows, previous):
                      "summary": loudness.get("summary")} if loudness else None,
         "built": report.get("built"),
         "owner_prefs_changed": report.get("take", {}).get("owner_prefs_changed"),
+        # Whether the owner's own Doctored ran during the take (None for an older take).
+        "owner_app_ran": report.get("take", {}).get("owner_app_ran"),
         "hosting": old.get("hosting") or {"bunny": None, "youtube": None},
         "status": old.get("status") or "ready",
     }

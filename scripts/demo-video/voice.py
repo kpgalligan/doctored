@@ -134,11 +134,19 @@ def sentences(wav, text, spoken):
     return out
 
 
+def cue_index(text, words, after=0):
+    """Where `words` first occur at or after index `after` in the line, -1 when they do not: the
+    one matcher of a cue and a `mark_words` word, for the take (`word_time`) and for the plan's
+    check (`build.check_cues`). Case counts: ignoring it would move two recorded cues to an
+    earlier word (batch_actions' "recording", puppet_warp's "Undo")."""
+    return text.find(words, after)
+
+
 def word_time(wav, text, spoken, words, after=0):
     """When `words`, their first occurrence at or after index `after` in the line, begin to be
     spoken, in seconds from the line's start, and the index just past them. Read from the
     character timestamps when the engine gave them, else estimated by character share."""
-    index = text.find(words, after)
+    index = cue_index(text, words, after)
     if index < 0:
         raise SystemExit(f"cue {words!r} is not in the line {text!r} (after character {after})")
     alignment = _alignment(wav)

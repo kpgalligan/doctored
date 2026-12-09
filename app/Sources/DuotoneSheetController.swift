@@ -87,6 +87,7 @@ final class DuotoneSheetController: NSViewController {
         field.font = DS.sans(13)
         field.alignment = .right
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        DSField.disableTextAssistance(field)
         return field
     }
 
@@ -119,6 +120,7 @@ final class DuotoneSheetController: NSViewController {
             name.font = DS.sans(13)
             name.widthAnchor.constraint(equalToConstant: 96).isActive = true
             name.setAccessibilityIdentifier("duotone-ink\(index + 1)-name")
+            DSField.disableTextAssistance(name)
             let lab = ink.lab.map { Self.numberField($0) }
             for (field, axis) in zip(lab, ["l", "a", "b"]) {
                 field.setAccessibilityIdentifier("duotone-ink\(index + 1)-\(axis)")

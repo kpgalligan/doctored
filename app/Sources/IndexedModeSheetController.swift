@@ -139,6 +139,7 @@ final class IndexedModeSheetController: NSViewController {
             field.action = #selector(optionsChanged(_:))
             field.delegate = self
             field.setAccessibilityIdentifier(identifier)
+            DSField.disableTextAssistance(field)
         }
         for box in [transparencyBox, preserveBox] {
             box.font = DS.sans(13)

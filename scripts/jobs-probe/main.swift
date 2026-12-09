@@ -773,6 +773,12 @@ do {
         ("navigator view box", verifyNavigatorViewBox),
         // Canvas Size's labelled anchor cells, footnote and Relative mode (canvas_size_sheet.swift).
         ("canvas size sheet", verifyCanvasSizeSheet),
+        // The demo driver's timed wait, steps[N] messages and front-window rows, and the text
+        // assistance a styled field turns off (demo_driver.swift).
+        ("demo timed wait", verifyDemoTimedWait),
+        ("demo step messages", verifyDemoStepMessages),
+        ("demo front windows", verifyDemoFrontWindows),
+        ("field text assistance", verifyFieldTextAssistance),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

@@ -745,6 +745,7 @@ Detail belongs in the source file's own header comment.
 - `AssistedTaskCardSheetController.swift` — its task card; the session is gated by `DR_ASSISTED_ANNOTATION` and has no product surface.
 - `AppDelegate+AssistedAnnotation.swift` — File ▸ Open Assisted Annotation Case…, the experiment's only UI entry point, present only when it is enabled.
 - `DemoDriver.swift` / `DemoDriverSteps.swift` / `DemoDriverTargets.swift` / `DemoDriverDispatch.swift` — video takes (`DR_DEMO_DRIVER=1`): a run posts its own UI events, logs the pointer.
+- `DemoDriverFrontWindows.swift` — `DemoFrontWindows`: a run's `kind: front` log rows, every window of any app over the run's window (owner, pid, level, frame).
 - `NativeBrushStroke.swift` / `AgentServer+NativeBrush.swift` / `ImageCanvasView+NativeBrush.swift` — versioned canonical native dabs, captured pressure/timer deposits, strict replay, core coverage.
 - `PrecisionColorTools.swift` — connects native brush blends, bucket/gradient/dodge controls, native selections and raw-storage expansion to the captured publication path.
 - `BytePaintStroke.swift` / `ImageCanvasView+BytePaint.swift` / `EditorViewController+BytePaint.swift` — 12F-5's byte RZBR v1 owner, canonical final overlay, latched stroke records, replay rasterizer.

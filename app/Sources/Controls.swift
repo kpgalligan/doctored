@@ -268,6 +268,22 @@ enum DSField {
         field.layer?.borderColor = DS.borderStrong.cgColor
         field.layer?.cornerRadius = DS.fieldRadius
         field.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        disableTextAssistance(field)
+    }
+
+    /// Turns off the system's text assistance a typed value never wants: a number, a name or
+    /// a key gains nothing from rewriting or completion. `allowsWritingTools` configures the
+    /// field's field editor for Writing Tools. `automaticTextCompletionEnabled` is the Touch
+    /// Bar's completion candidate list (the SDK declares it under `NSTextField (NSTouchBar)`),
+    /// not any completion drawn on screen. On-screen inline prediction belongs to the window's
+    /// shared field editor (`inlinePredictionType`) and is left unchanged, and AppKit offers no
+    /// AutoFill switch (`NSTextContentType` has no "none"). Fields that are not styled here call
+    /// it themselves (Duotone's and Indexed Color's).
+    static func disableTextAssistance(_ field: NSTextField) {
+        field.isAutomaticTextCompletionEnabled = false
+        if #available(macOS 15.2, *) {
+            field.allowsWritingTools = false
+        }
     }
 }
 

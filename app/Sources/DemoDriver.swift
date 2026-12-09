@@ -305,6 +305,8 @@ final class DemoRun {
     /// The sheets and modal windows in front, by window number: the frame last seen, since
     /// when, and whether that frame is logged (`noteDialogs`).
     private var dialogs: [Int: (frame: NSRect, since: Double, logged: Bool)] = [:]
+    /// Every window over the run's window, any app's: logged as `kind: front` rows.
+    private var frontWindows = DemoFrontWindows()
     /// The modal windows `centreModal` has looked at, by window number: each is placed once.
     private var centred: Set<Int> = []
 
@@ -391,6 +393,7 @@ final class DemoRun {
         if let window, state == .running {
             centreModal(over: window)
             noteDialogs(window, now: now)
+            for row in frontWindows.poll(over: window, now: now) { record(row) }
         }
         guard pending.isEmpty else { return }
         guard stepIndex < steps.count else { return finish(nil) }
@@ -399,7 +402,8 @@ final class DemoRun {
         // A posted click on a window of an inactive app only activates it, as a first click
         // does, and a nil-targeted action finds no key window; another app may have taken
         // the front since `demo_prepare` (a recorder starting, a notification). A step that
-        // posts nothing (a wait for a condition, a place, a panel's answer) skips the check.
+        // posts nothing (a wait, timed or for a condition, a place, a panel's answer) skips the
+        // check.
         // A `DR_BACKGROUND` launch never comes forward (BackgroundLaunch.swift), so its run
         // fails here instead of taking the person's focus, as `demo_prepare` refuses there.
         if !step.postsNothing {
@@ -411,18 +415,19 @@ final class DemoRun {
                     window.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                return wait(since: now, limit: 3, "Step \(stepIndex) (\(step.name)): the app is "
-                    + "not active with this window key; "
+                return wait(since: now, limit: 3, "\(DemoStep.place(stepIndex)) (\(step.name)): "
+                    + "the app is not active with this window key; "
                     + (background ? "a DR_BACKGROUND launch never activates, so a step that "
                         + "posts events needs a take." : "another app has the front."))
             }
             activationAsked = false
         }
         guard let (atoms, detail) = schedule(step, in: window, at: now) else {
-            return wait(since: now, limit: step.patience, "Step \(stepIndex) (\(step.name)): "
-                + (step.waitsForCondition
-                    ? "\(Self.subject(step)) did not appear within \(step.patience) s."
-                    : "\(Self.subject(step)) is not on screen."))
+            return wait(since: now, limit: step.patience,
+                        "\(DemoStep.place(stepIndex)) (\(step.name)): "
+                            + (step.waitsForCondition
+                                ? "\(Self.subject(step)) did not appear within \(step.patience) s."
+                                : "\(Self.subject(step)) is not on screen."))
         }
         var entry: [String: Any] = ["kind": "step", "index": stepIndex, "action": step.name]
         if let detail { entry["hit"] = detail }
