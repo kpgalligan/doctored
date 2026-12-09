@@ -44,14 +44,14 @@ final class VibranceSheet: AdjustmentSheet {
     /// held back on reds and skin — a face keeps its colour while the shirt
     /// behind it lifts — and Saturation works on the document's linear
     /// values (#2, `adjust_color`).
-    override var footnote: String { "reds and skin held back · saturation in linear light" }
+    override var footnote: String { "skin held back · in linear light" }
 }
 
 /// The ±100 readout for a slider whose stored value is that over
 /// 100. Whole numbers only, because what the row writes is
 /// `rounded() / 100`: the readout and the stored parameter are then never
 /// two different numbers.
-private let percentText: (Double) -> String = { String(format: "%.0f%%", $0) }
+private let percentText: (Double) -> String = { readoutNumber($0) + "%" }
 
 /// Prefill defence. A meta may hold anything a host wrote, and a slider
 /// silently clamps its own position while this dialog's stored state would

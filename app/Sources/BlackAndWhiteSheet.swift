@@ -160,7 +160,7 @@ final class BlackAndWhiteSheet: AdjustmentSheet {
 
     /// The readout: whole percent, the step the sliders quantize to.
     private static func percent(_ value: Double) -> String {
-        String(format: "%.0f %%", value.rounded())
+        readoutNumber(value) + " %"
     }
 
     private static func clamped(_ value: Double, _ low: Double, _ high: Double) -> Double {

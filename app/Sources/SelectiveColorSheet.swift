@@ -49,11 +49,17 @@ final class SelectiveColorSheet: AdjustmentSheet {
         explicitRanges = Set(AdjustmentSchema.selectiveRanges.filter { initial.object($0) != nil })
         explicitMethod = initial.params["method"] != nil
         absolute = initial.string("method", default: "relative") == "absolute"
+        // The layer the sheet opened on shows its first changed range; a saved preset or
+        // Default loaded later keeps the range the user is on.
+        if loadingOpeningPayload { selected = Self.firstChangedRange(in: rangeValues) ?? 0 }
     }
 
     /// The range the four sliders currently write, as an index into
     /// `AdjustmentSchema.selectiveRanges`.
     private var selected = 0
+
+    /// The Colors pop-up, whose items `refreshMarks()` marks.
+    private var colorsPopup: NSPopUpButton?
 
     /// The four house rows, kept by their parts: `AdjustmentSheet.sliderRow`
     /// hands back its views and only the row's own action updates the
@@ -70,15 +76,16 @@ final class SelectiveColorSheet: AdjustmentSheet {
         readouts = []
         // The popup titles ARE the schema keys capitalized, so the dialog and
         // the params can never name different ranges.
-        var rows: [[NSView]] = [
-            popupRow(
-                "Colors:", titles: AdjustmentSchema.selectiveRanges.map { $0.capitalized },
-                selected: selected, id: "selective-color-colors", changesValues: false
-            ) { [weak self] index in
-                self?.selected = index
-                self?.showRange()
-            }
-        ]
+        let colorsRow = popupRow(
+            "Colors:", titles: AdjustmentSchema.selectiveRanges.map { $0.capitalized },
+            selected: selected, id: "selective-color-colors", changesValues: false
+        ) { [weak self] index in
+            self?.selected = index
+            self?.showRange()
+        }
+        colorsPopup = colorsRow.compactMap { $0 as? NSPopUpButton }.first
+        refreshMarks()
+        var rows: [[NSView]] = [colorsRow]
         for index in 0..<Self.inkKeys.count {
             rows.append(
                 track(
@@ -147,6 +154,42 @@ final class SelectiveColorSheet: AdjustmentSheet {
         guard var values = rangeValues[currentKey], index < values.count else { return }
         values[index] = Self.clamped(value)
         rangeValues[currentKey] = values
+        refreshMarks()
+    }
+
+    // MARK: - Changed-range marks
+
+    /// Marks each Colors item whose range has a non-zero value, from the values themselves
+    /// (a range the params spell out at all zeros is unchanged). Every item carries an image,
+    /// the empty one when unchanged, so the titles stay in one column.
+    private func refreshMarks() {
+        guard let popup = colorsPopup else { return }
+        for (key, item) in zip(AdjustmentSchema.selectiveRanges, popup.itemArray) {
+            let changed = rangeValues[key]?.contains { $0 != 0 } == true
+            item.image = changed ? Self.changedMark : Self.unchangedMark
+        }
+    }
+
+    /// The first range with a non-zero value, as an index into `AdjustmentSchema.selectiveRanges`.
+    private static func firstChangedRange(in values: [String: [Double]]) -> Int? {
+        AdjustmentSchema.selectiveRanges.firstIndex { values[$0]?.contains { $0 != 0 } == true }
+    }
+
+    /// A filled 6 pt dot in an 8 pt square, drawn in the menu's text colour (template).
+    private static let changedMark: NSImage = {
+        let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 6, height: 6)).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "changed"
+        return image
+    }()
+
+    /// The empty 8 pt square an unchanged range carries, so its title lines up.
+    private static let unchangedMark = NSImage(size: NSSize(width: 8, height: 8), flipped: false) {
+        _ in true
     }
 
     /// Reloads the four sliders from the range the popup now names. AppKit
@@ -211,7 +254,7 @@ final class SelectiveColorSheet: AdjustmentSheet {
 
     /// The readout: whole percent, the step the sliders quantize to.
     private static func percent(_ value: Double) -> String {
-        String(format: "%.0f %%", value.rounded())
+        readoutNumber(value) + " %"
     }
 
     /// One nested value, defensively — missing, non-numeric and non-finite

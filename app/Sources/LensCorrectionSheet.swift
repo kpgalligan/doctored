@@ -41,10 +41,7 @@ extension SliderSheetController {
             if let argument = lens.recordedArgument(at: profileIndex(values)) { result["profile"] = argument }
             return result
         }
-        // The whole number a readout shows. A knob a hair below zero rounds to -0.0, which "%+.0f"
-        // prints as "-0"; adding zero makes it +0.0 (IEEE: -0 + 0 = +0), so the row reads "+0".
-        let whole: (Double) -> Double = { $0.rounded() + 0 }
-        let amount: (Double) -> String = { String(format: "%+.0f", whole($0)) }
+        let amount: (Double) -> String = { readoutNumber($0, sign: .always) }
         let slider: (String, Double, Double, Double, @escaping (Double) -> String) -> FilterSliderDescriptor = {
             FilterSliderDescriptor(label: $0, min: $1, max: $2, initial: $3, isInteger: true, format: $4)
         }
@@ -64,7 +61,7 @@ extension SliderSheetController {
                 slider("Vertical:", -100, 100, 0, amount),
                 slider("Horizontal:", -100, 100, 0, amount),
                 // Positive turns the picture counterclockwise.
-                slider("Angle:", -180, 180, 0, { String(format: "%.0f°", whole($0)) }),
+                slider("Angle:", -180, 180, 0, { readoutNumber($0) + "°" }),
                 slider("Scale:", 50, 150, 100, { String(format: "%.0f%%", $0.rounded()) }),
             ],
             accessories: [lens, LensGridAccessory(canvas: canvas)],

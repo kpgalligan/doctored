@@ -85,7 +85,8 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         white.setAccessibilityIdentifier("raw-local-white-balance")
         nodeRows.append(white); view.addArrangedSubview(white)
         addNodeSlider("Temperature:", "temperature", RawDevelopRange.temperature,
-            state.descriptor.recipe.values.temperature, format: "%.0f K", scale: .reciprocal)
+            state.descriptor.recipe.values.temperature, format: { readoutNumber($0) + " K" },
+            scale: .reciprocal)
         addNodeSlider("Tint:", "tint", RawDevelopRange.tint, state.descriptor.recipe.values.tint)
         // The tone path's rows: applied to the development inside the mask, no camera variant.
         toneRows.onChange = { [weak self] in self?.changed() }
@@ -341,9 +342,10 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         } catch { report(error) }
     }
     private func addNodeSlider(_ label: String, _ id: String, _ range: ClosedRange<Double>, _ value: Double,
-                               format: String = "%.2f", scale: SliderScale = .linear) {
+                               format: @escaping (Double) -> String = { readoutNumber($0, places: 2) },
+                               scale: SliderScale = .linear) {
         let row = cardSliderRow(label: label, min: range.lowerBound, max: range.upperBound, value: value,
-            scale: scale, format: { String(format: format, $0) }) { [weak self] _ in self?.changed() }
+            scale: scale, format: format) { [weak self] _ in self?.changed() }
         row.setAccessibilityIdentifier("raw-local-" + id)
         nodeRows.append(row); view.addArrangedSubview(row)
     }

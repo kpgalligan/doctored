@@ -127,11 +127,7 @@ final class ChannelMixerSheet: AdjustmentSheet {
         rows.append([fieldLabel("Total:"), NSGridCell.emptyContentView, totalReadout])
         rows.append(track(sourceRow(sourceCount)))
 
-        let note = NSTextField(
-            wrappingLabelWithString:
-                "Each output channel is a weighted sum of the source channels plus a "
-                + "constant. A total above 100 % can clip the output, which is all the "
-                + "warning means — the mix is applied exactly as set either way.")
+        let note = NSTextField(wrappingLabelWithString: cmyk ? Self.cmykNote : Self.rgbNote)
         note.font = DS.sans(12)
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = sheetWidth - sheetInset * 2
@@ -206,16 +202,19 @@ final class ChannelMixerSheet: AdjustmentSheet {
         updateTotal()
     }
 
-    /// The Total: the three SOURCE weights summed and shown signed.
-    /// Above 100 % the output can clip, which is the only thing the warning
-    /// colour says — rows may sum to anything, and nothing here clamps them.
+    /// The Total: the source weights summed and shown signed. Orange marks only
+    /// a Total above 100 %, where bright areas can clip to white (full ink on
+    /// CMYK). It cannot mark the other clipping: a negative weight can clip to
+    /// black (no ink), and the Constant, added with its own sign (`adjust_mix.rs`
+    /// `mix`; `cmyk_adjust_ink.rs` `ink_o`), to either end, at any Total; the
+    /// note says so. Rows may sum to anything, and nothing here clamps them.
     /// The colour is the amber the histogram's clipping wedge already uses
     /// (`HistogramView`); `DS` has no warning token, and inventing one for a
     /// single readout would be a worse kind of drift.
     private func updateTotal() {
         let values = rowValues[currentKey] ?? []
         let total = (values.prefix(sourceCount).reduce(0, +) * 100).rounded()
-        totalReadout.stringValue = String(format: "%+.0f %%", total)
+        totalReadout.stringValue = readoutNumber(total, sign: .always) + " %"
         totalReadout.textColor = total > 100 ? .systemOrange : DS.textMuted
     }
 
@@ -254,6 +253,16 @@ final class ChannelMixerSheet: AdjustmentSheet {
 
     override var footnote: String { "total is advisory · one undo step" }
 
+    /// The note under the rows: what the orange Total marks, and the clipping it cannot
+    /// (`updateTotal`).
+    private static let rgbNote = "The Total turns orange above 100 %, where bright areas can "
+        + "clip to white. A negative weight can clip to black, and the Constant to black or "
+        + "white, at any Total. The mix applies as set."
+    /// The same on ink: full ink where RGB has white, no ink where it has black.
+    private static let cmykNote = "The Total turns orange above 100 %, where heavy areas can "
+        + "clip to full ink. A negative weight can clip to no ink, and the Constant to no ink or "
+        + "full ink, at any Total. The mix applies as set."
+
     // MARK: - Helpers
 
     private func outputTitles(monochrome: Bool) -> [String] {
@@ -262,7 +271,7 @@ final class ChannelMixerSheet: AdjustmentSheet {
 
     /// The readout: whole percent, the step the sliders quantize to.
     private static func percent(_ value: Double) -> String {
-        String(format: "%.0f %%", value.rounded())
+        readoutNumber(value) + " %"
     }
 
     /// One nested value, defensively — missing, non-numeric and non-finite

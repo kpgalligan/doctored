@@ -625,6 +625,7 @@ Detail belongs in the source file's own header comment.
 - `DuplicateTransform.swift` / `EditorViewController+TransformCopy.swift` — Layer ▸ Free Transform a Copy (⌥⌘T) with NO pixel selection.
 - `TransformAgain.swift` / `EditorViewController+TransformAgain.swift` / `AgentServer+TransformAgain.swift` / `AgentCatalog+TransformAgain.swift` — Transform Again (⇧⌘T) and with Copy (⌥⇧⌘T).
 - Shared chrome: `Theme.swift` (`DS` design tokens), `Controls.swift` (controls), `EditorChrome.swift`.
+- `ReadoutNumber.swift` — `readoutNumber` and `ReadoutSign`: every slider readout's number, rounded as its row stores it and never a negative zero.
 - `PersistedWarp.swift` / `PersistedWarpWork.swift` / `PersistedWarpPolicy.swift` / `PersistedWarpSheetController.swift` — Layer > Warp… and `get_warp`/`warp_layer`; float/colour modes apply at once.
 - `ImageCanvasView+WarpLattice.swift` — Layer ▸ Warp…'s lattice over the canvas while the sheet is up: `WarpLatticeOverlay` (displaced nodes, moved marks, the chosen node) and its drawing.
 - `EditorViewController+PersistedWarp.swift` / `AgentServer+PersistedWarp.swift` / `AgentCatalog+PersistedWarp.swift` — the warp's menu, MCP and catalog halves.

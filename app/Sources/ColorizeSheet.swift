@@ -166,7 +166,7 @@ final class ColorizeSheetController: NSViewController {
         for entry in sliders {
             entry.slider.doubleValue = entry.slider.doubleValue.rounded()
             settings.set(entry.key, entry.slider.doubleValue)
-            entry.label.stringValue = String(format: "%.0f", entry.slider.doubleValue)
+            entry.label.stringValue = readoutNumber(entry.slider.doubleValue)
         }
         settings.output = ColorizeOutput.allCases[max(0, output.indexOfSelectedItem)]
         if sender as? NSPopUpButton !== output { requestPreview() }

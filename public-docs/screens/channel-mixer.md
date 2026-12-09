@@ -7,6 +7,6 @@
 
 The Channel Mixer dialog, editing the Red output. Preset reads Default, Output reads Red and
 Monochrome is unchecked. The Red slider is at 100% and Green and Blue are at 0%, a Total readout
-shows +100%, and Constant is at 0%. A paragraph explains that each output channel is a weighted sum
-of the source channels plus a constant, and that a total above 100% can clip the output. The note
-total is advisory · one undo step sits beside Cancel and Apply.
+shows +100%, and Constant is at 0%. A paragraph says the Total turns orange above 100%, where bright
+areas can clip to white, and that a negative weight can clip to black, and the Constant to black or
+white, at any Total. The note total is advisory · one undo step sits beside Cancel and Apply.

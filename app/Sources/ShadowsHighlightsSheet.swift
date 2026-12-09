@@ -40,11 +40,11 @@ final class ShadowsHighlightsSheet: AdjustmentSheet {
     /// The percent, from the core's unit float (§1.1's rule: the
     /// meta stores the fraction, the dialog shows the percentage).
     private static let percent: (Double) -> String = {
-        String(format: "%.0f %%", $0 * 100)
+        readoutNumber($0 * 100) + " %"
     }
     /// The same, for a two-sided control where the sign carries meaning.
     private static let signedPercent: (Double) -> String = {
-        String(format: "%+.0f %%", $0 * 100)
+        readoutNumber($0 * 100, sign: .always) + " %"
     }
 
     override func makeContent() -> NSView {

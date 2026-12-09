@@ -36,7 +36,7 @@ final class HdrToningLocalAdaptationPane {
         trailingView = trailing
         self.values = values
         self.onChange = onChange
-        let percent: (Double) -> String = { String(format: "%+.0f%%", $0) }
+        let percent: (Double) -> String = { readoutNumber($0, sign: .always) + "%" }
         // The rows are stored (`load`), so their closures are made before `self` is complete and
         // reach it through a weak box filled once it is.
         let box = WeakPaneBox()
@@ -52,7 +52,7 @@ final class HdrToningLocalAdaptationPane {
                                  format: { String(format: "%.2f", $0) }
         ) { value in box.pane?.set(\.gamma, value) }
         exposureRow = cardSliderRow(label: "Exposure:", min: -5, max: 5, value: values.exposure,
-                                    format: { String(format: "%+.2f", $0) }
+                                    format: { readoutNumber($0, places: 2, sign: .always) }
         ) { value in box.pane?.set(\.exposure, value) }
         detailRow = cardSliderRow(label: "Detail:", min: -100, max: 300, value: values.detail,
                                   format: percent

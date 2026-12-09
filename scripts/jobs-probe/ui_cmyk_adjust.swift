@@ -149,6 +149,12 @@ func verifyCmykChannelMixerSheet() throws {
     }) else { throw ProbeFailure(description: "\(tag) no Output popup with Cyan") }
     try require(popup.itemTitles == ["Cyan", "Magenta", "Yellow", "Black"],
                 "\(tag) the outputs are the inks: \(popup.itemTitles)")
+    // The note, the sheet's longest label, names the CMYK clipping ends.
+    let note = uiViews(sheet.view, as: NSTextField.self)
+        .filter { !$0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+        .max { $0.stringValue.count < $1.stringValue.count }?.stringValue ?? ""
+    try require(note.contains("full ink") && note.contains("no ink"),
+                "\(tag) the note names full ink and no ink: \"\(note)\"")
     let sliders = uiViews(sheet.view, as: NSSlider.self).filter { $0.minValue == -200 && $0.maxValue == 200 }
     try require(sliders.count == 5, "\(tag) four ink sources and a constant: \(sliders.count)")
     sliders[0].doubleValue = 50

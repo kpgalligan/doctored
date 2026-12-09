@@ -1839,6 +1839,25 @@ window height of at most 720 pt and Apply in one place. "depth item titles" requ
 Bits/Channel exactly as its literal table says for every document kind, and each enabled item's action
 to present a sheet exactly when its title ends in "…".
 
+`adjustment_readouts.swift` covers the adjustment sheets' readouts, footnotes, notes and marks.
+"readout number" requires `readoutNumber` to give its literal table's text for values around zero
+at 0–4 places in each sign mode, no `app/Sources` file but `MergeHDR.swift` to format a signed
+printf readout, and each routed file outside the sheets the next case opens to call `readoutNumber(`
+on its code lines at least as often as its table says. "signed readout zero" sets every visible
+enabled slider that crosses zero to -1e-7 in the 13 tagged adjustment sheets and a
+Brightness/Contrast layer's and requires no visible label to start with a negative zero, and
+Vibrance's Saturation at -0.5 to read "-1%" and store -0.01. "adjustment footnotes fit" requires each
+of those sheets' footnotes to be no wider than its button row gives it, Color Balance's to read "one
+undo step". "color balance note and ends" requires a new Color Balance layer's note to name Preserve
+Luminosity and the pushes that cancel, whole inside the card, the sheet inside 668 pt and the same
+height with the box off and on, each axis slider's two colours under its ends (within 3 pt, clear of
+every other control) with its label and readout on its row, and the Tone pop-up to retune a
+Highlights push. "channel mixer note" requires the RGB note to name the orange Total, white, black and
+the Constant, not "warning means", in at most three lines; "cmyk channel mixer sheet" requires the
+CMYK note to name full ink and no ink. "selective color marks" requires no mark on a new layer, the
+edited range alone marked and none at zero, an applied layer and an MCP layer to reopen on their
+first changed range (a range spelled out at zero unmarked), and a loaded payload's range marked.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

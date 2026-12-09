@@ -376,6 +376,65 @@ final class BlockSliderCell: NSSliderCell {
     }
 }
 
+// MARK: - SliderEndsView
+
+/// A slider with a word under each end of its track: what the two ends stand for, as an
+/// opposed-colour slider's two colours (Color Balance's Cyan and Red).
+///
+/// The view's alignment rect is the slider's (`alignmentRectInsets` leaves out the label strip
+/// below it), so a grid row centres its label and readout on the track exactly as it does for a
+/// bare slider, and the labels hang into the strip under it. A grid that holds one pads that row's
+/// bottom by `stripHeight` (`AdjustmentSheet.grid`), so the labels clear the row below.
+final class SliderEndsView: NSView {
+    /// The strip under the track: a `DS.sans(10)` label's height, whole points, and 2 pt of air.
+    static let stripHeight: CGFloat = {
+        let probe = NSTextField(labelWithString: "Cyan")
+        probe.font = DS.sans(10)
+        return ceil(probe.intrinsicContentSize.height) + 2
+    }()
+
+    let slider: NSSlider
+    let lowLabel: NSTextField
+    let highLabel: NSTextField
+
+    init(slider: NSSlider, low: String, high: String) {
+        self.slider = slider
+        lowLabel = Self.endLabel(low)
+        highLabel = Self.endLabel(high)
+        super.init(frame: .zero)
+        for view in [slider, lowLabel, highLabel] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            slider.topAnchor.constraint(equalTo: topAnchor),
+            slider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            slider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            slider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            lowLabel.topAnchor.constraint(equalTo: slider.bottomAnchor),
+            lowLabel.leadingAnchor.constraint(equalTo: slider.leadingAnchor),
+            highLabel.topAnchor.constraint(equalTo: slider.bottomAnchor),
+            highLabel.trailingAnchor.constraint(equalTo: slider.trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("SliderEndsView does not support NSCoder")
+    }
+
+    override var alignmentRectInsets: NSEdgeInsets {
+        NSEdgeInsets(top: 0, left: 0, bottom: Self.stripHeight, right: 0)
+    }
+
+    private static func endLabel(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = DS.sans(10)
+        label.textColor = DS.textMuted
+        return label
+    }
+}
+
 // MARK: - PanelTabsView
 
 /// The right panel's tab row: full-width square tabs sized by their titles,

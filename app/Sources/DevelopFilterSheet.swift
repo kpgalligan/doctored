@@ -197,8 +197,8 @@ final class DevelopFilterPanel: NSObject, FilterSheetAccessory {
 
     private static func format(_ key: String) -> (Double) -> String {
         key == "exposure"
-            ? { String(format: "%+.2f EV", DevelopFilterControls.recorded(key, $0)) }
-            : { String(format: "%+.0f", $0.rounded()) }
+            ? { readoutNumber(DevelopFilterControls.recorded(key, $0), places: 2, sign: .always) + " EV" }
+            : { readoutNumber($0, sign: .always) }
     }
 
     private func slid(_ key: String, _ value: Double) {

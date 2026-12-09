@@ -194,7 +194,7 @@ final class BevelEmbossPane: NSObject, LayerStylePane {
         // The texture Depth runs −1000…+1000 %; the model holds 1.0 = +100 %.
         let textureDepth = PaneRows.slider(
             "Texture Depth:", min: -1000, max: 1000, integer: true,
-            format: { String(format: "%+.0f %%", $0) },
+            format: { readoutNumber($0, sign: .always) + " %" },
             get: { texture.read().depth * 100 },
             set: { value in texture.update { $0.depth = value / 100 } })
         let invert = PaneRows.checkbox(

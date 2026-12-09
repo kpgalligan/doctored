@@ -554,7 +554,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
     private static let rawKnobs: [RawKnob] = [
         RawKnob(
             label: "Exposure:", range: RawDevelopRange.exposure, seed: 0,
-            format: { String(format: "%+.2f EV", $0) }, read: { $0.exposure },
+            format: { readoutNumber($0, places: 2, sign: .always) + " EV" }, read: { $0.exposure },
             write: { $0.exposure = $1 }),
         RawKnob(
             label: "Temperature:", range: RawDevelopRange.temperature, seed: 5500,
@@ -562,7 +562,7 @@ final class BatchWindowController: NSObject, NSTextFieldDelegate {
             write: { $0.temperature = $1 }, whiteBalance: true, scale: .reciprocal),
         RawKnob(
             label: "Tint:", range: RawDevelopRange.tint, seed: 0,
-            format: { String(format: "%.0f", $0) }, read: { $0.tint },
+            format: { readoutNumber($0) }, read: { $0.tint },
             write: { $0.tint = $1 }, whiteBalance: true),
         RawKnob(
             label: "Tone curve:", range: RawDevelopRange.toneCurve, seed: 1,

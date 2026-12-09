@@ -153,8 +153,8 @@ final class DevelopFilterMaskPanel: NSObject {
             let range = DevelopFilterControls.ranges[key] ?? -100.0...100.0
             let label = key.prefix(1).uppercased() + key.dropFirst() + ":"
             let format: (Double) -> String = key == "exposure"
-                ? { String(format: "%+.2f EV", DevelopFilterControls.recorded(key, $0)) }
-                : { String(format: "%+.0f", $0.rounded()) }
+                ? { readoutNumber(DevelopFilterControls.recorded(key, $0), places: 2, sign: .always) + " EV" }
+                : { readoutNumber($0, sign: .always) }
             let row = cardSliderRow(label: label, min: range.lowerBound, max: range.upperBound, value: 0,
                                     format: format) { [weak self] value in
                 self?.edit { $0.adjustments[key] = DevelopFilterControls.recorded(key, value) }
@@ -167,7 +167,7 @@ final class DevelopFilterMaskPanel: NSObject {
             let range = DevelopFilterMask.detailRanges[key] ?? 0.0...100.0
             let row = cardSliderRow(label: DevelopFilterMask.detailLabels[key] ?? key, min: range.lowerBound,
                                     max: range.upperBound, value: 0,
-                                    format: { String(format: "%+.0f", $0.rounded()) }) { [weak self] value in
+                                    format: { readoutNumber($0, sign: .always) }) { [weak self] value in
                 self?.edit { $0.adjustments[key] = value.rounded() }
             }
             row.setAccessibilityIdentifier("develop-filter-mask-\(key)")

@@ -102,7 +102,7 @@ final class BrightnessContrastSheet: AdjustmentSheet {
 }
 
 /// The readout the old dialog showed, and the value the row stores.
-private let twoPlaces: (Double) -> String = { String(format: "%.2f", $0) }
+private let twoPlaces: (Double) -> String = { readoutNumber($0, places: 2) }
 
 /// A slider value rounded to the readout's two places, so the stored
 /// parameter and the number on screen are the same.

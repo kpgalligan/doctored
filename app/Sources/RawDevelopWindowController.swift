@@ -189,7 +189,7 @@ final class RawDevelopWindowController: NSObject {
         knobs = [
             Knob(
                 label: "Exposure:", range: RawDevelopRange.exposure,
-                format: { String(format: "%+.2f EV", $0) }, supported: true,
+                format: { readoutNumber($0, places: 2, sign: .always) + " EV" }, supported: true,
                 whiteBalance: false, read: { $0.exposure }, write: { $0.exposure = $1 }),
             Knob(
                 label: "Temperature:", range: RawDevelopRange.temperature,
@@ -198,7 +198,7 @@ final class RawDevelopWindowController: NSObject {
                 scale: .reciprocal),
             Knob(
                 label: "Tint:", range: RawDevelopRange.tint,
-                format: { String(format: "%.0f", $0) }, supported: true,
+                format: { readoutNumber($0) }, supported: true,
                 whiteBalance: true, read: { $0.tint }, write: { $0.tint = $1 }),
             Knob(
                 label: "Tone curve:", range: RawDevelopRange.toneCurve,

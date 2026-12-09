@@ -303,9 +303,13 @@ class AdjustmentSheet: NSViewController {
     /// trailing label column and a 52 pt mono readout, left-aligned so the
     /// value sits beside its slider. `value`, the range
     /// and what `onChange` receives are all in the SAME space, so a mapped
-    /// slider (a log-feel gamma) maps inside its own closures.
+    /// slider (a log-feel gamma) maps inside its own closures. `ends` names what the track's two
+    /// ends stand for: the slider then sits in a `SliderEndsView` with the two words under its
+    /// ends, and the row is `[label, ends view, readout]` (`slider(in:)` finds the slider in
+    /// either form).
     func sliderRow(
         _ label: String, range: ClosedRange<Double>, value: Double,
+        ends: (low: String, high: String)? = nil,
         format: @escaping (Double) -> String,
         onChange: @escaping (Double) -> Void
     ) -> [NSView] {
@@ -327,7 +331,18 @@ class AdjustmentSheet: NSViewController {
             onChange(slider.doubleValue)
             self?.valuesChanged()
         }
-        return [fieldLabel(label), slider, readout]
+        guard let ends else { return [fieldLabel(label), slider, readout] }
+        return [fieldLabel(label), SliderEndsView(slider: slider, low: ends.low, high: ends.high),
+                readout]
+    }
+
+    /// The slider of a `sliderRow` row: a direct member, or the one a `SliderEndsView` holds.
+    static func slider(in row: [NSView]) -> NSSlider? {
+        for view in row {
+            if let slider = view as? NSSlider { return slider }
+            if let ends = view as? SliderEndsView { return ends.slider }
+        }
+        return nil
     }
 
     /// A checkbox under the control column (the label column stays empty —
@@ -394,13 +409,18 @@ class AdjustmentSheet: NSViewController {
     }
 
     /// The house grid every sheet's rows go into: a 106 pt trailing label
-    /// column, 12 pt between columns, 10 pt between rows.
+    /// column, 12 pt between columns, 10 pt between rows. A row holding a
+    /// `SliderEndsView` is padded below by its label strip, which hangs under
+    /// the row's alignment rect.
     static func grid(_ rows: [[NSView]]) -> NSGridView {
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 10
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 106
+        for (index, row) in rows.enumerated() where row.contains(where: { $0 is SliderEndsView }) {
+            grid.row(at: index).bottomPadding = SliderEndsView.stripHeight
+        }
         return grid
     }
 

@@ -219,7 +219,7 @@ final class DepthBlurSheetController: NSViewController {
         // Focal Distance takes the focus back from a picked point, so the slider is never inert.
         if key == "focal_distance" { settings.focalPoint = nil }
         settings.set(key, slider.doubleValue)
-        valueLabels[index].stringValue = String(format: "%.0f", slider.doubleValue)
+        valueLabels[index].stringValue = readoutNumber(slider.doubleValue)
         syncFocusControls()
         requestPreview()
     }

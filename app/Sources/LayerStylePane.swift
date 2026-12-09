@@ -160,7 +160,7 @@ enum PaneRows {
         _ label: String, get: @escaping () -> Double, set: @escaping (Double) -> Void
     ) -> PaneSliderRow {
         slider(
-            label, min: -180, max: 180, integer: true, format: { String(format: "%.0f°", $0) },
+            label, min: -180, max: 180, integer: true, format: { readoutNumber($0) + "°" },
             get: get, set: set)
     }
 

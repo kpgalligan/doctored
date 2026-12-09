@@ -53,8 +53,10 @@ struct RawSidecar {
             }
             let clamped = RawDevelopRange.exposure.clamping(stops, fallback: 0)
             if clamped != stops {
-                disclosures.append(String(format: "The Adobe Camera Raw sidecar's exposure %+.2f was limited to %+.2f, this build's exposure range.",
-                                          stops, clamped))
+                let given = readoutNumber(stops, places: 2, sign: .always)
+                let limit = readoutNumber(clamped, places: 2, sign: .always)
+                disclosures.append("The Adobe Camera Raw sidecar's exposure \(given) was limited to "
+                                   + "\(limit), this build's exposure range.")
             }
             settings.exposure = clamped
         }

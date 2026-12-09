@@ -39,9 +39,8 @@ final class RawEnhancementControls {
         title.font = DS.sans(12, weight: .semibold)
         view.addArrangedSubview(title)
         let reference = Double(recipe.enhancements?.baselineReference ?? recipe.baselineExposure)
-        let note = NSTextField(wrappingLabelWithString: String(format:
-            "Camera EV adjusts this camera's baseline exposure (%+.3f EV). The vignette rows darken or lighten the edges around a centre you set.",
-            reference))
+        let note = NSTextField(wrappingLabelWithString:
+            "Camera EV adjusts this camera's baseline exposure (\(readoutNumber(reference, places: 3, sign: .always)) EV). The vignette rows darken or lighten the edges around a centre you set.")
         let basis = recipe.vignetteReference.map {
             "the saved \($0.referenceSize[0])×\($0.referenceSize[1]) reference"
         } ?? "the whole photo"
@@ -145,7 +144,7 @@ final class RawEnhancementControls {
                              _ write: @escaping (RawEnhancementControls, Double) -> Void) {
         let range = RawPresenceSettings.range
         let row = cardSliderRow(label: label, min: range.lowerBound, max: range.upperBound,
-            value: value, format: { String(format: "%+.0f", $0) }) { [weak self] value in
+            value: value, format: { readoutNumber($0, sign: .always) }) { [weak self] value in
                 guard let self else { return }
                 write(self, value); self.onChange?()
             }
@@ -163,6 +162,6 @@ final class RawEnhancementControls {
         row.setAccessibilityIdentifier("raw-develop-" + identifier)
         rows.append(row); view.addArrangedSubview(row)
     }
-    private var ev: (Double) -> String { { String(format: "%+.2f EV", $0) } }
+    private var ev: (Double) -> String { { readoutNumber($0, places: 2, sign: .always) + " EV" } }
     private var decimal: (Double) -> String { { String(format: "%.3f", $0) } }
 }

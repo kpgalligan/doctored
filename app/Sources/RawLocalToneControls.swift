@@ -8,13 +8,13 @@ final class RawLocalToneControls: NSObject {
     var onChange: (() -> Void)?
     private var rows: [String: CardControlRow] = [:]
 
-    private static let labels: [String: (title: String, format: String)] = [
-        "exposure": ("Exposure EV:", "%.2f"), "contrast": ("Contrast:", "%.0f"),
-        "highlights": ("Highlights:", "%.0f"), "shadows": ("Shadows:", "%.0f"),
-        "whites": ("Whites:", "%.0f"), "blacks": ("Blacks:", "%.0f"),
-        "saturation": ("Saturation:", "%.0f"), "clarity": ("Clarity:", "%.0f"),
-        "texture": ("Texture:", "%.0f"), "sharpness": ("Sharpness:", "%.0f"),
-        "noise_reduction": ("Noise Reduction:", "%.0f")]
+    private static let labels: [String: (title: String, places: Int)] = [
+        "exposure": ("Exposure EV:", 2), "contrast": ("Contrast:", 0),
+        "highlights": ("Highlights:", 0), "shadows": ("Shadows:", 0),
+        "whites": ("Whites:", 0), "blacks": ("Blacks:", 0),
+        "saturation": ("Saturation:", 0), "clarity": ("Clarity:", 0),
+        "texture": ("Texture:", 0), "sharpness": ("Sharpness:", 0),
+        "noise_reduction": ("Noise Reduction:", 0)]
 
     override init() {
         super.init()
@@ -26,9 +26,9 @@ final class RawLocalToneControls: NSObject {
         note.widthAnchor.constraint(equalToConstant: 370).isActive = true
         view.addArrangedSubview(note)
         for (key, range) in RawLocalTone.fields {
-            let label = Self.labels[key] ?? (key, "%.2f")
+            let label = Self.labels[key] ?? (key, 2)
             let row = cardSliderRow(label: label.title, min: range.lowerBound, max: range.upperBound,
-                value: 0, format: { String(format: label.format, $0) }) { [weak self] _ in self?.onChange?() }
+                value: 0, format: { readoutNumber($0, places: label.places) }) { [weak self] _ in self?.onChange?() }
             row.setAccessibilityIdentifier("raw-local-tone-" + key)
             rows[key] = row
             view.addArrangedSubview(row)

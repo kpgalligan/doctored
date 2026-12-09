@@ -491,11 +491,11 @@ final class HueSaturationSheet: AdjustmentSheet {
 
 /// Degrees, whole ones: what the rows write is `rounded()`, so the readout
 /// and the stored parameter are the same number.
-private let degreeText: (Double) -> String = { String(format: "%.0f°", $0) }
+private let degreeText: (Double) -> String = { readoutNumber($0) + "°" }
 
 /// The ±100 readout for a slider whose stored value is that over
 /// 100 (the phase's numeric convention).
-private let percentText: (Double) -> String = { String(format: "%.0f%%", $0) }
+private let percentText: (Double) -> String = { readoutNumber($0) + "%" }
 
 /// A setter that shows a value in the house slider row it was built from.
 /// `AdjustmentSheet.sliderRow` returns the row as `[label, slider,

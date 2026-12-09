@@ -163,7 +163,7 @@ final class PhotoFilterSheet: AdjustmentSheet {
 
     /// Why the swatch on a wide-gamut document does not hold the hex the
     /// filter is famous for.
-    override var footnote: String { "presets are sRGB, converted on pick" }
+    override var footnote: String { "sRGB presets, converted on pick" }
 
     // MARK: - Preset and colour, which follow each other
 

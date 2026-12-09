@@ -145,7 +145,7 @@ final class WhiteBalanceSheet: AdjustmentSheet {
     }
 
     private static func tintReadout(_ tint: Double) -> String {
-        String(format: "%+.0f", tint)
+        readoutNumber(tint, sign: .always)
     }
 
     /// The slider and the readout of a house row, by their column

@@ -75,7 +75,7 @@ final class ReplaceColorSheet: AdjustmentSheet {
                 format: { String(format: "%.0f", $0) }
             ) { [weak self] value in self?.fuzziness = value.rounded() },
             sliderRow(
-                "Hue:", range: -180...180, value: hue, format: { String(format: "%.0f°", $0) }
+                "Hue:", range: -180...180, value: hue, format: { readoutNumber($0) + "°" }
             ) { [weak self] value in self?.hue = value.rounded() },
             sliderRow(
                 "Saturation:", range: -100...100, value: saturation * 100, format: percentText
@@ -243,7 +243,7 @@ final class ReplaceColorSheet: AdjustmentSheet {
 }
 
 /// The ±100 readout for a value stored over 100.
-private let percentText: (Double) -> String = { String(format: "%.0f%%", $0) }
+private let percentText: (Double) -> String = { readoutNumber($0) + "%" }
 
 /// Prefill defence: a meta may hold anything a host wrote.
 private func clamped(_ value: Double, _ range: ClosedRange<Double>) -> Double {

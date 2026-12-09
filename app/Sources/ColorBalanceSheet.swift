@@ -23,6 +23,25 @@ final class ColorBalanceSheet: AdjustmentSheet {
     /// pushing one slider toward Red is pushing it away from Cyan.
     private static let axisKeys = ["cyan_red", "magenta_green", "yellow_blue"]
     private static let axisLabels = ["Cyan / Red:", "Magenta / Green:", "Yellow / Blue:"]
+    /// The colours under each axis slider's two ends, low end first, as its label names them.
+    private static let axisEnds: [(low: String, high: String)] = [
+        ("Cyan", "Red"), ("Magenta", "Green"), ("Yellow", "Blue"),
+    ]
+
+    /// What the checkbox does, and the cancelling it allows when off, in plain words; always
+    /// shown, so the sheet's height never moves with the box.
+    ///
+    /// The checkbox holds no luminance at all. It renormalises each tone's shift (in shadows and
+    /// highlights the strongest push becomes zero and the others move against it; midtones
+    /// re-centre on trunc((max + min) / 2)), measured against Photoshop, so a tone counts only
+    /// how its three sliders differ. With it off the three tones make one curve per channel
+    /// (`adjust_color_balance.rs`, `channel_params`): black point `b = max(0, −S)`, white point
+    /// `w = 255 − max(0, H)` and midtone `t = M + (S + H) / 2`, so a Shadows push and an
+    /// opposite Highlights push on one slider cancel in `t`.
+    private static let note = "With Preserve Luminosity on, each tone counts only how far its "
+        + "three sliders differ, so pushing all three alike changes nothing. With it off, "
+        + "Shadows and Highlights also shift the midtones, and opposite pushes in the two on one "
+        + "slider can cancel out."
 
     /// [tone][axis], unit floats as the meta stores them.
     private var tones: [[Double]] = []
@@ -58,7 +77,8 @@ final class ColorBalanceSheet: AdjustmentSheet {
         showAxis = []
         for (axis, label) in Self.axisLabels.enumerated() {
             let row = sliderRow(
-                label, range: -100...100, value: value(axis) * 100, format: percentText
+                label, range: -100...100, value: value(axis) * 100, ends: Self.axisEnds[axis],
+                format: percentText
             ) { [weak self] value in self?.setAxis(axis, value.rounded() / 100) }
             axisRows.append(row)
             showAxis.append(retuner(row, percentText))
@@ -66,7 +86,18 @@ final class ColorBalanceSheet: AdjustmentSheet {
         let preserveRow = checkboxRow(
             "Preserve Luminosity", value: preserveLuminosity
         ) { [weak self] on in self?.preserveLuminosity = on }
-        return AdjustmentSheet.grid([toneRow] + axisRows + [preserveRow])
+
+        let note = NSTextField(wrappingLabelWithString: Self.note)
+        note.font = DS.sans(12)
+        note.textColor = DS.textMuted
+        note.preferredMaxLayoutWidth = sheetWidth - sheetInset * 2
+
+        let grid = AdjustmentSheet.grid([toneRow] + axisRows + [preserveRow])
+        let stack = NSStackView(views: [grid, note])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        return stack
     }
 
     override func currentParams() -> [String: Any] {
@@ -84,12 +115,6 @@ final class ColorBalanceSheet: AdjustmentSheet {
         }
         return params
     }
-
-    /// The one thing the checkbox's name does not say: it holds no luminance
-    /// at all. It renormalises each tone's shift (in shadows and highlights the
-    /// strongest push becomes zero and the others move against it; midtones
-    /// re-centre on trunc((max + min) / 2)), measured against Photoshop.
-    override var footnote: String { "Preserve renormalises each tone's shift" }
 
     // MARK: - The selected tone
 
@@ -112,23 +137,20 @@ final class ColorBalanceSheet: AdjustmentSheet {
 /// The ±100 readout for a slider whose stored value is that over
 /// 100 (the phase's numeric convention). Whole numbers only, rounded as the
 /// row writes them (`rounded() / 100`), and a knob a hair left of the middle
-/// reads 0%, never "-0%" (`%.0f` keeps the sign of -0.3).
-private let percentText: (Double) -> String = {
-    let whole = $0.rounded()
-    return String(format: "%.0f%%", whole == 0 ? 0 : whole)
-}
+/// reads 0%, never "-0%" (`readoutNumber`).
+private let percentText: (Double) -> String = { readoutNumber($0) + "%" }
 
 /// A setter that shows a value in the house slider row it was built from.
-/// `AdjustmentSheet.sliderRow` returns the row as `[label, slider,
-/// readout]` and hands back no handles, and this dialog retunes the SAME
-/// three sliders when the tone popup moves rather than building a set per
-/// tone — so it takes the two controls back out of the array. Setting the
-/// slider's value fires no action, which is what the caller wants: it
-/// retunes all three rows and previews once at the end.
+/// `AdjustmentSheet.sliderRow` returns the row as `[label, slider (in its
+/// ends view), readout]` and hands back no handles, and this dialog retunes
+/// the SAME three sliders when the tone popup moves rather than building a
+/// set per tone — so it takes the two controls back out of the array.
+/// Setting the slider's value fires no action, which is what the caller
+/// wants: it retunes all three rows and previews once at the end.
 private func retuner(
     _ row: [NSView], _ format: @escaping (Double) -> String
 ) -> (Double) -> Void {
-    let slider = row.compactMap { $0 as? NSSlider }.first
+    let slider = AdjustmentSheet.slider(in: row)
     let readout = row.compactMap { $0 as? NSTextField }.last
     return { value in
         slider?.doubleValue = value

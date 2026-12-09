@@ -312,7 +312,7 @@ struct FloatReadout {
     }
 
     var stopsText: String {
-        stops.map { String(format: "%+.2f", $0) }.joined(separator: ", ") + " EV"
+        stops.map { readoutNumber($0, places: 2, sign: .always) }.joined(separator: ", ") + " EV"
     }
 
     var rangeNote: String? {

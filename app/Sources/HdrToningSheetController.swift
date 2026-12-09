@@ -74,7 +74,7 @@ final class HdrToningSheetController: NSViewController {
         }
         exposureRow = cardSliderRow(
             label: "Exposure:", min: -20, max: 20, value: settings.exposure,
-            format: { String(format: "%+.2f", $0) }
+            format: { readoutNumber($0, places: 2, sign: .always) }
         ) { [weak self] value in self?.exposureChanged(value) }
         gammaRow = cardSliderRow(
             label: "Gamma:", min: 0.01, max: 9.99, value: settings.gamma,

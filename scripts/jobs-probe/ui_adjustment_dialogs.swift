@@ -52,7 +52,7 @@ func dialogsDismiss(_ sheet: NSViewController, _ tag: String) throws {
 }
 
 /// A menu item carrying the phase-5 tag of `op` (`AdjustmentMenuOrder.newOps`).
-private func dialogsItem(_ op: AdjustmentLayerOp, _ tag: String) throws -> NSMenuItem {
+func dialogsItem(_ op: AdjustmentLayerOp, _ tag: String) throws -> NSMenuItem {
     guard let index = AdjustmentMenuOrder.newOps.firstIndex(of: op) else {
         throw ProbeFailure(description: "\(tag) no menu tag for \(op.rawValue)")
     }
@@ -243,7 +243,7 @@ private func dialogsRow(_ root: NSView, label: String, id: String) -> DialogRow 
 }
 
 /// The readout right of `slider` on its row: the nearest visible label starting at or after it.
-private func dialogsReadout(of slider: NSSlider, in root: NSView) -> NSTextField? {
+func dialogsReadout(of slider: NSSlider, in root: NSView) -> NSTextField? {
     let frame = dialogsFrame(slider, in: root)
     return uiViews(root, as: NSTextField.self)
         .filter { !$0.isEditable && !$0.isHiddenOrHasHiddenAncestor }

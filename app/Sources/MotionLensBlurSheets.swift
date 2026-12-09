@@ -23,7 +23,7 @@ extension SliderSheetController {
                 // Positive is counterclockwise, as the brush tip's angle is.
                 FilterSliderDescriptor(
                     label: "Angle:", min: -90, max: 90, initial: 0, isInteger: true,
-                    format: { String(format: "%.0f°", $0.rounded()) }),
+                    format: { readoutNumber($0) + "°" }),
                 FilterSliderDescriptor(
                     label: "Distance:", min: 1, max: 999, initial: 10, isInteger: true,
                     format: { String(format: "%.0f px", $0.rounded()) }),
@@ -101,7 +101,7 @@ extension SliderSheetController {
                 // 0 is a horizontal focus line; positive is counterclockwise.
                 FilterSliderDescriptor(
                     label: "Angle:", min: -90, max: 90, initial: 0, isInteger: true,
-                    format: { String(format: "%.0f°", $0.rounded()) }),
+                    format: { readoutNumber($0) + "°" }),
                 // Both in percent of the image height: how far from the line
                 // stays sharp, and how far the blur takes to reach full.
                 FilterSliderDescriptor(

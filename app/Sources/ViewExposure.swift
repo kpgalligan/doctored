@@ -62,6 +62,6 @@ enum ViewExposure {
 
     /// "+1.50", "−3.00", "0.00": two decimals with an explicit sign.
     static func text(_ stops: Double) -> String {
-        stops == 0 ? "0.00" : String(format: "%+.2f", stops)
+        readoutNumber(stops, places: 2, sign: .nonZero)
     }
 }

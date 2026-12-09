@@ -25,7 +25,7 @@ extension SliderSheetController {
         let slider: (String) -> FilterSliderDescriptor = {
             FilterSliderDescriptor(
                 label: $0, min: -100, max: 100, initial: 0, isInteger: true,
-                format: { String(format: "%+.0f", $0.rounded()) })
+                format: { readoutNumber($0, sign: .always) })
         }
         return SliderSheetController(
             document: document, canvas: canvas,

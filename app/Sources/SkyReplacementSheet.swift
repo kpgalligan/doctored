@@ -350,7 +350,7 @@ final class SkyReplacementSheetController: NSViewController {
               let index = sliders.firstIndex(where: { $0 === slider }) else { return }
         slider.doubleValue = slider.doubleValue.rounded()
         settings.set(SkyReplacementSettings.sliders[index].key, slider.doubleValue)
-        valueLabels[index].stringValue = String(format: "%.0f", slider.doubleValue)
+        valueLabels[index].stringValue = readoutNumber(slider.doubleValue)
         // Scale changes how far the sky may move.
         clampOffset()
         render()

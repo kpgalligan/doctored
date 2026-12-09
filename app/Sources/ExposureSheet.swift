@@ -41,11 +41,11 @@ final class ExposureSheet: AdjustmentSheet {
             // range is still visible), gamma to two.
             sliderRow(
                 "Exposure:", range: exposureRow.range, value: stops,
-                format: { String(format: "%+.2f", $0) },
+                format: { readoutNumber($0, places: 2, sign: .always) },
                 onChange: { [weak self] value in self?.stops = Self.snapped(value, to: 100) }),
             sliderRow(
                 "Offset:", range: offsetRow.range, value: offset,
-                format: { String(format: "%+.4f", $0) },
+                format: { readoutNumber($0, places: 4, sign: .always) },
                 onChange: { [weak self] value in self?.offset = Self.snapped(value, to: 10000) }),
             sliderRow(
                 "Gamma:", range: Self.sliderRange(forGamma: gammaRange),

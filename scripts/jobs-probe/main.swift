@@ -545,6 +545,13 @@ do {
         ("adjustment preset reopen", verifyAdjustmentPresetReopen),
         ("histogram plot peak", verifyHistogramPlotPeak),
         ("adjustment row alignment", verifyAdjustmentRowAlignment),
+        // The adjustment sheets' readouts, footnotes, notes and marks (adjustment_readouts.swift).
+        ("readout number", verifyReadoutNumber),
+        ("signed readout zero", verifySignedReadoutZero),
+        ("adjustment footnotes fit", verifyAdjustmentFootnotesFit),
+        ("color balance note and ends", verifyColorBalanceNoteAndEnds),
+        ("channel mixer note", verifyChannelMixerNote),
+        ("selective color marks", verifySelectiveColorMarks),
         // HDR Toning's sheet fit and its log-scale sliders (ui_hdr_toning_sheet.swift).
         ("hdr toning sheet fit", verifyHdrToningSheetFit),
         ("hdr toning slider scale", verifyHdrToningSliderScale),
