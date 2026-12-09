@@ -18,19 +18,21 @@ What the beats lean on:
   changes "affect future opens and conversions, never an open document's pixels". The beats
   only point and Cancel: the take's copy has a preferences domain of its own (DV-10) and a
   private DR_COLOR_SETTINGS_DIR, but nothing here needs a change.
-- Image > Mode > Convert to Profile... (ConvertProfileSheetController, about 420 x 387 pt with
-  its sRGB note): it opens on the document's own profile with Apply disabled ("This document
-  is already in sRGB IEC61966-2.1, so there is nothing to convert"). Choosing Display P3 in
+- Image > Mode > Convert to Profile... (ConvertProfileSheetController, about 420 x 428 pt with
+  any note): it opens on the document's own profile, with Color Settings' intent and black point
+  compensation and Apply disabled ("This document is already in sRGB IEC61966-2.1, so there is
+  nothing to convert"). Choosing Display P3 in
   Destination previews the converted document drawn through Display P3 (it looks the same) and
   the note reads "Every layer's pixels move from “sRGB IEC61966-2.1” to “Display P3”. Each
   layer keeps its appearance. ..."; Apply commits one undo step, "Convert to Profile". The
   status bar's mode segment (`status-mode`) then reads "RGB · 8-bit · Display P3".
-- View > Proof Setup > Custom... (ProofSetupSheetController, about 420 x 533 pt): with no setup
-  on the window and no default preset it opens on the FIRST proofable installed profile by
-  name (Coated FOGRA27 here, not the working CMYK), Proof Colors off; Simulate is chosen, the
-  Intent row reads Relative Colorimetric, the Proof Colors checkbox is clicked on, and Apply
-  draws the canvas through the press (view state: no undo step, no dirty flag). There is no
-  live preview while the sheet is up. View > Proof Colors (cmd-Y) toggles the proof; View >
+- View > Proof Setup > Custom... (ProofSetupSheetController, about 420 x 603 pt with any note):
+  with no setup on the window and no default preset it opens on the working CMYK (U.S. Web Coated
+  (SWOP) v2 here) at Color Settings' intent and compensation, Proof Colors off; Simulate is
+  chosen, the Intent row reads Relative Colorimetric, and the Proof Colors checkbox is clicked
+  on, which draws the canvas through the press behind the sheet (the canvas follows every
+  control; Cancel puts the window's own proof back); Apply keeps it (view state: no undo step, no
+  dirty flag). View > Proof Colors (cmd-Y) toggles the proof; View >
   Gamut Warning (shift-cmd-Y) covers what the press cannot hold in #808080 (a CIE76 delta E
   above 5 against the colour's round trip at Relative Colorimetric) and turns the proof on; the
   mode segment adds "· Proof: U.S. Web Coated (SWOP) v2" and "+ gamut".
@@ -176,8 +178,7 @@ def beats(width, height):
                 {"cue": "choose View", "lead": 0.3},
                 {"action": "menu", "path": ["View", "Proof Setup", "Custom…"], "settle": 0.2,
                  "chip": MENU_CHIP},
-                # With no setup on the window it opens on the first proofable profile by name
-                # (Coated FOGRA27 here), Proof Colors off.
+                # With no setup on the window it opens on the working CMYK, Proof Colors off.
                 {"action": "wait", "until": {"id": "proof-setup-simulate"}, "timeout": 10,
                  "expect": 0.5, "settle": 0.4},
             ],

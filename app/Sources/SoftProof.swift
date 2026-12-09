@@ -10,7 +10,8 @@ import CryptoKit
 // and cancels an in-progress selection stroke.
 //
 // A sheet's live preview wins over the proof and is UNPROOFED — a recorded decision, because
-// proofing a preview would re-run the whole chain per slider tick.
+// proofing a preview would re-run the whole chain per slider tick. Proof Setup's own preview is
+// the proof itself, drawn in this slot (`previewProofSetup`).
 //
 // `ProofRenderer` gives each request one compound `RasterJobControl` with a child per core
 // call: the next request, `cancel()` and deinit cancel it, and a cancelled render delivers nothing,
@@ -141,6 +142,8 @@ struct ProofDisplay {
     /// The refusal that last turned proofing off: a failed proof
     /// turns itself off VISIBLY. Cleared by the next toggle or setup.
     var failure: String?
+    /// Set only while Proof Setup previews: takes a failed proof's reason in place of the beep.
+    var onPreviewFailure: ((String) -> Void)?
 
     /// True when a proof should actually be drawn.
     var isActive: Bool { proofColors && setup != nil }

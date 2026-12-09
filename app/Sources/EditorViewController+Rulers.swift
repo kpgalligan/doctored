@@ -286,8 +286,7 @@ extension EditorViewController {
         case #selector(toggleSnap(_:)):
             return chromeItem(item, checked: view.snapEnabled)
         case #selector(toggleShowClipping(_:)):
-            // A float document has no 0/max endpoints to mark.
-            return chromeItem(item, checked: view.showClipping) && document?.doc?.isFloat != true
+            return chromeItem(item, checked: view.showClipping)
         case #selector(setRulerUnit(_:)):
             return chromeItem(item, checked: item.tag == view.rulerUnitIndex)
         case #selector(setGuideColor(_:)):

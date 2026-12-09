@@ -1775,6 +1775,25 @@ plain press starting no stroke; and, with the source on one flat colour and the 
 drawn brush centre to be midway between them with Overlay opacity unset and the source's colour at
 100 %, within 3 levels, for both tools.
 
+`color_sheets.swift` covers Show Clipping at 32 bits, the two colour sheets and the Bits/Channel
+items. "float clipping overlay" requires View ▸ Show Clipping to be enabled and checked on a float
+document and its marks to equal those the case computes from its own samples, on the document and
+under a New Exposure Layer sheet at +1, and a `previewImage` with no precision source to clear them
+until it ends. "proof setup opening profile" requires the sheet to open on the working CMYK at Color
+Settings' intent and compensation, Proof Colors off, on a setup a preset can save, and Preserve CMYK
+Numbers on for a CMYK document. "proof setup preview" requires an intent change, Proof Colors and a
+preloaded default preset to draw the bytes the same setup draws when applied; Cancel and a plain
+dismiss to put the window's proof fields and image back, also after a proof that failed (its reason in
+the note, the box and Apply left alone); a late action from the colour well to change nothing; and no
+undo step or dirty flag. "convert profile color settings" requires the sheet to open on Color Settings'
+values (Relative with none at 32 bits and on `develop.dng`), Apply off for the document's own profile at
+every option and for the system's sRGB where the core changes nothing, at 8 and 16 bits and Indexed,
+and a Display P3 Apply that is one step recorded with the values and keeps a Generative Layer's tag.
+"color sheet heights" walks both sheets' controls in the probe's font and the app's and requires one
+window height of at most 720 pt and Apply in one place. "depth item titles" requires "…" on 8, 16 and 32
+Bits/Channel exactly as its literal table says for every document kind, and each enabled item's action
+to present a sheet exactly when its title ends in "…".
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

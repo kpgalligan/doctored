@@ -524,6 +524,14 @@ do {
         ("indexed sheet preview", verifyIndexedSheetPreview),
         ("indexed sheet remembers settings", verifyIndexedSheetRemembers),
         ("bitmap sheet cell size", verifyBitmapSheetCellSize),
+        // Show Clipping at 32 bits, Proof Setup's opening profile and preview, Convert to Profile's
+        // opening options, both sheets' heights, the Bits/Channel titles (color_sheets.swift).
+        ("float clipping overlay", verifyFloatClippingOverlay),
+        ("proof setup opening profile", verifyProofSetupOpeningProfile),
+        ("proof setup preview", verifyProofSetupPreview),
+        ("convert profile color settings", verifyConvertProfileColorSettings),
+        ("color sheet heights", verifyColorSheetHeights),
+        ("depth item titles", verifyDepthItemTitles),
         ("curves sheet", verifyCurvesSheets),
         ("curves pencil", verifyCurvesPencil),
         // The Levels dialog's fit, its sliders on the plot's scale, and Fine entry's focus,

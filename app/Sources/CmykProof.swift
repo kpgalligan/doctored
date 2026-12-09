@@ -19,7 +19,8 @@ extension ProofSetup {
     /// preserves the numbers (`preserveNumbers`).
     static func workingCMYK(plate: CmykPlane?, preserveNumbers: Bool = false) -> ProofSetup? {
         guard let data = WorkingCMYK.installedData else { return nil }
-        var setup = ProofSetup(profile: data, profileName: WorkingCMYK.installedName ?? "Working CMYK")
+        var setup = ProofSetup(profile: data, profileName: WorkingCMYK.installedName ?? "Working CMYK",
+                               path: WorkingCMYK.installedPath)
         setup.intent = ColorSettings.intent
         setup.blackPointCompensation = ColorSettings.blackPointCompensation
         setup.plate = plate

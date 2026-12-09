@@ -15,6 +15,9 @@ import AppKit
 // A failed proof (never a cancelled one) turns Proof
 // Colors and Gamut Warning off, beeps and names the reason in `ProofDisplay.failure` — the status
 // bar (`proofStatusText`) and `get_proof_setup`'s `failure`; the next toggle or setup clears it.
+// While Proof Setup previews, the sheet's note takes the reason instead of the beep
+// (`ProofDisplay.onPreviewFailure`), and the sheet puts the window's own state back when it closes
+// without Apply.
 
 /// View ▸ Proof Setup… / Proof Colors (⌘Y) / Gamut Warning (⇧⌘Y).
 ///
@@ -75,6 +78,27 @@ extension EditorViewController {
 
     /// Applies a setup chosen in the sheet and redraws.
     func applyProofSetup(_ setup: ProofSetup, proofColors: Bool, gamutWarning: Bool) {
+        proofDisplay.onPreviewFailure = nil
+        drawProof(setup, proofColors: proofColors, gamutWarning: gamutWarning)
+    }
+
+    /// Proof Setup's live preview: the window proofs as Apply would until `endProofPreview` or
+    /// Apply. `ProofRenderer` coalesces a stream of them. `onFailure` takes a failed proof's
+    /// reason, possibly before this returns.
+    func previewProofSetup(_ setup: ProofSetup, proofColors: Bool, gamutWarning: Bool,
+                           onFailure: @escaping (String) -> Void) {
+        proofDisplay.onPreviewFailure = onFailure
+        drawProof(setup, proofColors: proofColors, gamutWarning: gamutWarning)
+    }
+
+    /// Puts back the proof state the window had when Proof Setup opened, its `failure` included.
+    func endProofPreview(restoring display: ProofDisplay) {
+        proofDisplay = display
+        refreshProofImage()
+        updateStatus()
+    }
+
+    private func drawProof(_ setup: ProofSetup, proofColors: Bool, gamutWarning: Bool) {
         proofDisplay.setup = setup
         proofDisplay.proofColors = proofColors
         proofDisplay.gamutWarning = gamutWarning
@@ -180,14 +204,19 @@ extension EditorViewController {
     }
 
     /// A proof that could not be rendered turns proofing OFF and says why:
-    /// the status bar, `get_proof_setup`'s `failure` and a beep. The slot is
+    /// the status bar, `get_proof_setup`'s `failure` and a beep, or Proof
+    /// Setup's note in place of the beep while that sheet previews. The slot is
     /// cleared through `refreshProofImage()`, which stays its one writer.
     private func proofDidFail(_ reason: String) {
         proofDisplay.proofColors = false
         proofDisplay.gamutWarning = false
         proofDisplay.failure = reason
         refreshProofImage()
-        NSSound.beep()
+        if let onPreviewFailure = proofDisplay.onPreviewFailure {
+            onPreviewFailure(reason)
+        } else {
+            NSSound.beep()
+        }
         updateStatus()
     }
 

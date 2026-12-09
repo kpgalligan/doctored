@@ -8,6 +8,11 @@ import UniformTypeIdentifiers
 /// no undo step, no dirty flag and no Action step behind this dialog — the
 /// same exemption the rulers and the grid take, for the same four reasons.
 ///
+/// It opens on the window's setup, else the default proof preset, else the
+/// working CMYK under Color Settings' intent and compensation, which is what
+/// ⌘Y proofs through. The canvas then follows the controls
+/// (`previewProof`), and every close but Apply puts `openingDisplay` back.
+///
 /// The profile list is the machine's own installed profiles filtered by the
 /// CORE (`RasterProfile.describe`) to the ones a proof can actually run
 /// through: both an A2B and a B2A table. A CMYK press profile is the normal
@@ -38,6 +43,13 @@ final class ProofSetupSheetController: NSViewController {
     let gamutWell = NSColorWell(frame: .zero)
     private let note = ColorProfileControls.noteLabel()
     private var applyButton: NSButton!
+    /// Why the last previewed proof could not be drawn, in the note in place
+    /// of the profile sentences. A failure leaves the Proof Colors box and
+    /// Apply alone: the choice is the user's, and the next change asks again.
+    private var previewFailure: String?
+    private var hasPreviewed = false
+    /// Set by every close, so a colour the panel sends late previews nothing.
+    private var isClosed = false
 
     /// The saved-preset row (`ProofSetupSheetController+Presets.swift`).
     let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -62,6 +74,10 @@ final class ProofSetupSheetController: NSViewController {
     /// changes so the sheet's value is a VALUE rather than a name.
     var chosen: (data: Data, name: String, path: String?)?
 
+    /// The window's proof state, read before a default preset is preloaded:
+    /// what every close but Apply restores.
+    private let openingDisplay: ProofDisplay
+    /// What the controls open on.
     private var display: ProofDisplay
 
     /// nil with no document: a proof is a picture of a document. Opened with
@@ -70,7 +86,8 @@ final class ProofSetupSheetController: NSViewController {
     init?(editor: EditorViewController, notice: String? = nil) {
         guard editor.document != nil else { return nil }
         self.editor = editor
-        self.display = editor.proofDisplay
+        openingDisplay = editor.proofDisplay
+        display = editor.proofDisplay
         isCmyk = editor.document?.doc?.isCmyk == true
         self.available = isCmyk
             ? InstalledProfiles.proofable.filter { $0.description.space == "cmyk" }
@@ -139,8 +156,11 @@ final class ProofSetupSheetController: NSViewController {
         gamutWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         // Start from the window's current setup, so opening the sheet and
-        // pressing Apply changes nothing by accident.
-        if let setup = display.setup {
+        // pressing Apply changes nothing by accident; with none, from the
+        // working CMYK. The first listed profile stands in when no working
+        // CMYK is installed.
+        if let setup = display.setup
+            ?? ProofSetup.workingCMYK(plate: nil, preserveNumbers: isCmyk) {
             chosen = (setup.profile, setup.profileName, setup.path)
             selectProfileRow(data: setup.profile, name: setup.profileName, path: setup.path)
             intentPopup.selectItem(withTag: Int(setup.intent.code))
@@ -192,6 +212,10 @@ final class ProofSetupSheetController: NSViewController {
         applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         selectMatchingPreset()
         syncControls()
+        // Room for the tallest note, so Apply never moves under the pointer.
+        note.heightAnchor.constraint(
+            greaterThanOrEqualToConstant: ColorProfileControls.noteHeight(longestNotes))
+            .isActive = true
         view = makeSheetView(
             title: "Proof setup",
             hint: "A proof shows what the document would look like on another medium. It "
@@ -204,6 +228,19 @@ final class ProofSetupSheetController: NSViewController {
     }
 
     static let loadTag = -99
+
+    /// The controls opened on a default preset with Proof Colors on, so the
+    /// canvas shows it at once.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if openingDisplay.setup == nil, display.setup != nil { previewProof() }
+    }
+
+    /// A dismissal that came from neither button is a Cancel.
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        close(restoring: true)
+    }
 
     // MARK: - State
 
@@ -221,33 +258,59 @@ final class ProofSetupSheetController: NSViewController {
     }
 
     private var noteText: String {
-        let lead = [notice, presetProblem].compactMap { $0 }
-        return (lead + [profileNoteText]).joined(separator: "\n")
-    }
-
-    private var profileNoteText: String {
-        guard let chosen else {
-            return "Choose a profile to proof through. A press or paper profile with both an "
-                + "A2B and a B2A table is what a proof needs; Doctored lists the installed "
-                + "ones it can read."
+        if let previewFailure {
+            return withLead("The proof could not be drawn: \(previewFailure)")
         }
+        guard let chosen else { return withLead(Self.noProfileNote) }
         let intent = RenderingIntent.allCases
             .first { Int($0.code) == intentPopup.selectedTag() } ?? .relative
-        // Apply draws the proof only with Proof Colors on (`ProofDisplay.isActive`), so the
+        return withLead(Self.profileNote(
+            chosen.name, intent: intent, proofColors: proofBox.state == .on,
+            paper: paperBox.state == .on, ink: inkBox.state == .on,
+            warning: warningBox.state == .on))
+    }
+
+    private func withLead(_ text: String) -> String {
+        ([notice, presetProblem].compactMap { $0 } + [text]).joined(separator: "\n")
+    }
+
+    /// Every note that can be the tallest, as the sheet opens: each listed
+    /// profile with all the sentences, every intent for the chosen one, and no
+    /// profile at all. A CMYK document has no gamut warning to explain.
+    private var longestNotes: [String] {
+        func note(_ name: String, _ intent: RenderingIntent) -> String {
+            withLead(Self.profileNote(name, intent: intent, proofColors: false, paper: true,
+                                      ink: true, warning: !isCmyk))
+        }
+        let longest = RenderingIntent.allCases
+            .max { $0.displayName.count + $0.summary.count < $1.displayName.count + $1.summary.count }
+            ?? .relative
+        return available.map { note($0.name, longest) }
+            + RenderingIntent.allCases.map { note(chosen?.name ?? "", $0) }
+            + [withLead(Self.noProfileNote)]
+    }
+
+    private static let noProfileNote =
+        "Choose a profile to proof through. A press or paper profile with both an "
+        + "A2B and a B2A table is what a proof needs; Doctored lists the installed "
+        + "ones it can read."
+
+    private static func profileNote(_ name: String, intent: RenderingIntent, proofColors: Bool,
+                                    paper: Bool, ink: Bool, warning: Bool) -> String {
+        // The canvas draws the proof only with Proof Colors on (`ProofDisplay.isActive`), so the
         // note says so while the box is off.
-        let drawn = proofBox.state == .on
+        let drawn = proofColors
             ? "The canvas is drawn" : "With Proof Colors on, the canvas is drawn"
-        var lines = ["\(drawn) through “\(chosen.name)” at \(intent.displayName). "
-            + intent.summary]
-        if paperBox.state == .on {
+        var lines = ["\(drawn) through “\(name)” at \(intent.displayName). " + intent.summary]
+        if paper {
             lines.append("Simulating paper white shows the medium's own tint instead of the "
                 + "display's white.")
         }
-        if inkBox.state == .on {
+        if ink {
             lines.append("Simulating black ink shows how far from black the medium's darkest "
                 + "tone really is.")
         }
-        if warningBox.state == .on {
+        if warning {
             lines.append("Pixels this medium cannot hold are covered in the warning colour; "
                 + "the rule is a CIE76 ΔE above 5 against the colour's own round trip.")
         }
@@ -270,6 +333,36 @@ final class ProofSetupSheetController: NSViewController {
         let profile = available[tag]
         guard let bytes = try? Data(contentsOf: profile.url), !bytes.isEmpty else { return }
         chosen = (bytes, profile.name, profile.path)
+    }
+
+    // MARK: - Preview
+
+    /// Draws the canvas as Apply would leave it. View state only, and
+    /// `ProofRenderer` coalesces a run of changes. A failure can arrive before
+    /// the request returns, so the old one is cleared first.
+    func previewProof() {
+        guard !isClosed, let editor, let setup else { return }
+        previewFailure = nil
+        hasPreviewed = true
+        editor.previewProofSetup(
+            setup, proofColors: proofBox.state == .on,
+            gamutWarning: warningBox.state == .on && !isCmyk
+        ) { [weak self] reason in self?.previewDidFail(reason) }
+    }
+
+    private func previewDidFail(_ reason: String) {
+        guard !isClosed else { return }
+        previewFailure = reason
+        syncControls()
+    }
+
+    /// Runs once, whichever way the sheet closes: the colour panel lets go of
+    /// the well, and unless Apply closed it the window's own proof comes back.
+    private func close(restoring: Bool) {
+        guard !isClosed else { return }
+        isClosed = true
+        gamutWell.deactivate()
+        if restoring, hasPreviewed { editor?.endProofPreview(restoring: openingDisplay) }
     }
 
     // MARK: - Actions
@@ -356,11 +449,13 @@ final class ProofSetupSheetController: NSViewController {
         }
         let proofColors = proofBox.state == .on
         let gamutWarning = warningBox.state == .on && !isCmyk
+        close(restoring: false)
         dismiss(self)
         editor?.applyProofSetup(setup, proofColors: proofColors, gamutWarning: gamutWarning)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        close(restoring: true)
         dismiss(self)
     }
 }

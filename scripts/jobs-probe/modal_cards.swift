@@ -359,12 +359,12 @@ private func cardWorkingTitleFits(_ popup: NSPopUpButton, _ row: String, _ findi
 /// measures as it does in the app: the probe has no bundle for `ATSApplicationFontsPath` to load
 /// it from, and the system font it falls back to (the font the docs captures draw with) is about
 /// 15 % wider.
-private func cardWithAppFont(_ body: () throws -> Void) throws {
+func cardWithAppFont(_ body: () throws -> Void) throws {
     let url = URL(fileURLWithPath: "app/Resources/Fonts/SourceSans3.ttf") as CFURL
     let registered = CTFontManagerRegisterFontsForURL(url, .process, nil)
     defer { if registered { CTFontManagerUnregisterFontsForURL(url, .process, nil) } }
     try require(NSFont(name: "SourceSans3-Regular", size: 13) != nil,
-                "[convert dialogs fit] the app's Source Sans 3 is registered for the case")
+                "the app's Source Sans 3 is registered for the case")
     try body()
 }
 

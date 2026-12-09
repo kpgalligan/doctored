@@ -37,6 +37,10 @@ enum WorkingCMYK {
     /// embeds); nil when none is set.
     private(set) static var installedData: Data?
 
+    /// The file the installed profile was read from, which a proof preset saved from the Working
+    /// CMYK setup names; nil when none is set.
+    private(set) static var installedPath: String?
+
     /// The name Automatic resolves to on this machine (Color Settings' "Automatic — <name>").
     static var automaticName: String? {
         for url in candidates {
@@ -72,6 +76,7 @@ enum WorkingCMYK {
                 installedName = RasterProfile.describe(data)?.name
                     ?? url.deletingPathExtension().lastPathComponent
                 installedData = data
+                installedPath = url.path
                 return url
             }
         }

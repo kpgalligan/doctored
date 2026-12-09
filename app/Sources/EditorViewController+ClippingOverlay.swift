@@ -3,10 +3,12 @@ import AppKit
 /// View ▸ Show Clipping (⌥⌘J), a persistent canvas overlay of
 /// the clipped pixels — blue where any RGB channel sits at 0, red at the
 /// maximum (255, or exactly 65535 at 16 bits), magenta for both — while
-/// adjusting and as a plain view toggle. The overlay is the core's
+/// adjusting and as a plain view toggle. A 32-bit float document has no
+/// maximum code: there blue is at or below 0 and red at or above 1.0, the
+/// values an SDR display cannot show. The overlay is the core's
 /// `DR_CLIP_DISPLAY_OVERLAY` of whatever the canvas shows: a sheet's preview
 /// while one is up, else the retained projection. It describes the
-/// UNPROOFED document numbers.
+/// document numbers, UNPROOFED and before the view exposure and tone map.
 ///
 /// Like Show Color Samplers it is an app-wide VIEW PREFERENCE
 /// (`ViewToolOptions.showClipping`): no undo, no dirty flag, no Action step
@@ -27,13 +29,14 @@ extension EditorViewController {
     }
 
     /// The ONE writer of `canvas.clippingOverlay`. Clears it when the
-    /// preference is off, on a 32-bit float document (no fixed endpoints)
-    /// and while a ⌥-drag threshold display is on screen. Otherwise renders
-    /// on `clippingRenderer` from values only, and lands a result only when
-    /// it is still the canvas image's size.
+    /// preference is off, while a ⌥-drag threshold display is on screen, and
+    /// on a 32-bit float document under a preview that brought no float
+    /// projection: that preview is tone-mapped 8-bit codes, which say nothing
+    /// about 1.0. Otherwise renders on `clippingRenderer` from values only,
+    /// and lands a result only when it is still the canvas image's size.
     func refreshClippingOverlay() {
         guard ToolOptionsStore.shared.view.showClipping, let document, let doc = document.doc,
-              !doc.isFloat, canvas.clipDisplayPreview == nil
+              canvas.clipDisplayPreview == nil
         else {
             clippingRenderer.cancel()
             canvas.clippingOverlay = nil
@@ -46,9 +49,14 @@ extension EditorViewController {
         let compute: () -> CGImage?
         if let preview = canvas.previewImage {
             if let source = canvas.previewPrecisionSource, source.preview === preview {
-                // A 16-bit sheet's authoritative projection: exact 65535.
+                // A high-depth sheet's authoritative projection: exact 65535,
+                // or the float samples themselves.
                 let projection = source.projection
                 compute = { Self.overlay(of: projection, mode: mode) }
+            } else if doc.isFloat {
+                clippingRenderer.cancel()
+                canvas.clippingOverlay = nil
+                return
             } else {
                 compute = {
                     let space = Bitmap.ingestSpace(of: preview).space

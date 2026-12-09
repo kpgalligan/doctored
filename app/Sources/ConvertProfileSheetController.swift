@@ -32,7 +32,12 @@ import AppKit
 /// sRGB's 2568 and describes exactly the same space, so a byte comparison
 /// lights Apply up for a conversion the core then refuses — a dismissed
 /// sheet and an unexplained beep. `RasterProfile.describesSameSpace` asks the
-/// question the core answers.
+/// question the core answers, and `changesNothing` holds what each depth does
+/// with the answer.
+///
+/// The sheet opens on Color Settings' intent and compensation
+/// (`openingOptions(for:)`), and reserves room for its longest note, so Apply
+/// never moves under the pointer.
 final class ConvertProfileSheetController: NSViewController {
     private weak var editor: EditorViewController?
     private weak var canvas: ImageCanvasView?
@@ -66,8 +71,10 @@ final class ConvertProfileSheetController: NSViewController {
     private var applyButton: NSButton!
     private let renderer = PreviewRenderer()
 
+    /// What the sheet opened on.
+    private let openingOptions: ConversionOptions
     /// The intent, BPC and adjustment policy the popups name.
-    private var options = ConversionOptions.default
+    private var options: ConversionOptions
     /// The core's preflight refusal for the current selection, or nil.
     private var preflightRefusal: String?
     /// The core's sentence when these settings refuse ONLY because they
@@ -88,9 +95,17 @@ final class ConvertProfileSheetController: NSViewController {
     /// selection does.
     private var choice: ProfileChoice
     private var choiceKind: RasterProfileKind
-    /// Whether converting into `choice` would change nothing — the core's
-    /// own question, asked through `RasterProfile.describesSameSpace`.
+    /// Whether `choice` describes the document's own space, in its own bytes
+    /// or others — the core's question, asked through
+    /// `ColorProfileControls.describesCurrentSpace`.
     private var choiceIsCurrentSpace: Bool
+    /// What this stack keeps and what it does not, read once: it walks every
+    /// layer, and the note's measured height asks for it per profile.
+    private lazy var appearanceSentence = ColorProfileControls.convertAppearanceSentence(baseDoc)
+    /// The adjustment layers' names, bottom first.
+    private let adjustmentNames: [String]
+    /// The most lines the adjustment report takes; the tooltip has it whole.
+    private static let policyNoteLines = 5
 
     /// nil when there is no document, or when its profile cannot be read —
     /// a document always has one, so that means the read failed and the
@@ -107,6 +122,10 @@ final class ConvertProfileSheetController: NSViewController {
         self.currentProfile = profile
         self.currentName = doc.profileName
         self.sourceIsConvertible = doc.profileCanDecode
+        openingOptions = Self.openingOptions(for: doc)
+        options = openingOptions
+        adjustmentNames = (0..<doc.layerCount).filter { doc.layerIsAdjustment($0) }
+            .map { doc.layerInfo($0)?.name ?? "" }
         // Opens on the document's own profile, so the sheet starts on the
         // identity: Apply is disabled until a different space is picked, and
         // the canvas needs no first preview because it is already showing
@@ -134,11 +153,40 @@ final class ConvertProfileSheetController: NSViewController {
         fatalError("ConvertProfileSheetController does not support NSCoder")
     }
 
+    /// Color Settings' intent and compensation, with the adjustments kept. A
+    /// 32-bit document converts without compensation, and a RAW layer keeps its
+    /// camera original only at Relative Colorimetric without it, so either one
+    /// opens on the core's defaults: Color Settings' would refuse every
+    /// destination, or ask to rasterize the RAW layers.
+    static func openingOptions(for document: RasterDocument) -> ConversionOptions {
+        guard openingRefusal(document) == nil else { return .default }
+        return colorSettingsOptions
+    }
+
+    private static var colorSettingsOptions: ConversionOptions {
+        ConversionOptions(intent: ColorSettings.intent,
+                          blackPointCompensation: ColorSettings.blackPointCompensation)
+    }
+
+    /// Why a document like this one does not open on Color Settings' values,
+    /// or nil when it does.
+    private static func openingRefusal(_ document: RasterDocument) -> String? {
+        if document.isFloat {
+            return "A 32-bit document converts in linear light without compensation, so this "
+                + "sheet does not open on Color Settings' values."
+        }
+        guard document.retainedSourceIndices.isEmpty else {
+            return "A RAW layer keeps its camera original only at Relative Colorimetric without "
+                + "compensation, so this sheet does not open on Color Settings' values."
+        }
+        return nil
+    }
+
     override func loadView() {
+        let installed = baseDoc.isFloat
+            ? InstalledProfiles.highDepthDestinations : InstalledProfiles.exportDestinations
         ColorProfileControls.fillProfiles(
-            profilePopup, current: currentProfile, currentName: currentName,
-            installed: baseDoc.isFloat
-                ? InstalledProfiles.highDepthDestinations : InstalledProfiles.exportDestinations)
+            profilePopup, current: currentProfile, currentName: currentName, installed: installed)
         profilePopup.target = self
         profilePopup.action = #selector(profileChanged(_:))
         profilePopup.setAccessibilityIdentifier("convert-profile-destination")
@@ -155,6 +203,9 @@ final class ConvertProfileSheetController: NSViewController {
 
         bpcBox.font = DS.sans(13)
         bpcBox.state = options.blackPointCompensation ? .on : .off
+        if openingOptions != Self.colorSettingsOptions {
+            bpcBox.toolTip = Self.openingRefusal(baseDoc)
+        }
         bpcBox.target = self
         bpcBox.action = #selector(optionsChanged(_:))
 
@@ -184,6 +235,20 @@ final class ConvertProfileSheetController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = 106
+        // Without RAW layers the row is never needed. With them it stays and
+        // only the box hides, so a refusal that offers it moves nothing.
+        grid.cell(for: rasterizeBox)?.row?.isHidden = baseDoc.retainedSourceIndices.isEmpty
+
+        let names = WorkingSpace.allCases.map(\.displayName) + [currentName] + installed.map(\.name)
+        policyNote.isHidden = adjustmentNames.isEmpty
+        policyNote.maximumNumberOfLines = Self.policyNoteLines
+        policyNote.cell?.truncatesLastVisibleLine = true
+        NSLayoutConstraint.activate([
+            note.heightAnchor.constraint(
+                greaterThanOrEqualToConstant: ColorProfileControls.noteHeight(possibleNotes(names))),
+            policyNote.heightAnchor.constraint(
+                greaterThanOrEqualToConstant: longestPolicyNoteHeight),
+        ])
 
         let content = NSStackView(views: [grid, note, policyNote])
         content.orientation = .vertical
@@ -209,16 +274,29 @@ final class ConvertProfileSheetController: NSViewController {
     // MARK: - State
 
     /// False when the document's profile cannot be converted from, when the
-    /// selected profile cannot be converted into, and when the selection
-    /// describes the space the document is already in — the three cases the
-    /// core answers with the same bare nil, and which the note tells apart.
+    /// selected profile cannot be converted into, when the core refuses the
+    /// settings, and when the conversion would change nothing — cases the note
+    /// tells apart.
     private var canApply: Bool {
-        guard sourceIsConvertible, choiceIsDestination else { return false }
-        guard preflightRefusal == nil else { return false }
-        // A non-default intent, BPC or the adjustment policy is a real
-        // change even when the two spaces agree, so the same-space refusal
-        // applies only to the default request.
-        return !choiceIsCurrentSpace || !options.isDefault
+        sourceIsConvertible && choiceIsDestination && preflightRefusal == nil && !changesNothing
+    }
+
+    /// Whether this request leaves the document as it is, which is the core's
+    /// answer at every depth. The document's own profile bytes are no change at
+    /// any options. Other bytes for the same space:
+    /// - 8 bits: nothing, except that absolute intent or compensation answers a
+    ///   retagged copy. One the user did not ask for (the options the sheet
+    ///   opened on) is not worth an undo step.
+    /// - 16 bits and Indexed: the same retagged copy, and one at exactly the
+    ///   core's defaults, which retag there; any other options change nothing.
+    /// - 32 bits: a conversion, and the preflight refuses the rest.
+    private var changesNothing: Bool {
+        guard choiceIsCurrentSpace else { return false }
+        if choice.data == currentProfile { return true }
+        let retags = options.intent == .absolute || options.blackPointCompensation
+        if baseDoc.isFloat { return false }
+        if baseDoc.isHighDepth { return !retags && !options.isDefault }
+        return !retags || options == openingOptions
     }
 
     /// Whether the selection can be converted INTO (`canConvert(into:)`): at
@@ -230,31 +308,94 @@ final class ConvertProfileSheetController: NSViewController {
     /// is the one label in the card that grows to fit a sentence and the one
     /// place a user can find out why Apply is grey.
     private var noteText: String {
-        guard sourceIsConvertible else {
-            return "Doctored cannot convert from “\(currentName)” — it carries neither a "
-                + "matrix/TRC model nor a colour table this build can read. Assign Profile can "
-                + "still relabel the document."
-        }
-        guard choiceIsDestination else {
-            // A float document cannot be relabelled with a LUT profile
-            // either, so this is the core's `float_model_sentence`, which
-            // points at no Assign.
-            if baseDoc.isFloat {
-                return "Doctored cannot convert a 32-bit float document into “\(choice.name)” — it "
-                    + "has no matrix/TRC model, and a float document's linear values are defined "
-                    + "by its profile's primaries. Choose a matrix/TRC RGB profile."
-            }
-            return "Doctored cannot convert into “\(choice.name)” — it carries neither a "
-                + "matrix/TRC model nor a colour table this build can read. Assign Profile "
-                + "can still relabel the document."
-        }
+        guard sourceIsConvertible else { return sourceNote }
+        guard choiceIsDestination else { return destinationNote(choice.name) }
         if let preflightRefusal {
-            guard sourceRefusal != nil else { return preflightRefusal }
-            // The core's own sentence, verbatim, then the choice below it.
-            return preflightRefusal.prefix(1).uppercased() + preflightRefusal.dropFirst()
-                + ". Rasterizing keeps each RAW layer's current pixels and drops its camera "
-                + "original, which is why it is a separate choice."
+            return sourceRefusal == nil ? preflightRefusal : rasterizeNote(preflightRefusal)
         }
+        if changesNothing {
+            return unchangedNote(choice.name, own: choice.data == currentProfile)
+        }
+        return conversionNote(choice.name)
+    }
+
+    /// Every note this document's sheet can show for the profiles `names`
+    /// lists: what its height is reserved for.
+    private func possibleNotes(_ names: [String]) -> [String] {
+        guard sourceIsConvertible else { return [sourceNote] }
+        return names.flatMap {
+            [destinationNote($0), unchangedNote($0, own: false), conversionNote($0)]
+        } + optionRefusals + [unchangedNote(currentName, own: true), Self.preflightCancelled]
+    }
+
+    /// The core's refusals of the options this document's depth or RAW layers
+    /// cannot take, in its own words. Cheap: none of them moves a pixel.
+    private var optionRefusals: [String] {
+        guard let other = WorkingSpace.allCases.map(\.profileData).first(where: { $0 != currentProfile })
+        else { return [] }
+        func refusal(_ options: ConversionOptions) -> String? {
+            do {
+                _ = try baseDoc.conversionPreflight(other, options: options)
+                return nil
+            } catch { return error.localizedDescription }
+        }
+        if baseDoc.isFloat {
+            return [ConversionOptions(intent: .absolute), ConversionOptions(blackPointCompensation: true),
+                    ConversionOptions(adjustments: .preserveAppearance)].compactMap(refusal)
+        }
+        guard !baseDoc.retainedSourceIndices.isEmpty else { return [] }
+        return [ConversionOptions(blackPointCompensation: true)].compactMap(refusal).map(rasterizeNote)
+    }
+
+    /// The report of a conversion that bakes every adjustment layer, the
+    /// longest there is, up to `policyNoteLines`.
+    private var longestPolicyNoteHeight: CGFloat {
+        let baked = ConversionReport(adjustments: adjustmentNames.enumerated().map {
+            AdjustmentOutcome(index: $0.offset, name: $0.element, op: "", action: "baked", reason: "")
+        })
+        let lines = Array(repeating: "1", count: Self.policyNoteLines).joined(separator: "\n")
+        return min(ColorProfileControls.noteHeight([baked.notice]), ColorProfileControls.noteHeight([lines]))
+    }
+
+    private var sourceNote: String {
+        "Doctored cannot convert from “\(currentName)” — it carries neither a "
+            + "matrix/TRC model nor a colour table this build can read. Assign Profile can "
+            + "still relabel the document."
+    }
+
+    private func destinationNote(_ name: String) -> String {
+        // A float document cannot be relabelled with a LUT profile
+        // either, so this is the core's `float_model_sentence`, which
+        // points at no Assign.
+        if baseDoc.isFloat {
+            return "Doctored cannot convert a 32-bit float document into “\(name)” — it "
+                + "has no matrix/TRC model, and a float document's linear values are defined "
+                + "by its profile's primaries. Choose a matrix/TRC RGB profile."
+        }
+        return "Doctored cannot convert into “\(name)” — it carries neither a "
+            + "matrix/TRC model nor a colour table this build can read. Assign Profile "
+            + "can still relabel the document."
+    }
+
+    /// The core's own sentence, verbatim, then the choice below it.
+    private func rasterizeNote(_ refusal: String) -> String {
+        refusal.prefix(1).uppercased() + refusal.dropFirst()
+            + ". Rasterizing keeps each RAW layer's current pixels and drops its camera "
+            + "original, which is why it is a separate choice."
+    }
+
+    /// Two spellings of one refusal: the same profile, and a different profile
+    /// for the same space. Naming both sides in the second case is the whole
+    /// point — the two names are often identical, and a user who picked a
+    /// profile off disk deserves to be told that it lands where the document
+    /// already is.
+    private func unchangedNote(_ name: String, own: Bool) -> String {
+        own ? "This document is already in “\(currentName)”, so there is nothing to convert."
+            : "“\(name)” and “\(currentName)” already describe the same colour "
+                + "space, so there is nothing to convert."
+    }
+
+    private func conversionNote(_ name: String) -> String {
         if baseDoc.isFloat {
             return "Converts every layer's linear values between the two profiles' primaries with "
                 + "no clamp, so a colour outside the destination gamut keeps a negative component. "
@@ -265,17 +406,6 @@ final class ConvertProfileSheetController: NSViewController {
             return "Converts stored 16-bit RGB through the document profiles and preserves alpha. Destination gamut may clip. "
                 + "Live adjustment parameters stay unchanged, so their evaluated appearance may change. The preview shows that result."
         }
-        guard !choiceIsCurrentSpace || !options.isDefault else {
-            // Two spellings of one refusal: the same profile, and a
-            // different profile for the same space. Naming both sides in the
-            // second case is the whole point — the two names are often
-            // identical, and a user who picked a profile off disk deserves
-            // to be told that it lands where the document already is.
-            return choice.data == currentProfile
-                ? "This document is already in “\(currentName)”, so there is nothing to convert."
-                : "“\(choice.name)” and “\(currentName)” already describe the same colour "
-                    + "space, so there is nothing to convert."
-        }
         // What "the picture looks the same" is actually worth is a property
         // of THIS stack, not of the conversion: blend math, an adjustment's
         // parameters and a Blend If threshold are evaluated on the numbers
@@ -283,8 +413,8 @@ final class ConvertProfileSheetController: NSViewController {
         // says which case the document is in rather than promising the
         // pleasant one — the live preview behind it is showing the truth
         // either way.
-        return "Every layer's pixels move from “\(currentName)” to “\(choice.name)”. "
-            + ColorProfileControls.convertAppearanceSentence(baseDoc)
+        return "Every layer's pixels move from “\(currentName)” to “\(name)”. "
+            + appearanceSentence
             + " Layer-style and text colours are authored in sRGB and convert where they are "
             + "used rather than here, so their own colours are unaffected."
     }
@@ -337,7 +467,7 @@ final class ConvertProfileSheetController: NSViewController {
         rasterizeBox.isHidden = sourceRefusal == nil
         note.stringValue = noteText
         policyNote.stringValue = preflightRefusal == nil ? report.notice : ""
-        policyNote.isHidden = policyNote.stringValue.isEmpty
+        policyNote.toolTip = policyNote.stringValue.isEmpty ? nil : policyNote.stringValue
         applyButton.isEnabled = canApply
     }
 
@@ -409,8 +539,8 @@ final class ConvertProfileSheetController: NSViewController {
             guard let self = self else { return }
             self.choice = picked
             self.choiceKind = picked.kind
-            self.choiceIsCurrentSpace = self.baseDoc.isHighDepth ? picked.data == self.currentProfile
-                : ColorProfileControls.describesCurrentSpace(picked.data, current: self.currentProfile)
+            self.choiceIsCurrentSpace = ColorProfileControls.describesCurrentSpace(
+                picked.data, current: self.currentProfile)
             self.refreshPreflight()
             self.syncControls()
             self.requestPreview()

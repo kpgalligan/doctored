@@ -11,8 +11,13 @@ use std::ptr;
 use std::sync::Arc;
 
 use doctored_core::ffi::dr_string_free;
+use doctored_core::ffi_artwork::{
+    dr_precision_doc_artwork_description, dr_precision_doc_artwork_metadata,
+};
 use doctored_core::ffi_comps::dr_precision_doc_layer_comps_json;
-use doctored_core::ffi_output_color::dr_precision_doc_conversion_preflight;
+use doctored_core::ffi_output_color::{
+    dr_precision_doc_conversion_preflight, dr_precision_doc_convert_to_profile_with,
+};
 use doctored_core::ffi_precision::*;
 use doctored_core::ffi_precision_color::*;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
@@ -523,6 +528,102 @@ fn a_layer_comp_survives_assign_and_convert_and_stays_bound() {
             "the comp survives {} unchanged and still binds",
             if convert { "a convert" } else { "an assign" }
         );
+    }
+}
+
+/// A conversion under options other than the defaults keeps what the default
+/// one keeps: each layer's description byte for byte (a Generative Layer's tag
+/// is its only record of the provider, model and prompt), and one converted
+/// plane for the layers that share one.
+#[test]
+fn a_conversion_under_options_keeps_descriptions_and_shared_planes() {
+    const TAG: &str = r#"{"type":"generated","version":1,"feature":"generative_fill","provider":"openai","model":"gpt-image-2.5-sunburst","prompt":"a red boat"}"#;
+    let pixels: Vec<[u16; 4]> = (0..4096u16)
+        .map(|v| [v * 16, 65535 - v * 13, v.wrapping_mul(977), 65535 - v * 7])
+        .collect();
+    let (src, dst) = (profile(512, 65536), profile(461, 60000));
+    let landed = |next: *mut PrecisionDocument, error: *mut c_char| {
+        assert!(!next.is_null(), "{}", unsafe { text(error) });
+        Doc(next)
+    };
+    let converted = |doc: &Doc, options: &str| {
+        let options = CString::new(options).unwrap();
+        let mut error = ptr::null_mut();
+        let next = unsafe {
+            dr_precision_doc_convert_to_profile_with(
+                doc.0,
+                dst.bytes().as_ptr(),
+                dst.bytes().len(),
+                options.as_ptr(),
+                LIMIT,
+                0,
+                ptr::null(),
+                ptr::null_mut(),
+                &mut error,
+            )
+        };
+        landed(next, error)
+    };
+    let described = |doc: &Doc, layer: usize| unsafe {
+        text(dr_precision_doc_artwork_description(doc.0, layer))
+    };
+    // The identity of the plane a layer holds, compared only while its
+    // document owns it, and the plane's samples.
+    let raster = |doc: &Doc, layer: usize| unsafe {
+        let image = dr_precision_doc_layer_source(doc.0, layer);
+        assert!(!image.is_null());
+        let identity = dr_precision_image_storage_identity(image);
+        let count = dr_precision_image_width(image) as usize
+            * dr_precision_image_height(image) as usize
+            * 4;
+        let samples =
+            std::slice::from_raw_parts(dr_precision_image_pixels_rgba16(image), count).to_vec();
+        dr_precision_image_free(image);
+        (identity, samples)
+    };
+
+    let plain = Doc::new(document(pixels, src));
+    let tag = CString::new(TAG).unwrap();
+    let mut error = ptr::null_mut();
+    let next = unsafe {
+        dr_precision_doc_artwork_metadata(plain.0, 0, tag.as_ptr(), LIMIT, 0, &mut error)
+    };
+    let tagged = landed(next, error);
+    let next = unsafe { dr_precision_doc_duplicate_layer(tagged.0, 0, &mut error) };
+    let duplicated = landed(next, error);
+    let group =
+        CString::new(r#"{"op":"group_layers","layers":[1],"name":"Group","pass_through":true}"#)
+            .unwrap();
+    let next = unsafe {
+        dr_precision_doc_edit(
+            duplicated.0,
+            group.as_ptr(),
+            ptr::null(),
+            0,
+            LIMIT,
+            0,
+            ptr::null(),
+            &mut error,
+        )
+    };
+    let source = landed(next, error);
+    // Postorder: the original, the copy inside the group, the group.
+    assert_eq!(source.get().layer_count(), 3);
+    assert_eq!(raster(&source, 0).0, raster(&source, 1).0);
+
+    for options in [
+        r#"{"black_point_compensation":true}"#,
+        r#"{"intent":"absolute"}"#,
+    ] {
+        let next = converted(&source, options);
+        let (first, second) = (raster(&next, 0), raster(&next, 1));
+        assert_eq!(first.0, second.0, "{options}: a shared plane converts once");
+        for layer in 0..2 {
+            assert_eq!(described(&next, layer), TAG, "{options}, layer {layer}");
+        }
+        let alone = raster(&converted(&plain, options), 0).1;
+        assert!(alone != raster(&plain, 0).1, "{options} converts");
+        assert!(first.1 == alone && second.1 == alone, "{options}: samples");
     }
 }
 

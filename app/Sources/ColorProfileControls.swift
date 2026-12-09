@@ -232,6 +232,15 @@ enum ColorProfileControls {
         return label
     }
 
+    /// The height the tallest of `texts` takes in a `noteLabel()`.
+    static func noteHeight(_ texts: [String]) -> CGFloat {
+        let label = noteLabel()
+        return Set(texts).reduce(0) { tallest, text in
+            label.stringValue = text
+            return max(tallest, label.intrinsicContentSize.height)
+        }
+    }
+
     /// What the OPEN did to a document's colour, as a sentence — the
     /// host-side `profileAdoption`, which describes the open and is never
     /// updated by a later Assign or Convert.

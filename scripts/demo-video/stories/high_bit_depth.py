@@ -14,7 +14,7 @@ set_layer_properties), so the beats show the depths rather than two Exposure she
 rows carry names the eye and row targets can tell apart (both would be "Exposure").
 
 What the beats lean on:
-- Image > Mode > 16 Bits/Channel on an 8-bit RGB document opens the Convert Precision sheet on
+- Image > Mode > 16 Bits/Channel... on an 8-bit RGB document opens the Convert Precision sheet on
   To 16-bit (EditorViewController+CmykProfile.swift `convertToBits`;
   ConvertPrecisionSheetController), and 32 Bits/Channel... opens it on To 32-bit float
   (PrecisionModeConversion.swift `convertToFloatPrecision`). Structure opens on Preserve Layers
@@ -39,9 +39,10 @@ What the beats lean on:
   a dark grey (no channel at 65535). In 32-bit float the hidden-darkening composite holds values
   up to 128 (seven stops past white) and the visible pair matches the original (max 1).
 - View > Show Clipping (EditorViewController+ClippingOverlay.swift) paints blue where a channel
-  sits at 0 and red at 255 or 65535, over the canvas; it is cleared and its item disabled on a
-  32-bit float document, which has no fixed endpoints, so the red goes when the document
-  becomes float.
+  sits at 0 and red at 255 or 65535, over the canvas; on a 32-bit float document blue is at or
+  below 0 and red at or above 1.0, so the red stays when the document becomes float with those
+  values past white. The closing beat turns it off: the photo's own samples at 0 (the 1,227 /
+  4,394 / 13,187 above) would show blue over the sunset.
 - The status bar's mode segment (`status-mode`) reads RGB · 8-bit, 16-bit, then 32-bit float.
 
 The photo is chicago-sunset.jpg (Kevin Young on Unsplash, picsum 1067), 2400 x 1600: Chicago from
@@ -187,7 +188,7 @@ def beats(width, height):
             # Prepare Preview's compute takes about 2.2 s, so the line waits for it.
             "say": "Image, Mode, 16 Bits/Channel. Preserve Layers keeps both. Prepare Preview, "
                    "and when it's ready, Apply Conversion.",
-            "steps": convert("16 Bits/Channel", inside=[
+            "steps": convert("16 Bits/Channel…", inside=[
                 {"cue": "Preserve Layers", "lead": 0.3},
                 {"action": "move", "target": {"button": "Preserve Layers"}, "glide": 0.9,
                  "settle": 0.2},
@@ -260,8 +261,9 @@ def beats(width, height):
             "zoom": False,  # the sheet opens in this beat
             "caption": SHEET_CAPTION,
             # The canvas shows the float composite past white as white (the display's limit) and
-            # Show Clipping's red goes because the overlay is off in float, so the line says what
-            # the next beat proves rather than "nothing clips" (take 3), in no more time.
+            # Show Clipping's red stays, marking what is at or past 1.0, until the next beat turns
+            # it off, so the line says what that beat proves rather than "nothing clips" (take 3),
+            # in no more time.
             "say": "Image, Mode, 32 Bits/Channel. Prepare Preview, and Apply Conversion. Float "
                    "keeps everything past white.",
             "steps": convert("32 Bits/Channel…") + [
@@ -274,9 +276,13 @@ def beats(width, height):
         {
             "name": "Whole again",
             "zoom": False,
-            "say": "Show the darkening layer, and the sunset comes back whole.",
+            "say": "Turn Show Clipping off, show the darkening layer, and the sunset comes back "
+                   "whole.",
             "steps": [
-                {"cue": "Show the darkening", "lead": 0.3},
+                {"cue": "Turn Show Clipping off", "lead": 0.3},
+                {"action": "menu", "path": ["View", "Show Clipping"], "state": False,
+                 "settle": 0.4},
+                {"cue": "show the darkening", "lead": 0.3},
                 {"action": "move", "target": {"eye": DARKEN}, "glide": 1.1, "settle": 0.1},
                 SLOT,
                 {"action": "click", "target": {"eye": DARKEN}, "settle": 0.3},

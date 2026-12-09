@@ -234,7 +234,11 @@ final class PrecisionAdjustmentSession {
             let nativeSelection = coverage == nil ? nil : capture.selection?.maskSamples16()
             let width = capture.facade.width, height = capture.facade.height
             let landing = self.landingIndex
+            // The Color Samplers' readings, and at 32 bits Show Clipping's marks, which the
+            // preview's tone-mapped codes cannot answer. A 16-bit preview keeps none for the
+            // marks: a held projection is charged to the next admission.
             let keepsProjection = !document.colorSamplers.items.isEmpty
+                || (capture.facade.isFloat && ToolOptionsStore.shared.view.showClipping)
             let feedsBack = supportsCompositeFeedback && feedback?.isActive == true
             let box = feedsBack ? feedback?.box : nil, clip = feedsBack ? feedback?.clip : nil
             let cmyk = capture.source.isCmyk
@@ -467,7 +471,7 @@ final class PrecisionAdjustmentSession {
 }
 
 /// Worker failure state crosses the same immutable preview boundary as pixels,
-/// with the authoritative projection the Color Samplers read.
+/// with the authoritative projection the Color Samplers and, at 32 bits, Show Clipping read.
 private final class SelectedPreviewFailure {
     typealias Value = (generation: UInt64, message: String?, projection: RasterPrecisionImage?)
     private let lock = NSLock()

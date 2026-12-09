@@ -165,8 +165,9 @@ extension AppDelegate {
         // (EditorViewController+CmykProfile.swift): a CMYK document's depth,
         // HDR Toning at that depth for a 32-bit RGB one, or
         // Convert Precision on that mode for an 8- or 16-bit RGB one.
-        menu.addItem(item("8 Bits/Channel", #selector(EditorViewController.convertToEightBits(_:))))
-        menu.addItem(item("16 Bits/Channel", #selector(EditorViewController.convertToSixteenBits(_:))))
+        // Validation drops each "…" where the item commits at once.
+        menu.addItem(item("8 Bits/Channel…", #selector(EditorViewController.convertToEightBits(_:))))
+        menu.addItem(item("16 Bits/Channel…", #selector(EditorViewController.convertToSixteenBits(_:))))
         menu.addItem(item("32 Bits/Channel…", #selector(EditorViewController.convertToFloatPrecision(_:))))
         menu.addItem(.separator())
         // #1 Indexed phase 1c: an Indexed document's palette (+ColorTable.swift).

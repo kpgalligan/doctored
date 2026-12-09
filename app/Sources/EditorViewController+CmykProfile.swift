@@ -7,7 +7,8 @@ import AppKit
 // (`EditorViewController+HdrToning.swift`); on an 8- or 16-bit RGB one Convert Precision
 // on that mode; on a Lab Color one its own depth edit (#1 Lab phase 5a,
 // `EditorViewController+LabMode.swift`'s `commitLabDepth`); the CMYK edit itself is
-// `CmykProfileEdit.swift`, the sheet `CmykProfileSheetController`.
+// `CmykProfileEdit.swift`, the sheet `CmykProfileSheetController`. The three Bits/Channel items end
+// in "…" exactly where they open a sheet (`titleBitDepthItem`).
 
 extension EditorViewController {
     /// Image ▸ Mode ▸ 8 Bits/Channel.
@@ -90,6 +91,30 @@ extension EditorViewController {
         } catch {
             document.presentError(error)
         }
+    }
+
+    /// Titles a Bits/Channel item for this document: "…" when choosing it opens a sheet. A commit
+    /// at once (Grayscale, Duotone, Lab, CMYK) has none. Every other item is left alone.
+    func titleBitDepthItem(_ item: NSValidatedUserInterfaceItem) {
+        let bits: Int
+        switch item.action {
+        case #selector(convertToEightBits(_:)): bits = 8
+        case #selector(convertToSixteenBits(_:)): bits = 16
+        case #selector(convertToFloatPrecision(_:)): bits = 32
+        default: return
+        }
+        guard let menuItem = item as? NSMenuItem, let doc = document?.doc else { return }
+        menuItem.title = "\(bits) Bits/Channel" + (Self.bitDepthOpensSheet(bits, in: doc) ? "…" : "")
+    }
+
+    /// Whether the item opens a sheet in `doc`: `convertToFloatPrecision` commits only on a
+    /// Grayscale document, and `convertToBits` opens HDR Toning at 32 bits and Convert Precision on
+    /// an RGB document. Where a mode disables an item (32 bits in Lab and CMYK, all three in
+    /// Indexed Color and Bitmap) this is the sheet it opens elsewhere.
+    static func bitDepthOpensSheet(_ bits: Int, in doc: RasterDocument) -> Bool {
+        if bits == 32 { return !doc.isGray }
+        if doc.isFloat, !doc.isCmyk { return true }
+        return !doc.isGray && !doc.isLab && !doc.isCmyk
     }
 
     /// Image ▸ Mode ▸ 8/16 Bits/Channel at every depth (the current one checked and disabled; a

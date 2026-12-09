@@ -132,6 +132,10 @@ The overriding constraint: default conversions and every 11A/11B default export 
   Gamut Warning ⇧⌘Y; MCP
   `get_proof_setup`, `set_proof_setup`, `render_proof`, `describe_profile`, `list_installed_profiles` (all
   `nonRecordable`), plus new args on `convert_profile` / `assign_profile` and `can_decode` on `get_color_profile`.
+  Convert to Profile opens on Color Settings' intent and BPC (relative, BPC off at 32 bits and with RAW layers;
+  `convert_profile` keeps its own defaults); Proof Setup opens on the window's setup, else the default preset, else
+  the working CMYK under those two values, and previews on the canvas until Apply, every other close restoring the
+  window's proof.
 
 ## Rejected alternatives
 - Refusing single-table profiles for relative/saturation — makes them unusable for intents they plainly mean.

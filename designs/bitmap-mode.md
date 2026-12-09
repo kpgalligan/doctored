@@ -235,9 +235,10 @@ rotate5-bitmap`, then `--cases transform-bitmap`) for the resampled geometry, un
 - **The close** (2026-10-23): the docs condensed here. Drive `scripts/verify_bitmap_mode.py` B31 calls the
   admitted tools with valid arguments (resolution, File Info, ruler origin, history budget, Fit Crop, the
   Magnetic Lasso, samplers, paths, snapshots, views, workspaces, proofs, PDF, the contact sheets and an Action's
-  flip) and each reaches the core; the one error, `save_proof_preset` over the working CMYK profile ("A proof
-  preset needs a profile that came from a file…"), is a Gray twin's word for word. B33 sweeps the whole catalog
-  on a Bitmap document and pins each refusal's class; no refusal names a phase. No gap was found.
+  flip) and each reaches the core; the one error then, `save_proof_preset` over the working CMYK profile ("A
+  proof preset needs a profile that came from a file…"), was a Gray twin's word for word (since 2026-12-08 it
+  saves: the working CMYK carries its file's path). B33 sweeps the whole catalog on a Bitmap document and
+  pins each refusal's class; no refusal names a phase. No gap was found.
 - **The MCP precision names** (2026-11-12): `get_precision` answers `mode` bitmap1, `bits_per_channel` 1 and
   this gate's own lists (`BitmapDocument.support`, also `get_document`'s `precision_support`), and the document
   summary's `precision` is bitmap1 (`RasterDocument.precisionName`, which names every mode: indexed8, gray8 to

@@ -64,6 +64,7 @@
 //! ⌈1.25 × max E⌉ (1,688,925,570; 483,512,680), the floors
 //! `tests/conversion_bake_24mp.rs` pins.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::adjust_calibrated::evaluates_in;
@@ -75,9 +76,9 @@ use crate::doc_color_policy::{
 use crate::icc::IccProfile;
 use crate::icc_intent::ColorPipeline;
 use crate::job_control::{DrJobControl, JobContext};
-use crate::precision_color::{PrecisionColorPlan, U16Conversion};
+use crate::precision_color::{convert_layers, rebind_layers, PrecisionColorPlan, U16Conversion};
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, reserved_vec, PrecisionImage};
+use crate::precision_image::{admit, PrecisionImage};
 use crate::retained_source::SourceEdit;
 use crate::style_composite::Cut;
 
@@ -496,72 +497,37 @@ impl PrecisionDocument {
                 .color_edit_with_context(profile, true, limit, other, job)?
                 .map(|document| (document, report)));
         }
-        let converted = source.convert_pixels(profile, &pipeline, job)?;
+        let total_pixels = plan.converted_pixel_bytes / 8;
+        let converted = source.convert_pixels(profile, &pipeline, total_pixels, job)?;
         Ok(Some((converted, report)))
     }
 
     /// Every distinct stored raster through `pipeline`, alpha exact, with the
-    /// adjustment operators rebound to the destination profile.
+    /// adjustment operators rebound to the destination profile: the default
+    /// conversion's own walk (`precision_color::convert_layers`), so a plane
+    /// several layers share converts once and every layer keeps its
+    /// description. Text, shape and fill layers are re-rendered by the host
+    /// afterwards, as after a default conversion. No retained source reaches
+    /// it (`converting`), so it needs no linear-light tables. `total_pixels`
+    /// is the plan's, for progress.
     fn convert_pixels(
         &self,
         profile: &Arc<IccProfile>,
         pipeline: &ColorPipeline,
+        total_pixels: u64,
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        fn walk(
-            layers: &[PrecisionDocumentLayer],
-            profile: &Arc<IccProfile>,
-            pipeline: &ColorPipeline,
-            job: JobContext<'_>,
-        ) -> Result<Vec<PrecisionDocumentLayer>, String> {
-            let mut out = reserved_vec(layers.len())?;
-            for layer in layers {
-                job.check()?;
-                let mut next = layer.clone();
-                next.retained_source = None;
-                next.description = None;
-                let content = match &layer.content {
-                    Content::CmykRaster { .. } | Content::CmykAdjustment(_) => {
-                        return Err(crate::cmyk_document::refused_sentence("A colour edit"))
-                    }
-                    Content::Raster { image, offset } => {
-                        let runs = image
-                            .runs_rgba16()
-                            .ok_or("high-depth color edit requires a u16 source")?;
-                        let (w, h) = image.dimensions();
-                        let mut pixels = reserved_vec(w as usize * h as usize)?;
-                        let mut count = 0usize;
-                        for run in runs {
-                            for pixel in run {
-                                let i = count;
-                                count += 1;
-                                if i & 4095 == 0 {
-                                    job.check()?;
-                                }
-                                // The one typed conversion rule
-                                // (`precision_color`).
-                                pixels.push(U16Conversion::Pipeline(pipeline).pixel(*pixel)?);
-                            }
-                        }
-                        Content::Raster {
-                            image: image.rebuilt_rgba16(w, h, pixels, profile.clone())?,
-                            offset: *offset,
-                        }
-                    }
-                    Content::Group(children) => {
-                        Content::Group(Arc::new(walk(children, profile, pipeline, job)?))
-                    }
-                    Content::PassThrough(children) => {
-                        Content::PassThrough(Arc::new(walk(children, profile, pipeline, job)?))
-                    }
-                    Content::Adjustment(state) => Content::Adjustment(state.rebind(profile)?),
-                };
-                next.content = content;
-                out.push(next);
-            }
-            Ok(out)
-        }
-        let layers = walk(&self.layers, profile, pipeline, job)?;
+        let rebound = rebind_layers(&self.layers, profile, job)?;
+        let layers = convert_layers(
+            &self.layers,
+            &rebound,
+            profile,
+            &U16Conversion::Pipeline(pipeline),
+            None,
+            &mut HashMap::new(),
+            job,
+            total_pixels,
+        )?;
         let mut next = Self::from_parts_and_channels(
             self.width,
             self.height,

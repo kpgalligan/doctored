@@ -1814,8 +1814,9 @@ The design record behind each area is in the repository's
   composite; at 32-bit float the display lights a value at or above 1.0 and
   drops one at or below 0.0). View ▸ Show
   Clipping (⌥⌘J) draws Develop's clipping markers over the canvas — blue at 0, red at the maximum, magenta for both, exact at
-  16 bits — and follows a dialog's preview; it is an app-wide view preference
-  with no MCP tool, and is off in 32-bit float documents. Destructive
+  16 bits, and at 32-bit float blue at or below 0 and red at or above 1.0 —
+  and follows a dialog's preview; it is an app-wide view preference
+  with no MCP tool. Destructive
   filters and adjustments write through the active selection's coverage on
   layer pixels, masks, color planes and saved channels in both depths. Neighborhood filters sample the full target; automatic tonal analysis
   defaults to the whole target and can explicitly weight the selection.

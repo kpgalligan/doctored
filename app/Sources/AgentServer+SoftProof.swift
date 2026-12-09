@@ -395,7 +395,7 @@ extension AgentServer {
             guard let data = WorkingCMYK.installedData else {
                 throw ToolError(message: "No working CMYK profile is installed.")
             }
-            return (data, WorkingCMYK.installedName ?? "Working CMYK", nil)
+            return (data, WorkingCMYK.installedName ?? "Working CMYK", WorkingCMYK.installedPath)
         case "file":
             let path = try requiredString(a, "path")
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)

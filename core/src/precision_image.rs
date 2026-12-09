@@ -178,7 +178,7 @@
 //! `export_stages` seeded only when the export kept the source's size (else its only reader was the
 //! resize's transient; unseeded always since 13B-3e-1). **Since 13B-3d-3a every typed LAYER
 //! producer is UNSEEDED** — the merges / stamp / flatten and `render_seeded_with_context` (the
-//! members render), the bake's `baked_projection` (read by `convert_pixels`' runs), the artwork
+//! members render), the bake's `baked_projection` (read by `convert_layers`' copy), the artwork
 //! render, the warp output, Rasterize, the converted paste, the retouch new layer
 //! (`from_rgba16_unseeded`), `float_to_u16` / the u16 narrowing and every `rebuilt_*` answer: each
 //! is installed as a layer whose view-free readers (the rect / runs writers, the compositor, the

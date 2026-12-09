@@ -479,9 +479,11 @@ const MISMATCH: &str = "internal error: rebound layer tree does not match";
 /// adjustment record is taken from it (an `Arc` clone, no preparation) and
 /// groups recurse on the paired children, so a conversion prepares every
 /// record once. `codes` is the destination's linear-light tables, which a
-/// retained source re-renders through.
+/// retained source re-renders through. `outputs` maps each source plane to its
+/// conversion, so layers sharing one share the result. Also the walk of a
+/// conversion under other options (`precision_color_policy`).
 #[allow(clippy::too_many_arguments)]
-fn convert_layers(
+pub(crate) fn convert_layers(
     layers: &[PrecisionDocumentLayer],
     rebound: &[PrecisionDocumentLayer],
     profile: &Arc<IccProfile>,
@@ -638,10 +640,9 @@ impl U16Conversion<'_> {
 }
 
 /// The typed profile-conversion walk over u16 samples, in place: each pixel
-/// through [`U16Conversion::pixel`]. Shared by `convert_layers` and the
-/// clipboard's convert arm (`precision_clipboard_convert`); the non-default
-/// options' walk (`precision_color_policy`) runs the same rule. Progress runs
-/// over `0.05 + 0.9 · (completed + i) / total_pixels`.
+/// through [`U16Conversion::pixel`]. Shared by `convert_layers`, at every
+/// option, and the clipboard's convert arm (`precision_clipboard_convert`).
+/// Progress runs over `0.05 + 0.9 · (completed + i) / total_pixels`.
 pub(crate) fn convert_u16_pixels(
     pixels: &mut [[u16; 4]],
     transform: U16Conversion<'_>,

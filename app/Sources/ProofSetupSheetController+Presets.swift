@@ -24,7 +24,8 @@ final class LoadedProofProfile: NSObject {
 /// The library is read ONCE when the sheet opens. Save…, Delete and the
 /// Default checkbox write the library at once, independent of Apply/Cancel:
 /// they are preferences, not the window's proof. Choosing a preset loads the
-/// controls and turns Proof Colors on; Apply still applies the window's setup.
+/// controls, turns Proof Colors on and previews it; Apply still applies the
+/// window's setup.
 extension ProofSetupSheetController {
     /// The preset the popup names now; nil on "Custom".
     var selectedPreset: ProofPreset? {
@@ -106,12 +107,13 @@ extension ProofSetupSheetController {
     }
 
     /// Any control edit: the popup goes back to "Custom" unless the chosen
-    /// preset still describes the controls.
+    /// preset still describes the controls, and the canvas follows.
     func controlsDidChange() {
         if let preset = selectedPreset, !preset.matches(setup) {
             presetPopup.selectItem(at: 0)
             presetSelection = 0
         }
+        previewProof()
         syncControls()
     }
 
@@ -177,6 +179,7 @@ extension ProofSetupSheetController {
             proofBox.state = .on
             presetSelection = presetPopup.indexOfSelectedItem
             notice = nil
+            previewProof()
             syncControls()
         } catch {
             presetPopup.selectItem(at: presetSelection)

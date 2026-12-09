@@ -95,6 +95,8 @@ extension EditorViewController {
     /// Before the existing selector-specific enablement, so an unsupported
     /// method can never reach a nil byte handle through the responder chain.
     func validatePrecisionItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        // First, because the Bitmap and Indexed rules below answer before the depth items' own.
+        titleBitDepthItem(item)
         // Image ▸ Adjustments ▸ HDR Toning… at every depth.
         if let allowed = validateHdrToningItem(item) { return allowed }
         // #1: Image ▸ Mode ▸ RGB Color / CMYK Color answer at every depth.
