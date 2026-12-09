@@ -306,35 +306,9 @@ impl PrecisionDocument {
             } else {
                 self.lock_refusal(edit.layer(), EditKind::Mask)?;
             }
-            let (size, offset) = match target {
-                WarpTarget::Pixels => (
-                    current
-                        .as_ref()
-                        .and_then(|b| b.source_pixels.as_ref())
-                        .or_else(|| layer.source())
-                        .ok_or("warp pixels require a raster layer")?
-                        .dimensions(),
-                    current.as_ref().map_or(layer.offset(), |b| b.source_offset),
-                ),
-                WarpTarget::Mask => (
-                    current
-                        .as_ref()
-                        .and_then(|b| b.source_mask.as_ref())
-                        .or_else(|| layer.mask.as_ref().map(|m| &m.plane))
-                        .ok_or("warp target has no mask")?
-                        .dimensions(),
-                    current.as_ref().map_or(
-                        layer
-                            .mask
-                            .as_ref()
-                            .ok_or("warp target has no mask")?
-                            .properties
-                            .offset,
-                        |b| b.source_mask_offset,
-                    ),
-                ),
-            };
-            let dest = field.bounds(rect(offset, size))?;
+            let rects = self.warp_rects(edit.layer(), *target)?;
+            let size = (rects.target.2, rects.target.3);
+            let dest = field.bounds(rects.target)?;
             let float_pixels = self.float.is_some() && *target == WarpTarget::Pixels;
             if field.translation().is_none() {
                 output = u64::from(dest.2)
@@ -355,24 +329,8 @@ impl PrecisionDocument {
                     * u64::from(field.filter.kernel().taps() as u32).pow(2)
                     * 64;
             }
-            if *target == WarpTarget::Pixels
-                && layer.mask.as_ref().is_some_and(|m| m.properties.linked)
-            {
-                let m = current
-                    .as_ref()
-                    .and_then(|b| b.source_mask.as_ref())
-                    .or_else(|| layer.mask.as_ref().map(|m| &m.plane))
-                    .ok_or("warp linked mask is missing")?;
-                let mo = current.as_ref().map_or(
-                    layer
-                        .mask
-                        .as_ref()
-                        .ok_or("warp linked mask is missing")?
-                        .properties
-                        .offset,
-                    |b| b.source_mask_offset,
-                );
-                let d = field.bounds(rect(mo, m.dimensions()))?;
+            if let Some(linked) = rects.linked_mask {
+                let d = field.bounds(linked)?;
                 if field.translation().is_none() {
                     output = output.saturating_add(u64::from(d.2) * u64::from(d.3) * 2);
                 }

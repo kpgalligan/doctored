@@ -42,6 +42,17 @@ impl WarpFilter {
     }
 }
 
+/// A plane's canvas rectangle: x, y, width and height.
+pub(crate) type WarpRect = (i32, i32, u32, u32);
+
+/// The rectangles of the planes one set samples: the target's, and on a
+/// pixel target the linked mask's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WarpRects {
+    pub target: WarpRect,
+    pub linked_mask: Option<WarpRect>,
+}
+
 #[derive(Clone, Debug)]
 pub struct WarpField {
     pub columns: u32,

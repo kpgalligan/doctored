@@ -237,32 +237,9 @@ impl DrDocument {
             } else if self.lock_block(edit.layer(), EditKind::Mask) != 0 {
                 return Err("warp mask is blocked by a layer lock".into());
             }
-            let (size, offset) = match target {
-                WarpTarget::Pixels => (
-                    current
-                        .as_ref()
-                        .and_then(|b| b.source_pixels.as_ref())
-                        .unwrap_or(&layer.pixels)
-                        .dimensions(),
-                    current.as_ref().map_or(layer.offset, |b| b.source_offset),
-                ),
-                WarpTarget::Mask => {
-                    let mask = current
-                        .as_ref()
-                        .and_then(|b| b.source_mask.as_ref())
-                        .or(layer.mask.as_ref())
-                        .ok_or("warp target has no mask")?;
-                    (
-                        mask.dimensions(),
-                        current
-                            .as_ref()
-                            .map_or(layer.mask_properties.offset, |b| b.source_mask_offset),
-                    )
-                }
-            };
-            let rect = byte_rect(offset, size);
-            field.validate_for_rect(rect)?;
-            let dest = field.bounds(rect)?;
+            let rects = self.warp_rects(edit.layer(), *target)?;
+            field.validate_for_rect(rects.target)?;
+            let dest = field.bounds(rects.target)?;
             let exact = field.translation().is_some();
             if !exact {
                 output = u64::from(dest.2)
@@ -273,19 +250,7 @@ impl DrDocument {
                     * u64::from(field.filter.kernel().taps() as u32).pow(2)
                     * 64;
             }
-            if *target == WarpTarget::Pixels && layer.mask.is_some() && layer.mask_properties.linked
-            {
-                let mask = current
-                    .as_ref()
-                    .and_then(|b| b.source_mask.as_ref())
-                    .or(layer.mask.as_ref())
-                    .ok_or("warp linked mask is missing")?;
-                let rect = byte_rect(
-                    current
-                        .as_ref()
-                        .map_or(layer.mask_properties.offset, |b| b.source_mask_offset),
-                    mask.dimensions(),
-                );
+            if let Some(rect) = rects.linked_mask {
                 let dest = field.bounds(rect)?;
                 if !exact {
                     output = output.saturating_add(u64::from(dest.2) * u64::from(dest.3));

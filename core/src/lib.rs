@@ -866,6 +866,7 @@ mod vector_mask_combine;
 pub mod vector_mask_common;
 mod vibrance_law;
 pub mod warp;
+mod warp_check;
 mod warp_native;
 mod wide_color_native;
 mod working_cmyk;

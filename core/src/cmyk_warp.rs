@@ -108,22 +108,19 @@ impl PrecisionDocument {
         let WarpEdit::Set { target, field, .. } = edit else {
             return Ok(NOTHING);
         };
-        let (size, offset) = match target {
+        match target {
             WarpTarget::Pixels => {
-                let image = layer
-                    .cmyk_source()
-                    .ok_or("warp pixels require a raster layer")?;
+                if layer.cmyk_source().is_none() {
+                    return Err("warp pixels require a raster layer".into());
+                }
                 self.lock_refusal(index, EditKind::Pixels)?;
                 self.lock_refusal(index, EditKind::Position)?;
-                (image.dimensions(), layer.offset())
             }
-            WarpTarget::Mask => {
-                self.lock_refusal(index, EditKind::Mask)?;
-                let mask = layer.mask.as_ref().ok_or("warp target has no mask")?;
-                (mask.plane.dimensions(), mask.properties.offset)
-            }
-        };
-        let dest = field.bounds(rect(offset, size))?;
+            WarpTarget::Mask => self.lock_refusal(index, EditKind::Mask)?,
+        }
+        let rects = self.warp_rects(index, *target)?;
+        let size = (rects.target.2, rects.target.3);
+        let dest = field.bounds(rects.target)?;
         let mut output = 0u64;
         let mut work = 0u64;
         let mut copies = 0u64;
@@ -138,10 +135,8 @@ impl PrecisionDocument {
             }
             work = pixels * u64::from(field.filter.kernel().taps() as u32).pow(2) * 64;
         }
-        if *target == WarpTarget::Pixels && layer.mask.as_ref().is_some_and(|m| m.properties.linked)
-        {
-            let m = layer.mask.as_ref().ok_or("warp linked mask is missing")?;
-            let d = field.bounds(rect(m.properties.offset, m.plane.dimensions()))?;
+        if let Some(linked) = rects.linked_mask {
+            let d = field.bounds(linked)?;
             if field.translation().is_none() {
                 output = output.saturating_add(u64::from(d.2) * u64::from(d.3) * 2);
                 work = work.saturating_add(u64::from(d.2) * u64::from(d.3) * 64);
