@@ -46,7 +46,8 @@ Timing: the rulers stay hidden about 2 s between the two ⌘R presses; the guide
 horizon about 6 s; the three markers and their rows about 2.2 s before the outro card.
 
 Layout: the default 1280 x 720 pt content and zoom 0.5 (750 x 500 pt), because Straighten
-Layer uncovers transparent corners and a fractional zoom draws seams in the checkerboard (#92).
+Layer uncovers transparent corners, and the take was recorded at a zoom that avoided the seams a
+fractional zoom then drew in the checkerboard.
 No sheet opens. Every beat takes "zoom": False to keep the photo, the rulers, the options bar
 and the panel in the picture; the Ruler beat's focus zooms on the options bar's readouts, a
 region that also holds the whole measured line.
@@ -199,7 +200,7 @@ STORY = {
     "pages": ["rulers-guides", "ruler-tool", "info-panel", "color-samplers"],
     "photo": "lifeguard-tilted.jpg",
     "captions": True,
-    "view": {"zoom": 0.5},  # Straighten Layer uncovers transparent corners (#92)
+    "view": {"zoom": 0.5},  # Straighten Layer uncovers transparent corners
     "title": {
         "kicker": "VIEW",
         "title": "Rulers, Guides and Measuring",

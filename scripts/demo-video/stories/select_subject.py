@@ -142,9 +142,9 @@ STORY = {
     "format": "long",
     "pages": ["select-and-mask"],  # the public-docs/screens pages it belongs on
     "photo": "pug-blanket.jpg",
-    # Zoom 0.5, not fit: at a fractional zoom the canvas's transparency checkerboard draws a
-    # hairline at every pattern tile (take 2, 2026-12-05; #92), and 0.5 keeps its 20 px tile whole
-    # device pixels on a Retina screen.
+    # Zoom 0.5, not fit: at a fractional zoom the canvas's transparency checkerboard drew a
+    # hairline at every pattern tile (take 2, 2026-12-05), so the take was recorded at 0.5, a zoom
+    # that avoided the seams by keeping the 20 px tile whole device pixels on a Retina screen.
     "view": {"zoom": 0.5},
     "captions": True,
     "title": {

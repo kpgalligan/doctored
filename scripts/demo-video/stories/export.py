@@ -48,7 +48,7 @@ The sheet is 680 pt wide at one height whatever rows show (651 pt in the jobs pr
 outgrow it, so no row grows or moves the sheet. That fits the default 1280 x 720 pt of content,
 but its Cancel and Export... sit where the captions do: every beat puts its captions right of
 the sheet, over the Layers panel. The photo is opaque, so the fit zoom shows no
-checkerboard (#92).
+checkerboard.
 """
 
 SIZE = 1000

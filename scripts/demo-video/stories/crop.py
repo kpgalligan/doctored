@@ -21,8 +21,9 @@ degrees and the box (74, 49) 1352 x 902; the straightened crop commits in 0.14 s
 (the Auto button) answers 3.875 degrees in 0.04-0.1 s.
 
 The straighten preview turns the photo under the level box, and the canvas's checkerboard shows
-in the corner wedges it uncovers. At a fractional zoom that checkerboard draws a hairline at
-every tile (#92), so the take runs at zoom 0.5 (`view`), and the photo is 1500 x 1000 so that
+in the corner wedges it uncovers. At a fractional zoom that checkerboard drew a hairline at
+every tile when the take was recorded, so it was recorded at zoom 0.5 (`view`), a zoom that
+avoided the seams, and the photo is 1500 x 1000 so that
 0.5 shows all of it (750 x 500 pt) in the canvas of a 1280 x 720 window. After the commit the
 canvas fits the cropped photo, which covers the whole canvas, so no checkerboard shows there.
 
@@ -133,7 +134,7 @@ STORY = {
     "photo": "lifeguard-tilted.jpg",
     "captions": True,
     # Zoom 0.5, not fit: the straighten preview uncovers the checkerboard in the canvas's
-    # corners, which draws a hairline at every tile at a fractional zoom (#92).
+    # corners, and the take was recorded at a zoom that avoided the seams it then drew.
     "view": {"zoom": 0.5},
     "title": {
         "kicker": "CROP",

@@ -349,6 +349,50 @@ pub unsafe extern "C" fn dr_selection_resize(
     }
 }
 
+/// Box-reduces `width`×`height` coverage by the whole-number `factor` through
+/// the core's master box mean (`thumbnail_reduce::box_reduced`): writes
+/// `floor(width / factor)`×`floor(height / factor)` bytes to `out_mask`, each
+/// `round(Σ overlap · value / box_area)` over equal real-valued boxes tiling the
+/// plane — the host's coarse copy of a selection whose exact outline is too
+/// complex to trace. The mask is only read. NULL mask/out_mask return false
+/// with err_out untouched; a zero dimension, a product above
+/// `doc::MAX_PIXELS`, a factor below 2 or a side shorter than the factor
+/// returns false with a message. The output is written only on success.
+///
+/// # Safety
+/// Mask must be readable for width*height bytes and out_mask writable for
+/// floor(width/factor)*floor(height/factor) bytes; they must not overlap.
+/// err_out must be NULL or writable for an owned error string (dr_string_free).
+#[no_mangle]
+pub unsafe extern "C" fn dr_selection_box_reduce(
+    mask: *const u8,
+    width: u32,
+    height: u32,
+    factor: u32,
+    out_mask: *mut u8,
+    err_out: *mut *mut c_char,
+) -> bool {
+    if mask.is_null() {
+        return false;
+    }
+    unsafe {
+        output(out_mask, std::ptr::null(), err_out, |job| {
+            let n = u64::from(width) * u64::from(height);
+            if n == 0 || n > crate::doc::MAX_PIXELS {
+                return Err(
+                    "selection box reduce dimensions are outside the supported canvas range".into(),
+                );
+            }
+            let input = std::slice::from_raw_parts(mask, n as usize);
+            crate::thumbnail_reduce::box_reduced(input, width, height, factor, |v| v, job)?
+                .map(|(bytes, _, _)| bytes)
+                .ok_or_else(|| {
+                    "selection box reduce factor must be at least 2 and fit each side".into()
+                })
+        })
+    }
+}
+
 /// Affine-transforms coverage on a fixed canvas through the shared inverse
 /// sampler. Matrix is [a,b,c,d,tx,ty], filter0nearest/1bilinear/2bicubic/3Lanczos.
 /// Off-canvas samples are zero. Singular/nonfinite matrix, invalid dimensions

@@ -5401,6 +5401,14 @@ bool dr_selection_refine(const DrImage *source, const uint8_t *mask,
 bool dr_selection_resize(const uint8_t *mask, uint32_t width, uint32_t height,
     uint32_t out_width, uint32_t out_height, int32_t filter, uint8_t *out_mask,
     char **err_out);
+/* Box-reduces width x height coverage by the whole-number factor through the core's master
+ * box mean (thumbnail_reduce::box_reduced): writes floor(width/factor) x floor(height/factor) bytes to
+ * out_mask, each round(sum(overlap * value) / box_area) over equal real-valued boxes tiling the plane.
+ * The mask is only read. NULL mask/out_mask return false, err_out untouched; a zero dimension,
+ * width*height above 100,000,000, factor < 2 or a side shorter than factor return false with a
+ * message (dr_string_free); out_mask is written only on success. */
+bool dr_selection_box_reduce(const uint8_t *mask, uint32_t width, uint32_t height,
+    uint32_t factor, uint8_t *out_mask, char **err_out);
 /* Canvas-clipped selection-only affine. Matrix/filter conventions match masks. */
 bool dr_selection_transform(const uint8_t *mask, uint32_t width, uint32_t height,
     const double *matrix6, int32_t filter, uint8_t *out_mask,

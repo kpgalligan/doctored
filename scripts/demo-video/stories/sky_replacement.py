@@ -27,7 +27,7 @@ The sheet is 520 pt wide and macOS centres it in the window. Take 1's sheet was 
 the default 1280 x 720 pt of content, so the take records 1440 x 810 pt (`content`), and the
 sheet's beats move their captions beside it (`caption`), since its Cancel and OK sat where the
 captions do. The models store holds the sky model and the sky library
-(`models`). The photo is opaque throughout, so the fit zoom shows no checkerboard (#92).
+(`models`). The photo is opaque throughout, so the fit zoom shows no checkerboard.
 """
 
 SKY = "Kloofendal 48d Partly Cloudy"

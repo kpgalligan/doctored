@@ -29,7 +29,7 @@ Detail belongs in the source file's own header comment.
 - `DoctoredCore+ColorManagement.swift` — Lab readout, metadata, assign/convert profile, working-space adoption and the open-time colour reports.
 - `DoctoredCore+Profiles.swift` — colour profiles as values (`RasterProfile`, `RasterProfileInfo`, `RasterSaveReport`) and the open's colour outcome.
 - `DoctoredCore+PlaneMath.swift` — `RasterImage` plane reads and `RasterPlaneMath` blends for Apply Image / Calculations.
-- `DoctoredCore+Selection.swift` — `RasterSelection` byte mask operations: quick mask, feather, grow, shrink, border, stroke, smooth.
+- `DoctoredCore+Selection.swift` — `RasterSelection` byte mask operations: quick mask, feather, grow, shrink, border, stroke, smooth, box reduce.
 - `DoctoredCore+Export.swift` — `ExportFormat` and the export workspace (`RasterExportResult`) from Phase 11A.
 - `DoctoredCore+TilePool.swift` — `RasterTilePool`, the core tile pool (13C-1): write a document as a skeleton, rebuild, collect, info.
 - `DoctoredCore+LUT.swift` — `RasterLUT`: Cube LUT and profile LUT parsing.
@@ -205,6 +205,7 @@ Detail belongs in the source file's own header comment.
 - `AdjustmentSheet.swift` — which surface opened an adjustment dialog and so what Apply commits; one sheet class per op serves the layer and its destructive twin (`dr_image_adjust_op`).
 - `LivePhotoLayer.swift` — `LivePhotoSource` and `LivePhoto`: a Live Photo's still and clip paired by basename; it places as an ordinary raster layer of its still.
 - `ImageCanvasView+BrushOutline.swift` — the brush-tip outline cursor and the Magnetic Lasso's Caps Lock ring. View-only: no undo, dirty count, Action or MCP twin.
+- `ImageCanvasView+Checkerboard.swift` — the transparency checkerboard: 10-image-pixel squares whose edges are rounded to device pixels, so no zoom shows seams. View-only.
 - `ImageCanvasView+MarchingAnts.swift` — the marching ants on the COMMITTED selection. View-only: no undo, dirty count, Action or MCP twin.
 - `ImageCanvasView+ExtendedRange.swift` — the canvas layer's EDR configuration and the jobs-probe's `ExtendedDrawRecord` draw check. View-only.
 - `TextSessionPlacement.swift` / `ImageCanvasView+TextSession.swift` — the in-place text editor (ONE placement rule), the click's caret, the box drag's preview, one outline while editing.
@@ -215,7 +216,8 @@ Detail belongs in the source file's own header comment.
 - `Selection.swift` — the shared selection model: `CanvasSelection` (an exact path for geometric shapes, retained byte or u16 coverage otherwise) and `SelectionCombineMode`.
 - `ImageDocument+SelectionHistory.swift` — the selection command boundary menus, gestures and MCP share; transient coverage (Quick Mask too) belongs to the document, never saved to `.doctored`.
 - `ImageCanvasView+SelectionFeedback.swift` — view-only feedback for selection gestures: the committed selection stays visible while a new shape is dragged.
-- `SelectionPreviewView.swift` — a fit-to-view preview in the canvas's top-left pixel coordinates; Color Range samples the immutable source, never the shown mask.
+- `SelectionPreviewView.swift` — a fit-to-view preview in canvas pixel coordinates (Option-click apart), an empty well's line and a busy spinner; Color Range samples the source.
+- `ColorRangePreview.swift` — `ColorRangePreviewSource`: Color Range's preview document reduced to the well's pixels (500 × 376 at most) and its scaled points; Apply never reads it.
 - `ColorRangeSheetController.swift` — Select ▸ Color Range…: Sampled Colors, hue presets, tones, Skin Tones, Out Of Gamut, Custom; candidate coverage previewed, re-checked on Apply.
 - `FocusArea.swift` / `DoctoredCore+FocusArea.swift` — Select ▸ Focus Area…: parameters, the capture's core call (`dr_selection_focus_area`), the refusal and the recorded step.
 - `FocusAreaSheetController.swift` / `EditorViewController+FocusArea.swift` — the Focus Area… sheet (Auto, In-Focus Range, Soften Edge), its validation and commit.

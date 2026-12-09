@@ -50,8 +50,10 @@ matting research, so the functional slices shipped while the advanced cutout gat
   as the typed one always did, so a cutout of a cutout works. Accuracy is tested against known-alpha composites
   (`../core/tests/edge_refine.rs`, `../scripts/verify_v1_selection.py`), not against the research corpus. Not
   learned matting: hair against a busy background and glass stay approximate.
-- **Display bound:** masks over 200,000 contour vertices show a bounds outline; coverage/dimming stay exact and UI/MCP
-  report the fallback.
+- **Display bound:** a mask whose exact contour passes 200,000 vertices is retraced on a box-reduced copy (factor 2,
+  4, 8 … through `dr_selection_box_reduce`, threshold 128) and the first trace within the cap is scaled up (status
+  "simplified outline"); a bounds outline is the last resort, when no reduction traces anything. Coverage/dimming
+  stay exact and UI/MCP report either fallback (`outline_simplified`, `outline_note`).
 - **Cancellation:** selection kernels are cooperatively cancellable; mask kernels and Vision workers have responsive
   but noncancellable progress. Masked Free Transform previews use admitted core geometry/projection.
 - **Quality evidence is kept separate from functional qualification.** Candidate results (all against unchanged gates):

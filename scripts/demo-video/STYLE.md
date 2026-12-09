@@ -149,8 +149,9 @@ would cover the stroke.
 - A click into a text field leaves the caret after the old value: `cmd+a`, then `type`.
 - A slider drag under 10 pt is nudged 10 pt and back, and still lands short: aim past a value
   close to the start.
-- Transparency at a fractional canvas zoom shows checkerboard seams (#92): a story that shows
-  transparency sets `"view": {"zoom": 0.5}`.
+- Transparency at a fractional canvas zoom showed checkerboard seams when the earlier takes were
+  recorded, so the stories that show transparency were recorded at a zoom that avoided the seams
+  (`"view": {"zoom": 0.5}`).
 - Strokes on a mask ignore the colour well: the Eraser hides, the Brush shows (#93).
 - Tool options survive a retake in the same launch: type absolute sizes rather than pressing `]`.
   A sheet that reopens on its last Apply's options (Duotone's) needs `"relaunch": True`: each

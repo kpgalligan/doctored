@@ -48,7 +48,7 @@ window's frame, about x 590-1010 and y 261-612 pt of the content, over about x 0
 y 0.24-0.72 of the fitted photo. The towers left of it (x below 0.38) and the near city below
 it (y above 0.75) stay in view, which is where the pointer goes; at 1280 x 720 the sheet would
 cover the band's middle and all but x 0.88-1 on the right. The photo is opaque, so the fit zoom
-shows no checkerboard (#92).
+shows no checkerboard.
 """
 
 BLUR = 70    # px; Blur 100 looked no stronger at fit (2026-12-06)

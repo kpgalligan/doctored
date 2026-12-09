@@ -1426,7 +1426,7 @@ final class EditorViewController: NSViewController {
         } else if let selection = canvas.selectionRect {
             statusSelection.text =
                 "Selection: \(Int(selection.width)) × \(Int(selection.height)) px"
-            if canvas.selection?.contourIsSimplified == true { statusSelection.text += " · bounds outline" }
+            if let outline = canvas.selection?.outlineStatus { statusSelection.text += " · \(outline)" }
         } else {
             statusSelection.text = "Selection: none"
         }

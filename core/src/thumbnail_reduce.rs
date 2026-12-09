@@ -11,8 +11,9 @@
 //! `box_reduced_rows` (its row-run form, the body `box_reduced` wraps with one run per row, which
 //! reads a plane PLACED on a canvas through `doc_channel::placed_row` without the canvas-sized
 //! copy) and `gray_resized` (the Triangle-resize tail every plane and mask thumbnail shares).
-//! Callers: `ffi_channel::plane_image`, `layer_thumbnail` and `precision_thumbnail`;
-//! `doc_plane::gray_image` stays in `doc_plane`.
+//! Callers: `ffi_channel::plane_image`, `layer_thumbnail` and `precision_thumbnail`, and
+//! `ffi_selection_tools::dr_selection_box_reduce` (the selection-outline retrace's coarse
+//! mask); `doc_plane::gray_image` stays in `doc_plane`.
 //!
 //! `thumbnail_reduce::box_reduced` (the master plain box mean, generic over the sample with a byte
 //! map, polled per row) uses the same equal-area boxes, so the Channels panel's plane
@@ -67,7 +68,10 @@ pub(crate) fn area_split(s: u32, n: u32, m: u32) -> (usize, f64, f64) {
 /// boxes measure 1 (`tests/layer_thumbnail.rs`).
 ///
 /// It exists for one job: getting a canvas-sized plane down to a panel
-/// thumbnail without a resampling kernel reading every sample. Whole spans
+/// thumbnail without a resampling kernel reading every sample. The one other
+/// reader is the selection-outline retrace (`dr_selection_box_reduce`): a
+/// selection whose exact outline passes the host's vertex cap is traced again
+/// on this coarse mean, with no kernel after it. Whole spans
 /// of a box within a row are summed as plain integer slice sums; f64 is
 /// used only for the samples straddling a box edge and once per box per
 /// row. Measured end to end, a 6000 × 4000 plane's 34-pixel thumbnail

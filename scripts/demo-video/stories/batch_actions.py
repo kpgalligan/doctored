@@ -76,7 +76,7 @@ the window's right edge, over the Layers panel (`ACTIONS_AT`, x 1080-1600, y 0-5
 photos are zoomed so they end left of it: the canvas is centred at about x 677 pt (history.py's
 quarter-zoom measurement), so blue-van at 0.375 spans about x 302-1052 and y 252-674 pt, and
 red-tram at 0.36 about x 308-1046. The photos are opaque, so a
-fractional zoom shows no checkerboard (#92). Black & White's sheet (420 x 441 pt) is centred in
+fractional zoom shows no checkerboard. Black & White's sheet (420 x 441 pt) is centred in
 the window, over the photo's middle: its preview shows in the strip left of it, and the whole
 photo after Apply. The Batch card is centred over the window (DemoDriver.placeModal), about x
 560-1040 pt, so captions in its beats go left of it (`LEFT_CAPTION`) and the Actions window stays

@@ -36,11 +36,12 @@ anchor is 1425 x 1050 with a 150 px border (0.01 s); the white fill sent to the 
 border white; 300 px more height with the top anchor is 1425 x 1350, the photo still 150 px
 from the top and 450 px of white below it, the fill covering all of it (0.06 s).
 
-The checkerboard (#92): the transparent border shows the canvas's checkerboard, and every
+The checkerboard: the transparent border shows the canvas's checkerboard, and every
 canvas change refits the view (about 0.6 for 1425 x 1050 in the take's 1280 x 720 window).
 Take 1 zoomed out to 0.5 for it and still drew a dark hairline at every tile (the 0.5 that
-kept Select Subject clean is not enough at every image size); the canvas now draws its pattern
-over an opaque checker floor (ImageCanvasView.draw), so the story stays at the fit. The next
+kept Select Subject clean is not enough at every image size); the canvas then drew its pattern
+over an opaque checker floor, and now draws its squares with edges on device pixels
+(ImageCanvasView+Checkerboard.swift), so the story stays at the fit. The next
 fit (1425 x 1350, about 0.45) shows no transparency, since the fill layer covers it.
 
 Canvas points are in the canvas's own pixels at each beat (the photo's quarter, then the
@@ -129,8 +130,8 @@ def beats(width, height):
                 {"cue": "middle anchor", "lead": 0.3},
                 {"action": "move", "target": {"button": "●"}, "glide": 0.7, "settle": 0.3},
                 # Apply as the line reaches "the new room is transparent". The canvas
-                # refits (about 0.6); the checkerboard's opaque floor keeps its tile edges
-                # clean at that fractional zoom (#92).
+                # refits (about 0.6); the checkerboard keeps its square edges on device
+                # pixels at that fractional zoom.
                 {"action": "click", "target": {"id": "canvas-size-apply"}, "glide": 0.7,
                  "settle": 0.3},
             ],

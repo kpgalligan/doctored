@@ -42,7 +42,7 @@ dash for a pointer outside the selection.
 
 The photo is red-tram.jpg (Gabriel Garcia Marengo on Unsplash, picsum 670), 2048 x 1367: a
 red tram comes down a shopping street, its body at about x 850-1110, y 430-980. It is opaque,
-so the take keeps the fitted view, and the Navigator's 100 % never shows a checkerboard (#92).
+so the take keeps the fitted view, and the Navigator's 100 % never shows a checkerboard.
 """
 
 SIZE = 1000

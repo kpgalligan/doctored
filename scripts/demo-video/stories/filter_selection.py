@@ -48,7 +48,7 @@ fitted photo spanned x 93-1268 and y 70-857 pt, so the circle sat at about x 360
 y 220-420 pt of the content, under the menu chips' foot (158 pt). The sheets (Feather 420 x 240
 pt, Radial Blur 420 x 401 pt: the well keeps the frame's square at 180 pt) are centred in the
 window's frame, from x 590, so the turbine stays in view left of them while the preview
-changes. The photo is opaque, so the fit zoom shows no checkerboard (#92).
+changes. The photo is opaque, so the fit zoom shows no checkerboard.
 """
 
 PHOTO_SIZE = (2400, 1611)               # the copy the strokes were designed on

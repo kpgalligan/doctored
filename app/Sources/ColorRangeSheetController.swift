@@ -6,6 +6,14 @@ import AppKit
 /// Highlights, Midtones, Shadows, Skin Tones, Out Of Gamut, then Custom
 /// Lightness; the dialog's values open as the last Apply left them
 /// (`ColorRangeDialogOptions`).
+///
+/// The grid shows only the rows the chosen range uses (`updateControls`), and
+/// its right-hand column ends at the coverage well's edge. The coverage preview
+/// computes on a copy reduced to the well's pixel size (`ColorRangePreviewSource`,
+/// built once off main; a request made before it is ready waits for it), keeps
+/// the last coverage on screen with a spinner while the next one renders, and
+/// shows one line of text in its empty well. Out Of Gamut previews at full size.
+/// Apply always computes on the captured full-size document.
 final class ColorRangeSheetController: NSViewController {
     private weak var editor: EditorViewController?
     let capture: SelectionCapture
@@ -25,19 +33,33 @@ final class ColorRangeSheetController: NSViewController {
     private let localizedBox = NSButton(
         checkboxWithTitle: "Localized Color Clusters", target: nil, action: nil)
     private var clusterRangeField: NSTextField!
-    private let sampleLabel = NSTextField(labelWithString: "Click the captured image to sample a color.")
+    private let sampleLabel = NSTextField(labelWithString: "No colors sampled")
     private let status = NSTextField(wrappingLabelWithString: "")
     private var toleranceField: NSTextField!
     private var softnessField: NSTextField!
     private var lowerField: NSTextField!
     private var upperField: NSTextField!
-    /// Skin Tones' Fuzziness (0–200), enabled only for Skin Tones.
+    /// Skin Tones' Fuzziness (0–200), shown only for Skin Tones.
     private var fuzzinessField: NSTextField!
+    private let toleranceLabel = fieldLabel("Tolerance ΔE:")
+    private let softnessLabel = fieldLabel("Softness:")
+    private let lowerLabel = fieldLabel("Lower L*:")
+    private let upperLabel = fieldLabel("Upper L*:")
+    private let fuzzinessLabel = fieldLabel("Fuzziness:")
+    private let clusterRangeLabel = fieldLabel("Range %:")
+    private var grid: NSGridView!
     private var applyButton: NSButton!
     private let renderer = PreviewRenderer()
     private var previewToken: RasterJobControl?
     private var previewGeneration = 0
+    /// The generation whose compute last produced an image.
     private let previewStamp = RefinementPreviewStamp()
+    /// The generation whose compute last returned, image or not.
+    private let previewFinished = RefinementPreviewStamp()
+    /// The reduced preview source, when the canvas is larger than the well's pixels.
+    private var previewLoader: ProxySourceLoader<ColorRangePreviewBuild>?
+    /// A request waits for the reduced source; its arrival requests again.
+    private var previewHeld = false
 
     init(editor: EditorViewController, document: ImageDocument) throws {
         self.editor = editor
@@ -45,16 +67,18 @@ final class ColorRangeSheetController: NSViewController {
         super.init(nibName: nil, bundle: nil)
         sourceView.image = capture.source?.makeCGImage(in: capture.doc.colorSpace)
         sourceView.onPoint = { [weak self] point in self?.sample(point) }
+        sourceView.onOptionPoint = { [weak self] point in self?.removeSample(near: point) }
         sourceView.identifier = NSUserInterfaceItemIdentifier("colorRange.source")
         maskView.identifier = NSUserInterfaceItemIdentifier("colorRange.coverage")
-        renderer.onRender = { [weak self] image in
-            guard let self, self.previewStamp.value == self.previewGeneration else { return }
-            guard let document = self.editor?.document, self.capture.isCurrent(in: document) else {
-                self.maskView.image = nil; self.applyButton?.isEnabled = false
-                self.status.stringValue = "The image, target or selection changed. Reopen Color Range."
-                return
-            }
-            self.maskView.image = image
+        renderer.onRender = { [weak self] image in self?.previewLanded(image) }
+        if let size = ColorRangePreviewSource.size(width: capture.doc.width, height: capture.doc.height) {
+            let capture = capture
+            previewLoader = ProxySourceLoader(
+                build: {
+                    ColorRangePreviewBuild(source: try? ColorRangePreviewSource(
+                        capture: capture, width: size.width, height: size.height))
+                },
+                onReady: { [weak self] in self?.previewSourceReady() })
         }
     }
     @available(*, unavailable)
@@ -85,35 +109,82 @@ final class ColorRangeSheetController: NSViewController {
             box.action = #selector(valueChanged(_:))
             box.state = on ? .on : .off
         }
+        setToolTips()
+        let selectLabel = fieldLabel("Select:"), combineLabel = fieldLabel("Combine:")
         let grid = NSGridView(views: [
-            [fieldLabel("Select:"), rangePopup, fieldLabel("Combine:"), modePopup],
-            [fieldLabel("Tolerance ΔE:"), toleranceField, fieldLabel("Softness:"), softnessField],
-            [fieldLabel("Lower L*:"), lowerField, fieldLabel("Upper L*:"), upperField],
-            [invertBox, localizedBox, fieldLabel("Range %:"), clusterRangeField],
-            [fieldLabel("Fuzziness:"), fuzzinessField, NSGridCell.emptyContentView,
-             NSGridCell.emptyContentView],
+            [selectLabel, rangePopup, combineLabel, modePopup],
+            [toleranceLabel, toleranceField, softnessLabel, softnessField],
+            [lowerLabel, lowerField, upperLabel, upperField],
+            [fuzzinessLabel, fuzzinessField, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
+            [invertBox, localizedBox, clusterRangeLabel, clusterRangeField],
         ])
         grid.rowSpacing = 10
         grid.columnSpacing = 10
+        // Fixed label, label and field columns; the control column takes the
+        // slack, so the right-hand column always ends at the previews' edge.
+        for (index, width) in [(0, CGFloat(106)), (2, 76), (3, 110)] {
+            grid.column(at: index).width = width
+            grid.column(at: index).xPlacement = .trailing
+        }
+        grid.cell(for: invertBox)?.xPlacement = .leading
+        self.grid = grid
         let clear = StickerButton(title: "Clear Samples", style: .secondary,
                                   target: self, action: #selector(clearSamples(_:)))
+        clear.identifier = NSUserInterfaceItemIdentifier("colorRange.clear")
+        clear.setContentHuggingPriority(.required, for: .horizontal)
+        clear.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sampleLabel.font = DS.mono(11)
+        sampleLabel.lineBreakMode = .byTruncatingTail
+        sampleLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        sampleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let samplesRow = NSStackView(views: [sampleLabel, clear])
         samplesRow.orientation = .horizontal
-        sampleLabel.font = DS.mono(11)
+        samplesRow.distribution = .fill
         status.font = DS.sans(11)
         status.textColor = DS.textMuted
         status.preferredMaxLayoutWidth = 510
-        let content = NSStackView(views: [selectionPreviewRow(sourceView, maskView), samplesRow, grid, status])
+        let previews = selectionPreviewRow(sourceView, maskView)
+        let content = NSStackView(views: [previews, samplesRow, grid, status])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 12
+        grid.widthAnchor.constraint(equalTo: previews.widthAnchor).isActive = true
+        samplesRow.widthAnchor.constraint(equalTo: previews.widthAnchor).isActive = true
         applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
+        updateReadout()
+        updateControls()
         view = makeSheetView(title: "Color Range",
-            hint: "Sample up to 32 colors from the image, or choose a hue preset, a lightness range, Skin Tones (Lab ΔE76 within 18 of a skin colour, then a soft edge 0.25 × Fuzziness wide) or Out Of Gamut (what View ▸ Gamut Warning flags for the window's proof profile). Tolerance uses Lab ΔE76 in the document profile. Localized Color Clusters weights each sample by distance from where it was taken, within Range % of the longer side. The preview shows candidate coverage before combining with the existing selection.",
+            hint: "Click the image to sample a color; Option-click removes the nearest sample.",
             content: content, buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
                 apply: applyButton), width: 556)
-        updateControls()
+        requestPreview()
+    }
+
+    /// The detail a one-line hint leaves out, on the controls it describes.
+    private func setToolTips() {
+        sourceView.toolTip = "Click to sample a color, up to 32 samples. Option-click removes the "
+            + "sample nearest the clicked color."
+        maskView.toolTip = "Candidate coverage before combining with the existing selection: white "
+            + "selects fully, gray partially."
+        rangePopup.toolTip = "Sampled colors, a hue preset, a lightness range, Skin Tones, Out Of "
+            + "Gamut or Custom Lightness."
+        if let gamut = ranges.firstIndex(of: ColorRangeGamut.range) {
+            rangePopup.item(at: gamut)?.toolTip =
+                "What View ▸ Gamut Warning flags for the window's proof profile."
+        }
+        modePopup.toolTip = "How the candidate coverage combines with the existing selection."
+        let tips: [(views: [NSView], tip: String)] = [
+            ([toleranceLabel, toleranceField],
+             "Lab ΔE76 distance from a sampled color, in the document profile (0–200)."),
+            ([softnessLabel, softnessField], "A soft edge past Tolerance or the L* bounds (0–100)."),
+            ([lowerLabel, lowerField, upperLabel, upperField], "Custom Lightness: the L* range selected (0–100)."),
+            ([fuzzinessLabel, fuzzinessField], "Skin Tones: Lab ΔE76 within 18 of a skin color, then a "
+                + "soft edge 0.25 × Fuzziness wide (0–200)."),
+            ([localizedBox, clusterRangeLabel, clusterRangeField], "Weights each sample by distance from "
+                + "where it was taken, within Range % of the longer side."),
+        ]
+        for (views, tip) in tips { for view in views { view.toolTip = tip } }
     }
 
     var parameters: ColorRangeParameters {
@@ -137,10 +208,11 @@ final class ColorRangeSheetController: NSViewController {
         points.append(pixel)
     }
 
-    func sample(_ point: CGPoint) {
+    /// The colour a click at `point` reads: native codes at high depth, RGB at 8 bits; nil for a
+    /// transparent pixel or a failed read (whose sentence goes to the status line).
+    private func sampledValue(at point: CGPoint) -> [Int]? {
         if capture.doc.isHighDepth {
             do {
-                guard samples16.count < 32 else { return }
                 // The retained projection of the captured document, never
                 // another document's. A float document reads its own
                 // render: the sample reply's `center_display_codes` is the R1
@@ -153,90 +225,217 @@ final class ColorRangeSheetController: NSViewController {
                     })
                 let report = try read.run()
                 let key = float ? "center_display_codes" : "center_rgba_codes"
-                guard let rgba = report[key] as? [NSNumber], rgba.count == 4, rgba[3].intValue > 0 else { NSSound.beep(); return }
-                let value = rgba.prefix(3).map(\.intValue)
-                appendSample(value, at: point, to: &samples16)
-                rangePopup.selectItem(at: 0)
-                let codes = capture.doc.isLab ? "L*a*b* codes" : "native RGB"
-                sampleLabel.stringValue = "\(samples16.count) color(s); \(codes) \(value[0]), \(value[1]), \(value[2])"
-                requestPreview()
-            } catch { status.stringValue = error.localizedDescription }
+                guard let rgba = report[key] as? [NSNumber], rgba.count == 4, rgba[3].intValue > 0 else { return nil }
+                return rgba.prefix(3).map(\.intValue)
+            } catch {
+                status.stringValue = error.localizedDescription
+                return nil
+            }
+        }
+        guard let rgba = capture.source?.pixelRGBA(x: Int(point.x), y: Int(point.y)), rgba.a > 0 else { return nil }
+        return [Int(rgba.r), Int(rgba.g), Int(rgba.b)]
+    }
+
+    func sample(_ point: CGPoint) {
+        let highDepth = capture.doc.isHighDepth
+        guard (highDepth ? samples16 : samples).count < 32, let value = sampledValue(at: point) else {
+            NSSound.beep()
             return
         }
-        guard samples.count < 32, let rgba = capture.source?.pixelRGBA(x: Int(point.x), y: Int(point.y)),
-              rgba.a > 0 else { NSSound.beep(); return }
-        let value = [Int(rgba.r), Int(rgba.g), Int(rgba.b)]
-        appendSample(value, at: point, to: &samples)
+        if highDepth {
+            appendSample(value, at: point, to: &samples16)
+        } else {
+            appendSample(value, at: point, to: &samples)
+        }
         rangePopup.selectItem(at: 0)
-        sampleLabel.stringValue = "\(samples.count) color(s); last RGB \(value[0]), \(value[1]), \(value[2])"
+        updateReadout()
         requestPreview()
     }
 
+    /// An Option-click on the Captured image: removes the sample whose colour is nearest the
+    /// clicked pixel's (the latest of a tie) with its point. Beeps when there is no sample or the
+    /// pixel cannot be read.
+    func removeSample(near point: CGPoint) {
+        let highDepth = capture.doc.isHighDepth
+        let list = highDepth ? samples16 : samples
+        guard !list.isEmpty, let value = sampledValue(at: point) else {
+            NSSound.beep()
+            return
+        }
+        var nearest = 0, best = Int.max
+        for (index, entry) in list.enumerated() {
+            let distance = zip(entry, value).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) }
+            if distance <= best { best = distance; nearest = index }
+        }
+        if highDepth { samples16.remove(at: nearest) } else { samples.remove(at: nearest) }
+        if nearest < points.count { points.remove(at: nearest) }
+        rangePopup.selectItem(at: 0)
+        updateReadout()
+        requestPreview()
+    }
+
+    /// "No colors sampled", or the count and the last sample's codes.
+    private func updateReadout() {
+        let highDepth = capture.doc.isHighDepth
+        let list = highDepth ? samples16 : samples
+        guard let last = list.last, last.count == 3 else {
+            sampleLabel.stringValue = "No colors sampled"
+            return
+        }
+        let count = list.count == 1 ? "1 color" : "\(list.count) colors"
+        let codes = highDepth ? (capture.doc.isLab ? "L*a*b* codes" : "native RGB") : "last RGB"
+        sampleLabel.stringValue = "\(count); \(codes) \(last[0]), \(last[1]), \(last[2])"
+    }
+
+    /// Shows only the rows the chosen range uses: Tolerance and Localized
+    /// Color Clusters for Sampled Colors; Softness for Sampled Colors,
+    /// Highlights, Midtones, Shadows and Custom Lightness (`coreParameters`
+    /// sends it for each); the L* bounds for Custom Lightness; Fuzziness for
+    /// Skin Tones.
     private func updateControls() {
         let range = ranges[max(0, rangePopup.indexOfSelectedItem)]
-        toleranceField.isEnabled = range == "sampled"
-        softnessField.isEnabled = !ColorRangeParameters.hueRanges.contains(range)
-            && range != ColorRangeGamut.range && range != ColorRangeParameters.skinTones
-        fuzzinessField.isEnabled = range == ColorRangeParameters.skinTones
-        lowerField.isEnabled = range == "tonal"
-        upperField.isEnabled = range == "tonal"
-        localizedBox.isEnabled = range == "sampled"
-        clusterRangeField.isEnabled = range == "sampled" && localizedBox.state == .on
+        let sampled = range == "sampled", lightness = range == "tonal"
+        let skin = range == ColorRangeParameters.skinTones
+        let softness = sampled || lightness || ["highlights", "midtones", "shadows"].contains(range)
+        let cells: [(views: [NSView], shown: Bool)] = [
+            ([toleranceLabel, toleranceField], sampled),
+            ([softnessLabel, softnessField], softness),
+            ([lowerLabel, lowerField, upperLabel, upperField], lightness),
+            ([fuzzinessLabel, fuzzinessField], skin),
+            ([localizedBox, clusterRangeLabel, clusterRangeField], sampled),
+        ]
+        // Rows first: a grid row's hidden flag sets its views' too.
+        grid.row(at: 1).isHidden = !(sampled || softness)
+        grid.row(at: 2).isHidden = !lightness
+        grid.row(at: 3).isHidden = !skin
+        for (views, shown) in cells { for view in views { view.isHidden = !shown } }
+        clusterRangeField.isEnabled = sampled && localizedBox.state == .on
         applyButton.isEnabled = (try? parameters.validated()) != nil
+    }
+
+    /// The well is busy and, while it has no image, says so.
+    private func showComputing() {
+        maskView.isBusy = true
+        maskView.emptyText = "Computing coverage…"
     }
 
     func requestPreview() {
         previewGeneration += 1
-        let generation = previewGeneration, stamp = previewStamp
-        maskView.image = nil
+        let generation = previewGeneration, stamp = previewStamp, finished = previewFinished
+        previewHeld = false
         updateControls()
         previewToken?.cancel()
+        maskView.isBusy = false
         guard let parameters = try? parameters.validated(), let source = capture.source else {
             maskView.image = nil
-            status.stringValue = "Choose valid values and sample at least one color for Sampled Colors."
+            let range = ranges[max(0, rangePopup.indexOfSelectedItem)]
+            if range == "sampled", (capture.doc.isHighDepth ? samples16 : samples).isEmpty {
+                maskView.emptyText = "Click the image to sample a color"
+                status.stringValue = ""
+            } else {
+                maskView.emptyText = "Enter valid values to see coverage"
+                status.stringValue = "Choose valid values and sample at least one color for Sampled Colors."
+            }
             return
         }
         do {
             if parameters.isOutOfGamut {
-                try requestOutOfGamutPreview(parameters, generation: generation, stamp: stamp)
+                try requestOutOfGamutPreview(parameters, generation: generation, stamp: stamp,
+                                             finished: finished)
                 return
             }
-            if let source = capture.doc.precision {
-                let work = try NativeSelectionWork(source: source, width: capture.doc.width, height: capture.doc.height,
-                    operation: ["kind": "color_range", "params": parameters.nativeCoreParameters])
+            if let loader = previewLoader, loader.source == nil {
+                previewHeld = true
+                showComputing()
+                return
+            }
+            // The reduced copy when there is one; its scaled points stay local to this request.
+            let reduced = previewLoader?.source?.source
+            let scaled = reduced?.scaled(parameters, canvasWidth: capture.doc.width,
+                                         canvasHeight: capture.doc.height) ?? parameters
+            let doc = reduced?.doc ?? capture.doc
+            let width = reduced?.width ?? capture.doc.width, height = reduced?.height ?? capture.doc.height
+            if let native = doc.precision {
+                let work = try NativeSelectionWork(source: native, width: width, height: height,
+                    operation: ["kind": "color_range", "params": scaled.nativeCoreParameters])
                 let reservation = try SelectionWorkBudget.reservePreview(bytes: work.scratchEstimate + UInt64(work.width * work.height) * 4,
                     outputBytes: UInt64(work.width * work.height) * 4)
                 let token = reservation.control; previewToken = token; renderer.cancelCompute = { token.cancel() }
                 let own = work.scratchEstimate + UInt64(work.width * work.height) * 4
-                renderer.request { reservation.run { token in
-                    guard let mask = try? work.compute(control: token, ownReservation: own), !token.isCancelled else { return nil }
-                    stamp.set(generation)
-                    return CanvasSelection.grayImage(mask.map { UInt8((UInt32($0) + 128) / 257) }, work.width, work.height)
-                } }
+                renderer.request {
+                    defer { finished.set(generation) }
+                    return reservation.run { token in
+                        guard let mask = try? work.compute(control: token, ownReservation: own), !token.isCancelled else { return nil }
+                        stamp.set(generation)
+                        return CanvasSelection.grayImage(mask.map { UInt8((UInt32($0) + 128) / 257) }, work.width, work.height)
+                    }
+                }
+                showComputing()
                 status.stringValue = "Native samples and 65,536-level coverage; this mask image is a display preview."
                 return
             }
+            let image = reduced?.source ?? source
             let reservation = try SelectionWorkBudget.reservePreview(
-                bytes: UInt64(capture.doc.width * capture.doc.height) * 6 + 262_144,
-                outputBytes: UInt64(capture.doc.width * capture.doc.height))
+                bytes: UInt64(width * height) * 6 + 262_144,
+                outputBytes: UInt64(width * height))
             let token = reservation.control
             previewToken = token
             renderer.cancelCompute = { token.cancel() }
-            let doc = capture.doc, core = parameters.coreParameters
-            renderer.request { reservation.run { token in
-                guard let mask = try? doc.colorRange(source: source, parameters: core, control: token),
-                      !token.isCancelled else { return nil }
-                stamp.set(generation)
-                return CanvasSelection.grayImage(mask, doc.width, doc.height)
-            } }
+            let core = scaled.coreParameters
+            renderer.request {
+                defer { finished.set(generation) }
+                return reservation.run { token in
+                    guard let mask = try? doc.colorRange(source: image, parameters: core, control: token),
+                          !token.isCancelled else { return nil }
+                    stamp.set(generation)
+                    return CanvasSelection.grayImage(mask, width, height)
+                }
+            }
+            showComputing()
             status.stringValue = "White selects fully; gray selects partially. Transparent pixels remain outside."
-        } catch { maskView.image = nil; applyButton.isEnabled = false; status.stringValue = error.localizedDescription }
+        } catch {
+            maskView.image = nil
+            maskView.isBusy = false
+            maskView.emptyText = "Coverage preview unavailable"
+            applyButton.isEnabled = false
+            status.stringValue = error.localizedDescription
+        }
+    }
+
+    /// Main: a render was delivered. Only the current request's own return ends
+    /// the spinner; its image is shown, or the well says it could not be computed.
+    private func previewLanded(_ image: CGImage?) {
+        let current = previewGeneration
+        let finished = previewFinished.value == current
+        if finished { maskView.isBusy = false }
+        guard previewStamp.value == current else {
+            if finished {
+                maskView.image = nil
+                maskView.emptyText = "Coverage could not be computed"
+            }
+            return
+        }
+        guard let document = editor?.document, capture.isCurrent(in: document) else {
+            maskView.image = nil; maskView.isBusy = false; applyButton?.isEnabled = false
+            maskView.emptyText = "Coverage preview unavailable"
+            status.stringValue = "The image, target or selection changed. Reopen Color Range."
+            return
+        }
+        maskView.image = image
+        if image == nil { maskView.emptyText = "Coverage could not be computed" }
+    }
+
+    /// Main: the reduced source arrived; a request held for it runs now.
+    private func previewSourceReady() {
+        guard previewHeld else { return }
+        requestPreview()
     }
 
     /// Out Of Gamut's preview: the final's own input and core call, reserved through
     /// `SelectionWorkBudget` and run as its own lease, since the export charges its scratch.
     private func requestOutOfGamutPreview(_ parameters: ColorRangeParameters, generation: Int,
-                                          stamp: RefinementPreviewStamp) throws {
+                                          stamp: RefinementPreviewStamp,
+                                          finished: RefinementPreviewStamp) throws {
         guard let document = editor?.document else { return }
         try capture.requireCurrent(in: document)
         let setup = try ColorRangeGamut.setup(window: editor?.proofDisplay.setup)
@@ -247,12 +446,16 @@ final class ColorRangeSheetController: NSViewController {
         let token = reservation.control
         previewToken = token
         renderer.cancelCompute = { token.cancel() }
-        renderer.request { reservation.runAsOwnLease { token in
-            guard case .mask(let mask)? = try? input.coverage(invert: invert, control: token),
-                  !token.isCancelled else { return nil }
-            stamp.set(generation)
-            return CanvasSelection.grayImage(mask, width, height)
-        } }
+        renderer.request {
+            defer { finished.set(generation) }
+            return reservation.runAsOwnLease { token in
+                guard case .mask(let mask)? = try? input.coverage(invert: invert, control: token),
+                      !token.isCancelled else { return nil }
+                stamp.set(generation)
+                return CanvasSelection.grayImage(mask, width, height)
+            }
+        }
+        showComputing()
         status.stringValue = input.isCmyk
             ? "Proof profile: \(setup.profileName). A CMYK document is all in gamut, so nothing is selected."
             : "Proof profile: \(setup.profileName). White is out of gamut, as View ▸ Gamut Warning flags it."
@@ -262,7 +465,7 @@ final class ColorRangeSheetController: NSViewController {
     @objc private func valueChanged(_ sender: Any?) { requestPreview() }
     @objc private func clearSamples(_ sender: Any?) {
         samples = []; samples16 = []; points = []
-        sampleLabel.stringValue = "Click the captured image to sample a color."
+        updateReadout()
         requestPreview()
     }
     @objc func applyClicked(_ sender: Any?) {

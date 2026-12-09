@@ -33,8 +33,8 @@ Slides: Vertical travels about 45 pt (0 to -50) and Scale about 36 pt (100 to 12
 driver's 10 pt nudge (DV-18); black_white's 19-32 pt slides landed 5-7 units past their aims.
 
 Layout: the take records 1600 x 900 pt (`content`), as Black & White and Depth Blur do, at zoom
-0.5 (`view`): the corners the correction empties are transparent, and the canvas's checkerboard
-draws seams at a fractional zoom (#92). The photo is then 1125 x 750 pt with its left edge about
+0.5 (`view`): the corners the correction empties are transparent, and the take was recorded at
+a zoom that avoided the seams the canvas's checkerboard then drew at a fractional zoom. The photo is then 1125 x 750 pt with its left edge about
 118 pt into the content and its top about 91 pt down (estimated from the docs capture's rail,
 rulers, panel and status bar; a background launch cannot size the window, as demo_prepare and a
 menu step need a take); the sheet (420 x 429 pt, the docs capture's 840 x 858 px) is centred in
@@ -166,8 +166,8 @@ STORY = {
     # The sheet (420 x 429 pt) is centred in the window: at 1600 x 900 the left wall and the
     # bottom-left corner show beside it.
     "content": [1600, 900],
-    # The corrected preview's empty corners are transparent: zoom 0.5 keeps the checkerboard
-    # free of seams (#92), and shows the whole 2250 x 1500 photo.
+    # The corrected preview's empty corners are transparent: the take was recorded at zoom 0.5,
+    # which avoided the checkerboard's seams then, and shows the whole 2250 x 1500 photo.
     "view": {"zoom": 0.5},
     "title": {
         "kicker": "FILTERS",

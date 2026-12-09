@@ -939,18 +939,6 @@ final class ImageCanvasView: NSView {
         updateSelectionModifierObservation()
     }
 
-    private static let checkerboardColor: NSColor = {
-        let tile = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { rect in
-            DS.checkerB.setFill()
-            rect.fill()
-            DS.checkerA.setFill()
-            NSRect(x: 0, y: 0, width: 10, height: 10).fill()
-            NSRect(x: 10, y: 10, width: 10, height: 10).fill()
-            return true
-        }
-        return NSColor(patternImage: tile)
-    }()
-
     /// Current zoom factor: image pixels are drawn this many screen points
     /// wide, so `1 / magnification` is the image-space size of one screen
     /// point (what every on-canvas hairline and hit slop is expressed in).
@@ -1022,22 +1010,15 @@ final class ImageCanvasView: NSView {
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        let context = NSGraphicsContext.current!.cgContext
         // Checkerboard under the image rect (the view's bounds are exactly
-        // the image rect). The pattern goes over an opaque checker floor:
-        // where a tile edge falls between device pixels (a fractional zoom,
-        // or 0.5 with the image at a half-point offset) the pattern covers
-        // the seam only partly, and without the floor the dark well behind
-        // the canvas showed through as a hairline at every tile (#92).
-        let checkerRect = bounds.intersection(dirtyRect)
-        DS.checkerA.setFill()
-        checkerRect.fill()
-        Self.checkerboardColor.setFill()
-        checkerRect.fill(using: .sourceOver)
+        // the image rect), its square edges on device pixels
+        // (ImageCanvasView+Checkerboard.swift).
+        Self.drawCheckerboard(bounds.intersection(dirtyRect), in: context)
 
         // Live strokes preview through the projection itself (the live-edit
         // round trip), so the image is always the truth; the overlay is
         // never composited here.
-        let context = NSGraphicsContext.current!.cgContext
         if let session = puppetWarpSession {
             drawPuppetWarpBase(session, in: context)
         } else if let session = perspectiveWarpSession {

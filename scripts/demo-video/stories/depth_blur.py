@@ -34,7 +34,7 @@ The sheet is 420 pt wide and about 566 pt tall on this photo (the docs capture i
 with a 180 x 120 pt well; this photo's well is 180 x 101). The take records 1600 x 900 pt
 (`content`), as Hue/Saturation does: macOS centres the sheet in the window, and at that size
 the man shows left of it, the city right of it, and the captions' bar below it. The photo is
-opaque, so the fit zoom shows no checkerboard (#92).
+opaque, so the fit zoom shows no checkerboard.
 """
 
 # The city far below, right of the sheet, as fractions of the photo; the same point in the

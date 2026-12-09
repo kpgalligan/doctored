@@ -50,7 +50,7 @@ zoom 0.25 (`view`): the fitted photo would reach x 1258 pt and lose its right ed
 panels, while at a quarter it spans about x 270-1085 and y 195-732 pt, clear of both (the
 Snapshots panel starts at x 1100). Captions go
 under the photo (CAPTION), clear of the Snapshots panel's foot. The photo is opaque, so the
-quarter zoom shows no checkerboard (#92).
+quarter zoom shows no checkerboard.
 
 What the driver and the take do for it (DV-21): the History and Snapshots panels float, and a
 run searches only the panels of its own document and accepts them as key as it does the Styles

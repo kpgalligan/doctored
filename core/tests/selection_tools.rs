@@ -156,6 +156,80 @@ fn coverage_transform_matches_independent_half_pixel_and_flip_oracles() {
     }
 }
 
+/// The equal-area box mean written independently: on an axis of `n` samples
+/// cut into `m` boxes, scaled by `m`, sample `s` spans `[s·m, (s+1)·m)` and box
+/// `b` spans `[b·n, (b+1)·n)`, so every overlap is a whole number and the mean
+/// is the exact rational `Σ ox·oy·v / (n_x·n_y)`. Returns the numerator and
+/// denominator of each box's mean.
+fn box_mean_oracle(mask: &[u8], w: u64, h: u64, k: u64) -> Vec<(u64, u64)> {
+    let (sw, sh) = (w / k, h / k);
+    let overlap = |s: u64, b: u64, n: u64, m: u64| {
+        let (lo, hi) = ((s * m).max(b * n), ((s + 1) * m).min((b + 1) * n));
+        hi.saturating_sub(lo)
+    };
+    let mut means = Vec::new();
+    for by in 0..sh {
+        for bx in 0..sw {
+            let mut sum = 0u64;
+            for y in 0..h {
+                for x in 0..w {
+                    let area = overlap(x, bx, w, sw) * overlap(y, by, h, sh);
+                    sum += area * u64::from(mask[(y * w + x) as usize]);
+                }
+            }
+            means.push((sum, w * h));
+        }
+    }
+    means
+}
+
+#[test]
+fn box_reduce_matches_an_equal_area_rational_oracle() {
+    let mut seed = 0x2545_f491u32;
+    let mut next = move || {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as u8
+    };
+    // 4x4 by 2: box (0, 0) holds 0, 255, 0, 255, an exact mean of 127.5.
+    let mut square: Vec<u8> = (0..16).map(|_| next()).collect();
+    square[0] = 0;
+    square[1] = 255;
+    square[4] = 255;
+    square[5] = 0;
+    let wide: Vec<u8> = (0..35).map(|_| next()).collect();
+    let odd: Vec<u8> = (0..99).map(|_| next()).collect();
+    for (mask, w, h, k) in [
+        (&square, 4u32, 4u32, 2u32),
+        (&wide, 7, 5, 2),
+        (&odd, 11, 9, 3),
+    ] {
+        let (sw, sh) = ((w / k) as usize, (h / k) as usize);
+        let mut out = vec![77u8; sw * sh];
+        let mut err = ptr::null_mut();
+        assert!(unsafe {
+            dr_selection_box_reduce(mask.as_ptr(), w, h, k, out.as_mut_ptr(), &mut err)
+        });
+        assert!(err.is_null());
+        let oracle = box_mean_oracle(mask, u64::from(w), u64::from(h), u64::from(k));
+        for (i, (&got, &(num, den))) in out.iter().zip(&oracle).enumerate() {
+            let exact = num as f64 / den as f64;
+            let rounded = ((2 * num + den) / (2 * den)) as i32;
+            let half = (exact - exact.floor() - 0.5).abs() < 1e-9;
+            let slack = if half { 1 } else { 0 };
+            assert!(
+                (i32::from(got) - rounded).abs() <= slack,
+                "{w}x{h} by {k}, box {i}: {got} against {exact}"
+            );
+        }
+    }
+    // The 127.5 box rounds up, so a one-pixel checker keeps the 128 threshold.
+    let mut out = [77u8; 4];
+    assert!(unsafe {
+        dr_selection_box_reduce(square.as_ptr(), 4, 4, 2, out.as_mut_ptr(), ptr::null_mut())
+    });
+    assert_eq!(out[0], 128);
+}
+
 #[test]
 fn refinement_identity_contrast_and_brush_extent() {
     unsafe {
@@ -342,6 +416,49 @@ fn invalid_inputs_and_all_nulls_refuse_without_publication() {
             ptr::null_mut()
         ));
         assert_eq!(out, [77; 2]);
+        // The box reduce: NULL buffers refuse with err_out untouched; a bad
+        // dimension or factor refuses with a message; out is never written.
+        let plane = [255u8; 16];
+        let mut reduced = [77u8; 4];
+        let mut err = ptr::null_mut();
+        assert!(!dr_selection_box_reduce(
+            ptr::null(),
+            4,
+            4,
+            2,
+            reduced.as_mut_ptr(),
+            &mut err
+        ));
+        assert!(!dr_selection_box_reduce(
+            plane.as_ptr(),
+            4,
+            4,
+            2,
+            ptr::null_mut(),
+            &mut err
+        ));
+        assert!(err.is_null());
+        for (w, h, k) in [
+            (0, 4, 2),
+            (4, 0, 2),
+            (4, 4, 1),
+            (4, 4, 0),
+            (4, 1, 2),
+            (2, 4, 3),
+            (20_000, 10_000, 2),
+        ] {
+            let mut err = ptr::null_mut();
+            assert!(!dr_selection_box_reduce(
+                plane.as_ptr(),
+                w,
+                h,
+                k,
+                reduced.as_mut_ptr(),
+                &mut err
+            ));
+            assert!(!take_err_string(err).is_empty(), "{w}x{h} by {k}");
+            assert_eq!(reduced, [77; 4]);
+        }
         dr_doc_free(doc);
         dr_image_free(source);
     }

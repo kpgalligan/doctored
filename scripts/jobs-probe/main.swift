@@ -708,6 +708,12 @@ do {
         ("layers panel count", verifyLayersPanelCount),
         ("layers panel fill kind", verifyLayersPanelFillKind),
         ("layers panel filter row", verifyLayersPanelFilterRow),
+        // Color Range's layout, coverage preview and sample removal (color_range_sheet.swift);
+        // the canvas checkerboard at fractional zooms (canvas_checkerboard.swift).
+        ("color range layout", verifyColorRangeLayout),
+        ("color range preview", verifyColorRangePreview),
+        ("color range remove sample", verifyColorRangeRemoveSample),
+        ("canvas checkerboard seams", verifyCanvasCheckerboardSeams),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

@@ -58,7 +58,7 @@ The panel first opens against the window's right edge at the top of its panels c
 one was last left), so its menu step (settle 0) is followed at once by a `place`, which runs in the menu action's own pass (DemoRun.placeAtOnce). The view is zoom
 0.18 (`view`): the photo spans about x 273-1087 and y 193-735 pt, clear of the panel, which
 starts at x 1100. Captions go under the photo (CAPTION). The photo is opaque, so the fractional
-zoom shows no checkerboard (#92).
+zoom shows no checkerboard.
 """
 
 TITLE_TEXT = "OPEN SEA"

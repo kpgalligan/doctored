@@ -2,15 +2,40 @@ import AppKit
 
 /// A fit-to-view preview with the same top-left pixel coordinates as the canvas.
 /// Color Range samples the immutable source, never the displayed selection mask.
+/// With no image it is a framed black well showing `emptyText` (Face Parts,
+/// Subject Targets and Transform Selection set none); `isBusy` shows a small
+/// spinner in the top-trailing corner while its owner computes.
 final class SelectionPreviewView: NSView {
+    static let size = CGSize(width: 250, height: 188)
+
     var image: CGImage? { didSet { needsDisplay = true } }
     var onPoint: ((CGPoint) -> Void)?
+    /// An Option-click's point; nil sends Option-clicks to `onPoint`.
+    var onOptionPoint: ((CGPoint) -> Void)?
+    /// The well's one line while no image is showing.
+    var emptyText: String? { didSet { needsDisplay = true } }
+    var isBusy = false {
+        didSet {
+            spinner.isHidden = !isBusy
+            if isBusy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        }
+    }
+    private let spinner = NSProgressIndicator()
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        widthAnchor.constraint(equalToConstant: 250).isActive = true
-        heightAnchor.constraint(equalToConstant: 188).isActive = true
+        widthAnchor.constraint(equalToConstant: Self.size.width).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.size.height).isActive = true
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isHidden = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+        ])
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("SelectionPreviewView does not support NSCoder") }
@@ -26,18 +51,52 @@ final class SelectionPreviewView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         DS.chromeBackground.setFill()
         bounds.fill()
-        guard let image else { return }
+        guard let image else {
+            drawEmptyWell()
+            return
+        }
         NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(
             in: imageRect, from: .zero, operation: .sourceOver, fraction: 1,
             respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+    }
+
+    /// Black, as unselected coverage is, with a 1-pt frame and `emptyText` centred. The well is
+    /// black in either appearance, so its frame and text take the dark appearance's colours.
+    private func drawEmptyWell() {
+        NSColor.black.setFill()
+        bounds.fill()
+        let text = emptyText
+        let well = bounds
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            DS.borderStrong.setStroke()
+            let frame = NSBezierPath(rect: well.insetBy(dx: 0.5, dy: 0.5))
+            frame.lineWidth = 1
+            frame.stroke()
+            guard let text, !text.isEmpty else { return }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            let line = NSAttributedString(string: text, attributes: [
+                .font: DS.sans(11), .foregroundColor: DS.textMuted, .paragraphStyle: paragraph])
+            let width = well.width - 24
+            let height = ceil(line.boundingRect(
+                with: NSSize(width: width, height: well.height),
+                options: [.usesLineFragmentOrigin]).height)
+            line.draw(with: NSRect(x: 12, y: (well.height - height) / 2, width: width, height: height),
+                      options: [.usesLineFragmentOrigin])
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let rect = imageRect
         guard let image, rect.contains(point), rect.width > 0, rect.height > 0 else { return }
-        onPoint?(CGPoint(x: (point.x - rect.minX) / rect.width * CGFloat(image.width),
-                         y: (point.y - rect.minY) / rect.height * CGFloat(image.height)))
+        let pixel = CGPoint(x: (point.x - rect.minX) / rect.width * CGFloat(image.width),
+                            y: (point.y - rect.minY) / rect.height * CGFloat(image.height))
+        if event.modifierFlags.contains(.option), let onOptionPoint {
+            onOptionPoint(pixel)
+        } else {
+            onPoint?(pixel)
+        }
     }
 }
 

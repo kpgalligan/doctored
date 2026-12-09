@@ -1,7 +1,9 @@
 import AppKit
 
-// `CanvasSelection` caps display contour vertices at 200,000 and falls back to a bounds outline
-// while retaining exact coverage; construction/optional feather have their own admission.
+// `CanvasSelection` caps display contour vertices at 200,000; past the cap it retraces a
+// box-reduced copy of the mask (factor 2, 4, 8 …) and scales that outline up, keeping a bounds
+// outline only when no reduction fits, while retaining exact coverage either way;
+// construction/optional feather have their own admission.
 //
 // `CanvasSelection.mask16` owns u16 samples while byte images remain display derivatives.
 //
@@ -76,14 +78,42 @@ struct CanvasSelection {
     /// >= 128, holes included), computed once at creation; nil for
     /// geometric shapes.
     let maskContour: NSBezierPath?
-    /// Very fragmented coverage keeps exact pixels and dimming, while its
-    /// display marquee uses the bounds to keep path construction bounded.
-    let contourIsSimplified: Bool
+    /// How `maskContour` was traced. Very fragmented coverage keeps exact
+    /// pixels and dimming, while its display marquee is traced on a
+    /// box-reduced copy of the mask (`reduced`), or is the bounds rectangle
+    /// (`bounds`, `maskContour` nil) when no reduction fits the vertex cap.
+    enum ContourTrace: Equatable {
+        case exact
+        case reduced(factor: Int)
+        case bounds
+    }
+
+    let contourTrace: ContourTrace
+    /// The display outline is not the exact trace (MCP `outline_simplified`).
+    var contourIsSimplified: Bool { contourTrace != .exact }
     static let maxContourVertices = 200_000
+    /// The trace's edge table. A retrace past the vertex cap holds at most
+    /// pixels / 4 more bytes (the factor-2 copy, plus the core's equal copy
+    /// while it reduces) after the init's inverse-image temporaries are
+    /// freed, which stays inside the `pixels * 8` every caller charges beside
+    /// this figure; this still bounds the edge table.
     static let contourWorkingBytes: UInt64 = 32 * 1024 * 1024
 
     var outlineNotice: String? {
-        contourIsSimplified ? "Complex selection: bounds outline shown; coverage remains exact." : nil
+        switch contourTrace {
+        case .exact: return nil
+        case .reduced: return "Complex selection: simplified outline shown; coverage remains exact."
+        case .bounds: return "Complex selection: bounds outline shown; coverage remains exact."
+        }
+    }
+
+    /// The status bar's suffix for an outline that is not the exact trace.
+    var outlineStatus: String? {
+        switch contourTrace {
+        case .exact: return nil
+        case .reduced: return "simplified outline"
+        case .bounds: return "bounds outline"
+        }
     }
 
 
@@ -94,7 +124,7 @@ struct CanvasSelection {
         var maskImage: CGImage? = nil
         var inverseMaskImage: CGImage? = nil
         var maskContour: NSBezierPath? = nil
-        var contourIsSimplified = false
+        var contourTrace = ContourTrace.exact
         var isFullCanvas = false
         let bounds: CGRect
         switch shape {
@@ -148,7 +178,7 @@ struct CanvasSelection {
                 mask.map { 255 - $0 }, canvasWidth, canvasHeight)
             let contour = Self.contourPath(mask, canvasWidth, canvasHeight, bounds: bounds)
             maskContour = contour.path
-            contourIsSimplified = contour.simplified
+            contourTrace = contour.trace
         }
         guard !bounds.isEmpty, bounds.width >= 1, bounds.height >= 1 else { return nil }
         self.shape = shape
@@ -159,7 +189,7 @@ struct CanvasSelection {
         self.maskImage = maskImage
         self.inverseMaskImage = inverseMaskImage
         self.maskContour = maskContour
-        self.contourIsSimplified = contourIsSimplified
+        self.contourTrace = contourTrace
     }
 
     /// Exact outline for geometric shapes; nil for mask selections.
@@ -416,15 +446,48 @@ struct CanvasSelection {
         context.translateBy(x: 0, y: -height)
     }
 
+    /// The display outline of a coverage mask: its exact trace
+    /// (`latticeContour`) while that stays within `maxContourVertices`.
+    /// Past the cap the FULL mask is box-reduced by 2, 4, 8 … (the core's
+    /// box mean, `RasterSelection.boxReduce`) and each copy is traced at the
+    /// same 128 threshold over its whole plane; the first trace within the
+    /// cap is scaled back up to the canvas, so the ants follow the selected
+    /// areas at that resolution. A reduction that traces empty (every box
+    /// mean under half), that the core refuses, or a factor past a side ends
+    /// in the bounds rectangle (path nil). Coverage is never touched.
+    private static func contourPath(
+        _ mask: [UInt8], _ width: Int, _ height: Int, bounds: CGRect
+    ) -> (path: NSBezierPath?, trace: ContourTrace) {
+        let exact = latticeContour(mask, width, height, bounds: bounds)
+        guard exact.overCap else { return (exact.path, .exact) }
+        var factor = 2
+        while factor <= min(width, height) {
+            guard let reduced = RasterSelection.boxReduce(
+                mask, width: width, height: height, factor: factor) else { break }
+            let plane = CGRect(x: 0, y: 0, width: reduced.width, height: reduced.height)
+            let trace = latticeContour(reduced.bytes, reduced.width, reduced.height, bounds: plane)
+            if !trace.overCap {
+                guard let path = trace.path else { break }
+                path.transform(using: AffineTransform(
+                    scaleByX: CGFloat(width) / CGFloat(reduced.width),
+                    byY: CGFloat(height) / CGFloat(reduced.height)))
+                return (path, .reduced(factor: factor))
+            }
+            factor *= 2
+        }
+        return (nil, .bounds)
+    }
+
     /// Marching-squares contour of a coverage mask at threshold >= 128:
     /// every border between a covered and an uncovered pixel contributes a
     /// directed unit edge along the pixel lattice (covered side on the
     /// left, y down), and the edges link head-to-tail into closed loops —
     /// holes included. Collinear runs collapse, so the path size tracks
-    /// the outline's corner count, not its length.
-    private static func contourPath(
+    /// the outline's corner count, not its length. `overCap` (path nil)
+    /// when the edge table would pass `maxContourVertices`.
+    private static func latticeContour(
         _ mask: [UInt8], _ width: Int, _ height: Int, bounds: CGRect
-    ) -> (path: NSBezierPath?, simplified: Bool) {
+    ) -> (path: NSBezierPath?, overCap: Bool) {
         let x0 = max(Int(bounds.minX), 0)
         let y0 = max(Int(bounds.minY), 0)
         let x1 = min(Int(bounds.maxX), width)

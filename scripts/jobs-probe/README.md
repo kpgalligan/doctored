@@ -1743,6 +1743,36 @@ rect to be at least as wide as Filter by name in its font, both pop-ups at their
 the field and pop-ups inside the panel without overlapping, every footer button at least 29.5 pt
 wide, and at 304 the count's first line to fit its label, which stands at most 36 pt tall.
 
+`color_range_sheet.swift` opens Select ▸ Color Range… on owned documents, resets the dialog's
+stored values first and puts them back after. "color range layout" requires two builds of the
+sheet to place every visible grid control in the same frame; no visible view of the grid to have
+an ambiguous layout; Combine, Softness, Upper L*, Range % and Clear Samples to end at the coverage
+preview's right edge (within 0.5 pt) for every range; Clear Samples not to move when the readout
+changes, and the readout to say "1 color; …", then "2 colors; …"; the hint under the title to be
+one line; and, for each of the 13 ranges, exactly the rows its table names to be shown (Select,
+Combine and Invert always; Tolerance and Localized/Range % for Sampled Colors; Softness for
+Sampled Colors, Highlights, Midtones, Shadows and Custom Lightness; Lower/Upper L* for Custom
+Lightness; Fuzziness for Skin Tones), in a sheet under 720 pt tall.
+
+"color range preview" runs on an 8-bit and a 16-bit 1200 × 900 document (red left of 300 and
+right of 899, green between). It requires the coverage well to be black with a line of text
+before a sample, to say "Computing coverage…" right after the first, and the coverage to land at
+500 × 375 covering both reds and not the green; a Tolerance change to keep that image, with the
+well's spinner showing, until the new one lands, and the spinner then to hide; and Localized Color
+Clusters at a Range of 10 % to cover the sampled red only. On the 8-bit run Apply's selection must
+equal the core's full-size coverage of the sheet's values; on the 16-bit run, after a rename, a
+Tolerance change's render must leave the well empty, its spinner hidden, saying "Coverage preview
+unavailable". "color range remove sample" requires,
+at 8 and 16 bits, an Option-click on the second of three sampled pixels to remove that sample and
+its point, the readout then to say "2 colors" and a plain click still to add one.
+
+`canvas_checkerboard.swift`'s "canvas checkerboard seams" draws a transparent 1000 × 700
+document's canvas (its own `draw(_:)`) into a bitmap context of 2 × magnification device pixels
+per image pixel, at 0.6, the fit zoom, 1.0 and 1/3, from image origins (0, 0) and (0.3, 0.7). It
+requires every pixel inside the outer ring to be within 2 codes of one of the two commonest
+colours, and every interior run of one colour, along rows and columns, to be 20 × magnification
+device pixels long, rounded down or up.
+
 `indexed_bitmap_sheets.swift` opens Image ▸ Mode ▸ Indexed Color… and Bitmap… on owned documents
 and works their sheets' own controls. "indexed sheet palettes" requires the Palette pop-up to
 list exactly the eight palettes that can be chosen, each item's represented object its wire

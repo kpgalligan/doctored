@@ -10,15 +10,18 @@ The Magic Wand: Tools > Magic Wand Tool (`selectWandTool`). A canvas click runs
 `select.tolerance`, Contiguous `select.contiguous`, Sample), combined as
 `SelectionCombineMode.from` reads the event: Shift adds, Option subtracts, both intersect. The
 canvas dims what is not selected (`ImageCanvasView.drawSelection`) and runs ants round it; a
-very fragmented selection keeps its exact coverage and dimming but draws its bounds as the
-outline (`CanvasSelection.contourIsSimplified`). Tolerance is typed into the field (click, cmd-A,
+very fragmented selection keeps its exact coverage and dimming but draws an outline traced on a
+box-reduced copy of it, or its bounds when no reduction traces anything
+(`CanvasSelection.contourTrace`). Tolerance is typed into the field (click, cmd-A,
 the digits, Return, which commits in the options bar and hands the keys back to the canvas,
 DV-17), so a retake in the same launch, whose tool options persist, starts from 32 again, and
 Contiguous is clicked with `state`. The options bar's beat moves to each control before
 clicking it, so its focus (`"on": "moves"`) has points to centre on.
 
 Color Range: Select > Color Range... (`showColorRange`) presents ColorRangeSheetController, 556
-x 686 pt (the docs capture, public-docs color-range.sheet), centred in the 720 pt window. A
+x 686 pt when the take was recorded (the docs capture, public-docs color-range.sheet); it now
+hides the rows a range does not use and is about 540 pt tall with Sampled Colors (the
+`color range layout` case of scripts/jobs-probe), centred in the 720 pt window. A
 click on its Captured image (SelectionPreviewView, 250 x 188 pt, the photo fitted inside it)
 samples one colour, and the coverage preview beside it renders white for selected and grey for
 partly selected (Tolerance ΔE 20 and Softness 10, the dialog's defaults). The `{"canvas"}`
@@ -55,9 +58,9 @@ the first sample's coverage takes about a second to appear.
 """
 
 SIZE = 760
-# The Color Range sheet is 686 pt tall in the 720 pt window, so its last rows and Apply sit
-# where the captions do: its beats put them right of the sheet (x 1377-1920 of the frame),
-# over the Layers panel.
+# The Color Range sheet was 686 pt tall in the 720 pt window when the take was recorded (about
+# 540 pt with Sampled Colors now), so its last rows and Apply sat where the captions do: its
+# beats put them right of the sheet (x 1377-1920 of the frame), over the Layers panel.
 SHEET_CAPTION = {"x": 690, "y": 300, "width": 440}
 # The sheet's previews: 250 x 188 pt each, the photo fitted inside (SelectionPreviewView).
 PREVIEW = (250, 188)

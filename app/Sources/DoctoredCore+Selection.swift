@@ -101,6 +101,29 @@ enum RasterSelection {
         }
     }
 
+    /// Coverage box-reduced by the whole-number `factor` through the core's
+    /// master box mean (`dr_selection_box_reduce`): `width / factor` x
+    /// `height / factor` bytes, each the equal-area mean of its box — the
+    /// coarse copy a selection's outline is retraced on when the exact one
+    /// passes the vertex cap. nil on a size mismatch or a refusal (a factor
+    /// below 2 or longer than a side).
+    static func boxReduce(
+        _ mask: [UInt8], width: Int, height: Int, factor: Int
+    ) -> (bytes: [UInt8], width: Int, height: Int)? {
+        guard width > 0, height > 0, width <= 100_000_000 / height,
+              mask.count == width * height, factor >= 2, factor <= min(width, height)
+        else { return nil }
+        let (reducedWidth, reducedHeight) = (width / factor, height / factor)
+        var output = [UInt8](repeating: 0, count: reducedWidth * reducedHeight)
+        let success = mask.withUnsafeBufferPointer { input in
+            output.withUnsafeMutableBufferPointer { destination in
+                dr_selection_box_reduce(input.baseAddress, UInt32(width), UInt32(height),
+                                        UInt32(factor), destination.baseAddress, nil)
+            }
+        }
+        return success ? (output, reducedWidth, reducedHeight) : nil
+    }
+
     /// Smooths the coverage mask in place: featherMask's Gaussian blur
     /// followed by a smoothstep remap, so corners round and jagged edges
     /// reconcile while soft coverage stays soft. false above 250, as
