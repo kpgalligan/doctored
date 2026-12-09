@@ -1026,7 +1026,7 @@ final class DemoRun {
 
     /// An app-modal window the run meets that reaches past the recorded content is centred
     /// over it once (`DemoDriver.placeModal`, which does nothing before `demo_prepare`): AppKit
-    /// puts an `NSAlert` (Snapshots' New… name question) on the screen, not over the window,
+    /// puts an app-modal `NSAlert` on the screen, not over the window,
     /// and a take records only the window's content (DV-6). A card that placed itself is
     /// inside already and is left alone; an anchored card (`ModalCardPlacement`) that is not
     /// goes to the content's top-right corner rather than its centre. The move is logged as

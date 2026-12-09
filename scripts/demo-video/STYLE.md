@@ -82,10 +82,11 @@ would cover the stroke.
 ## Panels and save panels
 
 - The Styles panel is searched after a sheet: `{"swatch": "Glass Pill"}`, `{"button": "New
-  Style…"}`. It opens at the screen's centre, so follow its menu step (with `settle` 0) by
-  `place {window: "Styles", at: [x, y]}`.
+  Style…"}`. It opens against the document window's right edge (or where it was last left), so
+  follow its menu step (with `settle` 0) by `place {window: "Styles", at: [x, y]}`.
 - The document's own panels (Window ▸ History, Snapshots, Layer Comps) are searched too and may
-  be key. They open at the screen's bottom left, so a `place` follows their menu step as well
+  be key. They open against the window's right edge (or where one was last left), so a `place`
+  follows their menu step as well
   (give the menu step `settle` 0: the run then moves the panel in the menu action's own pass,
   before a frame shows it where it opened).
 - `{"row": name}` is a table row by its name: a History state, a snapshot, a path, or a Layers

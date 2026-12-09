@@ -13,8 +13,8 @@ after it. Window > Snapshots... (EditorViewController.showSnapshots) opens
 SnapshotsWindowController's panel (500 x 420 pt of content, its own minimum width, 500 x 452 pt
 with its title bar; take 1 found it built 470 wide, and Auto Layout opened it 479 wide, so it is
 now built at its minimum), titled "Snapshots — <document>": a list of "<name>  ·  <w> × <h>" rows and New…,
-Restore, Rename…, Remove, Save… and Load…. New… asks for the name in an NSAlert run modally (a
-text field holding "Snapshot", OK and Cancel) and adds a session snapshot of the whole editing
+Restore, Rename…, Remove, Save… and Load…. New… asks for the name in an NSAlert sheet on the
+panel (a text field holding "Snapshot", OK and Cancel) and adds a session snapshot of the whole editing
 state (NamedSnapshots.create); a click on a row only selects it, and Restore (or a double
 click) restores it as one more undoable state, "Restore “<name>”"
 (NamedSnapshots.restore -> restoreEditingState).
@@ -40,24 +40,25 @@ Restore “…” with the cursor back on Flip Horizontal after the Undo.
 Layout: the take records 1600 x 900 pt of content (`content`). The History panel (442 pt tall)
 goes to the top right and the Snapshots panel (452 pt) under it, both against the window's right
 edge, over the Layers panel: 894 pt together, so neither fits under the other at the default
-720 pt. The panels open at the screen's bottom left (their content rects start at the origin
-and nothing places them), so each menu step is followed at once by a `place` (settle 0), as
-Window > Styles is in layer_styles.py. Take 1 showed the History panel there for one frame over
-the window's bottom left (the run moved it on its next tick), so a `place` straight after a menu
-step with settle 0 now runs in the menu action's own pass (`DemoRun.placeAtOnce`). The view is
+720 pt. The panels first open against the window's right edge, at the top of the panels column
+(or where a panel of each kind was last left), so each menu step is followed at once by a `place`
+(settle 0), as Window > Styles is in layer_styles.py. Take 1 showed the History panel for one
+frame over the window's bottom left, where it then opened (the run moved it on its next tick), so
+a `place` straight after a menu step with settle 0 now runs in the menu action's own pass
+(`DemoRun.placeAtOnce`). The view is
 zoom 0.25 (`view`): the fitted photo would reach x 1258 pt and lose its right edge under the
 panels, while at a quarter it spans about x 270-1085 and y 195-732 pt, clear of both (the
 Snapshots panel starts at x 1100). Captions go
 under the photo (CAPTION), clear of the Snapshots panel's foot. The photo is opaque, so the
 quarter zoom shows no checkerboard (#92).
 
-What the driver and the take do for it (DV-21): the History and Snapshots panels are ordinary
-panels, not floating ones, and a run searches the panels of its own document and accepts them as
-key as it does the Styles panel (before, the next step re-keyed the document window, which
-ordered it over both panels); a `{"row": name}` target is a table row by its text, with the
+What the driver and the take do for it (DV-21): the History and Snapshots panels float, and a
+run searches only the panels of its own document and accepts them as key as it does the Styles
+panel (before, the next step re-keyed the document window, which ordered it over both panels
+while they shared its level); a `{"row": name}` target is a table row by its text, with the
 marks above dropped; and the snapshot's name alert shows (`"alerts": "show"`) rather than being
-answered "Snapshot" by DR_AUTOMATION_ALERTS, centred over the window's content by the run when
-AppKit put it past an edge. Two row clicks land on the panel that is not key (Auto Tone after the
+answered "Snapshot" by DR_AUTOMATION_ALERTS, as a sheet on the Snapshots panel, which the run
+reaches through the panel's sheet chain. Two row clicks land on the panel that is not key (Auto Tone after the
 Snapshots panel was key, the snapshot after History), so they rely on the table taking a first
 click into a panel that is not key; take 1 showed that it does, and that the name alert shows
 inside the content where AppKit puts it (no centring was needed).
@@ -90,9 +91,9 @@ def beats(width, height):
             # "Window, History" is spoken 0.4 s in, so the beat opens on its cue.
             "steps": [
                 {"cue": "Window, History", "lead": 0.3},
-                # The panel opens at the screen's bottom left (which the recorded window's own
-                # bottom-left corner reaches) and is set at the window's top right in the menu
-                # action's own pass, before it shows there.
+                # The panel opens against the window's right edge (or where one was last left)
+                # and is set at the window's top right in the menu action's own pass, before it
+                # shows there.
                 {"action": "menu", "path": ["Window", "History…"], "settle": 0},
                 {"action": "place", "window": "History — hazy-deer.jpg", "at": HISTORY_AT,
                  "settle": 0.5},
@@ -121,7 +122,8 @@ def beats(width, height):
                 {"action": "place", "window": "Snapshots — hazy-deer.jpg", "at": SNAPSHOTS_AT,
                  "settle": 0.4},
                 {"cue": "Click New", "lead": 0.3},
-                # New... runs its name question modally; the field holds "Snapshot", selected.
+                # New... asks its name question in a sheet on the panel; the field holds
+                # "Snapshot", selected.
                 {"action": "click", "target": {"button": "New…"}, "glide": 0.8, "settle": 0.3},
                 {"cue": "give it a name", "lead": 0.2},
                 {"action": "key", "keys": "cmd+a", "settle": 0.1},

@@ -225,7 +225,8 @@ enum DemoDriverTargets {
     /// The modal window's sheet chain, then the window's sheets (deepest first), then the
     /// app's visible panels (Window ▸ Styles, File ▸ Automate's Actions window, and the
     /// document's History, Snapshots and Layer Comps), each after its own sheets (Save
-    /// Recording's name question is an alert sheet on the Actions window), then the window.
+    /// Recording's name question is an alert sheet on the Actions window, Snapshots' New… and
+    /// Rename… questions are alert sheets on the Snapshots panel), then the window.
     private static func searchOrder(_ window: NSWindow) -> [NSWindow] {
         func chain(_ root: NSWindow) -> [NSWindow] {
             var windows = [root]
@@ -240,26 +241,23 @@ enum DemoDriverTargets {
             + NSApp.windows.filter { isPanel($0, of: window) }.flatMap(chain) + [window]
     }
 
-    /// Whether `candidate` is a panel a run searches and accepts as key: a visible floating
-    /// panel (the Styles panel, whose clicks leave the document window key, or File ▸
-    /// Automate's Actions window, neither a sheet nor modal), or a visible panel of the run's
-    /// own document (History, Snapshots and Layer
-    /// Comps are `JobEscapePanel`s at the document window's level, and Window ▸ History makes
-    /// its panel key, so a run that refused it re-keyed the document window, which ordered it
-    /// over both panels).
+    /// Whether `candidate` is a panel a run searches and accepts as key: a visible panel of the
+    /// run's own document (History, Snapshots and Layer Comps are `JobEscapePanel`s, and Window
+    /// ▸ History makes its panel key, so a run that refused it re-keyed the document window),
+    /// tested first because those panels float too and another document's must never be
+    /// searched; otherwise a visible floating panel (the Styles panel, whose clicks leave the
+    /// document window key, or File ▸ Automate's Actions window, neither a sheet nor modal).
     /// File ▸ Recover Unsaved Work… is an app-wide panel, neither floating nor a document's, and
     /// the menu makes it key, so it is accepted by its controller.
     static func isPanel(_ candidate: NSWindow, of window: NSWindow) -> Bool {
         guard let panel = candidate as? NSPanel, panel.isVisible, panel !== window,
               panel.sheetParent == nil, panel !== NSApp.modalWindow
         else { return false }
-        if panel.isFloatingPanel || panel.windowController is RecoveryWindowController {
-            return true
+        if let documentPanel = panel as? JobEscapePanel {
+            guard let document = documentPanel.jobDocument() else { return false }
+            return document.windowControllers.contains { $0.window === window }
         }
-        guard let documentPanel = panel as? JobEscapePanel,
-              let document = documentPanel.jobDocument()
-        else { return false }
-        return document.windowControllers.contains { $0.window === window }
+        return panel.isFloatingPanel || panel.windowController is RecoveryWindowController
     }
 
     /// The window a `place` step moves: the app's visible window with this title that is

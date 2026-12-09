@@ -27,7 +27,7 @@ final class StylePresetRequest: NSObject {
 /// Styles… and Export Styles… (a `.asl`). App-wide like the
 /// Actions window: the library is a preference, not a document's. Its first
 /// show sits against the document window's right edge, over its panels
-/// column (`firstFrame`); later shows keep the autosaved frame.
+/// column (`PanelPlacement.firstFrame`); later shows keep the autosaved frame.
 final class StylesPanelController: NSWindowController, NSCollectionViewDataSource,
     NSCollectionViewDelegateFlowLayout
 {
@@ -77,7 +77,7 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
                 window.layoutIfNeeded()
                 if let document = Self.documentWindow() {
                     window.setFrame(
-                        Self.firstFrame(
+                        PanelPlacement.firstFrame(
                             size: window.frame.size,
                             beside: document.contentRect(forFrameRect: document.frame),
                             visible: (document.screen ?? NSScreen.main)?.visibleFrame),
@@ -89,21 +89,6 @@ final class StylesPanelController: NSWindowController, NSCollectionViewDataSourc
         }
         reload()
         BackgroundLaunch.present(window, makeKey: false)
-    }
-
-    /// The panel's first frame beside a document window whose content is `content`: its right
-    /// edge on the content's right edge and its top on the panels column's top (the content's
-    /// top less the options bar), so it opens over the panels rather than the canvas; then
-    /// moved inside `visible` when given.
-    static func firstFrame(size: NSSize, beside content: NSRect, visible: NSRect?) -> NSRect {
-        var frame = NSRect(
-            x: content.maxX - size.width, y: content.maxY - DS.optionsBarHeight - size.height,
-            width: size.width, height: size.height)
-        if let visible {
-            frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
-            frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
-        }
-        return frame
     }
 
     /// The document window the panel first opens beside: the main window when it is an

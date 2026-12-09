@@ -1627,12 +1627,35 @@ an Outer Glow's Gradient fill to grow the sheet unscrolled and Color to give the
 "styles panel first show" (`panel_layout.swift`) requires the Styles panel, with no saved frame,
 to hold its button bar and both margins and to open with its right edge on the document
 content's and its top on the content's top less the options bar, to keep a frame it was moved
-to and save it, and `firstFrame` to stay inside the visible frame; a repeat checks only that the
-frame is kept. "styles panel captions" requires a swatch to name its preset in one truncated
+to and save it, and `PanelPlacement.firstFrame` to stay inside the visible frame; a repeat checks
+only that the frame is kept. "styles panel captions" requires a swatch to name its preset in one truncated
 line under the 52 pt square, the full name as the tooltip. "style swatch scale" requires a style
 reaching 89 px to be drawn within a mean 3 levels of the probe's own render at 24/89 and over 3
 from its own sizes, and Hairline Frame at its own sizes. "panel minimum widths" requires
 Snapshots and Layer Comps to be built at least their minimum width with every button whole.
+
+`document_panels.swift`'s four cases show a document's panels transparent, blind to the mouse and
+not hiding, over hosts put back off screen at the end, and remove the three saved frames ("NSWindow
+Frame DoctoredHistoryPanel", "…SnapshotsPanel", "…LayerCompsPanel") before and after.
+"document panels placement" requires History, Snapshots and Layer Comps to float and hide on
+deactivation as built; History to open with its right edge on the document content's and its top
+on the content's top less the options bar, saving no frame, and Snapshots and Layer Comps 22 and
+44 pt left of and below it; `DemoDriverTargets.isPanel` to accept a document's History for its
+own window and refuse it for another document's; a frame History is moved to to be saved and
+reopened by the next document's History, and one saved past every screen to reopen inside a
+visible frame; over a short window at the visible frame's foot the three to stay inside it with
+no two tops under 21.5 pt apart over overlapping x ranges; and a probe floating panel at Styles'
+anchor to step History 22 pt left and below it. "history undone rows" requires, after two renames
+and an Undo, the undone row muted and the done rows not, the ✎ row's tooltip to name the History
+Brush and the hint to explain ✎. "snapshots new selects" answers the name sheet through a
+temporary IMP and requires Restore, Rename…, Remove and Save… disabled with no selection and
+New… and Load… enabled; New… to ask New Snapshot in a sheet on the Snapshots panel with its field
+first, with no modal alert, and to select Warm with the four enabled; Rename… to keep Warmer
+selected; and the four disabled once the selection is cleared and after Remove of the last
+snapshot. "layer comps new selects" requires Apply, Update, Options… and Delete disabled with no
+selection and New…, ◀ and ▶ enabled, New… First (the New Layer Comp card driven by `ModalSteps`)
+to select First with the four enabled, the four disabled once the selection is cleared, and New…
+Second to select Second.
 
 `view_framing.swift`'s five cases start with the rulers off and restore the view preference.
 "opening fit after frame change" sets a 2400 x 1600 window's frame after its controller's init,

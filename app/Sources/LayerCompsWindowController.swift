@@ -21,9 +21,11 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     private let table = NSTableView()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var comps: [LayerComp] = []
-    /// The comp a drag just moved, selected by the next `reload()` wherever
-    /// it lands — the Actions window's `pendingStepSelection` pattern.
+    /// The comp a drag just moved or New… just saved, selected by the next `reload()`
+    /// wherever it lands — the Actions window's `pendingStepSelection` pattern.
     private var pendingSelection: String?
+    /// Apply, Update, Options… and Delete: enabled only while a row is selected.
+    private var selectionButtons: [NSButton] = []
 
     /// The dragged-row pasteboard type, private to this table — the simple
     /// half of the Layers panel's reorder pattern.
@@ -40,7 +42,9 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         super.init(window: panel)
         panel.title = "Layer Comps — \(document.displayName ?? "Image")"
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = true
+        panel.frameName = "DoctoredLayerCompsPanel"
         panel.jobDocument = { [weak document] in document }
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("comp"))
         column.title = "Layer Comps"
@@ -68,14 +72,19 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
             + "Drag a comp to reorder it; ◀ ▶ step through the list in this order.")
         hint.font = DS.sans(12)
         hint.textColor = DS.textMuted
+        let applyButton = button("Apply", #selector(applyComp(_:)))
+        let updateButton = button("Update", #selector(updateComp(_:)))
+        let optionsButton = button("Options…", #selector(showOptions(_:)))
+        let deleteButton = button("Delete", #selector(deleteComp(_:)))
+        selectionButtons = [applyButton, updateButton, optionsButton, deleteButton]
         let buttons = NSStackView(views: [
             button("New…", #selector(newComp(_:))),
-            button("Apply", #selector(applyComp(_:))),
+            applyButton,
             button("◀", #selector(applyPrevious(_:))),
             button("▶", #selector(applyNext(_:))),
-            button("Update", #selector(updateComp(_:))),
-            button("Options…", #selector(showOptions(_:))),
-            button("Delete", #selector(deleteComp(_:))),
+            updateButton,
+            optionsButton,
+            deleteButton,
         ])
         buttons.spacing = 6
         let stack = NSStackView(views: [hint, scroll, status, buttons])
@@ -131,7 +140,7 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     }
 
     /// Re-reads the list from the core and keeps the selection on the comp
-    /// that was selected (or the one a drag just moved), by NAME — an index
+    /// that was selected (or the one a drag just moved or New… just saved), by NAME — an index
     /// moves when one is deleted or reordered.
     @objc private func reload() {
         let name = pendingSelection ?? selectedComp?.name
@@ -145,6 +154,16 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         let locked = comps.reduce(0) { $0 + $1.lockedCount }
         status.stringValue = "\(comps.count) \(comps.count == 1 ? "comp" : "comps") · "
             + "\(stale) \(stale == 1 ? "stale entry" : "stale entries") · \(locked) locked"
+        updateSelectionButtons()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updateSelectionButtons()
+    }
+
+    private func updateSelectionButtons() {
+        let selected = selectedComp != nil
+        for button in selectionButtons { button.isEnabled = selected }
     }
 
     // MARK: Drag reorder
@@ -213,11 +232,13 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         let result = LayerCompOptionsSheetController.runNew()
         frontAfterCard()
         guard let result else { return }
+        pendingSelection = result.name
         run {
             try document.saveLayerComp(
                 name: result.name, comment: result.comment, captures: result.captures)
             return nil
         }
+        pendingSelection = nil
     }
 
     @objc private func applyComp(_ sender: Any?) {
@@ -286,9 +307,9 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         }
     }
 
-    /// Brings the window back in front once New…'s or Options…'s card has closed. The card is
-    /// app-modal, and closing it handed the key to the document's window, which ordered it
-    /// over this panel at their shared level: the list vanished at every Save Layer Comp.
+    /// Takes the key back once New…'s or Options…'s card has closed: the card is app-modal, and
+    /// closing it hands the key to the document window, so the panel takes it back and the
+    /// list keeps the keyboard.
     private func frontAfterCard() {
         guard let window, window.isVisible, !BackgroundLaunch.keepsWindowsBehind else { return }
         window.makeKeyAndOrderFront(nil)
@@ -322,6 +343,8 @@ extension EditorViewController {
         if document.layerCompsWindowController == nil {
             document.layerCompsWindowController = LayerCompsWindowController(document: document)
         }
+        (document.layerCompsWindowController?.window as? JobEscapePanel)?
+            .placeOnFirstShow(beside: view.window)
         document.layerCompsWindowController?.showWindow(sender)
     }
 }

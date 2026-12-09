@@ -49,7 +49,8 @@ private func panelInside(_ inner: NSRect, _ outer: NSRect) -> Bool {
 /// "styles panel first show": with no autosaved frame, the panel's first show puts its right
 /// edge on the document window's content right edge and its top on the content's top less the
 /// options bar, with its button bar and both margins inside its content; a frame it is moved to
-/// is kept by the next show and autosaved; `firstFrame` keeps a frame inside the visible frame.
+/// is kept by the next show and autosaved; `PanelPlacement.firstFrame` keeps a frame inside the
+/// visible frame.
 func verifyStylesPanelFirstShow() throws {
     let tag = "[styles panel first show]"
     let findings = PanelFindings(tag)
@@ -144,10 +145,11 @@ func verifyStylesPanelFirstShow() throws {
                    "no frame is saved under \(autosave)")
 
     let past = NSRect(x: visible.maxX - 100, y: visible.midY - 200, width: 800, height: 400)
-    let clamped = StylesPanelController.firstFrame(size: panel.frame.size, beside: past,
-                                                   visible: visible)
+    let clamped = PanelPlacement.firstFrame(size: panel.frame.size, beside: past,
+                                            visible: visible)
     findings.check(panelInside(clamped, visible),
-                   "firstFrame beside \(past) is \(clamped), outside the visible \(visible)")
+                   "PanelPlacement.firstFrame beside \(past) is \(clamped), outside the visible "
+                   + "\(visible)")
     try findings.finish()
     print("PASS: \(tag) the panel holds its bar and opens against the document's right edge")
 }

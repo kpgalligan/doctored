@@ -655,6 +655,11 @@ do {
         ("styles panel captions", verifyStylesPanelCaptions),
         ("style swatch scale", verifyStyleSwatchScale),
         ("panel minimum widths", verifyPanelMinimumWidths),
+        // History, Snapshots and Layer Comps: placement, undone rows, New… selection (document_panels.swift).
+        ("document panels placement", verifyDocumentPanelsPlacement),
+        ("history undone rows", verifyHistoryUndoneRows),
+        ("snapshots new selects", verifySnapshotsNewSelects),
+        ("layer comps new selects", verifyLayerCompsNewSelects),
         // Typed values take effect when editing ends (field_commits.swift).
         ("color range end editing", verifyColorRangeEndEditing),
         ("transform selection end editing", verifyTransformSelectionEndEditing),

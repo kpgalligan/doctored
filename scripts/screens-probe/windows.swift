@@ -100,8 +100,8 @@ let panels: [String: PanelSpec] = [
         let document = try context.requireDocument()
         let controller = document.historyWindowController ?? HistoryWindowController(document: document)
         document.historyWindowController = controller
-        // Window ▸ History… orders the panel front; it must not come over the desktop.
-        try showBehind(controller.window) { document.showHistoryPanel() }
+        // Window ▸ History… orders the floating panel front; it must not come over the desktop.
+        try showFloatingBehind(controller.window, context) { document.showHistoryPanel() }
     }, window: { $0.document?.historyWindowController?.window }),
     // Opened by `open_command_palette` (actions.swift), which types its query.
     "command_palette": PanelSpec(show: nil, window: { _ in CommandPaletteWindowController.shared.window }),
@@ -112,7 +112,7 @@ let panels: [String: PanelSpec] = [
         let controller = document.snapshotsWindowController ?? SnapshotsWindowController(document: document)
         document.snapshotsWindowController = controller
         guard let window = controller.window else { throw ProbeFailure(description: "no Snapshots window") }
-        try showBehind(window) { editor.showSnapshots(nil) }
+        try showFloatingBehind(window, context) { editor.showSnapshots(nil) }
     }, window: { $0.document?.snapshotsWindowController?.window }),
     // File ▸ Recover Unsaved Work…, which opens with its newest copy (the first row) chosen.
     // The coordinator is never started, so it lists only the copies `seed_recovery_copy` left.
@@ -137,22 +137,12 @@ let panels: [String: PanelSpec] = [
         let controller = document.layerCompsWindowController ?? LayerCompsWindowController(document: document)
         document.layerCompsWindowController = controller
         guard let window = controller.window else { throw ProbeFailure(description: "no Layer Comps window") }
-        try showBehind(window) { editor.showLayerComps(nil) }
+        try showFloatingBehind(window, context) { editor.showLayerComps(nil) }
     }, window: { $0.document?.layerCompsWindowController?.window }),
-    // Window ▸ Styles. The panel is app-wide and floats; it is shown at the normal level, so it
-    // stays behind every other app's windows, and its level is put back at teardown.
+    // Window ▸ Styles. The panel is app-wide and floats.
     "styles": PanelSpec(show: { context in
         let controller = StylesPanelController.shared
-        guard let window = controller.window else { throw ProbeFailure(description: "no Styles panel") }
-        let level = window.level, hides = window.hidesOnDeactivate
-        context.restorers.append {
-            window.level = level
-            window.hidesOnDeactivate = hides
-        }
-        // The probe is never active, so a panel that hides on deactivation would never show.
-        window.hidesOnDeactivate = false
-        window.level = .normal
-        try showBehind(window) { controller.show() }
+        try showFloatingBehind(controller.window, context) { controller.show() }
     }, window: { _ in StylesPanelController.shared.window }),
     // File ▸ Automate ▸ Actions…: the app-wide library window, on the run's private Actions
     // folder (`save_action` writes into it).
@@ -180,6 +170,22 @@ func showBehind(_ window: NSWindow?, _ show: () -> Void) throws {
     show()
     window.orderBack(nil)
     window.alphaValue = 1
+}
+
+/// `showBehind` for a floating panel (History, Snapshots, Layer Comps, Styles): shown at the
+/// normal level, so it stays behind every other app's windows, and not hiding on deactivation,
+/// since the probe is never active and a hiding panel would never show; its level and
+/// `hidesOnDeactivate` are put back at teardown.
+func showFloatingBehind(_ window: NSWindow?, _ context: Context, _ show: () -> Void) throws {
+    guard let window else { throw ProbeFailure(description: "the window was not built") }
+    let level = window.level, hides = window.hidesOnDeactivate
+    context.restorers.append {
+        window.level = level
+        window.hidesOnDeactivate = hides
+    }
+    window.hidesOnDeactivate = false
+    window.level = .normal
+    try showBehind(window, show)
 }
 
 // ---- welcome

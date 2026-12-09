@@ -310,7 +310,7 @@ Detail belongs in the source file's own header comment.
 - `WaitAction.swift` — `BackgroundWork.oneAction`: a job's waits share one delayed progress panel; `prepareDisplay`, the display-preparation wait.
 - `EditorViewController+JobKeys.swift` / `JobEscape.swift` — the job key seam: Esc and ⌘Z/⇧⌘Z cancel the document's running UI-started job.
 - `PrecisionStrokeJob.swift` / `ImageCanvasView+StrokeGhost.swift` / `WorkerSlotWait.swift` / `AgentServer+WorkerWait.swift` — 16-bit stroke jobs, the stroke ghost pin, the worker slot wait.
-- `JobEscape.swift` — Esc outside the canvas: `JobEscape` and the `JobEscapePanel` / `JobEscapeWindow` subclasses History, Snapshots, Layer Comps and Actions are built from.
+- `JobEscape.swift` — Esc outside the canvas (`JobEscape`); the `JobEscapePanel` / `JobEscapeWindow` subclasses History, Snapshots, Layer Comps and Actions use; `PanelPlacement`, panels' first frame.
 - `CanvasKeyTableView.swift` — the Layers and Channels tables: a bare key the table has no use for goes to the canvas (`EditorWindow.handKeyToCanvas`).
 - `RasterResources.swift` — weak live-wrapper registry, so history, jobs and projections participate without extra retention.
 - `WorkingLimit.swift` / `WorkingLimitSheetController.swift` — the working-memory limit policy (`designs/working-limit-ram-scaled.md`).

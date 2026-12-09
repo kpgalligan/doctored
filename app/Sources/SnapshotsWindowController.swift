@@ -7,6 +7,11 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
     private weak var imageDocument: ImageDocument?
     private let table = NSTableView()
     private let status = NSTextField(wrappingLabelWithString: "")
+    /// Restore, Rename…, Remove and Save…: enabled only while a row is selected.
+    private var selectionButtons: [NSButton] = []
+    /// The snapshot New… or Load… just made, selected by the next `reload()` — Layer Comps'
+    /// `pendingSelection` pattern.
+    private var pendingSelectionID: String?
 
     init(document: ImageDocument) {
         imageDocument = document
@@ -15,7 +20,9 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         super.init(window: panel)
         panel.title = "Snapshots — \(document.displayName ?? "Image")"
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = true
+        panel.frameName = "DoctoredSnapshotsPanel"
         panel.jobDocument = { [weak document] in document }
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
         column.title = "Session Snapshots"
@@ -36,10 +43,14 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
             "Snapshots hold the full image, selection and edit target. Save a .drsnapshot file to keep one after closing. Ordinary .doctored saves do not embed this list.")
         hint.font = DS.sans(12)
         hint.textColor = DS.textMuted
+        let restoreButton = button("Restore", #selector(restore(_:)))
+        let renameButton = button("Rename…", #selector(rename(_:)))
+        let removeButton = button("Remove", #selector(remove(_:)))
+        let saveButton = button("Save…", #selector(save(_:)))
+        selectionButtons = [restoreButton, renameButton, removeButton, saveButton]
         let buttons = NSStackView(views: [
-            button("New…", #selector(create(_:))), button("Restore", #selector(restore(_:))),
-            button("Rename…", #selector(rename(_:))), button("Remove", #selector(remove(_:))),
-            button("Save…", #selector(save(_:))), button("Load…", #selector(loadSnapshot(_:))),
+            button("New…", #selector(create(_:))), restoreButton, renameButton, removeButton,
+            saveButton, button("Load…", #selector(loadSnapshot(_:))),
         ])
         buttons.spacing = 6
         let stack = NSStackView(views: [hint, scroll, status, buttons])
@@ -87,12 +98,23 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         return entries[table.selectedRow].id
     }
 
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updateSelectionButtons()
+    }
+
+    private func updateSelectionButtons() {
+        let selected = selectedID != nil
+        for button in selectionButtons { button.isEnabled = selected }
+    }
+
     @objc private func reload() {
-        let id = selectedID
+        let id = pendingSelectionID ?? selectedID
+        pendingSelectionID = nil
         table.reloadData()
         if let id, let index = imageDocument?.namedSnapshots.entries.firstIndex(where: { $0.id == id }) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
+        updateSelectionButtons()
         guard let report = try? imageDocument?.namedSnapshots.report(),
               let used = report["incremental_bytes"] as? UInt64,
               let budget = report["budget_bytes"] as? UInt64 else { return }
@@ -110,7 +132,12 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         return button
     }
 
-    private func name(_ title: String, current: String = "Snapshot") -> String? {
+    /// Asks for a name in an alert sheet on the panel (`ActionsViewController.promptForName`'s
+    /// shape), the field first, and hands OK's text to `then`. Under automation the sheet is
+    /// answered on a later run-loop turn, outside any AppKit event, which is safe only because
+    /// creating and renaming a snapshot register no undo (`NamedSnapshots`).
+    private func name(_ title: String, current: String = "Snapshot",
+                      then: @escaping (String) -> Void) {
         let alert = NSAlert()
         alert.messageText = title
         let field = NSTextField(string: current)
@@ -119,12 +146,24 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertFirstButtonReturn else { return }
+            then(field.stringValue)
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
     }
 
     @objc private func create(_ sender: Any?) {
-        guard let name = name("New Snapshot") else { return }
-        run { _ = try self.imageDocument?.namedSnapshots.create(name: name) }
+        name("New Snapshot") { [weak self] name in
+            guard let self else { return }
+            self.run {
+                self.pendingSelectionID = try self.imageDocument?.namedSnapshots.create(name: name).id
+            }
+        }
     }
 
     @objc private func restore(_ sender: Any?) {
@@ -134,9 +173,12 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
 
     @objc private func rename(_ sender: Any?) {
         guard let id = selectedID,
-              let entry = imageDocument?.namedSnapshots.entries.first(where: { $0.id == id }),
-              let name = name("Rename Snapshot", current: entry.name) else { return }
-        run { try self.imageDocument?.namedSnapshots.rename(id: id, name: name) }
+              let entry = imageDocument?.namedSnapshots.entries.first(where: { $0.id == id })
+        else { return }
+        name("Rename Snapshot", current: entry.name) { [weak self] name in
+            guard let self else { return }
+            self.run { try self.imageDocument?.namedSnapshots.rename(id: id, name: name) }
+        }
     }
 
     @objc private func remove(_ sender: Any?) {
@@ -159,7 +201,7 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         panel.canChooseDirectories = false
         panel.treatsFilePackagesAsDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        run { _ = try self.imageDocument?.namedSnapshots.load(from: url) }
+        run { self.pendingSelectionID = try self.imageDocument?.namedSnapshots.load(from: url).id }
     }
 
     private func run(_ body: () throws -> Void) {
@@ -173,6 +215,8 @@ extension EditorViewController {
         if document.snapshotsWindowController == nil {
             document.snapshotsWindowController = SnapshotsWindowController(document: document)
         }
+        (document.snapshotsWindowController?.window as? JobEscapePanel)?
+            .placeOnFirstShow(beside: view.window)
         document.snapshotsWindowController?.showWindow(sender)
     }
 }

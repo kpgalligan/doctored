@@ -21,7 +21,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         super.init(window: panel)
         panel.title = "History — \(document.displayName ?? "Image")"
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = true
+        panel.frameName = "DoctoredHistoryPanel"
         panel.jobDocument = { [weak document] in document }
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("state"))
         column.title = "Editing States"
@@ -44,7 +46,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         scroll.hasVerticalScroller = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let hint = NSTextField(wrappingLabelWithString:
-            "Choose a state to undo or redo to it. A new edit replaces later states. History lasts for this session.")
+            "Choose a state to undo or redo to it. Dimmed states are undone, and a new edit "
+            + "replaces them. ✎ marks the History Brush's source; right-click a state to set it. "
+            + "History lasts for this session.")
         hint.font = DS.sans(12)
         hint.textColor = DS.textMuted
         usage.font = DS.mono(11)
@@ -99,6 +103,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         let source = entry.id == document.history.brushSource()?.id ? "✎ " : ""
         let label = NSTextField(labelWithString: "\(row == document.history.cursor ? "● " : "")\(source)\(entry.name)\(saved)")
         label.font = DS.sans(12)
+        // States after the cursor are undone: dimmed, since a new edit replaces them.
+        if row > document.history.cursor { label.textColor = DS.textMuted }
+        if !source.isEmpty {
+            label.toolTip = "✎ The History Brush paints from this state. "
+                + "Right-click another state to change it."
+        }
         return label
     }
 

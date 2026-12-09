@@ -6,7 +6,7 @@ and adds two text layers over MCP before it records (`setup`): add_text_layer is
 tool's own commit, and the last one added, the title, is the active layer.
 
 The app beats follow Window > Layer Comps... (EditorViewController.showLayerComps), which opens
-LayerCompsWindowController's panel: a JobEscapePanel at the document window's level, titled
+LayerCompsWindowController's panel: a floating JobEscapePanel, titled
 "Layer Comps — <document>", 500 x 452 pt with its title bar (take 1 found it built 470 wide
 under its 500 pt minimum, opening 473 wide; it is now built at 500). Its table lists one
 "<name>  ·  V P A" label per comp (the V P A badge is what the comp captures), above a status
@@ -23,14 +23,14 @@ follows them (take 1 found it stayed on the comp selected before, which Update t
 
 Take 1 (2026-12-06) also found the panel vanishing behind the document window each time the
 New Layer Comp card closed: the card is app-modal, and closing it handed the key to the document
-window. The panel now comes back in front when its card closes (frontAfterCard), so the row
-moves after each save show the new row.
+window. The panel now floats over the document window and takes the key back when its card
+closes (frontAfterCard), so the row moves after each save show the new row.
 
-The panel and the document window share one level. The second layout is made in the window (the
-Layers row, the Move tool's drag on the canvas, the Layers panel's OPACITY slider and an eye),
-and take 2 showed the run's posted clicks there leave the panel in front (a posted event skips
-the window server, whose click-to-front would order a hand's click's window over the panel), so
-the third beat clicks New… again with no menu step; take 2 chose Window > Layer Comps… there to
+The panel floats over the document window. The second layout is made in the window (the Layers
+row, the Move tool's drag on the canvas, the Layers panel's OPACITY slider and an eye), and the
+panel stays in front of the window's clicks (take 2 showed it for the run's posted clicks while
+the two shared a level, since a posted event skips the window server's click-to-front), so the
+third beat clicks New… again with no menu step; take 2 chose Window > Layer Comps… there to
 bring back a panel that was already up. The second layout's first click goes to a Layers row,
 which selects the title (already the active layer) and makes the window key, so the V key and
 the drag that follow land whether or not that first click was passed through to the table.
@@ -54,8 +54,8 @@ x2, Save Layer Comp, Apply Layer Comp x2.
 Layout: the take records 1600 x 900 pt of content (`content`), as History does. The Layer Comps
 panel (500 x 452 pt with its title bar) goes to the bottom right, against the window's right
 edge, over the Layers panel's empty lower half (its three rows and OPACITY sit above y 320 pt).
-The panel opens at the screen's bottom left, so its menu step (settle 0) is followed at once by
-a `place`, which runs in the menu action's own pass (DemoRun.placeAtOnce). The view is zoom
+The panel first opens against the window's right edge at the top of its panels column (or where
+one was last left), so its menu step (settle 0) is followed at once by a `place`, which runs in the menu action's own pass (DemoRun.placeAtOnce). The view is zoom
 0.18 (`view`): the photo spans about x 273-1087 and y 193-735 pt, clear of the panel, which
 starts at x 1100. Captions go under the photo (CAPTION). The photo is opaque, so the fractional
 zoom shows no checkerboard (#92).
@@ -98,8 +98,8 @@ def beats(width, height):
             "steps": [
                 {"action": "move", "target": {"canvas": title}, "glide": 0.6, "settle": 0.1},
                 {"cue": "Window, Layer Comps", "lead": 0.3},
-                # The panel opens at the screen's bottom left and is set at the window's bottom
-                # right in the menu action's own pass, before a frame shows it there.
+                # The panel opens against the window's right edge and is set at the window's
+                # bottom right in the menu action's own pass, before a frame shows it there.
                 {"action": "menu", "path": ["Window", "Layer Comps…"], "settle": 0},
                 {"action": "place", "window": PANEL, "at": PANEL_AT, "settle": 0.3},
                 {"cue": "Click New", "lead": 0.3},

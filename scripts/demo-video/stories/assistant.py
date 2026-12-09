@@ -163,8 +163,8 @@ def beats(width, height):
                    "any edit of yours.",
             "steps": [
                 {"cue": "Window, History", "lead": 0.3},
-                # The panel opens at the screen's bottom left and is set at the window's top
-                # right in the menu action's own pass (DV-21).
+                # The panel opens against the window's right edge (or where one was last left)
+                # and is set at the window's top right in the menu action's own pass (DV-21).
                 {"action": "menu", "path": ["Window", "History…"], "settle": 0},
                 {"action": "place", "window": HISTORY, "at": HISTORY_AT, "settle": 0.5},
                 {"cue": "Each change", "lead": 0.2},

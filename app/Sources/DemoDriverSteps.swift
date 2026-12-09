@@ -369,8 +369,8 @@ struct DemoStep {
         case waitUntil(DemoCondition, timeout: Double)
         /// The app's visible window with this title (a panel such as Styles, never the run's
         /// window or a sheet) moves so its top-left corner sits at `at`, fractions of the run's
-        /// window's content from its top left: a panel opens at the screen's centre, and a
-        /// take records only that content. The pointer stays put.
+        /// window's content from its top left: a panel opens where the app first puts it or
+        /// where it was last left, and a take needs a known place. The pointer stays put.
         case place(String, at: CGPoint)
         /// The open or save panel in front (a sheet in the run's window's chain, or the modal
         /// window) is held `seconds`, then answered with its own Save/Open/Choose or Cancel,

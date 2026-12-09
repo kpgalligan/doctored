@@ -308,6 +308,8 @@ extension ImageDocument {
     func showHistoryPanel() {
         if history.entries.isEmpty { history.reset(captureEditingState()) }
         if historyWindowController == nil { historyWindowController = HistoryWindowController(document: self) }
+        (historyWindowController?.window as? JobEscapePanel)?
+            .placeOnFirstShow(beside: windowControllers.first?.window)
         historyWindowController?.showWindow(nil)
         historyWindowController?.window?.makeKeyAndOrderFront(nil)
     }
