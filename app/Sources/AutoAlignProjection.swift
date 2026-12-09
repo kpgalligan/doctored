@@ -30,6 +30,27 @@ extension AutoAlign.Registration {
         }
     }
 
+    /// The dialog's radio tooltip: what the projection does to the layers.
+    var toolTip: String {
+        switch self {
+        case .auto:
+            return "Perspective's answer: each layer is warped onto the reference layer's plane."
+        case .perspective:
+            return "Each layer is warped onto the reference layer's plane: moved, turned, scaled "
+                + "and tilted."
+        case .collage:
+            return "Each layer is moved, turned and scaled to fit, keeping its shape."
+        case .cylindrical:
+            return "Every layer, the reference too, is reprojected onto a cylinder, and the "
+                + "canvas fits them."
+        case .spherical:
+            return "Every layer, the reference too, is reprojected onto a sphere, and the canvas "
+                + "fits them."
+        case .translation:
+            return "Each layer is only moved, never turned, scaled or warped."
+        }
+    }
+
     /// The MCP `projection` spelling: the dialog's names, `reposition` for
     /// `translation`.
     var projectionName: String {

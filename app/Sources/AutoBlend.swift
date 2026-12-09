@@ -32,6 +32,16 @@ enum AutoBlend {
             case .stackImages: return "Stack Images"
             }
         }
+
+        /// The dialog's Method item tooltip, and the pop-up's while it is chosen.
+        var toolTip: String {
+            switch self {
+            case .panorama:
+                return "Each layer's mask shows its side of a seam cut through each overlap."
+            case .stackImages:
+                return "Each layer's mask shows where that layer is sharpest, for focus stacking."
+            }
+        }
     }
 
     struct Request {

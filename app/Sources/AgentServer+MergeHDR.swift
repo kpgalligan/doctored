@@ -15,7 +15,11 @@ import AppKit
 /// 16-bit document and is a `commonTool` without `floatTool`, so a 32-bit
 /// float document refuses it by the float table. Where the card would ask for
 /// an EV the estimate could not find, the handler refuses with the same
-/// sentence (`MergeHDR.Prepared.notice`) and the caller passes `evs`.
+/// sentence (`MergeHDR.Prepared.notice`) and the caller passes `evs`. With
+/// `align` on and no `evs`, estimated EVs are estimated again on the aligned
+/// frames, as the menu's untouched card does, and the reply's frames carry
+/// those (`estimated_after_alignment`). With no `name` the new document is
+/// titled as the menu titles it (`MergeHDR.documentTitle`).
 extension AgentServer {
     /// This file's MCP tools; merged by AgentServer+Registry.swift.
     static let mergeHDRHandlers: [String: ToolHandler] = [
@@ -49,9 +53,10 @@ extension AgentServer {
 
     /// The shared second half: the options from the arguments, the one job,
     /// the new document and the reply. An unknown EV with no `evs` refuses
-    /// before anything is merged or opened.
+    /// before anything is merged or opened. `source` is the layers form's
+    /// document, which the default title is taken from.
     private func mergedReply(_ prepared: consuming MergeHDR.Prepared, _ a: [String: Any],
-                             evs: [Double]?) throws -> [String: Any] {
+                             evs: [Double]?, source: ImageDocument?) throws -> [String: Any] {
         let frames = prepared.frames
         let known = frames.compactMap(\.ev)
         guard known.count == frames.count else {
@@ -63,7 +68,8 @@ extension AgentServer {
             evs: known, evsEntered: evs != nil, align: boolArg(a, "align") ?? true,
             deghost: boolArg(a, "deghost") ?? false)
         let outcome = try MergeHDR.merge(consume prepared, options: options)
-        let document = try ImageDocument.openMergedHDR(outcome, name: stringArg(a, "name"))
+        let document = try ImageDocument.openMergedHDR(
+            outcome, name: stringArg(a, "name"), source: source)
         var reasons = outcome.leftOut.makeIterator()
         let listed = outcome.frames.map { frame -> [String: Any] in
             let used = frame.alignment != .unregistered
@@ -86,6 +92,7 @@ extension AgentServer {
             "frames": listed,
             "reference": outcome.reference,
             "aligned": options.align,
+            "estimated_after_alignment": outcome.estimatedAfterAlignment,
             "deghost": options.deghost,
             "all_clipped_pixels": count("all_clipped_pixels"),
             "all_dark_pixels": count("all_dark_pixels"),
@@ -117,7 +124,7 @@ extension AgentServer {
         let evs = try exposureValues(a, tool: "merge_to_hdr")
         do {
             let prepared = try MergeHDR.prepare(files: urls, evs: evs)
-            return try jsonResult(mergedReply(consume prepared, a, evs: evs))
+            return try jsonResult(mergedReply(consume prepared, a, evs: evs, source: nil))
         } catch let error as ToolError {
             throw error
         } catch {
@@ -155,7 +162,7 @@ extension AgentServer {
         let evs = try exposureValues(a, tool: "merge_layers_to_hdr")
         do {
             let prepared = try MergeHDR.prepare(layers: layers, in: source, evs: evs)
-            var reply = try mergedReply(consume prepared, a, evs: evs)
+            var reply = try mergedReply(consume prepared, a, evs: evs, source: document)
             reply["source_document"] = summary(document)
             return try jsonResult(reply)
         } catch let error as ToolError {

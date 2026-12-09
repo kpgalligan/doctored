@@ -8,9 +8,8 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Auto-Align Layers dialog. A hint says the bottom selected layer, or the one position-locked
-layer, stays put while the canvas grows to hold the rest, and explains how Cylindrical and
-Spherical, Vignette Removal and Geometric Distortion treat the layers. Projection offers six radio
-buttons, Auto (chosen), Perspective, Collage, Cylindrical, Spherical and Reposition, and Lens
-Correction two checkboxes, Vignette Removal and Geometric Distortion, both off, above Cancel and
-Apply.
+The Auto-Align Layers dialog. A one-line hint says the bottom selected layer, or the one
+position-locked layer, stays put while the others move onto it and the canvas grows to hold them;
+each choice explains itself in a tooltip. Projection offers six radio buttons, Auto (chosen),
+Perspective, Collage, Cylindrical, Spherical and Reposition, and Lens Correction two checkboxes,
+Vignette Removal and Geometric Distortion, both off, above Cancel and Apply.

@@ -46,7 +46,7 @@ BOUNDS, fixed before measuring and never widened:
     0.01 and `align.unregistered` [].
 (c) the 600 x 400 views yawed -30, 0, +30 (`left`, `centre`, `right`),
     `cylindrical` + `fill`: `align.reference` 1, `align.focal` within 1 % of 600,
-    four layers, the top named "right (merged)", and the composite's alpha 255 at
+    four layers, the top named "Panorama", and the composite's alpha 255 at
     every pixel (a PNG `save_copy`).
 (d) the same views, `perspective`, Blend on, no fill, against the three tools
     one by one on a `load_files_into_stack` of the same files:
@@ -58,7 +58,7 @@ BOUNDS, fixed before measuring and never widened:
 (e) `left`, `centre` and a disjoint 600 x 400 photo crop at (1400, 900)
     (`crop`, on top): ok, the crop in `align.unregistered`, hidden, and named in
     `note`; two `blend.layers`. The same with `fill` true: four layers, index 2
-    "centre (merged)" visible directly above "centre" (index 1), the hidden crop
+    "Panorama" visible directly above "centre" (index 1), the hidden crop
     at index 3.
 (f) refusals before any load (the paths do not exist, so a load would refuse
     first): `fill` without `blend` answers "Content-Aware Fill Transparent Areas
@@ -383,7 +383,7 @@ def cylindrical_fill_case(app, views, output):
         assert abs(align['focal'] - FOCAL) <= 0.01 * FOCAL, ('focal', align['focal'])
         listed = rows(app, document)
         assert len(listed) == 4, [row['name'] for row in listed]
-        assert listed[3]['name'] == 'right (merged)', listed[3]['name']
+        assert listed[3]['name'] == 'Panorama', listed[3]['name']
         assert reply['fill']['layer'] == 3, reply['fill']
         alpha = composite_alpha(app, document, output / 'c-composite.png')
         assert min(alpha) == 255, ('composite alpha', min(alpha), alpha.count(0))
@@ -441,7 +441,7 @@ def disjoint_case(app, files, fill):
         listed = rows(app, document)
         names = [(row['name'], row['visible']) for row in listed]
         if fill:
-            assert names == [('left', True), ('centre', True), ('centre (merged)', True),
+            assert names == [('left', True), ('centre', True), ('Panorama', True),
                              ('crop', False)], names
         else:
             assert names == [('left', True), ('centre', True), ('crop', False)], names

@@ -160,8 +160,8 @@ EDR display shipped in v1.x.
 - **Auto-Blend Panorama's seam, gain and fill** (take2 measured the same, `panorama_fill_take.py`): Seamless writes the frames' pixels
   (C-PIXELS); each frame's gain moves (G-SPLIT); a flat overlap stays with the frame below (W Lower,
   `panorama_seam::SEAM_PREFERENCE`); masks are binary. Content-Aware Fill Transparent Areas adds ONE layer,
-  "<top frame> (merged)" (F-MERGED), filled by the one Content-Aware Fill over Generative Expand's coverage; a
-  fill that cannot run refuses the whole call.
+  "Panorama" (F-MERGED; named for the whole picture it holds, `AutoBlendFill.layerName`), filled by the one
+  Content-Aware Fill over Generative Expand's coverage; a fill that cannot run refuses the whole call.
 - **Merge Panorama composes, it does not reimplement** (`MergePanorama.swift`): `StackLoad.build`, then one job over
   `AutoAlignWork.alignedDocument`, `AutoBlendWork.blended` (Panorama, Seamless on) and `AutoBlendFill.run`,
   then `makeStack`; each stage admits its own plan. The reference is the MIDDLE source; a frame not overlapping
@@ -213,6 +213,12 @@ File ▸ Merge to HDR… and Layer ▸ Merge Layers to HDR…, MCP `merge_to_hdr
 HDR", from 8- and 16-bit frames; EVs from the caller, EXIF or the core's estimate; Align on, Remove Ghosts off
 by default. Not recorded into Actions. Commit `d1684ad3`.
 
+2026-12-09: with Align on and every EV estimated (none given, typed or from EXIF), the job estimates again on the
+aligned frames and merges with those (`Job.refineExposures`); the report names the EVs when one moved by 0.05 or
+more on the card's scale, and the MCP reply says `estimated_after_alignment`. The card shows each EV less the
+reference frame's (an edited field gets it back), and its refusals print that scale. The new document is
+"<source document> HDR" or "<first file> HDR" unless named.
+
 ### Auto-Blend Layers
 
 Edit ▸ Auto-Blend Layers… and MCP `auto_blend_layers` (`AutoBlend.swift`, `AgentServer+AutoBlend.swift`,
@@ -221,6 +227,9 @@ Edit ▸ Auto-Blend Layers… and MCP `auto_blend_layers` (`AutoBlend.swift`, `A
 8, 16 and 32 bits; unavailable on CMYK (every method). Commits `6fe82db0`, phases 2a and 2b-1. The layer a
 blend adds (Stack Images' merged layer or the filled layer) becomes the active, only selected layer; Undo
 restores the selection.
+
+2026-12-09: the filled layer is "Panorama" in Auto-Blend and Merge Panorama alike. Auto-Align's and Auto-Blend's
+dialogs open with one sentence; each projection, lens box, method and option explains itself in a tooltip.
 
 ### Merge Panorama
 

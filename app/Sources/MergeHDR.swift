@@ -13,7 +13,10 @@ import ImageIO
 // EVs, in order of trust: values the caller gives; EXIF (`exifEV`) when every file has one; the
 // core's estimate from the pixels. When the estimate cannot pair two frames `prepare` still
 // answers — every frame `unknown`, the reason in `notice` — so the sheet can ask for the values
-// and an MCP call that passes `evs` never needs the estimate.
+// and an MCP call that passes `evs` never needs the estimate. `prepare` estimates on the frames
+// as they are; when every EV was estimated and Align is on, the job estimates again on the
+// aligned frames (`Job.refineExposures`) and merges with those values, because frames that do
+// not line up pair the wrong pixels. Given and EXIF values are never estimated again.
 //
 // A camera RAW among the files is the 16-bit development with the tone curve and the shadow boost
 // off (`rawSettings`), so its numbers are as close to linear as the decoder gives; it is still
@@ -33,6 +36,11 @@ enum MergeHDR {
     /// the smallest bracket step a camera offers (a third), and above what an
     /// estimate or EXIF rounding moves a value.
     static let identicalEVTolerance = 0.1
+    /// A re-estimated EV that moved less than this from the value the card
+    /// showed (both on the card's scale, stops from the reference frame) is
+    /// not reported: half of `identicalEVTolerance`, a change nobody would
+    /// read as a different exposure.
+    static let refinedEVReported = 0.05
     /// A camera RAW frame's development: the tone curve and the shadow boost
     /// off, so the 16-bit numbers follow the sensor as closely as the decoder
     /// allows.
@@ -109,6 +117,11 @@ enum MergeHDR {
         /// The stack's plan plus the merge's own (`Job.mergeBytes`).
         let planBytes: UInt64
         let notice: String?
+        /// The frames' EVs are the estimate taken again on the aligned frames.
+        let estimatedAfterAlignment: Bool
+        /// What the person is told when that estimate moved an EV on the
+        /// card's scale by `refinedEVReported` or more; nil otherwise.
+        let exposureNote: String?
     }
 
     // MARK: - Exposure values
@@ -293,6 +306,32 @@ enum MergeHDR {
         let frames: [Frame]
         let leftOut: [LeftOut]
         let report: [String: Any]
+        let estimatedAfterAlignment: Bool
+        let exposureNote: String?
+    }
+
+    /// The "same exposure" refusal for the first pair of frames, in frame
+    /// order, whose EVs are within `identicalEVTolerance`; nil when there is
+    /// none. The EVs are printed on the card's scale, less the `reference`
+    /// frame's (an EXIF EV is absolute, an estimate relative to frame 0).
+    /// `afterAlignment` names the estimate taken again on the aligned frames.
+    private static func sameExposureRefusal(names: [String], evs: [Double], reference: Int,
+                                            afterAlignment: Bool) -> DoctoredCoreError? {
+        guard names.count == evs.count, evs.indices.contains(reference) else { return nil }
+        for first in evs.indices {
+            for second in evs.indices where second > first
+                && abs(evs[first] - evs[second]) <= identicalEVTolerance
+            {
+                let scale = evs[reference]
+                return DoctoredCoreError(
+                    message: "“\(names[first])” and “\(names[second])” have the same exposure"
+                        + (afterAlignment ? " once aligned" : "")
+                        + " (EV \(evText(evs[first] - scale)) and \(evText(evs[second] - scale))). "
+                        + "\(title) needs frames taken at different exposures; if these differ, "
+                        + "give each frame's EV.")
+            }
+        }
+        return nil
     }
 
     /// The one job's state. A class so the worker can DROP the unaligned
@@ -305,6 +344,13 @@ enum MergeHDR {
         private var frames: [Frame]
         private var leftOut: [LeftOut] = []
         private let deghost: Bool
+        /// Align is on and every EV was estimated (none given, typed or from
+        /// EXIF): the job estimates again once the frames are aligned.
+        private let refines: Bool
+        /// `refineExposures` replaced the EVs.
+        private var estimatedAfterAlignment = false
+        /// `Outcome.exposureNote`.
+        private var exposureNote: String?
         /// The reference frame's layer.
         let referenceLayer: Int
         private let registration: UInt64
@@ -352,22 +398,14 @@ enum MergeHDR {
                 frames[index].ev = options.evs[index]
                 frames[index].source = .given
             }
-            if !options.evsEntered {
-                for first in frames.indices {
-                    for second in frames.indices where second > first
-                        && abs(options.evs[first] - options.evs[second]) <= identicalEVTolerance
-                    {
-                        throw DoctoredCoreError(
-                            message: "“\(frames[first].name)” and “\(frames[second].name)” have "
-                                + "the same exposure (EV \(evText(options.evs[first])) and "
-                                + "\(evText(options.evs[second]))). \(title) needs frames taken "
-                                + "at different exposures; if these differ, give each frame's EV.")
-                    }
-                }
+            let reference = referenceFrame(options.evs)
+            if !options.evsEntered, let refusal = sameExposureRefusal(
+                names: frames.map(\.name), evs: options.evs, reference: reference,
+                afterAlignment: false) {
+                throw refusal
             }
             let stackPlanBytes = prepared.stackPlanBytes
             let stack = (consume prepared).stack
-            let reference = referenceFrame(options.evs)
             let referenceLayer = frames[reference].layer
             let layers = frames.map(\.layer)
             // The whole request, so every refusal the core has for these
@@ -427,6 +465,7 @@ enum MergeHDR {
             self.stack = stack
             self.work = work
             self.aligns = options.align
+            self.refines = options.align && frames.allSatisfy { $0.source == .estimated }
             self.frames = frames
             self.deghost = options.deghost
             self.referenceLayer = referenceLayer
@@ -469,18 +508,73 @@ enum MergeHDR {
             return document
         }
 
+        /// Worker, after alignment, when `refines` and some frame was moved:
+        /// the core's estimate over the frames alignment kept, on the aligned
+        /// stack, over 0.6…0.65 of the progress. Its scratch is bounded by the
+        /// merge's own (`coreBytes`, inside the admitted `mergeBytes`), which
+        /// it does not reach. `.evs` replaces each used frame's EV, keeping the
+        /// first used frame's value so the scale is the one `prepare` gave,
+        /// then refuses two frames that now share an exposure; `.unknown`
+        /// keeps the earlier EVs. The reference never changes: the stack is
+        /// registered on it.
+        private func refineExposures(_ source: RasterDocument, control: RasterJobControl) throws {
+            let used = frames.indices.filter { frames[$0].alignment != .unregistered }
+            guard let first = used.first, let base = frames[first].ev,
+                  let reference = used.firstIndex(where: { frames[$0].layer == referenceLayer })
+            else { return }
+            let layers = used.map { frames[$0].layer }
+            let limit = coreBytes
+            let estimate = try control.withChildOperation(from: 0.6, to: 0.65) {
+                child -> Estimate in
+                guard child.setScratchLimit(limit) else {
+                    throw DoctoredCoreError(message: "Could not bound the exposure estimate.")
+                }
+                return try source.mergeHDRExposures(layers: layers, control: child)
+            }
+            guard case .evs(let evs) = estimate, evs.count == used.count else { return }
+            let before = used.map { frames[$0].ev ?? 0 }
+            let after = evs.map { $0 + base }
+            for (position, index) in used.enumerated() { frames[index].ev = after[position] }
+            estimatedAfterAlignment = true
+            let names = used.map { frames[$0].name }
+            if let refusal = sameExposureRefusal(names: names, evs: after, reference: reference,
+                                                 afterAlignment: true) {
+                throw refusal
+            }
+            // On the card's scale, so the note compares what the card showed.
+            let moved = used.indices.contains { position in
+                let shown = before[position] - before[reference]
+                let now = after[position] - after[reference]
+                return abs(now - shown) >= refinedEVReported
+            }
+            guard moved else { return }
+            let values = used.indices.map { position in
+                "“\(names[position])” \(evText(after[position] - after[reference]))"
+            }
+            exposureNote = "EVs estimated again on the aligned frames: "
+                + values.joined(separator: ", ") + "."
+        }
+
         /// Worker, after `control.beginCompoundOperation()`: alignment over
-        /// 0…0.6 of the progress, the merge over the rest.
+        /// 0…0.6 of the progress, the estimate on the aligned frames over
+        /// 0.6…0.65 when it runs, the merge over the rest.
         func run(control: RasterJobControl) throws -> Worked {
             let source = try aligned(control: control)
-            let used = frames.filter { $0.alignment != .unregistered }
-            guard used.count >= minimumFrames else {
+            guard frames.filter({ $0.alignment != .unregistered }).count >= minimumFrames else {
                 let lost = leftOut.map { "“\($0.name)” (\($0.reason))" }.joined(separator: ", ")
                 throw DoctoredCoreError(
                     message: "\(title) needs at least \(minimumFrames) frames, and alignment "
                         + "left out \(lost). Turn Align off to merge the frames as they are.")
             }
             guard !control.isCancelled else { throw JobCancelled() }
+            var start = aligns ? 0.6 : 0
+            if refines, frames.contains(where: { $0.alignment == .aligned }) {
+                try refineExposures(source, control: control)
+                start = 0.65
+                guard !control.isCancelled else { throw JobCancelled() }
+            }
+            // The EVs as they now stand: `refineExposures` may have replaced them.
+            let used = frames.filter { $0.alignment != .unregistered }
             let request = try requestJSON(
                 layers: used.map(\.layer), evs: used.map { $0.ev ?? 0 },
                 reference: referenceLayer, deghost: deghost)
@@ -491,7 +585,7 @@ enum MergeHDR {
             // turns any failed task under a cancelled control into
             // `JobCancelled` (BackgroundWork.swift), so `merge` still throws
             // the type both menu actions catch.
-            let merged = try control.withChildOperation(from: aligns ? 0.6 : 0, to: 1) {
+            let merged = try control.withChildOperation(from: start, to: 1) {
                 child -> (document: RasterDocument, report: [String: Any]) in
                 guard child.setScratchLimit(limit) else {
                     throw DoctoredCoreError(message: "Could not bound the merge.")
@@ -499,12 +593,29 @@ enum MergeHDR {
                 return try source.mergingHDR(request: request, budget: budget, control: child)
             }
             return Worked(document: merged.document, frames: frames, leftOut: leftOut,
-                          report: merged.report)
+                          report: merged.report, estimatedAfterAlignment: estimatedAfterAlignment,
+                          exposureNote: exposureNote)
         }
     }
 
-    private static func evText(_ ev: Double) -> String {
-        String(format: "%+.2f", ev)
+    /// An EV as the card, its refusals and its report show it: two decimals,
+    /// signed but for zero, never "-0.00" (`readoutNumber`).
+    static func evText(_ ev: Double) -> String {
+        readoutNumber(ev, places: 2, sign: .nonZero)
+    }
+
+    /// The merged document's title when the caller names none: "<base> HDR".
+    /// The base is the source document's (`ExportNaming.baseName`) for the
+    /// layers form; for the files form, the FIRST frame's file name without
+    /// its extension (the first in the menu's name order, or the caller's
+    /// first path), the file the person reads the bracket by. With neither,
+    /// the title is `title`.
+    static func documentTitle(_ outcome: Outcome, source: ImageDocument?) -> String {
+        if let source { return "\(ExportNaming.baseName(of: source)) HDR" }
+        guard let path = outcome.frames.first?.path else { return title }
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        let base = (name as NSString).deletingPathExtension
+        return "\(base.isEmpty ? name : base) HDR"
     }
 
     /// The ONE cancellable job: with `options.align`, Auto-Align's
@@ -512,8 +623,11 @@ enum MergeHDR {
     /// (`referenceFrame`), then the core's merge of the frames alignment
     /// kept. An `unregistered` frame is left out with its reason; fewer than
     /// two usable frames refuses. EVs within `identicalEVTolerance` of each
-    /// other refuse, naming both frames, unless `options.evsEntered`. Throws
-    /// `JobCancelled` on a cancel; nothing is published here. Main thread.
+    /// other refuse, naming both frames, unless `options.evsEntered`. With
+    /// Align on and every EV estimated, the EVs are estimated again on the
+    /// aligned frames before the merge (`Job.refineExposures`), and the
+    /// outcome carries those. Throws `JobCancelled` on a cancel; nothing is
+    /// published here. Main thread.
     ///
     /// `prepared` is CONSUMED: pass `consume prepared`, so the unaligned
     /// stack of the files form can be freed inside the job once the aligned
@@ -543,7 +657,8 @@ enum MergeHDR {
             document: worked.document, frames: worked.frames, reference: job.referenceLayer,
             leftOut: worked.leftOut, report: worked.report,
             planBytes: try PrecisionDocumentDescriptor.sum(stackPlanBytes, mergeBytes),
-            notice: notice)
+            notice: notice, estimatedAfterAlignment: worked.estimatedAfterAlignment,
+            exposureNote: worked.exposureNote)
     }
 }
 
@@ -551,10 +666,13 @@ extension ImageDocument {
     /// The merged document, shown: `makeStack`'s shape around the float
     /// handle — native `fileType`, dirty through `countEditChange`, its
     /// history "Initial State" with no undo step — then the window, as
-    /// `openStack` shows one. The source document of the layers form is not
+    /// `openStack` shows one. A non-blank `name` titles it, else
+    /// `MergeHDR.documentTitle` (`source` is the layers form's document, nil
+    /// for the files form). The source document of the layers form is not
     /// touched.
     @discardableResult
-    static func openMergedHDR(_ outcome: MergeHDR.Outcome, name: String?) throws -> ImageDocument {
+    static func openMergedHDR(_ outcome: MergeHDR.Outcome, name: String?,
+                              source: ImageDocument?) throws -> ImageDocument {
         guard outcome.document.isFloat else {
             throw DoctoredCoreError(message: "\(MergeHDR.title) did not produce a 32-bit document.")
         }
@@ -563,9 +681,9 @@ extension ImageDocument {
         document.activeLayerIndex = 0
         document.refreshProjection()
         document.fileType = Self.nativeTypeIdentifier
-        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            document.displayName = name
-        }
+        let given = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        document.displayName = given.isEmpty
+            ? MergeHDR.documentTitle(outcome, source: source) : given
         document.countEditChange(.changeDone)
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()

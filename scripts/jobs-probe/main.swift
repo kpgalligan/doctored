@@ -432,6 +432,13 @@ do {
         ("reduce noise stack sheet", verifyReduceNoiseStackSheet),
         ("merge to hdr sheet", verifyMergeToHDRSheet),
         ("merge layers to hdr sheet", verifyMergeLayersToHDRSheet),
+        // The Merge to HDR card's scale and its estimate after alignment (ui_merge_hdr.swift),
+        // the Auto-Align and Auto-Blend hints (stack_sheet_hints.swift) and the contact sheets'
+        // titles (contact_sheet_titles.swift).
+        ("merge hdr card scale", verifyMergeHDRCardScale),
+        ("merge layers to hdr refined", verifyMergeLayersToHDRRefined),
+        ("auto-align and auto-blend hints", verifyStackSheetHints),
+        ("contact sheet titles", verifyContactSheetTitles),
         ("float lens correction sheet", verifyFloatLensCorrectionSheet),
         ("float liquify sheet", verifyFloatLiquifySheet),
         ("paths panel stroke float", verifyPathsPanelStrokeFloat),

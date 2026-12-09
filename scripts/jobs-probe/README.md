@@ -1016,13 +1016,36 @@ than half an analysis frame pixel (`AutoAlign.identityRadius`).
 
 "merge to hdr sheet" and "merge layers to hdr sheet" (`ui_merge_hdr.swift`),
 on three exposures of one scene (gains ¼, 1 and 4): the card shows one
-EV field per file; an empty or non-numeric one disables Merge; an edited EV,
-Align off and Remove Ghosts on merge into one new 32-bit float document with
-the files' bytes unchanged; Cancel opens nothing. Merge Layers to HDR…
-validates on three selected layers of an 8-bit document and not in a float
-document whose two selected raster layers pass Auto-Align's test (so only the
-float rule disables it); its Merge opens a new float document and leaves the
+EV field per file, estimated EVs reading about -2, 0 and +2 around the middle
+exposure (the middle exactly "0.00"); an empty or non-numeric one disables
+Merge; an edited EV, Align off and Remove Ghosts on merge into one new 32-bit
+float document titled "bracket 1 HDR" with the files' bytes unchanged; Cancel
+opens nothing. Merge Layers to HDR… validates on three selected layers of an
+8-bit document and not in a float document whose two selected raster layers
+pass Auto-Align's test (so only the float rule disables it); its card shows the
+note that the EVs are estimated again on the aligned frames, and its Merge
+opens a new float document titled "<the stack's base name> HDR" and leaves the
 source's handle, history, dirty flag and recorder alone.
+
+"merge hdr card scale" runs the card alone on hand-made frames: estimated EVs
+0, 1.996 and 4 read "-2.00", "0.00" and "+2.00" with the estimate note shown,
+and an untouched Merge returns them exactly, not entered; "-1.00" typed into the
+first field hides the note and returns 0.996, entered; 1.997 beside 2.0 reads
+"0.00", never "-0.00"; three unknown frames open empty with no note and return
+the typed -2, 0 and 2. "merge layers to hdr refined" stacks the same exposures
+with the outer two shifted (16, −10) and (−12, 8): the card's estimate is more
+than 0.1 EV off somewhere (the fixture discriminates), and with Align on and
+the fields untouched the merge shows exactly one alert, saying the EVs were
+estimated again on the aligned frames, with three values within 0.1 of -2, 0
+and +2. "auto-align and auto-blend hints" (`stack_sheet_hints.swift`) loads
+both dialogs' views: each hint is one sentence (Auto-Align's says the bottom
+layer stays put and the canvas grows), and every projection radio, both lens
+boxes, every Method item, the Method pop-up (following its chosen item) and the
+three Auto-Blend boxes carry a tooltip, together holding every fact the old
+hints gave. "contact sheet titles" (`contact_sheet_titles.swift`): File ▸
+Contact Sheet…'s document output is titled "<base name> Contact Sheet", a sheet
+of that sheet "<its base name> Contact Sheet", and `contact_sheet_from_sources`
+"Contact Sheet".
 
 "float lens correction sheet", "float liquify sheet" and "paths panel stroke
 float" (`ui_float_sheets.swift`) on a float layer: Lens Correction's
@@ -1841,9 +1864,9 @@ to present a sheet exactly when its title ends in "…".
 
 `adjustment_readouts.swift` covers the adjustment sheets' readouts, footnotes, notes and marks.
 "readout number" requires `readoutNumber` to give its literal table's text for values around zero
-at 0–4 places in each sign mode, no `app/Sources` file but `MergeHDR.swift` to format a signed
-printf readout, and each routed file outside the sheets the next case opens to call `readoutNumber(`
-on its code lines at least as often as its table says. "signed readout zero" sets every visible
+at 0–4 places in each sign mode, no `app/Sources` file to format a signed printf readout (Merge
+to HDR's EVs go through `readoutNumber` too), and each routed file outside the sheets the next
+case opens to call `readoutNumber(` on its code lines at least as often as its table says. "signed readout zero" sets every visible
 enabled slider that crosses zero to -1e-7 in the 13 tagged adjustment sheets and a
 Brightness/Contrast layer's and requires no visible label to start with a negative zero, and
 Vibrance's Saturation at -0.5 to read "-1%" and store -0.01. "adjustment footnotes fit" requires each

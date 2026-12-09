@@ -322,9 +322,12 @@ enum ContactSheet {
 
     /// Deliver a composed sheet. `outputRefusal` is checked by the CALLER
     /// before composing as well, so no work is done for a request that cannot
-    /// land; it is repeated here because this is the last gate.
+    /// land; it is repeated here because this is the last gate. `title` is
+    /// the `.document` output's title ("<base> Contact Sheet" for one
+    /// document's sheet, "Contact Sheet" from sources); the export output
+    /// names its file from `baseName` and the pattern and ignores `title`.
     static func deliver(_ sheet: RasterImage, output: ContactSheetOutput, baseName: String,
-                        date: Date) throws -> ContactSheetOutcome {
+                        title: String, date: Date) throws -> ContactSheetOutcome {
         let width = sheet.width
         let height = sheet.height
         switch output {
@@ -334,6 +337,7 @@ enum ContactSheet {
             else {
                 throw DoctoredCoreError(message: "Could not create a document for the contact sheet.")
             }
+            document.displayName = title
             NSDocumentController.shared.addDocument(document)
             document.makeWindowControllers()
             document.showWindows()
@@ -390,9 +394,10 @@ extension ImageDocument {
         }
         let cells = try ContactSheet.cells(.layers(self, items))
         let (sheet, planBytes) = try ContactSheet.compose(cells, layout: layout)
-        let outcome = try ContactSheet.deliver(sheet, output: output,
-                                               baseName: ExportNaming.baseName(of: self),
-                                               date: Date())
+        let base = ExportNaming.baseName(of: self)
+        // Always "<base> Contact Sheet", so a sheet of a sheet never repeats its source's title.
+        let outcome = try ContactSheet.deliver(sheet, output: output, baseName: base,
+                                               title: "\(base) Contact Sheet", date: Date())
         var arguments: [String: Any] = ["items": items.rawValue, "layout": layout.json]
         switch output {
         case .document:

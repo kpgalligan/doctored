@@ -37,7 +37,7 @@ extension AppDelegate {
                 frames: prepared.frames, title: MergeHDR.title, notice: prepared.notice)
             else { return }
             let outcome = try MergeHDR.merge(consume prepared, options: options)
-            try ImageDocument.openMergedHDR(outcome, name: nil)
+            try ImageDocument.openMergedHDR(outcome, name: nil, source: nil)
             MergeHDR.report(outcome)
         } catch is JobCancelled {
             return
@@ -54,14 +54,16 @@ extension AppDelegate {
 
 extension MergeHDR {
     /// What the user is told after a merge: the frames alignment left out,
-    /// then the notice, in one informational alert; nothing when there is
-    /// neither.
+    /// the EVs when the estimate on the aligned frames moved them
+    /// (`Outcome.exposureNote`), then the notice, in one informational alert;
+    /// nothing when there is none of them.
     static func report(_ outcome: Outcome) {
         var lines = outcome.leftOut.map { left -> String in
             // A core refusal arrives as a full sentence; the host's reasons do not.
             let reason = left.reason.hasSuffix(".") ? String(left.reason.dropLast()) : left.reason
             return "“\(left.name)” was left out: \(reason)."
         }
+        if let note = outcome.exposureNote { lines.append(note) }
         if let notice = outcome.notice { lines.append(notice) }
         guard !lines.isEmpty else { return }
         let alert = NSAlert()

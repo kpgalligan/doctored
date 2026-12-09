@@ -8,19 +8,36 @@ import AppKit
 /// `NewDocumentSheetController`'s reason: the files form runs with no
 /// document open.
 ///
-/// It decides nothing about the merge. A frame whose EV is unknown (the
-/// estimate could not pair it, `MergeHDR.Prepared.notice`) opens with an empty
-/// field, and Merge stays disabled until every field holds a finite number.
-/// `evsEntered` is true when any field was edited or any frame was unknown,
-/// so equal values the user typed are taken as meant.
+/// It decides nothing about the merge. When every frame has an EV, each field
+/// shows it less the reference frame's (`MergeHDR.referenceFrame`, the middle
+/// exposure), the scale the result is on: the core's estimate is relative to
+/// frame 0 and an EXIF EV is absolute, and only differences reach the merge.
+/// An edited field gets that offset back, so Merge returns the frames' own
+/// scale. While any frame's EV is unknown (the estimate could not pair it,
+/// `MergeHDR.Prepared.notice`) every unknown field opens empty, there is no
+/// offset, typed values are taken as they are, and Merge stays disabled until
+/// every field holds a finite number. `evsEntered` is true when any field was
+/// edited or any frame was unknown, so equal values the user typed are taken
+/// as meant.
+///
+/// When every EV was estimated, a note under Align says the job estimates
+/// them again on the aligned frames. It hides while any field differs from
+/// what it opened with: an edited EV counts as given, and then nothing is
+/// estimated again (`MergeHDR.merge`).
 final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
     private let frames: [MergeHDR.Frame]
     private let title: String
     private let notice: String?
+    /// The reference frame's EV when every frame has one, else 0: the fields
+    /// show each EV less it.
+    private let offset: Double
     private var fields: [NSTextField] = []
     /// Each field's text as the card opened; a field that still shows it
     /// keeps the frame's own EV, undisturbed by the two-decimal display.
     private var initial: [String] = []
+    /// "EVs estimated again on the aligned frames", made only when every
+    /// frame's EV was estimated.
+    private var estimateNote: NSTextField?
     private let align = NSButton(
         checkboxWithTitle: "Align the frames to the middle exposure", target: nil, action: nil)
     private let deghost = NSButton(
@@ -34,6 +51,9 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
         self.frames = frames
         self.title = title
         self.notice = notice
+        let evs = frames.compactMap(\.ev)
+        offset = evs.count == frames.count && !evs.isEmpty
+            ? evs[MergeHDR.referenceFrame(evs)] : 0
         super.init()
     }
 
@@ -42,8 +62,9 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
         MergeHDRSheetController(frames: frames, title: title, notice: notice).present()
     }
 
-    private static func text(_ ev: Double?) -> String {
-        ev.map { String(format: "%.2f", $0) } ?? ""
+    /// A field's text: the EV on the card's scale, or empty when unknown.
+    private func text(_ ev: Double?) -> String {
+        ev.map { MergeHDR.evText($0 - offset) } ?? ""
     }
 
     private static func sourceText(_ source: MergeHDR.EVSource) -> String {
@@ -72,7 +93,7 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
             let field = NSTextField()
             DSField.style(field)
             field.alignment = .right
-            field.stringValue = Self.text(frame.ev)
+            field.stringValue = text(frame.ev)
             field.placeholderString = "EV"
             field.delegate = self
             field.widthAnchor.constraint(equalToConstant: 72).isActive = true
@@ -95,6 +116,15 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
         deghost.state = .off
         deghost.setAccessibilityIdentifier("merge-hdr-deghost")
         rows.append(align)
+        if frames.allSatisfy({ $0.source == .estimated }) {
+            let note = NSTextField(
+                labelWithString: "With Align on, the EVs are estimated again on the aligned frames.")
+            note.font = DS.sans(11)
+            note.textColor = DS.textMuted
+            note.setAccessibilityIdentifier("merge-hdr-estimate-note")
+            estimateNote = note
+            rows.append(note)
+        }
         rows.append(deghost)
         let content = NSStackView(views: rows)
         content.orientation = .vertical
@@ -112,9 +142,9 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
             card: makeSheetView(
                 title: title,
                 hint: "Each frame is one exposure of the same scene. EV is its exposure in "
-                    + "stops; only the differences between frames matter, and a larger number "
-                    + "is a brighter frame. The result opens as a new 32-bit float document on "
-                    + "the middle exposure's scale.",
+                    + "stops from the middle exposure; only the differences between frames "
+                    + "matter, and a larger number is a brighter frame. The result opens as a "
+                    + "new 32-bit float document on the middle exposure's scale.",
                 content: content, buttonRow: makeButtonRow(cancel: cancel, apply: merge),
                 width: 500))
         guard modal?.runModal() == .OK else { return nil }
@@ -138,6 +168,8 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
         refreshMergeButton()
+        // The test `mergeClicked` uses for an untouched field.
+        estimateNote?.isHidden = zip(fields, initial).contains { $0.stringValue != $1 }
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
@@ -156,11 +188,12 @@ final class MergeHDRSheetController: NSObject, NSTextFieldDelegate {
         var evs: [Double] = []
         var edited = false
         for (index, frame) in frames.enumerated() {
-            // An untouched field keeps the frame's own value at full precision.
+            // An untouched field keeps the frame's own value at full precision;
+            // an edited one is on the card's scale and gets the offset back.
             if let own = frame.ev, fields[index].stringValue == initial[index] {
                 evs.append(own)
             } else {
-                evs.append(values[index])
+                evs.append(values[index] + offset)
                 edited = true
             }
         }

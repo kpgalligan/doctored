@@ -43,6 +43,9 @@ final class AutoAlignSheetController: NSViewController {
             let name = projections.indices.contains(button.tag)
                 ? projections[button.tag].projectionName : "projection"
             button.identifier = NSUserInterfaceItemIdentifier("auto-align-\(name)")
+            if projections.indices.contains(button.tag) {
+                button.toolTip = projections[button.tag].toolTip
+            }
         }
         projectionButtons.first?.state = .on
         let stack = NSStackView(views: projectionButtons)
@@ -53,9 +56,15 @@ final class AutoAlignSheetController: NSViewController {
         vignetteBox.font = DS.sans(13)
         vignetteBox.state = .off
         vignetteBox.identifier = NSUserInterfaceItemIdentifier("auto-align-vignette")
+        vignetteBox.toolTip = "Evens out the darkening toward each layer's corners. With Auto or "
+            + "Perspective the layers are then reprojected onto a sphere; Collage and Reposition "
+            + "ignore it."
         distortionBox.font = DS.sans(13)
         distortionBox.state = .off
         distortionBox.identifier = NSUserInterfaceItemIdentifier("auto-align-distortion")
+        distortionBox.toolTip = "Undoes the lens's barrel or pincushion distortion. With Auto or "
+            + "Perspective the layers are then reprojected onto a sphere; Collage and Reposition "
+            + "correct it within each layer's own frame."
 
         let lenses = NSStackView(views: [vignetteBox, distortionBox])
         lenses.orientation = .vertical
@@ -75,12 +84,8 @@ final class AutoAlignSheetController: NSViewController {
         applyButton.identifier = NSUserInterfaceItemIdentifier("auto-align-apply")
         view = makeSheetView(
             title: AutoAlign.title,
-            hint: "The bottom selected layer (or the one position-locked layer) stays put, and "
-                + "the canvas grows to hold the rest. Cylindrical and Spherical reproject every "
-                + "layer, the reference too, and fit the canvas to them. Vignette Removal and "
-                + "Geometric Distortion reproject Auto and Perspective onto a sphere; Collage and "
-                + "Reposition ignore Vignette Removal and correct Geometric Distortion within "
-                + "each layer's own frame.",
+            hint: "The bottom selected layer (or the one position-locked layer) stays put, the "
+                + "others move onto it, and the canvas grows to hold them.",
             content: grid,
             buttonRow: makeButtonRow(cancel: cancelButton, apply: applyButton))
     }

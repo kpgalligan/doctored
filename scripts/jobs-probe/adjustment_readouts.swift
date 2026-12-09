@@ -92,7 +92,7 @@ private let readoutsRoutedFiles: [(String, Int)] = [
 ]
 
 /// "readout number": `readoutNumber` over a table of values around zero at each precision and
-/// sign mode; no `app/Sources` file but `MergeHDR.swift` formats a signed printf readout; and
+/// sign mode; no `app/Sources` file formats a signed printf readout; and
 /// every routed file outside the sheets "signed readout zero" opens calls `readoutNumber(` at
 /// least as often as its table row says.
 func verifyReadoutNumber() throws {
@@ -128,7 +128,7 @@ func verifyReadoutNumber() throws {
         let text = try String(contentsOf: file, encoding: .utf8)
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
             let range = NSRange(line.startIndex..., in: line)
-            if name != "MergeHDR", signed.firstMatch(in: line, range: range) != nil {
+            if signed.firstMatch(in: line, range: range) != nil {
                 hits.append("\(file.lastPathComponent):\(index + 1)")
             }
             if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
@@ -136,17 +136,16 @@ func verifyReadoutNumber() throws {
             }
         }
     }
-    print("INFO: readout number: \(files.count) files scanned; signed printf readouts outside "
-        + "MergeHDR.swift: \(hits.isEmpty ? "none" : hits.joined(separator: ", "))")
-    findings.check(hits.isEmpty, "signed printf readouts outside MergeHDR.swift: "
-                   + hits.joined(separator: ", "))
+    print("INFO: readout number: \(files.count) files scanned; signed printf readouts: "
+        + "\(hits.isEmpty ? "none" : hits.joined(separator: ", "))")
+    findings.check(hits.isEmpty, "signed printf readouts: " + hits.joined(separator: ", "))
     let short = readoutsRoutedFiles.filter { (counts[$0.0] ?? 0) < $0.1 }
         .map { "\($0.0) \(counts[$0.0] ?? 0) of \($0.1)" }
     findings.check(short.isEmpty, "routed files under their readoutNumber( count: "
                    + short.joined(separator: ", "))
     try findings.finish()
     print("PASS: readout number — \(table.count) values around zero read as their table says; no "
-        + "signed printf readout outside MergeHDR.swift; the \(readoutsRoutedFiles.count) routed "
+        + "signed printf readout in app/Sources; the \(readoutsRoutedFiles.count) routed "
         + "files each call readoutNumber( at least as often as their readouts")
 }
 

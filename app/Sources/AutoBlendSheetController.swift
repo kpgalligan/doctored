@@ -29,7 +29,12 @@ final class AutoBlendSheetController: NSViewController {
 
     override func loadView() {
         methodPopUp.addItems(withTitles: AutoBlend.Method.allCases.map(\.title))
+        for (item, method) in zip(methodPopUp.itemArray, AutoBlend.Method.allCases) {
+            item.toolTip = method.toolTip
+        }
         methodPopUp.selectItem(at: 0)
+        // The chosen method's tooltip, refreshed in `methodChanged`.
+        methodPopUp.toolTip = selectedMethod.toolTip
         methodPopUp.font = DS.sans(13)
         methodPopUp.identifier = NSUserInterfaceItemIdentifier("auto-blend-method")
         methodPopUp.target = self
@@ -37,12 +42,18 @@ final class AutoBlendSheetController: NSViewController {
         seamlessButton.state = .on
         seamlessButton.font = DS.sans(13)
         seamlessButton.identifier = NSUserInterfaceItemIdentifier("auto-blend-seamless")
+        seamlessButton.toolTip = "Matches the layers' tones and colours; Panorama blends across "
+            + "the seams and Stack Images adds one merged layer."
         alignButton.state = .off
         alignButton.font = DS.sans(13)
         alignButton.identifier = NSUserInterfaceItemIdentifier("auto-blend-align")
+        alignButton.toolTip = "Registers the layers to one another, as Auto-Align does, before "
+            + "they are compared."
         fillButton.state = .off
         fillButton.font = DS.sans(13)
         fillButton.identifier = NSUserInterfaceItemIdentifier("auto-blend-fill")
+        fillButton.toolTip = "Panorama only: adds the blended picture as one layer, "
+            + "“\(AutoBlendFill.layerName)”, with its empty corners filled."
         updateFillEnabled()
         let options = NSStackView(views: [seamlessButton, alignButton, fillButton])
         options.orientation = .vertical
@@ -65,12 +76,8 @@ final class AutoBlendSheetController: NSViewController {
         applyButton.identifier = NSUserInterfaceItemIdentifier("auto-blend-apply")
         view = makeSheetView(
             title: AutoBlend.title,
-            hint: "Panorama gives each selected layer a mask revealing its side of a seam "
-                + "through each overlap; Stack Images, where it is sharpest. Seamless Tones and "
-                + "Colours matches the layers' tones and blends across the seams (Panorama) or "
-                + "adds a merged layer (Stack Images); Align first registers the layers to one "
-                + "another before they are compared. Content-Aware Fill Transparent Areas "
-                + "(Panorama) adds the picture as one layer with its empty corners filled.",
+            hint: "Each selected layer gets a layer mask that shows the part of it the blended "
+                + "picture uses.",
             content: grid,
             buttonRow: makeButtonRow(cancel: cancelButton, apply: applyButton))
     }
@@ -87,6 +94,7 @@ final class AutoBlendSheetController: NSViewController {
     }
 
     @objc private func methodChanged(_ sender: Any?) {
+        methodPopUp.toolTip = selectedMethod.toolTip
         updateFillEnabled()
     }
 

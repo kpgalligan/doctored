@@ -854,7 +854,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+StrictNumbers.swift` — `refuseNullOrBooleanNumbers`: the v1 handlers refuse JSON null or a boolean where they read a number, naming the key.
 - `LoadFilesIntoStack.swift` / `AppDelegate+LoadFilesIntoStack.swift` — File ▸ Load Files into Stack…: `StackLoad` (probe, plan, build), `makeStack`, `openStack`.
 - `AutoAlign.swift` / `EditorViewController+AutoAlign.swift` — Edit ▸ Auto-Align Layers…: `Homography`, Vision registration, `AutoAlignWork`'s job, the union canvas.
-- `AutoAlignProjection.swift` — the six projections: titles, MCP names, `reprojects`, Collage's `similarityFit`, Reposition's `translationFit`, and their pairwise closed forms.
+- `AutoAlignProjection.swift` — the six projections: titles, tooltips, MCP names, `reprojects`, Collage's `similarityFit`, Reposition's `translationFit`, and their pairwise closed forms.
 - `AutoAlignReprojection.swift` — Cylindrical and Spherical: `AutoAlignSphere` (focal, rotations), the sentences, `reprojectedDocument`.
 - `AutoAlignSheetController.swift` — Auto-Align Layers… dialog: the projection radios, the Vignette Removal and Geometric Distortion checkboxes, Apply → `commitAutoAlign`.
 - `AutoAlignVignette.swift` — Vignette Removal: `VignetteFit`, `surface(for:vignette:distortion:)`, the request, `AutoAlignWork`'s plan and step.

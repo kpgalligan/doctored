@@ -21,7 +21,7 @@ extension EditorViewController {
                 frames: prepared.frames, title: "Merge Layers to HDR", notice: prepared.notice)
             else { return }
             let outcome = try MergeHDR.merge(consume prepared, options: options)
-            try ImageDocument.openMergedHDR(outcome, name: nil)
+            try ImageDocument.openMergedHDR(outcome, name: nil, source: document)
             MergeHDR.report(outcome)
         } catch is JobCancelled {
             SessionCommitRefusal.note(JobCancelled.message)

@@ -42,6 +42,9 @@ delivery on the existing Actions/Batch infrastructure. Everything had to ride [1
 - **Contact sheets are 8-bit sRGB, 72 ppi, no packets** (a proof; one destination space shows P3 and sRGB sources
   honestly). `bit_depth: 16` refuses (`ContactSheet.bitDepthRefusal`) before any cell is built.
 - **Captions are host-rendered bitmaps**; the core places/clips but rasterizes no text.
+- **The sheet document's title** (2026-12-09): "<base> Contact Sheet" for one document's sheet, always, so a
+  sheet of a sheet never repeats its source's title; "Contact Sheet" from `contact_sheet_from_sources`. The
+  caller passes it to `ContactSheet.deliver`; an export's file name still comes from the base and the pattern.
 - **Policy library** = the export-preset contract: 64 × 4 KiB, `DR_METADATA_POLICIES_DIR`, digest filenames,
   `flock`, atomic publication; stamp strings ≤ 512 chars, no control chars, at least one field. Library writes are
   preferences — outside Undo, never Action steps.

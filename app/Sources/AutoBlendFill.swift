@@ -5,9 +5,10 @@ import AppKit
 // coverage, `genExpandCoverage` (65535 − the composite's alpha) — is filled by the one
 // Content-Aware Fill (`ContentAwareFillWork`, with the core's `fill_transparent` pad so the fill
 // shows where the layer was transparent). take2's F is F-MERGED: the fill adds ONE layer
-// above the frames, opaque over the whole canvas, named "<top frame> (merged)", and leaves the
-// frames and their masks as they were. So the visible picture is stamped above the top frame
-// under that name and filled in place. Runs on the job's worker (`AutoBlendWork.wait`).
+// above the frames, opaque over the whole canvas, named "Panorama" for the whole picture it
+// holds, and leaves the frames and their masks as they were. So the visible picture is stamped
+// above the top frame under that name and filled in place. Runs on the job's worker
+// (`AutoBlendWork.wait`).
 
 /// The fill stage of Auto-Blend's Panorama.
 enum AutoBlendFill {
@@ -18,11 +19,9 @@ enum AutoBlendFill {
     /// take2's F: F-MERGED.
     static let placement: Placement = .merged
 
-    /// take2's N: the layer is named after the top frame ("right (merged)", and
-    /// "b (merged)" in its selftest).
-    static func layerName(top: String) -> String {
-        "\(top) (merged)"
-    }
+    /// The filled layer's name: it holds the whole blended picture, not one frame, so it is
+    /// named for what it is rather than after the top frame.
+    static let layerName = "Panorama"
 
     /// The whole call's refusal when the fill cannot run: the core's own sentence, then the way
     /// out (the sentences of the fill's caps advise selecting less, which a panorama cannot do).
@@ -44,9 +43,9 @@ enum AutoBlendFill {
 
     /// Fills `doc`'s transparent area (worker thread; `doc` is the job's own blended document).
     /// The target is `mergedLayer` when there is one, else the visible picture stamped above
-    /// `top`. Each stage sets its own scratch limit: the coverage the working limit (the op
-    /// admits its own plan against `budget`), the fill its own plan once admitted. A cancel
-    /// throws `JobCancelled`; any other failure throws `refusalMessage`.
+    /// `top` as `layerName`. Each stage sets its own scratch limit: the coverage the working
+    /// limit (the op admits its own plan against `budget`), the fill its own plan once admitted.
+    /// A cancel throws `JobCancelled`; any other failure throws `refusalMessage`.
     static func run(_ doc: RasterDocument, top: Int, mergedLayer: Int?,
                     budget: (limit: UInt64, other: UInt64), control: RasterJobControl) throws
         -> (document: RasterDocument, filled: Filled, planBytes: UInt64)
@@ -72,7 +71,7 @@ enum AutoBlendFill {
             if let mergedLayer {
                 target = (doc, mergedLayer)
             } else {
-                let name = layerName(top: doc.layerInfo(top)?.name ?? "Layer \(top)")
+                let name = layerName
                 guard let stamped = try doc.stampVisible(above: top, name: name) else {
                     throw DoctoredCoreError(message: "the picture could not be stamped.")
                 }

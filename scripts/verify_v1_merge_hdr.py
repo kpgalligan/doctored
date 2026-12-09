@@ -32,16 +32,31 @@ CASES
   `ev_source` is `exif` and its `ev` is log2(t * ISO / (100 * N^2)); the
   reference is the middle frame; the radiance bound.
 - ESTIMATED: the same frames as PNGs. `ev_source` is `estimated` and each EV is
-  within 0.1 of the truth relative to the first frame.
-- GIVEN: the PNGs with `evs`: `ev_source` is `given`, the 8-bit radiance bound.
+  within 0.1 of the truth relative to the first frame. The new document is
+  titled after the first file, "png -4 HDR".
+- GIVEN: the PNGs with `evs`: `ev_source` is `given`, the 8-bit radiance bound,
+  and `name` titles the document.
 - NO SHARED EXPOSURE: two PNG frames 8 EV apart with no `evs` are refused with
   the estimate's sentence and open nothing; with `evs: [0, 8]` they merge.
-- IDENTICAL EXPOSURES: one frame under two names is refused, naming both;
-  with `evs` it merges.
+- IDENTICAL EXPOSURES: one frame under two names is refused, naming both, its
+  EVs on the card's scale ("(EV 0.00 and 0.00)"); with `evs` it merges. Two
+  TIFFs whose EXIF both read EV -12 are refused with the same "(EV 0.00 and
+  0.00)".
 - ALIGNMENT: a textured picture (the stack drive's value noise, radiance
   0.01 * 20^v) at -2, 0, +2, each frame sampled at a known whole-pixel shift.
   Every frame is `used`, the two outer frames are `aligned`, the middle one is
-  the `reference`, and the alignment bound holds.
+  the `reference`, the given EVs come back as given with
+  `estimated_after_alignment` false, and the alignment bound holds.
+- ESTIMATED AFTER ALIGNMENT: the same shifted frames with no `evs`. With
+  `align: false` the estimate, taken on the frames as they are, puts some EV
+  more than 0.1 from the truth relative to the reference, and
+  `estimated_after_alignment` is false; with Align (the default) every frame is
+  `estimated`, `estimated_after_alignment` is true, frame 0's EV is 0 and every
+  EV relative to the reference is within 0.1 of the truth. The same through
+  `merge_layers_to_hdr` on a `load_files_into_stack` of them.
+- EXIF WITH ALIGNMENT: the shifted frames as TIFFs with EXIF: with Align, every
+  `ev_source` is `exif` with its EXIF EV, and `estimated_after_alignment` is
+  false.
 - ANOTHER PICTURE: a third frame of a different picture is left out by name
   with a reason and the other two merge.
 - TOO FEW FRAMES: two frames of which one is left out are refused, naming it,
@@ -52,9 +67,10 @@ CASES
   frame's patch shows through.
 - MERGE LAYERS at 8 and 16 bits: the bracket as a stack
   (`load_files_into_stack`), then `merge_layers_to_hdr` in a caller's order
-  with `evs`: the radiance bound, and the source's history cursor, its sampled
-  pixels and its layer rows are what they were. Without `evs` the layers'
-  EVs are `estimated` within 0.1.
+  with `evs`: the radiance bound, the new document titled "<the source's
+  title> HDR", and the source's history cursor, its sampled pixels and its
+  layer rows are what they were. Without `evs` the layers' EVs are `estimated`
+  within 0.1.
 - FLOAT REFUSALS: a 32-bit float source document and a 32-bit float first
   file are refused and open nothing.
 - SAVE AND REOPEN: `save_copy` of a merged document as .rz, .exr, .hdr and
@@ -213,6 +229,8 @@ def author(folder):
     once('png +8.png', lambda p: png8(p, BRACKET, bracket_pixel(8, 255)))
     once('same a.png', lambda p: png8(p, BRACKET, bracket_pixel(0, 255)))
     once('same b.png', lambda p: png8(p, BRACKET, bracket_pixel(0, 255)))
+    once('same exif a.tif', lambda p: tiff(p, BRACKET, bracket_pixel(0, 255), 8, 0))
+    once('same exif b.tif', lambda p: tiff(p, BRACKET, bracket_pixel(0, 255), 8, 0))
 
     # The textured picture: radiance 0.01 * 20^v of the stack drive's noise.
     width, height = PICTURE
@@ -231,6 +249,8 @@ def author(folder):
     for shift, ev in zip(SHIFTS, PICTURE_EVS):
         once(f'picture {ev:+d}.png',
              lambda p, shift=shift, ev=ev: png8(p, PICTURE, texture(picture, shift, ev)))
+        once(f'picture exif {ev:+d}.tif',
+             lambda p, shift=shift, ev=ev: tiff(p, PICTURE, texture(picture, shift, ev), 8, ev))
     once('other +2.png', lambda p: png8(p, PICTURE, texture(other, (0, 0), 2, (3000, 2000))))
 
     def ghost_pixel(k, ev, full, patch=True):
@@ -339,8 +359,9 @@ def estimated_case(app, fixtures):
         off = abs((frame['ev'] - evs[0]) - (ev - BRACKET_EVS[0]))
         assert off <= EV_BOUND, f'{frame["name"]} is estimated {off:.3f} EV off, bound {EV_BOUND}'
     assert reply['reference'] == 1, reply
+    assert reply['document']['title'] == 'png -4 HDR', reply['document']
     close(app, document)
-    return dict(evs=evs)
+    return dict(evs=evs, title=reply['document']['title'])
 
 
 def given_case(app, fixtures):
@@ -378,8 +399,13 @@ def far_apart(app, fixtures):
 def identical(app, fixtures):
     names = ['same a', 'same b']
     refusal = refused_opening_nothing(
-        app, 'merge_to_hdr', 'same a', 'same b', 'the same exposure',
+        app, 'merge_to_hdr', 'same a', 'same b', 'the same exposure', '(EV 0.00 and 0.00)',
         paths=paths(fixtures, names), align=False)
+    # EXIF EVs are absolute (-12 here); the refusal prints them on the card's scale.
+    exif = refused_opening_nothing(
+        app, 'merge_to_hdr', 'same exif a', 'same exif b', 'the same exposure',
+        '(EV 0.00 and 0.00)', paths=paths(fixtures, ['same exif a', 'same exif b']),
+        align=False)
     reply = app.call('merge_to_hdr', paths=paths(fixtures, names), evs=[0, 0], align=False)
     document = check_merged(app, reply, names, fixtures, BRACKET, False)
     # Two copies of the EV 0 frame at equal EVs merge to that frame's radiance
@@ -388,7 +414,7 @@ def identical(app, fixtures):
     got, want = sample(app, document, x, 4), radiance(x)
     assert abs(got[0] - want) / want <= BOUND[8], (got, want)
     close(app, document)
-    return dict(refusal=refusal)
+    return dict(refusal=refusal, exif_refusal=exif)
 
 
 def picture_names():
@@ -419,12 +445,73 @@ def alignment(app, fixtures, picture):
     assert [frame['alignment'] for frame in reply['frames']] == [
         'aligned', 'reference', 'aligned'], reply['frames']
     assert all(frame['used'] is True and 'reason' not in frame for frame in reply['frames'])
+    # Given EVs are never estimated again.
+    assert [frame['ev'] for frame in reply['frames']] == PICTURE_EVS, reply['frames']
+    assert reply['estimated_after_alignment'] is False, reply
     after = picture_error(app, document, picture)
     assert after < before / 2, (f'mean |ln(merged / R)| was {before:.4f} unaligned and is '
                                 f'{after:.4f} aligned; it must fall below half')
     close(app, document)
     return dict(mean_unaligned=round(before, 4), mean_aligned=round(after, 4),
                 plan_bytes=reply['working_memory_plan_bytes'])
+
+
+def relative_evs(reply):
+    """Each frame's EV less the reference frame's, in frame order, and the
+    truth's, from PICTURE_EVS by frame position."""
+    frames = reply['frames']
+    position = [frame['index'] for frame in frames].index(reply['reference'])
+    got = [frame['ev'] - frames[position]['ev'] for frame in frames]
+    want = [ev - PICTURE_EVS[position] for ev in PICTURE_EVS]
+    return got, want
+
+
+def estimated_after_alignment(app, fixtures):
+    names = picture_names()
+    plain = app.call('merge_to_hdr', paths=paths(fixtures, names), align=False)
+    unaligned = check_merged(app, plain, names, fixtures, PICTURE, False)
+    assert [frame['ev_source'] for frame in plain['frames']] == ['estimated'] * 3, plain['frames']
+    got, want = relative_evs(plain)
+    off = max(abs(a - b) for a, b in zip(got, want))
+    # The fixture must discriminate: the estimate on the shifted frames is off.
+    assert off > EV_BOUND, f'the unaligned estimate is only {off:.3f} EV off: {got}'
+    assert plain['estimated_after_alignment'] is False, plain
+    close(app, unaligned)
+    seen = dict(unaligned=[round(ev, 3) for ev in got])
+
+    def check_aligned(reply, what):
+        assert all(frame['ev_source'] == 'estimated' for frame in reply['frames']), reply['frames']
+        assert reply['estimated_after_alignment'] is True, reply
+        assert reply['frames'][0]['ev'] == 0, reply['frames'][0]
+        got, want = relative_evs(reply)
+        worst = max(abs(a - b) for a, b in zip(got, want))
+        assert worst <= EV_BOUND, f'{what}: aligned EVs {got} are {worst:.3f} EV off'
+        seen[what] = [round(ev, 3) for ev in got]
+
+    reply = app.call('merge_to_hdr', paths=paths(fixtures, names))
+    document = check_merged(app, reply, names, fixtures, PICTURE, True)
+    check_aligned(reply, 'merge_to_hdr')
+    close(app, document)
+    stack = app.call('load_files_into_stack', paths=paths(fixtures, names))
+    source = stack['document']['id']
+    layered = app.call('merge_layers_to_hdr', document_id=source, layers=[0, 1, 2])
+    assert layered['ok'] is True and layered['aligned'] is True, layered
+    check_aligned(layered, 'merge_layers_to_hdr')
+    close(app, layered['document']['id'])
+    close(app, source)
+    return seen
+
+
+def exif_with_alignment(app, fixtures):
+    names = [f'picture exif {ev:+d}' for ev in PICTURE_EVS]
+    reply = app.call('merge_to_hdr', paths=paths(fixtures, names))
+    document = check_merged(app, reply, names, fixtures, PICTURE, True)
+    for frame, ev in zip(reply['frames'], PICTURE_EVS):
+        assert frame['ev_source'] == 'exif', frame
+        assert abs(frame['ev'] - exif_ev(ev)) <= 1e-9, (frame['ev'], exif_ev(ev))
+    assert reply['estimated_after_alignment'] is False, reply
+    close(app, document)
+    return dict(evs=[frame['ev'] for frame in reply['frames']])
 
 
 def another_picture(app, fixtures):
@@ -514,6 +601,8 @@ def merge_layers(app, fixtures, bits):
     assert all(frame['ev_source'] == 'given' and 'path' not in frame for frame in reply['frames'])
     assert reply['reference'] == 1, 'the reference is the EV 0 layer'
     assert reply['source_document']['id'] == source, reply['source_document']
+    assert reply['document']['title'] == reply['source_document']['title'] + ' HDR', (
+        reply['document'], reply['source_document'])
     document = reply['document']['id']
     assert document != source and documents(app) == sorted(before + [document])
     assert reply['document']['precision'] == 'rgba32_float', reply['document']
@@ -650,6 +739,8 @@ def main():
         run('no shared exposure', lambda: far_apart(app, fixtures))
         run('identical exposures', lambda: identical(app, fixtures))
         run('alignment', lambda: alignment(app, fixtures, picture))
+        run('estimated after alignment', lambda: estimated_after_alignment(app, fixtures))
+        run('exif with alignment', lambda: exif_with_alignment(app, fixtures))
         run('another picture', lambda: another_picture(app, fixtures))
         run('too few frames', lambda: too_few(app, fixtures))
         run('ghosts 8-bit', lambda: ghosts(app, fixtures, 8))

@@ -59,7 +59,7 @@ CASES
   `fill: true` with `stack_images`; `fill: "maybe"`.
 - FILL at 8, 16 and 32 bits: the grey crops, `seamless: false`, `fill: true`:
   `fill.covered_pixels`, the layer count one more with the new layer at
-  `fill.layer` named "grey-b (merged)" and the active, only selected layer
+  `fill.layer` named "Panorama" and the active, only selected layer
   (the reply's `document` and `get_document`), the fill bounds, the frames' raw
   samples unchanged, ONE history step, and `undo` gives back the layer count
   and the selection.
@@ -376,7 +376,7 @@ def fill_flat(app, paths, depth):
                              reply['document']['selected_layers']), filled),
                   ('after', selection(app, document), filled)]
     listed = rows(app, document)
-    assert listed[fill['layer']]['name'] == 'grey-b (merged)', listed[fill['layer']]
+    assert listed[fill['layer']]['name'] == 'Panorama', listed[fill['layer']]
     assert cursor(app, document) == start + 1, 'one history step'
     tolerance = FILL_CODES[depth]
     worst = 0

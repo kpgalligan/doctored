@@ -922,7 +922,7 @@ The design record behind each area is in the repository's
   Layers… blends the selected raster layers as a Panorama (each gets a mask
   along a least-visible seam, with Seamless tones matching the frames, and
   Content-Aware Fill Transparent Areas, MCP `fill`, stamps a
-  "&lt;top frame> (merged)" layer above them and fills its transparent corners
+  "Panorama" layer above them and fills its transparent corners
   through Content-Aware Fill in the same undo step) or
   focus-stacks them with Stack Images (each gets a mask revealing where it is
   sharpest, optionally with one seamless merged layer above them),

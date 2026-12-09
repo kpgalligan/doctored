@@ -175,7 +175,8 @@ extension AgentServer {
             let cells = try ContactSheet.cells(source)
             let (sheet, planBytes) = try ContactSheet.compose(cells, layout: layout)
             let outcome = try ContactSheet.deliver(sheet, output: output,
-                                                   baseName: "Contact Sheet", date: Date())
+                                                   baseName: "Contact Sheet",
+                                                   title: "Contact Sheet", date: Date())
             var result = sheetResult(ContactSheetOutcome(
                 document: outcome.document, url: outcome.url, result: outcome.result,
                 cells: cells.count, width: outcome.width, height: outcome.height,
