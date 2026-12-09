@@ -24,12 +24,15 @@ centred on the horizon's left end (`view`), and Zoom to Fit shows the whole phot
 
 Checked over MCP and in demo runs in a background instance of the Release app, 2026-12-06:
 the 30 px heal along the boat takes 0.10 s and leaves the horizon clean; a heal stroke that
-stopped short of the boat's wake left a white fleck, so the stroke runs past both ends (the
-canvas's 20 % smoothing pulls a stroke's end in). Cloning from the right (the haze there is
-about 7 levels lighter, and a lighter column of haze stands right of the ferry) left a pale
-patch; from the left, the headland carries on behind where the ferry was and the horizon stays
-straight. The clone (80 px, hardness 40, the source 218 px left of the stroke's first point,
-so its copy stops short of the ferry's bow) takes 0.22 s.
+stopped short of the boat's wake left a white fleck, so the stroke runs past both ends. Smoothing
+is not the reason: a canvas stroke ends on its release point at 20 % and at 0 %. A stroke that
+ends half way along the boat raises the water there a few pixels above the horizon, on the canvas
+and over MCP alike, and a stroke along the boat's whole length raises it less, with a soft edge
+(both replayed 2026-12-08). Cloning from the right (the haze there is about 7 levels
+lighter, and a lighter column of haze stands right of the ferry) left a pale patch; from the left,
+the headland carries on behind where the ferry was and the horizon stays straight. The clone
+(80 px, hardness 40, the source 218 px left of the stroke's first point, so its copy stops short
+of the ferry's bow) takes 0.22 s.
 """
 
 SIZE = 1000

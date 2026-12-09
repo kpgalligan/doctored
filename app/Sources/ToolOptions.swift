@@ -188,6 +188,8 @@ struct PaintToolOptions: Codable, Equatable {
     var sourceFlipX: Bool?
     var sourceFlipY: Bool?
     var sourceOverlay: Bool?
+    /// The source overlay's strength in percent; nil is 50.
+    var sourceOverlayOpacity: Double?
     /// nil in blobs saved before the tip options went live — those carry
     /// the redesign's DISABLED placeholder values (spacing 10), which no
     /// user could have chosen and the pipeline never honored. Decoding nil

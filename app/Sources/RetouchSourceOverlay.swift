@@ -38,4 +38,11 @@ extension EditorViewController {
         retouchSourceOverlay = RetouchSourceOverlay(source: source, layer: layer, choice: choice, image: image)
         return image
     }
+
+    /// The alpha the canvas draws that image at inside `tool`'s brush: its Overlay opacity, 50 %
+    /// when unset.
+    static func sourceOverlayAlpha(for tool: EditorTool) -> CGFloat {
+        let percent = retouchOptions(for: tool)?.sourceOverlayOpacity ?? 50
+        return CGFloat(min(max(percent / 100, 0.1), 1))
+    }
 }

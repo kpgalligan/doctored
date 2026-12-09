@@ -5,7 +5,8 @@ import Foundation
 // model (MI-GAN 512 Places2, `ModelCatalog`'s "inpaint" entry) on a square crop around it at the
 // model's native 512², and the core composites the fill back at 8 and 16 bits
 // (`DoctoredCore+RemoveModel.swift`, `remove_model.rs`). Content-Aware stays the other Mode.
-// Core ML runs only inside the job's worker, between the core's input and apply.
+// Core ML runs only inside the job's worker, between the core's input and apply; the model one
+// job loads is kept for the next.
 
 /// The Remove tool's engine.
 enum RemoveMode: String, Codable, CaseIterable {
@@ -23,13 +24,19 @@ struct RemoveToolOptions: Codable, Equatable {
     var removeAfterEachStroke = true
 }
 
-/// The worker's crop, read on main by the job's completion.
-private final class RemoveCropBox {
+/// The worker's crop and the model it loaded (nil when it ran the kept one), read on main by the
+/// job's completion.
+private final class RemoveWorkerBox {
     private let lock = NSLock()
-    private var value: [Int]?
+    private var cropValue: [Int]?
+    private var modelValue: MLModel?
     var crop: [Int]? {
-        get { lock.lock(); defer { lock.unlock() }; return value }
-        set { lock.lock(); value = newValue; lock.unlock() }
+        get { lock.lock(); defer { lock.unlock() }; return cropValue }
+        set { lock.lock(); cropValue = newValue; lock.unlock() }
+    }
+    var model: MLModel? {
+        get { lock.lock(); defer { lock.unlock() }; return modelValue }
+        set { lock.lock(); modelValue = newValue; lock.unlock() }
     }
 }
 
@@ -41,6 +48,36 @@ enum RemoveModelRun {
     /// `inferenceBytes`: the stroke's u8 bitmap (1) and its u16 coverage (2). The record is on
     /// `ModelCatalog`'s comment.
     static let hostBytesPerPixel: UInt64 = 3
+
+    /// The last job's model, kept loaded for the next job on the same compiled package
+    /// (`ObjectFinder.decoders`' rule). Main thread only: read before a job starts and written
+    /// when it ends, never from the worker.
+    private static var kept: (compiled: URL, model: MLModel)?
+    /// How many jobs loaded the model since launch.
+    private(set) static var modelLoads = 0
+    static var keepsModel: Bool { kept != nil }
+    /// Settings ▸ Models deletes and replaces models. Registered with the first model kept.
+    private static let storeObserver = NotificationCenter.default.addObserver(
+        forName: ModelStore.didChange, object: nil, queue: nil) { _ in dropReplacedModel() }
+
+    /// Drops the kept model unless the store still answers with its compiled package.
+    private static func dropReplacedModel() {
+        if let current = kept, ModelGate.ready(capability)?.compiled != current.compiled { kept = nil }
+    }
+
+    /// A job's end: counts and keeps the model it loaded. After a failure none is kept, so the
+    /// next job loads it again.
+    private static func settleModel(loaded: MLModel?, compiled: URL, after job: DocumentJob) {
+        if loaded != nil { modelLoads += 1 }
+        if job.state == "failed" {
+            kept = nil
+        } else if let loaded {
+            kept = (compiled, loaded)
+            _ = storeObserver
+            // The store may have changed while the job ran.
+            dropReplacedModel()
+        }
+    }
 
     /// Why the model cannot run on `doc`, nil when it can: a 32-bit or CMYK document. Both keep
     /// refusing by name, and Content-Aware runs there.
@@ -68,8 +105,7 @@ enum RemoveModelRun {
     /// One prediction: `image` (`3·side²`, channel-major RGB 0…1) and `mask` (`side²`, 1 =
     /// remove) as the package's `image` and `mask` multi-arrays, its `filled` output read back
     /// as a plane. Worker thread only.
-    static func predict(image: [Float], mask: [Float], compiled: URL) throws -> ModelPlane {
-        let model = try CoreMLRuntime.load(compiled)
+    static func predict(image: [Float], mask: [Float], model: MLModel) throws -> ModelPlane {
         let inputs = model.modelDescription.inputDescriptionsByName
         let expected: [NSNumber] = [1, 3, side, side].map { NSNumber(value: $0) }
         guard inputs["image"]?.multiArrayConstraint?.shape == expected,
@@ -115,10 +151,11 @@ enum RemoveModelRun {
 
     /// Starts the Model-mode job for the canvas-sized u16 `coverage`: the store's model
     /// (`ModelGate.notInstalled` when none is ready), the depth refusal, the plan admitted by
-    /// `DocumentJobs.start`, and a compute that runs the core's input, the prediction and the
-    /// core's apply, polling the cancel between the stages. `limit`/`other` are measured on main
-    /// before the job. The job's details carry `planned_bytes`, `model` and, once the worker has
-    /// run, `crop`; `RemoveStroke.start` adds `covered_pixels`.
+    /// `DocumentJobs.start`, and a compute that runs the core's input, the prediction (on the
+    /// kept model, else on one it loads) and the core's apply, polling the cancel between the
+    /// stages. `limit`/`other` are measured on main before the job. The job's details carry
+    /// `planned_bytes`, `model` and, once the worker has run, `crop`; `RemoveStroke.start` adds
+    /// `covered_pixels`.
     static func start(_ request: RemoveRequest, coverage: [UInt16], document: ImageDocument,
                       layer: Int, record: [ActionStep], showProgress: Bool) throws -> DocumentJob {
         guard let model = ModelGate.ready(capability) else {
@@ -138,7 +175,8 @@ enum RemoveModelRun {
         }
         let compiled = model.compiled
         let choice = request.choice
-        let box = RemoveCropBox()
+        let box = RemoveWorkerBox()
+        let keptModel = kept.flatMap { $0.compiled == compiled ? $0.model : nil }
         let job = try DocumentJobs.start(
             document: document, layer: layer, title: "Remove", scratch: planned, record: record,
             showProgress: showProgress, rasterizesTarget: !newLayer,
@@ -151,11 +189,19 @@ enum RemoveModelRun {
                 }
                 box.crop = input.crop
                 guard !control.isCancelled else { throw JobCancelled() }
-                // The load and prediction run outside the core (1.4 s for a launch's first, as
-                // Core ML loads the package): the panel names them, not the core's last stage.
+                // The prediction, and the load before it when no model is kept (1.4 s in all for a
+                // launch's first job), run outside the core: the panel names them, not the core's
+                // last stage.
                 control.hostStage = "Running the model…"
                 let plane = try autoreleasepool {
-                    try predict(image: input.image, mask: input.mask, compiled: compiled)
+                    let network: MLModel
+                    if let keptModel {
+                        network = keptModel
+                    } else {
+                        network = try CoreMLRuntime.load(compiled)
+                        box.model = network
+                    }
+                    return try predict(image: input.image, mask: input.mask, model: network)
                 }
                 control.hostStage = nil
                 guard !control.isCancelled else { throw JobCancelled() }
@@ -169,6 +215,7 @@ enum RemoveModelRun {
         job.details["model"] = "\(model.entry.id) @ \(model.entry.version)"
         job.completion = { finished in
             if let crop = box.crop { finished.details["crop"] = crop }
+            settleModel(loaded: box.model, compiled: compiled, after: finished)
         }
         return job
     }

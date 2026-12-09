@@ -18,6 +18,12 @@ import AppKit
 /// With "Remove after each stroke" off the controller HOLDS each finished
 /// stroke here (`pending`): drawn with the live one until Apply runs them all
 /// as one job or Cancel, a tool change or a canvas resize discards them.
+///
+/// A started job's strokes, one or an Apply's, are the `running` set: marked,
+/// quieter than the held ones, until the job ends. A job that could not finish
+/// gives them back as held strokes. After a tool change the mark still lasts
+/// until the job ends, but nothing comes back; a canvas resize drops both sets
+/// at once.
 struct RemoveSession {
     /// The finished stroke: its centre line in canvas coordinates and the
     /// brush's width, latched at mouse-down.
@@ -29,26 +35,57 @@ struct RemoveSession {
     /// `remove_stroke` takes at most this many points, and a recorded stroke
     /// has to replay through it.
     static let maximumPoints = 10_000
-    /// At most this many strokes are held at once: `remove_stroke`'s `strokes` cap, so the
-    /// recorded step of an Apply replays through it.
+    /// At most this many strokes are held at once, counting the running ones, which a job may
+    /// give back: `remove_stroke`'s `strokes` cap, so the recorded step of an Apply replays
+    /// through it.
     static let maximumPendingStrokes = 64
 
     private var points: [CGPoint] = []
     private var size: CGFloat = 0
     /// The held strokes, oldest first.
     private(set) var pending: [Result] = []
+    /// The strokes of the job now filling them, oldest first.
+    private(set) var running: [Result] = []
+    /// The tool changed since `beginRun`, so `running` never comes back.
+    private var runningDropped = false
 
     var hasPending: Bool { !pending.isEmpty }
 
     /// Holds `stroke` until Apply or Cancel; false (nothing held) at the cap.
     mutating func hold(_ stroke: Result) -> Bool {
-        guard pending.count < Self.maximumPendingStrokes else { return false }
+        guard pending.count + running.count < Self.maximumPendingStrokes else { return false }
         pending.append(stroke)
         return true
     }
 
+    /// ✕ / Escape: the held strokes only.
     mutating func discardPending() {
         pending = []
+    }
+
+    /// A job has started on `strokes`. `held`: they are the held ones, which leave `pending`.
+    mutating func beginRun(_ strokes: [Result], held: Bool) {
+        if held { pending = [] }
+        running = strokes
+        runningDropped = false
+    }
+
+    /// The job has ended. `givingBack` holds its strokes again, before any held since it
+    /// started, unless the tool has changed.
+    mutating func endRun(givingBack: Bool) {
+        if givingBack, !runningDropped { pending = running + pending }
+        running = []
+        runningDropped = false
+    }
+
+    mutating func toolDidChange() {
+        pending = []
+        runningDropped = true
+    }
+
+    mutating func canvasDidResize() {
+        pending = []
+        running = []
     }
 
     mutating func mouseDown(_ point: CGPoint, size: CGFloat) {
@@ -79,7 +116,7 @@ struct RemoveSession {
         return result
     }
 
-    /// Ends the drag only: held strokes stay (`discardPending` drops them).
+    /// Ends the drag only: held and running strokes stay.
     mutating func cancel() {
         points = []
         size = 0
@@ -87,17 +124,23 @@ struct RemoveSession {
 
     /// The held strokes and the stroke so far, in the Spot Healing Brush's
     /// ghost colour (`ImageCanvasView+StrokeGhost.swift`): blue at half alpha
-    /// says "this is what will be replaced", not "this is paint". Every stroke
-    /// is drawn opaque inside ONE transparency layer composited at half alpha,
-    /// so a stroke that crosses itself or another does not darken. `context`
-    /// is in canvas coordinates, so a line is its `size` canvas px wide at any
-    /// zoom and `magnification` has nothing to correct.
+    /// says "this is what will be replaced", not "this is paint". The running
+    /// strokes are under them at a quarter. `context` is in canvas
+    /// coordinates, so a line is its `size` canvas px wide at any zoom and
+    /// `magnification` has nothing to correct.
     func draw(in context: CGContext, magnification: CGFloat) {
+        Self.draw(running, alpha: 0.25, in: context)
         var strokes = pending
         if !points.isEmpty, size > 0 { strokes.append(Result(points: points, size: size)) }
+        Self.draw(strokes, alpha: 0.5, in: context)
+    }
+
+    /// Every stroke is drawn opaque inside ONE transparency layer composited
+    /// at `alpha`, so a stroke that crosses itself or another does not darken.
+    private static func draw(_ strokes: [Result], alpha: CGFloat, in context: CGContext) {
         guard !strokes.isEmpty else { return }
         context.saveGState()
-        context.setAlpha(0.5)
+        context.setAlpha(alpha)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         context.setStrokeColor(NSColor.systemBlue.cgColor)
         for stroke in strokes where stroke.size > 0 {

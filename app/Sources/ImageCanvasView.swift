@@ -78,7 +78,7 @@ final class ImageCanvasView: NSView {
                 guideDrag = nil
                 rulerOriginDrag = nil
                 colorSamplerDrag = nil
-                removeSession.discardPending()
+                removeSession.canvasDidResize()
             }
             redEyeSession.cancel()
             textBoxSession.cancel()
@@ -393,7 +393,7 @@ final class ImageCanvasView: NSView {
             redEyeSession.cancel()
             textBoxSession.cancel()
             removeSession.cancel()
-            if tool != oldValue { removeSession.discardPending() }
+            if tool != oldValue { removeSession.toolDidChange() }
             gradientAnchor = nil
             gradientCurrent = nil
             if eyedropperDragActive { onEyedropperEnd?() }
@@ -539,6 +539,7 @@ final class ImageCanvasView: NSView {
             // A new source point starts a new alignment (see strokeAligned).
             cloneOffsetTool = nil
             alignedCloneGeometry = nil
+            if (cloneSource == nil) != (oldValue == nil) { onCloneSourceChange?() }
         }
     }
     var cloneSnapshot: CGImage?
@@ -701,6 +702,8 @@ final class ImageCanvasView: NSView {
     var onCommitStrokeOverlay: ((_ data: UnsafePointer<UInt8>, _ actionName: String) -> Void)?
     var onStrokeSourceImage: ((RetouchGeometry) -> CGImage?)?
     var onRetouchSourceOverlay: (() -> CGImage?)?
+    /// Fired when `cloneSource` becomes nil or stops being nil.
+    var onCloneSourceChange: (() -> Void)?
     /// Captured Patch source/options, requested at placement or drag start.
     /// The session owns it until commit/cancel; nil refuses the gesture.
     var onPatchCapture: (() -> PatchEditCapture?)?
@@ -1190,7 +1193,7 @@ final class ImageCanvasView: NSView {
                 context.addEllipse(in: CGRect(x: hoverPoint.x - brushSize / 2,
                     y: hoverPoint.y - brushSize / 2, width: brushSize, height: brushSize))
                 context.clip()
-                context.setAlpha(0.5)
+                context.setAlpha(EditorViewController.sourceOverlayAlpha(for: tool))
                 geometry.draw(overlay, in: context)
                 context.restoreGState()
             }

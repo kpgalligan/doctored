@@ -332,6 +332,7 @@ final class EditorViewController: NSViewController {
         }
         canvas.onStrokeSourceImage = { [weak self] in self?.strokeSourceImage($0) }
         canvas.onRetouchSourceOverlay = { [weak self] in self?.retouchSourceOverlayImage() }
+        canvas.onCloneSourceChange = { [weak self] in self?.updateStatus() }
         canvas.onSelectionGestureCapture = { [weak self] in self?.captureSelectionGesture() }
         canvas.onSelectionGestureCommit = { [weak self] in self?.finishSelectionGesture($0) }
         canvas.onObjectSelectionCommit = { [weak self] in self?.finishObjectSelection($0) }
@@ -1434,7 +1435,7 @@ final class EditorViewController: NSViewController {
         let maskSuffix = paintTarget.statusSuffix(in: document.doc)
         statusTool.text = meshWarpStatusText ?? (isTransforming
             ? transformStatusText
-            : currentTool.displayNameWithKey + maskSuffix)
+            : currentTool.displayNameWithKey + maskSuffix + cloneSourceStatusSuffix)
         updateZoomLabel()
     }
 

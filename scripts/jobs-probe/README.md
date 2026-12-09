@@ -1755,6 +1755,26 @@ to mark moved nodes, open on the first and draw its lattice until it closes, and
 on an Indexed document; and Puppet and Perspective Warp to keep Cancel and Commit in the bar, name
 themselves in the status bar and leave the rail with no current tool until they close.
 
+"remove running strokes" (`remove_accumulation.swift`) reads the mark `RemoveSession.draw` leaves in
+a clear bitmap, in nine sections with a document each, all but the last Content-Aware. One stroke
+and two held ones must stay marked below a held stroke's alpha while their job runs and be unmarked,
+as one undo step, once it completes. A rename under the job makes it stale: the strokes must be held
+again, before one held meanwhile, with one alert, and ✓ or the next stroke must then fill them. After
+a tool change, and back, the mark must last until the job ends and nothing be held; a canvas size
+change must unmark them at once; a cancel must drop them; a Model job on a store whose compiled
+folder is empty must fail and give its stroke back; and no stroke may be held beside 64 running ones.
+"remove kept model" copies the fixture store's MI-GAN (SKIP without it) and requires two canvas jobs
+and one `remove_stroke` to load the model once in all, and deleting it in the store to drop it.
+
+"output option labels", "clone source hint" and "source overlay opacity" (`retouch_feedback.swift`)
+require the output pop-up of Remove, the Clone Stamp and the healing brushes to read OUTPUT in the
+bar and Output in More, with Remove's ✓ and ✕ in the bar at 1280 pt; the status bar to read "Clone
+Stamp (S) · Option-click to set the source", and the Healing Brush's twin, until an Option-click sent
+to the canvas and again after a canvas resize, never under Spot Healing or in Quick Mask, with a
+plain press starting no stroke; and, with the source on one flat colour and the brush on another, the
+drawn brush centre to be midway between them with Overlay opacity unset and the source's colour at
+100 %, within 3 levels, for both tools.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

@@ -11,11 +11,11 @@ extension EditorViewController {
     /// Mouse-up of a Remove drag. With "Remove after each stroke" off the stroke is held
     /// (no guards, no job) and the bar's ✓ / ✕ refreshed; a stroke made with it on while
     /// strokes are held is held too and all of them apply together; otherwise the stroke
-    /// commits alone. The 65th held stroke beeps and is not held.
+    /// commits alone. The 65th held stroke, a running job's counted, beeps and is not held.
     func removeStrokeCommitted(_ result: RemoveSession.Result) {
         let eachStroke = ToolOptionsStore.shared.removeTool.removeAfterEachStroke
         guard !eachStroke || canvas.removeSession.hasPending else {
-            commitRemove([result])
+            commitRemove(result)
             return
         }
         guard canvas.removeSession.hold(result) else {
@@ -31,17 +31,16 @@ extension EditorViewController {
     }
 
     /// ✓ / Return: every held stroke as one job and one undo step. Any refusal keeps them all
-    /// held (and ✓ enabled), so fixing the cause and pressing ✓ again loses nothing.
+    /// held (and ✓ enabled), and a job that starts but cannot finish gives them back
+    /// (`removeJobEnded`), so fixing the cause and pressing ✓ again loses nothing.
     func applyPendingRemove() {
         guard canvas.removeSession.hasPending else { return }
-        if commitRemove(canvas.removeSession.pending) {
-            canvas.removeSession.discardPending()
-            canvas.needsDisplay = true
-        }
+        commitRemove(nil)
         optionsBar.refreshValues()
     }
 
-    /// ✕ / Escape: the held strokes go, and nothing is recorded or undoable.
+    /// ✕ / Escape: the held strokes go, and nothing is recorded or undoable. A running job keeps
+    /// its own.
     func cancelPendingRemove() {
         guard canvas.removeSession.hasPending else { return }
         canvas.removeSession.discardPending()
@@ -49,19 +48,23 @@ extension EditorViewController {
         optionsBar.refreshValues()
     }
 
-    /// The strokes' one fill. The guards are the Patch commit's, in its
+    /// One fill of `single`, or of every held stroke when it is nil: the
+    /// session's running strokes until the job ends (`removeJobEnded`). The
+    /// guards are the Patch commit's, in its
     /// order: a busy worker beeps and leaves nothing behind; a channel, an
     /// adjustment layer, a group and a lock each refuse in their own words;
     /// and a described layer is asked about only when the fill writes into it
     /// (a new-layer fill leaves the description alone). True only when
     /// `RemoveStroke.start` returned a job.
     @discardableResult
-    private func commitRemove(_ strokes: [RemoveSession.Result]) -> Bool {
-        guard !strokes.isEmpty else { return false }
+    private func commitRemove(_ single: RemoveSession.Result?) -> Bool {
         if let document, DocumentJobs.refusesGesture(on: document, workerBound: true) {
             NSSound.beep()
             return false
         }
+        // Read after that guard: it settles an ended job, which may give its strokes back.
+        let strokes = single.map { [$0] } ?? canvas.removeSession.pending
+        guard !strokes.isEmpty else { return false }
         guard !refuseChannelTargetEdit(), !refuseAdjustmentPixelEdit(), !refuseGroupPixelEdit(),
               let document,
               !refuseLockedEdit(layer: document.activeLayerIndex, kind: DR_EDIT_PIXELS)
@@ -119,12 +122,10 @@ extension EditorViewController {
             let prior = job.completion
             job.completion = { [weak self] completed in
                 prior?(completed)
-                if ["failed", "stale"].contains(completed.state), let message = completed.message {
-                    self?.presentRemoveFailure(message)
-                } else if completed.state == "unchanged" {
-                    NSSound.beep()
-                }
+                self?.removeJobEnded(completed)
             }
+            canvas.removeSession.beginRun(strokes, held: single == nil)
+            canvas.needsDisplay = true
             return true
         } catch let error as DoctoredCoreError where error.message == RemoveStroke.coversNothing {
             // A stroke wholly outside the selection or the canvas is a brush
@@ -137,6 +138,23 @@ extension EditorViewController {
             presentRemoveFailure(error.localizedDescription)
         }
         return false
+    }
+
+    /// The job's end, in the main-thread turn that published its fill, so no
+    /// frame shows neither the mark nor the fill. A job that could not finish
+    /// gives its strokes back as held ones; a fill that landed or changed
+    /// nothing, and a cancel, drop them.
+    private func removeJobEnded(_ job: DocumentJob) {
+        canvas.removeSession.endRun(
+            givingBack: ["failed", "stale", "refused"].contains(job.state))
+        canvas.needsDisplay = true
+        optionsBar.refreshValues()
+        // A `refused` job's sentence is already up (`DocumentJobs.finish`).
+        if ["failed", "stale"].contains(job.state), let message = job.message {
+            presentRemoveFailure(message)
+        } else if job.state == "unchanged" {
+            NSSound.beep()
+        }
     }
 
     /// A refused Remove says why: the fill's refusals are limits with numbers

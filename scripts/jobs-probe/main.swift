@@ -284,6 +284,10 @@ do {
         ("heal gesture", verifyHealGesture), ("patch commit", verifyPatchCommit),
         ("precision patch commit", verifyPrecisionPatchCommit),
         ("remove accumulation", verifyRemoveAccumulation),
+        // A Remove job's strokes stay marked until it ends, and its model stays loaded
+        // (remove_accumulation.swift).
+        ("remove running strokes", verifyRemoveRunningStrokes),
+        ("remove kept model", verifyRemoveKeptModel),
         ("precision stroke jobs", verifyPrecisionStrokeJobs),
         ("stroke stops at cap", verifyStrokeStopsAtCap),
         ("heal leak", verifyHealLeak), ("gesture guard", verifyGestureGuard),
@@ -637,6 +641,11 @@ do {
         ("status mode segment", verifyStatusModeSegment),
         // The status bar's tool segment names the key as "Name (K)".
         ("status tool key", verifyStatusToolKey),
+        // The output pop-up's label, the no-source hint and the source overlay's strength
+        // (retouch_feedback.swift).
+        ("output option labels", verifyOutputOptionLabels),
+        ("clone source hint", verifyCloneSourceHint),
+        ("source overlay opacity", verifySourceOverlayOpacity),
         // get_precision's mode and the summary's precision on every colour mode and depth.
         ("precision reply modes", verifyPrecisionReplyModes),
         // Image ▸ Apply Image…'s Scale and Offset typed without Return and applied.

@@ -184,7 +184,8 @@ for entry in catalog {
                 return abs(x - side / 2) < side / 8 && abs(y - side / 2) < side / 8 ? 1 : 0
             }
             let plane = try RemoveModelRun.predict(
-                image: [Float](repeating: 0.5, count: 3 * cells), mask: mask, compiled: compiled)
+                image: [Float](repeating: 0.5, count: 3 * cells), mask: mask,
+                model: CoreMLRuntime.load(compiled))
             let low = plane.samples.min() ?? 0, high = plane.samples.max() ?? 0
             say("prediction: \(plane.channels)×\(plane.width)×\(plane.height), samples \(low)…\(high)")
             guard plane.channels == 3, plane.width == side, plane.height == side,

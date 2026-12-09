@@ -22,8 +22,8 @@ button at the right of the bar, over the Layers panel.
 
 ## more
 
-The Clone Stamp's More panel: Sample Current & Below, Ignore adjustment layers, Retouch to This
-Layer, Expand destination, Source overlay (checked), Source scale 100.0 (selected for editing),
-Source rotation 0.0°, Flip source horizontally and Flip source vertically, then Flow 100%, Blend
-Normal, Spacing 25%, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and
-Pressure opacity.
+The Clone Stamp's More panel: Sample Current & Below, Ignore adjustment layers, Output This Layer,
+Expand destination, Source overlay (checked), Overlay opacity 50 (selected for editing), Source
+scale 100.0%, Source rotation 0.0°, Flip source horizontally and Flip source vertically, then Flow
+100%, Blend Normal, Spacing 25%, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked),
+Airbrush and Pressure opacity.

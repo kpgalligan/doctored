@@ -69,7 +69,7 @@ func verifyFloatRetouchBrushes() throws {
                     ["width": width, "height": height, "anchor": "top-left"])
     _ = try agentOK("gradient", document, [
         "layer": 0, "start_rgba32": [0, 0.5, 0.25, 1], "end_rgba32": [8, 0.5, 0.25, 1],
-        "x0": 0.5, "y0": 60, "x1": Double(width) - 0.5, "y1": 60,
+        "x0": 0.5, "y0": 60, "x1": Double(width) - 0.5, "y1": 60, "smoothness": 0,
     ])
     let blobCentre = (x: 102, y: 80)
     _ = try agentOK("brush_stroke", document, [

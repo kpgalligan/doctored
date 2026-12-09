@@ -462,11 +462,12 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+Patch.swift` — the Patch tool's preview and commit over one source/option capture, published through one nonmodal job at both depths.
 - `EditorViewController+Heal.swift` — the Healing and Spot Healing Brush: the two seams the canvas hands a healing stroke to.
 - `RetouchSourceOverlay.swift` — the retouch tools' display-only hover cache of the source; pixel commits always recapture the native source.
+- `EditorViewController+CloneSource.swift` — the status bar's "Option-click to set the source" while the Clone Stamp or the Healing Brush has none.
 - `RedEyeSession.swift` — the Red Eye tool's drag rectangle, handed to `EditorViewController+RedEye.redEyeRectDragged`; the rectangle is the core op's whole domain.
 - `EditorViewController+RedEye.swift` — red eye, both halves: the tool's drag rectangle and Filters ▸ Remove Red Eye (Vision finds the eyes), one core op on each.
-- `RemoveSession.swift` — the Remove tool's drag, its held strokes, and `RemoveStroke`: the strokes' union or the selection as coverage, dispatched by Mode.
+- `RemoveSession.swift` — the Remove tool's drag, its held strokes and a running job's, and `RemoveStroke`: the strokes' union or the selection as coverage, dispatched by Mode.
 - `ImageCanvasView+Remove.swift` — Return applies and Escape cancels the Remove tool's held strokes (Remove after each stroke off).
-- `RemoveModel.swift` — Remove Mode: `RemoveMode`, `RemoveToolOptions` (Remove after each stroke), `RemoveModelRun` (gate, plan, MI-GAN predictor, the job).
+- `RemoveModel.swift` — Remove Mode: `RemoveMode`, `RemoveToolOptions` (Remove after each stroke), `RemoveModelRun` (gate, plan, MI-GAN predictor and its kept model, the job).
 - `GenerativeFill.swift` / `GenerativeFillSheet.swift` — Edit ▸ Generative Fill… and Expand…: settings, feature, coverage, tag, `GenerativeFillRun` (gate, plan, job), sheet, validation.
 - `GenerativeVariations.swift` / `GenerativeVariationsSheet.swift` — Layer ▸ Generative Variations…: info, select and "more" jobs, the sheet.
 - `EditorViewController+Remove.swift` — the Remove tool's hold / Apply / Cancel and commit: Patch's guards, Model mode's refusals, then `RemoveStroke.start`.

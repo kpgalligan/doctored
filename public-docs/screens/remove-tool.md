@@ -11,5 +11,5 @@
 
 The Remove tool zoomed to 168% on the tall chimney, with one stroke held over it as a translucent
 blue band from above its top down to the roof. The options bar reads Mode Content-Aware, Size 80
-px, an unchecked Sample all layers, To Current Layer and an unchecked Remove after each stroke,
-then a check mark and a cross that apply or drop the held stroke.
+px, an unchecked Sample all layers, Output Current Layer and an unchecked Remove after each
+stroke, then a check mark and a cross that apply or drop the held stroke.

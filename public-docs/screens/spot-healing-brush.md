@@ -19,6 +19,6 @@ More panel open at the right of the bar.
 ## more
 
 The Spot Healing Brush's More panel: Type Content-Aware, Sample Current Layer, Ignore adjustment
-layers (greyed out), Retouch to New Layer and Expand destination, Flow and Blend greyed out, then
+layers (greyed out), Output New Layer and Expand destination, Flow and Blend greyed out, then
 Spacing 25, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and
 Pressure opacity.

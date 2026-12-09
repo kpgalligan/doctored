@@ -788,7 +788,7 @@ extension EditorViewController {
                 }))
             healing.append(
                 OptionDescriptor(
-                    id: "paint.output", microLabel: "To", overflowLabel: "Retouch to",
+                    id: "paint.output", microLabel: "Output", overflowLabel: "Output",
                     kind: .popup(
                         width: 116, items: RetouchOutput.allCases.map(\.displayName),
                         get: { read().outputToNewLayer ? 1 : 0 },
@@ -1061,7 +1061,7 @@ extension EditorViewController {
                             write(options)
                         })),
                 OptionDescriptor(
-                    id: "remove.output", microLabel: "To", overflowLabel: "Output",
+                    id: "remove.output", microLabel: "Output", overflowLabel: "Output",
                     kind: .popup(
                         width: 116, items: ["Current Layer", "New Layer"],
                         get: { read().outputToNewLayer ? 1 : 0 },

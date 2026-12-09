@@ -3,10 +3,10 @@
 The explainer draws the three ideas (graphics/dr-remove.js); the app beats then do them in
 Doctored through the demo driver. Tools > Remove Tool selects it (EditorViewController+Remove).
 The options bar (EditorViewController+ToolOptions.removeClusters) holds Mode (`remove.mode`:
-Model, the default, or Content-Aware), Size (`remove.size`), Sample all layers, To
+Model, the default, or Content-Aware), Size (`remove.size`), Sample all layers, Output
 (`remove.output`), Remove after each stroke (`remove.aftereachstroke`, on by default) and the
 check mark and cross (`remove.apply`, `remove.cancel`), enabled only while strokes are held.
-Mode and To are OptionPopupControl views, which a `choose` sets by their ids (DV-19); the story
+Mode and Output are OptionPopupControl views, which a `choose` sets by their ids (DV-19); the story
 only points at Mode. Each Remove job is waited for with `wait {until: "idle"}` (DV-19).
 
 The stroke is not paint: RemoveSession draws it as a translucent blue line and at mouse-up it
