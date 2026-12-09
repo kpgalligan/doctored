@@ -178,8 +178,9 @@ final class DepthBlurSheetController: NSViewController {
         let exact = params(1)
         renderer.request(
             op: { image, control in (try? image.filterOp("depth_blur", params: exact, control: control)) ?? image },
-            proxyOp: { image, factor in
-                (try? image.filterOp("depth_blur", params: Self.fitted(params(factor), image))) ?? image
+            proxyOp: { image, factor, control in
+                (try? image.filterOp("depth_blur", params: Self.fitted(params(factor), image),
+                                     control: control)) ?? image
             },
             reserve: { try ByteFilterAdmission.reservePreview(ByteFilterRequest(op: "depth_blur", params: exact), capture: $0) })
     }

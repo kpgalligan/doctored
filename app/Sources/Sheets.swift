@@ -564,6 +564,12 @@ protocol FilterSheetAccessory: AnyObject {
     var view: NSView { get }
     var values: [Double] { get }
     var onChange: (() -> Void)? { get set }
+    /// The sheet's mapped values, at load and on every preview request.
+    func sheetValuesChanged(_ values: [Double])
+}
+
+extension FilterSheetAccessory {
+    func sheetValuesChanged(_ values: [Double]) {}
 }
 
 /// Generic live-preview filter sheet: N sliders and a compute closure that
@@ -581,6 +587,8 @@ final class SliderSheetController: NSViewController {
     private let compute: (RasterImage, [Double], RasterJobControl?) -> RasterImage?
     /// Proxy values from the mapped values and the proxy factor (nil: none).
     private let proxy: (([Double], Double) -> [Double])?
+    /// The proxy is sized from the canvas as displayed at open (`ProxyDisplay`).
+    private let displaySizedProxy: Bool
     private let willChange: ((Int, inout [Double]) -> Void)?
     /// What this sheet's Apply records, from the sliders' MAPPED values. It
     /// is a parameter because the class is generic over five filters: only
@@ -612,6 +620,7 @@ final class SliderSheetController: NSViewController {
         willChange: ((Int, inout [Double]) -> Void)? = nil,
         step: @escaping ([Double]) -> [ActionStep],
         proxy: (([Double], Double) -> [Double])? = nil,
+        displaySizedProxy: Bool = false,
         request: (([Double]) -> ByteFilterRequest)? = nil,
         compute: @escaping (RasterImage, [Double], RasterJobControl?) -> RasterImage?
     ) {
@@ -627,10 +636,12 @@ final class SliderSheetController: NSViewController {
         self.step = step
         self.compute = compute
         self.proxy = proxy
+        self.displaySizedProxy = displaySizedProxy
         self.capture = document.captureOperation(previewBase: canvas.channelDisplay?.baseKind)
-        renderer = ByteFilterPreview(capture: capture, proxied: proxy != nil)
+        let display = displaySizedProxy ? ProxyDisplay(canvas: canvas) : nil
+        renderer = ByteFilterPreview(capture: capture, proxied: proxy != nil, display: display)
         precisionSession = PrecisionAdjustmentSession(document, canvas: canvas, mode: .destructive)
-        if proxy != nil { precisionSession?.prepareProxy() }
+        if proxy != nil { precisionSession?.prepareProxy(display: display) }
         super.init(nibName: nil, bundle: nil)
         renderer.onRender = { [weak self] cgImage in
             self?.canvas?.previewImage = cgImage
@@ -646,6 +657,11 @@ final class SliderSheetController: NSViewController {
     required init?(coder: NSCoder) {
         fatalError("SliderSheetController does not support NSCoder")
     }
+
+    /// The preview's proxy size and factor at either depth; nil: no proxy stage.
+    var previewProxyScale: ProxyScale? { precisionSession?.proxyScale ?? renderer.proxyScale }
+    /// The stage every proxy of this sheet's preview runs under.
+    var previewProxyStage: ProxyStageCancel { precisionSession?.proxyStage ?? renderer.proxyStage }
 
     override func loadView() {
         var rows: [[NSView]] = []
@@ -687,6 +703,8 @@ final class SliderSheetController: NSViewController {
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton,
                 leading: [sheetFootnote("one undo step")]), width: cardWidth)
+        let values = mappedValues()
+        for accessory in accessories { accessory.sheetValuesChanged(values) }
     }
 
     override func viewDidAppear() {
@@ -718,12 +736,13 @@ final class SliderSheetController: NSViewController {
         }
         let document = document, title = sheetTitle, actionName = actionName, accessories = accessories
         let willChange = willChange, step = step, proxy = proxy, request = request, compute = compute
-        let width = cardWidth
+        let width = cardWidth, displaySized = displaySizedProxy
         return { [weak presenter, weak canvas] in
             guard let presenter, let canvas else { return }
             let sheet = SliderSheetController(document: document, canvas: canvas, title: title,
                 actionName: actionName, sliders: rows, accessories: accessories, width: width,
-                willChange: willChange, step: step, proxy: proxy, request: request, compute: compute)
+                willChange: willChange, step: step, proxy: proxy, displaySizedProxy: displaySized,
+                request: request, compute: compute)
             sheet.lateBusyStatus = BackgroundWork.busyMessage
             presenter.presentAsSheet(sheet)
         }
@@ -748,10 +767,11 @@ final class SliderSheetController: NSViewController {
 
     private func requestPreview() {
         let values = mappedValues(), compute = compute, step = step
+        for accessory in accessories { accessory.sheetValuesChanged(values) }
         if let precisionSession { precisionSession.request(steps: step(values), proxySteps: proxy.map { map in { step(map(values, $0)) } }); return }
         let reserve: ((OperationCapture) throws -> SelectionWorkBudget.Reservation)? = request.map { make in
             { try ByteFilterAdmission.reservePreview(make(values), capture: $0) } }
-        renderer.request(op: { compute($0, values, $1) }, proxyOp: proxy.map { map in { compute($0, map(values, $1), nil) } },
+        renderer.request(op: { compute($0, values, $1) }, proxyOp: proxy.map { map in { compute($0, map(values, $1), $2) } },
                          reserve: reserve)
     }
 

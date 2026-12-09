@@ -2243,6 +2243,33 @@ the first field of Image Size, Contact Sheet, Duotone and Indexed Color, loaded 
 have `isAutomaticTextCompletionEnabled` (the Touch Bar's candidate list) and, on macOS 15.2 and
 later, `allowsWritingTools` off.
 
+"display sized proxy" (`tilt_shift_sheet.swift`) sets the editor window's content to 1600 × 1000 pt
+over a 4000 × 2500 layer and, at zooms 0.1 and 0.2, first requires the canvas's displayed size in
+backing pixels (`canvas.bounds` in window points × the backing scale) to fit inside the clip
+view's, then presents Tilt-Shift and Lens Blur and requires each sheet's `previewProxyScale` to be
+that displayed size within a pixel on each side, and Gaussian Blur's to stay `ProxyScale`'s
+571 × 357; on a 16-bit 4000 × 2500 document at zoom 0.1 Tilt-Shift's is the displayed size too.
+Its pure checks: `ProxyDisplay(0.8, 1e12)` on 4000 × 2500 (a factor of 1.25, below √2) and
+`(0.1, 1e12)` on 2000 × 2000 (at 4 MP) make no proxy, and `(2, 1,000,000)` on 4000 × 2500 makes
+one of at most 1,000,000 + w + h pixels. Each sheet is closed with its Cancel button.
+
+"proxy stage cancel" requires a `ProxyStageCancel` cancelled inside a run to cancel that run's
+control and return nil, and a later run to return nil without calling its body; then presents
+Tilt-Shift on an 8-bit 1200 × 1000 layer and on a 16-bit one, requires `previewProxyStage` live
+while each is up and cancelled once its Cancel button has closed it.
+
+"tilt-shift band well" presents Tilt-Shift over a 480 × 320 layer (a 180 × 120 pt well), prints
+the sheet's fitting size (`INFO: tilt-shift sheet <w> × <h> pt`, the feature video's Layout
+height), and requires the note reading `TiltShiftBand.heightNote(for: .layer)`. It renders the
+`blur-center` well into an sRGB rep at twice its points and counts a pixel as overlay when every
+channel is at least 230 (the fixture stays at or below 209). Outside a 2 pt margin and a 10 pt disc
+around the cross, each of the kernel's five lines (`(x − cx)·sin θ + (y − cy)·cos θ = k·H`, k = 0,
+±Focus, ±(Focus + Transition)) with at least 10 pt in the well must have overlay within 1.5 pt
+along a third of it, sampled every 0.5 pt, and no overlay pixel may lie over 2 pt from all five:
+at the defaults (0°, 15 %, 25 %), at Angle 30 through its slider, and at Focus 10 and Transition 20
+with a mouse-down at (0.5, 0.35) handed to the well. Radial Blur's well on the same layer must have
+no overlay outside the cross.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory (`scripts/probe_scratch.py`): a pass
 removes it, a failure keeps its logs and outputs and removes the probe binary, and

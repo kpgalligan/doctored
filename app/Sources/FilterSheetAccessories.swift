@@ -3,10 +3,11 @@ import AppKit
 // The `SpatialKernel` route is `dr_image_filter_op` at 8 bits and the selected filter at 16.
 
 /// The non-slider controls a `SliderSheetController` can carry under its grid:
-/// a choice popup, an integer field and Radial Blur's centre
-/// picker. Each row lines up with the slider grid's 106 pt label column, and
-/// each reports its values as Doubles appended after the sliders' mapped
-/// values, so a factory's `params` closure reads one array.
+/// a choice popup, an integer field, a note and Radial Blur's centre
+/// picker (whose well draws Tilt-Shift's band when given one). Each row lines up
+/// with the slider grid's 106 pt label column, and each reports its values as
+/// Doubles appended after the sliders' mapped values (a note reports none), so a
+/// factory's `params` closure reads one array.
 
 /// One labelled row in the slider grid's geometry.
 private func accessoryRow(_ label: String, _ control: NSView) -> NSView {
@@ -91,16 +92,58 @@ final class FilterIntegerFieldAccessory: NSObject, FilterSheetAccessory, NSTextF
     }
 }
 
+/// A muted note under the sliders; it reports no value.
+final class FilterNoteAccessory: FilterSheetAccessory {
+    let view: NSView
+    var onChange: (() -> Void)?
+
+    init(text: String) {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = DS.sans(11)
+        label.textColor = DS.textMuted
+        label.preferredMaxLayoutWidth = 244
+        view = accessoryRow("", label)
+    }
+
+    var values: [Double] { [] }
+}
+
+/// Tilt-Shift's band as its Blur Center well draws it: the focus line through
+/// the centre at `angle`, the two Focus edges and the two Transition edges. The
+/// kernel (`tilt_shift_radius`, `core/src/ops_spatial.rs`) reads both distances
+/// as fractions of the frame's HEIGHT at any angle.
+struct TiltShiftBand: Equatable {
+    /// Degrees, 0 horizontal, positive counterclockwise.
+    let angle: Double
+    /// A fraction of the frame's height.
+    let focus: Double
+    /// A fraction of the frame's height.
+    let transition: Double
+
+    /// The sheet's note: which height the two percentages are of.
+    static func heightNote(for target: PaintTarget) -> String {
+        let noun: String
+        switch target {
+        case .layer, .plane: noun = "layer's"
+        case .mask: noun = "mask's"
+        case .channel, .ink: noun = "image's"
+        }
+        return "Focus and Transition are percentages of the \(noun) height, at any Angle."
+    }
+}
+
 /// Radial Blur's Blur Center: the canvas composite mapped so the FRAME (the
 /// selection's bounds on the target, or the target's extent) fills the well,
 /// and a click or drag places the centre. Values are `[x, y]` fractions of
 /// the frame with a top-left origin, which is what the kernel reads. It shows
 /// the image rather than a wireframe (a recorded decision). `label` and
-/// `toolTip` name what the point does (Depth Blur's is its Focal Point).
+/// `toolTip` name what the point does (Depth Blur's is its Focal Point). With
+/// `band` (Tilt-Shift's), the well draws the band the sheet's values make.
 final class RadialBlurCenterAccessory: FilterSheetAccessory {
     let view: NSView
     var onChange: (() -> Void)?
     private let well: CenterWell
+    private let band: (([Double]) -> TiltShiftBand?)?
 
     /// Whether the well draws its cross at the point; Depth Blur hides it while no picked
     /// point drives the focus.
@@ -110,7 +153,9 @@ final class RadialBlurCenterAccessory: FilterSheetAccessory {
     }
 
     init(image: CGImage?, canvas: CGSize, frame: CGRect, initial: CGPoint = CGPoint(x: 0.5, y: 0.5),
-         label: String = "Blur Center:", toolTip: String = "Click or drag to place the blur centre") {
+         label: String = "Blur Center:", toolTip: String = "Click or drag to place the blur centre",
+         band: (([Double]) -> TiltShiftBand?)? = nil) {
+        self.band = band
         // The well keeps the frame's aspect inside 180 pt.
         let side: CGFloat = 180
         let aspect = frame.height > 0 ? frame.width / frame.height : 1
@@ -133,9 +178,9 @@ final class RadialBlurCenterAccessory: FilterSheetAccessory {
         }
         well = CenterWell(image: crop, placement: placement,
                           center: CGPoint(x: min(1, max(0, initial.x)), y: min(1, max(0, initial.y))),
-                          toolTip: toolTip)
+                          aspect: aspect, toolTip: toolTip)
         well.translatesAutoresizingMaskIntoConstraints = false
-        // One sheet at a time shows the well (Radial, Motion/Lens and Depth Blur), so one id
+        // One sheet at a time shows the well (Radial Blur, Tilt-Shift and Depth Blur), so one id
         // serves the demo driver's `{"id": "blur-center", "at": …}` in all of them.
         well.setAccessibilityIdentifier("blur-center")
         well.widthAnchor.constraint(equalToConstant: size.width).isActive = true
@@ -145,6 +190,10 @@ final class RadialBlurCenterAccessory: FilterSheetAccessory {
     }
 
     var values: [Double] { [Double(well.center.x), Double(well.center.y)] }
+
+    func sheetValuesChanged(_ values: [Double]) {
+        well.band = band?(values)
+    }
 }
 
 /// The picker's drawing and mouse handling; flipped, so y grows downward as
@@ -159,11 +208,18 @@ private final class CenterWell: NSView {
     var showsCross = true {
         didSet { needsDisplay = true }
     }
+    /// Tilt-Shift's band, drawn through `center`; nil draws none.
+    var band: TiltShiftBand? {
+        didSet { if band != oldValue { needsDisplay = true } }
+    }
+    /// The frame's width over its height, which the well keeps.
+    private let aspect: CGFloat
 
-    init(image: NSImage?, placement: CGRect, center: CGPoint, toolTip: String) {
+    init(image: NSImage?, placement: CGRect, center: CGPoint, aspect: CGFloat, toolTip: String) {
         self.image = image
         self.placement = placement
         self.center = center
+        self.aspect = aspect
         super.init(frame: .zero)
         self.toolTip = toolTip
     }
@@ -181,6 +237,7 @@ private final class CenterWell: NSView {
                             width: placement.width * bounds.width, height: placement.height * bounds.height)
         image?.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
                     respectFlipped: true, hints: nil)
+        if let band { drawBand(band) }
         if showsCross {
             let point = CGPoint(x: bounds.minX + center.x * bounds.width, y: bounds.minY + center.y * bounds.height)
             let cross = NSBezierPath()
@@ -195,6 +252,49 @@ private final class CenterWell: NSView {
         }
         DS.border.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+    }
+
+    /// The band's five lines, each in the cross's stroke pair: the focus line and the Focus
+    /// edges solid, the Transition edges dashed. The kernel's distance
+    /// `|(x − cx)·sin θ + (y − cy)·cos θ| − focus·H` (`tilt_shift_radius`) divided by H is, in
+    /// frame fractions `(u, v)` from the top left, `(u − cx)·a·sin θ + (v − cy)·cos θ = k` for
+    /// k = 0, ±focus, ±(focus + transition), a the frame's aspect. In units of the height
+    /// (X = u·a) each line runs from its foot `(cx·a + k·sin θ, cy + k·cos θ)` along
+    /// `(cos θ, −sin θ)`; every point of the frame lies within √(a² + 1) of the centre, so a
+    /// reach of that plus one spans the well.
+    private func drawBand(_ band: TiltShiftBand) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: bounds).addClip()
+        let theta = band.angle * .pi / 180
+        let sine = sin(theta), cosine = cos(theta)
+        let a = Double(aspect)
+        let reach = (a * a + 1).squareRoot() + 1
+        let edge = band.focus + band.transition
+        let lines: [(k: Double, dashed: Bool)] = [
+            (0, false), (band.focus, false), (-band.focus, false), (edge, true), (-edge, true),
+        ]
+        for line in lines {
+            let footX = Double(center.x) * a + line.k * sine, footY = Double(center.y) + line.k * cosine
+            func point(_ t: Double) -> CGPoint {
+                CGPoint(x: bounds.minX + CGFloat((footX + t * cosine) / a) * bounds.width,
+                        y: bounds.minY + CGFloat(footY - t * sine) * bounds.height)
+            }
+            let path = NSBezierPath()
+            path.move(to: point(-reach))
+            path.line(to: point(reach))
+            if line.dashed {
+                let pattern: [CGFloat] = [4, 3]
+                path.setLineDash(pattern, count: pattern.count, phase: 0)
+            }
+            path.lineWidth = 3
+            NSColor.black.withAlphaComponent(0.6).setStroke()
+            path.stroke()
+            path.lineWidth = 1
+            NSColor.white.setStroke()
+            path.stroke()
+        }
     }
 
     override func mouseDown(with event: NSEvent) { place(event) }

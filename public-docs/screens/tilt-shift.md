@@ -17,5 +17,8 @@ half of the photo.
 ## sheet
 
 The Tilt-Shift dialog: Blur 40 px, Angle 0°, Focus 15% and Transition 25%, each a slider with its
-value. The Blur Center box shows the whole photo with a cross at its centre, where the sharp band
-runs. The note one undo step sits beside Cancel and Apply.
+value. A muted note under the sliders says Focus and Transition are percentages of the layer's
+height, at any Angle. The Blur Center box shows the whole photo with a cross at its centre and the
+sharp band drawn over it: the focus line through the cross, a solid line on either side where Focus
+ends, and a dashed line beyond each where Transition reaches the full blur. The note one undo step
+sits beside Cancel and Apply.

@@ -9,7 +9,10 @@ import AppKit
 /// One `params` closure feeds the recorded step, the preview and the core plan. A length in pixels
 /// (Motion's distance, the two radii) is divided by the preview's proxy factor, at least 1; angles
 /// and the fractions of the image (Tilt-Shift's centre, focus and transition) do not change with
-/// scale.
+/// scale. Lens Blur and Tilt-Shift size that proxy from the canvas as displayed when the sheet
+/// opens (`displaySizedProxy`), so a sharp region is not shown enlarged from a quarter megapixel.
+/// Tilt-Shift's Blur Center well draws its band (`TiltShiftBand`), and a note under the sliders
+/// says Focus and Transition are percentages of the height.
 extension SliderSheetController {
     static func motionBlur(document: ImageDocument, canvas: ImageCanvasView) -> SliderSheetController {
         let target = document.planeEditTarget.layerEditAgentName(in: document.doc)
@@ -64,6 +67,7 @@ extension SliderSheetController {
             ],
             step: { values in .filter("lens_blur", params(values), target: target) },
             proxy: { values, factor in [max(1, (values[0] / factor).rounded()), values[1], values[2]] },
+            displaySizedProxy: true,
             request: { ByteFilterRequest(op: "lens_blur", params: params($0)) },
             compute: { image, values, control in
                 do { return try image.filterOp("lens_blur", params: params(values), control: control) ?? image }
@@ -87,10 +91,15 @@ extension SliderSheetController {
             ]
         }
         let size = CGSize(width: document.doc?.width ?? 0, height: document.doc?.height ?? 0)
+        // The band reads Angle, Focus and Transition from the mapped values.
         let picker = RadialBlurCenterAccessory(
             image: canvas.image, canvas: size,
             frame: FilterFrame.pickerFrame(document: document, target: document.planeEditTarget,
-                                           layer: document.activeLayerIndex, selectionBounds: false))
+                                           layer: document.activeLayerIndex, selectionBounds: false),
+            band: { v in
+                v.count >= 4 ? TiltShiftBand(angle: v[1], focus: v[2] / 100, transition: v[3] / 100) : nil
+            })
+        let note = FilterNoteAccessory(text: TiltShiftBand.heightNote(for: document.planeEditTarget))
         return SliderSheetController(
             document: document, canvas: canvas,
             title: "Tilt-Shift", actionName: "Tilt-Shift",
@@ -111,11 +120,13 @@ extension SliderSheetController {
                     label: "Transition:", min: 0, max: 100, initial: 25, isInteger: true,
                     format: { String(format: "%.0f%%", $0.rounded()) }),
             ],
-            accessories: [picker],
+            // The note contributes no values, so the centre stays at values[4], values[5].
+            accessories: [note, picker],
             step: { values in .filter("tilt_shift", params(values), target: target) },
             proxy: { values, factor in
                 [max(1, (values[0] / factor).rounded())] + Array(values.dropFirst())
             },
+            displaySizedProxy: true,
             request: { ByteFilterRequest(op: "tilt_shift", params: params($0)) },
             compute: { image, values, control in
                 do { return try image.filterOp("tilt_shift", params: params(values), control: control) ?? image }

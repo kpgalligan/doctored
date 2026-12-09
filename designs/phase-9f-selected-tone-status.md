@@ -153,6 +153,13 @@ the rest or outranked rule cancels it (Ordering, below). Apply and MCP `apply_fi
   its exact stage runs two full-resolution guided-filter passes and a disc that grows with the long side, so a
   3–4 MP photo needs a proxy too): `k = ceil(sqrt(W·H / 262,144))`, the proxy `W/k × H/k`, the factor
   `W / proxyWidth`; `dr_doc_resize` (bilinear) reduces the document and `dr_selection_resize` the selection.
+- **Displayed proxy** (2026-12). Tilt-Shift and Lens Blur (`displaySizedProxy`) size the proxy from the canvas as
+  displayed when the sheet opens, because a quarter-megapixel proxy enlarged about 3.5× at fit makes a sharp band
+  look as soft as the rest: factor `max(1/(m·s), √(W·H/V))` (m the zoom, s the backing scale, V the viewport's
+  backing pixels), proxy `⌈W/f⌉ × ⌈H/f⌉`, the same 4 MP threshold, none below √2. Sized once at open; the exact
+  stage and Apply are unchanged. Depth Blur keeps its quarter megapixel above 1 MP: its exact stage costs far more
+  per pixel. Every proxy stage runs under its own control (`ProxyStageCancel`), cancelled when the preview ends, so
+  Apply never waits out a proxy; an 8-bit proxy is a controlled `filter_op`, so it has no work ceiling.
 - **Parameters.** Radius-like values divide by the factor (Gaussian, Unsharp Mask, High Pass, Reduce Noise, Dust
   & Scratches `r/f`; Box and Surface Blur `max(1, round(r/f))`); amounts and thresholds are kept.
 - **Which sheets.** Those seven get a proxy; Add Grain, Add Noise, Pixelate, Hue Rotate, Threshold and Posterize

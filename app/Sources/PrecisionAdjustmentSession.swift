@@ -13,6 +13,10 @@ final class PrecisionAdjustmentSession {
     /// The exact stage, staged behind a proxy when `prepareProxy` ran.
     private let renderer = StagedPreview()
     private var proxyLoader: ProxySourceLoader<PrecisionProxySource>?
+    /// The proxy's size and factor, set where `prepareProxy` builds its loader.
+    private(set) var proxyScale: ProxyScale?
+    /// Every proxy runs under it; `stop()` cancels it, so Apply never waits out a proxy.
+    let proxyStage = ProxyStageCancel()
     /// The latest request's proxy filter and parameters for a proxy factor.
     private var latestProxy: ((Double) -> (String, [String: Any])?)?
     private var control: RasterJobControl?
@@ -82,12 +86,21 @@ final class PrecisionAdjustmentSession {
     /// Builds the downscaled proxy source once, off main. A no-op unless
     /// this is a destructive edit of a raster layer's pixels (not a scalar
     /// target, not Quick Mask, not 32-bit float) on a canvas above
-    /// `minCanvasPixels` (4 MP unless a costlier kernel passes its own).
-    func prepareProxy(minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
+    /// `minCanvasPixels` (4 MP unless a costlier kernel passes its own). A
+    /// non-nil `display` sizes the proxy from the canvas as shown (`ProxyScale`'s
+    /// displayed initializer alone decides); nil keeps the quarter megapixel.
+    func prepareProxy(minCanvasPixels: Int = ProxyScale.minCanvasPixels, display: ProxyDisplay? = nil) {
         guard proxyLoader == nil, case .destructive = mode, scalar == nil, capture.target == .layer,
-              !capture.quickMask, !capture.facade.isFloat, !capture.source.isCmyk,
-              let scale = ProxyScale(width: capture.facade.width, height: capture.facade.height,
-                                     minCanvasPixels: minCanvasPixels) else { return }
+              !capture.quickMask, !capture.facade.isFloat, !capture.source.isCmyk else { return }
+        let width = capture.facade.width, height = capture.facade.height
+        let sized: ProxyScale?
+        if let display {
+            sized = ProxyScale(width: width, height: height, display: display, minCanvasPixels: minCanvasPixels)
+        } else {
+            sized = ProxyScale(width: width, height: height, minCanvasPixels: minCanvasPixels)
+        }
+        guard let scale = sized else { return }
+        proxyScale = scale
         let capture = capture
         proxyLoader = ProxySourceLoader(build: { try PrecisionProxySource(capture, scale: scale) },
                                         onReady: { [weak self] in self?.proxyReady() })
@@ -103,7 +116,7 @@ final class PrecisionAdjustmentSession {
     private func proxyWork(_ proxy: ((Double) -> (String, [String: Any])?)?) -> (() -> CGImage?)? {
         guard let proxy, let source = proxyLoader?.source,
               let (filter, params) = proxy(source.scale.factor) else { return nil }
-        return try? source.previewWork(filter: filter, params: params)
+        return try? source.previewWork(filter: filter, params: params, stage: proxyStage)
     }
 
     /// Where a `.create` insertion lands — the ONE answer the mask write and
@@ -463,6 +476,7 @@ final class PrecisionAdjustmentSession {
         scalar?.stop()
         finished = true
         control?.cancel()
+        proxyStage.cancel()
         renderer.cancel()
     }
 

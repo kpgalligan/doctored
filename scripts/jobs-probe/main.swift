@@ -693,6 +693,11 @@ do {
         ("depth blur sheet", verifyDepthBlurSheet),
         ("depth blur focus controls", verifyDepthBlurFocusControls),
         ("depth blur preview proxy", verifyDepthBlurPreviewProxy),
+        // Tilt-Shift's and Lens Blur's displayed proxy, the proxy stage's cancel and Tilt-Shift's
+        // band well (tilt_shift_sheet.swift).
+        ("display sized proxy", verifyDisplaySizedProxy),
+        ("proxy stage cancel", verifyProxyStageCancel),
+        ("tilt-shift band well", verifyTiltShiftBandWell),
         ("zero centred sliders", verifyZeroCentredSliders),
         // Select ▸ Sky, Person Parts… and the Object Finder (fixture model store;
         // SKIP without it) and the Models pane's five entries.

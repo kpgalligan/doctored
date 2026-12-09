@@ -22,7 +22,11 @@ import AppKit
 // `dr_selection_resize`d coverage, planned and reserved on main, run as its own lease;
 // `PrecisionAdjustmentSession.prepareProxy`). `SliderSheetController`'s `proxy:` map opts a sheet
 // in (Gaussian Blur is `SliderSheetController.gaussianBlur`); radius-like values are divided by the
-// factor (Box/Surface Blur `max(1, round(r/f))`), amounts and thresholds kept. Commits never see a
+// factor (Box/Surface Blur `max(1, round(r/f))`), amounts and thresholds kept. A sheet opened with
+// `displaySizedProxy` (Tilt-Shift, Lens Blur) sizes its proxy instead from the canvas as displayed
+// when it opens (`ProxyDisplay`: one proxy pixel per backing pixel, never more than the viewport
+// shows, none below √2). Every proxy stage runs under its sheet's `ProxyStageCancel`, which Apply's
+// drain and Cancel cancel, so Apply never waits out a proxy. Commits never see a
 // proxy. Decisions: `designs/phase-9f-selected-tone-status.md`. The 16-bit ⌘T and Crop
 // straighten previews keep their own loader (`GeometryProxyPreview.swift`).
 
@@ -34,21 +38,81 @@ import AppKit
 // The decisions and the before/after latency are in
 // designs/phase-9f-selected-tone-status.md.
 
-/// The proxy's integer reduction. A canvas at or below `minCanvasPixels` (4 MP
+/// The canvas as a sheet opening over it shows it: what `ProxyScale`'s displayed
+/// initializer sizes a proxy from.
+struct ProxyDisplay {
+    /// Backing pixels per image pixel: `ImageCanvasView.magnification` × the
+    /// window's `backingScaleFactor`.
+    let backingPerPixel: Double
+    /// The backing pixels of the viewport the canvas scrolls in: the enclosing
+    /// scroll view's clip view in window points, w·h × s².
+    let viewportPixels: Double
+
+    init(backingPerPixel: Double, viewportPixels: Double) {
+        self.backingPerPixel = backingPerPixel
+        self.viewportPixels = viewportPixels
+    }
+
+    /// nil when the canvas has no window or no enclosing scroll view, or a
+    /// value is not positive.
+    init?(canvas: ImageCanvasView) {
+        guard let window = canvas.window, let clip = canvas.enclosingScrollView?.contentView else { return nil }
+        let scale = Double(window.backingScaleFactor)
+        let viewport = clip.convert(clip.bounds, to: nil).size
+        let perPixel = Double(canvas.magnification) * scale
+        let pixels = Double(viewport.width) * Double(viewport.height) * scale * scale
+        guard perPixel > 0, pixels > 0, perPixel.isFinite, pixels.isFinite else { return nil }
+        self.init(backingPerPixel: perPixel, viewportPixels: pixels)
+    }
+}
+
+/// The proxy's reduction. A canvas at or below `minCanvasPixels` (4 MP
 /// unless a costlier kernel passes its own) is previewed at full resolution
 /// only; above it the factor `k = ceil(sqrt(W·H / 262,144))` makes a proxy of
 /// about a quarter of a megapixel (`W/k × H/k`, integer division), so a
 /// 6000 × 4000 layer previews at 600 × 400 first, with about 100× less kernel
-/// work. `factor` is the exact width ratio, which radius-like parameters are
-/// divided by so the proxy looks like the full-size result.
+/// work. The displayed initializer sizes the proxy from the canvas as shown
+/// instead, at a factor that need not be an integer. `factor` is the exact
+/// width ratio, which radius-like parameters are divided by so the proxy looks
+/// like the full-size result.
 struct ProxyScale {
     static let minCanvasPixels = 4_194_304
     static let targetPixels = 262_144
+    /// The smallest displayed factor that makes a proxy: below √2 a proxy
+    /// would keep over half the pixels and, since the disc kernels' work grows
+    /// as pixels × radius (1/f³ of the exact's), cost over a third of the
+    /// exact it precedes, so the exact alone is shown sooner.
+    static let minDisplayedFactor = 2.0.squareRoot()
     let factor: Double
-    /// `k`: `width` is the source width divided by it.
+    /// `k`: `width` is the source width divided by it — exact for the
+    /// quarter-megapixel scale; `⌈factor⌉` for a displayed one, which
+    /// `AdjustmentInterim` never builds.
     let divisor: Int
     let width: Int
     let height: Int
+
+    /// The proxy sized from the canvas as `display` shows it: factor
+    /// `f = max(1 / backingPerPixel, √(W·H / viewportPixels))`, so one proxy
+    /// pixel covers one backing pixel at the zoom, and never more pixels than
+    /// the viewport shows (past fit, where the canvas overflows it); the proxy
+    /// is `⌈W/f⌉ × ⌈H/f⌉`. nil at or below `minCanvasPixels`, as the
+    /// quarter-megapixel scale, and when `f` is below `minDisplayedFactor`.
+    init?(width: Int, height: Int, display: ProxyDisplay,
+          minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
+        guard width > 0, height > 0, width <= Int.max / height,
+              width * height > minCanvasPixels,
+              display.backingPerPixel > 0, display.viewportPixels > 0 else { return nil }
+        let f = max(1 / display.backingPerPixel,
+                    (Double(width * height) / display.viewportPixels).squareRoot())
+        guard f.isFinite, f >= Self.minDisplayedFactor else { return nil }
+        let reducedWidth = Int((Double(width) / f).rounded(.up))
+        let reducedHeight = Int((Double(height) / f).rounded(.up))
+        guard reducedWidth > 0, reducedHeight > 0 else { return nil }
+        self.width = reducedWidth
+        self.height = reducedHeight
+        factor = Double(width) / Double(reducedWidth)
+        divisor = Int(factor.rounded(.up))
+    }
 
     init?(width: Int, height: Int, minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
         guard width > 0, height > 0, width <= Int.max / height,
@@ -438,23 +502,62 @@ final class ProxySourceLoader<Source> {
     }
 }
 
+/// A sheet's proxy stage, cancelled when the sheet's preview ends (Apply's
+/// drain, Cancel): the run in flight is cancelled through the control it
+/// recorded, and every later run returns nil without running, so Apply never
+/// waits out a proxy. Not cancelled per request: an older proxy in flight still
+/// lands as an interim during a drag (`StagedPreview`). One slot, because a
+/// stage's proxies run one at a time on its `StagedPreview` proxy queue.
+final class ProxyStageCancel {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var running: RasterJobControl?
+
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+
+    /// Main. Terminal: the stage never runs again.
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let control = running
+        lock.unlock()
+        control?.cancel()
+    }
+
+    /// The proxy queue: `body`, with `control` recorded while it runs so
+    /// `cancel()` reaches it; nil without calling `body` once cancelled.
+    func run(control: RasterJobControl?, _ body: () -> CGImage?) -> CGImage? {
+        lock.lock()
+        guard !cancelled else { lock.unlock(); return nil }
+        running = control
+        lock.unlock()
+        defer { lock.lock(); running = nil; lock.unlock() }
+        return body()
+    }
+}
+
 /// The 8-bit slider-sheet preview: a proxy (when the sheet is proxied and the
 /// canvas is large enough), then the exact preview under a fresh single-use
 /// `RasterJobControl`. A new request cancels the previous exact's control, so a
 /// superseded `dr_image_filter_op` stops in the core and skips its flatten.
 /// With `reserve` the exact is planned and reserved on main first, and a
 /// refused reservation is reported through `onRefusal` instead of running.
+/// A non-nil `display` sizes the proxy from the canvas as shown (`ProxyScale`'s
+/// displayed initializer, whose nil means no proxy); nil keeps the quarter
+/// megapixel. Each proxy runs under a fresh control in `proxyStage`, which
+/// `cancel()` cancels.
 final class ByteFilterPreview {
     /// Both stages deliver here.
     var onRender: ((CGImage?) -> Void)?
     /// Main: a reserved exact's refusal sentence, or nil once one is admitted.
     var onRefusal: ((String?) -> Void)?
+    let proxyStage = ProxyStageCancel()
     private let capture: OperationCapture?
     private let staged = StagedPreview()
     private var scale: ProxyScale?
     private var loader: ProxySourceLoader<OperationCapture>?
     private var control: RasterJobControl?
-    private var latestProxyOp: ((RasterImage, Double) -> RasterImage?)?
+    private var latestProxyOp: ((RasterImage, Double, RasterJobControl?) -> RasterImage?)?
     /// The current request's exact was refused; a late proxy is not shown over it.
     private var refused = false
 
@@ -462,13 +565,23 @@ final class ByteFilterPreview {
     /// `minCanvasPixels`.
     var isProxied: Bool { scale != nil }
 
-    init(capture: OperationCapture?, proxied: Bool, minCanvasPixels: Int = ProxyScale.minCanvasPixels) {
+    /// The proxy's size and factor; nil when no proxy stage runs.
+    var proxyScale: ProxyScale? { scale }
+
+    init(capture: OperationCapture?, proxied: Bool, minCanvasPixels: Int = ProxyScale.minCanvasPixels,
+         display: ProxyDisplay? = nil) {
         self.capture = capture
         staged.onRender = { [weak self] image in self?.onRender?(image) }
         staged.onProxy = { [weak self] image in self?.onRender?(image) }
-        guard proxied, let capture,
-              let scale = ProxyScale(width: capture.doc.width, height: capture.doc.height,
-                                     minCanvasPixels: minCanvasPixels) else { return }
+        guard proxied, let capture else { return }
+        let width = capture.doc.width, height = capture.doc.height
+        let sized: ProxyScale?
+        if let display {
+            sized = ProxyScale(width: width, height: height, display: display, minCanvasPixels: minCanvasPixels)
+        } else {
+            sized = ProxyScale(width: width, height: height, minCanvasPixels: minCanvasPixels)
+        }
+        guard let scale = sized else { return }
         self.scale = scale
         loader = ProxySourceLoader(build: { try capture.proxy(scale) },
                                    onReady: { [weak self] in self?.proxyReady() })
@@ -476,8 +589,10 @@ final class ByteFilterPreview {
 
     /// `op` is the exact filter, handed the request's control (nil when one
     /// could not be made); `proxyOp` the same filter on the proxy, handed the
-    /// scale factor. A filter whose kernel cannot be cancelled ignores the
-    /// control and still skips the flatten once cancelled.
+    /// scale factor and the proxy run's own control (`proxyStage`), which also
+    /// lifts the uncontrolled `filter_op`'s work ceiling. A filter whose kernel
+    /// cannot be cancelled ignores the control and still skips the flatten once
+    /// cancelled.
     ///
     /// `reserve` nil is the unreserved request. Otherwise the exact is
     /// made on main through `staged.request(proxy:makeExact:)`, after a
@@ -487,7 +602,7 @@ final class ByteFilterPreview {
     /// throw clears the preview (`onRender?(nil)`), reports the sentence and
     /// runs no exact.
     func request(op: @escaping (RasterImage, RasterJobControl?) -> RasterImage?,
-                 proxyOp: ((RasterImage, Double) -> RasterImage?)?,
+                 proxyOp: ((RasterImage, Double, RasterJobControl?) -> RasterImage?)?,
                  reserve: ((OperationCapture) throws -> SelectionWorkBudget.Reservation)? = nil) {
         guard let capture else { return }
         control?.cancel()
@@ -507,6 +622,7 @@ final class ByteFilterPreview {
     }
 
     func cancel() {
+        proxyStage.cancel()
         control?.cancel()
         control = nil
         latestProxyOp = nil
@@ -541,9 +657,18 @@ final class ByteFilterPreview {
         }
     }
 
-    private func proxyWork(_ proxyOp: ((RasterImage, Double) -> RasterImage?)?) -> (() -> CGImage?)? {
+    /// Each run makes a fresh single-use control, as the unreserved exact's.
+    private func proxyWork(
+        _ proxyOp: ((RasterImage, Double, RasterJobControl?) -> RasterImage?)?
+    ) -> (() -> CGImage?)? {
         guard let proxyOp, let source = loader?.source, let factor = scale?.factor else { return nil }
-        return { source.preview { proxyOp($0, factor) } }
+        let stage = proxyStage
+        return {
+            let control = try? RasterJobControl()
+            return stage.run(control: control) {
+                source.preview(control: control) { proxyOp($0, factor, control) }
+            }
+        }
     }
 
     /// The opening request (and any made while the source was building) gets
@@ -601,8 +726,10 @@ struct PrecisionProxySource {
     }
 
     /// Main: plans the edit and reserves its preview scratch (both main-only);
-    /// the returned work runs on the proxy queue as its reservation's own lease.
-    func previewWork(filter: String, params: [String: Any]) throws -> () -> CGImage? {
+    /// the returned work runs on the proxy queue as its reservation's own lease,
+    /// under `stage` with the reservation's control.
+    func previewWork(filter: String, params: [String: Any],
+                     stage: ProxyStageCancel) throws -> () -> CGImage? {
         guard let source = facade.precision else {
             throw DoctoredCoreError(message: "The preview proxy is not a high-depth document.")
         }
@@ -615,11 +742,13 @@ struct PrecisionProxySource {
             bytes: edit.previewReservationBytes(display: display), outputBytes: 0)
         return {
             reservation.runAsOwnLease { token in
-                do {
-                    let result = try edit.compute(control: token) ?? edit.source
-                    guard !token.isCancelled else { return nil }
-                    return PreparedDocumentEdit(try RasterDocument(precision: result)).preview
-                } catch { return nil }
+                stage.run(control: token) {
+                    do {
+                        let result = try edit.compute(control: token) ?? edit.source
+                        guard !token.isCancelled else { return nil }
+                        return PreparedDocumentEdit(try RasterDocument(precision: result)).preview
+                    } catch { return nil }
+                }
             }
         }
     }

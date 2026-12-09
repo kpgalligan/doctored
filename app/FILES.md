@@ -548,7 +548,7 @@ Detail belongs in the source file's own header comment.
 - `NoiseSheets.swift` — Filters ▸ Noise ▸ Reduce Noise…, Dust & Scratches… and Add Grain…: `SliderSheetController` factories over the core's filter kernels, selection-scoped.
 - `BlurSheets.swift` — Filters ▸ Blur ▸ Gaussian, Box, Radial and Surface Blur…: `SliderSheetController` factories over the one core kernel `RasterImage.filterOp`.
 - `OtherFilterSheets.swift` — Filters ▸ Other ▸ Offset…: one core kernel, within the FRAME, with Set to Transparent/Background, Repeat Edge Pixels or Wrap Around.
-- `FilterSheetAccessories.swift` / `FilterFrame.swift` — a slider sheet's popup, integer and Radial Blur centre rows; the FRAME and Offset's one translation of its recorded arguments.
+- `FilterSheetAccessories.swift` / `FilterFrame.swift` — a slider sheet's popup, integer, note and centre rows (Tilt-Shift's band); the FRAME and Offset's one translation of its recorded arguments.
 - `EditorViewController+Clouds.swift` — Filters ▸ Render ▸ Clouds / Difference Clouds: no dialog, the swatches and a fresh seed (⌥: high contrast), one core kernel at both depths.
 - `MotionLensBlurSheets.swift` — Filters ▸ Blur ▸ Lens Blur…, Motion Blur… and Tilt-Shift…: three slider sheets over `RasterImage.filterOp`.
 - `LensCorrectionSheet.swift` — Filters ▸ Lens Correction…: nine sliders over `filterOp("lens_correction")`, the Lensfun profile popup, `showLensCorrection`.

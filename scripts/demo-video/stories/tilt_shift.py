@@ -6,11 +6,14 @@ line and its cross, the Focus band and the Transition ramp, as core tilt_shift_r
 them); the app beats then do it in Doctored through the demo driver. Filters > Blur >
 Tilt-Shift... (EditorViewController.showTiltShift, MotionLensBlurSheets.swift) opens a
 SliderSheetController titled Tilt-Shift: four sliders on the house grid, labelled "Blur:" (1-100
-px, 15), "Angle:" (-90...90 degrees, 0), "Focus:" and "Transition:" (0-100 % of the image's
-height, 15 and 25), each 180 pt wide with its readout; then Blur Center (RadialBlurCenterAccessory,
+px, 15), "Angle:" (-90...90 degrees, 0), "Focus:" and "Transition:" (0-100 % of the layer's
+height, 15 and 25), each 180 pt wide with its readout; a muted note that Focus and Transition are
+percentages of the layer's height (FilterNoteAccessory); then Blur Center (RadialBlurCenterAccessory,
 `{"id": "blur-center"}`, DV-20), a 180 x 120 pt well showing the whole layer with a cross at
 (0.5, 0.5), where a click or a drag places the centre (CenterWell.place, fractions from the top
-left); the footnote "one undo step", Cancel and Apply. Every change previews the whole stack on
+left), and the band drawn over it (TiltShiftBand: the focus line through the cross, the Focus
+edges solid, the Transition edges dashed, redrawn on every change); the footnote "one undo step",
+Cancel and Apply. Every change previews the whole stack on
 the canvas (ByteFilterPreview), and Apply runs the same kernel at full size as one undo step
 (applyCapturedByteFilter). The kernel blurs each pixel by a disc whose radius is Blur x
 clamp((d - Focus x H) / (Transition x H), 0, 1), d its distance from the line through the centre.
@@ -19,10 +22,9 @@ The photo is chicago-sunset.jpg (Kevin Young on Unsplash, picsum 1067), 2400 x 1
 from a tower at sunset, the sky and the lake above a horizon at y 0.49, and the city's towers
 from there to the foot, the tallest near (0.45-0.75, 0.55-0.8). It is picsum's 2400 x 1600 resize
 of the 5000 x 3333 original, on purpose: above 4.19 MP (ProxyScale.minCanvasPixels) the sheet's
-preview first shows a proxy of about a quarter of a megapixel (625 x 416 for the original,
-upscaled 3.5x on screen, so the sharp band looks as soft as the rest), and the exact preview runs
-the full-size kernel behind it, which took 6.3-9.5 s per Blur 100 apply over MCP on the original.
-At 3.84 MP there is no proxy stage. Checked over MCP (apply_filter tilt_shift, render, undo) in a
+preview first shows a proxy sized to the canvas as displayed (ProxyDisplay), and the exact
+preview runs the full-size kernel behind it, which took 6.3-9.5 s per Blur 100 apply over MCP on
+the original. At 3.84 MP there is no proxy stage. Checked over MCP (apply_filter tilt_shift, render, undo) in a
 background instance of a renamed copy of the Release app, 2026-12-06:
 - The sheet's defaults (Blur 15, the centre at 0.5) barely show at fit. Blur 70 with the centre
   at 0.5 keeps the horizon and the far towers sharp and turns the near city to soft shapes.
@@ -41,12 +43,13 @@ preview first, so the photo as it was showed under the panel while the Undo line
 begun; SliderSheetController.applyClicked now keeps the preview until the result publishes, and
 Apply is a beat of its own, so the Undo line starts only once the result is on screen.
 
-Layout: the sheet is 420 x 351 pt (the docs capture, 840 x 702 px, is of a 3:2 photo too, so its
-well is the same 180 x 120 pt), well inside the default 720 pt of content. The take records
-1600 x 900 pt (`content`), as Black & White and Depth Blur do: macOS 26 centres the sheet in the
-window's frame, about x 590-1010 and y 261-612 pt of the content, over about x 0.42-0.80 and
-y 0.24-0.72 of the fitted photo. The towers left of it (x below 0.38) and the near city below
-it (y above 0.75) stay in view, which is where the pointer goes; at 1280 x 720 the sheet would
+Layout: the sheet is 420 x 399 pt (jobs-probe "tilt-shift band well" prints it over a 3:2
+fixture, so its well is this photo's 180 x 120 pt), well inside the default 720 pt of content.
+The take records 1600 x 900 pt (`content`), as Black & White and Depth Blur do: macOS 26 centres
+the sheet in the window's frame. Take 1's 351 pt sheet covered about x 590-1010 and y 261-612 pt
+of the content, over about x 0.42-0.80 and y 0.24-0.72 of the fitted photo; the note row's 48 pt
+grow it about 24 pt up and down. The towers left of it (x below 0.38) and the near city below
+it (NEAR, at y 0.88) stay in view, which is where the pointer goes; at 1280 x 720 the sheet would
 cover the band's middle and all but x 0.88-1 on the right. The photo is opaque, so the fit zoom
 shows no checkerboard.
 """
@@ -170,7 +173,7 @@ STORY = {
     "pages": ["tilt-shift"],  # the public-docs/screens pages it belongs on
     "photo": "chicago-sunset.jpg",
     "captions": True,
-    # The sheet (420 x 351 pt) is centred in the window: at 1600 x 900 the towers left of it and
+    # The sheet (420 x 399 pt) is centred in the window: at 1600 x 900 the towers left of it and
     # the near city below it stay in view.
     "content": [1600, 900],
     "title": {
