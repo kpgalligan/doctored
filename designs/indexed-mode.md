@@ -17,7 +17,8 @@
   `indexed_tiff.rs`, `indexed_encode.rs`, `indexed_export.rs`, `indexed_native.rs`, `indexed_psd.rs`,
   `indexed_psd_records.rs` (kernel), `ffi_indexed.rs`,
   `tiff_directory.rs` (the shared TIFF-directory leaf); `app/Sources/IndexedDocument.swift`,
-  `DoctoredCore+Indexed.swift`, `IndexedModeSheetController.swift`, `IndexedColorTable.swift`,
+  `DoctoredCore+Indexed.swift`, `IndexedModeSheetController.swift`, `IndexedModePreview.swift`,
+  `IndexedColorTable.swift`,
   `ColorTableSheetController.swift`, `EditorViewController+IndexedMode.swift`,
   `EditorViewController+ColorTable.swift`, `AgentServer+IndexedColorTable.swift`, `AgentCatalog+Indexed.swift`,
   `EditorViewController+CmykMode.swift`'s indexed arms.
@@ -47,10 +48,11 @@ phase.
   System (Mac OS) and System (Windows) are the platforms' fixed tables, typed out in `indexed_palette`. Exact is
   the distinct opaque colours in raster order, refused past `colors − t`, padded to 2. Forced (Black and White,
   Primaries (red, green, blue, cyan, magenta, yellow, black, white), Web, Custom) applies to Uniform and Adaptive only.
-- **Adaptive is median cut after Heckbert (1982)** over one 2²⁴ `u32` histogram (`indexed_palette::
-  ADAPTIVE_BYTES`, plus 8 B a distinct colour): the largest-count splittable box splits on its widest channel at
-  the count median; each entry the count-weighted mean; forced colours lead, the cut runs at `colors − |forced| −
-  t` (refused below 1).
+- **Adaptive is median cut** over one 2²⁴ `u32` histogram (`indexed_palette::ADAPTIVE_BYTES`, plus 8 B a
+  distinct colour): the box of the largest count × widest channel range splits first (ties to the lowest box; one
+  colour never splits), so a distinct colour covering a large area keeps an entry instead of a near-uniform
+  background splitting again; it splits on its widest channel at the count median (Heckbert 1982); each entry the
+  count-weighted mean; forced colours lead, the cut runs at `colors − |forced| − t` (refused below 1).
 - **Transparency and Matte** read 8-bit codes (`(v + 128) / 257`): with Transparency and no matte alpha < 128 is
   transparent; with a matte alpha 0 is, the rest composited over it; without Transparency every pixel is
   composited over the matte (white). A transparent pixel appends one entry (the matte, else white); a System
@@ -149,7 +151,8 @@ phase.
   twin and 992 of 1156 on its fresh stroke, every ink pixel exact; no candidate reached the 99 % gate, and
   Photoshop's own edge in Indexed Color is nondeterministic (take2's twin strokes differ on 64 of 803 changed
   pixels).
-- **Adaptive is median cut after Heckbert.**
+- **Adaptive is median cut, the box of the largest count × widest channel range split first;** the cut at the
+  count median is Heckbert's.
 - **Diffusion is Floyd–Steinberg,** the published algorithm.
 - **Pattern and Noise are as declared.** Pattern's Bayer rule matches 99.21 % of Photoshop's Web ramp and 62.88 %
   of its System (Mac OS) ramp; no fitted family passed both. Photoshop refused Noise through every descriptor
@@ -157,7 +160,8 @@ phase.
 - **Local and Master Perceptual and Selective refuse for good** (`indexed_convert::UNPUBLISHED_PALETTES`):
   "The <title> palette is not available: its algorithm is unpublished. Use Adaptive (median cut) instead."
   The Local pair missed every candidate and
-  Photoshop refused the Master pair; no palette ships under Photoshop's name. The sheet lists them disabled.
+  Photoshop refused the Master pair; no palette ships under Photoshop's name. The sheet leaves the four out; its
+  note says to use Adaptive.
 
 ## Photoshop's measured facts
 
@@ -211,6 +215,13 @@ Photoshop 26.10.0.
   palette's `colors` and this gate's own lists (`IndexedDocument.support`, also `get_document`'s
   `precision_support`), and the document summary's `precision` is indexed8 (`RasterDocument.precisionName`).
   Jobs-probe case "precision reply modes".
+- **The sheet and the split order** (2026-12-08): Adaptive splits the box of the largest count × widest range
+  first (`adaptive_keeps_a_distinct_hue_covering_a_large_area`); the sheet lists the eight choosable palettes by
+  represented object, reopens on the last Apply's settings this session (in memory only) and previews on the
+  canvas (`IndexedModePreview`: view-only, no MCP mirror; one lease at a time, a changed setting planned once the
+  render it replaces has returned; Apply's `stop()` waits out a running render, so its lease has left the registry
+  before the conversion admits); `convert_mode`'s description drops the take scores.
+  Jobs-probe cases "indexed sheet palettes", "indexed sheet preview", "indexed sheet remembers settings".
 
 ## Open items
 

@@ -52,7 +52,8 @@ is admitted or refused for good by name; no refusal names a phase.
     (round, ellipse, line, square, cross, diamond; round): Adobe's predefined spot functions (ISO 32000-1
     §10.5.3) over the screen turned counterclockwise, cells at the corner; white iff `g > 0.5 + 254·F`, `F` the
     share of a 256² grid of cell points whose spot is below the pixel's (AREA order, 512 KiB). `HALFTONE` holds
-    area/turn/centred.
+    area/turn/centred. A cell is resolution ÷ frequency pixels across; the sheet shows that Cell size and, under
+    4 pixels a cell, a caution that the screen beats against the pixel grid (neither refuses Apply).
   - Custom Pattern: `style_pattern_fill::parse_pattern`'s pattern object (the four presets or an inline tile);
     each texel over white, its `blend::luma_code`, is the threshold tiled from the origin: white iff `g >` it.
   - A method's key beside another method refuses ("mode option frequency applies to method halftone", "mode
@@ -242,6 +243,10 @@ rotate5-bitmap`, then `--cases transform-bitmap`) for the resampled geometry, un
   summary's `precision` is bitmap1 (`RasterDocument.precisionName`, which names every mode: indexed8, gray8 to
   gray32, lab8, lab16, cmyk8, cmyk16, and RGB's rgba8, rgba16, rgba32_float). Jobs-probe case "precision reply
   modes".
+- **The sheet's cell size and wording** (2026-12-08): the Cell size readout (Output ÷ Frequency in pixels, live)
+  and its caution under 4 pixels, the sheet refitted as it shows or hides; the plain hint and
+  "Halftone Screen" without an ellipsis; `convert_mode`'s Bitmap note says what each method does and the cell
+  rule instead of take figures. Jobs-probe case "bitmap sheet cell size".
 
 ## Open items
 

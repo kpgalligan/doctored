@@ -481,7 +481,8 @@ ONE_LAYER_ALL = {
 # colour mode answers before its own table (they refuse here only for the driver being off).
 EVERY_MODE = {'demo_prepare', 'demo_run'}
 DOCUMENT_FREE = {
-    'package_action', 'import_action', 'list_actions', 'save_action', 'delete_action',
+    'package_action', 'import_action', 'edit_action_parameters', 'list_actions', 'save_action',
+    'delete_action',
     'start_recording', 'stop_recording', 'list_adjustment_presets', 'save_adjustment_preset',
     'rename_adjustment_preset', 'delete_adjustment_preset', 'assisted_workspace_status',
     'assisted_open_case', 'assisted_session_state', 'assisted_synthetic_stroke',

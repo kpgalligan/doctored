@@ -515,6 +515,11 @@ do {
         // #20: the Parameters… sheet's row-to-edit rule (action_parameter_rows.swift).
         ("action parameter rows", verifyActionParameterRows),
         ("fade sheet", verifyFadeSheets),
+        // Image ▸ Mode ▸ Indexed Color… and Bitmap…'s sheets (indexed_bitmap_sheets.swift).
+        ("indexed sheet palettes", verifyIndexedSheetPalettes),
+        ("indexed sheet preview", verifyIndexedSheetPreview),
+        ("indexed sheet remembers settings", verifyIndexedSheetRemembers),
+        ("bitmap sheet cell size", verifyBitmapSheetCellSize),
         ("curves sheet", verifyCurvesSheets),
         ("curves pencil", verifyCurvesPencil),
         // The Levels dialog's fit, its sliders on the plot's scale, and Fine entry's focus,

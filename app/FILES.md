@@ -679,9 +679,10 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+LabMode.swift` — Image ▸ Mode ▸ Lab Color at once, the Flatten alert, one undo step; `CmykModeConversion`'s lab plan and arm.
 - `EditorViewController+GrayMode.swift` — Image ▸ Mode ▸ Grayscale: "Discard color information?", the Flatten alert, one undo step (`CmykModeConversion`'s gray arms).
 - `IndexedDocument.swift` — Indexed Color: the gate (tools, selectors, for good, `oneLayer`, `rgbOnly`, render channels, canvas tools), the swatch key (`splicedRequest`), `saveLosses`.
-- `IndexedModeSheetController.swift` — Mode ▸ Indexed Color…'s sheet (Palette, Custom… Table…, Previous; Colors, Forced incl. Custom…, Matte, Dither incl. Pattern, Noise).
-- `EditorViewController+IndexedMode.swift` — Indexed Color's commit, "Flatten layers?", Indexed → RGB at once; `CmykModeConversion`'s indexed plan, arm, `indexedExpanded`.
+- `IndexedModeSheetController.swift` — Mode ▸ Indexed Color…'s sheet (8 palettes by represented object, Colors, Forced, Matte, Dither, Preview); `IndexedModeSettings`, `lastSettings`.
+- `EditorViewController+IndexedMode.swift` — Indexed Color's commit, "Flatten layers?", Indexed → RGB at once; `CmykModeConversion`'s indexed plan, arm, preview helpers.
 - `IndexedColorTable.swift` — `IndexedColorTable` value, `IndexedPalettes.previous`, `IndexedColorTableEdit` (Color Table as one undo step).
+- `IndexedModePreview.swift` — the Indexed Color sheet's canvas preview (`DuotonePreview`'s shape); `stop()` waits out a running render.
 - `ColorTableSheetController.swift` — the Color Table dialog (swatches and well in `tableSpace`, Transparent, `.act` Load…/Save…), also the Custom palette's.
 - `EditorViewController+ColorTable.swift` — Image ▸ Mode ▸ Color Table… (`showColorTable:`), its commit and validation.
 - `AgentServer+IndexedColorTable.swift` — `get_color_table` / `set_color_table` handlers and facts (`.act` path read/write).
@@ -695,7 +696,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+Duotone.swift` — `get_duotone` / `set_duotone` handlers and facts, `convert_mode`'s duotone route and Duotone → gray's argument checks.
 - `AgentCatalog+Duotone.swift` — `duotoneCatalog`, `annotateDuotoneCatalog` (`convert_mode` duotone with inks/overprints, document/save/export notes).
 - `BitmapDocument.swift` — `isBitmap`, the gate (tools, selectors, refusal tiers), `keptFormats`/`saveLosses`/`grayRouteLoss`, MCP options, `sizeRatio`.
-- `BitmapModeSheetController.swift` — Mode ▸ Bitmap…'s sheet (Output and unit, Method, Halftone rows, Pattern) and `BitmapToGraySheetController` (Size Ratio).
+- `BitmapModeSheetController.swift` — Mode ▸ Bitmap…'s sheet (Output, Method, Halftone rows, Cell size and caution, Pattern) and `BitmapToGraySheetController` (Size Ratio).
 - `EditorViewController+BitmapMode.swift` — Bitmap's commit, "Flatten layers?", Size Ratio back to Grayscale; `CmykModeConversion`'s bitmap arms.
 - `AgentCatalog+Bitmap.swift` — `annotateBitmapCatalog` (mode options, size_ratio), document, save, export, PSD, open, paint, geometry, resample and cut notes.
 - `AgentServer+CmykMode.swift` / `AgentCatalog+CmykMode.swift` — `convert_mode`, the CMYK route ahead of `dispatchPrecision` and the CMYK catalog notes.

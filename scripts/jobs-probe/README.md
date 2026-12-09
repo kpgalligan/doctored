@@ -1728,6 +1728,26 @@ rect to be at least as wide as Filter by name in its font, both pop-ups at their
 the field and pop-ups inside the panel without overlapping, every footer button at least 29.5 pt
 wide, and at 304 the count's first line to fit its label, which stands at most 36 pt tall.
 
+`indexed_bitmap_sheets.swift` opens Image ▸ Mode ▸ Indexed Color… and Bitmap… on owned documents
+and works their sheets' own controls. "indexed sheet palettes" requires the Palette pop-up to
+list exactly the eight palettes that can be chosen, each item's represented object its wire
+name, and Adaptive at 8 colours with no dither to record one `convert_mode`. "indexed sheet
+preview" requires the Preview box off to clear the canvas at once, and on to draw a picture the
+canvas's size of at most 8 colours with the document and its history untouched, a two-layer
+document's too; Cancel, Apply and an Apply the conversion refuses (Exact on more than 256 colours)
+to clear it and release its lease; and, on a 2400 × 1800 document, `stop()` called while a render
+runs (the sheet's preview and its renderer are read by reflection) to return only once that
+render's lease has left `SelectionWorkBudget`. On a 4000 × 3000 document, where one preview lease
+fits the probe's 2 GiB limit and two do not, Colors changed while a render runs, and while one still
+waits on the debounce, must each end in a preview of the new count, and Cancel with a changed
+setting held behind a running render must start nothing. "indexed sheet remembers settings" requires the
+sheet on a second document to reopen on the last Apply's settings, control by control, and a
+cancelled sheet's Colors not to be kept. "bitmap sheet cell size" requires, on a 72 ppi Grayscale
+document, the plain hint, "Halftone Screen" with no ellipsis, and Cell size to follow Output,
+Frequency and their units as they change (1.4, 12, 4.7, 1.3 and 4.8 px, — for no number), its
+caution showing inside the sheet exactly while Halftone Screen's cell is under 4 pixels and the
+sheet back at its own height once the caution hides.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

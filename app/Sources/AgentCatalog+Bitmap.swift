@@ -6,8 +6,8 @@ import Foundation
 /// `export_psd` and `inspect_psd_export`, `open_document` and `inspect_psd`), the painting tools
 /// and the bit-exact geometry, the resampled geometry, Move, the selected pixels' moves, Cut and
 /// the Magic Wand's refusal, the blend modes Fill takes there, the refused transforms, Trim and
-/// arbitrary rotation, the filters' refusal and Lens Blur's, Halftone Screen as declared and
-/// unmeasured, and the Gradient, Clone Stamp,
+/// arbitrary rotation, the filters' refusal and Lens Blur's, Halftone Screen's cell size, and the
+/// Gradient, Clone Stamp,
 /// History Brush, Liquify, Perspective Crop, Straighten Layer as the straightened crop, the render
 /// channels, the layer row, the selection tools, Copy, and Copy Merged, Paste and Save Selection's
 /// refusals (`BitmapDocument`'s gate, the core's `bitmap_convert`, `bitmap_document`,
@@ -44,15 +44,15 @@ extension AgentServer {
         let note = " mode \"bitmap\" converts an 8-bit Grayscale document to "
             + "Bitmap, as Image ▸ Mode ▸ Bitmap…: one layer of black and white pixels, its 1-bit "
             + "plane kept in the document. method threshold (gray 128 and above is white), pattern "
-            + "(an 8 × 8 ordered dither from the canvas origin whose threshold table agrees with "
-            + "Photoshop's on 99.2 % of a measured ramp), diffusion (the default: Sierra "
-            + "Lite error diffusion onto black and white, serpentine; 70 % agreement with "
-            + "Photoshop's, which varies between sessions), halftone "
+            + "(an 8 × 8 ordered dither from the canvas origin: a regular pattern repeating every "
+            + "8 pixels), diffusion (the default: Sierra Lite error diffusion onto black and "
+            + "white, serpentine: pixels scattered irregularly, keeping fine detail), halftone "
             + "(a screen of frequency lines per inch of the output, 1–999.999, 53 by "
             + "default, at angle degrees, −180–180, 45 by default, of shape round, ellipse, line, "
-            + "square, cross or diamond, Adobe's spot functions, round by default; Doctored's own "
-            + "declared screen, not measured against Photoshop's, whose Halftone Screen conversion "
-            + "hung both probe sessions that tried it) or custom (the "
+            + "square, cross or diamond, Adobe's spot functions, round by default; each screen "
+            + "cell is resolution ÷ frequency pixels across, the document's ppi when resolution is "
+            + "omitted, and under about 4 pixels a cell the screen beats against the pixel grid "
+            + "instead of drawing dots) or custom (the "
             + "pattern's gray over white, tiled from the origin, is the threshold: a pixel is white "
             + "where its gray is above it). frequency, angle and shape apply to method halftone "
             + "only and pattern to method custom only. resolution (pixels per "

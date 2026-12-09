@@ -13,6 +13,8 @@ import AppKit
 // conversion's palette, `IndexedPalettes`), sent to the core as `palette: "custom"` with a
 // `table`, and CMYK Color… and Lab Color convert an Indexed document directly: the palette expanded
 // exactly (`indexedExpanded`), then the existing RGB → CMYK and RGB → Lab routes, one undo step.
+// The sheet's Preview (`IndexedModePreview`) runs the same Indexed Color arm on the captured
+// document (`indexedPreview`, `indexedPreviewDocument`) and publishes nothing.
 
 extension EditorViewController {
     @objc func convertToIndexedMode(_ sender: Any?) {
@@ -22,7 +24,8 @@ extension EditorViewController {
             document.presentError(DoctoredCoreError(message: reason))
             return
         }
-        presentAsSheet(IndexedModeSheetController(editor: self, document: document))
+        let preview = try? IndexedModePreview(editor: self, document: document)
+        presentAsSheet(IndexedModeSheetController(editor: self, document: document, preview: preview))
     }
 
     /// One Indexed Color conversion of the sheet's `options` (the core's form, no Flatten); a
@@ -112,6 +115,40 @@ extension CmykModeConversion {
         return try control.withChildOperation(from: start, to: 1) { child in
             try rgb.convertToIndexed(options: core, workingLimit: context.limit,
                                      otherRetained: context.otherRetained, control: child)
+        }
+    }
+
+    /// The sheet's Preview (`IndexedModePreview`), planned on main: the conversion of `indexed`
+    /// without Flatten, or with it when the document holds more than Indexed Color's one layer, so
+    /// the preview shows what Apply's Flatten answer would convert.
+    static func indexedPreview(_ document: ImageDocument, indexed: [String: Any]) throws
+        -> CmykModeConversion {
+        do {
+            return try CmykModeConversion(document, target: .indexed, profile: nil,
+                                          options: CmykConversionOptions(), indexedOptions: indexed)
+        } catch is ModeFlattenRequired {
+            var options = CmykConversionOptions()
+            options.flatten = true
+            return try CmykModeConversion(document, target: .indexed, profile: nil, options: options,
+                                          indexedOptions: indexed)
+        }
+    }
+
+    /// The Preview's conversion on the renderer's queue: the Indexed Color arm under `control`,
+    /// again with Flatten when an 8-bit source's promoted structure turns out to need it inside
+    /// the job (`ModeFlattenRequired`).
+    static func indexedPreviewDocument(_ source: RasterDocument, options: CmykConversionOptions,
+                                       indexed: [String: Any], control: RasterJobControl) throws
+        -> RasterDocument {
+        try control.beginCompoundOperation()
+        do {
+            return try RasterDocument(precision: Self.indexed(source, options: options, indexed: indexed,
+                                                              control: control))
+        } catch is ModeFlattenRequired where !options.flatten {
+            var flattened = options
+            flattened.flatten = true
+            return try RasterDocument(precision: Self.indexed(source, options: flattened,
+                                                              indexed: indexed, control: control))
         }
     }
 

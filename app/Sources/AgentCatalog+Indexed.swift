@@ -97,10 +97,10 @@ extension AgentServer {
                           "description": "Toward Indexed Color: the matte as 8-bit [r, g, b] codes "
                             + "(the sheet's Foreground or Background); not with matte."],
             "dither": ["type": "string", "enum": ["none", "diffusion", "pattern", "noise"],
-                       "description": "Toward Indexed Color: Floyd–Steinberg diffusion (the default), "
-                        + "none, or the ordered pattern or noise (declared; Photoshop's take: "
-                        + "pattern 99.2 % of its Web ramp, 62.9 % of its System (Mac OS) one, noise "
-                        + "not measurable; with palette exact they change nothing)."],
+                       "description": "Toward Indexed Color: diffusion (the default: Floyd–Steinberg, "
+                        + "each pixel's error spread to its neighbours), none, pattern (an 8 × 8 "
+                        + "ordered dither from the canvas origin) or noise (a fixed per-pixel "
+                        + "threshold); with palette exact, pattern and noise change nothing."],
             "amount": ["type": "integer", "minimum": 1, "maximum": 100,
                        "description": "Toward Indexed Color: the diffusion amount in percent (75); "
                         + "diffusion only."],
@@ -111,8 +111,9 @@ extension AgentServer {
         let note = " mode \"indexed\" converts an 8-bit RGB or 8-bit "
             + "Grayscale document to Indexed Color, as Image ▸ Mode ▸ Indexed Color…: one layer of "
             + "at most 256 palette colours, its palette, transparent index and every pixel's index "
-            + "kept. palette exact, web, uniform (the default), adaptive ("
-            + "median cut after Heckbert 1982 over the opaque colours), system_mac, "
+            + "kept. palette exact, web, uniform (the default), adaptive (median cut over the "
+            + "opaque colours, the box of the largest count × widest channel range split first, so "
+            + "a distinct colour covering a large area keeps an entry), system_mac, "
             + "system_windows, custom (table "
             + "[[r, g, b], …] of 2–256 entries, each pixel its nearest entry; colors refuses with it; "
             + "a transparent pixel appends the transparent entry, so 256 entries then refuse) or "
@@ -123,12 +124,11 @@ extension AgentServer {
             + "transparent pixel gains one transparent entry, the matte else white; System "
             + "palettes make entry 255 transparent); matte or matte_rgb (with no matte alpha "
             + "below 128 is transparent; with one, alpha 0 is and the rest is composited over it); "
-            + "dither diffusion (Floyd–Steinberg, amount, preserve_exact), none, or "
-            + "pattern (the 8×8 Bayer matrix) or noise (a fixed per-pixel hash), each "
-            + "pixel moved by (t − ½)·51 codes before its nearest entry, declared candidates "
-            + "measured against Photoshop (pattern matches 99.2 % of Photoshop's Web ramp and "
-            + "62.9 % of its System (Mac OS) one; Photoshop refused noise through the descriptor; "
-            + "with palette exact they change nothing); forced custom with forced_table "
+            + "dither diffusion (Floyd–Steinberg: each pixel's error spread to its neighbours, "
+            + "scaled by amount; preserve_exact keeps a colour already in the palette), none, "
+            + "pattern (the 8 × 8 Bayer matrix from the canvas origin) or noise (a fixed per-pixel "
+            + "hash), the last two moving each pixel by (t − ½)·51 codes before its nearest entry "
+            + "(with palette exact they change nothing); forced custom with forced_table "
             + "leads the palette with those colours; local_perceptual, local_selective, "
             + "master_perceptual and master_selective refuse for good (their algorithms are "
             + "unpublished): use adaptive. A document of "
@@ -266,8 +266,7 @@ extension AgentServer {
                     + " the stroke paints the RGB storage in Normal mode, then each "
                     + "changed pixel goes back onto the palette: full ink takes the entry nearest the "
                     + "colour, and an edge pixel takes it when its coverage is at least 131/255, else "
-                    + "keeps its index (a fixed rule, measured against Photoshop, whose own edge "
-                    + "varies from stroke to stroke). Every blend_mode paints: the "
+                    + "keeps its index. Every blend_mode paints: the "
                     + "rule compares each changed pixel with the mode's full-strength colour over "
                     + "its old colour and takes the entry nearest that colour."
             case "fill", "fill_selection", "stroke_selection", "eraser_stroke", "clear_selection",

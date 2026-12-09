@@ -6,8 +6,9 @@
 //! Uniform cubes with forced colours and Exact's first-occurrence order — are
 //! checked entry by entry; the Uniform and Exact refusals by their sentences
 //! and N; and Floyd–Steinberg against a 3×2 case computed by hand. Phase
-//! 1b's Adaptive palette (median cut) is checked against splits and means
-//! computed by hand, its stop, its padding and its refusal.
+//! 1b's Adaptive palette (median cut, the box of the largest count × widest
+//! channel range split first) is checked against splits and means computed
+//! by hand, its split order, its stop, its padding and its refusal.
 
 use serde_json::json;
 
@@ -269,9 +270,10 @@ fn adaptive_is_the_hand_computed_median_cut() {
     // B is 10 from A; C is nearer (144, 30, 0) (2836 against 8100).
     assert_eq!(indices(indexed), vec![0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
     free(indexed);
-    // Budget 3: box 1 (the only one of ≥ 2 colours) splits on r, sorted B,
-    // C, D: k = 1 (2·1 < 5) and k = 2 (2·2 < 5) fail, so the cut is n − 1 =
-    // 2: {B, C} keeps box 1, mean r (120 + 1) / 2 = 60; {D} is box 2.
+    // Budget 3: box 0 ({A}) scores 5 × 0 and box 1 5 × 180, so box 1 splits
+    // on r, sorted B, C, D: k = 1 (2·1 < 5) and k = 2 (2·2 < 5) fail, so the
+    // cut is n − 1 = 2: {B, C} keeps box 1, mean r (120 + 1) / 2 = 60; {D}
+    // is box 2.
     let indexed = to_indexed(
         doc,
         &json!({"palette":"adaptive","colors":3,"dither":"none"}),
@@ -294,6 +296,63 @@ fn adaptive_is_the_hand_computed_median_cut() {
     assert_eq!(indices(indexed), vec![2, 2, 2, 2, 2, 2, 3, 3, 3, 3]);
     assert_eq!(layer[0], [10 * 257, 0, 0, 65535]);
     assert_eq!(layer[6], [144 * 257, 30 * 257, 0, 65535]);
+    free(indexed);
+    free(doc);
+}
+
+#[test]
+fn adaptive_keeps_a_distinct_hue_covering_a_large_area() {
+    // T1 (20,60,60), T2 (22,…), T3 (24,…), T4 (26,…) and R (200,30,40),
+    // three pixels each, in one row. The first box's ranges are r 180, g 30,
+    // b 20: sorted on r, k = 3 holds 2·9 ≥ 15, so {T1, T2, T3} (9) keeps box
+    // 0 and {T4, R} (6) is box 1. Box 0 scores 9 × 4 = 36 and box 1 6 × 174
+    // = 1044, so box 1 splits into {T4} and {R}: the red keeps an entry while
+    // the near-uniform teal does not split again. Box 0's mean r is
+    // (60 + 66 + 72) / 9 = 22; T3 ties 22 and 26 (4 against 4) and takes the
+    // lower index.
+    let (t1, t2, t3, t4, r) = (
+        [20, 60, 60],
+        [22, 60, 60],
+        [24, 60, 60],
+        [26, 60, 60],
+        [200, 30, 40],
+    );
+    let mut colors = Vec::new();
+    for c in [t1, t2, t3, t4, r] {
+        colors.extend([c; 3]);
+    }
+    let doc = rgb_doc(15, 1, &opaque(&colors));
+    let indexed = to_indexed(
+        doc,
+        &json!({"palette":"adaptive","colors":3,"dither":"none"}),
+    )
+    .unwrap();
+    assert_eq!(
+        used_palette(indexed),
+        vec![[22, 60, 60], [26, 60, 60], [200, 30, 40]]
+    );
+    let mut expected = vec![0; 9];
+    expected.extend([1; 3]);
+    expected.extend([2; 3]);
+    assert_eq!(indices(indexed), expected);
+    free(indexed);
+    // Colours 4: box 0 (36) is the only one that can split; sorted on r,
+    // k = 2 holds 2·6 ≥ 9, so {T1, T2} (mean r 126 / 6 = 21) keeps box 0 and
+    // {T3} is box 3.
+    let indexed = to_indexed(
+        doc,
+        &json!({"palette":"adaptive","colors":4,"dither":"none"}),
+    )
+    .unwrap();
+    assert_eq!(
+        used_palette(indexed),
+        vec![[21, 60, 60], [26, 60, 60], [200, 30, 40], [24, 60, 60]]
+    );
+    let mut expected = vec![0; 6];
+    expected.extend([3; 3]);
+    expected.extend([1; 3]);
+    expected.extend([2; 3]);
+    assert_eq!(indices(indexed), expected);
     free(indexed);
     free(doc);
 }

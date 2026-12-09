@@ -7,16 +7,18 @@ No explainer graphic: the Color Table beat's line says what an entry is, and the
 
 Image > Mode > Indexed Color... (EditorViewController.convertToIndexedMode) opens
 IndexedModeSheetController (420 x 562 pt with its shortened note, measured in take 2; 579 pt
-before; inside the 720 pt content). It opens on Palette Uniform, Colors 256 (focused, its text
-selected), Forced None, Transparency on, Matte None,
-Dither Diffusion at 75 % and Preserve Exact Colors off, whatever the last sheet chose; it has no
-preview. Its pop-ups are `indexed-mode-palette` ("Adaptive (median cut)", "Previous") and
-`indexed-mode-dither` ("None", "Diffusion"), the Colors field `indexed-mode-colors` (read at
-Apply, clamped 2-256) and Apply `indexed-mode-apply`. Apply converts the one-layer photo as one
-undo step (commitIndexed, CmykModeConversion's indexed arm) and notes its palette as Previous
-(IndexedPalettes.notePrevious, process-wide, kept through Undo). Previous sends that table as a
-Custom palette, shows its count in Colors and disables Colors and Forced. Image > Mode > Color
-Table... (EditorViewController.showColorTable, enabled only on an Indexed document) opens
+before; inside the 720 pt content; 590 pt with its Preview row, measured 2026-12-08). It opens
+on the last Apply's settings this session, and at first on Palette Uniform, Colors 256
+(focused, its text selected), Forced None, Transparency on, Matte None, Dither Diffusion at 75 %
+and Preserve Exact Colors off; its Preview box `indexed-mode-preview` is on, drawing the
+conversion on the canvas as the settings change. Its pop-ups are `indexed-mode-palette`
+("Adaptive (median cut)", "Previous") and `indexed-mode-dither` ("None", "Diffusion"), the
+Colors field `indexed-mode-colors` (read at Apply, clamped 2-256) and Apply `indexed-mode-apply`.
+Apply converts the one-layer photo as one undo step (commitIndexed, CmykModeConversion's indexed
+arm) and notes its palette as Previous (IndexedPalettes.notePrevious, process-wide, kept
+through Undo). Previous sends that table as a Custom palette, shows its count in Colors and
+disables Colors and Forced. Image > Mode > Color Table...
+(EditorViewController.showColorTable, enabled only on an Indexed document) opens
 ColorTableSheetController (about 420 x 340 pt with one row of swatches): the swatch grid
 `color-table-swatches` (ColorTableSwatchView, 16 cells of 22 pt a row; a click selects an
 entry and the well shows it), the Color well `color-table-color` (an NSColorWell: its click
@@ -37,7 +39,10 @@ Checked over MCP in a background instance of a renamed copy of the Release app, 
   The table is, in order, (13, 14, 20), (133, 109, 96), (36, 41, 51), (177, 182, 184) the grey
   sky, (31, 29, 33), (208, 182, 139) the warm glow, (235, 221, 200) the clouds and sun,
   (67, 67, 73). The 4022 px original gave another order (the glow at entry 3), so the swatch
-  fractions below hold for this file only.
+  fractions below hold for this file only. This table was read under the former split order
+  (the largest count first); Adaptive now splits the box of the largest count × widest range
+  first, so re-read it with get_color_table and re-aim GLOW_SWATCH and SKY_SWATCH (and ORANGE
+  and BLUE's entries) before the next take.
 - Undo, then Previous with Diffusion: the same eight entries, and the sunset looks smooth at the
   fitted size; at 2x the glow and the clouds show the scattered dots.
 - Color Table entry 5 to #FA8C32 and entry 3 to #5096DC: an orange glow (and orange edges on the
@@ -45,7 +50,9 @@ Checked over MCP in a background instance of a renamed copy of the Release app, 
 - Each conversion took 0.12-0.24 s, each table edit 0.06-0.10 s, each undo 0.05 s, each render
   about 0.1 s, so every result is on the next frame; `wait {until: "idle"}` follows Apply and OK.
 - On the 5000 x 3333 red-umbrella.jpg an 8-entry Adaptive palette had five near-identical dark
-  teals and no red (reported); the sunset keeps its warm and cool entries apart.
+  teals and no red under the former split order; the split order now weighs each box's colour
+  range, so a distinct colour covering a large area keeps an entry (not re-measured on that
+  photo). The sunset keeps its warm and cool entries apart.
 
 Layout: the default 1280 x 720 pt content, the photo fitted. Both sheets are centred over the
 canvas, so the sheet beats take "zoom": False and the results land after they close. The swatch
@@ -135,7 +142,7 @@ def beats(width, height):
         {
             "name": "Previous, with Diffusion",
             "zoom": False,  # in the sheet again
-            "say": "Undo, and open it again. Previous reuses those eight colours. Keep "
+            "say": "Undo, and open it again. Previous reuses those eight colours. Choose "
                    "Diffusion, and Apply.",
             "steps": [
                 # The beat's first word: no cue, so the key goes with the line's start.
@@ -148,8 +155,10 @@ def beats(width, height):
                 {"cue": "Previous", "lead": 0.3},
                 {"action": "choose", "target": PALETTE, "item": "Previous", "glide": 0.8,
                  "settle": 0.3, "chip": {"label": "PALETTE", "text": "Previous  ·  8 colours"}},
-                {"cue": "Keep Diffusion", "lead": 0.3},
-                {"action": "move", "target": DITHER, "glide": 0.6, "settle": 0.3},
+                # The sheet reopens on beat 1's settings, Dither None among them.
+                {"cue": "Choose Diffusion", "lead": 0.3},
+                {"action": "choose", "target": DITHER, "item": "Diffusion", "glide": 0.6,
+                 "settle": 0.3, "chip": {"label": "DITHER", "text": "Diffusion"}},
                 {"cue": "and Apply", "lead": 0.3},
                 *apply(),
             ],

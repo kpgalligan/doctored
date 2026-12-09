@@ -1,36 +1,58 @@
 import AppKit
 
+/// The Indexed Color sheet's settings as its controls show them, remembered for the app session
+/// from the last Apply (`IndexedModeSheetController.lastSettings`, in memory only, as
+/// `IndexedPalettes.previous` is). Names are the core's wire names.
+struct IndexedModeSettings {
+    var palette = "uniform"
+    /// The Colors field's text while a counted palette (Uniform or Adaptive) is selected.
+    var colors = "256"
+    var forced = "none"
+    var forcedTable = IndexedColorTable(colors: [[0, 0, 0], [255, 255, 255]], transparentIndex: nil)
+    /// The table Custom's Table… last committed; nil until it does, and Custom then starts from
+    /// `IndexedPalettes.previous`, else black and white.
+    var customTable: IndexedColorTable?
+    var transparency = true
+    /// The matte's wire name; nil is None.
+    var matte: String?
+    var dither = "diffusion"
+    var amount = "75"
+    var preserveExact = false
+    var preview = true
+}
+
 /// Image ▸ Mode ▸ Indexed Color… (#1 Indexed phases 1a to 3d): the dialog — Palette
 /// (Exact, System (Mac OS), System (Windows), Web, Uniform, Adaptive (median cut), Custom… with its
 /// Table… (`ColorTableSheetController`, `.custom`), Previous (the last conversion's palette,
-/// `IndexedPalettes`, disabled when there is none); Uniform by default; both sent to the core as
-/// `palette: "custom"` with a `table`; Local and Master Perceptual and Selective listed disabled for
-/// good, unpublished and unmatched by phase 3d's take), Colors and Forced (Uniform and Adaptive;
-/// since phase 3c Custom… with its Forced
+/// `IndexedPalettes`, disabled when there is none); both sent to the core as `palette: "custom"`
+/// with a `table`; each item carries its wire name as its represented object; the Local and Master
+/// palettes are not listed, and `convert_mode` refuses them by name), Colors and Forced (Uniform and
+/// Adaptive; since phase 3c Custom… with its Forced
 /// Table…, sent as `forced_table`; Colors shows the table's count for Custom and Previous, and
 /// returning to a counted palette restores the user's own value), Transparency, Matte (None,
 /// Foreground Color, Background Color, White,
-/// Black, 50% Gray, Netscape Gray, resolved to the document's codes) and Dither (None, Diffusion
-/// with Amount and Preserve Exact Colors, since phase 3c Pattern and Noise, disabled for Exact).
+/// Black, 50% Gray, Netscape Gray, resolved to the document's codes), Dither (None, Diffusion
+/// with Amount and Preserve Exact Colors, since phase 3c Pattern and Noise, disabled for Exact) and
+/// Preview (`IndexedModePreview`: the canvas through the current settings; off and disabled when
+/// the preview could not be made). The sheet opens on the last Apply's settings this session
+/// (`lastSettings`; Uniform, 256, Diffusion 75 % at first); Cancel keeps none of its changes.
 /// Apply asks the core's plan of a typed (8-bit Grayscale)
 /// source first: a palette refusal beeps and shows its sentence here; the conversion, its
 /// "Flatten layers?" question and its one undo step are `EditorViewController+IndexedMode.swift`'s.
 final class IndexedModeSheetController: NSViewController {
     private weak var editor: EditorViewController?
     private weak var document: ImageDocument?
+    /// The canvas preview, made by `convertToIndexedMode`; nil when it could not be made.
+    private let preview: IndexedModePreview?
 
-    /// The palettes in menu order, with their wire names. Local and Master Perceptual and Selective
-    /// are listed disabled for good: Adobe has not published them and no candidate matched phase
-    /// 3d's Photoshop take (`unpublishedPalettes`).
+    /// The settings of the last Apply this session; nil before the first.
+    static var lastSettings: IndexedModeSettings?
+
+    /// The palettes in menu order, with their wire names (each item's represented object).
     private static let palettes: [(title: String, name: String)] = [
         ("Exact", "exact"), ("System (Mac OS)", "system_mac"), ("System (Windows)", "system_windows"),
-        ("Web", "web"), ("Uniform", "uniform"), ("Local (Perceptual)", "local_perceptual"),
-        ("Local (Selective)", "local_selective"), ("Adaptive (median cut)", "adaptive"),
-        ("Master (Perceptual)", "master_perceptual"), ("Master (Selective)", "master_selective"),
+        ("Web", "web"), ("Uniform", "uniform"), ("Adaptive (median cut)", "adaptive"),
         ("Custom…", "custom"), ("Previous", "previous"),
-    ]
-    private static let unpublishedPalettes: Set<String> = [
-        "local_perceptual", "local_selective", "master_perceptual", "master_selective",
     ]
     private static let forcedColors: [(title: String, name: String)] = [
         ("None", "none"), ("Black and White", "black_white"), ("Primaries", "primaries"), ("Web", "web"),
@@ -54,13 +76,16 @@ final class IndexedModeSheetController: NSViewController {
     private let ditherPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let amountField = NSTextField(string: "75")
     private let preserveBox = NSButton(checkboxWithTitle: "Preserve Exact Colors", target: nil, action: nil)
+    private let previewBox = NSButton(checkboxWithTitle: "Preview", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private var applyButton: NSButton!
     private var tableButton: NSButton!
     private var forcedTableButton: NSButton!
-    /// The Custom palette's table: Previous when there is one, else black and white.
-    private var customTable = IndexedPalettes.previous
-        ?? IndexedColorTable(colors: [[0, 0, 0], [255, 255, 255]], transparentIndex: nil)
+    /// The Custom palette's table: the one Table… last committed, else Previous when there is
+    /// one, else black and white (set from the restored settings in `loadView`).
+    private var customTable = IndexedColorTable(colors: [[0, 0, 0], [255, 255, 255]], transparentIndex: nil)
+    /// The table Custom's Table… committed (this sheet's or a remembered one); nil until it does.
+    private var committedCustomTable: IndexedColorTable?
     /// Forced Custom's colours (phase 3c): black and white until the user edits them.
     private var forcedTable = IndexedColorTable(colors: [[0, 0, 0], [255, 255, 255]],
                                                 transparentIndex: nil)
@@ -69,9 +94,10 @@ final class IndexedModeSheetController: NSViewController {
     private var countedColors = "256"
     private var wasCounted = true
 
-    init(editor: EditorViewController, document: ImageDocument) {
+    init(editor: EditorViewController, document: ImageDocument, preview: IndexedModePreview?) {
         self.editor = editor
         self.document = document
+        self.preview = preview
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -94,27 +120,24 @@ final class IndexedModeSheetController: NSViewController {
             popup.action = #selector(optionsChanged(_:))
             popup.setAccessibilityIdentifier(identifier)
         }
-        palettePopup.selectItem(at: Self.palettes.firstIndex { $0.name == "uniform" } ?? 0)
+        for (index, palette) in Self.palettes.enumerated() {
+            palettePopup.item(at: index)?.representedObject = palette.name
+        }
         palettePopup.autoenablesItems = false
-        if let previous = Self.palettes.firstIndex(where: { $0.name == "previous" }) {
-            palettePopup.item(at: previous)?.isEnabled = IndexedPalettes.previous != nil
-        }
-        for (index, palette) in Self.palettes.enumerated() where Self.unpublishedPalettes.contains(palette.name) {
-            palettePopup.item(at: index)?.isEnabled = false
-        }
+        paletteItem("previous")?.isEnabled = IndexedPalettes.previous != nil
         tableButton = NSButton(title: "Table…", target: self, action: #selector(tableClicked(_:)))
         tableButton.setAccessibilityIdentifier("indexed-mode-table")
         forcedTableButton = NSButton(title: "Forced Table…", target: self,
                                      action: #selector(forcedTableClicked(_:)))
         forcedTableButton.setAccessibilityIdentifier("indexed-mode-forced-table")
         ditherPopup.autoenablesItems = false
-        ditherPopup.selectItem(at: 1)
         for (field, identifier) in [(colorsField, "indexed-mode-colors"), (amountField, "indexed-mode-amount")] {
             field.font = DS.sans(13)
             field.alignment = .right
             field.widthAnchor.constraint(equalToConstant: 64).isActive = true
             field.target = self
             field.action = #selector(optionsChanged(_:))
+            field.delegate = self
             field.setAccessibilityIdentifier(identifier)
         }
         for box in [transparencyBox, preserveBox] {
@@ -122,9 +145,13 @@ final class IndexedModeSheetController: NSViewController {
             box.target = self
             box.action = #selector(optionsChanged(_:))
         }
-        transparencyBox.state = .on
         transparencyBox.setAccessibilityIdentifier("indexed-mode-transparency")
         preserveBox.setAccessibilityIdentifier("indexed-mode-preserve")
+        previewBox.font = DS.sans(13)
+        previewBox.target = self
+        previewBox.action = #selector(previewToggled(_:))
+        previewBox.setAccessibilityIdentifier("indexed-mode-preview")
+        restore(Self.lastSettings ?? IndexedModeSettings())
         note.font = DS.sans(12)
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = sheetWidth - sheetInset * 2
@@ -145,6 +172,7 @@ final class IndexedModeSheetController: NSViewController {
             [fieldLabel("Dither:"), ditherPopup],
             [fieldLabel("Amount:"), amountRow],
             [NSGridCell.emptyContentView, preserveBox],
+            [NSGridCell.emptyContentView, previewBox],
         ])
         grid.rowSpacing = 10
         grid.columnSpacing = 12
@@ -167,11 +195,56 @@ final class IndexedModeSheetController: NSViewController {
             content: content,
             buttonRow: makeButtonRow(cancel: cancelButton, apply: applyButton,
                                      leading: [sheetFootnote("one undo step")]))
+        refreshPreview()
+    }
+
+    /// Sets every control from `settings` (before `syncControls`): Previous with no previous
+    /// palette selects Uniform, and the Colors text becomes the counted value.
+    private func restore(_ settings: IndexedModeSettings) {
+        let palette = settings.palette == "previous" && IndexedPalettes.previous == nil
+            ? "uniform" : settings.palette
+        if let item = paletteItem(palette) ?? paletteItem("uniform") { palettePopup.select(item) }
+        colorsField.stringValue = settings.colors
+        countedColors = settings.colors
+        wasCounted = true
+        forcedPopup.selectItem(at: Self.forcedColors.firstIndex { $0.name == settings.forced } ?? 0)
+        forcedTable = settings.forcedTable
+        committedCustomTable = settings.customTable
+        customTable = settings.customTable ?? IndexedPalettes.previous
+            ?? IndexedColorTable(colors: [[0, 0, 0], [255, 255, 255]], transparentIndex: nil)
+        transparencyBox.state = settings.transparency ? .on : .off
+        mattePopup.selectItem(at: Self.mattes.firstIndex { $0.name == settings.matte } ?? 0)
+        ditherPopup.selectItem(at: Self.dithers.firstIndex { $0.name == settings.dither } ?? 1)
+        amountField.stringValue = settings.amount
+        preserveBox.state = settings.preserveExact ? .on : .off
+        previewBox.isEnabled = preview != nil
+        previewBox.state = preview != nil && settings.preview ? .on : .off
+    }
+
+    /// The settings the controls show, as the next sheet restores them.
+    private var currentSettings: IndexedModeSettings {
+        IndexedModeSettings(
+            palette: paletteName, colors: counted ? colorsField.stringValue : countedColors,
+            forced: forcedName, forcedTable: forcedTable, customTable: committedCustomTable,
+            transparency: transparencyBox.state == .on, matte: matteName, dither: ditherName,
+            amount: amountField.stringValue, preserveExact: preserveBox.state == .on,
+            // With no preview to show, the box is disabled and keeps the remembered choice.
+            preview: preview == nil ? (Self.lastSettings ?? IndexedModeSettings()).preview
+                : previewBox.state == .on)
+    }
+
+    /// The palette item whose represented object is `name`.
+    private func paletteItem(_ name: String) -> NSMenuItem? {
+        palettePopup.itemArray.first { $0.representedObject as? String == name }
     }
 
     private var paletteName: String {
-        let index = palettePopup.indexOfSelectedItem
-        return Self.palettes.indices.contains(index) ? Self.palettes[index].name : "uniform"
+        palettePopup.selectedItem?.representedObject as? String ?? "uniform"
+    }
+
+    private var matteName: String? {
+        let index = mattePopup.indexOfSelectedItem
+        return Self.mattes.indices.contains(index) ? Self.mattes[index].name : nil
     }
 
     private var ditherName: String {
@@ -223,7 +296,7 @@ final class IndexedModeSheetController: NSViewController {
             + "palettes are fixed tables; Custom maps each pixel to its nearest table entry, and "
             + "Previous reuses the last conversion's palette. Diffusion spreads each pixel's error "
             + "to its neighbours to hide banding; Pattern and Noise are ordered dithers. The Local "
-            + "and Master palettes are not available: use Adaptive."
+            + "and Master palettes are not offered: use Adaptive."
     }
 
     /// The matte's 8-bit codes in the document's space: the named greys as they are, Foreground
@@ -271,6 +344,17 @@ final class IndexedModeSheetController: NSViewController {
 
     @objc private func optionsChanged(_ sender: Any?) {
         syncControls()
+        refreshPreview()
+    }
+
+    @objc private func previewToggled(_ sender: Any?) {
+        refreshPreview()
+    }
+
+    /// The canvas through the current settings while Preview is on; cleared while it is off.
+    private func refreshPreview() {
+        guard let preview else { return }
+        preview.request(previewBox.state == .on ? coreOptions() : nil)
     }
 
     /// Custom's Table…: the Color Table dialog over the Custom palette (any 2…256 entries).
@@ -283,7 +367,9 @@ final class IndexedModeSheetController: NSViewController {
 
     private func customTableChosen(_ table: IndexedColorTable) {
         customTable = table
+        committedCustomTable = table
         syncControls()
+        refreshPreview()
     }
 
     /// Forced Custom's Forced Table… (phase 3c): the Color Table dialog over the forced colours
@@ -298,6 +384,7 @@ final class IndexedModeSheetController: NSViewController {
     private func forcedTableChosen(_ table: IndexedColorTable) {
         forcedTable = table
         syncControls()
+        refreshPreview()
     }
 
     @objc private func applyClicked(_ sender: Any?) {
@@ -320,11 +407,24 @@ final class IndexedModeSheetController: NSViewController {
                 return
             }
         }
+        Self.lastSettings = currentSettings
+        // Waits out a render already running, so its lease has left the registry before the
+        // conversion admits; the picture stays on the canvas until the conversion has published.
+        preview?.stop()
         dismiss(self)
+        defer { preview?.end() }
         editor.commitIndexed(document: document, options: options, flatten: false)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        preview?.end()
         dismiss(self)
+    }
+}
+
+extension IndexedModeSheetController: NSTextFieldDelegate {
+    /// Colors and Amount as they are typed: the preview only (Return still syncs the controls).
+    func controlTextDidChange(_ obj: Notification) {
+        refreshPreview()
     }
 }

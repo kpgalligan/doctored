@@ -12,12 +12,14 @@ document that asks "Discard color information?" with Discard and Cancel, an app-
 (runModal), so the story launches with `"alerts": "show"` and the run clicks Discard itself (the
 default, record, would answer it unseen); Discard converts at once into the working Gray (Dot
 Gain 20%), one undo step, Convert to Grayscale. Bitmap... opens BitmapModeSheetController (the
-take's dialog log: 420 x 536 pt, under the 720 pt content and centred in the window):
+take's dialog log: 420 x 536 pt, under the 720 pt content and centred in the window; with
+its Cell size row it is 534 pt, and 591 pt while the caution shows, measured 2026-12-08):
 Input (the document's 72 Pixels/Inch, a label), Output (`bitmap-mode-output`, 72, with
 `bitmap-mode-unit`, Pixels/Inch), Method (`bitmap-mode-method`, Diffusion Dither by default),
-Frequency (`bitmap-mode-frequency`, 53, with `bitmap-mode-line-unit`, Lines/Inch), Angle
+Frequency (`bitmap-mode-frequency`, 53, with `bitmap-mode-line-unit`, Lines/Inch), Cell size
+(`bitmap-mode-cell`, a label: Output / Frequency in pixels, 1.4 px here), Angle
 (`bitmap-mode-angle`, 45), Shape (`bitmap-mode-shape`, Round) and Pattern (`bitmap-mode-pattern`,
-Checkerboard); the halftone rows are greyed until Method is Halftone Screen... (methodChanged).
+Checkerboard); the halftone rows are greyed until Method is Halftone Screen (methodChanged).
 Output left at the document's own value sends no resolution, so every pixel is kept. Apply asks
 the core's plan, then converts (commitBitmap, one undo step, Convert to Bitmap); the sheet is
 made afresh each time, so the second opening starts on Diffusion Dither and 53 again. Cmd-Z
@@ -44,14 +46,16 @@ app, 2026-12-06 (convert_mode, undo, render at 1:1): Grayscale takes 0.15-0.3 s,
   and white pixels; the Zoom tool's three clicks on the latte (to 1.5, three device pixels an
   image pixel, about 2.3 pixels of the 1080p cut) are there to show them.
 - Halftone Screen at the sheet's 53 lines per inch on a 72 ppi photo draws no halftone (a cell
-  of 1.4 px: the screen beats against the pixel grid into checkered blobs), so the story sets
+  of 1.4 px: the screen beats against the pixel grid into checkered blobs; the sheet shows Cell
+  size 1.4 px and, once Halftone Screen is chosen, a caution under the rows until the cell is
+  4 px or more), so the story sets
   Frequency 6: 12 px cells, 125 across the photo, bold round dots at 0.5 and 18 pt dots at 1.5.
   8 and 10 lines per inch kept more of the latte art, but 8 drew a fine moire in a half-size
   render.
 - A different Output (300) resamples first and took 3.0 s; the story leaves Output alone.
 
-Layout: the default 1280 x 720 pt content (the sheet is 536 pt tall), every beat with "zoom":
-False (two beats are in the sheet, and the canvas's own zoom is the point of the others).
+Layout: the default 1280 x 720 pt content (the sheet is at most 591 pt tall), every beat with
+"zoom": False (two beats are in the sheet, and the canvas's own zoom is the point of the others).
 Captions sit lower and narrower than the preset, as Crop's do at this photo size and zoom.
 
 Takes (2026-12-07): take 1 was spoiled by input; take 2 ran clean but showed the sheet's old
@@ -155,7 +159,7 @@ def beats(width, height):
                  "expect": 0.5, "settle": 0.2},
                 {"cue": "Choose Halftone Screen", "lead": 0.3},
                 {"action": "choose", "target": {"id": "bitmap-mode-method"},
-                 "item": "Halftone Screen…", "glide": 0.6, "settle": 0.3},
+                 "item": "Halftone Screen", "glide": 0.6, "settle": 0.3},
                 # The sheet is made afresh: the field reads 53, its caret after it on a click.
                 {"cue": "set Frequency", "lead": 0.3},
                 {"action": "click", "target": {"id": "bitmap-mode-frequency"}, "glide": 0.5,

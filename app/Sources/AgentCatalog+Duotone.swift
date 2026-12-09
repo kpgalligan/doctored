@@ -90,7 +90,7 @@ extension AgentServer {
             + "encoded through the document's own Gray profile at its depth (within one 8-bit code "
             + "of Photoshop's on the two- and three-ink takes), one undo step (gray_space refuses); "
             + "mode bitmap (8-bit) is that Grayscale rule followed by the Bitmap conversion and its "
-            + "options, one undo step, composed and unmeasured against Photoshop; modes rgb, cmyk, "
+            + "options, one undo step; modes rgb, cmyk, "
             + "lab and indexed (8-bit) convert it through the render of its inks (each layer through "
             + "the view into RGB, then the mode's own route), one undo step. An adjustment layer or "
             + "a layer style needs flatten true. The reply's duotone holds type and inks."

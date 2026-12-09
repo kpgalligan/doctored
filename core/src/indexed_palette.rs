@@ -14,18 +14,23 @@
 //!   256-entry tables, typed out in `system_mac` and `system_windows`.
 //! * **Exact** is the image's distinct opaque colours in first-occurrence
 //!   raster order (`ExactColors`), refused past the budget.
-//! * **Adaptive** (#1 phase 1b) is median cut after Heckbert, "Color
-//!   Image Quantization for Frame Buffer Display" (SIGGRAPH 1982), made
-//!   deterministic: the opaque colours are counted in one 2²⁴ histogram
-//!   (`ColorHistogram`, [`ADAPTIVE_BYTES`]) and the distinct ones start as
-//!   one box in key order. While there are fewer boxes than the budget, the
-//!   box of ≥ 2 colours with the largest total count (ties to the lowest
-//!   box) is sorted on its widest channel (max − min; ties r, g, b; then by
-//!   the packed key) and cut where the lower part first holds half the
-//!   count; the lower part keeps the box's place and the upper is appended.
-//!   Each entry is its box's count-weighted mean, rounded half up. It is the
-//!   published algorithm. The forced colours lead, and cut
-//!   entries equal to one of them are dropped.
+//! * **Adaptive** (#1 phase 1b) is median cut, made deterministic: the
+//!   opaque colours are counted in one 2²⁴ histogram (`ColorHistogram`,
+//!   [`ADAPTIVE_BYTES`]) and the distinct ones start as one box in key
+//!   order. While there are fewer boxes than the budget, the box with the
+//!   largest total count × widest channel range (max − min over its
+//!   colours; ties to the lowest box) splits; a box of one colour scores 0
+//!   and never splits. Weighting the count by the range means a distinct
+//!   colour covering a large area is cut away from its neighbours before a
+//!   near-uniform background's near-duplicates split again, which a count
+//!   alone would keep splitting. The chosen box is sorted on its widest
+//!   channel (ties r, g, b; then by the packed key) and cut where the lower
+//!   part first holds half the count, after Heckbert, "Color Image
+//!   Quantization for Frame Buffer Display" (SIGGRAPH 1982); the range
+//!   weighting is the modified median cut's (MMCQ) variants'. The lower part
+//!   keeps the box's place and the upper is appended. Each entry is its
+//!   box's count-weighted mean, rounded half up. The forced colours lead,
+//!   and cut entries equal to one of them are dropped.
 //!
 //! The nearest entry is the least squared RGB distance, ties to the lowest
 //! index, never the transparent entry, memoized per 24-bit colour in one
@@ -353,11 +358,34 @@ impl ColorHistogram {
     }
 }
 
-/// One median-cut box: a run of the distinct colours and its total count.
+/// One median-cut box: a run of the distinct colours, its total count and
+/// its widest channel's range (0 for one colour).
 struct CutBox {
     start: usize,
     end: usize,
     total: u64,
+    range: u8,
+}
+
+/// One channel (0 r, 1 g, 2 b) of a packed colour key.
+fn channel(k: u32, c: usize) -> u8 {
+    ((k >> (16 - 8 * c)) & 0xFF) as u8
+}
+
+/// The axis of a run's widest channel range (max − min, ties r, g, b) and
+/// that range; 0 for one colour.
+fn widest(run: &[(u32, u32)]) -> (usize, u8) {
+    let mut axis = 0;
+    let mut widest = 0u8;
+    for c in 0..3 {
+        let lo = run.iter().map(|&(k, _)| channel(k, c)).min().unwrap_or(0);
+        let hi = run.iter().map(|&(k, _)| channel(k, c)).max().unwrap_or(0);
+        if c == 0 || hi - lo > widest {
+            axis = c;
+            widest = hi - lo;
+        }
+    }
+    (axis, widest)
 }
 
 /// Median cut after Heckbert (1982), deterministically (module doc): at
@@ -376,18 +404,22 @@ pub(crate) fn median_cut(histogram: &ColorHistogram, entries: usize) -> Result<V
     if colors.is_empty() || entries == 0 {
         return Ok(Vec::new());
     }
-    let channel = |k: u32, c: usize| ((k >> (16 - 8 * c)) & 0xFF) as u8;
     let total = |run: &[(u32, u32)]| run.iter().map(|&(_, c)| u64::from(c)).sum::<u64>();
     let mut boxes = vec![CutBox {
         start: 0,
         end: colors.len(),
         total: total(&colors),
+        range: widest(&colors).1,
     }];
+    // A box's score: its count × its widest range, in u128 so no product of
+    // a u64 count and a u8 range can overflow.
+    let score = |b: &CutBox| u128::from(b.total) * u128::from(b.range);
     while boxes.len() < entries {
-        // The splittable box of the largest count, ties to the lowest index.
+        // The box of the largest score, ties to the lowest index; a score of
+        // 0 (one colour) never splits, and none above 0 ends the cut.
         let mut chosen: Option<usize> = None;
         for (i, b) in boxes.iter().enumerate() {
-            if b.end - b.start >= 2 && chosen.is_none_or(|j| b.total > boxes[j].total) {
+            if score(b) > 0 && chosen.is_none_or(|j| score(b) > score(&boxes[j])) {
                 chosen = Some(i);
             }
         }
@@ -396,17 +428,7 @@ pub(crate) fn median_cut(histogram: &ColorHistogram, entries: usize) -> Result<V
         };
         let (start, end) = (boxes[i].start, boxes[i].end);
         let run = &mut colors[start..end];
-        // The axis of the widest range, ties r, g, b.
-        let mut axis = 0;
-        let mut widest = 0u8;
-        for c in 0..3 {
-            let lo = run.iter().map(|&(k, _)| channel(k, c)).min().unwrap_or(0);
-            let hi = run.iter().map(|&(k, _)| channel(k, c)).max().unwrap_or(0);
-            if c == 0 || hi - lo > widest {
-                axis = c;
-                widest = hi - lo;
-            }
-        }
+        let axis = widest(run).0;
         run.sort_unstable_by_key(|&(k, _)| (channel(k, axis), k));
         let whole = boxes[i].total;
         // The smallest k in 1..n with 2·Σ_{i<k} count ≥ total, else n − 1.
@@ -420,15 +442,18 @@ pub(crate) fn median_cut(histogram: &ColorHistogram, entries: usize) -> Result<V
             })
             .map_or(n - 1, |i| i + 1);
         let lower = total(&run[..cut]);
+        let (lower_range, upper_range) = (widest(&run[..cut]).1, widest(&run[cut..]).1);
         boxes[i] = CutBox {
             start,
             end: start + cut,
             total: lower,
+            range: lower_range,
         };
         boxes.push(CutBox {
             start: start + cut,
             end,
             total: whole - lower,
+            range: upper_range,
         });
     }
     Ok(boxes
