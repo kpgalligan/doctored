@@ -156,6 +156,7 @@ extension AgentServer {
         "the Classic ramp (gradient.smoothness 0..1, default 1; each stop's midpoint / ",
         "opacity_midpoint 0.05..0.95 toward the next stop), \"perceptual\" the same over Oklab ",
         "stops (RGB only); linear and smooth are not offered; no method: linear, keys refuse; ",
+        "gradient.stops may be {\"name\": <a list_gradients name>}: that library gradient's authored sRGB stops converted to the document's numbers (a CMYK document's inks), its smoothness unless given and method classic unless given, resolved before the call so a recorded step holds the stops; ",
         "the pixel's Rec. 709 luma picks the colour and a stop's opacity blends back toward the ",
         "original; dither default true adds a deterministic sub-level offset that stops ",
         "8-bit banding \u{2014} it is keyed on the pixel's position, which the layer counts ",

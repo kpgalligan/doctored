@@ -104,10 +104,8 @@ final class BlackAndWhiteSheet: AdjustmentSheet {
 
         let note = NSTextField(
             wrappingLabelWithString:
-                "Each weight sets how much of that hue reaches the grey. A neutral pixel "
-                + "has no hue, so no weight can tint one — that is what Tint is for: the "
-                + "swatch's colour is brought to the grey's brightness, so its own lightness "
-                + "counts too.")
+                "Each weight sets how light that color turns: lower is darker. Tint colors the "
+                + "result with the swatch.")
         note.font = DS.sans(12)
         note.textColor = DS.textMuted
         note.preferredMaxLayoutWidth = sheetWidth - sheetInset * 2
@@ -154,7 +152,8 @@ final class BlackAndWhiteSheet: AdjustmentSheet {
         return params
     }
 
-    override var footnote: String { "greys stay grey · one undo step" }
+    /// One text for every state: it holds with Tint on as well as off.
+    override var footnote: String { "lower weight darkens · 1 undo" }
 
     // MARK: - Helpers
 

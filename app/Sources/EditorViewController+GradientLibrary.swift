@@ -121,15 +121,26 @@ enum GradientPresetRow {
 
     /// Fills `popup` (a pull-down): the face, the library's gradients, then Save Preset….
     static func fill(_ popup: NSPopUpButton) {
-        GradientPresetLibrary.reload()
         popup.removeAllItems()
         popup.addItem(withTitle: title)
-        for preset in GradientPresetLibrary.presets {
-            popup.addItem(withTitle: preset.name)
-            popup.lastItem?.representedObject = preset.name
-        }
+        addLibraryItems(to: popup, separated: false)
         popup.menu?.addItem(.separator())
         popup.addItem(withTitle: saveTitle)
+    }
+
+    /// Re-reads the folder; adds each gradient as `NSMenuItem(title: name, action: nil,
+    /// keyEquivalent: "")` through `popup.menu?.addItem(_:)` (`representedObject` = name), never
+    /// `addItem(withTitle:)`, so a name equal to an existing item's title removes nothing; preceded
+    /// by a separator when `separated` and the library holds any.
+    static func addLibraryItems(to popup: NSPopUpButton, separated: Bool) {
+        GradientPresetLibrary.reload()
+        let presets = GradientPresetLibrary.presets
+        if separated, !presets.isEmpty { popup.menu?.addItem(.separator()) }
+        for preset in presets {
+            let item = NSMenuItem(title: preset.name, action: nil, keyEquivalent: "")
+            item.representedObject = preset.name
+            popup.menu?.addItem(item)
+        }
     }
 
     /// The library gradient `item` names, nil for the face and Save Preset….

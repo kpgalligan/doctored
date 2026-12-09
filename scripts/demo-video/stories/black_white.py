@@ -13,7 +13,7 @@ one undo step. Under the Preset row are six sliders on the house grid, labelled 
 -200...300 % on a 180 pt slider (about 3 % a point of knob travel) with a whole-percent readout,
 starting at 40, 60, 40, 60, 20 and 80 %; then a Tint checkbox (off, `{"button": "Tint"}`) and
 a Tint color well (#998a66, a warm brown, greyed out until Tint is on, with no identifier, so no
-beat points at it); a note; the footnote "greys stay grey · one undo step"; Cancel and Apply. The sheet is 420 x 441 pt (the docs capture, 840 x 882 px), well inside the
+beat points at it); a note; the footnote "lower weight darkens · 1 undo"; Cancel and Apply. The sheet is 420 x 441 pt (the docs capture, 840 x 882 px), well inside the
 recorded content. The op (core adjust_mix.rs) is grey = min + (mid - min) x the secondary's
 weight + (max - mid) x the primary's weight, so a weight moves only the pixels of its hue and a
 neutral pixel stays as it is; Tint brings the swatch's colour to each grey's brightness.

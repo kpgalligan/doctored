@@ -287,14 +287,9 @@ class AdjustmentSheet: NSViewController {
         contentHost.addArrangedSubview(makeContent())
     }
 
-    /// The space an adjustment's colours live in — the DOCUMENT's, because
-    /// an adjustment is a function of the pixels it transforms
-    /// (`AdjustmentColor`). On a Lab Color document (#1 phase 2d) sRGB: its
-    /// Photo Filter colour and Gradient Map stops are sRGB numbers the core
-    /// converts for the kernel (`lab_adjust::kernel_params`), not Lab codes,
-    /// though the twin's own space is a LUT-mode destination.
+    /// The space an adjustment's colours live in (`AdjustmentColor.documentSpace(of:)`).
     var documentColorSpace: NSColorSpace {
-        document.doc?.isLab == true ? .sRGB : document.nsColorSpace
+        AdjustmentColor.documentSpace(of: document)
     }
 
     // MARK: - House rows
@@ -391,12 +386,13 @@ class AdjustmentSheet: NSViewController {
     /// A labelled colour well. `hex` and what `onChange` receives are the
     /// DOCUMENT's numbers: the well is built in the document's space and
     /// read back through it, so a picked colour converts exactly once and a
-    /// re-opened sheet shows the colour it stored.
+    /// re-opened sheet shows the colour it stored. `well` is the well to use
+    /// (a `PickerColorWell` opens the Color Picker; the default the Colors panel).
     func colorRow(
-        _ label: String, hex: String, onChange: @escaping (String) -> Void
+        _ label: String, hex: String, well: NSColorWell = NSColorWell(frame: .zero),
+        onChange: @escaping (String) -> Void
     ) -> [NSView] {
         let space = documentColorSpace
-        let well = NSColorWell(frame: .zero)
         well.color = AdjustmentColor.color(fromHex: hex, in: space) ?? .black
         well.widthAnchor.constraint(equalToConstant: 54).isActive = true
         well.heightAnchor.constraint(equalToConstant: 22).isActive = true
@@ -664,6 +660,17 @@ private final class ControlAction: NSObject {
 /// hex and mean different colours on a Display P3 document, which is exactly
 /// why they are separate types.
 enum AdjustmentColor {
+    /// The space an adjustment's colours live in — the DOCUMENT's, because
+    /// an adjustment is a function of the pixels it transforms. On a Lab
+    /// Color document (#1 phase 2d) sRGB: its Photo Filter colour and
+    /// Gradient Map stops are sRGB numbers the core converts for the kernel
+    /// (`lab_adjust::kernel_params`), not Lab codes, though the twin's own
+    /// space is a LUT-mode destination. The sheets and MCP's library
+    /// gradients for a Gradient Map both ask here.
+    static func documentSpace(of document: ImageDocument) -> NSColorSpace {
+        document.doc?.isLab == true ? .sRGB : document.nsColorSpace
+    }
+
     /// The DOCUMENT's spelling of a colour the user just picked or dropped.
     /// Falls back to the sRGB spelling, and then to black, only when
     /// ColorSync refuses the conversion outright — where the alternative is

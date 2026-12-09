@@ -7,7 +7,7 @@
 //         it becomes.
 // `marks` (the builder's `mark_words`) gives the clip fractions where the midtone, the shadow and
 // the highlight appear. The colours are the op's own at Classic with Smoothness 0 (the sheet's
-// Paint → Background preset): linear interpolation between the two stops in the stored numbers,
+// Foreground → Background preset): linear interpolation between the two stops in the stored numbers,
 // at the pixel's Rec. 709 luma (core gradient map, `style_gradient::gradient_color`).
 export const meta = { name: "Doctored Gradient Map", durationInFrames: 240 };
 

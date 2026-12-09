@@ -585,6 +585,13 @@ do {
         ("color balance note and ends", verifyColorBalanceNoteAndEnds),
         ("channel mixer note", verifyChannelMixerNote),
         ("selective color marks", verifySelectiveColorMarks),
+        ("black and white footnote", verifyBlackAndWhiteFootnote),
+        // The Gradient Map dialog's rows, midpoint hint, stop picker and gradient library
+        // (gradient_map_sheet.swift).
+        ("gradient map rows", verifyGradientMapRows),
+        ("gradient map midpoint hint", verifyGradientMapMidpointHint),
+        ("gradient map stop picker", verifyGradientMapStopPicker),
+        ("gradient map library", verifyGradientMapLibrary),
         // HDR Toning's sheet fit and its log-scale sliders (ui_hdr_toning_sheet.swift).
         ("hdr toning sheet fit", verifyHdrToningSheetFit),
         ("hdr toning slider scale", verifyHdrToningSliderScale),

@@ -1,11 +1,12 @@
 import AppKit
 
 // "readout number", "signed readout zero", "adjustment footnotes fit", "color balance note and
-// ends", "channel mixer note" and "selective color marks": a slider readout never shows a negative
-// zero and shows the value its row stores, every adjustment footnote fits its button row, Color
-// Balance names both ends of its three sliders under a note that says what Preserve Luminosity
-// does, Channel Mixer's note describes the orange Total and both clipping ends, and Selective
-// Color marks its changed ranges and reopens on the first one. End labels, marks and notes are
+// ends", "channel mixer note", "selective color marks" and "black and white footnote": a slider
+// readout never shows a negative zero and shows the value its row stores, every adjustment footnote
+// fits its button row, Color Balance names both ends of its three sliders under a note that says
+// what Preserve Luminosity does, Channel Mixer's note describes the orange Total and both clipping
+// ends, Selective Color marks its changed ranges and reopens on the first one, and Black & White's
+// footnote holds with Tint on and its note is short. End labels, marks and notes are
 // found by their text, frame and image description, so the file names no product type made for it
 // beyond `readoutNumber` and `ReadoutSign`.
 
@@ -493,4 +494,58 @@ func verifySelectiveColorMarks() throws {
     print("PASS: selective color marks — no mark on a new layer; Yellows alone after a push and "
         + "none at zero; the applied layer reopens on Yellows, marked; an MCP layer opens on Blues "
         + "with its zero Reds unmarked; a loaded Greens-only payload marks Greens alone")
+}
+
+// MARK: - black and white footnote
+
+/// "black and white footnote": Black & White's footnote reads "lower weight darkens · 1 undo"
+/// with Tint off and on; its note is the short one, in at most two lines; and no visible label
+/// says "colour".
+func verifyBlackAndWhiteFootnote() throws {
+    let tag = "[black and white footnote]"
+    let findings = DialogFindings(tag)
+    let document = try fixture(width: 160, height: 120)
+    defer { document.close() }
+    let controller = try editor(document)
+    let item = try dialogsItem(.blackAndWhite, tag)
+    let sheet = try dialogsPresent(controller, AdjustmentSheet.self, tag) {
+        controller.showAdjustmentSheet(item)
+    }
+    let view = sheet.view
+    view.layoutSubtreeIfNeeded()
+    let footnote = {
+        readoutsLabels(view).first {
+            $0.toolTip != nil && $0.toolTip == $0.stringValue && $0.font?.pointSize == 10
+        }?.stringValue ?? "no footnote"
+    }
+    let want = "lower weight darkens · 1 undo"
+    findings.check(footnote() == want, "Tint off: the footnote reads \"\(footnote())\"")
+    guard let tint = buttons(view).first(where: { $0.title == "Tint" }) else {
+        throw ProbeFailure(description: "\(tag) no Tint checkbox")
+    }
+    tint.state = .on
+    try uiSend(tint, "\(tag) Tint on")
+    view.layoutSubtreeIfNeeded()
+    findings.check(footnote() == want, "Tint on: the footnote reads \"\(footnote())\"")
+
+    let text = "Each weight sets how light that color turns: lower is darker. Tint colors the "
+        + "result with the swatch."
+    if let note = readoutsLabels(view).first(where: { $0.stringValue.hasPrefix("Each weight") }) {
+        let line = NSLayoutManager().defaultLineHeight(for: DS.sans(12))
+        let fitting = note.fittingSize.height
+        print("INFO: black and white footnote: note \"\(note.stringValue)\", \(fitting) pt tall, "
+            + "line \(line) pt; footnote \"\(footnote())\"")
+        findings.check(note.stringValue == text, "the note reads \"\(note.stringValue)\"")
+        findings.check(fitting <= 2 * line + 1, "the note is \(fitting) pt tall, over two lines "
+                       + "(\(2 * line + 1) pt)")
+    } else {
+        findings.check(false, "no note starting \"Each weight\"")
+    }
+    let british = readoutsLabels(view).filter { $0.stringValue.contains("colour") }
+        .map { "\"\($0.stringValue)\"" }
+    findings.check(british.isEmpty, "labels say colour: " + british.joined(separator: ", "))
+    try dialogsDismiss(sheet, tag)
+    try findings.finish()
+    print("PASS: black and white footnote — \"\(want)\" with Tint off and on; the note in at most "
+        + "two lines; no label says colour")
 }

@@ -1,6 +1,8 @@
 import AppKit
 
-/// The Gradient Map dialog: the reusable GradientEditorView, a stop position and opacity field, Reverse and Dither.
+/// The Gradient Map dialog: the reusable GradientEditorView, then the map's own rows (the
+/// "Gradient:" pop-up, Method, Smoothness, Reverse, Dither), the selected stop's (Position,
+/// Opacity, Color) and the selected diamond's Midpoint.
 ///
 /// Every parameter, range and default comes from `AdjustmentSchema`; the
 /// lifecycle — the captured handles, the debounced in-context preview, one
@@ -17,12 +19,16 @@ import AppKit
 /// an adjustment is a function of the pixels it transforms, so its colours
 /// live in their space and convert nowhere. The editor is handed
 /// `documentColorSpace` for exactly that reason, and the named presets below
-/// — which really are sRGB colours — convert ONCE, at the moment they are
-/// picked, through `AdjustmentColor.documentHex(forSRGBHex:in:)`.
+/// and the user's library gradients the "Gradient:" pop-up lists after them
+/// (`GradientPresetRow`, with their Smoothness) — which really are sRGB
+/// colours — convert ONCE, at the moment they are picked, through
+/// `AdjustmentColor.documentHex(forSRGBHex:in:)`. A stop's Color well opens
+/// the Color Picker (`PickerColorWell`); its authored sRGB pick converts once
+/// through the well's binding, as a Colors panel change does.
 ///
 /// On a CMYK document (#1) a stop is an INK (`{position, ink, opacity}`):
-/// the editor shows each ink's colour, a stop it opened on or a swatch with a
-/// stored ink keeps that ink exactly, and any other colour is separated
+/// the editor shows each ink's colour, a stop it opened on, a swatch with a
+/// stored ink or the picker's C/M/Y/K keeps that ink exactly, and any other colour is separated
 /// through the document's profile (`CmykPaint.ink`) when the params are read.
 ///
 /// The sheet writes the Method its "Method:" popup holds:
@@ -36,11 +42,11 @@ import AppKit
 /// every midpoint at 50 %, so Apply on an untouched legacy layer commits
 /// nothing (`AdjustmentSchema.effective`).
 final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
-    /// The preset ramps, in popup order. "Custom" is index 0 and picking it
-    /// changes nothing: it is what the popup shows whenever the ramp matches
-    /// no preset, which is the moment the user edits a stop.
+    /// The preset ramps, in popup order, before the library's gradients. "Custom" is index 0
+    /// and picking it changes nothing: it is what the popup shows whenever the ramp matches no
+    /// preset, which is the moment the user edits a stop.
     private static let presetTitles = [
-        "Custom", "Black → White", "White → Black", "Paint → Background",
+        "Custom", "Black → White", "White → Black", "Foreground → Background",
     ]
 
     /// The Method popup's titles and the `method` each writes, in popup
@@ -54,10 +60,13 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
     /// The selected diamond's midpoint, 5…95 % of its segment; disabled with
     /// no diamond selected.
     private let midpointField = NSTextField(string: "")
+    /// The Midpoint field's "%", and the hint shown in its place while no diamond is selected.
+    private let midpointSuffix = NSTextField(labelWithString: "%")
+    private let midpointHint = NSTextField(labelWithString: "select a diamond")
     /// The map's Smoothness, 0…100 %.
     private let smoothnessField = NSTextField(string: "")
     private weak var presetPopup: NSPopUpButton?
-    private weak var colorWell: NSColorWell?
+    private weak var colorWell: PickerColorWell?
     private var dither = true
     /// The Smoothness as a fraction (class doc): a legacy map's is 0.
     private var smoothness = 1.0
@@ -98,7 +107,7 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
 
     /// The colour rule, at the surface that carries a swatch: what a
     /// stop stores is the DOCUMENT's numbers, not an authored sRGB colour.
-    override var footnote: String { "document-space colours · 1 undo" }
+    override var footnote: String { "document-space colors · 1 undo" }
 
     // MARK: - Controls
 
@@ -190,17 +199,23 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
 
         // Named for the demo driver's `choose` and `{id, at}` targets (DV-21).
         editor.identifier = NSUserInterfaceItemIdentifier("gradient-map-ramp")
+        // The fixed ramps keep indices 0…3 whatever the library's names (menu items, never
+        // `addItem(withTitle:)`); the selection is set once the controls exist.
         let presetRow = popupRow(
-            "Preset:", titles: Self.presetTitles, selected: presetIndex(), id: "gradient-map-preset"
+            "Gradient:", titles: Self.presetTitles, selected: 0, id: "gradient-map-preset"
         ) { [weak self] index in
             self?.applyPreset(index)
         }
         presetPopup = presetRow.compactMap { $0 as? NSPopUpButton }.first
-        let colorViews = colorRow("Color:", hex: selectedStop()?.color ?? "#000000") {
+        if let presetPopup { GradientPresetRow.addLibraryItems(to: presetPopup, separated: true) }
+        let well = PickerColorWell(frame: .zero)
+        well.pickerTitle = "Color Picker (Stop Color)"
+        well.cmykContext = { [weak self] in self?.stopPickerContext() }
+        let colorViews = colorRow("Color:", hex: selectedStop()?.color ?? "#000000", well: well) {
             [weak self] hex in
             self?.colorPicked(hex)
         }
-        colorWell = colorViews.compactMap { $0 as? NSColorWell }.first
+        colorWell = well
         // RGB only (class doc): a CMYK document refuses Perceptual.
         let methodRows: [[NSView]] = cmyk != nil ? [] : [
             popupRow(
@@ -211,13 +226,10 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
             },
         ]
 
-        let rows: [[NSView]] = methodRows + [
-            presetRow,
-            [NSGridCell.emptyContentView, microHeader("Selected stop")],
-            [fieldLabel("Position:"), percentRow(positionField)],
-            [fieldLabel("Opacity:"), percentRow(opacityField)],
-            colorViews,
-            [fieldLabel("Midpoint:"), percentRow(midpointField)],
+        // The map's own rows first, then the selected stop's, then the selected diamond's: the
+        // Gradient pop-up sits right under the ramp it fills, and on CMYK (no Method) Smoothness
+        // sits directly under it.
+        let rows: [[NSView]] = [presetRow] + methodRows + [
             [fieldLabel("Smoothness:"), percentRow(smoothnessField)],
             checkboxRow("Reverse", value: editor.fill.reverse) { [weak self] on in
                 self?.setReverse(on)
@@ -228,6 +240,12 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
             checkboxRow("Dither", value: dither) { [weak self] on in
                 self?.dither = on
             },
+            [NSGridCell.emptyContentView, microHeader("Selected stop")],
+            [fieldLabel("Position:"), percentRow(positionField)],
+            [fieldLabel("Opacity:"), percentRow(opacityField)],
+            colorViews,
+            [NSGridCell.emptyContentView, microHeader("Selected diamond")],
+            [fieldLabel("Midpoint:"), midpointRow()],
         ]
         let content = NSStackView(views: [editor, Self.grid(rows)])
         content.orientation = .vertical
@@ -235,6 +253,7 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
         content.spacing = 12
         didBuildControls = true
         syncStopControls()
+        updatePresetSelection()
         return content
     }
 
@@ -247,15 +266,7 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
         fill.smoothness = smoothness >= 1 ? nil : smoothness
         if let doc = cmyk {
             var gradient = fill.mapParams
-            gradient["stops"] = fill.stops.map { stop -> [String: Any] in
-                var out: [String: Any] = [
-                    "position": stop.position, "ink": ink(ofShown: stop.color, in: doc),
-                    "opacity": stop.opacity,
-                ]
-                if let m = stop.midpoint { out["midpoint"] = m }
-                if let m = stop.opacityMidpoint { out["opacity_midpoint"] = m }
-                return out
-            }
+            gradient["stops"] = fill.mapInkStops(inks(in: doc))
             return ["method": "classic", "gradient": gradient, "dither": dither]
         }
         return ["method": method, "gradient": fill.mapParams, "dither": dither]
@@ -273,16 +284,29 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
         syncStopControls()
     }
 
-    /// A double-click on a stop opens the colour panel — by activating the
-    /// sheet's own well, which is already bound to this document's space, so
-    /// the panel is driven by AppKit rather than by a second hand-rolled
-    /// target on a shared window.
+    /// A double-click on a stop opens the Color Picker through the sheet's
+    /// own well, which is already bound to this document's space, so a pick
+    /// lands exactly as a click on the well does.
     private func editStopColor() {
-        colorWell?.activate(true)
+        colorWell?.openPicker()
+    }
+
+    /// The stop picker's C/M/Y/K fields: on a CMYK document the selected
+    /// stop's ink, exactly; nil elsewhere (no fields).
+    private func stopPickerContext() -> PickerCmykContext? {
+        guard let doc = cmyk, let stop = selectedStop() else { return nil }
+        let stored = CmykInk(percent: ink(ofShown: stop.color, in: doc).map { $0 * 100 })
+        return PickerCmykContext(document: doc, isCmyk: true, ink: stored)
     }
 
     private func colorPicked(_ hex: String) {
         guard !isSyncing else { return }
+        // CMYK: the picker's ink is the stop's exactly, not a separation of its colour.
+        if let doc = cmyk, let picked = colorWell?.pickedInk {
+            var known = inks(in: doc)
+            known.remember(picked.unit, shownAs: hex)
+            shownInks = known
+        }
         editor.setColor(hex, forStop: editor.selectedStop)
         updatePresetSelection()
     }
@@ -302,6 +326,8 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
             let value = field.doubleValue / 100
             guard value.isFinite else { return }
             smoothness = min(max(value, 0), 1)
+            // A library gradient names its Smoothness too.
+            updatePresetSelection()
             valuesChanged()
             return
         }
@@ -309,6 +335,7 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
             guard let midpoint = editor.selectedMidpoint else { return }
             editor.setMidpoint(min(max(field.doubleValue, 5), 95) / 100, for: midpoint)
             syncStopControls(except: field)
+            updatePresetSelection()
             valuesChanged()
             return
         }
@@ -342,8 +369,19 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
 
     /// Replaces the ramp with a preset's stops, keeping Reverse as the user
     /// left it (it is its own control, and a preset should not reach across
-    /// and flip it). Index 0 is "Custom" and changes nothing.
+    /// and flip it). Index 0 is "Custom" and changes nothing. A library
+    /// gradient sets its Smoothness too.
     private func applyPreset(_ index: Int) {
+        if let preset = GradientPresetRow.preset(for: presetPopup?.item(at: index)) {
+            var fill = editor.fill
+            fill.stops = preset.mapStops(in: documentColorSpace)
+            editor.fill = fill
+            smoothness = preset.smoothness
+            smoothnessField.doubleValue = smoothness * 100
+            editor.selectedStop = 0
+            syncStopControls()
+            return
+        }
         guard let stops = Self.presetStops(index, in: documentColorSpace) else { return }
         // CMYK: the paint pair keeps the swatches' stored inks.
         if index == 3, cmyk != nil, stops.count == 2 {
@@ -396,29 +434,41 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
     }
 
     /// The Midpoint field follows the selected diamond (`GradientStopsPane`'s
-    /// rule): cleared and disabled without one.
+    /// rule): cleared and disabled without one, the hint in place of its "%".
     private func syncMidpointField(except editing: NSTextField?) {
         let stops = editor.fill.stops
         guard let midpoint = editor.selectedMidpoint, stops.indices.contains(midpoint.segment)
         else {
             midpointField.stringValue = ""
             midpointField.isEnabled = false
+            midpointSuffix.isHidden = true
+            midpointHint.isHidden = false
             return
         }
         midpointField.isEnabled = true
+        midpointSuffix.isHidden = false
+        midpointHint.isHidden = true
         if midpointField !== editing {
             midpointField.doubleValue = (GradientEditorView.midpointValue(
                 of: stops[midpoint.segment], opacity: midpoint.opacity) * 100).rounded()
         }
     }
 
-    /// The preset the ramp currently spells, or 0 ("Custom"). Compared on
-    /// the CONVERTED colours, so a preset stays recognized on a document
-    /// whose numbers are not sRGB's.
+    /// The preset the ramp currently spells, or 0 ("Custom"): a fixed one
+    /// first, then the first library gradient whose stops and Smoothness the
+    /// map has. Compared on the CONVERTED colours, so a preset stays
+    /// recognized on a document whose numbers are not sRGB's.
     private func presetIndex() -> Int {
         let stops = editor.fill.stops
         for index in 1..<Self.presetTitles.count
         where Self.presetStops(index, in: documentColorSpace) == stops {
+            return index
+        }
+        let items = presetPopup?.itemArray ?? []
+        for index in items.indices.dropFirst(Self.presetTitles.count) {
+            guard let preset = GradientPresetRow.preset(for: items[index]),
+                  preset.smoothness == smoothness, preset.stops.count == stops.count,
+                  preset.mapStops(in: documentColorSpace) == stops else { continue }
             return index
         }
         return 0
@@ -456,6 +506,20 @@ final class GradientMapSheet: AdjustmentSheet, NSTextFieldDelegate {
         suffix.font = DS.sans(13)
         suffix.textColor = DS.textMuted
         let row = NSStackView(views: [field, suffix])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        return row
+    }
+
+    /// The Midpoint row: the field, its "%" and the hint that stands in for
+    /// the "%" while no diamond is selected (`syncMidpointField`).
+    private func midpointRow() -> NSView {
+        midpointSuffix.font = DS.sans(13)
+        midpointSuffix.textColor = DS.textMuted
+        midpointHint.font = DS.sans(12)
+        midpointHint.textColor = DS.textMuted
+        let row = NSStackView(views: [midpointField, midpointSuffix, midpointHint])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
@@ -556,5 +620,36 @@ extension GradientFill {
         ]
         if let smoothness = smoothness { out["smoothness"] = smoothness }
         return out
+    }
+
+    /// A CMYK map's `stops` rows: {position, ink: inks.ink(ofShown: color),
+    /// opacity, midpoint?, opacity_midpoint?} — a CMYK map's stops carry ink,
+    /// never colour.
+    func mapInkStops(_ inks: CmykShownInks) -> [[String: Any]] {
+        stops.map { stop -> [String: Any] in
+            var out: [String: Any] = [
+                "position": stop.position, "ink": inks.ink(ofShown: stop.color),
+                "opacity": stop.opacity,
+            ]
+            if let m = stop.midpoint { out["midpoint"] = m }
+            if let m = stop.opacityMidpoint { out["opacity_midpoint"] = m }
+            return out
+        }
+    }
+}
+
+extension GradientPreset {
+    /// Stops in a document's numbers: each colour through
+    /// `AdjustmentColor.documentHex(forSRGBHex:in:)`; position, opacity and
+    /// midpoints kept; no ink. A library gradient is authored sRGB, a map's
+    /// stops are the document's numbers (class doc), so this is the one
+    /// conversion, on pick and on MCP's `{"name": …}`.
+    func mapStops(in space: NSColorSpace) -> [GradientStop] {
+        stops.map { stop in
+            var mapped = stop
+            mapped.color = AdjustmentColor.documentHex(forSRGBHex: stop.color, in: space)
+            mapped.ink = nil
+            return mapped
+        }
     }
 }

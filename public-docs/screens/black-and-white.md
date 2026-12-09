@@ -7,6 +7,6 @@
 
 The Black & White dialog. Under a Preset menu reading Default are six colour sliders at their
 starting weights: Reds 40%, Yellows 60%, Greens 40%, Cyans 60%, Blues 20% and Magentas 80%. Below
-them are a Tint checkbox, off, and a Tint color swatch, then a paragraph explaining that each
-weight sets how much of its hue reaches the grey and that Tint is what colours a neutral pixel. The
-note greys stay grey · one undo step sits beside Cancel and Apply.
+them are a Tint checkbox, off, and a Tint color swatch, then a note saying that each weight sets
+how light that color turns, lower being darker, and that Tint colors the result with the swatch.
+The note lower weight darkens · 1 undo sits beside Cancel and Apply.

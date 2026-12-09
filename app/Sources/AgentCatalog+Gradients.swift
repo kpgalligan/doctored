@@ -10,11 +10,15 @@ extension AgentServer {
         let file = "Doctored's own gradient file (.\(GradientPresetLibrary.fileExtension)): JSON "
             + "{\"\(GradientPresetLibrary.fileFormatKey)\": 1, \"gradients\": [{schema_version "
             + "1, name, stops, smoothness}, …]}"
-        let reference = "gradient's stops and add_fill_layer / edit_fill_layer's gradient.stops "
-            + "accept {\"name\": <name>} for a library gradient: its stops, and its smoothness "
-            + "unless the call gives one. The call is resolved before it runs, so a recorded step "
-            + "holds the stops and never depends on the library. Stop colours are authored sRGB "
-            + "(a CMYK document converts them as any authored colour; a preset keeps no ink)."
+        let reference = "gradient's stops, add_fill_layer / edit_fill_layer's gradient.stops and "
+            + "add_adjustment_layer / edit_adjustment_layer / apply_filter's gradient_map "
+            + "params.gradient.stops accept {\"name\": <name>} for a library gradient: its stops, "
+            + "and its smoothness unless the call gives one (a gradient map also takes method "
+            + "classic unless the call names one). The call is resolved before it runs, so a "
+            + "recorded step holds the stops and never depends on the library. Stop colours are "
+            + "authored sRGB (a CMYK document converts them as any authored colour; a preset "
+            + "keeps no ink); a gradient map's are converted to the document's numbers, a CMYK "
+            + "document's as inks."
         let stopRow: [String: Any] = [
             "type": "object",
             "properties": [

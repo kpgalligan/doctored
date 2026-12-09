@@ -1,10 +1,13 @@
 import Foundation
 
 // The four library tools and `save_gradient` are `nonRecordable` — a library write is a
-// preference, never a step — and `documentFree`. `gradient`'s `stops` and a gradient fill layer's
-// `gradient.stops` accept `{"name": …}` for a library gradient, resolved by the dispatcher before
-// any handler (`gradientPresetArguments`), so a recorded step carries the stops and replays
-// without the library.
+// preference, never a step — and `documentFree`. `gradient`'s `stops`, a gradient fill layer's
+// `gradient.stops` and a gradient map's `params.gradient.stops` (add_adjustment_layer,
+// edit_adjustment_layer, apply_filter; converted to the document's numbers by
+// `gradientMapPresetArguments`, the Gradient Map dialog's Gradient pop-up) accept `{"name": …}`
+// for a library gradient, resolved by the dispatcher before any handler
+// (`gradientPresetArguments`), so a recorded step carries the stops and replays without the
+// library.
 
 /// The user's gradient library over MCP.
 ///
@@ -141,11 +144,57 @@ extension AgentServer {
     }
 
     /// The dispatcher's one argument pass for library gradients
-    /// (`GradientPresetLibrary.resolvedArguments`); refusals in-band.
+    /// (`GradientPresetLibrary.resolvedArguments`, then a gradient map's); refusals in-band.
     func gradientPresetArguments(tool: String, arguments: [String: Any]) throws -> [String: Any] {
         try gradientLibrary {
-            try GradientPresetLibrary.resolvedArguments(tool: tool, arguments: arguments)
+            let resolved = try GradientPresetLibrary.resolvedArguments(
+                tool: tool, arguments: arguments)
+            return try gradientMapPresetArguments(tool: tool, arguments: resolved)
         }
+    }
+
+    /// Mirrors the Gradient Map dialog's Gradient pop-up choosing a library gradient: a
+    /// `gradient_map`'s `params.gradient.stops` given as `{"name": …}` becomes the gradient's
+    /// stops in the target document's numbers (`GradientPreset.mapStops`; a CMYK document's as
+    /// ink, `GradientFill.mapInkStops`), its smoothness where the call gives none, and method
+    /// classic where the call names none. No document: the arguments unchanged, for the handler
+    /// to refuse.
+    private func gradientMapPresetArguments(tool: String, arguments: [String: Any]) throws
+        -> [String: Any] {
+        guard ["add_adjustment_layer", "edit_adjustment_layer", "apply_filter"].contains(tool),
+              var params = arguments["params"] as? [String: Any],
+              var gradient = params["gradient"] as? [String: Any],
+              let name = GradientPresetLibrary.referencedName(gradient["stops"]),
+              let document = try? target(arguments), let doc = document.doc
+        else { return arguments }
+        let op: String?
+        switch tool {
+        case "apply_filter":
+            op = stringArg(arguments, "filter")
+        case "edit_adjustment_layer":
+            op = stringArg(arguments, "op")
+                ?? (try? paintLayerIndex(arguments, document)).flatMap { doc.adjustmentPayload($0)?.op }
+        default:
+            op = stringArg(arguments, "op")
+        }
+        guard op == "gradient_map" else { return arguments }
+        let preset = try GradientPresetLibrary.named(name)
+        let space = AdjustmentColor.documentSpace(of: document)
+        var fill = GradientFill()
+        fill.stops = preset.mapStops(in: space)
+        if doc.isCmyk, let typed = doc.precision {
+            gradient["stops"] = fill.mapInkStops(CmykShownInks(document: typed, space: space))
+        } else {
+            gradient["stops"] = fill.mapParams["stops"]
+        }
+        if gradient["smoothness"] == nil || gradient["smoothness"] is NSNull {
+            gradient["smoothness"] = preset.smoothness
+        }
+        params["gradient"] = gradient
+        if params["method"] == nil { params["method"] = "classic" }
+        var out = arguments
+        out["params"] = params
+        return out
     }
 
     /// A library refusal becomes an in-band `ToolError` with its own sentence.

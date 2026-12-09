@@ -14,18 +14,20 @@ GradientMapSheet in its create mode over the window. It previews the whole stack
 handles as each control changes (AdjustmentSheet.requestPreview, debounced by PreviewRenderer)
 and adds the layer on Apply, named Gradient Map, with a reveal-all mask, as one undo step. The
 sheet, top to bottom: the saved-preset row (AdjustmentPresetControl, "Preset:" reading Default),
-the ramp (GradientEditorView, 376 x 72 pt: stops in the bar under it, midpoint diamonds), Method
-(Classic), a second "Preset:" pop-up for the ramp itself (Custom, Black → White, White → Black,
-Paint → Background), the Selected stop fields (Position, Opacity, the Color well, Midpoint,
-Smoothness), Reverse, Dither, the footnote "document-space colours · 1 undo", Cancel and Apply.
-It opens on Black → White, so the first preview is the photo's Rec. 709 luma in grey. Paint →
-Background (GradientMapSheet.presetStops) builds a two-stop ramp from the rail's foreground and
-background colours, converted once from sRGB to the document's numbers. A stop's own colour is
-set through the Color well, which opens the macOS Colors panel the driver cannot reach, which is
-why the story sets the rail's colours instead. The sheet is 420 x 558 pt (the docs capture,
-840 x 1116 px), inside the recorded content.
+the ramp (GradientEditorView, 376 x 72 pt: stops in the bar under it, midpoint diamonds), the
+"Gradient:" pop-up for the ramp itself (Custom, Black → White, White → Black, Foreground →
+Background, then the user's saved gradients), Method (Classic), Smoothness, Reverse, Dither, the
+Selected stop fields (Position, Opacity, the Color well), the Selected diamond's Midpoint, the
+footnote "document-space colors · 1 undo", Cancel and Apply. It opens on Black → White, so the
+first preview is the photo's Rec. 709 luma in grey. Foreground → Background
+(GradientMapSheet.presetStops) builds a two-stop ramp from the rail's foreground and background
+colours, converted once from sRGB to the document's numbers. A stop's own colour is set through
+the Color well, which opens the Color Picker over the dialog; when the takes were made it opened
+the macOS Colors panel the driver cannot reach, which is why the story sets the rail's colours
+instead. The sheet was 420 x 558 pt then (the docs capture, 840 x 1116 px), inside the recorded
+content.
 
-The ramp's Preset pop-up is `gradient-map-preset` (for `choose`) and the ramp view
+The ramp's Gradient pop-up is `gradient-map-preset` (for `choose`) and the ramp view
 `gradient-map-ramp` (for a move with `at`), both named for the driver in DV-21.
 
 The photo is snowy-peak.jpg (Drew Patrick Miller on Unsplash, picsum 676), downscaled from
@@ -35,7 +37,7 @@ the window for 34 s (0.9 s an MCP opacity change, against 0.23 s at 2500 px). It
 peak at about x 0.71, y 0.17 under a pale blue-grey cloudy sky, a long snow slope running down
 to the left (x 0.05-0.4, y 0.45-0.65 at the left) and dark pine forest across the bottom (x 0-1,
 y 0.75-1). Checked over MCP in a background instance of a renamed copy of the Release app,
-2026-12-06 (add_adjustment_layer, edit_adjustment_layer with the stops Paint → Background
+2026-12-06 (add_adjustment_layer, edit_adjustment_layer with the stops Foreground → Background
 writes, set_layer_properties, render): the default map is a clean grey version; #2E1A47 →
 #F4A259 makes the forest a deep purple, the snow a pale orange and the sky a warm peach, the
 boldest of five pairs tried (navy/peach, teal/cream, Prussian blue/white and indigo/gold read
@@ -163,14 +165,14 @@ def beats(width, height):
             "tail": 2.0,
         },
         {
-            "name": "Paint to Background",
+            "name": "Foreground to Background",
             "zoom": False,  # in the sheet: keep the photo in the picture
-            "say": "Choose Paint to Background from the ramp's Preset menu: purple shadows, "
-                   "orange highlights.",
+            "say": "Choose Foreground to Background from the ramp's Gradient menu: purple "
+                   "shadows, orange highlights.",
             "steps": [
-                {"cue": "Paint to Background", "lead": 0.3},
+                {"cue": "Foreground to Background", "lead": 0.3},
                 {"action": "choose", "target": {"id": "gradient-map-preset"},
-                 "item": "Paint → Background", "settle": 0.3},
+                 "item": "Foreground → Background", "settle": 0.3},
                 {"cue": "purple shadows", "lead": 0.2},
                 {"action": "move", "target": {"canvas": forest}, "glide": 0.9, "settle": 0.2},
                 {"cue": "orange highlights", "lead": 0.2},
@@ -226,7 +228,7 @@ STORY = {
         "description": "A quick tip: a Gradient Map adjustment layer turns each tone of a photo "
                        "into the colour at the same place on a gradient. Pick two colours with "
                        "the tool rail's swatches, choose Layer > New Adjustment Layer > Gradient "
-                       "Map, pick Paint → Background for a two-colour look, and lower the "
+                       "Map, pick Foreground → Background for a two-colour look, and lower the "
                        "layer's opacity to bring some of the photo's own colour back."
                        "\n\nPhoto: Drew Patrick Miller on Unsplash.",
         "tags": ["Doctored", "photo editing", "gradient map", "duotone", "adjustment layers",

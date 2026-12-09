@@ -1985,6 +1985,27 @@ the Constant, not "warning means", in at most three lines; "cmyk channel mixer s
 CMYK note to name full ink and no ink. "selective color marks" requires no mark on a new layer, the
 edited range alone marked and none at zero, an applied layer and an MCP layer to reopen on their
 first changed range (a range spelled out at zero unmarked), and a loaded payload's range marked.
+"black and white footnote" requires Black & White's footnote to read "lower weight darkens · 1
+undo" with Tint off and on, its note to be the short one in at most two lines, and no visible label
+to say "colour".
+
+`gradient_map_sheet.swift` covers the Gradient Map dialog's rows, midpoint hint, stop picker and
+gradient library. "gradient map rows" requires one visible "Preset:" label, "Gradient:" on
+`gradient-map-preset`'s row with Custom, Black → White, White → Black and Foreground → Background
+first, the rows top to bottom Gradient, Method, Smoothness, Reverse, Dither, Selected stop,
+Position, Opacity, Color, Selected diamond, Midpoint, the footnote "document-space colors · 1
+undo", Foreground → Background to give the pair's stops, and on CMYK no Method row and Smoothness
+directly under Gradient. "gradient map midpoint hint" requires the Midpoint field disabled and empty
+with "select a diamond" in place of its "%" until a diamond is selected, then enabled at 50.
+"gradient map stop picker" requires the stop's well and a double-click on a stop to present the
+Color Picker over the dialog, a #2E1A47 pick on a Display P3 document to store P3's numbers
+(within a code), the well's own action to still recolour the stop, and on CMYK the picker to open
+on K 100 and store C37 M12 Y80 K5 exactly. "gradient map library" saves "Probe Map" and "Custom"
+and requires the fixed items first and both after a separator, item 3 still the pair, Probe Map's
+stops in P3's numbers with its positions, opacity, midpoint and Smoothness, a Smoothness edit and
+a typed Midpoint each to show Custom, MCP's `{"name": "Probe Map"}` stops to store the same colours with smoothness 0.25 and
+method classic (ink and no color on CMYK, within 0.005), `edit_adjustment_layer` with no op to keep
+a given smoothness 0.5, `apply_filter` to take the name, and an unknown name to refuse.
 
 `command_palette.swift` opens Tools ▸ Command Palette… over a probe main menu (an application
 menu, File, Image with Adjustments, Layer with New Adjustment Layer, Layer Style and Align, Select

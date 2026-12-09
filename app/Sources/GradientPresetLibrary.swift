@@ -298,7 +298,7 @@ enum GradientPresetLibrary {
     // MARK: - `{"name": …}` in place of stops
 
     /// The library gradient a `stops` value names: `{"name": …}`, that one key alone.
-    private static func referencedName(_ value: Any?) -> String? {
+    static func referencedName(_ value: Any?) -> String? {
         guard let object = value as? [String: Any], object.count == 1,
               let name = object["name"] as? String else { return nil }
         return name
