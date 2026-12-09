@@ -1496,8 +1496,9 @@ extension EditorViewController {
     /// button-style toggle with no new control kind (OptionSegmentedControl).
     /// The setter writes the store only: the bar's onAnyEdit →
     /// `toolOptionsEdited()` rebuilds `canvas.textStyle` from the store
-    /// (`currentTextStyle`) and restyles a live session, which is the one
-    /// path every text option takes.
+    /// (`textStyleAfterOptionsEdit`, which gives a live re-edit session only
+    /// the fields the bar changed) and restyles the session, which is the
+    /// one path every text option takes.
     private func textToggle(
         id: String, symbol: String, fallback: String, label: String,
         get: @escaping () -> Bool, toggle: @escaping () -> Void
@@ -1526,6 +1527,12 @@ extension EditorViewController {
                         set: { [weak self] index in
                             guard let self = self, families.indices.contains(index)
                             else { return }
+                            // A pick is always an edit, even of the checked family: a
+                            // reopened layer in a family not installed here shows the last
+                            // installed one, and picking it must reach the session
+                            // (`textStyleAfterOptionsEdit` moves only fields that differ
+                            // from the baseline, and no family is named "").
+                            self.textBarBaseline?.family = ""
                             self.fontFamily = families[index]
                             ToolOptionsStore.shared.text.family = families[index]
                         })),
@@ -1562,7 +1569,9 @@ extension EditorViewController {
                 OptionDescriptor(
                     id: "text.size", microLabel: "Size", overflowLabel: "Size",
                     kind: .field(
-                        width: 52, unit: " pt", decimals: 0, min: 6, max: 500,
+                        width: 52, unit: " px", decimals: 0,
+                        min: TextToolOptions.sizeRange.lowerBound,
+                        max: TextToolOptions.sizeRange.upperBound,
                         quick: [9, 10, 12, 14, 18, 24, 36, 48, 72, 96, 144],
                         get: { [weak self] in Double(self?.fontSize ?? 48) },
                         set: { [weak self] value in
@@ -1620,7 +1629,7 @@ extension EditorViewController {
                         })),
             ]),
             OptionCluster([
-                // Leading is the line height in pt, 0 = the font's natural
+                // Leading is the line height in px, 0 = the font's natural
                 // height (TextStyle.leading); the quick list is the classic
                 // headline spread. A leading tighter than the natural height
                 // overlaps lines, and the renderer keeps the ascent that
@@ -1629,7 +1638,7 @@ extension EditorViewController {
                 OptionDescriptor(
                     id: "text.leading", microLabel: "Leading", overflowLabel: "Leading",
                     kind: .field(
-                        width: 52, unit: " pt", decimals: 0,
+                        width: 52, unit: " px", decimals: 0,
                         min: TextToolOptions.leadingRange.lowerBound,
                         max: TextToolOptions.leadingRange.upperBound,
                         quick: [0, 12, 14, 18, 24, 36, 48, 60, 72, 96, 144],

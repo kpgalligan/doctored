@@ -38,9 +38,14 @@ private final class FocusReportingTextField: NSTextField {
 /// mono field. At rest it shows the formatted value plus unit; while editing
 /// it shows the bare number. Enter and end-editing commit (clamped to the
 /// descriptor's range), Escape reverts. A non-empty `quick` list appends a
-/// chevron zone on the right that pops a menu of those preset values.
+/// chevron zone on the right that pops a menu of those preset values. The
+/// declared width is a floor: the text area widens to the widest value the
+/// range can format, unit included, so a three- or four-digit value never
+/// clips its unit.
 final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
-    private let fixedWidth: CGFloat
+    /// The embedded field's width: the declared width less the 7 pt
+    /// margins, or the widest formatted value's, whichever is wider.
+    private let textWidth: CGFloat
     private let unit: String
     private let decimals: Int
     private let lower: Double
@@ -65,7 +70,14 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
         read: @escaping () -> Double, write: @escaping (Double) -> Void,
         enabled: @escaping () -> Bool, onEdit: @escaping () -> Void
     ) {
-        self.fixedWidth = width
+        // The range's endpoints bound every value's formatted length (a
+        // negative minimum included); +4 is the borderless cell's inset, the
+        // allowance `ToolOptionsBar.microLabelWidth` makes for a label.
+        let widest = [min, max].map { value in
+            (String(format: "%.\(decimals)f", value) + unit)
+                .size(withAttributes: [.font: DS.mono(11)]).width
+        }.reduce(0, Swift.max)
+        self.textWidth = Swift.max(width - 14, ceil(widest) + 4)
         self.unit = unit
         self.decimals = decimals
         self.lower = min
@@ -103,7 +115,7 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: fixedWidth + quickZone, height: DS.controlHeight)
+        NSSize(width: textWidth + 14 + quickZone, height: DS.controlHeight)
     }
 
     override func layout() {

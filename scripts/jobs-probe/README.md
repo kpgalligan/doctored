@@ -1576,6 +1576,21 @@ warp. (c) The codec: hand-written payloads at versions 1 to 7 decode and re-enco
 an 8 (and an 8 with `ink_outset`) round-trips, ten malformed 8s are refused (a 7 or a 3 carrying
 `warp` among them), and a version 6 whose subpath has one anchor is refused while two decode.
 
+"text size range", "text caret at click", "text one outline", "text click and drag", "option field
+widths" and "options bar color picker" (`text_tool_bar.swift`) send synthesized mouse events
+straight to the canvas and call the swatch picker directly, each sub-check reporting its own
+failure. An 800 px layer reopens at Size 800 shown "800 px" and keeps 800 through a Tracking edit;
+a size-2 layer keeps its size, and a family not installed here stays in the session (its commit
+refused, as for any missing font); closing a layer unchanged leaves the tool on the bar's style;
+Leading reads px. A click on the left of the "n" of "Into the mist" puts the caret at 1, upright,
+turned 30° at 1.5× and in a clamped 120 px box. An open session hides the layer's bounds guide.
+A click makes point text, a 3-point slip or a drag under one em stays a click, a drag makes a box
+of its width at the press, a double-click on empty canvas keeps its session, reopened point text
+never wraps and a legacy layer reopens at `legacyBoxWidth`. Numeric option fields show their
+widest value with its unit (INFO: each tool's hidden option ids at 1280 pt). At 8 and 16 bits the
+options bar's swatch opens the Color Picker sheet, keeps a swatch's alpha (0 commits opaque) and
+hands System Colors… to the swatch's panel.
+
 "preview renderer throttle" (`preview_drags.swift`) sends a bare `PreviewRenderer` 30 requests
 16 ms apart, each render sleeping 30 ms, and requires a delivery before the last request, the
 deliveries in request order and the last request's full render last; the same stream with

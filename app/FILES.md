@@ -207,7 +207,8 @@ Detail belongs in the source file's own header comment.
 - `ImageCanvasView+BrushOutline.swift` — the brush-tip outline cursor and the Magnetic Lasso's Caps Lock ring. View-only: no undo, dirty count, Action or MCP twin.
 - `ImageCanvasView+MarchingAnts.swift` — the marching ants on the COMMITTED selection. View-only: no undo, dirty count, Action or MCP twin.
 - `ImageCanvasView+ExtendedRange.swift` — the canvas layer's EDR configuration and the jobs-probe's `ExtendedDrawRecord` draw check. View-only.
-- `TextSessionPlacement.swift` / `ImageCanvasView+TextSession.swift` — the in-place editor for rotated or scaled text; `textSessionPresentation` is the ONE placement rule.
+- `TextSessionPlacement.swift` / `ImageCanvasView+TextSession.swift` — the in-place text editor (ONE placement rule), the click's caret, the box drag's preview, one outline while editing.
+- `TextBoxSession.swift` — the Text tool's press: a click is point text (`TextPress.click`), a drag of at least 6 screen points and one em a box of its width.
 - `SubjectSelection.swift` — Vision segmentation behind Select > Select Subject and the Subject tool: `SubjectSelection.mask`, the `SubjectAnalysis` cache and the `SubjectSession` gesture.
 - `SelectionEssentials.swift` / `SelectionStrokeSession.swift` / `SelectionWorkBudget.swift` — captured selection commands, freehand/Quick Selection gestures, worker-held preview reservations.
 - `ColorRangeGamut.swift` — Color Range ▸ Out Of Gamut: the proof-setup choice, the captured per-depth input over the gamut warning's codes, `outOfGamutShape`.

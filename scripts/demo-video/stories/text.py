@@ -6,13 +6,15 @@ through the demo driver. The rail's Text slot (`{"tool": "text"}`, Tools > Text 
 selects the tool. Its options bar (EditorViewController+ToolOptions.textClusters) holds Font
 (`text.font`, an OptionPopupControl of every installed family), Weight (`text.weight`: Light,
 Regular, Medium, Semibold, Bold), Italic, Underline, Strikethrough, Size (`text.size`, a field
-in "pt" that is image pixels, 6-500), Tracking, the alignment segments (`text.align`), the
-Color well (`text.color`: the foreground colour; at 8 and 16 bits a click opens the macOS Colors
-panel, which the driver cannot reach), and Leading and Baseline under More.
+in px, 4-1000), Tracking, the alignment segments (`text.align`), the Color well (`text.color`:
+the foreground colour; a click opens Doctored's Color Picker sheet at every depth), and Leading
+and Baseline under More.
 
 A click on the canvas (EditorViewController+Text.textClicked) opens an on-canvas NSTextView at
-the click, its box min(600, canvas width - x) image pixels wide (TextLayer.legacyBoxWidth), and
-a word that passes the box's right edge wraps to the next line. Return types a new line,
+the click as point text, a box that grows as it is typed; a drag draws a box of the dragged
+width (TextBoxSession), and a word that passes that box's right edge wraps to the next line.
+The "Click and type" beat below still narrates the old 600 px wrap and needs a drag beat at the
+next take ([#95](https://github.com/kpgalligan/doctored/issues/95)). Return types a new line,
 Command-Return commits (CanvasTextView.keyDown), a click elsewhere on the canvas commits too,
 and Esc cancels. The commit is one undo step, Add Text Layer: a new layer above the active one,
 named after its words (TextLayer.layerName), whose pixels are rendered from a description kept
@@ -43,8 +45,8 @@ truthfully.
 RAIL_COLOUR = True   # the per-word colour beats need {"rail": "foreground"} and `picker-hex`
 SIZE = 1000
 FONT = "Avenir Next"
-FIRST_SIZE = "130"   # px (the field's "pt"): "Into the" fits the 600 px box, "mist" wraps
-BIGGER = "150"       # px: "Into the" still fits the box at this size
+FIRST_SIZE = "130"   # px: "Into the" fits a 600 px box, "mist" wraps
+BIGGER = "150"       # px: "Into the" still fits a 600 px box at this size
 AMBER = "D9822B"
 TEXT = "Into the mist"
 

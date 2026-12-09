@@ -162,7 +162,8 @@ extension AgentServer {
         return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
-    /// The `size` argument, clamped to the catalog's 4…1000 px as before;
+    /// The `size` argument, clamped to the catalog's 4…1000 px (the Size
+    /// field's own range, `TextToolOptions.sizeRange`);
     /// nil when absent (or JSON null). Refused by name when present but not
     /// a finite number: `"nan"` parses as a Double, min/max pass NaN
     /// through, NSFontManager answers it with a 12 pt face, and the
@@ -173,7 +174,7 @@ extension AgentServer {
         guard !Self.isJSONBoolean(raw), let size = doubleArg(a, "size"), size.isFinite else {
             throw ToolError(message: "size must be a number of px (4-1000)")
         }
-        return min(max(size, 4), 1000)
+        return min(max(size, TextToolOptions.sizeRange.lowerBound), TextToolOptions.sizeRange.upperBound)
     }
 
     /// The `transform` argument: exactly four finite numbers (or their

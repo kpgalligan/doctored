@@ -225,7 +225,10 @@ final class EditorViewController: NSViewController {
     var backgroundColor: NSColor =
         TextLayer.color(fromHex: ToolOptionsStore.shared.sharedState.background) ?? .white
     var fontFamily = ToolOptionsStore.shared.text.family
-    var fontSize = CGFloat(min(max(ToolOptionsStore.shared.text.size, 6), 500))
+    var fontSize = CGFloat(ToolOptionsStore.shared.text.clampingTypography().size)
+    /// The bar's style last given to an open re-edit session; nil otherwise
+    /// (`textStyleAfterOptionsEdit`, EditorViewController+TextTypography.swift).
+    var textBarBaseline: TextStyle?
     /// Text-tool line alignment, in the options bar's segment order
     /// (0 left, 1 center, 2 right).
     var textAlignment: NSTextAlignment = EditorViewController.alignmentSegmentValues[
@@ -352,14 +355,11 @@ final class EditorViewController: NSViewController {
             if self.precisionStroke != nil { self.cancelPrecisionStroke(); return }
             self.cancelBytePaintStroke()
         }
-        canvas.onTextClick = { [weak self] point in self?.textClicked(point) }
+        canvas.onTextPress = { [weak self] in self?.textPressed($0) }
         canvas.onCommitText = { [weak self] payload, origin, editingLayer in
             self?.commitTextLayer(payload, origin: origin, editing: editingLayer) ?? true
         }
-        canvas.onTextSessionEnd = { [weak self] in
-            // Drops the layer-hidden preview a re-edit session put up.
-            self?.canvas.previewImage = nil
-        }
+        canvas.onTextSessionEnd = { [weak self] in self?.textSessionEnded() }
         canvas.onToolKey = { [weak self] tool in self?.selectToolForKey(tool) }
         installPrecisionToolPolicy()
         canvas.onQuickMaskKey = { [weak self] in self?.toggleQuickMask(nil) }
@@ -1222,7 +1222,7 @@ final class EditorViewController: NSViewController {
     /// whatever may have changed into the canvas and the status line.
     func toolOptionsEdited() {
         syncCanvasPaintState()
-        canvas.textStyle = currentTextStyle()
+        canvas.textStyle = textStyleAfterOptionsEdit()
         canvas.updateActiveTextSessionStyle()
         toolRail?.foregroundSwatchColor = paintColor
         toolRail?.backgroundSwatchColor = backgroundColor

@@ -449,6 +449,13 @@ do {
         ("text ink rect", verifyTextInkRect),
         // Layer ▸ Warp Text… (warp_text.swift).
         ("warp text", verifyWarpText),
+        // Text tool size, caret, click and drag, outline; field widths; swatch (text_tool_bar.swift).
+        ("text size range", verifyTextSizeRange),
+        ("text caret at click", verifyTextCaretAtClick),
+        ("text one outline", verifyTextOneOutline),
+        ("text click and drag", verifyTextClickAndDrag),
+        ("option field widths", verifyOptionFieldWidths),
+        ("options bar color picker", verifyOptionsBarColorPicker),
         // Round 2: File ▸ New at 32 bits, Convert Precision, Select People,
         // Lens Correction's profile, the float canvas tools, Select and Mask,
         // the Magnetic Lasso, Presence and the Develop Filter at 32 bits.

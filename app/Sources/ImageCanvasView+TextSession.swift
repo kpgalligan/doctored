@@ -4,8 +4,10 @@ import AppKit
 // (0, 0), its frame `scale ×` the view's size, its bounds the view's size and its `frameRotation`
 // the angle; `textSessionPresentation` is the ONE placement rule (a transformed layer whose quad
 // overlaps the canvas opens exactly at its anchor, everything else at the upright clamp),
-// transformed point text never wraps (`fitUnwrappedTextSession`), and the commit reads
-// `textSessionOrigin`, never the text view's frame.
+// point text never wraps (`fitUnwrappedTextSession`), and the commit reads
+// `textSessionOrigin`, never the text view's frame, and `textSessionBox`. A reopening click's
+// caret lands where it was clicked (`placeTextSessionCaret`), a Text-tool drag previews its box
+// (`drawTextBoxDrag`), and an open session is the only outline (`activeLayerBoundsGuide`).
 
 /// The on-canvas text editor's host: a flipped canvas subview
 /// whose frame sits at the session's origin and turns and scales the
@@ -17,9 +19,8 @@ import AppKit
 final class TextSessionHostView: NSView {
     let placement: TextSessionPlacement
     let sessionOrigin: CGPoint
-    /// Point text under a non-identity placement: the editor never wraps it
-    /// (`fitUnwrappedTextSession`), because the commit lays point text out
-    /// unwrapped.
+    /// Point text: the editor never wraps it (`fitUnwrappedTextSession`),
+    /// because the commit lays point text out unwrapped.
     let unwrapped: Bool
 
     init(origin: CGPoint, placement: TextSessionPlacement, unwrapped: Bool = false) {
@@ -121,6 +122,52 @@ extension ImageCanvasView {
     /// The session's anchor in canvas space; nil without a session.
     var textSessionOrigin: CGPoint? { textSessionHost?.sessionOrigin }
 
+    /// The box a session `width` wide commits: point text for an unwrapped
+    /// session (a click's, or a reopened point-text layer's), else
+    /// paragraph text wrapping at `width`.
+    func textSessionBox(width: CGFloat) -> TextBox {
+        textSessionHost?.unwrapped == true ? .point : .width(Double(width))
+    }
+
+    /// Puts the open session's caret at the character nearest `point`, a
+    /// canvas point on the layer whose anchor is `layerAnchor`. The editor
+    /// sits at the session origin, which the upright clamp may have moved
+    /// off the anchor, so the point moves with it before the text view
+    /// (which honours the host's turn and scale) maps it to a character.
+    func placeTextSessionCaret(at point: CGPoint, layerAnchor: CGPoint) {
+        guard let textView = activeTextView, let origin = textSessionOrigin else { return }
+        let shifted = CGPoint(x: point.x + origin.x - layerAnchor.x,
+                              y: point.y + origin.y - layerAnchor.y)
+        let index = textView.characterIndexForInsertion(at: textView.convert(shifted, from: self))
+        textView.setSelectedRange(NSRange(location: index, length: 0))
+    }
+
+    /// The Text tool's box drag, in the session border's style, while the
+    /// press would make a box (`TextBoxSession.previewRect`, one em of the
+    /// current Size the narrowest).
+    func drawTextBoxDrag() {
+        guard let rect = textBoxSession.previewRect(
+            magnification: magnification, minimumWidth: CGFloat(textStyle.size)) else { return }
+        drawTextSessionBorder([
+            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
+        ])
+    }
+
+    /// True, after making the session's text view first responder again,
+    /// when `tool == .text`, `event.clickCount >= 2` and the open session's
+    /// string is empty: a double-click's second press that missed the 1 px
+    /// point-text view keeps the session its first press opened. The canvas
+    /// took first responder on the press; no `textDidEndEditing` exists, so
+    /// that brief resign commits nothing.
+    func keepTextSessionForRepeatClick(_ event: NSEvent) -> Bool {
+        guard tool == .text, event.clickCount >= 2, let textView = activeTextView,
+              textView.string.isEmpty
+        else { return false }
+        window?.makeFirstResponder(textView)
+        return true
+    }
+
     /// The active layer's extent, for `draw` to outline; nil when no guide shows.
     ///
     /// Paint can only land inside the active layer's extent; when that is
@@ -132,10 +179,11 @@ extension ImageCanvasView {
     /// so the boundary would mislead there. Nothing else can reach a
     /// channel: clone and dodge strokes are refused by `onStrokeBegin` and
     /// a text session by `refuseChannelTargetEdit`, so there is no edit
-    /// left for the guide to place.
+    /// left for the guide to place. An open text session hides it: the
+    /// session draws its own outline, and two offset boxes say nothing more.
     var activeLayerBoundsGuide: CGRect? {
         guard tool.usesBrushTip || [.text, .patch, .contentAwareMove, .redEye].contains(tool),
-              !isTransforming,
+              !isTransforming, !hasActiveTextSession,
               !quickMaskActive, !paintTarget.isChannel,
               let layerRect = activeLayerRect,
               layerRect != CGRect(origin: .zero, size: bounds.size)

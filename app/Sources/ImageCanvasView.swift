@@ -81,6 +81,7 @@ final class ImageCanvasView: NSView {
                 removeSession.discardPending()
             }
             redEyeSession.cancel()
+            textBoxSession.cancel()
             removeSession.cancel()
             needsDisplay = true
         }
@@ -153,11 +154,12 @@ final class ImageCanvasView: NSView {
     var onPerspectiveWarpCommit: (() -> Void)?
     var onPerspectiveWarpCancel: (() -> Void)?
 
-    /// The Patch and Red Eye drags, on the same pattern: their own files own
-    /// the geometry and the drawing, this view only points them at events.
+    /// The Patch, Red Eye and Text drags, on the same pattern: their own files
+    /// own the geometry and the drawing, this view only points them at events.
     var patchSession = PatchSession()
     var redEyeSession = RedEyeSession()
     var removeSession = RemoveSession()
+    var textBoxSession = TextBoxSession()
 
     // Guides, the grid and snapping — the same arrangement again: the values
     // are pushed in, the geometry and the drawing live in Guides.swift,
@@ -387,6 +389,7 @@ final class ImageCanvasView: NSView {
             marqueePreview = nil
             patchSession.cancel()
             redEyeSession.cancel()
+            textBoxSession.cancel()
             removeSession.cancel()
             if tool != oldValue { removeSession.discardPending() }
             gradientAnchor = nil
@@ -708,11 +711,11 @@ final class ImageCanvasView: NSView {
     var onRemoveApply: (() -> Void)?
     var onRemoveCancel: (() -> Void)?
 
-    /// Fired on a text-tool click (image pixel coordinates). The receiver
-    /// owns the document, so it decides whether the click re-opens an
-    /// existing text layer or starts a new entry, then calls
-    /// beginTextSession.
-    var onTextClick: ((CGPoint) -> Void)?
+    /// Fired on a text-tool click or box drag (image pixel coordinates,
+    /// TextBoxSession.swift). The receiver owns the document, so it decides
+    /// whether a click re-opens an existing text layer or starts a new
+    /// entry, then calls beginTextSession.
+    var onTextPress: ((TextPress) -> Void)?
 
     /// Called once per text-session commit with the session's description
     /// (its wrap width rides inside it as the box), the canvas-space origin
@@ -1161,6 +1164,7 @@ final class ImageCanvasView: NSView {
         if let quad = textSessionBorderQuad() {
             drawTextSessionBorder(quad)
         }
+        drawTextBoxDrag()
 
         if let crop = cropOverlay, !isTransforming {
             drawCropOverlay(crop)
@@ -1773,6 +1777,7 @@ final class ImageCanvasView: NSView {
             return
         }
         if hasActiveTextSession {
+            if keepTextSessionForRepeatClick(event) { return }
             let ended = commitTextSession()
             // With the text tool, this click only ends the session; the user
             // clicks again to start a new one. A refused commit keeps it.
@@ -1918,11 +1923,9 @@ final class ImageCanvasView: NSView {
             beginStrokePress(at: point, pressure: Self.tabletPressure(of: event),
                              modifiers: event.modifierFlags)
         case .text:
-            // Deliberately unsnapped (DragSnapping.swift's table): this is a
-            // click, not a drag — the insertion point is placed by the
-            // layout, and snapping it would move a baseline the user never
-            // aimed at.
-            onTextClick?(point)
+            // A click places text and a drag draws its box (TextBoxSession);
+            // unsnapped, per DragSnapping.swift's table.
+            textBoxSession.mouseDown(point)
         case .eyedropper, .colorSampler, .ruler, .perspectiveCrop, .pen, .pathSelect, .directSelect:
             break // handled before the switch
         case .crop:
@@ -2169,7 +2172,8 @@ final class ImageCanvasView: NSView {
             setHoverPoint(clamp(point: raw))
             if removeSession.mouseDragged(raw) { needsDisplay = true }
         case .text:
-            break
+            textBoxSession.mouseDragged(clamp(point: raw))
+            needsDisplay = true
         case .crop:
             onCropMouseDragged?(raw, event.modifierFlags)
         case .shapeRect, .shapeEllipse, .shapeLine:
@@ -2354,7 +2358,12 @@ final class ImageCanvasView: NSView {
             needsDisplay = true
             if let stroke = removeSession.mouseUp(up) { onRemoveCommit?(stroke) }
         case .text:
-            break
+            let up = clamp(point: convert(event.locationInWindow, from: nil))
+            needsDisplay = true
+            if let press = textBoxSession.mouseUp(
+                up, magnification: magnification, minimumWidth: CGFloat(textStyle.size)) {
+                onTextPress?(press)
+            }
         case .crop:
             onCropMouseUp?(convert(event.locationInWindow, from: nil))
         case .shapeRect, .shapeEllipse, .shapeLine:
@@ -3006,7 +3015,8 @@ final class ImageCanvasView: NSView {
 
     /// Opens the on-canvas editor at `point` (the text block's top-left in
     /// image pixels — a re-edit's anchor), pre-filled with `string` and
-    /// `width` wide (nil = the legacy default, `TextLayer.legacyBoxWidth`).
+    /// `width` wide (nil = 1 px for point text, which grows as it is typed,
+    /// else the legacy default, `TextLayer.legacyBoxWidth`).
     /// `editingLayer` marks the session as a re-edit of that text layer: the
     /// commit replaces its content instead of adding a layer. The session
     /// always draws with the canvas's current textStyle/paintColor, so the
@@ -3016,8 +3026,8 @@ final class ImageCanvasView: NSView {
     /// typing replaces the text.
     ///
     /// `placement` is a re-edited layer's rotation and scale, and
-    /// `pointText` marks point text, whose box never wraps under a turned
-    /// or scaled editor. Where the session opens is
+    /// `pointText` marks point text, whose box never wraps
+    /// (`fitUnwrappedTextSession`). Where the session opens is
     /// `textSessionPresentation`'s ONE rule: a transformed layer whose
     /// editor overlaps the canvas opens exactly at its anchor, turned and
     /// scaled like its glyphs. Everything else opens upright: a NEW session
@@ -3034,7 +3044,7 @@ final class ImageCanvasView: NSView {
         placement: TextSessionPlacement = .identity, pointText: Bool = false
     ) {
         let width = width.map { min(max($0, 1), CGFloat(TextLayer.maxBoxWidth)) }
-            ?? TextLayer.legacyBoxWidth(canvasWidth: bounds.width, anchorX: point.x)
+            ?? (pointText ? 1 : TextLayer.legacyBoxWidth(canvasWidth: bounds.width, anchorX: point.x))
         let height = textStyle.nsFont.pointSize * 1.5
         let presented = textSessionPresentation(
             at: point, size: CGSize(width: width, height: height), placement: placement,
@@ -3065,7 +3075,7 @@ final class ImageCanvasView: NSView {
         textView.onCommandReturn = { [weak self] in self?.commitTextSession() }
         installTextSessionHost(
             textView, origin: presented.origin, placement: presented.placement,
-            unwrapped: pointText && !presented.placement.isIdentity)
+            unwrapped: pointText)
         activeTextView = textView
         textSessionLayer = editingLayer
         // Pre-filled text arrives with the typing attributes, and the box is
@@ -3127,7 +3137,8 @@ final class ImageCanvasView: NSView {
         let origin = textSessionOrigin ?? textView.frame.origin
         let width = textView.frame.width
         let editingLayer = textSessionLayer
-        let payload = ArtworkTextEditing.payload(view: textView, style: textStyle, ink: sessionColor, width: Double(width))
+        let payload = ArtworkTextEditing.payload(
+            view: textView, style: textStyle, ink: sessionColor, box: textSessionBox(width: width))
 
         // A NEW session pushed fully outside the image (e.g. the canvas
         // shrank underneath it) has nothing to contribute; skip the empty
@@ -3290,6 +3301,7 @@ final class ImageCanvasView: NSView {
             if onEscapeCancelsJob?() == true { return }
             patchSession.cancel()
             redEyeSession.cancel()
+            textBoxSession.cancel()
             removeSession.cancel()
             // Escape on the canvas IS Deselect, and records like the other
             // two spellings of it (the mouse-up click-to-deselect above,

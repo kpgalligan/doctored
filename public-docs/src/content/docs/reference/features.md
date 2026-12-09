@@ -2574,8 +2574,10 @@ The design record behind each area is in the repository's
   remembers the string, font, size, color, alignment and typography —
   weight, italic, tracking, leading, baseline shift, underline,
   strikethrough — it was rendered from, plus the width it wraps at:
-  paragraph text remembers its box, point text (from the agent's
-  `wrap_width: 0`) never wraps, and a layer saved before widths were
+  paragraph text (a Text-tool drag sets its box to the dragged width, or
+  the agent's `wrap_width`) remembers its box, point text (a Text-tool
+  click, or the agent's `wrap_width: 0`) never wraps and grows as it is
+  typed, and a layer saved before widths were
   stored is given one the first time something rewrites it, remembered
   from then on: the on-canvas editor re-wraps it from its origin to the
   right edge (at most 600 px) as it always did; a Free Transform, a

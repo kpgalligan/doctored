@@ -18,5 +18,5 @@ Rooftops under a mac…, above Background.
 ## bar
 
 The Type tool's options bar for the reopened layer: font Avenir Next, weight Regular, Italic,
-Underline and Strikethrough buttons, Size 120 pt, Tracking 10, left alignment chosen among left,
-centre and right, a white colour well, Leading 0 pt and Baseline 0, with More at the right end.
+Underline and Strikethrough buttons, Size 120 px, Tracking 10, left alignment chosen among left,
+centre and right, a white colour well, Leading 0 px and Baseline 0, with More at the right end.

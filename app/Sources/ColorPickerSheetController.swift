@@ -13,8 +13,8 @@ struct PickerCmykContext {
 
 /// The rail swatches' Color Picker: the saturation/brightness
 /// field and hue strip, the new/current swatch, and HSB, RGB, Lab and hex
-/// fields that all edit ONE `PickerColor`. At 32 bits the options bar's
-/// Text and Shape swatches open it too (`presentSwatchPicker`);
+/// fields that all edit ONE `PickerColor`. The options bar's Text and Shape
+/// swatches open it too, at every depth (`presentSwatchPicker`);
 /// `title` names the swatch.
 ///
 /// No document edit: the pair and the tool options are app-wide

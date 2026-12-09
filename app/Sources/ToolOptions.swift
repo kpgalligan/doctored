@@ -407,9 +407,9 @@ struct TextToolOptions: Codable, Equatable {
     var tracking: Double = 0
     /// 0 left, 1 center, 2 right.
     var alignmentIndex = 0
-    /// Line height in pt, baseline to baseline: 0 = the font's natural
+    /// Line height in px, baseline to baseline: 0 = the font's natural
     /// height, otherwise every line is pinned to exactly this height
-    /// (`TextStyle.leading` — the options bar's "Leading … pt" field).
+    /// (`TextStyle.leading` — the options bar's "Leading … px" field).
     var leading: Double = 0
     /// Baseline shift in px; positive raises the glyphs (`.baselineOffset`).
     var baselineShift: Double = 0
@@ -418,10 +418,11 @@ struct TextToolOptions: Codable, Equatable {
     var strikethrough = false
 
     /// The options bar's ranges for the numeric typography — the ONE home
-    /// the bar's fields, the agent's `weight` / `tracking` / `leading` /
-    /// `baseline_shift` arguments and the restore of a reopened layer's
-    /// description all read, so agent and UI accept the same values and the
-    /// store never holds one the bar cannot express.
+    /// the bar's fields, the agent's `size` / `weight` / `tracking` /
+    /// `leading` / `baseline_shift` arguments and the restore of a reopened
+    /// layer's description all read, so agent and UI accept the same values
+    /// and the store never holds one the bar cannot express. Size is in px.
+    static let sizeRange: ClosedRange<Double> = 4...1000
     static let weightRange = 0...15
     static let trackingRange: ClosedRange<Double> = -100...100
     static let leadingRange: ClosedRange<Double> = 0...1000
@@ -441,6 +442,7 @@ struct TextToolOptions: Codable, Equatable {
     /// renders and an unchanged ⌘Return registers no edit.
     func clampingTypography() -> TextToolOptions {
         var clamped = self
+        clamped.size = Self.clamp(size, to: Self.sizeRange, default: 48)
         clamped.weight = min(max(weight, Self.weightRange.lowerBound), Self.weightRange.upperBound)
         clamped.tracking = Self.clamp(tracking, to: Self.trackingRange, default: 0)
         clamped.leading = Self.clamp(leading, to: Self.leadingRange, default: 0)

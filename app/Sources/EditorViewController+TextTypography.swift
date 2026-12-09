@@ -38,28 +38,25 @@ extension EditorViewController {
     /// previews exactly what an explicit re-render produces (the fallback
     /// face), while the bar's family popup keeps its last installed choice.
     ///
-    /// EVERY typography field lands in the store, not just the ones with a
-    /// live copy: any later options-bar edit — even the color swatch —
-    /// rebuilds the session's style from the store (`toolOptionsEdited`),
-    /// so a field left behind would silently revert the layer to whatever
-    /// the user last typed NEW text with on the first tweak. No field is
-    /// reset to a default any more; the description carries them all —
-    /// CLAMPED to the bar's ranges (`TextToolOptions.clampingTypography`):
-    /// a description can carry a tracking or leading the bar cannot
-    /// express, and stored raw it would poison every new session until
-    /// the field was reset. The session keeps the layer's exact values.
+    /// EVERY typography field lands in the store, CLAMPED to the bar's
+    /// ranges (`TextToolOptions.clampingTypography`): a description can
+    /// carry a size, tracking or leading the bar cannot express, and stored
+    /// raw it would poison every new session until the field was reset. The
+    /// session keeps the layer's EXACT values, and the bar's style as it
+    /// now reads becomes `textBarBaseline`: an options-bar edit gives the
+    /// session only the fields that edit changed (`textStyleAfterOptionsEdit`),
+    /// so a size, family or tracking the bar could not show survives every
+    /// edit that does not touch it.
     func applyTextOptions(_ payload: TextLayerPayload) {
         let style = payload.style
         if style.isInstalled {
             fontFamily = style.family
         }
-        fontSize = min(max(CGFloat(style.size), 6), 500)
         setPaintColor(payload.nsColor)
         textAlignment = payload.nsAlignment
-        canvas.textStyle = style
         var text = ToolOptionsStore.shared.text
         text.family = fontFamily
-        text.size = Double(fontSize)
+        text.size = style.size
         text.alignmentIndex = Self.alignmentIndex(textAlignment)
         text.weight = payload.weight
         text.italic = payload.italic
@@ -68,7 +65,43 @@ extension EditorViewController {
         text.baselineShift = payload.baselineShift
         text.underline = payload.underline
         text.strikethrough = payload.strikethrough
-        ToolOptionsStore.shared.text = text.clampingTypography()
+        let stored = text.clampingTypography()
+        ToolOptionsStore.shared.text = stored
+        fontSize = CGFloat(stored.size)
+        canvas.textStyle = style
+        textBarBaseline = currentTextStyle()
         optionsBar.refreshValues()
+    }
+
+    /// The style a live session takes after an options-bar edit. With a
+    /// re-edit session open, only the fields the edit changed move: the
+    /// session's style merged from the bar's previous reading
+    /// (`textBarBaseline`) to its current one, which becomes the new
+    /// baseline. Otherwise the bar's style whole.
+    func textStyleAfterOptionsEdit() -> TextStyle {
+        let bar = currentTextStyle()
+        guard canvas.hasActiveTextSession, let baseline = textBarBaseline else { return bar }
+        textBarBaseline = bar
+        return canvas.textStyle.merging(from: baseline, to: bar)
+    }
+}
+
+extension TextStyle {
+    /// This style with every field that differs between `before` and
+    /// `after` taken from `after`: an edit applied to a style that never
+    /// held `before`.
+    func merging(from before: TextStyle, to after: TextStyle) -> TextStyle {
+        var merged = self
+        if before.family != after.family { merged.family = after.family }
+        if before.size != after.size { merged.size = after.size }
+        if before.weight != after.weight { merged.weight = after.weight }
+        if before.italic != after.italic { merged.italic = after.italic }
+        if before.tracking != after.tracking { merged.tracking = after.tracking }
+        if before.leading != after.leading { merged.leading = after.leading }
+        if before.baselineShift != after.baselineShift { merged.baselineShift = after.baselineShift }
+        if before.underline != after.underline { merged.underline = after.underline }
+        if before.strikethrough != after.strikethrough { merged.strikethrough = after.strikethrough }
+        if before.alignment != after.alignment { merged.alignment = after.alignment }
+        return merged
     }
 }

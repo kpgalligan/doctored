@@ -224,7 +224,7 @@ private func editorIntrinsicParity(directory: URL) throws -> [[String: Any]] {
     let selectedTypingInk = (view.typingAttributes[.foregroundColor] as? NSColor).flatMap(ArtworkColor.rgba)
     style.tracking = 0; style.underline = false; style.baselineShift = 2.5
     ArtworkTextEditing.restyle(view, style: style, ink: base)
-    let preserved = ArtworkTextEditing.payload(view: view, style: style, ink: base, width: 400)
+    let preserved = ArtworkTextEditing.payload(view: view, style: style, ink: base, box: .width(400))
     guard preserved.artwork?.runs == payload.artwork?.runs,
           storage.attribute(.kern, at: 0, effectiveRange: nil) == nil,
           storage.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil else {

@@ -26,13 +26,13 @@ struct TextStyle: Equatable {
     /// 9 bold) — the options bar's Weight popup scale.
     var weight = 5
     var italic = false
-    /// Extra spacing between glyphs in points (`.kern`); 0 = the font's own.
+    /// Extra spacing between glyphs in px (`.kern`); 0 = the font's own.
     var tracking: Double = 0
-    /// Line height in points: 0 = the font's natural height; > 0 pins every
+    /// Line height in px: 0 = the font's natural height; > 0 pins every
     /// line to exactly this height (min = max line height) — the meaning
-    /// the options bar's "Leading … pt, 0…1000" field already implies.
+    /// the options bar's "Leading … px, 0…1000" field already implies.
     var leading: Double = 0
-    /// Points; positive raises the text (`.baselineOffset`).
+    /// Px; positive raises the text (`.baselineOffset`).
     var baselineShift: Double = 0
     var underline = false
     var strikethrough = false
@@ -519,8 +519,9 @@ enum TextLayer {
     /// The wrap width a text layer written before widths were stored
     /// re-wraps at — the on-canvas editor's own pre-change rule, verbatim:
     /// `min(600, max(bounds.width - point.x, 40))`. The ONE home of that
-    /// formula: the canvas editor's default width, the geometry sync and the
-    /// Free Transform compose all read it here.
+    /// formula: the canvas editor reads it only to reopen a legacy layer (a
+    /// new click makes point text, a drag a box of its width), and the
+    /// geometry sync and the Free Transform compose read it here too.
     static func legacyBoxWidth(canvasWidth: CGFloat, anchorX: CGFloat) -> CGFloat {
         min(600, max(canvasWidth - anchorX, 40))
     }

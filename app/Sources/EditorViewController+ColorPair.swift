@@ -3,7 +3,7 @@ import AppKit
 // The rail's glyphs call `setPaintColor`/`setBackgroundColor` too. A rail swatch
 // click is `presentColorPicker(_:)` (the Color Picker sheet, committing through the same two
 // writers); System Colors… is `openSystemColorPanel(_:)` in the frozen controller. An
-// options-bar swatch in a 32-bit float document opens the same sheet (`presentSwatchPicker`).
+// options-bar swatch opens the same sheet at every depth (`presentSwatchPicker`).
 
 /// The canvas's colour-pair keys: bare X and D. The canvas only
 /// reports the key; a key repeat is consumed and ignored there.
@@ -126,15 +126,19 @@ extension EditorViewController {
         ToolOptionsStore.shared.sharedState = shared
     }
 
-    /// An options-bar swatch click (Text colour, Shape fill and stroke) in a
-    /// 32-bit float document: the Color Picker sheet with its
-    /// Intensity row on `color`'s SDR base and stops, as `presentColorPicker`
-    /// opens a rail swatch, so the swatch can author an above-white colour.
-    /// OK writes through the swatch's own `commit`; System Colors… is its
-    /// own panel binding. A swatch showing no colour (alpha 0, a shape's
-    /// "none") commits the picked colour opaque: the sheet has no alpha
-    /// control. Answers false, presenting nothing, at 8 and 16 bits, where
-    /// the swatch keeps the system panel.
+    /// An options-bar swatch click (Text colour, Shape fill and stroke): the
+    /// Color Picker sheet the rail swatches open, at every depth. OK writes
+    /// through the swatch's own `commit`; System Colors… is its own panel
+    /// binding. The sheet has no alpha control, so the picked colour keeps
+    /// the swatch's alpha, and a swatch showing no colour (alpha 0, a
+    /// shape's "none") commits it opaque; System Colors… keeps alpha
+    /// reachable. Answers false, presenting nothing, without a document.
+    ///
+    /// At 8 and 16 bits the sheet carries the C/M/Y/K fields of the working
+    /// CMYK equivalent, as the rail's does beside an RGB document. In a
+    /// 32-bit float document it has its Intensity row on `color`'s SDR base
+    /// and stops, as `presentColorPicker` opens a rail swatch, so the swatch
+    /// can author an above-white colour.
     ///
     /// In a CMYK document (#1) the swatch opens the sheet with its
     /// C/M/Y/K fields on the document's ink (`PickerCmykContext`), so a type
@@ -146,26 +150,32 @@ extension EditorViewController {
         systemColors: @escaping () -> Void, commitInk: ((NSColor, CmykInk?) -> Void)? = nil,
         ink: CmykInk? = nil
     ) -> Bool {
-        if let doc = document?.doc, doc.isCmyk {
-            let empty = (color.usingColorSpace(.extendedSRGB)?.alphaComponent ?? 1) == 0
-            let sheet = ColorPickerSheetController(
+        guard let doc = document?.doc else { return false }
+        let alpha = color.usingColorSpace(.extendedSRGB)?.alphaComponent ?? 1
+        let kept = alpha == 0 ? 1 : alpha
+        let sheet: ColorPickerSheetController
+        if doc.isCmyk {
+            sheet = ColorPickerSheetController(
                 title: title, color: color, intensity: nil,
                 cmyk: PickerCmykContext(document: doc.precision, isCmyk: true, ink: ink),
                 onCommit: { picked, ink in
-                    let picked = empty ? picked.withAlphaComponent(1) : picked
+                    let picked = picked.withAlphaComponent(kept)
                     if let commitInk { commitInk(picked, ink) } else { commit(picked) }
                 },
                 onSystemColors: systemColors)
-            presentAsSheet(sheet)
-            return true
+        } else if doc.isFloat {
+            let split = ExtendedRangeColor.split(color)
+            sheet = ColorPickerSheetController(
+                title: title, color: split.base, intensity: split.intensity, cmyk: nil,
+                onCommit: { picked, _ in commit(picked.withAlphaComponent(kept)) },
+                onSystemColors: systemColors)
+        } else {
+            sheet = ColorPickerSheetController(
+                title: title, color: color, intensity: nil,
+                cmyk: PickerCmykContext(document: doc.precision, isCmyk: false, ink: ink),
+                onCommit: { picked, _ in commit(picked.withAlphaComponent(kept)) },
+                onSystemColors: systemColors)
         }
-        guard document?.doc?.isFloat == true else { return false }
-        let split = ExtendedRangeColor.split(color)
-        let empty = (color.usingColorSpace(.extendedSRGB)?.alphaComponent ?? 1) == 0
-        let sheet = ColorPickerSheetController(
-            title: title, color: split.base, intensity: split.intensity, cmyk: nil,
-            onCommit: { color, _ in commit(empty ? color.withAlphaComponent(1) : color) },
-            onSystemColors: systemColors)
         presentAsSheet(sheet)
         return true
     }

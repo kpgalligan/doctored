@@ -86,15 +86,16 @@ enum ArtworkTextEditing {
         }
     }
 
-    /// The session's payload, in the ink of its base colour's space (a
+    /// The session's payload in `box` (`ImageCanvasView.textSessionBox`),
+    /// in the ink of its base colour's space (a
     /// reopened 32-bit layer's linear sRGB colour keeps `.linearSRGB`; any
     /// other colour is sRGB), which the commit converts to the document's.
     /// Its caller is frozen, so the ink is not a parameter.
-    static func payload(view: NSTextView, style: TextStyle, ink: NSColor, width: Double) -> TextLayerPayload {
+    static func payload(view: NSTextView, style: TextStyle, ink: NSColor, box: TextBox) -> TextLayerPayload {
         let baseColor = (view as? CanvasTextView)?.artworkBaseColor ?? ink
         let artworkInk = ArtworkInk.of(baseColor)
         var result = TextLayerPayload(string: view.string, style: style, color: baseColor,
-                                      box: .width(width), ink: artworkInk)
+                                      box: box, ink: artworkInk)
         guard let storage = view.textStorage, let base = result.artwork?.rgba else { return result }
         var runs: [ArtworkColorRun] = []
         storage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: storage.length)) { value, range, _ in

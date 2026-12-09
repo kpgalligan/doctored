@@ -1,15 +1,29 @@
 import AppKit
 
-// The text tool's layer logic: clicking to open or re-open a text layer, the
-// layers panel's double-click, and the commit that renders a session into a
+// The text tool's layer logic: clicking to open or re-open a text layer,
+// dragging a new paragraph box, the layers panel's double-click, and the
+// commit that renders a session into a
 // re-editable TEXT layer (pixels rendered by TextLayer through the layer's
 // description, the description in the layer's meta, the anchor rule in
 // DescribedLayer.swift). The canvas owns the on-canvas NSTextView session;
 // this file owns the document side. Mirrored for the agent by
-// `add_text_layer` and `edit_text_layer` (AgentServer+Text.swift).
+// `add_text_layer` (`wrap_width` gives a box, 0 point text) and
+// `edit_text_layer` (AgentServer+Text.swift).
 extension EditorViewController {
+    /// A Text-tool press, as the canvas's TextBoxSession answered it.
+    func textPressed(_ press: TextPress) {
+        switch press {
+        case let .click(point):
+            textClicked(point)
+        case let .box(origin, width):
+            textBoxDragged(origin: origin, width: width)
+        }
+    }
+
     /// A text-tool click: re-open the topmost VISIBLE text layer under the
-    /// point, or start a new text entry there.
+    /// point with the caret where the click landed, or start new POINT text
+    /// there — a click has no width to give, so its box grows as it is typed
+    /// and Return breaks the lines.
     func textClicked(_ point: CGPoint) {
         // A channel is the one target that survives picking the text tool
         // (EditorViewController+Channels.refuseChannelTargetEdit): text
@@ -18,11 +32,30 @@ extension EditorViewController {
         guard !refuseChannelTargetEdit() else { return }
         canvas.textSessionDisplayInk = textSessionDisplayInk()
         guard let doc = document?.doc, let idx = topmostTextLayer(at: point, in: doc) else {
-            canvas.beginTextSession(at: point)
+            canvas.beginTextSession(at: point, pointText: true)
             return
         }
         // A click puts the caret where it landed, so nothing is preselected.
-        openTextSession(layer: idx, selectAll: false)
+        openTextSession(layer: idx, selectAll: false, caretAt: point)
+    }
+
+    /// A text-tool drag: new paragraph text whose box's top-left is
+    /// `origin`, wrapping at `width` image px. A drag that starts on a text
+    /// layer draws a new box too: only a click reopens a layer.
+    func textBoxDragged(origin: CGPoint, width: CGFloat) {
+        guard !refuseChannelTargetEdit() else { return }
+        canvas.textSessionDisplayInk = textSessionDisplayInk()
+        canvas.beginTextSession(at: origin, width: width)
+    }
+
+    /// A text session closed, committed or cancelled: drops the layer-hidden
+    /// preview a re-edit session put up and the bar's baseline
+    /// (`textStyleAfterOptionsEdit`), and types the next session with the
+    /// bar's style rather than the closed layer's.
+    func textSessionEnded() {
+        canvas.previewImage = nil
+        textBarBaseline = nil
+        canvas.textStyle = currentTextStyle()
     }
 
     /// Double-clicking a TEXT layer in the layers panel: switch to the text
@@ -67,12 +100,12 @@ extension EditorViewController {
     /// off the canvas, opens upright at the canvas's clamp instead. The
     /// editor's width is the layer's stored box; a legacy layer with no
     /// stored width lets the canvas default it (the pre-change rule,
-    /// `TextLayer.legacyBoxWidth`). Point text gets a viewport wide enough
-    /// for its longest line: upright, at least the legacy width, so a longer
-    /// line still shows unwrapped; transformed, exactly its natural width,
-    /// refitted as it is typed so it never wraps (the commit lays point
-    /// text out unwrapped).
-    func openTextSession(layer idx: Int, selectAll: Bool) {
+    /// `TextLayer.legacyBoxWidth`). Point text gets exactly its natural
+    /// width, refitted as it is typed so it never wraps (the commit lays
+    /// point text out unwrapped). `click`, a text-tool click's canvas
+    /// point, puts the caret at the character it landed on
+    /// (`placeTextSessionCaret`); nil leaves the selection to `selectAll`.
+    func openTextSession(layer idx: Int, selectAll: Bool, caretAt click: CGPoint? = nil) {
         // The other door into a session (the layers panel's double-click)
         // takes the same refusal as the canvas click.
         guard !refuseChannelTargetEdit() else { return }
@@ -96,11 +129,7 @@ extension EditorViewController {
         case let .width(w):
             width = CGFloat(w)
         case .point:
-            let natural = (TextLayer.layout(payload)?.rect.width ?? 0).rounded(.up) + 1
-            width = placement.isIdentity
-                ? max(TextLayer.legacyBoxWidth(canvasWidth: CGFloat(doc.width), anchorX: anchor.x),
-                      natural)
-                : natural
+            width = (TextLayer.layout(payload)?.rect.width ?? 0).rounded(.up) + 1
         case .unspecified:
             width = nil
         }
@@ -116,6 +145,9 @@ extension EditorViewController {
             at: anchor, width: width, string: payload.string, editingLayer: idx,
             selectAll: selectAll, placement: placement, pointText: payload.box == .point)
         canvas.restoreArtworkText(payload)
+        if let click {
+            canvas.placeTextSessionCaret(at: click, layerAnchor: anchor)
+        }
     }
 
     /// The Text session's preview ink (#1 phase 6b): on a Grayscale document each run is shown

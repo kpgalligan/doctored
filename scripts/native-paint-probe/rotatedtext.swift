@@ -340,9 +340,10 @@ func rotatedTextEditorUI() throws -> [String: Any] {
             }
 
             // (9) a NEW entry, opened by a text-tool click clear of every text
-            // layer (at x ≤ 200 the default box is 240 − x wide, so the upright
-            // clamp does not shift it): its session opens at the click, and the
-            // commit adds one text layer at the whole-pixel placement of it.
+            // layer (a click makes point text, a 1 px box that grows as it is
+            // typed, so the upright clamp does not shift it): its session opens
+            // at the click, and the commit adds one text layer at the
+            // whole-pixel placement of it.
             let fresh = CGPoint(x: 20.25, y: 150.25)
             guard let beforeFresh = document.doc else {
                 throw DoctoredCoreError(message: "\(label): document missing before the new entry")

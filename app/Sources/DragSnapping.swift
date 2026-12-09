@@ -22,6 +22,7 @@ import AppKit
 /// | Guide drag | one axis, whole px ⁸ | `guideMouseDragged` |
 /// | Paint strokes (6 tools) | no ⁹ | — |
 /// | Text placement click | no ¹⁰ | — |
+/// | Text box drag | no ¹⁰ | — |
 /// | Gradient endpoints | no ¹¹ | — |
 /// | Patch region | no ¹² | — |
 /// | Red Eye rect | no ¹³ | — |
@@ -44,7 +45,8 @@ import AppKit
 /// 9. A stroke is freehand, and pulling a dab to a guide would break the
 ///    spacing engine's arc length — a gap or a blot at the guide.
 /// 10. It is a click, not a drag: the insertion point is placed by the
-///    layout, and snapping it would move a baseline nobody aimed at.
+///    layout, and snapping it would move a baseline nobody aimed at. A box
+///    drag (`TextBoxSession`) only sets a wrap width, at that same press.
 /// 11. An endpoint has no edge to align; the missing ⇧-45° constraint is a
 ///    separate gap, not this phase's.
 /// 12. It already snaps to whole pixels on purpose (`PatchSession`), and
