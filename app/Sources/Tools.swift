@@ -144,19 +144,25 @@ enum EditorTool: Int, CaseIterable {
 
     /// SF Symbol drawn in the rail and in a group's dropdown. The design's
     /// `highlight.rectangle` and `stamp` don't resolve on macOS 15, hence
-    /// the marquee-dash and clone-squares stand-ins.
+    /// the marquee-dash and clone-squares stand-ins. Every one resolves on
+    /// macOS 15, and each tells its tool apart: no two tools share a symbol,
+    /// and no two tools in different rail slots share a shape once fill
+    /// tokens are dropped and left and right read as one (Gradient's half
+    /// circle beside Dodge's would). Members of one slot may differ by fill
+    /// alone: Healing and Spot Healing, Eraser and Magic Eraser, Eyedropper
+    /// and Color Sampler.
     var symbol: String {
         switch self {
         case .select: return "rectangle.dashed"
         case .ellipseSelect: return "circle.dashed"
-        case .lasso: return "lasso"
+        case .lasso: return "point.3.connected.trianglepath.dotted"
         case .wand: return "wand.and.stars"
         case .subject: return "person.and.background.dotted"
         case .move: return "arrow.up.and.down.and.arrow.left.and.right"
         case .brush: return "paintbrush.pointed"
         case .eraser: return "eraser"
         case .fill: return "drop.fill"
-        case .gradient: return "circle.lefthalf.filled"
+        case .gradient: return "square.split.diagonal.fill"
         case .text: return "textformat"
         case .eyedropper: return "eyedropper"
         case .crop: return "crop"
@@ -167,17 +173,17 @@ enum EditorTool: Int, CaseIterable {
         case .patch: return "lasso.badge.sparkles"
         case .redEye: return "eye.trianglebadge.exclamationmark"
         case .shapeRect: return "rectangle"
-        case .shapeEllipse: return "circle"
+        case .shapeEllipse: return "oval"
         case .shapeLine: return "line.diagonal"
         case .zoom: return "magnifyingglass"
         case .hand: return "hand.raised"
         case .freehandLasso: return "lasso"
-        case .quickSelect: return "paintbrush.pointed.fill"
+        case .quickSelect: return "circle.dashed.inset.filled"
         case .magneticLasso: return "point.topleft.down.curvedto.point.bottomright.up"
         case .colorSampler: return "eyedropper.halffull"
         case .ruler: return "ruler"
         case .perspectiveCrop: return "perspective"
-        case .blurBrush: return "drop"
+        case .blurBrush: return "aqi.medium"
         case .sharpenBrush: return "triangle"
         case .smudge: return "hand.point.up.left"
         case .sponge: return "circle.hexagongrid"
@@ -191,7 +197,7 @@ enum EditorTool: Int, CaseIterable {
         case .magicEraser: return "eraser.fill"
         case .pathSelect: return "cursorarrow"
         case .directSelect: return "cursorarrow.rays"
-        case .backgroundEraser: return "eraser.line.dashed.fill"
+        case .backgroundEraser: return "checkerboard.rectangle"
         }
     }
 

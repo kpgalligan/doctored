@@ -93,7 +93,10 @@ private func ttbEditor(width: Int, height: Int) throws
 /// its size through a Tracking edit, and once its meta names a family not installed here the
 /// session keeps that family too (the commit is refused, as for any missing font), while picking
 /// the Font menu's checked family gives the session that face and the commit lands; (e) closing
-/// that layer unchanged leaves the tool typing with the bar's style; (f) Leading is px.
+/// that layer unchanged leaves the tool typing with the bar's style; (f) Leading is px; (g) a
+/// 1200 px layer shows "1000 px", focusing Size and leaving it keeps 1200, and typing 1000 commits
+/// 1000 (the same for Tracking 150 and 100), while a field with no `retyped` never writes the
+/// value it shows, typed or picked.
 func verifyTextSizeRange() throws {
     let tag = "[text size range]"
     var failures: [String] = []
@@ -239,6 +242,90 @@ func verifyTextSizeRange() throws {
         check("f") {
             let shown = try ttbFieldText(controller, "text.leading")
             try require(shown.hasSuffix(" px"), "the Leading field shows \"\(shown)\"; want px")
+        }
+        // (g) Typing the bound a field shows reaches a layer past it; a focus alone does not.
+        guard let window = controller.view.window else {
+            throw ProbeFailure(description: "\(tag) no window")
+        }
+        /// Focuses the bar's field `id`, types `typed` when given, and ends editing.
+        func edit(_ id: String, typing typed: String?) throws {
+            let control = try uiControl(controller.optionsBar, id: id, as: OptionFieldControl.self)
+            window.makeFirstResponder(control.focusView)
+            if let typed {
+                guard let editor = (control.focusView as? NSTextField)?.currentEditor() as? NSTextView
+                else { throw ProbeFailure(description: "\(id) is not being edited") }
+                editor.selectAll(nil)
+                editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            window.makeFirstResponder(nil)
+        }
+        /// A new layer "name" with `style`, its index.
+        func addLayer(_ name: String, _ style: TextStyle) throws -> Int {
+            canvas.cancelTextSession()
+            let payload = TextLayerPayload(string: name, style: style, color: .black, box: .point)
+            document.applyEdit("Probe \(name)", record: .notACommand) {
+                try $0.addingArtworkLayer(above: max(0, document.activeLayerIndex), .text(payload),
+                                          anchor: CGPoint(x: 20, y: 600), name: name)
+            }
+            guard let index = ttbLayer(document, name) else {
+                throw ProbeFailure(description: "the \(name) layer was not added: \(uiAlerts())")
+            }
+            return index
+        }
+        let trials: [(name: String, id: String, style: TextStyle, shown: String, typed: String,
+                      read: (TextLayerPayload?) -> Double?, layer: Double, bound: Double)] = [
+            ("huge", "text.size", TextStyle(family: "Helvetica Neue", size: 1200), "1000 px", "1000",
+             { $0?.size }, 1200, 1000),
+            ("loose", "text.tracking", TextStyle(family: "Helvetica Neue", size: 48, tracking: 150),
+             "100", "100", { $0?.tracking }, 150, 100),
+        ]
+        for trial in trials {
+            check("g \(trial.id)") {
+                let index = try addLayer(trial.name, trial.style)
+                controller.editTextLayer(index)
+                try require(canvas.hasActiveTextSession, "the \(trial.name) layer did not reopen")
+                let shown = try ttbFieldText(controller, trial.id)
+                try require(shown == trial.shown, "\(trial.id) shows \"\(shown)\"; want \(trial.shown)")
+                try edit(trial.id, typing: nil)
+                try require(canvas.commitTextSession(), "the focus-only close was refused: \(uiAlerts())")
+                let kept = trial.read(document.doc?.textPayload(index))
+                try require(kept == trial.layer, "focusing \(trial.id) and leaving it committed "
+                            + "\(String(describing: kept)); want \(trial.layer)")
+                controller.editTextLayer(index)
+                try edit(trial.id, typing: trial.typed)
+                try require(canvas.commitTextSession(), "the typed commit was refused: \(uiAlerts())")
+                let typed = trial.read(document.doc?.textPayload(index))
+                try require(typed == trial.bound, "typing \(trial.typed) into \(trial.id) committed "
+                            + "\(String(describing: typed)); want \(trial.bound)")
+            }
+        }
+        check("g no retyped") {
+            var writes = 0
+            let field = OptionFieldControl(
+                width: 52, unit: " px", decimals: 0, min: 1, max: 100, quick: [12, 50],
+                read: { 50 }, write: { _ in writes += 1 }, enabled: { true }, onEdit: {})
+            let scratch = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 200, height: 60),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+            scratch.isReleasedWhenClosed = false
+            defer { scratch.close() }
+            field.frame = NSRect(origin: NSPoint(x: 10, y: 20), size: field.intrinsicContentSize)
+            scratch.contentView?.addSubview(field)
+            field.layoutSubtreeIfNeeded()
+            scratch.makeFirstResponder(field.focusView)
+            guard let editor = (field.focusView as? NSTextField)?.currentEditor() as? NSTextView else {
+                throw ProbeFailure(description: "the standalone field is not being edited")
+            }
+            editor.selectAll(nil)
+            editor.insertText("50", replacementRange: NSRange(location: NSNotFound, length: 0))
+            scratch.makeFirstResponder(nil)
+            let recorder = OptionMenuRecorder()
+            defer { recorder.restore() }
+            field.mouseDown(with: try optionMouse(
+                field, at: NSPoint(x: field.bounds.width - 5, y: field.bounds.midY)))
+            let pick = recorder.menus.last?.items.firstIndex { $0.title == "50 px" }
+            if let pick { recorder.menus.last?.performActionForItem(at: pick) }
+            try require(pick != nil, "the quick menu offers no 50 px")
+            try require(writes == 0, "retyping and picking the shown 50 wrote \(writes) time(s)")
         }
     }
     try require(failures.isEmpty, "\(tag) " + failures.joined(separator: "; "))

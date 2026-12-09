@@ -196,52 +196,51 @@ extension EditorViewController {
                         set: { ToolOptionsStore.shared.select.wandSampleAllLayers = $0 == 0 })),
             ]))
         }
-        // Overflow tail: morphology amounts that also APPLY to the current
-        // selection when committed with one on canvas.
+        // Overflow tail: Modify. Each field stores its amount; the button
+        // after it applies that amount to the selection on canvas as one
+        // Modify Selection step, and is enabled only while there is one.
+        let morphable: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return canvas.selection != nil && !canvas.quickMaskActive
+        }
         clusters.append(contentsOf: [
             OptionCluster([
                 OptionDescriptor(
-                    id: "select.grow", microLabel: "Expand", overflowLabel: "Expand / Contract",
+                    id: "select.grow", microLabel: "Modify", overflowLabel: "Expand / Contract",
                     kind: .field(
                         width: 52, unit: " px", decimals: 0, min: -250, max: 250,
                         quick: [-64, -32, -16, -8, -4, -2, -1, 1, 2, 4, 8, 16, 32, 64],
                         get: { ToolOptionsStore.shared.select.growAmount },
-                        set: { [weak self] value in
-                            ToolOptionsStore.shared.select.growAmount = value
-                            self?.applySelectionMorph(
-                                record: .modifySelection(
-                                    operation: value >= 0 ? "grow" : "shrink",
-                                    radius: abs(value))
-                            ) { selection in
-                                value >= 0
-                                    ? selection.grown(by: value)
-                                    : selection.shrunk(by: -value)
-                            }
-                        })),
+                        set: { ToolOptionsStore.shared.select.growAmount = $0 })),
                 OptionDescriptor(
-                    id: "select.border", microLabel: "Border", overflowLabel: "Border width",
+                    id: "select.grow.apply", overflowLabel: "Apply Expand / Contract",
+                    kind: .button(
+                        title: "Expand", action: { [weak self] in self?.applySelectionGrow() }),
+                    isEnabled: morphable),
+                OptionDescriptor(
+                    id: "select.border", overflowLabel: "Border width",
                     kind: .field(
                         width: 52, unit: " px", decimals: 0, min: 1, max: 250,
                         quick: [1, 2, 4, 8, 16, 32, 64],
                         get: { ToolOptionsStore.shared.select.borderWidth },
-                        set: { [weak self] value in
-                            ToolOptionsStore.shared.select.borderWidth = value
-                            self?.applySelectionMorph(
-                                record: .modifySelection(operation: "border", width: value)
-                            ) { $0.bordered(width: value) }
-                        })),
+                        set: { ToolOptionsStore.shared.select.borderWidth = $0 })),
                 OptionDescriptor(
-                    id: "select.smooth", microLabel: "Smooth", overflowLabel: "Smooth",
+                    id: "select.border.apply", overflowLabel: "Apply Border",
+                    kind: .button(
+                        title: "Border", action: { [weak self] in self?.applySelectionBorder() }),
+                    isEnabled: morphable),
+                OptionDescriptor(
+                    id: "select.smooth", overflowLabel: "Smooth",
                     kind: .field(
                         width: 52, unit: " px", decimals: 0, min: 1, max: 250,
                         quick: [1, 2, 4, 8, 16, 32, 64],
                         get: { ToolOptionsStore.shared.select.smoothRadius },
-                        set: { [weak self] value in
-                            ToolOptionsStore.shared.select.smoothRadius = value
-                            self?.applySelectionMorph(
-                                record: .modifySelection(operation: "smooth", radius: value)
-                            ) { $0.smoothed(by: value) }
-                        })),
+                        set: { ToolOptionsStore.shared.select.smoothRadius = $0 })),
+                OptionDescriptor(
+                    id: "select.smooth.apply", overflowLabel: "Apply Smooth",
+                    kind: .button(
+                        title: "Smooth", action: { [weak self] in self?.applySelectionSmooth() }),
+                    isEnabled: morphable),
             ]),
             OptionCluster([
                 OptionDescriptor(
@@ -253,15 +252,43 @@ extension EditorViewController {
                 OptionDescriptor(
                     id: "select.save", overflowLabel: "Save selection",
                     kind: .button(
-                        title: "Save…", action: { [weak self] in self?.saveSelectionSheet(nil) }),
+                        title: "Save Selection…",
+                        action: { [weak self] in self?.saveSelectionSheet(nil) }),
                     isEnabled: { [weak self] in self?.canvas.selection != nil }),
             ]),
         ])
         return clusters
     }
 
-    /// A morphology field committed with a selection on canvas: apply the
-    /// op to it (the field's value is remembered either way).
+    /// The Expand button: the stored Expand / Contract amount, growing for a
+    /// positive one and shrinking for a negative one.
+    private func applySelectionGrow() {
+        let value = ToolOptionsStore.shared.select.growAmount
+        applySelectionMorph(
+            record: .modifySelection(operation: value >= 0 ? "grow" : "shrink", radius: abs(value))
+        ) { selection in
+            value >= 0 ? selection.grown(by: value) : selection.shrunk(by: -value)
+        }
+    }
+
+    /// The Border button: the stored Border width.
+    private func applySelectionBorder() {
+        let value = ToolOptionsStore.shared.select.borderWidth
+        applySelectionMorph(record: .modifySelection(operation: "border", width: value)) {
+            $0.bordered(width: value)
+        }
+    }
+
+    /// The Smooth button: the stored Smooth radius.
+    private func applySelectionSmooth() {
+        let value = ToolOptionsStore.shared.select.smoothRadius
+        applySelectionMorph(record: .modifySelection(operation: "smooth", radius: value)) {
+            $0.smoothed(by: value)
+        }
+    }
+
+    /// A Modify button pressed with a selection on canvas and Quick Mask
+    /// off: apply the op to it as one Modify Selection step.
     private func applySelectionMorph(
         record: [ActionStep], _ transform: (CanvasSelection) -> CanvasSelection?
     ) {
@@ -351,7 +378,7 @@ extension EditorViewController {
                 OptionDescriptor(
                     id: "crop.fill", microLabel: "Fill", overflowLabel: "Fill",
                     kind: .popup(
-                        width: 150, items: CropFill.allCases.map(\.title),
+                        width: 164, items: CropFill.allCases.map(\.title),
                         get: { ToolOptionsStore.shared.crop.fillIndex },
                         set: { [weak self] index in
                             ToolOptionsStore.shared.crop.fillIndex = index
@@ -1306,7 +1333,7 @@ extension EditorViewController {
                     id: "gradient.type", overflowLabel: "Type",
                     kind: .segmented(
                         segments: [
-                            ("circle.lefthalf.filled", "L", "Linear"),
+                            (EditorTool.gradient.symbol, "L", "Linear"),
                             ("smallcircle.filled.circle", "R", "Radial"),
                             ("arrow.trianglehead.2.clockwise.rotate.90", "A", "Angle"),
                             ("rectangle.split.2x1", "M", "Reflected"),
@@ -1577,6 +1604,11 @@ extension EditorViewController {
                         set: { [weak self] value in
                             self?.fontSize = CGFloat(value)
                             ToolOptionsStore.shared.text.size = value
+                        },
+                        // Typing the bound shown over a layer past it is an edit, as
+                        // a pick of the checked family is (`textFieldRetyped`).
+                        retyped: { [weak self] in
+                            self?.textFieldRetyped(\.size, to: $0) ?? false
                         })),
                 // Tracking is the `.kern` attribute in px (TextToolOptions):
                 // it changes line breaks, which is why the session restyles
@@ -1590,7 +1622,10 @@ extension EditorViewController {
                         max: TextToolOptions.trackingRange.upperBound,
                         quick: [-50, -25, -10, -5, 0, 5, 10, 25, 50],
                         get: { ToolOptionsStore.shared.text.tracking },
-                        set: { ToolOptionsStore.shared.text.tracking = $0 })),
+                        set: { ToolOptionsStore.shared.text.tracking = $0 },
+                        retyped: { [weak self] in
+                            self?.textFieldRetyped(\.tracking, to: $0) ?? false
+                        })),
             ]),
             OptionCluster([
                 OptionDescriptor(
@@ -1643,7 +1678,10 @@ extension EditorViewController {
                         max: TextToolOptions.leadingRange.upperBound,
                         quick: [0, 12, 14, 18, 24, 36, 48, 60, 72, 96, 144],
                         get: { ToolOptionsStore.shared.text.leading },
-                        set: { ToolOptionsStore.shared.text.leading = $0 })),
+                        set: { ToolOptionsStore.shared.text.leading = $0 },
+                        retyped: { [weak self] in
+                            self?.textFieldRetyped(\.leading, to: $0) ?? false
+                        })),
                 // Baseline shift in px, positive raises (`.baselineOffset`).
                 OptionDescriptor(
                     id: "text.baseline", microLabel: "Baseline", overflowLabel: "Baseline shift",
@@ -1653,7 +1691,10 @@ extension EditorViewController {
                         max: TextToolOptions.baselineShiftRange.upperBound,
                         quick: [-50, -25, -10, -5, 0, 5, 10, 25, 50],
                         get: { ToolOptionsStore.shared.text.baselineShift },
-                        set: { ToolOptionsStore.shared.text.baselineShift = $0 })),
+                        set: { ToolOptionsStore.shared.text.baselineShift = $0 },
+                        retyped: { [weak self] in
+                            self?.textFieldRetyped(\.baselineShift, to: $0) ?? false
+                        })),
             ]),
         ]
     }

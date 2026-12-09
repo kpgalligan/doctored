@@ -8,8 +8,10 @@ import AppKit
 ///
 /// A slot standing for more than one tool draws whichever member is current
 /// plus a small solid triangle in its bottom-right corner: clicking the slot
-/// picks that member, clicking the 10×10pt zone around the triangle drops a
-/// menu of all of them. Each group remembers the member last selected, so it
+/// picks that member, and a menu of all of them drops from a click in the
+/// 13×13pt zone around the triangle, a right-click or Control-click anywhere
+/// on the slot, or a press held for `holdDelay` (the press still picks the
+/// member first). Each group remembers the member last selected, so it
 /// returns to the tool the user actually works with — and the rail keeps its
 /// height as tools are added to a group.
 ///
@@ -33,6 +35,11 @@ final class ToolRailView: NSView {
     /// current; the selected tool is kept, and is current again after it.
     var isSuspended = false { didSet { needsDisplay = true } }
     private var hovered: Zone?
+    /// How long a press on a grouped slot is held before its menu drops.
+    private let holdDelay: TimeInterval = 0.4
+    /// The armed hold: the slot pressed, and the timer that opens its menu.
+    private var holdTimer: Timer?
+    private var heldSlot: Int?
 
     var foregroundSwatchColor: NSColor = .black {
         didSet { needsDisplay = true }
@@ -49,9 +56,9 @@ final class ToolRailView: NSView {
     private let slotGap: CGFloat = 3
     private let slotTopPadding: CGFloat = 8
     private let iconPointSize: CGFloat = 19
-    private let triangleLeg: CGFloat = 5
+    private let triangleLeg: CGFloat = 7
     private let triangleInset: CGFloat = 1
-    private let triangleZoneSize: CGFloat = 10
+    private let triangleZoneSize: CGFloat = 13
     private let swatchSize: CGFloat = 28
     private let swatchLeading: CGFloat = 5
     private let swatchBottomInset: CGFloat = 10
@@ -262,6 +269,7 @@ final class ToolRailView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        cancelHold()
         let point = convert(event.locationInWindow, from: nil)
         if swatchesFit {
             if swapGlyphRect.contains(point) {
@@ -282,16 +290,64 @@ final class ToolRailView: NSView {
             }
         }
         guard let zone = zone(at: point) else { return }
-        if zone.triangle {
+        let grouped = groups[zone.slot].count > 1
+        if zone.triangle || (grouped && event.modifierFlags.contains(.control)) {
             showGroupMenu(zone.slot)
             return
         }
         let member = currentMember[zone.slot]
-        guard !member.planned, isToolAvailable?(member) != false else {
+        if !member.planned, isToolAvailable?(member) != false {
+            NSApp.sendAction(member.action, to: nil, from: self)
+        } else {
             NSSound.beep()
+        }
+        if grouped { armHold(zone.slot) }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let zone = zone(at: point), groups[zone.slot].count > 1 else {
+            super.rightMouseDown(with: event)
             return
         }
-        NSApp.sendAction(member.action, to: nil, from: self)
+        cancelHold()
+        showGroupMenu(zone.slot)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        cancelHold()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let slot = heldSlot else { return }
+        if !slotRect(slot).contains(convert(event.locationInWindow, from: nil)) { cancelHold() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        cancelHold()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// Opens `slot`'s menu once the press that picked its member has been held
+    /// for `holdDelay`; a release, a drag off the slot or leaving the window
+    /// cancels it. `.common` mode, so the timer fires however the run loop runs.
+    private func armHold(_ slot: Int) {
+        cancelHold()
+        heldSlot = slot
+        let timer = Timer(timeInterval: holdDelay, repeats: false) { [weak self] _ in
+            guard let self, let slot = self.heldSlot else { return }
+            self.holdTimer = nil
+            self.heldSlot = nil
+            self.showGroupMenu(slot)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        holdTimer = timer
+    }
+
+    private func cancelHold() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        heldSlot = nil
     }
 
     /// A grouped slot's dropdown. The bare tool keys ride along as key
@@ -316,7 +372,7 @@ final class ToolRailView: NSView {
             menu.addItem(item)
         }
         let slot = slotRect(index)
-        menu.popUp(positioning: nil, at: NSPoint(x: bounds.maxX + 4, y: slot.minY), in: self)
+        PopUpMenu.show(menu, NSPoint(x: bounds.maxX + 4, y: slot.minY), self)
     }
 
     /// "Name   SOON" for a tool that hasn't landed. The item stays enabled

@@ -1620,14 +1620,46 @@ straight to the canvas and call the swatch picker directly, each sub-check repor
 failure. An 800 px layer reopens at Size 800 shown "800 px" and keeps 800 through a Tracking edit;
 a size-2 layer keeps its size, and a family not installed here stays in the session (its commit
 refused, as for any missing font); closing a layer unchanged leaves the tool on the bar's style;
-Leading reads px. A click on the left of the "n" of "Into the mist" puts the caret at 1, upright,
-turned 30° at 1.5× and in a clamped 120 px box. An open session hides the layer's bounds guide.
+Leading reads px; (g) a 1200 px layer shows "1000 px", focusing Size and leaving it keeps 1200,
+and typing 1000 into the field editor commits 1000 (Tracking 150 and 100 the same), while a field
+with no `retyped` never writes the value it shows, typed or picked from its quick menu. A click on
+the left of the "n" of "Into the mist" puts the caret at 1, upright, turned 30° at 1.5× and in a
+clamped 120 px box. An open session hides the layer's bounds guide.
 A click makes point text, a 3-point slip or a drag under one em stays a click, a drag makes a box
 of its width at the press, a double-click on empty canvas keeps its session, reopened point text
 never wraps and a legacy layer reopens at `legacyBoxWidth`. Numeric option fields show their
 widest value with its unit (INFO: each tool's hidden option ids at 1280 pt). At 8 and 16 bits the
 options bar's swatch opens the Color Picker sheet, keeps a swatch's alpha (0 commits opaque) and
 hands System Colors… to the swatch's panel.
+
+"options bar accessibility", "options bar keyboard", "popup titles fit", "selection bar commands"
+and "options bar at 1280" (`option_access.swift`) build standalone controls over local values,
+read the live bars, and stand a recorder in for `PopUpMenu.show`, so no menu pops; a sub-check
+prints its own INFO line when it passes. Every control kind has its role (pop-up, checkbox, a
+one-cell segment as a checkbox, a segmented group as radio buttons with one child per cell,
+colour well, button, static text, image), the label the bar sets, its value ("#FF0000, 50%
+opacity" for a half-clear red swatch) and its press; a disabled one stays an element that reads
+disabled and refuses a press; the live Crop and Gradient bars label each control with its
+overflow label. With Keyboard navigation on, Tab from Crop's W field visits every showing enabled
+control once in bar order, then More, and comes back; with it off, only the fields. Space,
+Return, Enter, Down, Left, Right and Esc press, step or hand the keyboard to the window on each
+kind; a click on a checkbox gives the keyboard back to the canvas, so the editor's menu commands
+validate and the next tool key selects its tool, and a click on Font during a text session leaves
+it with the session. A long pop-up title is cut with "…" before the chevron, Crop's Fill shows
+"Background (Default)" whole, and no showing pop-up on any tool's bar at 1280 pt overruns. The
+selection bar reads Save Selection…, labels its amounts MODIFY, and its Expand, Border and Smooth
+buttons are disabled with no selection; a typed amount only stores, and Expand applies the next
+typed amount once, in one undo step, and the keyboard goes back to the canvas though the press
+rebuilt the bar. At a 1280 pt window each tool hides no more than it did at
+the batch's base, and each `.apply` button hides exactly with its field.
+
+"tool rail group menu" and "tool glyphs" (`tool_rail_glyphs.swift`) send synthesized mouse events
+straight to the rail with the same recorder in place. A right-click and a Control-click on the
+selection slot show its group's menu at once, a held press shows it within 10 s, a press 12 pt in
+from the slot's corner shows it at once, and a press and release, a hold on Move and a held press
+on the triangle add none of their own. Every tool's symbol resolves, none is shared, no two rail
+slots show one shape mirrored or filled, and the Gradient bar's Linear segment is the tool's
+glyph.
 
 "preview renderer throttle" (`preview_drags.swift`) sends a bare `PreviewRenderer` 30 requests
 16 ms apart, each render sleeping 30 ms, and requires a delivery before the last request, the

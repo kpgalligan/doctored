@@ -84,6 +84,19 @@ extension EditorViewController {
         textBarBaseline = bar
         return canvas.textStyle.merging(from: baseline, to: bar)
     }
+
+    /// A numeric Text field's `retyped`: true when `value`, the bound the
+    /// field already shows, was typed over a reopened layer whose own `field`
+    /// differs (a 1200 px layer shows Size's 1000 px), so the commit is an
+    /// edit. The baseline's `field` becomes NaN, which differs from every
+    /// value, so `textStyleAfterOptionsEdit` moves it into the session, as the
+    /// Font setter's "" does for a pick of the checked family.
+    func textFieldRetyped(_ field: WritableKeyPath<TextStyle, Double>, to value: Double) -> Bool {
+        guard canvas.hasActiveTextSession, textBarBaseline != nil,
+              canvas.textStyle[keyPath: field] != value else { return false }
+        textBarBaseline?[keyPath: field] = .nan
+        return true
+    }
 }
 
 extension TextStyle {

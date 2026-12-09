@@ -22,9 +22,12 @@ enum OptionControlKind {
     /// "0.0°", "100%") and the bare number while editing. `decimals` is the
     /// display precision; the value is clamped to [min, max] on commit.
     /// A non-empty `quick` appends a chevron zone on the right that pops a
-    /// menu of those preset values for one-click entry.
+    /// menu of those preset values for one-click entry. `retyped` decides
+    /// whether a typed commit or pick of the value already shown is written
+    /// (`OptionFieldControl.commitCurrentText`); nil never writes it.
     case field(width: CGFloat, unit: String, decimals: Int, min: Double, max: Double,
-               quick: [Double], get: () -> Double, set: (Double) -> Void)
+               quick: [Double], get: () -> Double, set: (Double) -> Void,
+               retyped: ((Double) -> Bool)? = nil)
     /// Read-only mono text (the eyedropper's hex readout).
     case display(width: CGFloat, get: () -> String)
     /// Popup: mono 11 value plus a 13pt chevron.up.chevron.down in
@@ -196,6 +199,7 @@ final class ToolOptionsBar: NSView {
                 }
                 let control = makeControl(for: descriptor)
                 control.identifier = NSUserInterfaceItemIdentifier(descriptor.id)
+                control.focusView.setAccessibilityLabel(descriptor.overflowLabel)
                 addSubview(control)
                 width += control.intrinsicContentSize.width
                 units.append((label: microLabel, control: control))
@@ -232,10 +236,11 @@ final class ToolOptionsBar: NSView {
         let onEdit: () -> Void = { [weak self] in self?.controlDidEdit() }
         let enabled = descriptor.isEnabled
         switch descriptor.kind {
-        case let .field(width, unit, decimals, min, max, quick, get, set):
+        case let .field(width, unit, decimals, min, max, quick, get, set, retyped):
             return OptionFieldControl(
                 width: width, unit: unit, decimals: decimals, min: min, max: max,
-                quick: quick, read: get, write: set, enabled: enabled, onEdit: onEdit)
+                quick: quick, read: get, write: set, enabled: enabled, onEdit: onEdit,
+                retyped: retyped)
         case let .display(width, get):
             return OptionDisplayControl(width: width, read: get, enabled: enabled)
         case let .popup(width, items, get, set):
@@ -350,6 +355,9 @@ final class ToolOptionsBar: NSView {
         let changed = pending.map(\.id) != overflowDescriptors.map(\.id)
         overflowDescriptors = pending
         if changed, overflowPanel != nil { closeOverflow() }
+        // Tab rings the controls showing, in bar order, then More.
+        let showing = liveClusters.flatMap(\.units).map(\.control).filter { !$0.isHidden }
+        OptionKeyboard.chain(showing.map(\.focusView) + [moreButton])
         needsDisplay = true
     }
 
@@ -392,6 +400,7 @@ final class ToolOptionsBar: NSView {
             for descriptor in overflowDescriptors {
                 let control = makeOverflowControl(for: descriptor)
                 control.identifier = NSUserInterfaceItemIdentifier(descriptor.id)
+                control.focusView.setAccessibilityLabel(descriptor.overflowLabel)
                 let size = control.intrinsicContentSize
                 let rowHeight = max(DS.controlHeight, size.height)
                 control.frame = NSRect(
@@ -416,6 +425,7 @@ final class ToolOptionsBar: NSView {
             }
             y -= 9
             popoverControls = controls
+            OptionKeyboard.chain(controls.map(\.focusView))
         }
 
         let height = y + 10

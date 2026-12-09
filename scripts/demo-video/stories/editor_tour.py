@@ -100,7 +100,7 @@ def beats(width, height):
         {
             "name": "Grouped slots",
             "zoom": False,
-            # The triangle is 5 pt: zoom on the rail's top, the pointer's tip resting on the
+            # The triangle is 7 pt: zoom on the rail's top, the pointer's tip resting on the
             # Brush slot's corner so the arrow leaves the triangle in sight (take 1 hid it).
             "focus": {"scale": 2.4, "beats": 1, "on": "moves"},
             "say": "A small triangle marks a slot with more tools inside.",

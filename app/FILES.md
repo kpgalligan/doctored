@@ -82,8 +82,10 @@ Detail belongs in the source file's own header comment.
 - `UndoGrouping.swift` — `withUndoGroup`: runs a body in an explicit undo group and closes only groups above the caller's level (app/CLAUDE.md, "Undo and dirty tracking").
 - `Bitmap.swift` — the CoreGraphics ⇄ core-buffer seam: the ONE unpremultiply, CGImage→straight-RGBA8, the ImageIO decode for formats the core lacks. AppKit/CG pixel rendering converts here.
 - `Tools.swift` — the single `EditorTool` enum plus per-tool facts (name, SF Symbol, glyph, cursor, bare key, selector, `planned`) as computed properties, and `railGroups`, the rail's slots.
-- `ToolRailView.swift` — the left tool rail; renders `railGroups`, and a group of more than one tool becomes one slot with a corner-triangle dropdown that remembers its last-used member.
+- `ToolRailView.swift` — the tool rail: `railGroups` slots; a grouped slot keeps its last member, its menu opens on the triangle, a right-click, Control-click or a 0.4 s hold.
 - `ToolOptionsBar.swift` + `OptionControls.swift` — the fixed-height options bar: descriptor-driven (`OptionDescriptor`/`OptionCluster`), overflow into `More` (`OverflowPanel.swift`), 22pt controls.
+- `OptionControls+Accessibility.swift` — the option controls' roles, labels, values and presses; their keyboard focus, keys and Tab ring (`OptionKeyboard`); the keyboard handed back after a click.
+- `PopUpMenu.swift` — `PopUpMenu.show`, the one way a custom control pops a menu (the options bar and the tool rail); probes replace it with a recorder.
 - `EditorViewController+ToolOptions.swift` / `ToolOptions.swift` — the per-tool descriptor lists; the persisted values (`ToolOptionsStore`).
 - `AgentServer+Registry.swift` — `ToolHandler`, `ToolFacts`, `handlerTables` and `factTables` (one each per file), the merged `handlers` / `toolFacts`, and the start check: on a failure, exit 1.
 - `AgentPathGuard.swift` — every MCP/Assistant file argument (`toolPaths`) is resolved and refused in sensitive folders before `execute` runs it; the start check fails an undeclared one.

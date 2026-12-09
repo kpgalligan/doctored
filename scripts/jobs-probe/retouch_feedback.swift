@@ -185,7 +185,7 @@ func verifySourceOverlayOpacity() throws {
         try retouchClick(canvas, CGPoint(x: 100, y: 150), .option)
         guard let opacity = controller.paintClusters(tool).flatMap(\.descriptors)
                 .first(where: { $0.id == "paint.sourceOverlayOpacity" }),
-              case let .field(_, unit, _, low, high, _, read, write) = opacity.kind else {
+              case let .field(_, unit, _, low, high, _, read, write, _) = opacity.kind else {
             failures.append("\(tool) has no Overlay opacity field")
             continue
         }

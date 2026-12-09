@@ -467,6 +467,16 @@ do {
         ("text click and drag", verifyTextClickAndDrag),
         ("option field widths", verifyOptionFieldWidths),
         ("options bar color picker", verifyOptionsBarColorPicker),
+        // The options bar's accessibility and keys, pop-up titles, the selection bar's commands
+        // and the bar at 1280 pt (option_access.swift); the rail's group menus and the tool
+        // glyphs (tool_rail_glyphs.swift).
+        ("options bar accessibility", verifyOptionsBarAccessibility),
+        ("options bar keyboard", verifyOptionsBarKeyboard),
+        ("popup titles fit", verifyPopupTitlesFit),
+        ("selection bar commands", verifySelectionBarCommands),
+        ("options bar at 1280", verifyOptionsBarAt1280),
+        ("tool rail group menu", verifyToolRailGroupMenu),
+        ("tool glyphs", verifyToolGlyphs),
         // Round 2: File ▸ New at 32 bits, Convert Precision, Select People,
         // Lens Correction's profile, the float canvas tools, Select and Mask,
         // the Magnetic Lasso, Presence and the Develop Filter at 32 bits.

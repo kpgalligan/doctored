@@ -5,9 +5,12 @@ import AppKit
 /// Shared surface of the options-bar controls: a fixed intrinsic size, and a
 /// `refresh()` that re-reads the descriptor closures (value and enabled
 /// state). A disabled control dims to 42% and ignores input; the closures
-/// stay the single source of truth — no control stores a value.
+/// stay the single source of truth — no control stores a value. `focusView`
+/// is the view that takes keyboard focus and carries the accessibility label:
+/// the control itself, or a field's embedded text field.
 protocol OptionControl: NSView {
     func refresh()
+    var focusView: NSView { get }
 }
 
 // MARK: - OptionFieldControl
@@ -32,6 +35,9 @@ private final class FocusReportingTextField: NSTextField {
         if accepted { onFocus?() }
         return accepted
     }
+
+    /// A disabled option field stays enabled as an NSControl; it says so through `isEditable`.
+    override func isAccessibilityEnabled() -> Bool { isEditable }
 }
 
 /// Numeric option field: a bordered container around an embedded borderless
@@ -55,11 +61,17 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
     private let write: (Double) -> Void
     private let enabled: () -> Bool
     private let onEdit: () -> Void
+    /// Asked before a commit or pick of the value already shown is written
+    /// (see `commitCurrentText`); nil, the default, never writes it.
+    private let retyped: ((Double) -> Bool)?
     private let field = FocusReportingTextField(frame: .zero)
     private var isActive = true
     /// True while an Enter/Escape hand-off is resigning first responder, so
     /// the resulting end-editing notification doesn't commit a second time.
     private var finishing = false
+    /// True once the text changed in this editing session: a commit of the
+    /// value already shown is then a retyping, never a mere focus.
+    private var typed = false
 
     /// Width the quick-pick chevron zone adds beyond the text width.
     private static let quickZoneWidth: CGFloat = 15
@@ -68,7 +80,8 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
         width: CGFloat, unit: String, decimals: Int, min: Double, max: Double,
         quick: [Double] = [],
         read: @escaping () -> Double, write: @escaping (Double) -> Void,
-        enabled: @escaping () -> Bool, onEdit: @escaping () -> Void
+        enabled: @escaping () -> Bool, onEdit: @escaping () -> Void,
+        retyped: ((Double) -> Bool)? = nil
     ) {
         // The range's endpoints bound every value's formatted length (a
         // negative minimum included); +4 is the borderless cell's inset, the
@@ -87,6 +100,7 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
         self.write = write
         self.enabled = enabled
         self.onEdit = onEdit
+        self.retyped = retyped
         super.init(frame: .zero)
         wantsLayer = true
         field.isBezeled = false
@@ -109,6 +123,8 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
     }
 
     override var isFlipped: Bool { true }
+
+    var focusView: NSView { field }
 
     private var quickZone: CGFloat {
         quick.isEmpty ? 0 : Self.quickZoneWidth
@@ -187,16 +203,16 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
             menu.addItem(item)
         }
         menu.minimumWidth = bounds.width
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 2), in: self)
+        PopUpMenu.show(menu, NSPoint(x: 0, y: bounds.height + 2), self)
     }
 
     @objc private func quickPicked(_ sender: NSMenuItem) {
         guard quick.indices.contains(sender.tag) else { return }
         let value = Swift.min(upper, Swift.max(lower, quick[sender.tag]))
-        // Same unchanged-value guard as typed commits: setters that do real
-        // work (the selection-morphology fields) must not re-fire on a
-        // pick of the value already showing.
-        guard abs(value - read()) > 0.0001 else { return }
+        // Same unchanged-value rule as typed commits: a write runs the bar's
+        // onEdit, so a pick of the value already showing is not an edit
+        // unless `retyped` takes it.
+        guard abs(value - read()) > 0.0001 || retyped?(value) == true else { return }
         write(value)
         onEdit()
         field.stringValue = restText()
@@ -222,6 +238,7 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
     }
 
     private func beginBareEditing() {
+        typed = false
         field.stringValue = bareText()
         if let editor = field.currentEditor() as? NSTextView {
             editor.drawsBackground = false
@@ -240,12 +257,16 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
     }
 
     private func commitCurrentText() {
+        defer { typed = false }
         guard let value = parsedValue(field.stringValue) else { return }
         let clamped = Swift.min(upper, Swift.max(lower, value))
-        // An unchanged value is not an edit: some setters do real work on
-        // write (the selection-morphology fields apply their op), so merely
-        // focusing a field and tabbing away must not fire them.
-        guard abs(clamped - read()) > 0.0001 else { return }
+        // A write runs the bar's onEdit, so the value already shown is not an
+        // edit when the field was merely focused and left: it is written only
+        // when it was typed, in range, and `retyped` takes it (a Text field
+        // over a layer whose own value the field cannot show).
+        if abs(clamped - read()) <= 0.0001 {
+            guard typed, value == clamped, retyped?(clamped) == true else { return }
+        }
         write(clamped)
         onEdit()
     }
@@ -256,7 +277,12 @@ final class OptionFieldControl: NSView, NSTextFieldDelegate, OptionControl {
         // The window itself: EditorWindow.keyDown hands its keys to the canvas.
         window?.makeFirstResponder(nil)
         finishing = false
+        typed = false
         field.stringValue = restText()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        typed = true
     }
 
     func control(
@@ -290,7 +316,7 @@ final class OptionDisplayControl: NSView, OptionControl {
     private let fixedWidth: CGFloat
     private let read: () -> String
     private let enabled: () -> Bool
-    private var text = ""
+    private(set) var text = ""
 
     init(width: CGFloat, read: @escaping () -> String, enabled: @escaping () -> Bool) {
         self.fixedWidth = width
@@ -344,7 +370,7 @@ final class OptionPopupControl: NSView, OptionControl {
     private let write: (Int) -> Void
     private let enabled: () -> Bool
     private let onEdit: () -> Void
-    private var isActive = true
+    private(set) var isActive = true
     private var hovered = false
 
     init(
@@ -404,6 +430,49 @@ final class OptionPopupControl: NSView, OptionControl {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let window = self.window
+        showMenu()
+        handKeyboardBackAfterPress(in: window)
+    }
+
+    /// The item the control shows: the menu's checked title.
+    var shownTitle: String {
+        let index = read()
+        return items.indices.contains(index) ? items[index] : ""
+    }
+
+    /// What `draw` writes left of the chevron: `shownTitle` cut to the room
+    /// the 7 pt margins, the chevron and a 4 pt gap leave.
+    var drawnTitle: String {
+        Self.fitted(shownTitle, width: bounds.width - 7 - Self.chevronWidth - 7 - 4)
+    }
+
+    /// `title` whole when its mono 11 width fits `width`, else its longest
+    /// prefix plus "…" that fits.
+    static func fitted(_ title: String, width: CGFloat) -> String {
+        let attributes: [NSAttributedString.Key: Any] = [.font: DS.mono(11)]
+        guard title.size(withAttributes: attributes).width > width else { return title }
+        for count in stride(from: title.count - 1, to: 0, by: -1) {
+            let candidate = String(title.prefix(count)) + "…"
+            if candidate.size(withAttributes: attributes).width <= width { return candidate }
+        }
+        return "…"
+    }
+
+    private static let chevron = NSImage(
+        systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: "Choose")?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+
+    private static let fallbackChevronAttributes: [NSAttributedString.Key: Any] = [
+        .font: DS.sans(10), .foregroundColor: DS.textMuted,
+    ]
+
+    private static var chevronWidth: CGFloat {
+        chevron?.size.width ?? "↕".size(withAttributes: fallbackChevronAttributes).width
+    }
+
+    /// Pops the menu of `items`, the current one checked; nothing while disabled.
+    func showMenu() {
         guard isActive else { return }
         let menu = NSMenu()
         let current = read()
@@ -419,7 +488,7 @@ final class OptionPopupControl: NSView, OptionControl {
             menu.addItem(item)
         }
         menu.minimumWidth = bounds.width
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 2), in: self)
+        PopUpMenu.show(menu, NSPoint(x: 0, y: bounds.height + 2), self)
     }
 
     @objc private func itemPicked(_ sender: NSMenuItem) {
@@ -457,8 +526,7 @@ final class OptionPopupControl: NSView, OptionControl {
         DS.border.setStroke()
         path.stroke()
 
-        let index = read()
-        let text = items.indices.contains(index) ? items[index] : ""
+        let text = drawnTitle
         let attributes: [NSAttributedString.Key: Any] = [
             .font: DS.mono(11), .foregroundColor: DS.textStrong,
         ]
@@ -467,10 +535,7 @@ final class OptionPopupControl: NSView, OptionControl {
             at: NSPoint(x: 7, y: (bounds.height - textSize.height) / 2),
             withAttributes: attributes)
 
-        if let icon = NSImage(
-            systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: "Choose")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
-        {
+        if let icon = Self.chevron {
             let tinted = icon.tinted(with: DS.textMuted)
             let size = tinted.size
             tinted.draw(
@@ -478,14 +543,11 @@ final class OptionPopupControl: NSView, OptionControl {
                     x: bounds.width - 7 - size.width, y: (bounds.height - size.height) / 2,
                     width: size.width, height: size.height))
         } else {
-            let fallbackAttributes: [NSAttributedString.Key: Any] = [
-                .font: DS.sans(10), .foregroundColor: DS.textMuted,
-            ]
-            let size = "↕".size(withAttributes: fallbackAttributes)
+            let size = "↕".size(withAttributes: Self.fallbackChevronAttributes)
             "↕".draw(
                 at: NSPoint(
                     x: bounds.width - 7 - size.width, y: (bounds.height - size.height) / 2),
-                withAttributes: fallbackAttributes)
+                withAttributes: Self.fallbackChevronAttributes)
         }
     }
 }
@@ -501,7 +563,7 @@ final class OptionCheckboxControl: NSView, OptionControl {
     private let write: (Bool) -> Void
     private let enabled: () -> Bool
     private let onEdit: () -> Void
-    private var isActive = true
+    private(set) var isActive = true
 
     private static let boxSize: CGFloat = 13
 
@@ -538,6 +600,13 @@ final class OptionCheckboxControl: NSView, OptionControl {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let window = self.window
+        toggle()
+        handKeyboardBackAfterPress(in: window)
+    }
+
+    /// Flips the box; nothing while disabled.
+    func toggle() {
         guard isActive else { return }
         write(!read())
         onEdit()
@@ -607,14 +676,18 @@ final class OptionCheckboxControl: NSView, OptionControl {
 /// accent border, and an accent-tinted symbol; per-segment enablement dims
 /// individual cells.
 final class OptionSegmentedControl: NSView, OptionControl, NSViewToolTipOwner {
-    private let segments: [(symbol: String, fallback: String, tooltip: String)]
+    let segments: [(symbol: String, fallback: String, tooltip: String)]
     private let read: () -> Int
     private let write: (Int) -> Void
     private let segmentEnabled: ((Int) -> Bool)?
     private let enabled: () -> Bool
     private let onEdit: () -> Void
-    private var isActive = true
+    private(set) var isActive = true
     private var hovered: Int?
+    /// The cells as accessibility radio buttons (`OptionControls+Accessibility.swift`).
+    lazy var segmentElements: [OptionSegmentElement] = segments.indices.map {
+        OptionSegmentElement(control: self, index: $0)
+    }
 
     private static let cellWidth: CGFloat = 26
 
@@ -646,14 +719,25 @@ final class OptionSegmentedControl: NSView, OptionControl, NSViewToolTipOwner {
         NSSize(width: CGFloat(segments.count) * Self.cellWidth, height: DS.controlHeight)
     }
 
-    private func cellRect(_ index: Int) -> NSRect {
+    /// The selected cell's index; outside `segments` when none is (an off toggle reads -1).
+    var selectedIndex: Int { read() }
+
+    func cellRect(_ index: Int) -> NSRect {
         NSRect(
             x: CGFloat(index) * Self.cellWidth, y: 0,
             width: Self.cellWidth, height: bounds.height)
     }
 
-    private func cellIsEnabled(_ index: Int) -> Bool {
+    func cellIsEnabled(_ index: Int) -> Bool {
         segmentEnabled?(index) ?? true
+    }
+
+    /// Picks cell `index`, as a click on it does; nothing while the control
+    /// or that cell is disabled.
+    func select(_ index: Int) {
+        guard isActive, segments.indices.contains(index), cellIsEnabled(index) else { return }
+        write(index)
+        onEdit()
     }
 
     func refresh() {
@@ -710,12 +794,10 @@ final class OptionSegmentedControl: NSView, OptionControl, NSViewToolTipOwner {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isActive else { return }
+        let window = self.window
         let point = convert(event.locationInWindow, from: nil)
-        let index = Int(point.x / Self.cellWidth)
-        guard segments.indices.contains(index), cellIsEnabled(index) else { return }
-        write(index)
-        onEdit()
+        select(Int(point.x / Self.cellWidth))
+        handKeyboardBackAfterPress(in: window)
     }
 
     // MARK: Drawing
@@ -812,7 +894,7 @@ final class OptionSwatchControl: NSView, OptionControl {
     private let enabled: () -> Bool
     private let onEdit: () -> Void
     private let picker: SwatchPicker?
-    private var isActive = true
+    private(set) var isActive = true
 
     init(
         read: @escaping () -> NSColor, write: @escaping (NSColor) -> Void,
@@ -848,6 +930,17 @@ final class OptionSwatchControl: NSView, OptionControl {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let window = self.window
+        openPicker()
+        handKeyboardBackAfterPress(in: window)
+    }
+
+    /// The colour the swatch shows.
+    var color: NSColor { read() }
+
+    /// The descriptor's picker, else the system colour panel bound to this
+    /// swatch; nothing while disabled.
+    func openPicker() {
         guard isActive else { return }
         // The binding itself, not this control: a bar rebuilt while the
         // picker is open must not lose the commit. System Colors… goes
@@ -904,11 +997,11 @@ final class OptionSwatchControl: NSView, OptionControl {
 /// Bordered 22pt text button ("Fit", "100%"): field-style border, hover
 /// fill, and the descriptor's action on click.
 final class OptionButtonControl: NSView, OptionControl {
-    private let title: String
+    let title: String
     private let action: () -> Void
     private let enabled: () -> Bool
     private let onEdit: () -> Void
-    private var isActive = true
+    private(set) var isActive = true
     private var hovered = false
 
     init(
@@ -964,6 +1057,13 @@ final class OptionButtonControl: NSView, OptionControl {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let window = self.window
+        press()
+        handKeyboardBackAfterPress(in: window)
+    }
+
+    /// Runs the descriptor's action; nothing while disabled.
+    func press() {
         guard isActive else { return }
         action()
         onEdit()
@@ -1113,7 +1213,9 @@ final class MoreButton: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let window = self.window
         onPress?()
+        handKeyboardBackAfterPress(in: window)
     }
 
     override func draw(_ dirtyRect: NSRect) {
