@@ -110,6 +110,8 @@ mod graph_cut_min_cut;
 mod group_format;
 #[path = "group_tests.rs"]
 mod group_tests;
+#[path = "guide_default_origin.rs"]
+mod guide_default_origin;
 #[path = "guide_format.rs"]
 mod guide_format;
 #[path = "guide_tests.rs"]

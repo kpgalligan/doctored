@@ -142,7 +142,10 @@ fn placed_doc() -> PrecisionDocument {
         (0, 0),
         "the turned point"
     );
-    out
+    // The pin was captured when the straighten's window shift carried the
+    // unset origin to (29, 42); an unset origin now stays at the top-left, so
+    // the shape the pin holds is that origin placed by hand.
+    out.set_ruler_origin(29.0, 42.0).expect("the origin moves")
 }
 
 fn proj_doc() -> PrecisionDocument {

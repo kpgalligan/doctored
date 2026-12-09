@@ -1566,9 +1566,10 @@ The design record behind each area is in the repository's
   rounded up, with the old canvas centred and its offset floored). Type an angle, pick Clockwise or Counterclockwise and a
   resampling filter, and the sheet shows the new canvas size before you commit;
   the corners the picture no longer covers come out transparent. Every layer,
-  every mask and every saved alpha channel turn with it, the guides and the
-  ruler origin shift with the picture (one that leaves the new canvas is
-  dropped). Text and shape layers regenerate from editable descriptions.
+  every mask and every saved alpha channel turn with it, the guides and a
+  ruler origin you moved shift with the picture (a guide that leaves the new
+  canvas is dropped; an origin left at the top-left corner stays there). Text
+  and shape layers regenerate from editable descriptions.
   An exact quarter turn is LOSSLESS and
   takes the quarter-turn path instead, so those layers stay editable and the
   print resolution's axes swap; any other angle leaves the resolution alone,

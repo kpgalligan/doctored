@@ -1944,6 +1944,19 @@ over a white thumbnail with the view at (100, 50, 100, 80) and requires (20, 20)
 be dimmed and grey, (150, 90) white, (101, 90) the marquee's coral, and nothing dimmed with the
 whole canvas in view.
 
+`canvas_size_sheet.swift` covers Image ▸ Canvas Size…'s anchor cells, footnote and Relative mode.
+"canvas size sheet" requires nine buttons identified `canvas-size-anchor-<name>` (the `canvas_size`
+tool's names), each a radio button labelled "Anchor top left" and so on with the tag row × 3 + col,
+under one radio group labelled "Anchor"; centre alone selected at open and top alone after a click
+on it; the footnote to read "max 100 MP" and no label "⌥⌘C". On a 160 × 120 fixture it requires
+the New size line to follow typing in both modes, Relative to convert the fields ("+40" and "0",
+"310" and "100", "+150" and "-20") without moving the size, "150" to read as "+150", a height of
+"-120" to say "New height must be 1 to 20,000 px" whole in its column with the same tooltip, and a
+relative +150 / -20 Apply anchored bottom-right to make 310 × 100 with the layer at (150, -20) and
+the ruler origin still at 0, 0, undone in one step; 20000 × 5001 and, with ten channels, 20000 ×
+5000 to record their refusals and change nothing. On a 20100 × 10 fixture the line is valid at
+open, Relative reads "0" and "+5", "+1" names the 20,100 bound, and Apply makes 20100 × 15.
+
 All fixtures, settings, Actions, logs and the copy of the probe binary that runs
 are confined to a private temporary directory, retained on failure or with `--keep`.
 The linked probe is built through `scripts/probe_build.py` and cached under

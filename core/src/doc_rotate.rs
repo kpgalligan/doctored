@@ -142,6 +142,11 @@ use crate::reference_point::{rotate_canvas_map, ReferenceOp};
 /// Whether an exact whole-canvas result differs in any state the operation
 /// can move. Comparisons use stored samples, including hidden RGB, rather
 /// than a projection; retained-source binding validity is part of the state.
+/// `after` is the result once its references followed (`following_geometry`),
+/// so a replaced layer style — a linked pattern's turned tile or moved anchor
+/// — is a change, as the typed path counts it (`precision_geometry::same_style`);
+/// a moved reference point alone is not. A uniform layer under such a style
+/// with an unset ruler origin (`doc_guide`'s "why" 4) is the case that needs it.
 pub(crate) fn exact_geometry_changed(before: &DrDocument, after: &DrDocument) -> bool {
     if before.width != after.width
         || before.height != after.height
@@ -167,6 +172,7 @@ pub(crate) fn exact_geometry_changed(before: &DrDocument, after: &DrDocument) ->
             || left.mask.is_some() != right.mask.is_some()
             || left.effective_source(&before.profile).is_some()
                 != right.effective_source(&after.profile).is_some()
+            || !crate::precision_geometry::same_style(&left.style, &right.style)
         {
             return true;
         }

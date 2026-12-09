@@ -1683,7 +1683,9 @@ impl DrDocument {
             ),
             background: self.background,
         };
-        crate::doc_rotate::exact_geometry_changed(self, &result).then(|| following(result))
+        // Followed first, so a style the follow replaces counts as a change.
+        let result = following(result);
+        crate::doc_rotate::exact_geometry_changed(self, &result).then_some(result)
     }
 
     /// Moves the canvas window: canvas becomes `w` x `h`, offsets shift by

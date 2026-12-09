@@ -2,7 +2,9 @@
 //! genuinely DOCUMENT state, on the same shelf as the alpha channels
 //! (`doc_channel`): they are per-document geometry, they must survive save,
 //! reopen and undo, and every canvas-geometry op has to move them the way it
-//! moves the pixels. Everything else the host draws around them — whether
+//! moves the pixels — except an UNSET ruler origin, one at exactly (0, 0),
+//! which stays at the new canvas's top-left (the geometry banner's "why" 4).
+//! Everything else the host draws around them — whether
 //! the rulers are shown, which UNIT they read in, whether guides are visible
 //! or LOCKED, the guide colour, the grid's spacing and subdivisions, the
 //! pixel grid, and every snapping toggle — is an app-wide PREFERENCE and is
@@ -330,7 +332,7 @@ impl DrDocument {
 // COMMENT NAMES ITS CANVAS POLICY, because the policies genuinely differ and
 // [`normalized`] deliberately cannot supply one.
 //
-// Three "why"s, stated once here and referred to below:
+// Four "why"s, stated once here and referred to below:
 //
 // 1. **A guide that left the window is DROPPED, not kept.** `crop`'s own
 //    comment is the precedent — "A GROUP's mask is CANVAS space, so it rides
@@ -348,6 +350,17 @@ impl DrDocument {
 //    an integer pixel address; a guide position is not. Rounding at every
 //    Image Size accumulates — 1000 -> 333 -> 1000 would walk a guide off its
 //    feature — so the f64 product is kept and only quantized.
+// 4. **An UNSET origin stays at the top-left.** An origin at exactly (0, 0)
+//    is one nobody placed (see [`is_unset_origin`]): the rulers then count
+//    from the canvas's corner, and a flip, a turn or a Canvas Size with any
+//    anchor keeps them counting from the new canvas's corner rather than
+//    carrying a zero the person never chose to a far edge. A placed origin
+//    marks a feature of the picture, so it moves with the content. Crop and
+//    Image Size keep (0, 0) by their own arithmetic (a shift that clamps at
+//    0, a scale of 0); the exact turns and flips and the padded shifts
+//    (Canvas Size, the filtered rotation, the typed Straighten) need the
+//    check. No format word records "unset": (0, 0) is already the
+//    unwritten default.
 
 /// Permutes every guide through one exact whole-document transform, then
 /// **CLAMPS** into the new canvas.
@@ -448,9 +461,22 @@ pub(crate) fn resized_guides(g: &[Guide], fx: f64, fy: f64, w: u32, h: u32) -> V
     normalized(scaled)
 }
 
+/// Whether `o` is the origin nobody placed: exactly (0, 0). That is both the
+/// fresh value (`DrDocument::from_raster`, `PrecisionDocument::build_body`)
+/// and what the ruler corner's double-click commits (the host's
+/// `resetRulerOrigin`), so no separate "unset" flag exists; an origin an op
+/// lands on (0, 0) is from then on unset too ("why" 4 above).
+fn is_unset_origin(o: (f64, f64)) -> bool {
+    o == (0.0, 0.0)
+}
+
 /// The ruler origin through one exact whole-document transform, **CLAMPED**
 /// into the new canvas (see "why" 2 above). `w` and `h` are the OLD canvas.
+/// An unset origin stays (0, 0), the new canvas's top-left ("why" 4).
 pub(crate) fn geometry_origin(o: (f64, f64), geom: Geometry, w: u32, h: u32) -> (f64, f64) {
+    if is_unset_origin(o) {
+        return (0.0, 0.0);
+    }
     let (fw, fh) = (f64::from(w), f64::from(h));
     let (ox, oy) = o;
     let moved = match geom {
@@ -471,7 +497,11 @@ pub(crate) fn cropped_origin(o: (f64, f64), x: u32, y: u32, w: u32, h: u32) -> (
 }
 
 /// The ruler origin shifted by `origin` and **CLAMPED** into the new canvas.
+/// An unset origin stays (0, 0) whatever the anchor ("why" 4 above).
 pub(crate) fn padded_origin(o: (f64, f64), w: u32, h: u32, origin: (i32, i32)) -> (f64, f64) {
+    if is_unset_origin(o) {
+        return (0.0, 0.0);
+    }
     sane_origin((o.0 + f64::from(origin.0), o.1 + f64::from(origin.1)), w, h)
 }
 

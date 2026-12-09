@@ -2323,7 +2323,7 @@ Removes every guide — View ▸ Clear Guides. Works even while guides are locke
 
 ## `set_ruler_origin`
 
-Moves the rulers' zero point — dragging from the box where the two ruler strips meet (double-clicking it resets to 0, 0). x and y are canvas pixels inside the canvas. This affects ONLY what the on-screen rulers label and what View ▸ New Guide… seeds its field with: the grid, every snap target and every coordinate any tool reports or accepts stay measured from the canvas top-left. Document state, so it persists in .doctored and rides along with the geometry ops. One undo step.
+Moves the rulers' zero point — dragging from the box where the two ruler strips meet (double-clicking it resets to 0, 0). x and y are canvas pixels inside the canvas. This affects ONLY what the on-screen rulers label and what View ▸ New Guide… seeds its field with: the grid, every snap target and every coordinate any tool reports or accepts stay measured from the canvas top-left. Document state, so it persists in .doctored and rides along with the geometry ops; an origin at 0, 0 (the default) stays at the top-left through them. One undo step.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |

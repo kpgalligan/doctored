@@ -748,6 +748,8 @@ do {
         ("palette recents", verifyPaletteRecents),
         ("navigator aspect layout", verifyNavigatorAspectLayout),
         ("navigator view box", verifyNavigatorViewBox),
+        // Canvas Size's labelled anchor cells, footnote and Relative mode (canvas_size_sheet.swift).
+        ("canvas size sheet", verifyCanvasSizeSheet),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

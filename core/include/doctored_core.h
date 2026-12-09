@@ -3925,7 +3925,10 @@ bool dr_doc_layer_at(const DrDocument *doc, int32_t x, int32_t y,
  *     a rotated guide is not a guide, so the trailing crop simply shifts and
  *     drops.
  * The RULER ORIGIN is CLAMPED where a guide is dropped: there is exactly one
- * origin and a document is never without one.
+ * origin and a document is never without one. An origin at exactly (0, 0),
+ * the default and the one nobody placed, stays (0, 0) through every
+ * canvas-geometry op, so the rulers keep counting from the new top-left;
+ * any other origin moves with the content.
  *
  * At most dr_max_guides() guides (1024). They are written by
  * dr_doc_save_native — they are what bumped the DRDC format to version 8.

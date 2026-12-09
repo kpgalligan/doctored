@@ -734,7 +734,11 @@ fn record_geometry() {
         }
 
         let samples = extended(w, h, 9);
-        let float = float_document(w, h, &samples);
+        // A placed ruler origin, so a turn and a flip of the 1 × 1 canvas
+        // still change the document (an unset origin stays at the top-left).
+        let float = float_document(w, h, &samples)
+            .set_ruler_origin(1.0, 0.0)
+            .expect("the origin moves");
         for (label, request) in [
             ("f32/rotate90", json!({"op":"rotate90"})),
             ("f32/flip_horizontal", json!({"op":"flip_horizontal"})),

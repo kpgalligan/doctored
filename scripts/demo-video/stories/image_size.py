@@ -15,10 +15,11 @@ the quarter-size photo fills the canvas as the full one did, and the status bar'
 
 Image > Canvas Size... (showCanvasSize, CanvasSizeSheetController in Sheets.swift) has Width
 (`canvas-size-width`), Height (`canvas-size-height`), the 3 x 3 Anchor grid and Apply
-(`canvas-size-apply`). The grid's cells are untitled buttons whose attributed titles are glyphs
-(AnchorGridView): the anchor is "●", the cells around it arrows pointing away from it, so with
-the default centre anchor the top-middle cell is `{"button": "↑"}` (an NSButton answers its
-attributed title's string as its title, checked 2026-12-06) and the centre `{"button": "●"}`.
+(`canvas-size-apply`). The grid's cells show glyphs that move with the anchor (AnchorGridView:
+the anchor is "●", the cells around it arrows pointing away from it), so a step aims at a cell by
+its identifier, `canvas-size-anchor-<name>` with the `canvas_size` tool's anchor names
+(CanvasAnchorCell): the centre is `{"id": "canvas-size-anchor-center"}` and the top-middle cell
+`{"id": "canvas-size-anchor-top"}`, whatever glyph each shows.
 A new sheet opens on the centre anchor. The new room is transparent: the core's canvas_resize
 only moves layer offsets (doc.rs), and the sheet has no colour. A Solid Color fill layer
 (Layer > New Fill Layer > Solid Color..., FillLayerSheetController) opens on the foreground
@@ -128,7 +129,8 @@ def beats(width, height):
                 {"action": "key", "keys": "cmd+a", "settle": 0.1},
                 {"action": "type", "text": str(framed_h), "rate": 10, "settle": 0.2},
                 {"cue": "middle anchor", "lead": 0.3},
-                {"action": "move", "target": {"button": "●"}, "glide": 0.7, "settle": 0.3},
+                {"action": "move", "target": {"id": "canvas-size-anchor-center"}, "glide": 0.7,
+                 "settle": 0.3},
                 # Apply as the line reaches "the new room is transparent". The canvas
                 # refits (about 0.6); the checkerboard keeps its square edges on device
                 # pixels at that fractional zoom.
@@ -176,9 +178,10 @@ def beats(width, height):
                 {"action": "menu", "path": ["Image", "Canvas Size…"], "settle": 0.3},
                 {"action": "wait", "until": {"id": "canvas-size-height"}, "timeout": 10,
                  "settle": 0.2},
-                # A new sheet opens on the centre anchor, so the top-middle cell shows "↑".
+                # A new sheet opens on the centre anchor; the top-middle cell is the top anchor.
                 {"cue": "the top anchor", "lead": 0.4},
-                {"action": "click", "target": {"button": "↑"}, "glide": 0.7, "settle": 0.3},
+                {"action": "click", "target": {"id": "canvas-size-anchor-top"}, "glide": 0.7,
+                 "settle": 0.3},
                 {"cue": f"{BELOW} more pixels", "lead": 0.4},
                 {"action": "click", "target": {"id": "canvas-size-height"}, "glide": 0.5,
                  "settle": 0.15},

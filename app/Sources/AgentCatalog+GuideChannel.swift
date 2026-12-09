@@ -70,7 +70,8 @@ extension AgentServer {
                     + "label and what View ▸ New Guide… seeds its field with: the grid, every "
                     + "snap target and every coordinate any tool reports or accepts stay "
                     + "measured from the canvas top-left. Document state, so it persists in "
-                    + ".doctored and rides along with the geometry ops. One undo step.",
+                    + ".doctored and rides along with the geometry ops; an origin at 0, 0 (the "
+                    + "default) stays at the top-left through them. One undo step.",
                 [
                     "x": ["type": "number", "description": "Canvas pixels from the left."],
                     "y": ["type": "number", "description": "Canvas pixels from the top."],

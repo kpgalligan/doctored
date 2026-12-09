@@ -300,12 +300,14 @@ fn lab_geometry_equals_the_rgb_kernel_on_the_codes() {
     }
 }
 
-/// An opaque full-canvas layer: an L\* ramp at a\* = b\* = 0.
+/// An opaque full-canvas layer: a diagonal L\* ramp at a\* = b\* = 0. The
+/// ramp runs down as well as across, so no flip or turn leaves the layer as
+/// it was at either depth (an unset ruler origin no longer makes one an edit).
 fn neutral(bits: u32) -> *mut PrecisionDocument {
     let pixels = (0..W * H)
         .map(|i| {
             [
-                code((i % W) * 255 / (W - 1), i * 37, bits),
+                code((i % W + i / W) * 255 / (W + H - 2), i * 37, bits),
                 0x8080,
                 0x8080,
                 65535,

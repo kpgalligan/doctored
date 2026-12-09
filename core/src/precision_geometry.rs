@@ -375,8 +375,11 @@ fn samples_equal<'s, S: Sample>(
     Ok(true)
 }
 
-/// Whether two optional styles are the same allocation (or both absent).
-fn same_style(
+/// Whether two optional styles are the same allocation (or both absent). A
+/// geometry op hands back the same `Arc` when it changes nothing, so a
+/// different one is a replaced style; the byte exact turns and flips count it
+/// the same way (`doc_rotate::exact_geometry_changed`).
+pub(crate) fn same_style(
     a: &Option<Arc<crate::style::LayerStyle>>,
     b: &Option<Arc<crate::style::LayerStyle>>,
 ) -> bool {
