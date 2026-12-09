@@ -2,13 +2,15 @@ import AppKit
 
 /// Window ▸ Layer Comps ▸ New… and Options… — a name, a comment and the three
 /// capture checkboxes, on the shared `makeSheetView` / `makeButtonRow`
-/// builders so it looks exactly like every other dialog in the app
-/// (`WorkspaceNameSheetController` is the pattern).
+/// builders so it looks exactly like every other dialog in the app, shown as
+/// a sheet on the Layer Comps window (document-modal: nothing else stops).
 ///
 /// It only COLLECTS the values; every rule about them — the name's bounds,
 /// uniqueness, the comment's bounds, the "capture at least one attribute"
 /// refusal — belongs to the core, and `ImageDocument`'s entry points are
-/// where they are met.
+/// where they are met. The completion runs inside the Save/Update/Cancel
+/// click itself, right after the sheet ends, so the edit it makes is that
+/// click's undo step.
 final class LayerCompOptionsSheetController: NSObject {
     /// What the sheet collected.
     struct Result {
@@ -31,13 +33,15 @@ final class LayerCompOptionsSheetController: NSObject {
     private let title: String
     private let applyTitle: String
     private let offersRecapture: Bool
-    private var modal: ModalCardWindowController?
-    private var result: Result?
+    private let completion: (Result?) -> Void
+    private var sheet: NSWindow?
 
-    private init(title: String, applyTitle: String, offersRecapture: Bool) {
+    private init(title: String, applyTitle: String, offersRecapture: Bool,
+                 completion: @escaping (Result?) -> Void) {
         self.title = title
         self.applyTitle = applyTitle
         self.offersRecapture = offersRecapture
+        self.completion = completion
         super.init()
     }
 
@@ -46,25 +50,33 @@ final class LayerCompOptionsSheetController: NSObject {
         fatalError("LayerCompOptionsSheetController does not support NSCoder")
     }
 
-    /// The New… sheet: an empty name and all three attributes captured, the
-    /// core's own default.
-    static func runNew() -> Result? {
+    /// The New… sheet on `window`: an empty name and all three attributes
+    /// captured, the core's own default. `completion` gets the values, or nil
+    /// for Cancel; the caller holds the returned controller until then.
+    static func beginNew(on window: NSWindow,
+                         completion: @escaping (Result?) -> Void) -> LayerCompOptionsSheetController {
         let controller = LayerCompOptionsSheetController(
-            title: "New Layer Comp", applyTitle: "Save Layer Comp", offersRecapture: false)
-        return controller.present(name: "", comment: "", captures: .all, recapture: true)
+            title: "New Layer Comp", applyTitle: "Save Layer Comp", offersRecapture: false,
+            completion: completion)
+        controller.present(on: window, name: "", comment: "", captures: .all, recapture: true)
+        return controller
     }
 
-    /// The Options… sheet for an existing comp.
-    static func runOptions(for comp: LayerComp) -> Result? {
+    /// The Options… sheet for an existing comp, on `window`.
+    static func beginOptions(for comp: LayerComp, on window: NSWindow,
+                             completion: @escaping (Result?) -> Void) -> LayerCompOptionsSheetController {
         let controller = LayerCompOptionsSheetController(
-            title: "Layer Comp Options", applyTitle: "Update", offersRecapture: true)
-        return controller.present(
-            name: comp.name, comment: comp.comment, captures: comp.captures, recapture: false)
+            title: "Layer Comp Options", applyTitle: "Update", offersRecapture: true,
+            completion: completion)
+        controller.present(on: window, name: comp.name, comment: comp.comment,
+                           captures: comp.captures, recapture: false)
+        return controller
     }
 
     private func present(
-        name: String, comment commentText: String, captures: LayerCompCaptures, recapture on: Bool
-    ) -> Result? {
+        on window: NSWindow, name: String, comment commentText: String,
+        captures: LayerCompCaptures, recapture on: Bool
+    ) {
         DSField.style(field)
         field.stringValue = name
         field.placeholderString = "Layer comp name"
@@ -99,18 +111,32 @@ final class LayerCompOptionsSheetController: NSObject {
         let apply = StickerButton(
             title: applyTitle, style: .primary, target: self, action: #selector(applyClicked(_:)))
         apply.setAccessibilityIdentifier("layer-comp-apply")
-        modal = ModalCardWindowController(title: title, card: makeSheetView(
+        let card = makeSheetView(
             title: title,
             hint: "A comp records per-layer visibility, position and appearance — never pixels, "
                 + "never the selection and never the history. Applying one is a single undo step, "
-                + "and the list travels in the .doctored at both depths.",
-            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: apply)))
-        _ = modal?.runModal()
-        return result
+                + "and the list is saved in the .doctored file.",
+            content: content, buttonRow: makeButtonRow(cancel: cancel, apply: apply))
+        let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: card.fittingSize),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.title = title
+        sheet.isReleasedWhenClosed = false
+        sheet.contentView = card
+        sheet.initialFirstResponder = field
+        self.sheet = sheet
+        window.beginSheet(sheet, completionHandler: nil)
+    }
+
+    /// Ends the sheet, then hands `result` to the caller inside the same click
+    /// (never from `beginSheet`'s handler, which would run outside it).
+    private func finish(_ result: Result?, _ code: NSApplication.ModalResponse) {
+        guard let sheet, let parent = sheet.sheetParent else { return }
+        parent.endSheet(sheet, returnCode: code)
+        completion(result)
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
-        modal?.end(.cancel)
+        finish(nil, .cancel)
     }
 
     @objc private func applyClicked(_ sender: Any?) {
@@ -129,9 +155,8 @@ final class LayerCompOptionsSheetController: NSObject {
             NSSound.beep()
             return
         }
-        result = Result(
+        finish(Result(
             name: trimmed, comment: comment.stringValue, captures: captures,
-            recapture: !offersRecapture || recapture.state == .on)
-        modal?.end(.OK)
+            recapture: !offersRecapture || recapture.state == .on), .OK)
     }
 }

@@ -70,8 +70,8 @@ which restore the whole editing state.
   `dr_precision_doc_edit`), tests `../core/tests/layer_comps.rs`. Swift: `LayerComps.swift`
   (`RasterDocument.editingLayerComps(_:)` is the ONE writer), `ImageDocument+LayerComps.swift`,
   `LayerCompsWindowController.swift`, `LayerCompSheets.swift`, `AgentServer+LayerComps.swift`.
-- **UI is a window** (Window ▸ Layer Comps…, Snapshots precedent), not a sixth panel tab. **Host addresses comps by
-  NAME** (trimmed, `compNamed`), core by index resolved immediately before the edit — an index means nothing on
+- **UI is a window** (Window ▸ Layer Comps…, Snapshots precedent), not a sixth panel tab. New… and Options… are
+  sheets on that window. **Host addresses comps by NAME** (trimmed, `compNamed`), core by index resolved immediately before the edit — an index means nothing on
   another document. `lastAppliedLayerComp` (for ◀ ▶) is view bookkeeping: not persisted, not undone.
 - **MCP:** `list_layer_comps` (read), `save_layer_comp`, `apply_layer_comp`, `update_layer_comp`,
   `delete_layer_comp`, `reorder_layer_comp` (recordable); all admitted at 8, 16 and float.

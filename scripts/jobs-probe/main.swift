@@ -325,6 +325,8 @@ do {
         ("more composite readers", verifyMoreCompositeReaders),
         ("precision readers", verifyPrecisionReaders),
         ("info analysis", verifyInfoAnalysis),
+        ("info pointer rows dim", verifyInfoPointerRowsDim),
+        ("info footnotes plain", verifyInfoFootnotesPlain),
         ("alt nudge duplicate", verifyAltNudgeDuplicate),
         ("alt drag duplicates layers", verifyAltDragDuplicatesLayers),
         ("free transform copy", verifyFreeTransformCopy),
@@ -761,6 +763,8 @@ do {
         ("history undone rows", verifyHistoryUndoneRows),
         ("snapshots new selects", verifySnapshotsNewSelects),
         ("layer comps new selects", verifyLayerCompsNewSelects),
+        ("memory lines binary units", verifyMemoryLinesBinaryUnits),
+        ("layer comps sheet", verifyLayerCompsSheet),
         // Typed values take effect when editing ends (field_commits.swift).
         ("color range end editing", verifyColorRangeEndEditing),
         ("transform selection end editing", verifyTransformSelectionEndEditing),

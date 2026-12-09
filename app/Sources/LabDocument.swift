@@ -721,9 +721,9 @@ enum LabDocument {
     }
 
     /// The Info panel's footnote on a Lab document.
-    static let infoFootnote = "Lab Color samples: L* 0…100, a* and b* −128…127 (D50), the "
-        + "document's own values. The histogram counts the chosen source's Lightness, a and b. RGB "
-        + "and HSB are unavailable in this mode."
+    static let infoFootnote = "Lab shows the document's own values: L* from 0 to 100, a* and b* "
+        + "from −128 to 127 (D50). The histogram shows the Lightness, a or b of the source chosen "
+        + "above. RGB and HSB are not shown in Lab Color."
 
     /// The Info panel's histogram menu title of `display` on a Lab document; nil hides the item
     /// (luminosity and the RGB overlay say nothing about L*a*b* codes).

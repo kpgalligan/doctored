@@ -1,15 +1,17 @@
 import AppKit
 import ObjectiveC.runtime
 
-// "document panels placement", "history undone rows", "snapshots new selects" and "layer comps
-// new selects": a document's History, Snapshots and Layer Comps float, first open against the
-// document window's right edge, stepped past one another and past another floating panel and
-// kept inside the visible frame, reopen at the last frame a panel of their kind was moved to,
-// and are searched only by a run on their own document; History dims the undone states and
-// explains ✎; Snapshots and Layer Comps select what New… made and enable their selection
-// buttons only with a selection; Snapshots asks for a name in a sheet on its own panel. No
-// window is shown over the desktop: each is transparent and ignores the mouse, and every host
-// window is put back off screen.
+// "document panels placement", "history undone rows", "snapshots new selects", "memory lines
+// binary units", "layer comps sheet" and "layer comps new selects": a document's History,
+// Snapshots and Layer Comps float, first open against the document window's right edge, stepped
+// past one another and past another floating panel and kept inside the visible frame, reopen at
+// the last frame a panel of their kind was moved to, and are searched only by a run on their own
+// document; History dims the undone states and explains ✎; History and Snapshots write memory in
+// KiB, MiB and GiB; Snapshots and Layer Comps select what New… made and enable their selection
+// buttons only with a selection; Snapshots asks for a name in a sheet on its own panel, and Layer
+// Comps' New… and Options… are sheets on its panel. No window is shown over the desktop: each
+// panel and sheet is transparent and ignores the mouse, and every host window is put back off
+// screen.
 
 /// A case's failed checks, collected so one run names every one of them.
 private final class DocumentPanelFindings {
@@ -454,21 +456,202 @@ func verifySnapshotsNewSelects() throws {
           + "follow the selection")
 }
 
-/// "layer comps new selects": Apply, Update, Options… and Delete are disabled with no selection
-/// and New…, ◀ and ▶ are not; New… "First" selects First with the four enabled; clearing the
-/// selection disables them; New… "Second" selects Second.
-func verifyLayerCompsNewSelects() throws {
-    let tag = "[layer comps new selects]"
+/// A private stored property of `subject`, by reflection.
+private func documentPanelStored(_ subject: Any, _ label: String) -> Any? {
+    Mirror(reflecting: subject).children.first(where: { $0.label == label })?.value
+}
+
+/// "memory lines binary units": a fresh document's History line and budget pop-up and its
+/// Snapshots line write memory in KiB, MiB and GiB, never "Zero", KB, MB or GB.
+func verifyMemoryLinesBinaryUnits() throws {
+    let tag = "[memory lines binary units]"
     let findings = DocumentPanelFindings(tag)
+    let amounts: [(UInt64, String)] = [
+        (0, "0 KiB"), (1, "0.1 KiB"), (512, "0.5 KiB"), (3072, "3 KiB"), (10_199, "10 KiB"),
+        (1_048_524, "1 MiB"), (9_961_472, "9.5 MiB"), (2_147_483_648, "2 GiB"),
+    ]
+    for (bytes, text) in amounts {
+        findings.check(MemoryText.binary(bytes) == text,
+                       "\(bytes) bytes read \(MemoryText.binary(bytes)), not \(text)")
+    }
     let document = try fixture(width: 64, height: 48)
     defer { document.close() }
     _ = try editor(document)
-    let controller = LayerCompsWindowController(document: document)
-    document.layerCompsWindowController = controller
-    guard let content = controller.window?.contentView,
+    let history = HistoryWindowController(document: document)
+    defer { history.close() }
+    guard let usage = documentPanelStored(history, "usage") as? NSTextField,
+          let budget = documentPanelStored(history, "budget") as? NSPopUpButton else {
+        throw ProbeFailure(description: "\(tag) History's memory line and budget pop-up")
+    }
+    let snapshots = SnapshotsWindowController(document: document)
+    document.snapshotsWindowController = snapshots
+    defer { snapshots.close() }
+    guard let status = documentPanelStored(snapshots, "status") as? NSTextField else {
+        throw ProbeFailure(description: "\(tag) Snapshots' memory line")
+    }
+    try document.namedSnapshots.create(name: "S")
+    findings.check(usage.stringValue == "0 KiB additional / 512 MiB · 0 older states removed",
+                   "History's line: \(usage.stringValue)")
+    findings.check(budget.selectedItem?.title == "512 MiB",
+                   "History's budget pop-up: \(budget.selectedItem?.title ?? "none")")
+    findings.check(status.stringValue == "0 KiB additional / 512 MiB budget",
+                   "Snapshots' line: \(status.stringValue)")
+    for line in [usage.stringValue, status.stringValue] {
+        let styles = ["Zero", " KB", " MB", " GB"].filter { line.contains($0) }
+        findings.check(styles.isEmpty, "\(line) writes \(styles)")
+    }
+    try findings.finish()
+    print("PASS: \(tag) History's line and pop-up and Snapshots' line write KiB, MiB and GiB")
+}
+
+/// Records and aborts every app-modal window while it runs, from a timer in `.common` and
+/// `.modalPanel`, so a dialog that runs app-modal fails its case instead of hanging it.
+private final class AppModalWatch {
+    private(set) var titles: [String] = []
+    private var timer: Timer?
+
+    init() {
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        self.timer = timer
+    }
+
+    private func tick() {
+        guard let window = NSApp.modalWindow else { return }
+        titles.append(window.title)
+        window.alphaValue = 0
+        NSApp.abortModal()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// Clicks `button` on the Layer Comps `panel` and returns the sheet it attached, made transparent
+/// and blind to the mouse; throws when none attached within 3 s.
+private func layerCompSheet(_ panel: NSPanel, _ button: NSButton, _ watch: AppModalWatch,
+                            _ tag: String) throws -> NSWindow {
+    button.performClick(nil)
+    _ = documentPanelWait(3) { panel.attachedSheet != nil }
+    guard let sheet = panel.attachedSheet else {
+        throw ProbeFailure(description: "\(tag) \(button.title) attached no sheet to the Layer "
+                           + "Comps panel; app-modal windows: \(watch.titles)")
+    }
+    sheet.alphaValue = 0
+    sheet.ignoresMouseEvents = true
+    return sheet
+}
+
+/// Types `name` into the open New Layer Comp `sheet`, saves, and waits until it has gone.
+private func saveLayerCompSheet(_ sheet: NSWindow, on panel: NSPanel, name: String,
+                                _ tag: String) throws {
+    guard let card = sheet.contentView else {
+        throw ProbeFailure(description: "\(tag) the sheet has no card")
+    }
+    try uiControl(card, id: "layer-comp-name", as: NSTextField.self).stringValue = name
+    try uiSend(try uiControl(card, id: "layer-comp-apply", as: NSButton.self), "Save Layer Comp")
+    try require(documentPanelWait(3) { panel.attachedSheet == nil },
+                "\(tag) the New Layer Comp sheet stayed up after Save Layer Comp")
+}
+
+/// "layer comps sheet": New… and Options… are sheets on the Layer Comps panel, never app-modal;
+/// New… is titled once and says the list is saved in the .doctored file; Save selects the new
+/// comp and Options… Cancel changes nothing; the panel's hint is at most two lines, and the
+/// status line's tooltip explains V P A, stale and locked.
+func verifyLayerCompsSheet() throws {
+    let tag = "[layer comps sheet]"
+    let findings = DocumentPanelFindings(tag)
+    removeDocumentPanelFrames()
+    defer { removeDocumentPanelFrames() }
+    let host = try DocumentPanelHost()
+    defer { host.close() }
+    let panel = try showDocumentPanel(.layerComps, of: host)
+    let document = host.document
+    guard let controller = document.layerCompsWindowController, let content = panel.contentView,
           let table = uiViews(content, as: NSTableView.self).first else {
         throw ProbeFailure(description: "\(tag) the Layer Comps panel and its table")
     }
+    func button(_ title: String) throws -> NSButton {
+        guard let found = buttons(content).first(where: { $0.title == title }) else {
+            throw ProbeFailure(description: "\(tag) no \(title) button")
+        }
+        return found
+    }
+    let watch = AppModalWatch()
+    defer { watch.stop() }
+
+    let sheet = try layerCompSheet(panel, try button("New…"), watch, tag)
+    findings.check(sheet.sheetParent === panel, "New…'s sheet is not on the Layer Comps panel")
+    findings.check(NSApp.modalWindow == nil, "New… runs a modal window: \(watch.titles)")
+    let labels = uiViews(sheet.contentView ?? NSView(), as: NSTextField.self)
+        .filter { !$0.isEditable }.map(\.stringValue)
+    let titles = labels.filter { $0 == "New Layer Comp" }.count
+    findings.check(titles == 1, "the sheet's labels name New Layer Comp \(titles) times")
+    findings.check(labels.filter { $0.contains("saved in the .doctored file") }.count == 1,
+                   "no label says the list is saved in the .doctored file: \(labels)")
+    findings.check(!labels.contains { $0.contains("both depths") }, "a label says both depths")
+    try saveLayerCompSheet(sheet, on: panel, name: "First", tag)
+    let comps = (try? document.requireLayerComps()) ?? []
+    findings.check(comps.map(\.name) == ["First"] && table.selectedRow == 0,
+                   "after Save: comps \(comps.map(\.name)), selected row \(table.selectedRow)")
+
+    let options = try layerCompSheet(panel, try button("Options…"), watch, tag)
+    findings.check(options.title == "Layer Comp Options", "Options…'s sheet is \(options.title)")
+    if let card = options.contentView,
+       let cancel = buttons(card).first(where: { $0.title == "Cancel" }) {
+        // A whole click, which touches the button after its action ends the sheet.
+        cancel.performClick(nil)
+    } else {
+        findings.check(false, "Options…'s sheet has no Cancel")
+    }
+    findings.check(documentPanelWait(3) { panel.attachedSheet == nil },
+                   "the Options… sheet stayed up after Cancel")
+    let after = (try? document.requireLayerComps()) ?? []
+    findings.check(after.map(\.name) == ["First"] && after.first?.comment == ""
+                   && after.first?.captures.glyphs == comps.first?.captures.glyphs,
+                   "Cancel changed the comp: \(after.map(\.name))")
+    findings.check(watch.titles.isEmpty, "app-modal windows ran: \(watch.titles)")
+
+    content.layoutSubtreeIfNeeded()
+    if let hint = uiViews(content, as: NSTextField.self)
+        .first(where: { $0.stringValue.hasPrefix("A comp records") }) {
+        let line = NSLayoutManager().defaultLineHeight(for: hint.font ?? DS.sans(12))
+        findings.check(hint.frame.height <= 2 * line + 0.5,
+                       "the hint is \(hint.frame.height) pt tall, over two \(line) pt lines")
+    } else {
+        findings.check(false, "no hint starts \"A comp records\"")
+    }
+    let statusTip = (documentPanelStored(controller, "status") as? NSTextField)?.toolTip ?? ""
+    for word in ["V P A", "Stale", "Locked"] {
+        findings.check(statusTip.contains(word),
+                       "the status line's tooltip lacks \(word): \(statusTip)")
+    }
+    try findings.finish()
+    print("PASS: \(tag) New… and Options… are sheets on the panel with one title and the plain "
+          + "sentence; Save selects, Cancel changes nothing; a two-line hint and a status tooltip")
+}
+
+/// "layer comps new selects": Apply, Update, Options… and Delete are disabled with no selection
+/// and New…, ◀ and ▶ are not; New… "First" (its sheet on the panel) selects First with the four
+/// enabled; clearing the selection disables them; New… "Second" selects Second.
+func verifyLayerCompsNewSelects() throws {
+    let tag = "[layer comps new selects]"
+    let findings = DocumentPanelFindings(tag)
+    removeDocumentPanelFrames()
+    defer { removeDocumentPanelFrames() }
+    let host = try DocumentPanelHost()
+    defer { host.close() }
+    let panel = try showDocumentPanel(.layerComps, of: host)
+    let document = host.document
+    guard let content = panel.contentView,
+          let table = uiViews(content, as: NSTableView.self).first else {
+        throw ProbeFailure(description: "\(tag) the Layer Comps panel and its table")
+    }
+    let watch = AppModalWatch()
+    defer { watch.stop() }
     func button(_ title: String) throws -> NSButton {
         guard let found = buttons(content).first(where: { $0.title == title }) else {
             throw ProbeFailure(description: "\(tag) no \(title) button")
@@ -486,16 +669,8 @@ func verifyLayerCompsNewSelects() throws {
         return comps.indices.contains(table.selectedRow) ? comps[table.selectedRow].name : nil
     }
     func newComp(_ name: String) throws {
-        try ModalSteps(title: "New Layer Comp", steps: [
-            ("name \(name); Save Layer Comp", { window in
-                guard let card = window.contentView else { return false }
-                let field = try uiControl(card, id: "layer-comp-name", as: NSTextField.self)
-                field.stringValue = name
-                try uiSend(try uiControl(card, id: "layer-comp-apply", as: NSButton.self),
-                           "Save Layer Comp")
-                return true
-            }),
-        ]).run { try button("New…").performClick(nil) }
+        let sheet = try layerCompSheet(panel, try button("New…"), watch, tag)
+        try saveLayerCompSheet(sheet, on: panel, name: name, tag)
     }
     try selectionButtons(enabled: false, "with no comp")
     let always = try ["New…", "◀", "▶"].filter { try !button($0).isEnabled }

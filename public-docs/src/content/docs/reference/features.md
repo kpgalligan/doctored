@@ -2107,7 +2107,7 @@ The design record behind each area is in the repository's
   a relaunch.
 - An **Info panel** (F8) with the document's histogram — per-channel or
   luminosity, with a clipping wedge at each end — over a readout that
-  follows the cursor and freezes with its last value when the cursor leaves:
+  follows the pointer and keeps its last values, dimmed, once the pointer leaves the image:
   position, RGB, HSB, Lab (computed through the DOCUMENT's own profile
   against the D50 white, so the same bytes read differently in an sRGB and a
   Display P3 document), the selection's bounds and area, and the document's

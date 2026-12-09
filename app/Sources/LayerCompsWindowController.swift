@@ -26,6 +26,8 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     private var pendingSelection: String?
     /// Apply, Update, Options… and Delete: enabled only while a row is selected.
     private var selectionButtons: [NSButton] = []
+    /// New…'s or Options…'s sheet, held while it is up and cleared in its completion.
+    private var compSheet: LayerCompOptionsSheetController?
 
     /// The dragged-row pasteboard type, private to this table — the simple
     /// half of the Layers panel's reorder pattern.
@@ -64,12 +66,12 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         scroll.translatesAutoresizingMaskIntoConstraints = false
         status.font = DS.mono(11)
         status.textColor = DS.textMuted
+        status.toolTip = "V P A: what each comp records (Visibility, Position, Appearance; – marks "
+            + "one it leaves out). Stale: entries naming a layer that is gone. Locked: positions a "
+            + "layer's lock keeps from applying."
         let hint = NSTextField(wrappingLabelWithString:
-            "A comp records per-layer visibility, position and appearance by layer identity — "
-            + "never pixels, the selection or the history, which is what a Snapshot holds. "
-            + "V P A shows what each comp captures; a stale entry names a layer that is gone, "
-            + "and a locked one a position the layer's lock forbids. "
-            + "Drag a comp to reorder it; ◀ ▶ step through the list in this order.")
+            "A comp records each layer's visibility, position and appearance, not its pixels; "
+            + "a Snapshot keeps the whole image.")
         hint.font = DS.sans(12)
         hint.textColor = DS.textMuted
         let applyButton = button("Apply", #selector(applyComp(_:)))
@@ -77,11 +79,17 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
         let optionsButton = button("Options…", #selector(showOptions(_:)))
         let deleteButton = button("Delete", #selector(deleteComp(_:)))
         selectionButtons = [applyButton, updateButton, optionsButton, deleteButton]
+        let stepTip = "Apply the comp before / after the one last applied, in list order. Drag a "
+            + "comp to reorder the list."
+        let previousButton = button("◀", #selector(applyPrevious(_:)))
+        let nextButton = button("▶", #selector(applyNext(_:)))
+        previousButton.toolTip = stepTip
+        nextButton.toolTip = stepTip
         let buttons = NSStackView(views: [
             button("New…", #selector(newComp(_:))),
             applyButton,
-            button("◀", #selector(applyPrevious(_:))),
-            button("▶", #selector(applyNext(_:))),
+            previousButton,
+            nextButton,
             updateButton,
             optionsButton,
             deleteButton,
@@ -228,10 +236,17 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     }
 
     @objc private func newComp(_ sender: Any?) {
-        guard let document = imageDocument else { return }
-        let result = LayerCompOptionsSheetController.runNew()
-        frontAfterCard()
-        guard let result else { return }
+        guard imageDocument != nil, let window, compSheet == nil else {
+            NSSound.beep()
+            return
+        }
+        compSheet = .beginNew(on: window) { [weak self] in self?.finishNew($0) }
+    }
+
+    /// New…'s sheet ended, inside its Save or Cancel click: Save saves the comp and selects it.
+    private func finishNew(_ result: LayerCompOptionsSheetController.Result?) {
+        compSheet = nil
+        guard let document = imageDocument, let result else { return }
         pendingSelection = result.name
         run {
             try document.saveLayerComp(
@@ -281,16 +296,25 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
     }
 
     @objc private func showOptions(_ sender: Any?) {
-        guard let document = imageDocument, let comp = selectedComp else {
+        guard imageDocument != nil, let comp = selectedComp, let window, compSheet == nil else {
             NSSound.beep()
             return
         }
-        let result = LayerCompOptionsSheetController.runOptions(for: comp)
-        frontAfterCard()
-        guard let result else { return }
+        let name = comp.name
+        compSheet = .beginOptions(for: comp, on: window) { [weak self] in
+            self?.finishOptions($0, named: name)
+        }
+    }
+
+    /// Options…'s sheet ended, inside its Update or Cancel click: Update rewrites the comp
+    /// named `name`.
+    private func finishOptions(_ result: LayerCompOptionsSheetController.Result?,
+                               named name: String) {
+        compSheet = nil
+        guard let document = imageDocument, let result else { return }
         run {
             try document.updateLayerComp(
-                named: comp.name, newName: result.name, comment: result.comment,
+                named: name, newName: result.name, comment: result.comment,
                 captures: result.captures, recapture: result.recapture)
             return nil
         }
@@ -305,14 +329,6 @@ final class LayerCompsWindowController: NSWindowController, NSTableViewDataSourc
             try document.deleteLayerComp(named: comp.name)
             return nil
         }
-    }
-
-    /// Takes the key back once New…'s or Options…'s card has closed: the card is app-modal, and
-    /// closing it hands the key to the document window, so the panel takes it back and the
-    /// list keeps the keyboard.
-    private func frontAfterCard() {
-        guard let window, window.isVisible, !BackgroundLaunch.keepsWindowsBehind else { return }
-        window.makeKeyAndOrderFront(nil)
     }
 
     /// Every button's body. A body may hand back one sentence — what an apply

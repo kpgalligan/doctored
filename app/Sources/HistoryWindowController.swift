@@ -57,7 +57,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         warning.textColor = DS.warningText
         // Tag = 1-based preset index; 0 is the Custom item.
         for (index, bytes) in DocumentHistory.budgetPresets.enumerated() {
-            budget.addItem(withTitle: Self.presetTitle(bytes))
+            budget.addItem(withTitle: MemoryText.binary(bytes))
             budget.lastItem?.tag = index + 1
         }
         budget.target = self
@@ -120,9 +120,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         table.reloadData()
         table.selectRowIndexes(IndexSet(integer: document.history.cursor), byExtendingSelection: false)
         let history = document.history
-        let format: (UInt64) -> String = {
-            ByteCountFormatter.string(fromByteCount: Int64(min($0, UInt64(Int64.max))), countStyle: .memory)
-        }
+        let format = MemoryText.binary
         usage.stringValue = "\(format(history.incrementalBytes)) additional / \(format(history.budgetBytes)) · \(history.evictedCount) older states removed"
         if let error = history.accountingError {
             warning.stringValue = "History memory could not be measured: \(error)"
@@ -174,13 +172,5 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
               presets.indices.contains(selected.tag - 1) else { return }
         do { try document.setHistoryBudget(presets[selected.tag - 1]) }
         catch { presentError(error); reload() }
-    }
-
-    /// Whole GiB as "N GiB", else whole MiB as "N MiB", else the formatter's string.
-    private static func presetTitle(_ bytes: UInt64) -> String {
-        let mib: UInt64 = 1_048_576
-        if bytes % (1024 * mib) == 0 { return "\(bytes / (1024 * mib)) GiB" }
-        if bytes % mib == 0 { return "\(bytes / mib) MiB" }
-        return ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .memory)
     }
 }

@@ -17,9 +17,9 @@
  "captures": [{"name": "comps", "of": "panel", "panel": "layer_comps"}]}
 ```
 
-The Layer Comps window for an untitled document. A hint says a comp records each layer's
-visibility, position and appearance, never pixels, the selection or the history, and that V P A
-shows what each comp captures. Three comps are listed: Title card and Clean plate, each followed
+The Layer Comps window for an untitled document. A two-line hint says a comp records each layer's
+visibility, position and appearance, not its pixels, and that a Snapshot keeps the whole image.
+Three comps are listed: Title card and Clean plate, each followed
 by V P A, and Soft badge, followed by V – A because it leaves positions out. A status line reads
 3 comps · 0 stale entries · 0 locked, above the New…, Apply, ◀, ▶, Update, Options… and Delete
 buttons; Apply, Update, Options… and Delete are dimmed until a comp is chosen.

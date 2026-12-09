@@ -12,6 +12,7 @@
 The Snapshots panel for an untitled document. A hint says snapshots hold the full image, selection
 and edit target, that saving a .drsnapshot file keeps one after closing, and that ordinary .doctored
 saves do not include the list. Two session snapshots are listed, Sharpened and Contrast curve, each
-2048 × 1366. A line under the list reads 0 MiB additional / 2048 MiB budget, above the New…,
+2048 × 1366. A line under the list gives the memory the snapshots add, in KiB, against a 2 GiB
+budget, above the New…,
 Restore, Rename…, Remove, Save… and Load… buttons; Restore, Rename…, Remove and Save… are dimmed
 until a snapshot is chosen.

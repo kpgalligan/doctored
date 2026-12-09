@@ -335,6 +335,7 @@ Detail belongs in the source file's own header comment.
 - `CanvasGeometryJob.swift` — the one canvas geometry job: Crop straighten and filtered Rotate Canvas at both depths as one cancellable compound job (geometry, artwork, display).
 - `EditingResourceReport.swift` — `EditingResourceReport`: per-document history/snapshot unions and selection estimates beside the core's buffer inventory; they overlap, so never sum them.
 - `SnapshotsWindowController.swift` — Window ▸ Snapshots…: session captures kept apart from their portable Save/Load files, with the persistence policy shown beside them.
+- `MemoryText.swift` — `MemoryText.binary`: memory amounts in KiB/MiB/GiB, the History and Snapshots panels' one style; never "Zero", never a nonzero 0.
 - `RecoveryWindowController.swift` — File ▸ Recover Unsaved Work…: nonmodal list opening on its newest copy; Recover Copy (default, double-click) closes it once empty; says undo history is not kept.
 - `RecoveryCapacity.swift` — `RecoveryCapacity`: a recovery reopen's decode and projection charged as max(), not a sum; a refused checkpoint shows "Recovery off".
 - `EditorViewController+Recovery.swift` — the status bar's "Recovery off" segment: shown while this document's latest recovery attempt failed, reason as tooltip; a click opens Recover Unsaved Work.

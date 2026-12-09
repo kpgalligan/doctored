@@ -341,6 +341,23 @@ plans `.composite` (a destructive sheet still plans `.layer(0)`), and its
 `Histogram.loadForSheet` bins are those of the retained projection — at 8 bits
 the stale carried projection a pixel edit falsely declared render-neutral leaves
 behind, not a fresh render; at 16 bits those of `retainedPrecisionProjection`.
+"info pointer rows dim" (`info_panel_rows.swift`) requires the rows that follow the pointer to be
+Position, RGB, HSB, Lab, K, Index, CMYK and Total ink; at 8 bits and 16 bits (`fixture(64, 48)`,
+`precisionFixture(64, 48)`, Info tab shown) `cursorMoved(to:)` (10.5, 10.5) to read Position
+10, 10 with Position, RGB, HSB, Lab, CMYK and Total ink in `DS.textStrong`, nil to keep 10, 10 with
+those rows in `DS.textFaint` and Size strong, the same pixel to restore them, and (100, 10), past
+the right edge, to dim them again with the values kept; and with Active layer chosen at 8 bits, the
+scoped reading of (20, 12) to land strong, nil to dim it for at least 0.3 s, and the same point to
+restore it. "info footnotes plain" requires the 8-bit footnote to name the source chosen above,
+Weight by selection and the Clipped line counting every pixel; the selection sentence with an 8×8
+selection only while Weight by selection is on; the footnote to follow the readout grid in the
+column; Weight by selection's tooltip to name a partly selected pixel and the source pop-up's to
+say no "gates"; the clipping line, given synthetic sampled bins at stride 7, to end " · plot from
+1 in 7 pixels" or " · counts from 1 in 7 pixels" with no "endpoints" or "sampled"; the 16-bit and
+8-bit Grayscale footnotes to name the number after the slash (Grayscale's no "16-bit"), the 32-bit
+one "32-bit float", linear values and −12 to +6 stops, and Lab's L* from 0 to 100; and no footnote
+to say "chosen source", "selection coverage", "complete scope", "endpoints", "authoritative" or
+"colour argument".
 "alt nudge duplicate", "alt drag duplicates layers", "free transform copy" and
 "selected pixels polish" (`move_duplicate.swift`) check the Move
 tool's ⌥ duplicate family and the selected-pixels polish: a synthesized ⌥→
@@ -1841,9 +1858,10 @@ reaching 89 px to be drawn within a mean 3 levels of the probe's own render at 2
 from its own sizes, and Hairline Frame at its own sizes. "panel minimum widths" requires
 Snapshots and Layer Comps to be built at least their minimum width with every button whole.
 
-`document_panels.swift`'s four cases show a document's panels transparent, blind to the mouse and
-not hiding, over hosts put back off screen at the end, and remove the three saved frames ("NSWindow
-Frame DoctoredHistoryPanel", "…SnapshotsPanel", "…LayerCompsPanel") before and after.
+`document_panels.swift`'s six cases show a document's panels (and Layer Comps' sheets) transparent,
+blind to the mouse and not hiding, over hosts put back off screen at the end, and the placement and
+Layer Comps cases remove the three saved frames ("NSWindow Frame DoctoredHistoryPanel",
+"…SnapshotsPanel", "…LayerCompsPanel") before and after.
 "document panels placement" requires History, Snapshots and Layer Comps to float and hide on
 deactivation as built; History to open with its right edge on the document content's and its top
 on the content's top less the options bar, saving no frame, and Snapshots and Layer Comps 22 and
@@ -1860,9 +1878,21 @@ New… and Load… enabled; New… to ask New Snapshot in a sheet on the Snapsho
 first, with no modal alert, and to select Warm with the four enabled; Rename… to keep Warmer
 selected; and the four disabled once the selection is cleared and after Remove of the last
 snapshot. "layer comps new selects" requires Apply, Update, Options… and Delete disabled with no
-selection and New…, ◀ and ▶ enabled, New… First (the New Layer Comp card driven by `ModalSteps`)
-to select First with the four enabled, the four disabled once the selection is cleared, and New…
-Second to select Second.
+selection and New…, ◀ and ▶ enabled, New… First (the New Layer Comp sheet on the shown panel,
+saved through `layer-comp-apply`) to select First with the four enabled, the four disabled once
+the selection is cleared, and New… Second to select Second. "memory lines binary units" requires
+`MemoryText.binary` to write 0, 1, 512, 3072, 10,199, 1,048,524, 9,961,472 and 2,147,483,648
+bytes as 0 KiB, 0.1 KiB, 0.5 KiB, 3 KiB, 10 KiB, 1 MiB, 9.5 MiB and 2 GiB; a fresh 64 × 48
+document's History line to read "0 KiB additional / 512 MiB · 0 older states removed" with 512 MiB
+chosen in its budget pop-up, and its Snapshots line after one snapshot "0 KiB additional / 512 MiB
+budget", neither with "Zero", KB, MB or GB (the runner's 2 GiB working limit). "layer comps sheet"
+records and aborts any app-modal window from a timer, so an app-modal dialog fails it rather than
+hangs it, and requires New… to attach a sheet to the Layer Comps panel with no modal window, one
+label reading New Layer Comp, one saying the list is saved in the .doctored file and none saying
+"both depths"; Save Layer Comp to close it and select First; Options… to attach a sheet titled
+Layer Comp Options whose Cancel (a whole `performClick`) closes it with First unchanged; no
+app-modal window at all; the panel's hint to be at most two lines tall; and the status line's
+tooltip to explain V P A, Stale and Locked.
 
 `view_framing.swift`'s five cases start with the rulers off and restore the view preference.
 "opening fit after frame change" sets a 2400 x 1600 window's frame after its controller's init,

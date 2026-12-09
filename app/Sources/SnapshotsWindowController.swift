@@ -118,7 +118,7 @@ final class SnapshotsWindowController: NSWindowController, NSTableViewDataSource
         guard let report = try? imageDocument?.namedSnapshots.report(),
               let used = report["incremental_bytes"] as? UInt64,
               let budget = report["budget_bytes"] as? UInt64 else { return }
-        status.stringValue = "\(used / 1_048_576) MiB additional / \(budget / 1_048_576) MiB budget"
+        status.stringValue = "\(MemoryText.binary(used)) additional / \(MemoryText.binary(budget)) budget"
     }
 
     @objc private func documentChanged(_ note: Notification) {

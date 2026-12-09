@@ -169,7 +169,7 @@ func verifyPrecisionReaders() throws {
                 "(b) the readout carries S: \(panel.readoutFailure ?? "nil")")
     try require(panel.valueLabels[.rgb]?.stringValue == "—", "(b) the rgb row reads —")
     var footnote = try footnoteText(panel)
-    try require(footnote.contains(sentence) && footnote.contains("16-bit authoritative samples"),
+    try require(footnote.contains(sentence) && footnote.contains("number after the slash"),
                 "(b) the footnote carries S after the fixed sentence: \(footnote)")
     let sampleText = controller.lastSampleText
     let alerts = AutomationAlerts.recorded.count

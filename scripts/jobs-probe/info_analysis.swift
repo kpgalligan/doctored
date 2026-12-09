@@ -121,7 +121,7 @@ private func verifyRetainedProjectionReads() throws {
     try pumpUntil({ panel.histogramFailure == nil && panel.clippingLabel.stringValue.hasPrefix("Clipped") },
                   seconds: 10)
     let footnote = try footnoteText(panel)
-    try require(footnote.contains("16-bit authoritative samples"), "(b) the 16-bit footnote: \(footnote)")
+    try require(footnote.contains("number after the slash"), "(b) the 16-bit footnote: \(footnote)")
 }
 
 /// (a8) The 8-bit composite scope reads the retained byte projection —
@@ -200,8 +200,8 @@ private func verifyFloatPanel() throws {
     try require((bins?.exactShadow ?? 0) > 0 && (bins?.exactHighlight ?? 0) > 0,
                 "(c) below-zero and above-white counts: \(bins?.exactShadow ?? -1) \(bins?.exactHighlight ?? -1)")
     var footnote = try footnoteText(panel)
-    try require(footnote.contains("32-bit float") && footnote.contains("weights selection coverage")
-                    && !footnote.contains("16-bit authoritative samples"),
+    try require(footnote.contains("32-bit float") && footnote.contains("Weight by selection")
+                    && !footnote.contains("number after the slash"),
                 "(c) the float footnote: \(footnote)")
     panel.setPrecisionCursor((1, 1))
     try require(panel.readoutFailure == nil && panel.valueLabels[.rgb]?.stringValue != "—",

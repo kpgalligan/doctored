@@ -11,9 +11,9 @@ LayerCompsWindowController's panel: a floating JobEscapePanel, titled
 under its 500 pt minimum, opening 473 wide; it is now built at 500). Its table lists one
 "<name>  ·  V P A" label per comp (the V P A badge is what the comp captures), above a status
 line ("1 comp · 0 stale entries · 0 locked", singular since take 1) and the New…, Apply,
-◀, ▶, Update, Options… and Delete buttons. New… runs LayerCompOptionsSheetController.runNew, an
-app-modal card (ModalCardWindowController, which the driver centres over the window) titled New
-Layer Comp: the name field (`layer-comp-name`, empty), a comment, the Visibility, Position and
+◀, ▶, Update, Options… and Delete buttons. New… begins LayerCompOptionsSheetController.beginNew,
+a sheet on the panel (the driver finds it through the panel's attached sheet) titled New Layer
+Comp: the name field (`layer-comp-name`, empty), a comment, the Visibility, Position and
 Appearance boxes (all on) and Save Layer Comp (`layer-comp-apply`). Saving records each layer's
 visibility, offset and appearance (opacity, blend mode and layer style), never pixels
 (ImageDocument.saveLayerComp, one undo step, Save Layer Comp). Apply (or a double click)
@@ -22,9 +22,9 @@ comp before or after the last one applied (applyAdjacentLayerComp), and the tabl
 follows them (take 1 found it stayed on the comp selected before, which Update then re-recorded).
 
 Take 1 (2026-12-06) also found the panel vanishing behind the document window each time the
-New Layer Comp card closed: the card is app-modal, and closing it handed the key to the document
-window. The panel now floats over the document window and takes the key back when its card
-closes (frontAfterCard), so the row moves after each save show the new row.
+New Layer Comp card closed: the card was app-modal, and closing it handed the key to the document
+window. The panel now floats over the document window, and New… and Options… are sheets on it
+that leave it key when they end, so the row moves after each save show the new row.
 
 The panel floats over the document window. The second layout is made in the window (the Layers
 row, the Move tool's drag on the canvas, the Layers panel's OPACITY slider and an eye), and the
@@ -104,7 +104,7 @@ def beats(width, height):
                 {"action": "place", "window": PANEL, "at": PANEL_AT, "settle": 0.3},
                 {"cue": "Click New", "lead": 0.3},
                 {"action": "click", "target": {"button": "New…"}, "glide": 0.8, "settle": 0.2},
-                # The New Layer Comp card is app-modal, centred over the window by the driver.
+                # The New Layer Comp dialog is a sheet on the panel.
                 {"action": "wait", "until": {"id": "layer-comp-name"}, "timeout": 10,
                  "expect": 0.3, "settle": 0.2},
                 # The field is empty, so a click leaves the caret at its start.

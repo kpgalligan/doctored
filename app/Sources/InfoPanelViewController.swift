@@ -6,8 +6,10 @@ import AppKit
 /// the pixel under the cursor, the selection's bounds and area, and the
 /// document's size, resolution and profile.
 ///
-/// The readout follows the cursor live and FREEZES with its last value when
-/// the cursor leaves the canvas, which is why nothing here clears it.
+/// The readout follows the cursor live and keeps its last values when the
+/// cursor leaves the image, which is why nothing here clears it; the pointer
+/// rows are drawn dimmed until the next reading on the image
+/// (`setPointerOnImage`).
 ///
 /// Two rules the rest of the file keeps. **The histogram is canvas-sized
 /// work and never runs on the main thread**: every scan goes through the
@@ -76,6 +78,15 @@ final class InfoPanelViewController: NSViewController {
             case .size: return "Size"
             case .resolution: return "Resolution"
             case .profile: return "Profile"
+            }
+        }
+
+        /// The row reads the pixel under the pointer, so it dims while the
+        /// pointer is off the image.
+        var followsPointer: Bool {
+            switch self {
+            case .position, .rgb, .hsb, .lab, .gray, .index, .cmyk, .totalInk: return true
+            case .selection, .area, .size, .resolution, .profile: return false
             }
         }
     }
@@ -157,9 +168,13 @@ final class InfoPanelViewController: NSViewController {
     /// re-read the same pixel — the readout follows an edit under a
     /// stationary cursor, which is how you watch a slider move a value.
     var lastPixel: (x: Int, y: Int)?
-    /// The last readout shown. Never cleared (the freeze rule), except by a
-    /// failed composite read, which shows no colour.
+    /// The last readout shown. Never cleared when the pointer leaves the
+    /// image (the rows dim instead), only by a failed composite read, which
+    /// shows no colour.
     var lastReadout: PixelReadout?
+    /// The pointer left the image: the `followsPointer` rows keep their
+    /// values in `DS.textFaint` until the next reading on the image.
+    private(set) var pointerOffImage = false
     /// The core's sentence when the read under the cursor failed; the
     /// footnote carries it until the next readout.
     private(set) var readoutFailure: String?
@@ -232,7 +247,9 @@ final class InfoPanelViewController: NSViewController {
         sourcePopup.font = DS.sans(11)
         sourcePopup.target = self
         sourcePopup.action = #selector(sourceChanged(_:))
-        sourcePopup.toolTip = "Source for histogram and RGB readout; Below active layer keeps enclosing group gates"
+        sourcePopup.toolTip = "What the histogram and the RGB reading measure: Composite (the whole "
+            + "image), Active layer, or Below active layer (the layers under it, as its groups show "
+            + "them)."
         sourcePopup.setAccessibilityIdentifier("info.analysis.source")
 
         let displayMenu = NSMenu()
@@ -259,6 +276,8 @@ final class InfoPanelViewController: NSViewController {
         selectionWeightCheckbox.font = DS.sans(11)
         selectionWeightCheckbox.target = self
         selectionWeightCheckbox.action = #selector(selectionWeightChanged(_:))
+        selectionWeightCheckbox.toolTip = "With a selection, the histogram and the RGB reading count "
+            + "only selected pixels; a partly selected pixel counts in part."
         selectionWeightCheckbox.setAccessibilityIdentifier("info.analysis.selection")
         histogramView.setAccessibilityIdentifier("info.analysis.histogram")
         histogramView.translatesAutoresizingMaskIntoConstraints = false
@@ -292,8 +311,10 @@ final class InfoPanelViewController: NSViewController {
         grid.column(at: 0).width = 72
         grid.column(at: 1).xPlacement = .fill
 
+        // The footnote sits directly under the readout it explains, above the
+        // Color Samplers.
         let column = NSStackView(views: [
-            popups, selectionWeightCheckbox, histogramView, clippingLabel, grid, colorSamplerView, footnote,
+            popups, selectionWeightCheckbox, histogramView, clippingLabel, grid, footnote, colorSamplerView,
         ])
         column.translatesAutoresizingMaskIntoConstraints = false
         column.orientation = .vertical
@@ -301,8 +322,8 @@ final class InfoPanelViewController: NSViewController {
         column.spacing = 8
         column.setCustomSpacing(4, after: histogramView)
         column.setCustomSpacing(14, after: clippingLabel)
-        column.setCustomSpacing(14, after: grid)
-        column.setCustomSpacing(14, after: colorSamplerView)
+        column.setCustomSpacing(6, after: grid)
+        column.setCustomSpacing(14, after: footnote)
 
         // Ten sampler rows can outgrow a short window, so the column
         // scrolls; the flipped document view keeps it pinned to the top.
@@ -457,7 +478,19 @@ final class InfoPanelViewController: NSViewController {
         refreshReadout()
     }
 
-    /// The pixel under the cursor, or nil to leave the last one showing.
+    /// Draws every `followsPointer` row's value in `DS.textFaint` (false) or
+    /// `DS.textStrong` (true); a no-op when unchanged. Colour only: the
+    /// values stay, and a reading that lands while the pointer is away (an
+    /// edit, a scoped report) updates them dimmed.
+    func setPointerOnImage(_ onImage: Bool) {
+        guard pointerOffImage == onImage else { return }
+        pointerOffImage = !onImage
+        let color = onImage ? DS.textStrong : DS.textFaint
+        for row in Row.allCases where row.followsPointer { valueLabels[row]?.textColor = color }
+    }
+
+    /// The pixel under the cursor, or nil to leave the last one showing
+    /// (the editor dims the rows when the pointer leaves the image).
     func setCursor(_ readout: PixelReadout?) {
         guard let readout = readout else { return }
         lastPixel = (x: readout.x, y: readout.y)
@@ -652,32 +685,47 @@ final class InfoPanelViewController: NSViewController {
         valueLabels[.area]?.stringValue = text
     }
 
+    /// What the source pop-up and Weight by selection do, in every footnote but Lab's.
+    private static let sourceNote = "RGB and the histogram read the source chosen above (Composite "
+        + "or a layer). With Weight by selection on, they count only selected pixels, and a partly "
+        + "selected pixel counts in part."
+    /// What the clipping line counts when the plot is drawn from a sample.
+    private static let clippedNote =
+        "The Clipped line counts every pixel, even when the plot is drawn from a sample."
+
     func updateFootnote() {
         var parts: [String]
+        // The 8-bit byte document alone has HSB, sRGB Lab and the paint colour.
+        var byteDocument = false
         if document?.doc?.isLab == true {
             // #1 Lab phase 1c.
             parts = [LabDocument.infoFootnote]
         } else if document?.doc?.isFloat == true {
-            parts = ["32-bit float linear samples. The histogram counts the chosen source in stops from −12 to +6 EV and weights selection coverage; its end markers count values below zero and above white over the complete scope. RGB readout shows linear components with stops and uses the chosen source and selection-weighting switch. HSB/Lab are unavailable in this mode."]
+            parts = ["32-bit float: RGB shows linear values, where 1 is white; its tooltip gives "
+                + "stops. \(Self.sourceNote) The histogram runs from −12 to +6 stops, and its below "
+                + "zero and above white counts include every pixel. HSB and Lab are not shown at "
+                + "32 bits."]
         } else if document?.doc?.isHighDepth == true {
-            parts = ["16-bit authoritative samples. Histogram weights selection coverage; endpoints count the complete scope independently of plot sampling. RGB readout uses the chosen source and selection-weighting switch. HSB/Lab are unavailable in this mode."]
+            // Every precision document but Lab and float: 16-bit RGB and the colour modes, 8-bit
+            // ones included, whose RGB row prints "… / 65535" or "… / <maximum code>".
+            parts = ["RGB values are out of the number after the slash, and the row's tooltip "
+                + "gives them from 0 to 1. \(Self.sourceNote) \(Self.clippedNote) HSB and Lab are "
+                + "not shown for this document."]
         } else {
-            parts = [
-                "RGB readings use the chosen source. Histograms weight selection coverage; endpoints count the complete scope."
-            ]
-            if selectionBounds != nil {
-                parts.append("The histogram counts the selection only.")
-            }
-            if let readout = lastReadout, readout.lab == nil {
-                parts.append(
-                    "Lab is unavailable: this build cannot model \(readout.labSpace), and an sRGB "
-                        + "reading would be a made-up number.")
-            }
-            if let readout = lastReadout, !readout.paintExact {
-                parts.append(
-                    "This pixel is outside sRGB, so \(readout.paintHex) is the closest a colour "
-                        + "argument elsewhere can name it.")
-            }
+            byteDocument = true
+            parts = ["\(Self.sourceNote) \(Self.clippedNote)"]
+        }
+        if selectionBounds != nil, analysisUsesSelection {
+            parts.append("The histogram counts the selection only.")
+        }
+        if byteDocument, let readout = lastReadout, readout.lab == nil {
+            parts.append(
+                "Lab is not shown: Doctored cannot convert \(readout.labSpace) to Lab, and a "
+                    + "reading through sRGB would be wrong.")
+        }
+        if byteDocument, let readout = lastReadout, !readout.paintExact {
+            parts.append(
+                "This pixel is outside sRGB; its nearest sRGB colour is \(readout.paintHex).")
         }
         if let readoutFailure {
             parts.append("RGB readout unavailable: \(readoutFailure)")
@@ -707,6 +755,8 @@ final class InfoPanelViewController: NSViewController {
     @objc private func selectionWeightChanged(_ sender: NSButton) {
         scopedReadoutGeneration &+= 1
         scopedReadoutControl?.cancel()
+        // The selection sentence shows only while the box is on.
+        updateFootnote()
         requestHistogram()
         refreshReadout()
     }
@@ -763,7 +813,8 @@ final class InfoPanelViewController: NSViewController {
         if bins.sampled {
             // The shape is the image's; the counts are a sample of it, and
             // a reader comparing two numbers deserves to know which.
-            text += bins.completeEndpoints ? " · complete endpoints; plot 1 in \(lastStride)" : " · 1 in \(lastStride) sampled"
+            text += bins.completeEndpoints
+                ? " · plot from 1 in \(lastStride) pixels" : " · counts from 1 in \(lastStride) pixels"
         }
         clippingLabel.stringValue = text
     }
