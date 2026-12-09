@@ -109,3 +109,12 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
 - `DONE` — P7-12's other half: edge brushing and colour decontamination shipped 2026-10-11 in Select and Mask; the
   9I cutout gate is no longer a ship condition and its assisted session is dropped.
 - `DONE` — Scalar targets and native selection creation (9G) — `f457cdb`.
+- `OPEN` (2026-12-09) — lines that cross a hole ([#183](https://github.com/kpgalligan/doctored/issues/183)). The
+  onion-peel start of the coarsest level places a plank seam or an edge at best within one coarse pixel (4 to 16
+  px), and a horizon or a coping edge not even that; the first finer levels lock that misplacement in and lose the
+  line. Started from the hidden picture reduced, the same pyramid carries each line to the finest level, so the
+  defect is the coarsest level's start. Measured as remedies: a gradient term in the patch distance and guidance by
+  the coarser fill met no line bound; a priority-ordered exemplar start at the coarsest level (Criminisi, Pérez &
+  Toyama 2004) met every line bound and kept the hole's texture at least half the hidden picture's, at about 0.3 %
+  more search work, and also copies whole structure where no line should continue (a fence corner repeated down a
+  sign's hole). Which to build waits on a decision on the issue.
