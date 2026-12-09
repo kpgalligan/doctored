@@ -141,11 +141,11 @@ extension AgentServer {
             throw ToolError(message: "Could not decode the encoded export for preview.")
         }
         fields["ok"] = true
-        let data = try JSONSerialization.data(withJSONObject: fields)
+        let text = try AgentJSON.string(fields)
         return try callResult(
             content: [
                 ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"],
-                ["type": "text", "text": String(decoding: data, as: UTF8.self)],
+                ["type": "text", "text": text],
             ], isError: false)
     }
 

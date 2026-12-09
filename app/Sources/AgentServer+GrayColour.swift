@@ -108,6 +108,9 @@ extension AgentServer {
     private func grayConvertPrecision(_ a: [String: Any], document: ImageDocument) throws -> String {
         let mode = try requiredString(a, "mode")
         guard let bits = ["gray8": 8, "gray16": 16, "gray32": 32][mode] else {
+            if document.doc?.isDuotone == true {
+                throw ToolError(message: DuotoneDocument.precisionModeRefusal)
+            }
             throw ToolError(message: "A Grayscale document converts between mode gray8, gray16 and gray32 "
                 + "(Image ▸ Mode ▸ 8/16/32 Bits/Channel); convert_mode converts it to RGB.")
         }

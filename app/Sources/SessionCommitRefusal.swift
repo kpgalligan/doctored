@@ -101,6 +101,8 @@ extension ImageDocument {
     /// agent (`SessionCommitRefusal`) with no edit at the presenting site. A
     /// user cancel is not a refusal sentence.
     override func willPresentError(_ error: Error) -> Error {
+        // A Duotone document's Gray sentence names the Duotone document, as its MCP twin does.
+        let error = DuotoneDocument.reworded(error, in: doc)
         let nsError = error as NSError
         if !(nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError) {
             SessionCommitRefusal.note(error.localizedDescription)

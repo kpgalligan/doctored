@@ -1033,9 +1033,9 @@ final class EditorViewController: NSViewController {
     /// The canvas selection, for the agent's fill/gradient/crop tools.
     var agentSelection: CanvasSelection? { document?.canvasSelection }
 
-    func agentSetSelection(_ selection: CanvasSelection?) {
+    func agentSetSelection(_ selection: CanvasSelection?, actionName: String = "Selection") {
         guard let document else { return }
-        document.setCanvasSelection(selection)
+        document.setCanvasSelection(selection, actionName: actionName)
     }
 
     // MARK: - Wand, fill, gradient actions

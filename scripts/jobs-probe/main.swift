@@ -699,6 +699,13 @@ do {
         ("mode refusals duotone", verifyDuotoneModeRefusals),
         ("mode refusals bitmap", verifyBitmapModeRefusals),
         ("channels footer", verifyChannelsFooter),
+        // The History names of agent selection edits and 16-bit adjustment layers
+        // (agent_history_names.swift), a Duotone document's handler errors
+        // (duotone_wording.swift) and the numbers a tool result writes (result_numbers.swift).
+        ("selection history names", verifySelectionHistoryNames),
+        ("adjustment history names", verifyAdjustmentHistoryNames),
+        ("duotone handler wording", verifyDuotoneHandlerWording),
+        ("agent result numbers", verifyAgentResultNumbers),
         // The status bar's tool segment names the key as "Name (K)".
         ("status tool key", verifyStatusToolKey),
         // The output pop-up's label, the no-source hint and the source overlay's strength

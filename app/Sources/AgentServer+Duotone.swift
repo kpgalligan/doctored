@@ -148,4 +148,14 @@ extension AgentServer {
         reply["document"] = summary(document)
         return try jsonResult(reply)
     }
+
+    /// The error `execute` answers for `tool`, reworded (`DuotoneDocument.reworded`) when the call
+    /// names a Duotone document: a handler's or the core's Gray sentence ("… in a Grayscale
+    /// document") then names the Duotone document, as the gate's refusals do. A document-free
+    /// tool's message is never reworded.
+    func duotoneWorded(_ message: String, tool: String, arguments: [String: Any]) -> String {
+        guard !DocumentPrecision.isDocumentFree(tool: tool, arguments: arguments),
+              (try? target(arguments))?.doc?.isDuotone == true else { return message }
+        return DuotoneDocument.reworded(message)
+    }
 }

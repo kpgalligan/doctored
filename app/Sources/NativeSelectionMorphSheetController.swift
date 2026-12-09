@@ -11,6 +11,17 @@ enum SelectionMorph {
         default: return operation.capitalized
         }
     }
+
+    /// The History step `operation` records, the one its menu records whatever the depth or
+    /// path: Select ▸ Invert Selection's, Feather…'s, and Modify Selection for Select ▸ Modify's
+    /// Expand…, Contract…, Border… and Smooth….
+    static func historyName(for operation: String) -> String {
+        switch operation {
+        case "invert": return "Invert Selection"
+        case "feather": return "Feather Selection"
+        default: return "Modify Selection"
+        }
+    }
 }
 
 /// The native feather/morphology sheet captures its selection and target before
@@ -53,7 +64,7 @@ final class NativeSelectionMorphSheetController: NSViewController {
             let result = try selection.nativeModified(operation, radius: radius)
             try capture.requireCurrent(in: document)
             let record: [ActionStep] = operation == "border" ? .modifySelection(operation: operation, width: radius) : .modifySelection(operation: operation, radius: radius)
-            document.setCanvasSelection(result, actionName: "\(SelectionMorph.displayName(for: operation)) Selection", record: record)
+            document.setCanvasSelection(result, actionName: SelectionMorph.historyName(for: operation), record: record)
             dismiss(self)
         } catch { status.stringValue = error.localizedDescription }
     }

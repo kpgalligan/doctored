@@ -89,7 +89,7 @@ extension AgentServer {
         let combined: CanvasSelection?
         if let selection { combined = CanvasSelection.combine(editor.agentSelection, with: selection, mode: mode) }
         else { combined = mode == .replace || mode == .intersect ? nil : editor.agentSelection }
-        return try setCombined(editor, combined, extra: ["coverage_bits": 16])
+        return try setCombined(editor, combined, extra: ["coverage_bits": 16], actionName: "Load Selection")
     }
 
     func savePrecisionChannel(_ a: [String: Any], document: ImageDocument, adding: Bool) throws -> String {

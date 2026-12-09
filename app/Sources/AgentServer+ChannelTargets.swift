@@ -564,10 +564,11 @@ extension AgentServer {
     /// applySelection would throw "The selection would be empty." — so this
     /// builds the selection itself and routes a nil straight to
     /// setCombined's `selection_empty` deselect, exactly as the UI's Load
-    /// Selection does. Selection history is undoable without file-dirty changes.
+    /// Selection does. Selection history is undoable without file-dirty changes;
+    /// `actionName` is the step the menu twin records.
     func applyPlaneSelection(
         _ document: ImageDocument, _ plane: [UInt8], mode: SelectionCombineMode,
-        extra: [String: Any] = [:]
+        extra: [String: Any] = [:], actionName: String
     ) throws -> String {
         guard let editorVC = editor(document) else {
             throw ToolError(message: "The document has no editor window to hold a selection.")
@@ -581,15 +582,16 @@ extension AgentServer {
             // selection, add and subtract leave it exactly as it was.
             switch mode {
             case .replace, .intersect:
-                return try setCombined(editorVC, nil, extra: extra)
+                return try setCombined(editorVC, nil, extra: extra, actionName: actionName)
             case .add, .subtract:
-                return try setCombined(editorVC, editorVC.agentSelection, extra: extra)
+                return try setCombined(editorVC, editorVC.agentSelection, extra: extra,
+                                       actionName: actionName)
             }
         }
         return try setCombined(
             editorVC,
             CanvasSelection.combine(editorVC.agentSelection, with: selection, mode: mode),
-            extra: extra)
+            extra: extra, actionName: actionName)
     }
 
     // MARK: - Reporting

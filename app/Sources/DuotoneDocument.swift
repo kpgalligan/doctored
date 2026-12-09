@@ -106,6 +106,27 @@ enum DuotoneDocument {
             .replacingOccurrences(of: "Grayscale layer", with: "Duotone layer")
     }
 
+    /// An error `doc` presents, reworded as `reworded(_:)` does when `doc` is a Duotone document
+    /// (`ImageDocument.willPresentError`): the same domain, code and userInfo with the reworded
+    /// description; `error` itself otherwise, or when the wording names no Grayscale document.
+    static func reworded(_ error: Error, in doc: RasterDocument?) -> Error {
+        guard doc?.isDuotone == true else { return error }
+        let message = error.localizedDescription
+        let worded = reworded(message)
+        guard worded != message else { return error }
+        let nsError = error as NSError
+        var userInfo = nsError.userInfo
+        userInfo[NSLocalizedDescriptionKey] = worded
+        return NSError(domain: nsError.domain, code: nsError.code, userInfo: userInfo)
+    }
+
+    /// `convert_precision`'s answer on a Duotone document for a mode its handler does not take:
+    /// only 16 → 8 bits converts in Duotone (the inks kept).
+    static let precisionModeRefusal = "A Duotone document converts from 16 to 8 bits per channel "
+        + "with mode gray8 (Image ▸ Mode ▸ 8 Bits/Channel), keeping its inks; 16 Bits/Channel from "
+        + "8 bits and 32 Bits/Channel are not available in Duotone, and convert_mode converts it "
+        + "to RGB."
+
     /// The Channels panel's name for a Duotone document's one channel: its type (Monotone,
     /// Duotone, Tritone or Quadtone).
     static func channelName(_ doc: RasterDocument) -> String {

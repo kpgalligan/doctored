@@ -206,11 +206,11 @@ extension AgentServer {
             "source": source,
         ]
         if wantMask { info["mask_out_of_gamut"] = maskCount }
-        let data = try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys])
+        let text = try AgentJSON.string(info)
         return try callResult(
             content: [
                 ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"],
-                ["type": "text", "text": String(decoding: data, as: UTF8.self)],
+                ["type": "text", "text": text],
             ], isError: false)
     }
 

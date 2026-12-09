@@ -106,15 +106,14 @@ extension AgentServer {
     /// 12E-2: a typed adjustment lands at the slot `position` names relative
     /// to `anchor` (the ACTIVE entry when the caller named none), not only at
     /// the top of the stack — the core owns the rule
-    /// (`core/src/layer_insert.rs`) and `requireTopInsertion` is gone.
+    /// (`core/src/layer_insert.rs`) and `requireTopInsertion` is gone. `index`
+    /// nil adds a layer ("New <op> Layer"), otherwise edits layer `index`
+    /// ("Edit <op> Layer"): the 8-bit names.
     func precisionAdjustment(_ document: ImageDocument, op: AdjustmentLayerOp,
-                             params: [String: Any], index: Int?, destructive: Bool,
+                             params: [String: Any], index: Int?,
                              name: String? = nil, anchor: Int? = nil,
                              position: LayerInsertPosition = .above) throws -> String {
         let capture = try PrecisionEditorCapture(document)
-        if destructive, let index {
-            return try selectedPrecisionFilter(document, filter: op.rawValue, params: params, index: index, target: .layer)
-        }
         let target = anchor ?? capture.layer
         var landing = 0
         if index == nil {
@@ -125,7 +124,7 @@ extension AgentServer {
         }
         let adjustment = try PrecisionAdjustment(op: op, params: params)
         let operation: PrecisionCapturedEdit.Operation
-        if let index { operation = destructive ? .apply(index: index, adjustment: adjustment) : .set(index: index, adjustment: adjustment) }
+        if let index { operation = .set(index: index, adjustment: adjustment) }
         else {
             operation = .add(name: name ?? op.displayName, adjustment: adjustment, opacity: 1,
                              anchor: target, position: position)
@@ -144,7 +143,8 @@ extension AgentServer {
             result = try PrecisionPixelEdit(added,
                 command: .setMask(layer: landing, width: data.width, height: data.height), input: data).run()
         }
-        let changed = try capture.publish(result, to: document, name: "\(op.displayName) (16-bit)")
+        let changed = try capture.publish(result, to: document,
+            name: index == nil ? "New \(op.displayName) Layer" : "Edit \(op.displayName) Layer")
         if index == nil, changed { document.activeLayerIndex = min(landing, document.doc.layerCount - 1) }
         var reply: [String: Any] = [
             "ok": true, "changed": changed, "layer": index ?? document.activeLayerIndex,

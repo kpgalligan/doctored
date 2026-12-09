@@ -428,17 +428,23 @@ final class PrecisionAdjustmentSession {
             let meta = AdjustmentLayerPayload(op: op, params: params).json() ?? ""
             let record: [ActionStep]
             let index: Int?
+            // The History step, the 8-bit menu's for the same edit.
+            let name: String
             switch mode {
-            case .destructive: record = SelectedAdjustment.record(filter: op.rawValue, params: params); index = nil
+            case .destructive:
+                record = SelectedAdjustment.record(filter: op.rawValue, params: params); index = nil
+                name = op.displayName
             case .create:
                 record = .addAdjustmentLayer(
                     meta: meta, name: capture.facade.unusedLayerName(op.displayName),
                     position: capture.facade.newEntryPosition(active: capture.layer))
                 index = landing
+                name = "New \(op.displayName) Layer"
             case .edit(let layer, _):
                 record = .editAdjustmentLayer(meta: meta, layer: capture.facade.layerRef(layer)); index = layer
+                name = "Edit \(op.displayName) Layer"
             }
-            if try capture.publish(result, to: document, name: op.displayName, record: record), let index { onCommitted?(index) }
+            if try capture.publish(result, to: document, name: name, record: record), let index { onCommitted?(index) }
         } catch { document.presentError(error) }
     }
 

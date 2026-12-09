@@ -1599,6 +1599,36 @@ footer case reads the Channels panel's `channelCountLabel` by `Mirror`: hidden w
 channel, "1 alpha channel", "2 alpha channels", "3 extra channels" with a spot channel among them,
 "1 extra channel" for a spot channel alone, and hidden on CMYK. No event and no window on screen.
 
+"selection history names" (`agent_history_names.swift`) reads each step's History name
+(`undoActionName`, from an emptied undo stack) on 96 × 72 fixtures at 8 and 16 bits:
+`select_rect` "Selection"; `modify_selection` invert "Invert Selection", feather "Feather
+Selection", and grow, shrink, smooth and border "Modify Selection", each from a fresh rectangle;
+`load_selection` from layer 0's transparency "Load Selection"; at 8 bits `calculations` with
+`result: "selection"` "Calculations Selection"; at 16 bits Select ▸ Modify ▸ Expand…'s and
+Feather…'s native sheets (radius 4 typed into `nativeSelection.radius`, Apply) "Modify Selection"
+and "Feather Selection". Every expected name is a literal in the file.
+
+"adjustment history names" (`agent_history_names.swift`) requires `add_adjustment_layer` levels,
+`edit_adjustment_layer` on it and `apply_filter` levels on layer 0 to record "New Levels Layer",
+"Edit Levels Layer" and "Levels" at 8 and 16 bits alike, and at 16 bits Layer ▸ New Adjustment Layer
+▸ Invert to record "New Invert Layer" and a `PrecisionAdjustmentSession`'s Levels commit "Edit
+Levels Layer" in edit mode, "New Levels Layer" in create mode and "Levels" destructively.
+
+"duotone handler wording" (`duotone_wording.swift`) opens the Duotone 8 and Grayscale 8 rows of
+`status_mode.swift` and runs calls the gate admits into their handlers and the core:
+`convert_precision` mode rgba8, `apply_image` `source_plane` red and `set_layer_style` with a Blend
+If range on the red channel, then Edit ▸ Paste Layer Style of that style (its presented error read
+from `AutomationAlerts.recorded`). On Duotone each error names Duotone and not "Grayscale
+document"; on Grayscale each names "Grayscale document". The copied style is restored.
+
+"agent result numbers" (`result_numbers.swift`) requires `add_adjustment_layer` bcs with contrast
+0.15 to echo `"contrast":0.15` and `crop` at 3.875° `"angle":3.88`; `jsonResult` of a fixed object
+(Bools, integers up to `Int64.max` and `UInt64.max`, 2.0, −3.0, 1e-7, 1e20, an `NSDecimalNumber`
+0.15, `NSNull`, a nil Optional, nested arrays and objects, a string with a quote, a backslash, a
+newline, U+0001, `/` and é) to parse back equal to JSONSerialization's own round trip, its Bools
+`CFBoolean` and its keys in sorted order, writing `2`, `0.15` and `"/"`; a `Float` 0.15 to write
+`{"float":0.15}`; and `AgentJSON.string` to throw for NaN, +∞ and −∞.
+
 "status tool key" (`status_mode.swift`) selects Dodge / Burn and then the Brush on a 64 × 48
 fixture and requires the status bar's `status-tool` segment to read the literal "Dodge / Burn
 (O)" and "Brush (B)", the name with its key in parentheses, so O never reads as a zero; it

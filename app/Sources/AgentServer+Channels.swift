@@ -304,8 +304,8 @@ extension AgentServer {
     // MARK: - Selections
 
     /// Loads a channel, a layer's transparency or mask, or a colour plane
-    /// as the selection. Selections are view state: no undo step, no dirty
-    /// flag. An all-zero source deselects and reports `selection_empty`
+    /// as the selection: one "Load Selection" undo step, as the menu's, and no
+    /// dirty flag. An all-zero source deselects and reports `selection_empty`
     /// rather than erroring. Also the twin of Select ▸ Portrait Matte:
     /// `from:"channel"` with the matte's channel name.
     func loadSelection(_ a: [String: Any]) throws -> String {
@@ -323,7 +323,7 @@ extension AgentServer {
         if boolArg(a, "invert") == true {
             plane = PlaneAlgebra.inverted(plane)
         }
-        return try applyPlaneSelection(document, plane, mode: mode)
+        return try applyPlaneSelection(document, plane, mode: mode, actionName: "Load Selection")
     }
 
     /// Writes the current selection into a NEW channel (`name`) or combines
@@ -533,7 +533,8 @@ extension AgentServer {
             // all-zero result deselects instead of erroring.
             return try applyPlaneSelection(
                 document, plane, mode: .replace,
-                extra: ["action": "Calculations", "result": "selection", "applied": applied])
+                extra: ["action": "Calculations", "result": "selection", "applied": applied],
+                actionName: "Calculations Selection")
         case .newChannel:
             let name = parameters.name
             let width = doc.width

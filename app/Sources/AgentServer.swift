@@ -125,10 +125,10 @@ final class AgentServer {
             return result
         } catch let error as ToolError {
             lastToolErrorKind = error.kind
-            return errorResult(error.message)
+            return errorResult(duotoneWorded(error.message, tool: tool, arguments: arguments))
         } catch {
             lastToolErrorKind = nil
-            return errorResult(error.localizedDescription)
+            return errorResult(duotoneWorded(error.localizedDescription, tool: tool, arguments: arguments))
         }
     }
 
@@ -1351,8 +1351,7 @@ final class AgentServer {
         let placement = try insertionArguments(a, document: document)
         if document.doc.isHighDepth {
             return try precisionAdjustment(document, op: op, params: params, index: nil,
-                destructive: false, name: name, anchor: placement.anchor,
-                position: placement.position)
+                name: name, anchor: placement.anchor, position: placement.position)
         }
         let below = placement.anchor
         let selection = selectionMask(document)
@@ -1425,7 +1424,7 @@ final class AgentServer {
         guard let meta = AdjustmentLayerPayload(op: op, params: params).json() else {
             throw ToolError(message: "Could not encode the adjustment parameters")
         }
-        if doc.isHighDepth { return try precisionAdjustment(document, op: op, params: params, index: index, destructive: false) }
+        if doc.isHighDepth { return try precisionAdjustment(document, op: op, params: params, index: index) }
         try performGroupedEdit(document, "Edit \(op.displayName) Layer") {
             $0.withLayerMeta(index, meta)
         }
@@ -1809,19 +1808,19 @@ final class AgentServer {
     /// applySelection, which throws on one.
     func setCombined(
         _ editorVC: EditorViewController, _ selection: CanvasSelection?,
-        extra: [String: Any] = [:]
+        extra: [String: Any] = [:], actionName: String = "Selection"
     ) throws -> String {
         // The tool's own keys never overwrite the shared ones, so a caller
         // cannot disguise a failure as an "ok".
         guard let selection = selection else {
-            editorVC.agentSetSelection(nil)
+            editorVC.agentSetSelection(nil, actionName: actionName)
             return try jsonResult(
                 extra.merging([
                     "ok": true, "selection_empty": true,
                     "note": "The resulting selection is empty; the selection was cleared.",
                 ]) { _, shared in shared })
         }
-        editorVC.agentSetSelection(selection)
+        editorVC.agentSetSelection(selection, actionName: actionName)
         let b = selection.bounds
         return try jsonResult(
             extra.merging([
@@ -1922,19 +1921,19 @@ final class AgentServer {
             }
             return min(radius, 250)
         }
+        let operation = try requiredString(a, "operation")
         if document.doc?.isHighDepth == true || selection.hasNativeCoverage {
             let capture = try SelectionCapture(document: document, needsSource: false)
-            let operation = try requiredString(a, "operation")
             guard ["invert", "feather", "grow", "shrink", "smooth", "border"].contains(operation) else { throw ToolError(message: "Unknown selection operation.") }
             let value = operation == "invert" ? 0 : operation == "border" ? (doubleArg(a, "width") ?? .nan) : (doubleArg(a, "radius") ?? .nan)
             guard value.isFinite, (0...250).contains(value) else { throw ToolError(message: "Selection radius or width must be between 0 and 250 pixels.") }
             let result = try selection.nativeModified(operation, radius: value)
             try capture.requireCurrent(in: document)
-            document.setCanvasSelection(result, actionName: "Modify Selection")
+            document.setCanvasSelection(result, actionName: SelectionMorph.historyName(for: operation))
             return try jsonResult(selectionHistorySummary(document))
         }
         let modified: CanvasSelection?
-        switch try requiredString(a, "operation") {
+        switch operation {
         case "invert":
             modified = selection.inverted()
         case "feather":
@@ -1955,7 +1954,7 @@ final class AgentServer {
                 message: "operation must be \"invert\", \"feather\", \"grow\", \"shrink\", "
                     + "\"border\", or \"smooth\" (got \"\(other)\")")
         }
-        return try setCombined(editorVC, modified)
+        return try setCombined(editorVC, modified, actionName: SelectionMorph.historyName(for: operation))
     }
 
     private func fill(_ a: [String: Any]) throws -> String {
@@ -2250,10 +2249,7 @@ final class AgentServer {
     }
 
     func jsonResult(_ object: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: object)
-        return try callResult(
-            content: [["type": "text", "text": String(decoding: data, as: UTF8.self)]],
-            isError: false)
+        try callResult(content: [["type": "text", "text": AgentJSON.string(object)]], isError: false)
     }
 
     func errorResult(_ message: String) -> String {

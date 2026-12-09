@@ -90,6 +90,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+Registry.swift` — `ToolHandler`, `ToolFacts`, `handlerTables` and `factTables` (one each per file), the merged `handlers` / `toolFacts`, and the start check: on a failure, exit 1.
 - `AgentPathGuard.swift` — every MCP/Assistant file argument (`toolPaths`) is resolved and refused in sensitive folders before `execute` runs it; the start check fails an undeclared one.
 - `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool` for a name with no handler, and a `list_*`/`find_*` argument its schema does not declare.
+- `AgentJSON.swift` — `AgentJSON.string`, the tool result's JSON text (`jsonResult` and the image replies): keys sorted, shortest round-trip decimals; throws on NaN and ±∞.
 - `AgentServer+CoreToolFacts.swift` — `coreToolFacts`, the facts table for `coreHandlers`' tools (AgentServer.swift is frozen).
 - `AgentCatalog.swift` — `catalogJSON` (the MCP tool catalog in tool order), the shared `CatalogSchema`, `tool`, `layerList` and `adjustmentOps`; area builders in `AgentCatalog+<Area>.swift`.
 - `AgentCatalog+Document.swift` — `documentCatalog`: open, inspect, render, sample, colour profile, resolution and metadata tools.
@@ -701,13 +702,13 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+ColorTable.swift` — Image ▸ Mode ▸ Color Table… (`showColorTable:`), its commit and validation.
 - `AgentServer+IndexedColorTable.swift` — `get_color_table` / `set_color_table` handlers and facts (`.act` path read/write).
 - `AgentCatalog+Indexed.swift` — `annotateIndexedCatalog` (`convert_mode` options, edit, select, channel, retouch, render notes), export notes; `indexedColorTableCatalog`.
-- `DuotoneDocument.swift` — `isDuotone`, the gate (tools, `disabledTools`, filters, `refuses(selector:)`, `turnsProofingOff`), `saveRefusal`, `exportNote`, `display`, `thumbnail`.
+- `DuotoneDocument.swift` — `isDuotone`, the gate (`disabledTools`, filters, `refuses(selector:)`, `turnsProofingOff`), `reworded`, `precisionModeRefusal`, `saveRefusal`, `exportNote`, `display`.
 - `DuotoneOptions.swift` — `DuotoneInk`, `DuotoneOptions` (the core's JSON, `monotoneBlack`, overprint keys), `DuotoneEdit` (one undo step).
 - `DuotoneSheetController.swift` — Mode ▸ Duotone…'s sheet (Type, per ink name, D50 L*a*b*, swatch, Curve…; Overprint Colors…; .ado Load…/Save…; Preview).
 - `DuotonePreview.swift` — the Duotone Options sheet's canvas preview (candidate inks, preview lease, `PreviewRenderer`).
 - `DuotoneInkSheets.swift` — the Duotone Curve (13 fields) and Overprint Colors (L*a*b* or Default per combination) sub-sheets.
 - `EditorViewController+DuotoneMode.swift` — `convertToDuotoneMode:`, its commit; `duotonePlan`, the render routes, `duotoneToGray`, `duotoneToBitmap`.
-- `AgentServer+Duotone.swift` — `get_duotone` / `set_duotone` handlers and facts, `convert_mode`'s duotone route and Duotone → gray's argument checks.
+- `AgentServer+Duotone.swift` — `get_duotone` / `set_duotone` handlers and facts, `convert_mode`'s duotone route and Duotone → gray's argument checks, `duotoneWorded` (execute's errors).
 - `AgentCatalog+Duotone.swift` — `duotoneCatalog`, `annotateDuotoneCatalog` (`convert_mode` duotone with inks/overprints, document/save/export notes).
 - `BitmapDocument.swift` — `isBitmap`, the gate (tools, selectors, refusal tiers), `keptFormats`/`saveLosses`/`grayRouteLoss`, MCP options, `sizeRatio`.
 - `BitmapModeSheetController.swift` — Mode ▸ Bitmap…'s sheet (Output, Method, Halftone rows, Cell size and caution, Pattern) and `BitmapToGraySheetController` (Size Ratio).

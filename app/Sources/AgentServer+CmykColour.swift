@@ -121,13 +121,13 @@ extension AgentServer {
               let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
         else { throw ToolError(message: "PNG encoding failed") }
         let plan = ((try? precision.descriptor()) ?? [:])["cmyk_clip_display_scratch_bytes"] ?? NSNull()
-        let data = try JSONSerialization.data(withJSONObject: [
+        let text = try AgentJSON.string([
             "clipping": mode, "width": image.width, "height": image.height,
             "working_memory_plan_bytes": plan,
-        ], options: [.sortedKeys])
+        ])
         return try callResult(content: [
             ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"],
-            ["type": "text", "text": String(decoding: data, as: UTF8.self)],
+            ["type": "text", "text": text],
         ], isError: false)
     }
 
@@ -357,11 +357,11 @@ extension AgentServer {
             "gamut_warning": warning, "source": "cmyk",
             "working_memory_plan_bytes": plan,
         ]
-        let data = try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys])
+        let text = try AgentJSON.string(info)
         return try callResult(
             content: [
                 ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"],
-                ["type": "text", "text": String(decoding: data, as: UTF8.self)],
+                ["type": "text", "text": text],
             ], isError: false)
     }
 

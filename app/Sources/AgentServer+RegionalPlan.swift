@@ -18,8 +18,7 @@ extension AgentServer {
         var plan = try doc.renderRegionPlan(
             region, maxOutputBytes: RasterResources.shared.workingLimit)
         plan.removeValue(forKey: "layers")
-        let data = try JSONSerialization.data(
-            withJSONObject: ["regional_plan": plan], options: [.sortedKeys])
-        return ["type": "text", "text": String(decoding: data, as: UTF8.self)]
+        let text = try AgentJSON.string(["regional_plan": plan])
+        return ["type": "text", "text": text]
     }
 }

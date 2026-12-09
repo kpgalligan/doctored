@@ -278,7 +278,7 @@ extension AgentServer {
 
     private func rawInspectionResult(_ inspection: RawInspection, report: [String: Any]) throws -> String {
         defer { withExtendedLifetime(inspection.payload) {} }
-        let text = String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), as: UTF8.self)
+        let text = try AgentJSON.string(report)
         return try callResult(content: [
             ["type": "image", "data": inspection.before.base64EncodedString(), "mimeType": "image/png"],
             ["type": "image", "data": inspection.after.base64EncodedString(), "mimeType": "image/png"],

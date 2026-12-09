@@ -109,7 +109,7 @@ extension AgentServer {
         var report = review.report
         report["source_width"] = after.width; report["source_height"] = after.height
         report["preview_max_dimension"] = 1600
-        let text = String(decoding: try JSONSerialization.data(withJSONObject: report, options: .sortedKeys), as: UTF8.self)
+        let text = try AgentJSON.string(report)
         return try callResult(content: images.map { ["type": "image", "data": $0.base64EncodedString(), "mimeType": "image/png"] }
             + [["type": "text", "text": text]], isError: false)
     }
