@@ -16,7 +16,7 @@ left and, on the right, an After that is brighter and much warmer, the white cur
 Split is chosen among After, Before and Split above the preview, beside Fit, 100% and Clipping. The
 controls column is scrolled to the tone controls: Exposure +0.70 EV, White balance Custom with
 Temperature 5600 K and Tint 12, then Tone curve, Shadows, Local contrast, Sharpness, Detail,
-Luminance noise and Colour noise, followed by the Presence and Grain groups, Enable Profile
-Corrections and Recover clipped highlights. Under the preview are the X and Y position sliders, an
+Luminance noise and Colour noise, followed by the Presence and Grain groups, Enable profile
+corrections and Recover clipped highlights. Under the preview are the X and Y position sliders, an
 RGB histogram and the status line Native 16-bit preview ready; Reset, Cancel and Open run along the
 bottom.

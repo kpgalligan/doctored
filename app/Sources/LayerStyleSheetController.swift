@@ -39,11 +39,20 @@ final class LayerStyleSheetController: NSViewController {
         case effect(LayerStyleEffectKind, Int)
     }
 
-    /// 640 pt: the checklist (176) + 16 + the pane host (404) inside the
-    /// builder's 22 pt insets — every pane grid (106 + 12 + 180 + 12 + 52 =
-    /// 362) fits with room for a merged checkbox title.
-    private static let cardWidth: CGFloat = 640
+    /// A legacy scroller's width. The pane host keeps it beside the pane, so a
+    /// pane that scrolls lays out at `paneWidth` whatever scroller the system
+    /// shows: a classic one, which follows the scroll-bar setting and the
+    /// pointing devices attached, would otherwise take its width out of the
+    /// pane and cut the contour rows' "Anti-aliased" short.
+    private static let scrollerGutter: CGFloat =
+        NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    /// 640 pt plus the scroller gutter: the checklist (176) + 16 + the pane
+    /// host (404 + the gutter) inside the builder's 22 pt insets — every pane
+    /// grid (106 + 12 + 180 + 12 + 52 = 362) fits with room for a merged
+    /// checkbox title.
+    private static let cardWidth: CGFloat = 640 + scrollerGutter
     private static let listWidth: CGFloat = 176
+    /// The pane's layout width; the pane host is this plus `scrollerGutter`.
     private static let paneWidth: CGFloat = 404
     /// The floor that keeps the short panes at one height (tall enough for the
     /// nine-row Drop Shadow pane); the pane host is otherwise its pane's
@@ -199,11 +208,11 @@ final class LayerStyleSheetController: NSViewController {
         paneDocument.translatesAutoresizingMaskIntoConstraints = false
         paneScroll.documentView = paneDocument
         NSLayoutConstraint.activate([
-            paneScroll.widthAnchor.constraint(equalToConstant: Self.paneWidth),
+            paneScroll.widthAnchor.constraint(equalToConstant: Self.paneWidth + Self.scrollerGutter),
             paneHeight,
             paneDocument.topAnchor.constraint(equalTo: paneScroll.contentView.topAnchor),
             paneDocument.leadingAnchor.constraint(equalTo: paneScroll.contentView.leadingAnchor),
-            paneDocument.trailingAnchor.constraint(equalTo: paneScroll.contentView.trailingAnchor),
+            paneDocument.widthAnchor.constraint(equalToConstant: Self.paneWidth),
         ])
 
         let right = NSStackView(views: [instanceBar, paneScroll])

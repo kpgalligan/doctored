@@ -11,7 +11,7 @@ rows, the geometry and the bounds are fixed in `main.swift`'s header.
 `--before <reach.json>` checks the pass rule against that earlier run (the
 HEAD baseline) and exits 1 when it fails. The rule is the controller's
 ruling 2 (its pass rule is ruling 1's):
-  - zero false accepts, with Geometric Distortion off and on;
+  - zero false accepts, with Geometric distortion off and on;
   - no record is a WRONG ACCEPT (an answer past its bound), including every
     row that was one before;
   - every plain row that registered before still registers within its bound;
@@ -29,7 +29,7 @@ now, so every row is judged by the standard rule:
     gave the feature step no estimate. A frame under 512 px is now detected on
     its 2x upsampled level first, so they answer and pass the lens rule.
   - B-20-30-lens (306 x 204, a lens departure of 0.70 px at its inliers) was a
-    named WRONG ACCEPT, 8.76 px with Geometric Distortion off. On the
+    named WRONG ACCEPT, 8.76 px with Geometric distortion off. On the
     upsampled level its inliers reach toward the frame's edge and depart
     1.42 px, so it refuses with the lens sentence.
 The structures stay, empty, for a later named exception.
@@ -49,7 +49,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-LENS_REASON = "the frames carry lens distortion; turn on Geometric Distortion"
+LENS_REASON = "the frames carry lens distortion; turn on Geometric distortion"
 # Named residuals: row id -> the pinned worst error, px (docstring; none now).
 RESIDUALS = {}
 # Rows the feature step gives no estimate (docstring; none now).

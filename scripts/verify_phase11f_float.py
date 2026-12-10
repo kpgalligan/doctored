@@ -649,7 +649,7 @@ tolerance is widened after the fact.
   `sponge_stroke target: mask`, `add_adjustment_layer op: invert` and `op:
   shadows_highlights`. (p) every pixel edit of (a)–(g) and (n) undoes in one
   `undo`, bit for bit.
-- **F47 Select and Mask, Enhance Edge, the Magnetic Lasso, Dehaze and the
+- **F47 Select and Mask, Enhance edge, the Magnetic Lasso, Dehaze and the
   Develop Filter's Highlights, Shadows, Vibrance and Saturation at 32
   bits.** MCP only; fixed here before the run. The SQUARE picture
   is a 64 × 48 RGBA f32 TIFF this drive writes with the system sRGB profile:
@@ -6455,7 +6455,7 @@ F47_DEEP = (20, 16)                 # inside the square, outside the inset: 8.0
 F47_TRACE = [[16, 12], [32, 11], [48, 12], [49, 24], [48, 36], [32, 37], [16, 36], [15, 24]]
 F47_RECT = (18, 14, 26, 18)         # the selection Select and Mask refines
 F47_BRUSH = [{'mode': 'add', 'radius': 3, 'points': [[16, 24], [16, 30]]}]
-F47_DECONTAMINATE = "Select and Mask's Decontaminate Colors" + F37_UNAVAILABLE
+F47_DECONTAMINATE = "Select and Mask's Decontaminate colors" + F37_UNAVAILABLE
 F47_FILTER_SIZE = (96, 48)
 F47_BANDS = [0.25, 0.999, 1.0, 2.0, 8.0, -0.25]   # the top half's grey bands, 16 px each
 F47_FILTERS = [
@@ -6478,7 +6478,7 @@ F47_REFUSED = [
     'Convert to Profile with absolute colorimetric intent, black-point compensation or '
     'preserve-appearance adjustments',
     'Apply Image',
-    "Select and Mask's Decontaminate Colors",
+    "Select and Mask's Decontaminate colors",
     "automatic tone correction (Auto Tone, Auto Contrast, Auto Color and the Levels dialog's Auto "
     'buttons)',
 ]
@@ -6519,7 +6519,7 @@ def f47_pictures():
 
 
 def gate_f47(app, folder, report):
-    """Select and Mask, Enhance Edge, the Magnetic Lasso, Dehaze
+    """Select and Mask, Enhance edge, the Magnetic Lasso, Dehaze
     and the Develop Filter's Highlights, Shadows, Vibrance and Saturation on
     a float document, and the operator table's last rows."""
     icc = SYSTEM_SRGB.read_bytes()
@@ -6687,7 +6687,7 @@ def gate_f47(app, folder, report):
     detail['levels_auto_refuses'] = dict(text=refused, unchanged=unchanged)
 
     detail['rows'] = rows
-    record(report, 'F47 Select and Mask, Enhance Edge, the Magnetic Lasso, Dehaze and the Camera '
+    record(report, 'F47 Select and Mask, Enhance edge, the Magnetic Lasso, Dehaze and the Camera '
                    'Raw tone and colour controls run on a float document', all(rows.values()),
            detail)
 

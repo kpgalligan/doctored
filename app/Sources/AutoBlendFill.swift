@@ -26,7 +26,7 @@ enum AutoBlendFill {
     /// The whole call's refusal when the fill cannot run: the core's own sentence, then the way
     /// out (the sentences of the fill's caps advise selecting less, which a panorama cannot do).
     static func refusalMessage(_ core: String) -> String {
-        "Content-Aware Fill Transparent Areas could not fill the transparent area: \(core) "
+        "Content-Aware Fill transparent areas could not fill the transparent area: \(core) "
             + "Turn it off to blend without the fill."
     }
 

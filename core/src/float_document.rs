@@ -771,7 +771,7 @@ pub(crate) fn blend_refusal(mode: BlendMode) -> String {
 /// The refused rows the per-layer walk names directly. They are
 /// constants so the sentence a document carries and the row a host reads are
 /// literally the same string, whatever order the table is written in.
-const REFUSED_DECONTAMINATE: &str = "Select and Mask's Decontaminate Colors";
+const REFUSED_DECONTAMINATE: &str = "Select and Mask's Decontaminate colors";
 /// The three adjustments refused by decision (decision A): the
 /// operator each refusal sentence names (`adjust_float`) and its table row.
 pub(crate) const REFUSED_INVERT: &str = "the invert adjustment";

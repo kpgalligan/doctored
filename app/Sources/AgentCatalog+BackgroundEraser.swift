@@ -68,7 +68,7 @@ extension AgentServer {
                                  "description": "On a CMYK document, the swatch's ink exactly: "
                                      + "C, M, Y, K in percent 0–100."],
                   "protect_color": ["type": "string",
-                                    "description": "Protect Foreground: a colour (\(hex)) whose "
+                                    "description": "Protect foreground: a colour (\(hex)) whose "
                                         + "like pixels are never erased."],
                   "protect_ink": ["type": "array", "items": ["type": "number"],
                                   "description": "On a CMYK document, the protected ink exactly: "

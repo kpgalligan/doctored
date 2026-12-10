@@ -40,7 +40,7 @@ use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
 
 /// The feature name the refusals carry.
-pub(crate) const NAME: &str = "Geometric Distortion";
+pub(crate) const NAME: &str = "Geometric distortion";
 
 /// A parsed `fit_distortion` request: each layer, its anchor and its map, in
 /// the request's order.

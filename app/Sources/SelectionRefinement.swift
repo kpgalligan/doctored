@@ -44,7 +44,7 @@ struct SelectionRefinementParameters {
             throw DoctoredCoreError(message: "Edge Detection Radius must be 0–64 px.")
         }
         guard decontaminateAmount.isFinite, (0...1).contains(decontaminateAmount) else {
-            throw DoctoredCoreError(message: "Decontaminate Colors Amount must be 0–100%.")
+            throw DoctoredCoreError(message: "Decontaminate colors Amount must be 0–100%.")
         }
         try RefineEdgeStroke.validate(brush)
         return self
@@ -54,7 +54,7 @@ struct SelectionRefinementParameters {
     func validated(for output: SelectionRefinementOutput) throws -> Self {
         let checked = try validated()
         guard !decontaminate || output.createsLayer else {
-            throw DoctoredCoreError(message: "Decontaminate Colors changes pixel colours; choose output new_layer or new_layer_with_mask.")
+            throw DoctoredCoreError(message: "Decontaminate colors changes pixel colours; choose output new_layer or new_layer_with_mask.")
         }
         return checked
     }

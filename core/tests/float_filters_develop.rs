@@ -521,7 +521,7 @@ fn presence_and_the_develop_filter_filter_have_no_refused_row() {
     for gone in ["Dehaze", "Develop Filter", "edge stage", "the Sponge"] {
         assert!(!refused.iter().any(|row| row.contains(gone)), "{gone}");
     }
-    assert!(refused.contains(&"Select and Mask's Decontaminate Colors"));
+    assert!(refused.contains(&"Select and Mask's Decontaminate colors"));
     assert!(!refused.iter().any(|row| row.contains("display-encoded")));
     let admitted = table["admitted"].as_array().unwrap();
     assert!(admitted.contains(&json!("red_eye")));

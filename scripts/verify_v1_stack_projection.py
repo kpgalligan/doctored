@@ -2,7 +2,7 @@
 """MCP drive for `auto_align_layers` with `projection`
 "cylindrical" and "spherical" (Edit > Auto-Align Layers... > Cylindrical,
 Spherical), its lens corrections, and Collage and Reposition with Geometric
-Distortion (PLANAR below), end to end, on take2's geometry
+distortion (PLANAR below), end to end, on take2's geometry
 (`~/devel/doctored-fixtures/photoshop/panorama-564/take2`: Cylindrical
 974 x 399, Spherical 974 x 385, the layers at x 0, 209 and 419) with the yaw
 step halved. Take2's 20-degree steps shift a frame about 36% of its width,
@@ -83,15 +83,15 @@ noise returns dy -291 against a truth of about 0, and no layer registers,
 with or without `vignette`; photographs register at 2-10 % falloff as at
 none, but at +-10 degrees of yaw they register erratically even at a = 0. A
 pure shift of a photograph registers, but has no lens for the sphere (the
-focal refusal) and Reposition ignores Vignette Removal, so the falloff's
+focal refusal) and Reposition ignores Vignette removal, so the falloff's
 removal is judged in the core (`core/tests/geometry_align_vignette.rs`: a
 -0.4000 at 8, 16 and float, take2's rings within 0.014). The `vig-` views
 stay for the refusals.
 - REFUSED with no history step: `sampler: "lanczos"` with perspective and
   vignette ("sampler must be bicubic with vignette true.") on the `vig-`
   views, and `auto` with vignette on the identical-layers pair
-  (`focalRefusal`'s vignette sentence, "Turn off Vignette Removal"). Collage
-  and Reposition no longer refuse it: they ignore Vignette Removal
+  (`focalRefusal`'s vignette sentence, "Turn off Vignette removal"). Collage
+  and Reposition no longer refuse it: they ignore Vignette removal
   (AVAILABILITY below).
 
 GEOMETRIC DISTORTION and take3's lens availability
@@ -136,14 +136,14 @@ before measuring and never widened:
 - REFUSED with no history step: `sampler: "lanczos"` with perspective and
   distortion, and with reposition and distortion ("sampler must be bicubic
   with distortion true."), `auto` with distortion on the identical-layers
-  pair ("Turn off Geometric Distortion to align them with Perspective."),
+  pair ("Turn off Geometric distortion to align them with Perspective."),
   `reposition` with distortion on a position-locked reference ("cannot move
-  because of a position lock. Geometric Distortion corrects every layer, the
+  because of a position lock. Geometric distortion corrects every layer, the
   reference too: unlock it first."), and `reposition` with distortion on the
-  identical-layers pair (`AutoAlign.planarStillMessage`, "Geometric Distortion
+  identical-layers pair (`AutoAlign.planarStillMessage`, "Geometric distortion
   needs a layer that moves against the reference...").
 
-PLANAR: Collage and Reposition with Geometric Distortion,
+PLANAR: Collage and Reposition with Geometric distortion,
 on the committed CC0 photograph
 `core/tests/fixtures/registration_photo/sky.jpg` (2048 x 1366; source in the
 folder's `provenance.json`), converted to PNG by `/usr/bin/sips` into
@@ -591,7 +591,7 @@ def vignette_refusals(app, paths, vignetted):
     twin = load(app, [paths[1], paths[1]])['document']['id']
     start = cursor(app, twin)
     seen['identical'] = app.refused(
-        'auto_align_layers', 'onto a sphere. Turn off Vignette Removal to align them with '
+        'auto_align_layers', 'onto a sphere. Turn off Vignette removal to align them with '
         'Perspective. Nothing was changed.', document_id=twin, layers=[0, 1],
         projection='auto', vignette=True)
     assert cursor(app, twin) == start, 'a refusal leaves no history step'
@@ -673,7 +673,7 @@ def distortion_case(app, paths, picture, projection, depth, vignette=False):
 
 
 def availability_case(app, paths):
-    """Collage and Reposition ignore Vignette Removal (take3): the call with it
+    """Collage and Reposition ignore Vignette removal (take3): the call with it
     is the call without it."""
     seen = {}
     for projection in ('collage', 'reposition'):
@@ -714,7 +714,7 @@ def distortion_refusals(app, paths):
     app.call('set_layer_lock', document_id=document, layer=0, locks=['position'])
     start = cursor(app, document)
     seen['locked reference'] = app.refused(
-        'auto_align_layers', 'cannot move because of a position lock. Geometric Distortion '
+        'auto_align_layers', 'cannot move because of a position lock. Geometric distortion '
         'corrects every layer, the reference too: unlock it first.',
         document_id=document, layers=[0, 1, 2], projection='reposition', distortion=True)
     assert cursor(app, document) == start, 'a refusal leaves no history step'
@@ -722,7 +722,7 @@ def distortion_refusals(app, paths):
     twin = load(app, [paths[1], paths[1]])['document']['id']
     start = cursor(app, twin)
     seen['identical'] = app.refused(
-        'auto_align_layers', 'onto a sphere. Turn off Geometric Distortion to align them with '
+        'auto_align_layers', 'onto a sphere. Turn off Geometric distortion to align them with '
         'Perspective. Nothing was changed.', document_id=twin, layers=[0, 1],
         projection='auto', distortion=True)
     assert cursor(app, twin) == start, 'a refusal leaves no history step'
@@ -901,8 +901,8 @@ PLANAR_SETS = {
     'reposition': ((0.0, 0.0, 0.0), (55.0, 12.0, 0.0), (-50.0, -14.0, 0.0)),
     'collage': ((0.0, 0.0, 0.0), (55.0, 12.0, 0.5), (-50.0, -14.0, -0.5)),
 }
-PLANAR_STILL = ('Geometric Distortion needs a layer that moves against the reference; none does '
-                'here, so the overlaps say nothing about the lens. Turn off Geometric Distortion '
+PLANAR_STILL = ('Geometric distortion needs a layer that moves against the reference; none does '
+                'here, so the overlaps say nothing about the lens. Turn off Geometric distortion '
                 'to align them. Nothing was changed.')
 
 

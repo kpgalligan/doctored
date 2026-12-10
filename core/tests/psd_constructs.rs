@@ -885,4 +885,9 @@ fn the_rasterize_loss_is_per_layer_and_group_clipping_is_no_longer_a_limitation(
         limitations.contains("Layer styles are rasterized into their layer's pixels"),
         "{limitations}"
     );
+    // The checkbox's label as the Blending Options pane writes it, sentence style.
+    assert!(
+        limitations.contains("Knockout and Blend interior effects as group are written"),
+        "{limitations}"
+    );
 }

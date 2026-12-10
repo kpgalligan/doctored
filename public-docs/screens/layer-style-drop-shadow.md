@@ -16,6 +16,6 @@ The Layer Style dialog on a shape layer with two drop shadows. In the list down 
 checked Drop Shadow rows sit at the bottom, and the upper one, the top shadow of the two, is
 selected. Above the pane, the Instance bar holds up and down arrows and a trash button for moving
 or removing the selected shadow. The pane shows Blend Mode Multiply, a black Color, Opacity 30%,
-Angle 120° with Use Global Light checked, Distance 28 px, Spread 5%, Size 60 px, Contour Gaussian
-with an anti-aliasing checkbox beside it, Noise 0% and Layer Knocks Out Drop Shadow checked. Reset,
+Angle 120° with Use global light checked, Distance 28 px, Spread 5%, Size 60 px, Contour Gaussian
+with an anti-aliasing checkbox beside it, Noise 0% and Layer knocks out Drop Shadow checked. Reset,
 Cancel and Apply run along the bottom.

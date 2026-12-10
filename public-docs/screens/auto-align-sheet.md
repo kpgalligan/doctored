@@ -12,4 +12,4 @@ The Auto-Align Layers dialog. A one-line hint says the bottom selected layer, or
 position-locked layer, stays put while the others move onto it and the canvas grows to hold them;
 each choice explains itself in a tooltip. Projection offers six radio buttons, Auto (chosen),
 Perspective, Collage, Cylindrical, Spherical and Reposition, and Lens Correction two checkboxes,
-Vignette Removal and Geometric Distortion, both off, above Cancel and Apply.
+Vignette removal and Geometric distortion, both off, above Cancel and Apply.

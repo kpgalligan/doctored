@@ -20,7 +20,7 @@ everywhere, a red wall R at x = 7 the full height, blue B at x 12–15, and one 
 
 - **B1 RGB at 8, 16 and 32 bits.** On S, each from the untouched scene: contiguous and
   discontiguous (the green behind the wall is reached only discontiguous), tolerance 20 (N too),
-  once and background_swatch against continuous across the green and the blue, Protect Foreground
+  once and background_swatch against continuous across the green and the blue, Protect foreground
   (N, like G at tolerance 12 and like the protected colour, stays; G does not), a dab centred on a
   protected pixel (contiguous: nothing), a selection, a swatch nothing matches (changed false, the
   history unchanged), and a hard round tip (a like pixel within radius − 1 of the centre cleared,

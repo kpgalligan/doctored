@@ -15,7 +15,7 @@ The Layer Style dialog open on Blending Options, selected at the top of the list
 Below it the ten effects are listed, all unchecked, and the five that can be added more than once
 carry a + button. A hint says effects render from the layer's shape every time the canvas
 composites, and that fill opacity scales the pixels but not the effects. On the right, Fill
-Opacity is at 80%, Knockout is None and Blend Interior Effects as Group is unchecked. Under Blend
+Opacity is at 80%, Knockout is None and Blend interior effects as group is unchecked. Under Blend
 If, Channel is Gray. This Layer's ramp keeps its handles at the ends, 0 / 0 and 255 / 255, while
 Underlying's black handle is split in two, reading 90 / 160: the layer is hidden over darker
 underlying tones and fades in between those two levels. A note explains the ranges and that

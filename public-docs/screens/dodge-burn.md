@@ -6,5 +6,5 @@
 ```
 
 The options bar for Dodge / Burn: Preset Hard Round, Size 200 px, Hardness 100%, Exposure 20%, a
-mode pop-up reading Dodge, Range Midtones and an unchecked Protect Tones, with More at the right
+mode pop-up reading Dodge, Range Midtones and an unchecked Protect tones, with More at the right
 end.

@@ -61,7 +61,7 @@ extension AutoAlign {
     /// The reason a layer whose frames fail the lens test is not aligned while
     /// Geometric Distortion is off (ruling 2's sentence).
     static let lensDistortionReason =
-        "the frames carry lens distortion; turn on Geometric Distortion"
+        "the frames carry lens distortion; turn on Geometric distortion"
 
     /// Whether the estimate's lens test is significant: its departure is at
     /// least `lensSignificance`. false when no lens model fits.

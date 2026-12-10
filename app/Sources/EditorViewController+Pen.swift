@@ -92,9 +92,9 @@ extension EditorViewController {
         [
             OptionCluster([
                 OptionDescriptor(
-                    id: "pen.rubberBand", overflowLabel: "Rubber Band",
+                    id: "pen.rubberBand", overflowLabel: "Rubber band",
                     kind: .checkbox(
-                        label: "Rubber Band",
+                        label: "Rubber band",
                         get: { ToolOptionsStore.shared.pen.rubberBand },
                         set: { [weak self] value in
                             ToolOptionsStore.shared.pen.rubberBand = value

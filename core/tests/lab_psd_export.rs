@@ -975,6 +975,14 @@ fn the_report_names_lab_its_depth_and_no_profile() {
                         .starts_with("A Lab Color document is written as a Lab Color"),
                     "{what}: {report}"
                 );
+                // The checkbox's label as the Blending Options pane writes it.
+                assert!(
+                    report["general_limitations"][1]
+                        .as_str()
+                        .unwrap()
+                        .contains("Knockout and Blend interior effects as group are written"),
+                    "{what}: {report}"
+                );
                 assert!(
                     report["observations"]
                         .to_string()

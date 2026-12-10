@@ -818,7 +818,7 @@ fn refusals_name_the_reason() {
         ),
         "invalid fit distortion request: unknown field `x`"
     );
-    let too_little = "Geometric Distortion found too little overlap between the layers to \
+    let too_little = "Geometric distortion found too little overlap between the layers to \
                       measure the distortion. Nothing was changed.";
     let far = vec![1.0, 0.0, 5000.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     assert_eq!(
@@ -839,19 +839,19 @@ fn refusals_name_the_reason() {
                 json!([entry(0, 0, &identity), entry(7, 0, &identity)])
             )
         ),
-        "Geometric Distortion cannot change layer 7: there is no such layer."
+        "Geometric distortion cannot change layer 7: there is no such layer."
     );
     let mut locked = byte_doc(&encoded);
     locked.layers[2].locks = LOCK_PIXELS;
     assert_eq!(
         refusal(&TestDoc::Byte(locked), good.clone()),
-        "Geometric Distortion cannot change layer 2: it is locked (pixels)."
+        "Geometric distortion cannot change layer 2: it is locked (pixels)."
     );
     let mut described = byte_doc(&encoded);
     described.layers[1].meta = Some(json!({"type":"text"}).to_string().into());
     assert_eq!(
         refusal(&TestDoc::Byte(described), good.clone()),
-        "Geometric Distortion cannot change layer 1: it holds artwork or a placed source; \
+        "Geometric distortion cannot change layer 1: it holds artwork or a placed source; \
          rasterize it first."
     );
     // CMYK: a two-layer 16-bit stack converted into the press profile.
@@ -898,7 +898,7 @@ fn refusals_name_the_reason() {
     ]});
     assert_eq!(
         refusal(&cmyk, pair),
-        "Geometric Distortion does not work in CMYK."
+        "Geometric distortion does not work in CMYK."
     );
     let typed = TestDoc::Typed(typed16(&encoded));
     assert_eq!(

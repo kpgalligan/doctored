@@ -82,7 +82,7 @@ final class StrokePane: NSObject, LayerStylePane {
             get: { binding.read().gradient.style },
             set: { value in binding.update { $0.gradient.style = value } })
         let alignWithLayer = PaneRows.checkbox(
-            "Align with Layer",
+            "Align with layer",
             get: { binding.read().gradient.alignWithLayer },
             set: { on in binding.update { $0.gradient.alignWithLayer = on } })
         let dither = PaneRows.checkbox(

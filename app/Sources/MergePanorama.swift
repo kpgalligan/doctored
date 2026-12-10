@@ -28,8 +28,8 @@ enum MergePanorama {
     enum Stage: String {
         case load = "Load Files into Stack"
         case align = "Auto-Align"
-        case blend = "Blend Images Together"
-        case fill = "Content-Aware Fill Transparent Areas"
+        case blend = "Blend images together"
+        case fill = "Content-Aware Fill transparent areas"
     }
 
     /// The dialog's choices; the defaults: Auto, Blend on, the rest off.
@@ -42,13 +42,13 @@ enum MergePanorama {
     }
 
     static let fillNeedsBlend =
-        "Content-Aware Fill Transparent Areas needs Blend Images Together."
+        "Content-Aware Fill transparent areas needs Blend images together."
 
     /// Collage or Reposition with a lens box on: Doctored's rule is that those
     /// two layouts clear both lens boxes, and the dialog disables them.
     static func lensRefusal(_ layout: AutoAlign.Registration) -> String {
-        "The \(layout.title) layout takes neither Vignette Removal nor Geometric Distortion "
-            + "Correction in Merge Panorama. Turn both off, or choose Auto, Perspective, Cylindrical "
+        "The \(layout.title) layout takes neither Vignette removal nor Geometric distortion "
+            + "correction in Merge Panorama. Turn both off, or choose Auto, Perspective, Cylindrical "
             + "or Spherical."
     }
 

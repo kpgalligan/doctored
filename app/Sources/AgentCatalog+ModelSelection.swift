@@ -12,7 +12,7 @@ extension AgentServer {
         let common = [
             "The model reads the document's composite (at 16 and 32 bits its display-encoded copy, ",
             "as Vision does) and its low-resolution mask becomes 16-bit coverage, refined against ",
-            "the picture by Select and Mask's edge stage with Smart Radius. One selection Undo; ",
+            "the picture by Select and Mask's edge stage with Smart radius. One selection Undo; ",
             "pixels unchanged; refine: false skips the edge stage and keeps the model's own matte. ",
             "The reply carries ok, bounds, selection_empty and the model's id ",
             "and version. Refused by name when the model is not installed (the user downloads it ",

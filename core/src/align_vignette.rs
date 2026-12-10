@@ -76,7 +76,7 @@ const RIDGE: f64 = 1e-9;
 const PROBE: u32 = 64;
 
 /// The refusal when the kept samples are fewer than [`MIN_SAMPLES`].
-pub(crate) const TOO_LITTLE_OVERLAP: &str = "Vignette Removal found too little overlap between \
+pub(crate) const TOO_LITTLE_OVERLAP: &str = "Vignette removal found too little overlap between \
      the layers to measure the vignette. Nothing was changed.";
 
 /// One kept ratio: the two frames, d = ln Y_i − ln Y_j, and ρ_i², ρ_j².

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The MCP drive for the Sponge's Vibrance and Sample All Layers on
+"""The MCP drive for the Sponge's Vibrance and Sample all layers on
 Blur, Sharpen and Smudge, over MCP at 8, 16 and 32 bits and on a 16-bit CMYK
 document, on an owned Debug instance (`phase5_support.App`: its own scratch
 socket, a dummy API key, a private directory for every preference library),
@@ -18,7 +18,7 @@ CMYK TIFF in macOS's Generic CMYK Profile.
   the same stroke with `vibrance` false (which echoes false); desaturate with
   `vibrance` changes the inside too. On CMYK the K ink is EXACTLY as it was at
   every inside probe. One `undo` restores every probe exactly.
-- **S1 Sample All Layers.** Over the background, `new_layer` adds an empty
+- **S1 Sample all layers.** Over the background, `new_layer` adds an empty
   layer (index 1). `blur_stroke`, `sharpen_stroke` and `smudge_stroke` on it
   with `sample_all_layers` true echo `applied.sample_all_layers` true, and
   with the background then hidden the composite holds visible pixels (alpha
@@ -26,7 +26,7 @@ CMYK TIFF in macOS's Generic CMYK Profile.
   — and none at a far probe; the same Blur without `sample_all_layers` changes
   nothing (`changed` false). Undo (the hide, then the stroke) restores every
   probe of the full composite exactly.
-- **S2 Sample All Layers reads the visible layers above.** Right after S1
+- **S2 Sample all layers reads the visible layers above.** Right after S1
   (layer 1 "Empty" present and empty, the composite equal to the original),
   `new_layer` adds "Above" over it (index 2, gated through `get_document`),
   filled whole with `select_all` + `fill_selection` (`#FF00FF`; ink

@@ -381,7 +381,7 @@ fn carried_fill(record: Record, fill: &CarriedFill, lines: &mut ReportLines) {
     let form = form_clause(fill.form);
     lines.observation(record, match &fill.kind {
         FillKind::Pattern { .. } => format!(
-            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored pattern fill layer with its tile, Scale, Angle, Link with Layer, phase, mask, opacity, blend mode and clipping."
+            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored pattern fill layer with its tile, Scale, Angle, Link with layer, phase, mask, opacity, blend mode and clipping."
         ),
         FillKind::Gradient(carry) => format!(
             "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping.{}",

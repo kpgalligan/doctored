@@ -19,7 +19,7 @@ enum AutoBlend {
     static let mergedName = "Auto-Blend"
     /// The fill with Stack Images.
     static let fillNeedsPanorama =
-        "Content-Aware Fill Transparent Areas applies only to the Panorama method."
+        "Content-Aware Fill transparent areas applies only to the Panorama method."
 
     /// The sheet's Blend Method; the raw value is the core's `method`.
     enum Method: String, CaseIterable {

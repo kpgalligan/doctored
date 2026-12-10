@@ -33,12 +33,12 @@ final class RefineSelectionSheetController: NSViewController {
     // (built and driven in the +Edge file).
     var edgeRadiusField: NSTextField?
     var edgeRadiusSlider: NSSlider?
-    let smartRadius = NSButton(checkboxWithTitle: "Smart Radius", target: nil, action: nil)
+    let smartRadius = NSButton(checkboxWithTitle: "Smart radius", target: nil, action: nil)
     let brushMode = NSPopUpButton()
     var brushSizeField: NSTextField?
     var undoStrokeButton: NSButton?
     var clearStrokesButton: NSButton?
-    let decontaminate = NSButton(checkboxWithTitle: "Decontaminate Colors", target: nil, action: nil)
+    let decontaminate = NSButton(checkboxWithTitle: "Decontaminate colors", target: nil, action: nil)
     var decontaminateAmountField: NSTextField?
     /// The Refine Edge brush's strokes and settings.
     var brush: RefineEdgeBrushSession

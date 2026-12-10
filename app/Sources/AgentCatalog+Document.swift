@@ -220,7 +220,7 @@ extension AgentServer {
                             + "Through, with their own opacity and mask, nested), with or without "
                             + "layer masks (density and feather included), and clipping masks "
                             + "over them; layer styles on layers (effects, fill opacity, Blend "
-                            + "If, knockout, Blend Interior Effects as Group) and on groups "
+                            + "If, knockout, Blend interior effects as group) and on groups "
                             + "(effects included) at 8 and 16 bits, and a Shadows/Highlights "
                             + "with a guide at the top level, inside isolated groups, directly "
                             + "inside Pass Through groups, as a clipping-mask member (of a "

@@ -18,10 +18,10 @@ final class AutoAlignSheetController: NSViewController {
     }
 
     /// Lens Correction ▸ Vignette Removal, off.
-    private let vignetteBox = NSButton(checkboxWithTitle: "Vignette Removal", target: nil,
+    private let vignetteBox = NSButton(checkboxWithTitle: "Vignette removal", target: nil,
                                        action: nil)
     /// Lens Correction ▸ Geometric Distortion, off.
-    private let distortionBox = NSButton(checkboxWithTitle: "Geometric Distortion", target: nil,
+    private let distortionBox = NSButton(checkboxWithTitle: "Geometric distortion", target: nil,
                                          action: nil)
 
     init(onApply: @escaping (AutoAlign.Registration, Bool, Bool) -> Void) {

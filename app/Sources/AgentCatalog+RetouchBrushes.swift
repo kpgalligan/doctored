@@ -99,7 +99,7 @@ extension AgentServer {
         var sampled = stroke
         sampled["sample_all_layers"] = [
             "type": "boolean",
-            "description": "Sample All Layers (default false): read the visible picture made "
+            "description": "Sample all layers (default false): read the visible picture made "
                 + "by every visible layer (this one, those below and those above it; as they "
                 + "composite, inside the canvas) instead of the layer alone, and write the "
                 + "result into this layer — each covered pixel mixes toward it premultiplied, "

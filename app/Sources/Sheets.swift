@@ -36,12 +36,18 @@ let sheetInset: CGFloat = 22
 /// Hue/Saturation Layer"), as the menus and History steps are. A checkbox
 /// label is sentence style: the first word capitalised, later words lower case
 /// except an acronym (a word holding two or more capital letters: CMYK, HDR,
-/// JPEG, RAW, RGB, sRGB), single letters and a menu command's name as its menu
-/// writes it ("Use for Quick Export"); a box that is the same setting as a
-/// menu command takes that command's title ("Proof Colors", "Gamut Warning",
-/// "Ask When Pasting"). A hint, refusal, catalog description or doc that names
-/// a box writes it as the box reads. Checked by the jobs-probe case "sheet
-/// text case".
+/// JPEG, RAW, RGB, sRGB), single letters, a menu command's name as its menu
+/// writes it ("Use for Quick Export", "Layer knocks out Drop Shadow",
+/// "Content-Aware Fill transparent areas", the options bar's "Quick Mask") and
+/// a feature's own name that the app's other text uses as a name ("Object
+/// Finder"); a box that is the same setting as a menu command takes that
+/// command's title ("Proof Colors", "Gamut Warning", "Ask When Pasting"). The
+/// options bar follows the same rule: a checkbox's label and its More label
+/// (`overflowLabel`) are sentence style, and a button that runs a menu command
+/// takes that command's title in More ("Save Selection"). A popup's items are
+/// title case, as menu items are ("Pen Pressure"). A hint, refusal, catalog
+/// description or doc that names a box writes it as the box reads. Checked by
+/// the jobs-probe case "sheet text case".
 func makeSheetView(
     title: String? = nil, hint: String? = nil, content: NSView, buttonRow: NSStackView,
     width: CGFloat = sheetWidth

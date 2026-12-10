@@ -8,7 +8,7 @@ One owned Debug instance on a scratch socket builds, at RGB8 and RGB16, a
 here before any measurement.
 
 THE STROKES: 8 px, Normal 100 %, Fill Type Gradient, stops black (0) to
-white (1), Align with Layer on; Style Shape Burst or Linear at angle 0.
+white (1), Align with layer on; Style Shape Burst or Linear at angle 0.
 
 THE ORACLES (the shipped rule, `scripts/photoshop-probe/stroke_fill_take.py`
 WINNERS and `core/src/style_stroke_fill.rs`), on straight runs: a probe k px

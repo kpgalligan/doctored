@@ -154,7 +154,7 @@ func verifyDodgeProtectTonesOption() throws {
         return uiViews(controller.optionsBar, as: OptionCheckboxControl.self)
             .first { $0.identifier?.rawValue == "paint.protectTones" }
     }
-    guard let box = checkbox() else { throw ProbeFailure(description: "\(tag) no Protect Tones checkbox") }
+    guard let box = checkbox() else { throw ProbeFailure(description: "\(tag) no Protect tones checkbox") }
     guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
                                          timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                          eventNumber: 0, clickCount: 1, pressure: 1) else {
@@ -171,5 +171,5 @@ func verifyDodgeProtectTonesOption() throws {
     again.mouseDown(with: click)
     try require(ToolOptionsStore.shared.dodge.protectTones == false,
                 "\(tag) the rebuilt checkbox read the stored option")
-    print("PASS: \(tag) the Protect Tones checkbox is shown and persists")
+    print("PASS: \(tag) the Protect tones checkbox is shown and persists")
 }

@@ -152,9 +152,9 @@ extension EditorViewController {
                         get: { ToolOptionsStore.shared.backgroundEraserOptions.tolerance },
                         set: { ToolOptionsStore.shared.backgroundEraserOptions.tolerance = $0 })),
                 OptionDescriptor(
-                    id: "backgroundEraser.protect", overflowLabel: "Protect Foreground",
+                    id: "backgroundEraser.protect", overflowLabel: "Protect foreground",
                     kind: .checkbox(
-                        label: "Protect Foreground",
+                        label: "Protect foreground",
                         get: { ToolOptionsStore.shared.backgroundEraserOptions.protectForeground },
                         set: {
                             ToolOptionsStore.shared.backgroundEraserOptions.protectForeground = $0

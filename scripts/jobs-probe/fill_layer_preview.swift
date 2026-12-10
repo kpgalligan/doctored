@@ -133,7 +133,7 @@ private func flpCheckGradientSheet(_ sheet: NSViewController, _ tag: String) thr
     }
     let align = try uiControl(sheet.view, id: "fill-layer-align", as: NSButton.self)
     if align.toolTip?.contains("re-rendered") != true {
-        failures.append("Align with Layer's tooltip does not state the re-render rule: "
+        failures.append("Align with layer's tooltip does not state the re-render rule: "
                             + (align.toolTip ?? "none"))
     }
     let fitting = sheet.view.fittingSize.height
@@ -261,8 +261,8 @@ private func verifyFillLayerPreviewMasksRow(_ name: String) throws {
             if aligns {
                 let align = try uiControl(sheet.view, id: "fill-layer-align", as: NSButton.self)
                 align.state = .on
-                try uiSend(align, "\(tag) Align with Layer")
-                picture = try flpLanded(canvas, other: picture, tag, "Align with Layer")
+                try uiSend(align, "\(tag) Align with layer")
+                picture = try flpLanded(canvas, other: picture, tag, "Align with layer")
             }
             try flpApply(sheet, document, "fill-layer-apply", tag)
             try require(document.history.entries.count == entries + 1,

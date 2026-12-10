@@ -1,14 +1,18 @@
 import AppKit
 
 // "sheet text case": the text style `makeSheetView`'s doc comment writes for every sheet and dialog
-// card. A sheet's heading is title case, as its menu item and History step are; a checkbox label
-// is sentence style, but for an acronym (a word holding two or more capital letters), a single
-// letter and a menu command's name as its menu writes it. Each row opens one sheet on its own
-// fixture, through the editor action a person uses where it needs no model or switch and by
-// direct construction where it does (Assisted Edge Annotation, Depth Blur, Sky Replacement, Super
-// Zoom), reads the card's 15 pt bold heading and its checkboxes, then closes the sheet with its
-// own Cancel and the document. Color Settings runs under `ModalSteps`; Person Parts' boxes are
-// `PersonPart.allCases`' titles. Every failure is collected, so one run names each.
+// card and for the options bar. A sheet's heading is title case, as its menu item and History step
+// are; a checkbox label is sentence style, but for an acronym (a word holding two or more capital
+// letters), a single letter, a menu command's name as its menu writes it and a feature's own name.
+// Each row opens one sheet on its own fixture, through the editor action a person uses where it
+// needs no model or switch and by direct construction where it does (Assisted Edge Annotation,
+// Depth Blur, Sky Replacement, Super Zoom), reads the card's 15 pt bold heading and its
+// checkboxes, then closes the sheet with its own Cancel and the document. The Layer Style rows open
+// Blending Options and each effect's pane on `styleFitDocument`'s square; Auto-Align and
+// Auto-Blend are read from their controllers' views, as "auto-align and auto-blend hints" builds
+// them; Color Settings and Merge Panorama run under `ModalSteps`; Person Parts' boxes are
+// `PersonPart.allCases`' titles; the options bar is every tool's descriptors and Puppet Warp's.
+// Every failure is collected, so one run names each.
 
 /// The words a title keeps in lower case after its first word.
 private let stcSmallWords: Set<String> = [
@@ -16,8 +20,10 @@ private let stcSmallWords: Set<String> = [
     "via", "with",
 ]
 
-/// Checkbox labels that name a menu command, written as its menu writes it.
-private let stcCommandNames = ["Proof Colors", "Gamut Warning", "Ask When Pasting", "Quick Export"]
+/// Names a checkbox label writes as their own text writes them: a menu command's title, the
+/// options bar's Quick Mask (the mode's name in Select ▸ Quick Mask Mode) and the Object Finder.
+private let stcNames = ["Proof Colors", "Gamut Warning", "Ask When Pasting", "Quick Export",
+                        "Drop Shadow", "Content-Aware Fill", "Quick Mask", "Object Finder"]
 
 /// Title case: every word, and both halves of a hyphenated or slashed word, starts with a capital
 /// letter, but the small words after the first, which start with a lower-case one. A word that
@@ -35,11 +41,11 @@ private func stcTitleCase(_ title: String) -> Bool {
 
 /// Sentence style: the first word starts with a capital letter; a later word starts with a
 /// lower-case one unless it is an acronym (two or more capital letters), a single letter or part
-/// of a command name in `stcCommandNames`.
+/// of a name in `stcNames`.
 private func stcSentenceStyle(_ label: String) -> Bool {
     let words = label.split(separator: " ").map(String.init)
     var named = Set<Int>()
-    for name in stcCommandNames {
+    for name in stcNames {
         let parts = name.split(separator: " ").map(String.init)
         guard parts.count <= words.count else { continue }
         for start in 0...(words.count - parts.count)
@@ -411,6 +417,54 @@ private func stcRows() -> [STCRow] {
             }
         },
     ]
+    // Layer Style: Blending Options and each effect's pane, hidden rows' boxes included.
+    let antiAliased = "Anti-aliased", globalLight = "Use global light", link = "Link with layer"
+    let styles: [(String, LayerStyleEffectKind?, [String]?)] = [
+        ("Blending Options", nil, ["Blend interior effects as group"]),
+        ("Drop Shadow", .dropShadow, [globalLight, antiAliased, "Layer knocks out Drop Shadow"]),
+        ("Inner Shadow", .innerShadow, [globalLight, antiAliased]),
+        ("Outer Glow", .outerGlow, [antiAliased]),
+        ("Inner Glow", .innerGlow, [antiAliased]),
+        ("Bevel & Emboss", .bevelEmboss, [globalLight, antiAliased, "Contour", "Texture", link, "Invert"]),
+        ("Satin", .satin, [antiAliased, "Invert"]),
+        ("Color Overlay", .colorOverlay, nil),
+        ("Gradient Overlay", .gradientOverlay, ["Reverse", "Align with layer", "Dither"]),
+        ("Pattern Overlay", .patternOverlay, [link]),
+        ("Stroke", .stroke, ["Reverse", "Align with layer", "Dither", link]),
+    ]
+    for (name, kind, labels) in styles {
+        rows.append(STCRow(name: "Layer Style ▸ \(name)", heading: "Layer Style", labels: labels,
+                           make: styleFitDocument) { _, c in
+            try styleFitOpen(c, kind, "\(tag) Layer Style ▸ \(name)")
+        })
+    }
+    rows += [
+        STCRow(name: "Gradient Fill", heading: nil, labels: ["Reverse", "Align with layer"]) { _, c in
+            try stcPresent(c, FillLayerSheetController.self, "Gradient Fill") {
+                c.newGradientFillLayer(nil)
+            }
+        },
+        STCRow(name: "Select and Mask", heading: "Select and Mask",
+               labels: ["Smart radius", "Decontaminate colors"]) { d, c in
+            _ = try select(d, side: 40)
+            return try stcPresent(c, RefineSelectionSheetController.self, "Select and Mask") {
+                c.refineSelection(nil)
+            }
+        },
+    ]
+    // Select ▸ Modify's four sheets, on a byte selection.
+    let modify: [(String, (EditorViewController) -> Void)] = [
+        ("Expand Selection", { $0.growSelection(nil) }),
+        ("Contract Selection", { $0.shrinkSelection(nil) }),
+        ("Border Selection", { $0.borderSelection(nil) }),
+        ("Smooth Selection", { $0.smoothSelection(nil) }),
+    ]
+    for (title, action) in modify {
+        rows.append(STCRow(name: title, heading: title, labels: nil) { d, c in
+            _ = try select(d, side: 40)
+            return try stcPresent(c, SelectionMorphSheetController.self, title) { action(c) }
+        })
+    }
     // Sheets whose menu action needs a model: built directly over synthetic inputs.
     rows += [
         STCRow(name: "Depth Blur", heading: nil, labels: ["Focus subject", "Output depth map only"]) { d, c in
@@ -438,10 +492,57 @@ private func stcRows() -> [STCRow] {
     return rows
 }
 
+/// The options bar: every checkbox descriptor of every tool's clusters and of Puppet Warp's has a
+/// sentence-style label and More label; the labels this style changed read as the table writes
+/// them, and the Save Selection button's More label is its command's title. An id not found fails.
+private func stcOptionsBar(_ controller: EditorViewController, _ failures: inout [String]) {
+    var descriptors: [String: OptionDescriptor] = [:]
+    let clusters = EditorTool.allCases.flatMap { controller.optionClusters(for: $0) }
+        + controller.puppetWarpClusters()
+    for descriptor in clusters.flatMap(\.descriptors) where descriptors[descriptor.id] == nil {
+        descriptors[descriptor.id] = descriptor
+        guard case .checkbox(let label, _, _) = descriptor.kind else { continue }
+        for text in [label, descriptor.overflowLabel] where !stcSentenceStyle(text) {
+            failures.append("options bar \(descriptor.id): \"\(text)\" is not sentence style")
+        }
+    }
+    let expected = [
+        ("backgroundEraser.protect", "Protect foreground"), ("pen.rubberBand", "Rubber band"),
+        ("magnetic.penPressure", "Pen pressure"), ("quick.enhance", "Enhance edge"),
+        ("puppet.mesh", "Show mesh"), ("paint.sampleAllLayers", "Sample all layers"),
+        ("paint.protectTones", "Protect tones"), ("object.finder", "Object Finder"),
+        ("select.quickmask", "Quick Mask"),
+    ]
+    for (id, want) in expected {
+        guard let descriptor = descriptors[id] else {
+            failures.append("options bar: no descriptor \(id)")
+            continue
+        }
+        guard case .checkbox(let label, _, _) = descriptor.kind else {
+            failures.append("options bar \(id): not a checkbox")
+            continue
+        }
+        if label != want || descriptor.overflowLabel != want {
+            failures.append("options bar \(id): the label \"\(label)\" and More label "
+                            + "\"\(descriptor.overflowLabel)\", not \"\(want)\"")
+        }
+    }
+    if let save = descriptors["select.save"] {
+        if save.overflowLabel != "Save Selection" {
+            failures.append("options bar select.save: the More label \"\(save.overflowLabel)\", "
+                            + "not \"Save Selection\"")
+        }
+    } else {
+        failures.append("options bar: no descriptor select.save")
+    }
+}
+
 /// "sheet text case": each row's sheet shows its expected heading and holds its expected
 /// checkbox labels (hidden ones included); the heading is title case; every expected label and
 /// every visible checkbox is sentence style. Color Settings (under `ModalSteps`) holds "Black point
-/// compensation" and "Ask When Pasting"; Person Parts' boxes include "Facial skin" and "Body skin".
+/// compensation" and "Ask When Pasting", and Merge Panorama its four boxes; Auto-Align's and
+/// Auto-Blend's views hold theirs; Person Parts' boxes include "Facial skin" and "Body skin"; the
+/// options bar's checkboxes pass `stcOptionsBar`.
 func verifySheetTextCase() throws {
     let tag = "[sheet text case]"
     var failures: [String] = []
@@ -474,6 +575,35 @@ func verifySheetTextCase() throws {
             }),
         ]).run { _ = ColorSettingsWindowController.run() }
     } catch { failures.append("Color Settings: \(error)") }
+    do {
+        try ModalSteps(title: MergePanorama.title, timeout: 20, steps: [
+            ("the heading and boxes; Cancel", { window in
+                guard let card = window.contentView else { return false }
+                stcCheck(card, "Merge Panorama", heading: "Merge Panorama",
+                         labels: ["Blend images together", "Vignette removal",
+                                  "Geometric distortion correction",
+                                  "Content-Aware Fill transparent areas"], &failures)
+                guard let cancel = buttons(card).first(where: { $0.keyEquivalent == "\u{1b}" }) else {
+                    throw ProbeFailure(description: "Merge Panorama: no Cancel")
+                }
+                try uiSend(cancel, "\(tag) Merge Panorama Cancel")
+                return true
+            }),
+        ]).run { _ = MergePanoramaSheetController.run() }
+    } catch { failures.append("Merge Panorama: \(error)") }
+    // Auto-Align and Auto-Blend: each controller's view loaded on its own, no window shown.
+    let align = AutoAlignSheetController(onApply: { _, _, _ in })
+    stcCheck(align.view, "Auto-Align Layers", heading: "Auto-Align Layers",
+             labels: ["Vignette removal", "Geometric distortion"], &failures)
+    let blend = AutoBlendSheetController(onApply: { _, _, _, _ in })
+    stcCheck(blend.view, "Auto-Blend Layers", heading: "Auto-Blend Layers",
+             labels: ["Seamless tones and colours", "Align first", "Content-Aware Fill transparent areas"],
+             &failures)
+    do {
+        let document = try fixture(width: 160, height: 120)
+        defer { document.close() }
+        stcOptionsBar(try editor(document), &failures)
+    } catch { failures.append("options bar: \(error)") }
     let parts = PersonPart.allCases.map(\.title)
     for label in ["Facial skin", "Body skin"] where !parts.contains(label) {
         failures.append("Person Parts: no part titled \"\(label)\" among \(parts)")
@@ -482,7 +612,8 @@ func verifySheetTextCase() throws {
         failures.append("Person Parts: \"\(part)\" is not sentence style")
     }
     try require(failures.isEmpty, "\(tag) " + failures.joined(separator: " ;; "))
-    print("PASS: sheet text case — \(rows.count) sheets, Color Settings and Person Parts: each "
-        + "heading is title case and the expected one, and each expected and visible checkbox label "
-        + "is sentence style")
+    print("PASS: sheet text case — \(rows.count) sheets, Color Settings, Merge Panorama, Auto-Align, "
+        + "Auto-Blend and Person Parts: each heading is title case and the expected one, and each "
+        + "expected and visible checkbox label is sentence style; every options-bar checkbox's label "
+        + "and More label is sentence style, and Save Selection's More label is its command's title")
 }

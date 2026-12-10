@@ -22,7 +22,7 @@ enum LayerStyleKnockoutRows {
     /// The Knockout popup. A UI-source probe finds it with
     /// `NSView.withIdentifier`, so this string is a test contract.
     static let knockoutIdentifier = NSUserInterfaceItemIdentifier("layerStyle.knockout")
-    /// The "Blend Interior Effects as Group" checkbox.
+    /// The "Blend interior effects as group" checkbox.
     static let blendInteriorIdentifier = NSUserInterfaceItemIdentifier("layerStyle.blendInterior")
     /// The sheet's Apply button, so a probe can commit without a mouse.
     static let applyIdentifier = NSUserInterfaceItemIdentifier("layerStyle.apply")
@@ -44,7 +44,7 @@ enum LayerStyleKnockoutRows {
             set: { knockout.write(Knockout(rawValue: $0) ?? .none) })
         popup.views.last?.identifier = knockoutIdentifier
         let checkbox = PaneRows.checkbox(
-            "Blend Interior Effects as Group",
+            "Blend interior effects as group",
             get: { blendInterior.read() }, set: { blendInterior.write($0) })
         checkbox.views.last?.identifier = blendInteriorIdentifier
         return [popup, checkbox]

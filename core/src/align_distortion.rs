@@ -112,7 +112,7 @@ pub(crate) const GRID: usize = 41;
 const GOLDEN_STEPS: usize = 40;
 
 /// The refusal when a pair keeps fewer than [`MIN_PAIR_MATCHES`] matches.
-pub(crate) const TOO_LITTLE_OVERLAP: &str = "Geometric Distortion found too little overlap \
+pub(crate) const TOO_LITTLE_OVERLAP: &str = "Geometric distortion found too little overlap \
      between the layers to measure the distortion. Nothing was changed.";
 
 /// One kept match: its pair, the two raw canvas points (frame i's, its

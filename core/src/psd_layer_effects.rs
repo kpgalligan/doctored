@@ -893,8 +893,8 @@ pub(crate) fn knockout_blocks(style: &LayerStyle) -> Vec<([u8; 4], Vec<u8>)> {
 }
 
 /// What the import and export reports CALL these two keys, worded once:
-/// `knockout (shallow)` / `knockout (deep)`, `Blend Interior Effects as
-/// Group`, or the two joined by ` and `. `None` at both defaults.
+/// `knockout (shallow)` / `knockout (deep)`, `Blend interior effects as
+/// group`, or the two joined by ` and `. `None` at both defaults.
 pub(crate) fn knockout_clause(knockout: Knockout, interior: bool) -> Option<String> {
     let mut parts = Vec::new();
     match knockout {
@@ -903,7 +903,7 @@ pub(crate) fn knockout_clause(knockout: Knockout, interior: bool) -> Option<Stri
         Knockout::Deep => parts.push("knockout (deep)".to_string()),
     }
     if interior {
-        parts.push("Blend Interior Effects as Group".to_string());
+        parts.push("Blend interior effects as group".to_string());
     }
     (!parts.is_empty()).then(|| parts.join(" and "))
 }

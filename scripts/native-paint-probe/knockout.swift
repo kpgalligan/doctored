@@ -5,8 +5,8 @@ import AppKit
 //
 // An MCP drive can call `set_layer_style`, `merge_down` and `merge_visible`;
 // it proves the MODEL and the COMPOSITOR. What only the real UI can prove
-// lives here: that the Knockout popup and the "Blend Interior Effects as
-// Group" checkbox actually reach the style the Apply button publishes, that
+// lives here: that the Knockout popup and the "Blend interior effects as
+// group" checkbox actually reach the style the Apply button publishes, that
 // the publication is ONE history step one Undo restores, and that the three
 // merge MENU items — which carry no message surface at all — merge the five
 // exact scenes without changing the picture. The float half asserts that a
@@ -189,7 +189,7 @@ private func blendingFindings(_ depth: Int) throws -> [String: Any] {
     let popup: NSPopUpButton = try control(sheet, LayerStyleKnockoutRows.knockoutIdentifier,
                                            "Knockout popup")
     let checkbox: NSButton = try control(sheet, LayerStyleKnockoutRows.blendInteriorIdentifier,
-                                         "Blend Interior Effects as Group checkbox")
+                                         "Blend interior effects as group checkbox")
     let apply: NSButton = try control(sheet, LayerStyleKnockoutRows.applyIdentifier,
                                       "Apply button")
     try require(popup.itemTitles == LayerStyleKnockoutRows.titles,
@@ -229,7 +229,7 @@ private func blendingFindings(_ depth: Int) throws -> [String: Any] {
     try require(style.knockout == .deep,
         "The layer carries knockout \(style.knockout.rawValue) after picking Deep")
     try require(style.blendInteriorAsGroup,
-        "The layer did not carry Blend Interior Effects as Group after checking it")
+        "The layer did not carry Blend interior effects as group after checking it")
     try require(style.fillOpacity == 0,
         "Apply moved fill opacity to \(style.fillOpacity)")
 

@@ -72,7 +72,7 @@ step and not a 4-degree one) as a stack, and
 1-3); the measured call is `auto_align_layers` with
 `projection: "cylindrical"`, so every layer, the reference too, is reprojected
 by the core and the canvas is set to the projected union inside the interval.
-The Vignette Removal cases, `vignette-3-jpeg8-24mp`,
+The Vignette removal cases, `vignette-3-jpeg8-24mp`,
 `vignette-3-png16-24mp` and `vignette-float-24mp`, load the projection cases'
 stacks; the measured call is `auto_align_layers` with
 `projection: "perspective", vignette: true`, so the core's `remove_vignette`
@@ -80,7 +80,7 @@ fits one falloff and rewrites every layer, and every layer is then reprojected
 onto the sphere; the plan is the reply's `working_memory_plan_bytes`, and the
 reply must answer `surface` "spherical", three `vignette.layers` and a nonzero
 coefficient (kind `register-vignette`, gate M-register).
-The Geometric Distortion cases, `distortion-3-jpeg8-24mp`,
+The Geometric distortion cases, `distortion-3-jpeg8-24mp`,
 `distortion-3-png16-24mp` and `distortion-float-24mp`, load the same stacks;
 the measured call is `auto_align_layers` with
 `projection: "perspective", distortion: true`, so the core's `fit_distortion`

@@ -630,7 +630,7 @@ fn refusals_name_the_reason() {
                 json!([{"layer": 0, "map": identity}, {"layer": 1, "map": far}])
             )
         ),
-        "Vignette Removal found too little overlap between the layers to measure the \
+        "Vignette removal found too little overlap between the layers to measure the \
          vignette. Nothing was changed."
     );
     assert_eq!(
@@ -641,19 +641,19 @@ fn refusals_name_the_reason() {
                 json!([{"layer": 0, "map": identity}, {"layer": 7, "map": identity}])
             )
         ),
-        "Vignette Removal cannot change layer 7: there is no such layer."
+        "Vignette removal cannot change layer 7: there is no such layer."
     );
     let mut locked = byte_doc(&picture);
     locked.layers[2].locks = LOCK_PIXELS;
     assert_eq!(
         refusal(&TestDoc::Byte(locked), good.clone()),
-        "Vignette Removal cannot change layer 2: it is locked (pixels)."
+        "Vignette removal cannot change layer 2: it is locked (pixels)."
     );
     let mut described = byte_doc(&picture);
     described.layers[1].meta = Some(json!({"type":"text"}).to_string().into());
     assert_eq!(
         refusal(&TestDoc::Byte(described), good.clone()),
-        "Vignette Removal cannot change layer 1: it holds artwork or a placed source; \
+        "Vignette removal cannot change layer 1: it holds artwork or a placed source; \
          rasterize it first."
     );
     // CMYK: a two-layer 16-bit stack converted into the press profile.
@@ -700,7 +700,7 @@ fn refusals_name_the_reason() {
     ]});
     assert_eq!(
         refusal(&cmyk, pair),
-        "Vignette Removal does not work in CMYK."
+        "Vignette removal does not work in CMYK."
     );
     let typed = TestDoc::Typed(typed16(&picture));
     assert_eq!(

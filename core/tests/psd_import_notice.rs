@@ -309,6 +309,40 @@ fn the_transparency_note_names_only_a_translucent_merged_alpha() {
     }
 }
 
+/// Every colour mode's general limitations name the Blending Options
+/// checkbox as the pane writes it, sentence style: RGB, Gray, CMYK and Lab
+/// each take their own list.
+#[test]
+fn general_limitations_name_the_box_as_it_reads() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("modes.psd");
+    let three: [&[u8]; 3] = [&[10, 11], &[20, 21], &[30, 31]];
+    let one: [&[u8]; 1] = [&[200, 165]];
+    let four: [&[u8]; 4] = [&[10, 11], &[20, 21], &[30, 31], &[40, 41]];
+    for (color, planes) in [
+        (3u16, &three[..]),
+        (1, &one[..]),
+        (4, &four[..]),
+        (9, &three[..]),
+    ] {
+        std::fs::write(
+            &path,
+            psd(8, color, planes, false, false, false, false, &[]),
+        )
+        .unwrap();
+        let r = report(&path);
+        let limitations = r["general_limitations"].to_string();
+        assert!(
+            limitations.contains("Blend interior effects as group"),
+            "colour mode {color}: {limitations}"
+        );
+        assert!(
+            !limitations.contains("Blend Interior Effects as Group"),
+            "colour mode {color}: {limitations}"
+        );
+    }
+}
+
 #[test]
 fn unsupported_depth_color_and_profile_never_fall_back() {
     let dir = TempDir::new().unwrap();

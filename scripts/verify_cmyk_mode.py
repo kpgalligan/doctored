@@ -54,8 +54,8 @@ app. The CMYK profile is macOS's Generic CMYK Profile (always installed).
   layer "Noise Reduced" at index 3 in a still-CMYK document; per ink, mean
   |composite - A| over the cell centres is below half mean |B unaligned - A|;
   one `undo` removes the layer. G9c: `auto_align_layers` with vignette true
-  and with distortion true refuse with "Vignette Removal does not work in
-  CMYK." and "Geometric Distortion does not work in CMYK.", the history cursor
+  and with distortion true refuse with "Vignette removal does not work in
+  CMYK." and "Geometric distortion does not work in CMYK.", the history cursor
   unmoved.
 - **G10 layer comps.** A new 8-bit RGB document (64x48, white) with a layer
   "Top" filled #c03020 over a rectangle: `save_layer_comp` "A", then
@@ -117,8 +117,8 @@ MULTICHANNEL_TOOL = 'Multichannel documents are not supported.'
 MULTICHANNEL_FILE = 'Multichannel files are not supported'
 ALIGN_SIZE = (640, 480)
 ALIGN_K = {'b': translation(14, -9), 'c': translation(-8, 6)}
-VIGNETTE_CMYK = 'Vignette Removal does not work in CMYK.'
-DISTORTION_CMYK = 'Geometric Distortion does not work in CMYK.'
+VIGNETTE_CMYK = 'Vignette removal does not work in CMYK.'
+DISTORTION_CMYK = 'Geometric distortion does not work in CMYK.'
 WINDOW_TOOLS = ['open_second_view', 'close_second_view', 'list_views', 'match_views', 'get_view',
                 'set_view', 'save_workspace', 'restore_workspace']
 SHORT_REFUSAL = 400  # characters: what is unavailable and the remedy, in a sentence or two

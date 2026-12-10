@@ -381,9 +381,9 @@ def decontaminate(app, depth, folder):
     document = opened(app, composite_png(folder, size, radius, f'decontaminate-{depth}'), depth)
     select_disc(app, document, size, radius)
     start = cursor(app, document)
-    app.refused('refine_selection', 'Decontaminate Colors changes pixel colours',
+    app.refused('refine_selection', 'Decontaminate colors changes pixel colours',
                 document_id=document, edge_radius=8, decontaminate=True, output='selection')
-    app.refused('refine_selection', 'Decontaminate Colors changes pixel colours',
+    app.refused('refine_selection', 'Decontaminate colors changes pixel colours',
                 document_id=document, edge_radius=8, decontaminate=True, output='mask')
     assert cursor(app, document) == start, 'a refusal leaves no step'
     # A fringe pixel on the contour: the composite there is half background.
@@ -509,7 +509,7 @@ def quick(app, depth, folder):
     app.call('quick_select', document_id=document, seeds=[[48, 48]], brush_size=21, smooth=1,
              enhance_edge=True)
     enhanced = coverage_at(app, document, points)
-    assert any(0 < v < 65535 for v in enhanced), 'Enhance Edge leaves a soft edge'
+    assert any(0 < v < 65535 for v in enhanced), 'Enhance edge leaves a soft edge'
     assert enhanced[48 * size + 48] == 65535 and enhanced[2 * size + 2] == 0
     app.refused('quick_select', 'brush_size', document_id=document, seeds=[[48, 48]],
                 brush_size=600)

@@ -23,12 +23,12 @@ final class MergePanoramaSheetController: NSObject, NSTableViewDataSource, NSTab
     private let use = NSPopUpButton(frame: .zero, pullsDown: false)
     private let table = NSTableView()
     private var files: [URL] = []
-    private let blend = NSButton(checkboxWithTitle: "Blend Images Together", target: nil,
+    private let blend = NSButton(checkboxWithTitle: "Blend images together", target: nil,
                                  action: nil)
-    private let vignette = NSButton(checkboxWithTitle: "Vignette Removal", target: nil, action: nil)
-    private let distortion = NSButton(checkboxWithTitle: "Geometric Distortion Correction",
+    private let vignette = NSButton(checkboxWithTitle: "Vignette removal", target: nil, action: nil)
+    private let distortion = NSButton(checkboxWithTitle: "Geometric distortion correction",
                                       target: nil, action: nil)
-    private let fill = NSButton(checkboxWithTitle: "Content-Aware Fill Transparent Areas",
+    private let fill = NSButton(checkboxWithTitle: "Content-Aware Fill transparent areas",
                                 target: nil, action: nil)
     private var remove: NSButton?
     private var ok: NSButton?

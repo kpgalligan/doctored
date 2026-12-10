@@ -22,9 +22,9 @@ import AppKit
 extension AutoAlign {
     /// Thrown when no registered layer moves a rect corner past
     /// `unchangedThreshold`.
-    static let planarStillMessage = "Geometric Distortion needs a layer that moves against "
+    static let planarStillMessage = "Geometric distortion needs a layer that moves against "
         + "the reference; none does here, so the overlaps say nothing about the lens. Turn "
-        + "off Geometric Distortion to align them. Nothing was changed."
+        + "off Geometric distortion to align them. Nothing was changed."
 
     /// The map the projection places a corrected layer with: `.collage` the
     /// similarity closest to `map` over `rect` (`similarityFit(over:)`),

@@ -11,10 +11,10 @@ final class AutoBlendSheetController: NSViewController {
                           _ fill: Bool) -> Void
     private let methodPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let seamlessButton = NSButton(
-        checkboxWithTitle: "Seamless Tones and Colours", target: nil, action: nil)
+        checkboxWithTitle: "Seamless tones and colours", target: nil, action: nil)
     private let alignButton = NSButton(checkboxWithTitle: "Align first", target: nil, action: nil)
     private let fillButton = NSButton(
-        checkboxWithTitle: "Content-Aware Fill Transparent Areas", target: nil, action: nil)
+        checkboxWithTitle: "Content-Aware Fill transparent areas", target: nil, action: nil)
 
     init(onApply: @escaping (_ method: AutoBlend.Method, _ seamless: Bool, _ align: Bool,
                              _ fill: Bool) -> Void) {

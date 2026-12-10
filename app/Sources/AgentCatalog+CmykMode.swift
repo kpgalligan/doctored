@@ -235,7 +235,7 @@ extension AgentServer {
             case "dodge_burn", "sponge_stroke", "blur_stroke", "sharpen_stroke", "smudge_stroke",
                  "history_brush_stroke":
                 note = " Works on a CMYK document's ink: the tool runs on 1 − ink in two "
-                    + "passes, C/M/Y together and K alone (Dodge/Burn's Protect Tones holds the C/M/Y "
+                    + "passes, C/M/Y together and K alone (Dodge/Burn's Protect tones holds the C/M/Y "
                     + "ratios; the Sponge moves C/M/Y and keeps K exactly; the History Brush paints "
                     + "from a CMYK state)."
             case "art_history_brush_stroke":
@@ -399,8 +399,8 @@ extension AgentServer {
                     + "Display P3 view (its ink through the document's CMYK profile) and the warp "
                     + "moves all four inks; reduce_noise_from_stack then takes its median or mean "
                     + "per ink. auto_align_layers' vignette and distortion refuse by name ("
-                    + "\"Vignette Removal does not work in CMYK.\", "
-                    + "\"Geometric Distortion does not work in CMYK.\")."
+                    + "\"Vignette removal does not work in CMYK.\", "
+                    + "\"Geometric distortion does not work in CMYK.\")."
             default:
                 note = nil
             }

@@ -49,7 +49,7 @@ final class InnerShadowPane: NSObject, LayerStylePane {
                 }
             })
         let useGlobalLight = PaneRows.checkbox(
-            "Use Global Light",
+            "Use global light",
             get: { binding.read().useGlobalLight },
             set: { on in
                 // Turning it OFF keeps the angle being shown: the effect

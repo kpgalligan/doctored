@@ -64,7 +64,7 @@ extension AutoAlign {
               let samples = (plan["samples"] as? NSNumber)?.intValue,
               let layers = (plan["layers"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.intValue })
         else {
-            throw DoctoredCoreError(message: "\(title) could not plan Vignette Removal.")
+            throw DoctoredCoreError(message: "\(title) could not plan Vignette removal.")
         }
         return VignetteFit(coefficient: coefficient, gain: gain, samples: samples, layers: layers)
     }

@@ -197,7 +197,7 @@ private func verifyLiquify(deep: Bool) throws {
     try liquifyPush(second, from: CGPoint(x: 40, y: 40), to: CGPoint(x: 60, y: 40))
     try liquifyControl(second, "mesh", as: NSButton.self).performClick(nil)
     try require(second.canvasView.freezeImage != nil && second.canvasView.meshImage != nil,
-                "\(depth): Show Mask and Show Mesh hand the view their overlays")
+                "\(depth): Show mask and Show mesh hand the view their overlays")
     let dressed = try liquifySnapshot(second.canvasView)
     let frozen = try liquifyDrawn(dressed, 50, 40), free = try liquifyDrawn(dressed, 50, 130)
     let line = try liquifyDrawn(dressed, 16, 150)

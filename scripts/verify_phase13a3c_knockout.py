@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Owned-app Phase 13A-3c drive: MCP `render` with `region` / `preview_divisor`
-over KNOCKOUT (Shallow / Deep) and "Blend Interior Effects as Group" at 8 and
+over KNOCKOUT (Shallow / Deep) and "Blend interior effects as group" at 8 and
 16 bits — admitted since 13A-3c, where they refused before.
 
 Gates (fixed in designs/phase-13a-regional-status.md before measuring; EXACT
@@ -146,7 +146,7 @@ def main():
             print('PASS K3 a Shallow child in a pass-through group, then the group Multiply '
                   '— each equals the crop at 8 and 16 bits', flush=True)
             receipts['K4'] = {'8': k4(app, folder, 8), '16': k4(app, folder, 16)}
-            print('PASS K4 Blend Interior Effects as Group on a lone Multiply raster, then '
+            print('PASS K4 Blend interior effects as group on a lone Multiply raster, then '
                   'on a clip base with a visible member — each equals the crop at 8 and 16 '
                   'bits', flush=True)
     except BaseException as error:

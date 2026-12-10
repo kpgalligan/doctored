@@ -46,7 +46,7 @@ final class DropShadowPane: NSObject, LayerStylePane {
                 }
             })
         let useGlobalLight = PaneRows.checkbox(
-            "Use Global Light",
+            "Use global light",
             get: { binding.read().useGlobalLight },
             set: { on in
                 // Turning it OFF keeps the angle being shown: the effect
@@ -72,7 +72,7 @@ final class DropShadowPane: NSObject, LayerStylePane {
             get: { binding.read().size },
             set: { value in binding.update { $0.size = value } })
         let knocksOut = PaneRows.checkbox(
-            "Layer Knocks Out Drop Shadow",
+            "Layer knocks out Drop Shadow",
             get: { binding.read().layerKnocksOut },
             set: { on in binding.update { $0.layerKnocksOut = on } })
         let contour = PaneRows.contour(

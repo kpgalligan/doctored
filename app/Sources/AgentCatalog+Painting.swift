@@ -236,7 +236,7 @@ extension AgentServer {
                     ],
                     "protect_tones": [
                         "type": "boolean",
-                        "description": "Protect Tones (default false): each pixel's channels move "
+                        "description": "Protect tones (default false): each pixel's channels move "
                             + "together — the largest by the tool's curve, the others keeping "
                             + "their ratios to it — so hue and saturation hold. At every depth; "
                             + "on a CMYK document the C/M/Y inks move together and K by the "

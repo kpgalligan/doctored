@@ -40,7 +40,7 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     private let scaleField = NSTextField(string: "")
     private let smoothnessField = NSTextField(string: "")
     private let reverseBox = NSButton(checkboxWithTitle: "Reverse", target: nil, action: nil)
-    private let alignBox = NSButton(checkboxWithTitle: "Align with Layer", target: nil, action: nil)
+    private let alignBox = NSButton(checkboxWithTitle: "Align with layer", target: nil, action: nil)
 
     private static let styleTitles = ["Linear", "Radial", "Angle", "Reflected", "Diamond"]
 
@@ -68,7 +68,7 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
                 + "size. Paint on the layer's mask to choose where it shows."
         } else if let gradient = payload.gradient {
             content = gradientContent(gradient)
-            hint = "The gradient spans the whole canvas, or with Align with Layer the bounds "
+            hint = "The gradient spans the whole canvas, or with Align with layer the bounds "
                 + "of the layer's mask; a Radial reaches the edge along Angle. Paint on the mask "
                 + "to choose where it shows."
         } else {

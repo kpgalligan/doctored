@@ -181,7 +181,7 @@ extension AutoAlign {
     /// (AutoAlignPlanarLens.swift), which corrects the reference too.
     static func reprojectionLockMessage(_ names: String, planar: Bool = false) -> String {
         planar
-            ? "\(names) cannot move because of a position lock. Geometric Distortion corrects "
+            ? "\(names) cannot move because of a position lock. Geometric distortion corrects "
                 + "every layer, the reference too: unlock it first."
             : "\(names) cannot move because of a position lock. Cylindrical and Spherical move "
                 + "every layer, the reference too: unlock it first."
@@ -189,7 +189,7 @@ extension AutoAlign {
 
     static func placedSourceMessage(_ name: String, planar: Bool = false) -> String {
         planar
-            ? "\(name) is a placed image. Geometric Distortion corrects its pixels: rasterize it "
+            ? "\(name) is a placed image. Geometric distortion corrects its pixels: rasterize it "
                 + "first."
             : "\(name) is a placed image. Cylindrical and Spherical reproject its pixels: "
                 + "rasterize it first."

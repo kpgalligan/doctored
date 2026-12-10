@@ -57,7 +57,7 @@ const LAYERS: i32 = 0;
 
 const REFUSED: &str = "1 layer comp records a layer style a PSD layer comp cannot hold; it is written without that style.";
 const RASTERIZED: &str = "1 layer comp records the appearance of a layer this file stores as rasterized pixels (a rasterized layer style, or an adjustment layer written as a pixel layer); it is written without what those pixels already hold, so applying it leaves that layer as the file stores it.";
-const KEYS: &str = "1 layer comp records a Blend If, knockout or Blend Interior Effects as Group setting that differs from its layer's current one; a PSD layer comp holds none of the three, so applying it after reopening this file keeps the layer's current ones.";
+const KEYS: &str = "1 layer comp records a Blend If, knockout or Blend interior effects as group setting that differs from its layer's current one; a PSD layer comp holds none of the three, so applying it after reopening this file keeps the layer's current ones.";
 const UNREADABLE: &str = "1 layer record carries layer comp settings that could not be read; that layer is hidden by every imported comp.";
 
 // ------------------------------------------------------------ plumbing --

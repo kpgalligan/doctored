@@ -48,7 +48,7 @@ use crate::precision_image::admit;
 use crate::sampling_lens::apply_vignette_stops;
 
 /// The feature name the refusals carry.
-pub(crate) const NAME: &str = "Vignette Removal";
+pub(crate) const NAME: &str = "Vignette removal";
 
 /// A parsed `remove_vignette` request: each layer and its map, in the
 /// request's order.

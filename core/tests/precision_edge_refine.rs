@@ -273,7 +273,7 @@ fn refine_edge_plans_in_a_float_document_and_decontaminate_refuses_by_name() {
     .is_ok());
     // Decontaminate Colors refuses first, by its operator row, at the plan and
     // the run, whatever the source.
-    let want = "Select and Mask's Decontaminate Colors is unavailable in a 32-bit float document";
+    let want = "Select and Mask's Decontaminate colors is unavailable in a 32-bit float document";
     let composite = float.layer_source(0).unwrap();
     assert_eq!(foreground_plan(&float, composite).unwrap_err(), want);
     let matte = vec![32768_u16; 16];

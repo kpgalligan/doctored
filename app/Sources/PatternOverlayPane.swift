@@ -72,7 +72,7 @@ enum PatternFillRows {
             get: { binding.read().scale * 100 },
             set: { value in binding.update { $0.scale = value / 100 } })
         let link = PaneRows.checkbox(
-            "Link with Layer",
+            "Link with layer",
             get: { binding.read().linkWithLayer },
             set: { value in
                 binding.update {

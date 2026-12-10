@@ -14,5 +14,5 @@ The Develop RAW window with the preview at 100% on the toy monkey's fur beside a
 origami star, close enough to judge the added texture and grain. The line under the X and Y
 sliders reads 100%, x 2512, y 1559, 1024 × 906 native pixels. The controls column shows Sharpness,
 Detail, Luminance noise and Colour noise, then Presence with Texture +25, Clarity +35 and Dehaze
-+0, Grain with Amount 30, Size 1.00 px and Roughness 50, Enable Profile Corrections with the lens
++0, Grain with Amount 30, Size 1.00 px and Roughness 50, Enable profile corrections with the lens
 the file names, and Recover clipped highlights.

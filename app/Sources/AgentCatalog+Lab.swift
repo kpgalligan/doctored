@@ -429,8 +429,8 @@ extension AgentServer {
                 note = " In a Lab Color document it erases the selected pixels "
                     + "of a layer, as on an RGB document."
             case "auto_align_layers":
-                note = " In a Lab Color document Vignette Removal and Geometric "
-                    + "Distortion read each layer's CIE Y (its L*), Vignette Removal's gain "
+                note = " In a Lab Color document Vignette removal and Geometric "
+                    + "distortion read each layer's CIE Y (its L*), Vignette removal's gain "
                     + "multiplies the L*a*b* codes' XYZ (the gain any linear RGB would take), and "
                     + "the reprojection and warps resample the codes; an 8-bit result can land off "
                     + "the 8-bit grid, as paint does."

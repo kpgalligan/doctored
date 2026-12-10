@@ -343,14 +343,14 @@ The design record behind each area is in the repository's
   pattern over the whole canvas, at 8, 16 and 32 bits (`add_fill_layer` /
   `edit_fill_layer`, kind `pattern` for a pattern). A pattern fill carries
   the Pattern Overlay's own pattern settings (a preset or a custom tile,
-  Scale, Angle, Link with Layer, Snap to Origin) and renders through the same
+  Scale, Angle, Link with layer, Snap to Origin) and renders through the same
   pattern sampler; linked, it follows the layer's reference point. Layer ▸
   Layer Content Options… or a double-click re-opens it. It is a description
   like text and shape, saved in `.doctored`, and it always covers the canvas: crop,
   trim, Canvas Size, Reveal All, rotate, flip and Image Size re-render it to
   the new canvas, and a move or transform of one is refused by name. With a
   selection, the menu command adds the layer's mask from it in the same undo
-  step. A gradient fill takes Smoothness and Align with Layer, and each colour
+  step. A gradient fill takes Smoothness and Align with layer, and each colour
   and opacity stop a midpoint (5–95 %), which the shared gradient editor draws
   as a diamond to drag, with a Midpoint field; Gradient
   Overlay and Stroke Gradient take the midpoints too. A Linear, Radial,
@@ -369,7 +369,7 @@ The design record behind each area is in the repository's
   segment, ⌥-drag for a freehand one, ⌫ to remove the last anchor, and
   double-click, Return or a click on the start to close (⌥ to close straight);
   the outline sits on the edge to a fraction of a pixel, so a hard edge is
-  selected exactly; a pen bearing down narrows the Width (Pen Pressure), and
+  selected exactly; a pen bearing down narrows the Width (Pen pressure), and
   with Caps Lock on the pointer is a ring of the Width; it works at 8, 16 and
   32 bits, and MCP `select_magnetic` drives the same session (its `freehand`
   points are the ⌥-drag) and records the resolved `select_freehand` outline; **Color
@@ -383,7 +383,7 @@ The design record behind each area is in the repository's
   Selection** moves, scales and rotates coverage independently of layer pixels.
   **Quick Selection** paints with a sized brush: everything under the stroke is
   selected and grows outward through similar colour, stops at edges, fills the
-  small gaps a stroke encloses and can refine its edge (Enhance Edge); a plain
+  small gaps a stroke encloses and can refine its edge (Enhance edge); a plain
   stroke adds to the selection and ⌥ subtracts. **Object Selection** turns a
   dragged rectangle or lasso into the outline of the object inside it (Vision's
   foreground instances, clipped to the drag and refined against the picture's
@@ -408,14 +408,14 @@ The design record behind each area is in the repository's
 - **Select and Mask** (Select menu; MCP `refine_selection`): inspect before/after
   at 100% over checkerboard, white, black, gray or the mask itself. Edge
   Detection re-estimates coverage from the picture's own colours within a Radius
-  of the selection's edge, Smart Radius keeps a hard edge where the picture has
+  of the selection's edge, Smart radius keeps a hard edge where the picture has
   none, and the Refine Edge brush adds or removes areas to refine; then Smooth,
   Feather, Shift and Contrast. Output to the selection, a new/replacement layer
   mask, a New Layer, or a New Layer with Layer Mask (the other layers are hidden,
-  not changed); Decontaminate Colors replaces fringe colour with the estimated
+  not changed); Decontaminate colors replaces fringe colour with the estimated
   foreground colour on a layer output from a fully opaque composite. All of it
   runs at 8 bits and natively at 16 (65,536 coverage levels; RGBA16 layers and
-  u16 masks) and at 32-bit float (all but Decontaminate Colors), and the sheet's preview is an explicit 8-bit display of the
+  u16 masks) and at 32-bit float (all but Decontaminate colors), and the sheet's preview is an explicit 8-bit display of the
   coverage. It is colour-guided, not learned matting: hair against a busy
   background, whiskers and glass stay approximate and may need manual coverage
   work.
@@ -644,9 +644,9 @@ The design record behind each area is in the repository's
   / inside / center, filled with a color, a gradient — Shape Burst included —
   or a pattern; an inside band replaces the layer under it, as Photoshop
   takes confirmed), Color Overlay, Gradient Overlay, Pattern Overlay (Pattern, Scale,
-  Angle, Link with Layer and Snap to Origin; at 8, 16 and 32 bits and on
+  Angle, Link with layer and Snap to Origin; at 8, 16 and 32 bits and on
   CMYK), Bevel & Emboss (with a Texture: Pattern, Scale, Depth, Invert, Link
-  with Layer and Snap to Origin) and Satin, each with its own blend mode and
+  with layer and Snap to Origin) and Satin, each with its own blend mode and
   opacity (a linked pattern's reference point moves with Image Size, Canvas
   Size, Crop, Free Transform, the turns, flips and arbitrary rotation (measured
   against Photoshop), and a quarter turn or flip gives it a turned copy of its
@@ -661,7 +661,7 @@ The design record behind each area is in the repository's
   the layers panel (double-click a plain raster layer's row to open the
   sheet), scaled with Free Transform and Image Size, baked by Merge Down and
   Flatten, and saved losslessly in `.doctored`. A document-level global light (angle, altitude) drives every
-  effect with Use Global Light on. The Free Transform preview shows the
+  effect with Use global light on. The Free Transform preview shows the
   layer without its effects until commit. 16-bit documents carry the same
   styles on raster layers, adjustment layers and groups (the effects render from the
   layer's shape quantized to the byte plane under the document's global light,
@@ -681,8 +681,8 @@ The design record behind each area is in the repository's
   matte follows the same
   box-pair law with its contour applied to each shifted copy before the two
   combine, a contoured Inner Shadow reads its contour on the unrounded matte,
-  and a Drop Shadow with Layer Knocks Out on lands under the layer's partially
-  transparent pixels (each confirmed on a fresh Photoshop
+  and a Drop Shadow with Layer knocks out Drop Shadow on lands under the
+  layer's partially transparent pixels (each confirmed on a fresh Photoshop
   take at 8 and 16 bits); and an
   anti-aliased Outside stroke at 100 % Fill composites in agreement with
   Photoshop and an Inside stroke on an anti-aliased shape takes the inner
@@ -889,7 +889,7 @@ The design record behind each area is in the repository's
   share about 15 % of the frame on a test table of real-photo views panned
   5–40°, frames under 512 px included, less with
   little texture; frames that carry lens distortion need Geometric
-  Distortion on (with it off, such a layer is refused and reported rather
+  distortion on (with it off, such a layer is refused and reported rather
   than placed off), a layer already in place is left
   unchanged, and a layer it cannot
   register is left untouched and reported. MCP `auto_align_layers` takes
@@ -898,10 +898,10 @@ The design record behind each area is in the repository's
   fit one focal length to the registrations, reproject every layer, the
   reference too, onto the reference camera's cylinder or sphere, and set the
   canvas to the projected layers. The sheet's Lens Correction row adds
-  Vignette Removal (MCP `vignette`), which fits one radial falloff to the
+  Vignette removal (MCP `vignette`), which fits one radial falloff to the
   registered overlaps and divides every layer by it before reprojecting
   (Perspective and Auto then switch to Spherical, and Collage and Reposition
-  ignore it), and Geometric Distortion (MCP `distortion`),
+  ignore it), and Geometric distortion (MCP `distortion`),
   which fits one radial lens coefficient for the stack and corrects each
   layer with it on every projection (on Collage and Reposition each layer,
   the reference too, is corrected inside its own frame and placed in the
@@ -921,7 +921,7 @@ The design record behind each area is in the repository's
   job, with MCP `merge_to_hdr` and `merge_layers_to_hdr`. Edit ▸ Auto-Blend
   Layers… blends the selected raster layers as a Panorama (each gets a mask
   along a least-visible seam, with Seamless tones matching the frames, and
-  Content-Aware Fill Transparent Areas, MCP `fill`, stamps a
+  Content-Aware Fill transparent areas, MCP `fill`, stamps a
   "Panorama" layer above them and fills its transparent corners
   through Content-Aware Fill in the same undo step) or
   focus-stacks them with Stack Images (each gets a mask revealing where it is
@@ -931,8 +931,8 @@ The design record behind each area is in the repository's
   Automate ▸ Merge Panorama… builds a panorama in one dialog and one cancellable
   job from those same stages — Load Files into Stack, Auto-Align with the
   chosen layout (Auto, Perspective, Cylindrical, Spherical, Collage or
-  Reposition) and its Vignette Removal and Geometric Distortion options,
-  Auto-Blend's Panorama when Blend Images Together is on and Content-Aware
+  Reposition) and its Vignette removal and Geometric distortion options,
+  Auto-Blend's Panorama when Blend images together is on and Content-Aware
   Fill of the transparent border when that is on — into one new document; a
   frame it cannot register is kept, hidden and named, and a refusal names the
   stage it stopped at (MCP `merge_panorama`, recorded into Actions). Image ▸
@@ -1040,7 +1040,7 @@ The design record behind each area is in the repository's
   ink. The other adjustments and filters, but for the few named below, run
   on ink too (Auto Tone, Contrast and Color, Equalize, Edit ▸ Fade and Repeat
   Last Filter included; Threshold's black is K 100 % alone), and so do
-  Dodge and Burn (with Protect Tones), the
+  Dodge and Burn (with Protect tones), the
   Sponge, Blur, Sharpen and Smudge, the History Brush, the Art History Brush
   (8-bit CMYK), the Clone Stamp, the healing tools, Patch, Remove (in its
   Content-Aware mode), Content-Aware Fill and Move, Generative Fill and
@@ -1373,9 +1373,9 @@ The design record behind each area is in the repository's
   Wand, Grow, Similar, Color Range and Quick Selection compare on the display
   encoding of each value held to 0…1, so a value above white compares as
   white, and select with full 16-bit coverage; Select and Mask's edge stage
-  (its Radius, Smart Radius and Refine Edge brush, and Quick Selection's
-  Enhance Edge) reads that same encoding, its New Layer outputs keep every bit
-  of the float composite under the matte, and only its Decontaminate Colors is
+  (its Radius, Smart radius and Refine Edge brush, and Quick Selection's
+  Enhance edge) reads that same encoding, its New Layer outputs keep every bit
+  of the float composite under the matte, and only its Decontaminate colors is
   refused by name. The Magnetic Lasso traces the composite clipped to white at
   exposure 0. Vision's
   selections — Select Subject, Select Objects, Select People…, All People,
@@ -1390,7 +1390,7 @@ The design record behind each area is in the repository's
   re-editable field, so each Apply warps the current pixels again and Undo
   adjusts or removes it.
   Layer styles — all nine effects in those blend modes, fill opacity, knockout
-  and Blend Interior Effects as Group — Blend If and the global light work
+  and Blend interior effects as group — Blend If and the global light work
   there too: an effect's colour composites as its linear light, Blend If on
   the stored values (measured against Photoshop at 32 bits). A placed image
   (Place Embedded or Linked) lands there as an ordinary layer: its pixels —
@@ -1726,7 +1726,7 @@ The design record behind each area is in the repository's
   Click adds a pin, dragging one deforms the layer live, Option-click removes
   one and Shift-click selects several; the rest of the mesh follows as rigidly
   as it can (as-rigid-as-possible). The options bar holds Mode (Rigid, Normal
-  or Distort), Density, Expansion, Show Mesh, Pin Depth (which part draws on
+  or Distort), Density, Expansion, Show mesh, Pin Depth (which part draws on
   top where the mesh overlaps itself), Rotate (Auto, or Fixed by Option-dragging
   near a pin) and Remove All Pins. Return commits one "Puppet Warp" undo step
   and Esc cancels; a text or shape layer asks to rasterize first.
@@ -2149,7 +2149,7 @@ The design record behind each area is in the repository's
   sets the seed's colour)
   that samples the flattened composite or, with its Sample popup on Current
   layer, the active layer alone; the ellipse marquee and both lassos take
-  Anti-alias, and the selection tools' bar has a Save selection button;
+  Anti-alias, and the selection tools' bar has a Save Selection… button;
   Select > Select Subject hands the
   composite to macOS's Vision segmentation — the model behind Preview's
   Copy Subject — and turns the people, animals or objects it finds into a
@@ -2348,7 +2348,7 @@ The design record behind each area is in the repository's
   Gaussian of the layer, Sharpen toward an unsharp mask and Sponge toward or
   away from its luma (with Vibrance, on by default, toward the Vibrance
   adjustment's target), each by coverage × strength and never writing alpha —
-  except that Blur and Sharpen with Sample All Layers read the picture of
+  except that Blur and Sharpen with Sample all layers read the picture of
   every visible layer, those above it included, and mix the layer toward it,
   alpha included;
   Smudge drags colour along the stroke in steps of at most one pixel, so the
@@ -2630,7 +2630,7 @@ The design record behind each area is in the repository's
   detail, luminance/colour noise reduction, lens correction and supported
   highlight recovery start at the file's reported settings, or an `.xmp` sidecar's
   exposure. Unsupported controls are disabled; Reset restores the captured starting
-  values and Cancel opens nothing. **Enable Profile Corrections** applies the
+  values and Cancel opens nothing. **Enable profile corrections** applies the
   system decoder's lens profile or, when the decoder has none, the bundled
   Lensfun profile matched to the file's camera and lens (never both), and
   starts on for a new development when either applies; the window shows the
@@ -2787,7 +2787,7 @@ The design record behind each area is in the repository's
   the byte renderers (a promoted document renders within 129 codes of the
   8-bit compositor) and scale with geometry;
   a styled Pass Through group composites isolated too.
-  **Knockout** (None / Shallow / Deep) and **Blend Interior Effects as Group**
+  **Knockout** (None / Shallow / Deep) and **Blend interior effects as group**
   are the two remaining blending options, they sit in the Layer Style sheet's
   Blending Options pane, and they work at 8, 16 and 32 bits: a knockout makes
   the layer's own shape punch a hole through a backdrop instead of compositing
@@ -2798,7 +2798,7 @@ The design record behind each area is in the repository's
   layer when it is a plain, visible, unmasked, unstyled, Normal, opacity-1,
   canvas-sized layer at (0, 0), unless the PSD it came from made it an
   ordinary layer — or to transparency when there is none.
-  "Blend Interior Effects as Group" makes the layer's own blend mode apply to
+  "Blend interior effects as group" makes the layer's own blend mode apply to
   Inner Glow, Satin and the two Overlays. Layer ▸ Flatten Image, Stamp
   Visible and Merge Visible bake a knockout EXACTLY, because all three render
   the projection; **Merge Down and Merge Layers merge it against its REAL
@@ -2821,7 +2821,7 @@ The design record behind each area is in the repository's
   Background layer. A bottom that cannot be one (transparent pixels, a mask)
   keeps one disclosure sentence in the export report: Photoshop punches
   such a knockout through to transparency where Doctored shows that bottom
-  layer. Blend Interior Effects as Group applies on a
+  layer. Blend interior effects as group applies on a
   clipping base that has visible clipped layers too: the
   grouped interior effects recolour the base and its clipped layers together,
   which then meet the backdrop once with the layer's blend mode.
@@ -3397,7 +3397,7 @@ layer (`PtFl`) imports as a Doctored pattern fill layer with its tile from the f
 `Patt`/`Pat2` table, and layered export writes one back the same way. A Solid Color Fill layer (`SoCo`) imports as a Doctored solid
 color fill layer with its colour, a colour outside sRGB kept as a wide colour, and
 layered export writes one back the same way, RGB and CMYK. A Gradient Fill layer (`GdFl`) imports as a Doctored gradient
-fill layer with its stops and their midpoints, style, angle, scale, reverse, Smoothness and Align with Layer
+fill layer with its stops and their midpoints, style, angle, scale, reverse, Smoothness and Align with layer
 (spanning the bounds of its mask's coverage), naming each setting it cannot
 hold (the interpolation method, Offset, Dither), and layered export writes one
 back in Photoshop's form, RGB and CMYK. Every other adjustment and fill layer carries no pixels and no

@@ -351,7 +351,7 @@ func verifyMagneticLassoInput() throws {
         let light = try wireEnd(0)
         let mouse = try wireEnd(nil)
         let off = try wireEnd(0.9, penPressure: false)
-        for (name, end) in [("pressure 0", light), ("a mouse", mouse), ("Pen Pressure off", off)] {
+        for (name, end) in [("pressure 0", light), ("a mouse", mouse), ("Pen pressure off", off)] {
             try require(end.map { abs($0 - 40) <= 1 } == true, "\(name) snaps to the side: \(String(describing: end))")
         }
     }

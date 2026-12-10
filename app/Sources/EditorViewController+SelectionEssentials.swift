@@ -95,9 +95,9 @@ extension EditorViewController {
                     quick: [1, 5, 10, 20, 30, 50, 100, 200, 400],
                     get: { QuickSelectionSettings.shared.size },
                     set: { QuickSelectionSettings.shared.size = $0 })),
-            OptionDescriptor(id: "quick.enhance", overflowLabel: "Enhance Edge",
+            OptionDescriptor(id: "quick.enhance", overflowLabel: "Enhance edge",
                 kind: .checkbox(
-                    label: "Enhance Edge",
+                    label: "Enhance edge",
                     get: { QuickSelectionSettings.shared.enhanceEdge },
                     set: { QuickSelectionSettings.shared.enhanceEdge = $0 })),
         ]), OptionCluster([

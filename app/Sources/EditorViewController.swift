@@ -2250,7 +2250,7 @@ final class EditorViewController: NSViewController {
     /// Select ▸ Modify ▸ Expand… — not the colour-based Select ▸ Grow.
     @objc func growSelection(_ sender: Any?) {
         presentSelectionMorphSheet(
-            title: "Expand selection", operation: "grow", label: "Radius:",
+            title: "Expand Selection", operation: "grow", label: "Radius:",
             hint: "Expands the selection outward by the radius, rounding "
                 + "corners into circular arcs.") { $0.grown(by: $1) }
     }
@@ -2258,21 +2258,21 @@ final class EditorViewController: NSViewController {
     /// Select ▸ Modify ▸ Contract… — the pixel-radius inverse of Expand.
     @objc func shrinkSelection(_ sender: Any?) {
         presentSelectionMorphSheet(
-            title: "Contract selection", operation: "shrink", label: "Radius:",
+            title: "Contract Selection", operation: "shrink", label: "Radius:",
             hint: "Contracts the selection inward by the radius; a shrink "
                 + "past the middle deselects.") { $0.shrunk(by: $1) }
     }
 
     @objc func borderSelection(_ sender: Any?) {
         presentSelectionMorphSheet(
-            title: "Border selection", operation: "border", label: "Width:",
+            title: "Border Selection", operation: "border", label: "Width:",
             hint: "Replaces the selection with a band of this width "
                 + "straddling its edge.") { $0.bordered(width: $1) }
     }
 
     @objc func smoothSelection(_ sender: Any?) {
         presentSelectionMorphSheet(
-            title: "Smooth selection", operation: "smooth", label: "Radius:",
+            title: "Smooth Selection", operation: "smooth", label: "Radius:",
             hint: "Rounds corners and evens out jagged edges; long straight "
                 + "edges stay put.") { $0.smoothed(by: $1) }
     }

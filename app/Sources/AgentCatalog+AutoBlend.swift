@@ -33,7 +33,7 @@ extension AgentServer {
             "canvas. A layer that cannot be registered refuses the whole call by name and ",
             "nothing changes. Pass align true unless the layers already line up. fill (default ",
             "false, panorama only: with stack_images it is refused) is Content-Aware Fill ",
-            "Transparent Areas: after the blend, the visible picture is stamped as ONE new ",
+            "transparent areas: after the blend, the visible picture is stamped as ONE new ",
             "raster layer named \"Panorama\" directly above the top layer in ",
             "layers, and its transparent area (where the composite's alpha is below full) is ",
             "filled by Content-Aware Fill from the picture around it, so the layer is opaque; ",
@@ -67,7 +67,7 @@ extension AgentServer {
                     ] as [String: Any],
                     "seamless": [
                         "type": "boolean", "default": true,
-                        "description": "Seamless Tones and Colours: Panorama matches tones and "
+                        "description": "Seamless tones and colours: Panorama matches tones and "
                             + "blends across the seams; Stack Images adds the merged layer.",
                     ] as [String: Any],
                     "align": [
@@ -76,7 +76,7 @@ extension AgentServer {
                     ] as [String: Any],
                     "fill": [
                         "type": "boolean", "default": false,
-                        "description": "Content-Aware Fill Transparent Areas (panorama only): "
+                        "description": "Content-Aware Fill transparent areas (panorama only): "
                             + "a new layer of the picture with its transparent area filled.",
                     ] as [String: Any],
                     "document_id": Self.docIDProperty,

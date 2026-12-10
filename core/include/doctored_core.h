@@ -11106,11 +11106,11 @@ DrPrecisionDocument *dr_precision_doc_project_layer(const DrPrecisionDocument *d
  * linear light, clamped; at 16 bits in the image profile's linear light,
  * clamped; at float RGB * 2^stops, unclamped. Alpha, masks and offsets are
  * unchanged. Refusals, verbatim: "invalid remove vignette request: ...",
- * "Vignette Removal found too little overlap between the layers to measure
+ * "Vignette removal found too little overlap between the layers to measure
  * the vignette. Nothing was changed." (fewer than 1,000 ratios), "Vignette
- * Removal cannot change layer N: <reason>." (no such layer, a group or
+ * removal cannot change layer N: <reason>." (no such layer, a group or
  * adjustment layer, artwork or a placed source, the Pixels lock), "Vignette
- * Removal does not work in CMYK.".
+ * removal does not work in CMYK.".
  * dr_*_remove_vignette_plan: {"retained_bytes","scratch_bytes",
  * "output_bytes","coefficient","gain","samples","layers":[N...]}; it runs the
  * fit. output_bytes is every listed layer at its depth's bytes a pixel.
@@ -11145,11 +11145,11 @@ DrPrecisionDocument *dr_precision_doc_remove_vignette(const DrPrecisionDocument 
  * through the image profile, float as stored); per pair a homography between
  * the corrected points is fitted, and k minimises the summed squared
  * transfer error. Refusals, verbatim: "invalid fit distortion request: ...",
- * "Geometric Distortion found too little overlap between the layers to
+ * "Geometric distortion found too little overlap between the layers to
  * measure the distortion. Nothing was changed." (a pair under 24 matches),
- * "Geometric Distortion cannot change layer N: <reason>." (no such layer, a
+ * "Geometric distortion cannot change layer N: <reason>." (no such layer, a
  * group or adjustment layer, artwork or a placed source, the Pixels lock),
- * "Geometric Distortion does not work in CMYK.".
+ * "Geometric distortion does not work in CMYK.".
  * dr_*_fit_distortion_plan: {"retained_bytes","scratch_bytes"}; it runs no
  * matching.
  * dr_*_fit_distortion: {"coefficient","matches","residual","layers":[N...],

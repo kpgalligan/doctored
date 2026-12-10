@@ -788,6 +788,8 @@ do {
         // (panel_layout.swift).
         ("layer style sheet fit", verifyLayerStyleSheetFit),
         ("layer style sheet refit", verifyLayerStyleSheetRefit),
+        // Bevel & Emboss's "Anti-aliased" boxes in full while the pane scrolls (layer_style_contour_fit.swift).
+        ("layer style contour fit", verifyLayerStyleContourFit),
         ("styles panel first show", verifyStylesPanelFirstShow),
         ("styles panel captions", verifyStylesPanelCaptions),
         ("style swatch scale", verifyStyleSwatchScale),

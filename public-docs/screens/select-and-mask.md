@@ -14,8 +14,8 @@ The Select and Mask dialog with the sky selected. A large preview on the left sh
 over a checkerboard where the rooftops were left out, with the hard roofline along the bottom of the
 sky. Under the preview are a Checkerboard background menu, a Before checkbox, Fit and 100% buttons
 and the zoom, 38%, and right under them a note suggests 100% for checking single edges. The column
-on the right holds Edge Radius at 8 px with Smart Radius checked, then Smooth, Feather, Shift and
+on the right holds Edge Radius at 8 px with Smart radius checked, then Smooth, Feather, Shift and
 Contrast, each a field and a slider at zero; the Refine Edge Brush menu set to Off, Brush Size 30 px
-and the Undo Stroke and Clear buttons; Decontaminate Colors unchecked with Amount 100%; and Output
+and the Undo Stroke and Clear buttons; Decontaminate colors unchecked with Amount 100%; and Output
 set to New Layer Mask, naming Background as the layer it masks. Cancel and Apply sit at the bottom
 right.

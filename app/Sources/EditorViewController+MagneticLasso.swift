@@ -76,7 +76,7 @@ extension EditorViewController {
                     get: { MagneticLassoSettings.shared.options.frequency },
                     set: { [weak self] in self?.setMagneticLassoOption(\.frequency, $0) })),
             OptionDescriptor(id: "magnetic.penPressure", overflowLabel: "Pen pressure",
-                kind: .checkbox(label: "Pen Pressure",
+                kind: .checkbox(label: "Pen pressure",
                     get: { MagneticLassoSettings.shared.penPressure },
                     set: { MagneticLassoSettings.shared.penPressure = $0 })),
         ])]

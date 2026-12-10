@@ -370,7 +370,7 @@ struct DropShadowEffect: Codable, Equatable {
     var distance = 5.0
     var spread = 0.0
     var size = 5.0
-    /// "Layer Knocks Out Drop Shadow": the shadow is not drawn
+    /// "Layer knocks out Drop Shadow": the shadow is not drawn
     /// under the layer's own shape (visible only at fill opacity below 1).
     var layerKnocksOut = true
     /// The Contour picker (`LayerStyleContour.swift`): nil is Linear
@@ -608,7 +608,7 @@ struct LayerStyle: Codable, Equatable {
     var blendIf: BlendIf? = nil
     /// Blending Options > Knockout (`Knockout`); no control sets it yet.
     var knockout: Knockout = .none
-    /// Blending Options > "Blend Interior Effects as Group": the layer's own
+    /// Blending Options > "Blend interior effects as group": the layer's own
     /// blend mode applies to Inner Glow, Satin and the three Overlays. Renders
     /// nothing on its own, which is why `isIdentity` ignores it — the core's
     /// rule, mirrored exactly.

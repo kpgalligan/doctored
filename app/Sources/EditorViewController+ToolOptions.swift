@@ -57,7 +57,7 @@ extension EditorViewController {
             clusters: optionClusters(for: tool))
     }
 
-    private func optionClusters(for tool: EditorTool) -> [OptionCluster] {
+    func optionClusters(for tool: EditorTool) -> [OptionCluster] {
         switch tool {
         case .select, .ellipseSelect, .lasso, .freehandLasso, .subject, .wand:
             return selectClusters(tool)
@@ -252,7 +252,7 @@ extension EditorViewController {
                     // The canvas's own Q toggles it too (`ToolKeys.quickMaskHint`).
                     toolTip: ToolKeys.quickMaskHint),
                 OptionDescriptor(
-                    id: "select.save", overflowLabel: "Save selection",
+                    id: "select.save", overflowLabel: "Save Selection",
                     kind: .button(
                         title: "Save Selection…",
                         action: { [weak self] in self?.saveSelectionSheet(nil) }),
@@ -861,9 +861,9 @@ extension EditorViewController {
             // (off by default).
             clusters.append(OptionCluster([
                 OptionDescriptor(
-                    id: "paint.sampleAllLayers", overflowLabel: "Sample All Layers",
+                    id: "paint.sampleAllLayers", overflowLabel: "Sample all layers",
                     kind: .checkbox(
-                        label: "Sample All Layers",
+                        label: "Sample all layers",
                         get: { read().sampleAllLayers == true },
                         set: { on in
                             var options = read()
@@ -899,9 +899,9 @@ extension EditorViewController {
                         })),
                 // #1: Protect Tones moves a pixel's channels together (off by default).
                 OptionDescriptor(
-                    id: "paint.protectTones", overflowLabel: "Protect Tones",
+                    id: "paint.protectTones", overflowLabel: "Protect tones",
                     kind: .checkbox(
-                        label: "Protect Tones",
+                        label: "Protect tones",
                         get: { read().protectTones == true },
                         set: { on in
                             var options = read()

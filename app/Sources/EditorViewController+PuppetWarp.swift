@@ -198,9 +198,9 @@ extension EditorViewController {
                             }
                         })),
                 OptionDescriptor(
-                    id: "puppet.mesh", overflowLabel: "Show Mesh",
+                    id: "puppet.mesh", overflowLabel: "Show mesh",
                     kind: .checkbox(
-                        label: "Show Mesh",
+                        label: "Show mesh",
                         get: { [weak self] in self?.canvas.puppetWarpSession?.options.showMesh ?? true },
                         set: { [weak self] show in self?.updatePuppetWarp { $0.setShowMesh(show) } })),
             ]),

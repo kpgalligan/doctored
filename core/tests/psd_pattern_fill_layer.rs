@@ -768,6 +768,11 @@ fn an_8_bit_pattern_fill_layer_round_trips_in_photoshops_ptfl_form() {
         ),
         "{observed}"
     );
+    // The checkbox's label as the Pattern Overlay pane writes it, sentence style.
+    assert!(
+        observed.contains("with its tile, Scale, Angle, Link with layer, phase, mask"),
+        "{observed}"
+    );
     assert_eq!(
         crate::common::psd_photoshop::layer_code(&report, "Fill 0")["key"],
         "PtFl",

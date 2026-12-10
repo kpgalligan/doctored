@@ -81,7 +81,7 @@ is the section under a `## ` heading that names it).
 | `layer-style-bevel-emboss` | `sky` | `sheet` | Layer Style's Bevel & Emboss with Contour and Texture on |
 | `styles-panel` | `sky` | `panel` | The Styles panel with the built-in styles and a saved group |
 | `auto-align-sheet` | `sky` | `sheet` | The Auto-Align Layers dialog |
-| `select-and-mask` | `sky` | `sheet` | Select and Mask on the sky, with Edge Radius 8 and Smart Radius on |
+| `select-and-mask` | `sky` | `sheet` | Select and Mask on the sky, with Edge Radius 8 and Smart radius on |
 | `color-range` | `sky` | `sheet` | Color Range after sampling a blue gap between the clouds |
 | `quick-mask` | `sky` | `window` | Quick Mask over a feathered ellipse, with the Brush chosen |
 | `magic-wand` | `sky` | `window`, `bar` | One Magic Wand click selecting the rooftops, and the wand's options bar |

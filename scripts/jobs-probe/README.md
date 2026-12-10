@@ -1253,8 +1253,8 @@ recorded step and one undo, with no alert.
 
 "select and mask float" and "magnetic lasso float"
 (`ui_select_mask_float.swift`, 8d1f952b), on a 0.1 background with an
-80 × 60 square above white: Select and Mask opens with Decontaminate Colors and
-its Amount disabled; Edge Radius 4 and Smart Radius with each output is one
+80 × 60 square above white: Select and Mask opens with Decontaminate colors and
+its Amount disabled; Edge Radius 4 and Smart radius with each output is one
 step recorded `refine_selection` with that output, `edge_radius` 4 and
 `smart_radius`: the selection and the layer mask cover the square's inside and
 not the background, New Layer keeps [8, 4, 2, 1] above a clear outside, and New
@@ -1278,7 +1278,7 @@ while with the Brush `,` leaves it; Caps Lock under a still pointer shows a ring
 `setNeedsDisplayInRect:` swapped for a forwarding recorder while the flags event
 runs), `]` grows it and Caps Lock off draws it away; a tablet-subtype drag tick
 (a CGEvent copy, as `native-paint-probe` makes them) at pressure 0.9 keeps the
-wire on the trail, while pressure 0, a mouse tick or Pen Pressure off snap it to
+wire on the trail, while pressure 0, a mouse tick or Pen pressure off snap it to
 the side; and an outline with a freehand segment closed by Return is one
 "Magnetic Lasso" step recorded `select_freehand`, undone in one. The case saves
 and restores the tool's stored options.
@@ -1856,11 +1856,11 @@ case's method). The new layer reopened must show no picture while unchanged, Rev
 and Cancel clear it with the document and History as they were; reopened again, Scale 50 (field
 and action) and Apply must leave one "Edit Fill Layer" step equal to the last picture. At 8 bits,
 as the new dialog opens and before its first picture, the Gradient Fill hint must be one to 3.5
-default line heights of its font, Align with Layer's tooltip must state the re-render rule, and the
+default line heights of its font, Align with layer's tooltip must state the re-render rule, and the
 dialog's fitting height, printed, at most 668 pt; the three failures are collected together.
 
 "fill layer preview masks" (`fill_layer_preview.swift`), at 8 and 16 bits with a 70 × 50
-rectangle selected, opens a new Gradient (Align with Layer turned on, its picture landing again),
+rectangle selected, opens a new Gradient (Align with layer turned on, its picture landing again),
 a new Solid Color and, at 8 bits, a new Pattern; each picture must equal Apply's composite, with
 one History entry added and the new layer masked.
 
@@ -2058,6 +2058,13 @@ pt window both on fit within 948 pt. "layer style sheet refit" requires a sheet 
 to take the height of one opened directly on Drop Shadow, then Blending Options, then its own as
 the checklist switches, its centre unmoved and no history entry after Cancel, and a Stroke's and
 an Outer Glow's Gradient fill to grow the sheet unscrolled and Color to give the height back.
+"layer style contour fit" (`layer_style_contour_fit.swift`) opens Bevel & Emboss over a 1280 × 720
+pt window under a legacy and then an overlay scroller (set on the `layer-style.pane` scroll view,
+since the system's style follows its scroll-bar setting and the pointing devices attached), turns
+Contour and Texture on and requires the pane to scroll, a legacy scroller to take room beside the
+clip view, exactly two visible "Anti-aliased" boxes, every visible checkbox in the pane at least its
+fitting width and every visible control to end inside the clip view; Drop Shadow under a legacy
+scroller must show its "Anti-aliased" the same way. Every sheet is cancelled.
 "styles panel first show" (`panel_layout.swift`) requires the Styles panel, with no saved frame,
 to hold its button bar and both margins and to open with its right edge on the document
 content's and its top on the content's top less the options bar, to keep a frame it was moved
@@ -2535,17 +2542,29 @@ those arguments must give the same channel samples, with no alert: the canvas is
 Auto match compares with the EXIF, not the square's.
 
 "sheet text case" (`sheet_text_case.swift`) holds the text style `makeSheetView`'s doc comment
-writes. Each of 47 rows opens one sheet on its own fixture, through the editor action where it
+writes. Each of 64 rows opens one sheet on its own fixture, through the editor action where it
 needs no model or switch (a selection, a work path, saved and clipping paths, a CMYK, Gray, 16-bit
 or 32-bit document, an adjustment layer for the four adjustment title sites' edit mode) and by
-direct construction for Assisted Edge Annotation, Depth Blur, Sky Replacement and Super Zoom. It
+direct construction for Assisted Edge Annotation, Depth Blur, Sky Replacement and Super Zoom. The
+rows include the Layer Style sheet on Blending Options and each of the ten effects (on
+`styleFitDocument`'s square, heading "Layer Style"), a new Gradient fill layer, Select and Mask and
+Select ▸ Modify's four sheets (Expand, Contract, Border and Smooth Selection). It
 requires the card's 15 pt bold heading to be the expected one where the row names one and to be
 title case; every expected checkbox label to be among the sheet's checkboxes (hidden ones
 included; a checkbox is a button whose cell's role is checkbox); and every expected label and
 every visible checkbox to be sentence style (an acronym, two or more capitals in a word, a single
-letter and "Proof Colors", "Gamut Warning", "Ask When Pasting" and "Quick Export" excepted). Color
-Settings is read under `ModalSteps` and Person Parts from `PersonPart.allCases`' titles. Every
-failure is collected; each sheet is cancelled and its document closed.
+letter and "Proof Colors", "Gamut Warning", "Ask When Pasting", "Quick Export", "Drop Shadow",
+"Content-Aware Fill", "Quick Mask" and "Object Finder" excepted). Color Settings and Merge
+Panorama are read under `ModalSteps`, Auto-Align's and Auto-Blend's dialogs from their
+controllers' views (no window), and Person Parts from `PersonPart.allCases`' titles. The options
+bar: every checkbox descriptor of `optionClusters(for:)` over every tool and of
+`puppetWarpClusters()` must have a sentence-style label and More label; `backgroundEraser.protect`,
+`pen.rubberBand`, `magnetic.penPressure`, `quick.enhance`, `puppet.mesh`, `paint.sampleAllLayers`,
+`paint.protectTones`, `object.finder` and `select.quickmask` must read "Protect foreground",
+"Rubber band", "Pen pressure", "Enhance edge", "Show mesh", "Sample all layers", "Protect tones",
+"Object Finder" and "Quick Mask" in both, and the `select.save` button's More label "Save
+Selection"; an id not found fails. Every failure is collected; each sheet is cancelled and its
+document closed.
 
 "channel options typed values" (`channel_options_commit.swift`) adds a channel to a 48 × 40
 fixture and opens Channel Options on it as the Channels panel does. It types "Typed" into

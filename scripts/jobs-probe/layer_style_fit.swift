@@ -26,7 +26,7 @@ private final class StyleFitFindings {
 }
 
 /// One reading of an open sheet after a layout pass.
-private struct StyleFitReading {
+struct StyleFitReading {
     /// The content view's height and its fitting height.
     let frame: CGFloat
     let fitting: CGFloat
@@ -48,7 +48,7 @@ private struct StyleFitReading {
 }
 
 /// The 64 x 48 fixture with an opaque square on layer 1.
-private func styleFitDocument() throws -> ImageDocument {
+func styleFitDocument() throws -> ImageDocument {
     let document = try fixture(width: 64, height: 48)
     let side = 24
     var pixels = [UInt8](repeating: 255, count: side * side * 4)
@@ -70,7 +70,7 @@ private func styleFitDocument() throws -> ImageDocument {
 
 /// Sizes the editor window so its content layout rect is 1280 x `height` pt, kept off screen.
 @discardableResult
-private func styleFitParent(_ document: ImageDocument, height: CGFloat) throws -> NSWindow {
+func styleFitParent(_ document: ImageDocument, height: CGFloat) throws -> NSWindow {
     guard let window = document.windowControllers.first?.window else {
         throw ProbeFailure(description: "no editor window")
     }
@@ -89,8 +89,8 @@ private func styleFitParent(_ document: ImageDocument, height: CGFloat) throws -
 }
 
 /// Opens layer 1's Layer Style sheet on `initial` (Blending Options for nil).
-private func styleFitOpen(_ controller: EditorViewController, _ initial: LayerStyleEffectKind?,
-                          _ tag: String) throws -> LayerStyleSheetController {
+func styleFitOpen(_ controller: EditorViewController, _ initial: LayerStyleEffectKind?,
+                  _ tag: String) throws -> LayerStyleSheetController {
     let known = (controller.presentedViewControllers ?? []).map(ObjectIdentifier.init)
     controller.editLayerStyle(1, initial: initial)
     let opened = {
@@ -102,7 +102,7 @@ private func styleFitOpen(_ controller: EditorViewController, _ initial: LayerSt
     return sheet
 }
 
-private func styleFitCancel(_ sheet: LayerStyleSheetController, _ tag: String) throws {
+func styleFitCancel(_ sheet: LayerStyleSheetController, _ tag: String) throws {
     guard let cancel = buttons(sheet.view).first(where: { $0.keyEquivalent == "\u{1b}" }) else {
         throw ProbeFailure(description: "\(tag) no Cancel button")
     }
@@ -111,7 +111,7 @@ private func styleFitCancel(_ sheet: LayerStyleSheetController, _ tag: String) t
 }
 
 /// A layout pass, then the sheet's heights, its pane's scroll and its centre's offset.
-private func styleFitRead(_ sheet: LayerStyleSheetController, parent: NSWindow) -> StyleFitReading {
+func styleFitRead(_ sheet: LayerStyleSheetController, parent: NSWindow) -> StyleFitReading {
     sheet.view.window?.layoutIfNeeded()
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     sheet.view.layoutSubtreeIfNeeded()
@@ -138,8 +138,8 @@ private func styleFitRow(_ root: NSView, _ label: String) -> NSGridRow? {
 }
 
 /// Sets the pane's checkbox titled `title` and sends its action, as a click does.
-private func styleFitToggle(_ sheet: LayerStyleSheetController, _ title: String, on: Bool,
-                            _ tag: String) throws {
+func styleFitToggle(_ sheet: LayerStyleSheetController, _ title: String, on: Bool,
+                    _ tag: String) throws {
     guard let box = uiViews(sheet.view, as: NSButton.self).first(where: { $0.title == title }) else {
         throw ProbeFailure(description: "\(tag) no \(title) checkbox")
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MCP drive for Edit > Auto-Blend Layers > Panorama (and its
-Content-Aware Fill Transparent Areas, `fill`):
+Content-Aware Fill transparent areas, `fill`):
 `auto_blend_layers` with `method: "panorama"`, end to end.
 
 The script owns its app instance (`verify_v1_auto_blend.App`: the Debug app or
@@ -71,7 +71,7 @@ CASES
   6000 x 6000 transparent canvas, `seamless: false`, `fill: true`: the
   transparent area is one ~36 MP part, past Content-Aware Fill's 32 MP window
   cap, so the call answers in-band an error starting "Content-Aware Fill
-  Transparent Areas could not fill the transparent area:" and ending "Turn it
+  transparent areas could not fill the transparent area:" and ending "Turn it
   off to blend without the fill."; the layer count and history unchanged.
 - The ACTION records its call with `fill: true` (the structure layout has
   nothing to fill) and the recorded step holds it.
@@ -103,7 +103,7 @@ FILL_GRID = [(x, y) for y in range(5, 340, 30) for x in range(5, 600, 30)]
 FILL_CODES = {8: 2, 16: 2 * 257, 32: 0.01}
 RANGE_SLACK = 0.02
 REFUSED_CANVAS = 6000
-FILL_REFUSED = ('Content-Aware Fill Transparent Areas could not fill the transparent area:',
+FILL_REFUSED = ('Content-Aware Fill transparent areas could not fill the transparent area:',
                 'Turn it off to blend without the fill.')
 SHARE_TOLERANCE = 1e-9
 GAIN_RATIO = 0.01
@@ -313,7 +313,7 @@ def refusals(app, paths):
     refuse('an unknown method', document, 'method must be panorama or stack_images',
            layers=frames, method='mosaic')
     refuse('fill with stack images', document,
-           'Content-Aware Fill Transparent Areas applies only to the Panorama method.',
+           'Content-Aware Fill transparent areas applies only to the Panorama method.',
            layers=frames, method='stack_images', fill=True)
     refuse('a fill that is not a boolean', document, 'fill must be true or false.',
            layers=frames, method='panorama', fill='maybe')

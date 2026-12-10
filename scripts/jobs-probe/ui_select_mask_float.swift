@@ -48,7 +48,7 @@ func verifySelectAndMaskFloat() throws {
             let decontaminate = try uiControl(sheet.view, id: "refine.decontaminate", as: NSButton.self)
             let amount = try uiControl(sheet.view, id: "refine.decontaminateAmount", as: NSTextField.self)
             try require(!decontaminate.isEnabled && !amount.isEnabled,
-                        "\(what) Decontaminate Colors and its Amount are disabled at 32 bits")
+                        "\(what) Decontaminate colors and its Amount are disabled at 32 bits")
             let radius = try uiControl(sheet.view, id: "refine.edgeRadius", as: NSTextField.self)
             radius.stringValue = "4"
             try uiSend(radius, "\(what) refine.edgeRadius")
@@ -106,7 +106,7 @@ func verifySelectAndMaskFloat() throws {
         rows.append(output.rawValue)
     }
     print("PASS: select and mask float — in a 32-bit float document Select and Mask opens with "
-        + "Decontaminate Colors and its Amount disabled; Edge Radius 4 with Smart Radius and each "
+        + "Decontaminate colors and its Amount disabled; Edge Radius 4 with Smart radius and each "
         + "output (\(rows.joined(separator: ", "))) is one step recorded refine_selection with that "
         + "output, edge_radius 4 and smart_radius; the selection and the layer mask cover the "
         + "square's inside and not the background, New Layer keeps [8, 4, 2, 1] above white, New "

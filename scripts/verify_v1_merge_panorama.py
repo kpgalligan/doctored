@@ -2,7 +2,7 @@
 """MCP drive for File > Automate > Merge Panorama... (`merge_panorama`)
 end to end: Load Files into Stack, Auto-Align with the middle file as the
 reference, Auto-Blend Panorama with Seamless on, and its Content-Aware Fill
-Transparent Areas, into ONE new document.
+transparent areas, into ONE new document.
 
 The script owns its app instance (`verify_v1_stack_align.App`: the Debug app or
 `DR_VERIFY_APP`, its own scratch socket, `DR_BACKGROUND=1`, a dummy
@@ -41,7 +41,7 @@ BOUNDS, fixed before measuring and never widened:
     error starting "Merge Panorama stopped at Auto-Align:" that names the floating
     file, and opens no document.
 (b) A-20 with the lens: `distortion` false refuses with that prefix and "the
-    frames carry lens distortion; turn on Geometric Distortion"; true answers ok
+    frames carry lens distortion; turn on Geometric distortion"; true answers ok
     with `align.surface` "spherical", |align.distortion.coefficient + 0.05| <=
     0.01 and `align.unregistered` [].
 (c) the 600 x 400 views yawed -30, 0, +30 (`left`, `centre`, `right`),
@@ -61,8 +61,8 @@ BOUNDS, fixed before measuring and never widened:
     "Panorama" visible directly above "centre" (index 1), the hidden crop
     at index 3.
 (f) refusals before any load (the paths do not exist, so a load would refuse
-    first): `fill` without `blend` answers "Content-Aware Fill Transparent Areas
-    needs Blend Images Together."; `vignette` with `collage` names Collage. No
+    first): `fill` without `blend` answers "Content-Aware Fill transparent areas
+    needs Blend images together."; `vignette` with `collage` names Collage. No
     document opened either time.
 (g) Actions: a recording of (c)'s `merge_panorama` and then a `new_layer` on the
     document it made holds two steps, `merge_panorama` and the placeholder "Edits in
@@ -98,7 +98,7 @@ O0 = (724.0, 250.0)
 OVERLAPS = (15, 30, 50, 70)
 REFUSED = set()
 PREFIX = 'Merge Panorama stopped at Auto-Align:'
-LENS_SENTENCE = 'the frames carry lens distortion; turn on Geometric Distortion'
+LENS_SENTENCE = 'the frames carry lens distortion; turn on Geometric distortion'
 PLACEHOLDER = 'Edits in a document made by Merge Panorama'
 
 
@@ -454,7 +454,7 @@ def refusals_case(app, output):
     missing = [output / 'missing-a.png', output / 'missing-b.png']
     before = documents(app)
     text = refused(app, missing, blend=False, fill=True)
-    assert text == 'Content-Aware Fill Transparent Areas needs Blend Images Together.', text
+    assert text == 'Content-Aware Fill transparent areas needs Blend images together.', text
     lens = refused(app, missing, 'Collage', layout='collage', vignette=True)
     assert documents(app) == before, 'no document opened'
     return dict(fill=text, lens=lens)

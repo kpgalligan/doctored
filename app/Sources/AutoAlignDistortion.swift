@@ -33,8 +33,8 @@ extension AutoAlign {
 
         var title: String {
             switch self {
-            case .vignette: return "Vignette Removal"
-            case .distortion: return "Geometric Distortion"
+            case .vignette: return "Vignette removal"
+            case .distortion: return "Geometric distortion"
             }
         }
     }
@@ -78,13 +78,13 @@ extension AutoAlign {
               let layers = (answer["layers"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.intValue }),
               let rows = answer["maps"] as? [Any], rows.count == layers.count
         else {
-            throw DoctoredCoreError(message: "\(title) could not fit Geometric Distortion.")
+            throw DoctoredCoreError(message: "\(title) could not fit Geometric distortion.")
         }
         var maps: [Int: Homography] = [:]
         for (layer, row) in zip(layers, rows) {
             let m = (row as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
             guard m.count == 9, m.allSatisfy(\.isFinite) else {
-                throw DoctoredCoreError(message: "\(title) could not fit Geometric Distortion.")
+                throw DoctoredCoreError(message: "\(title) could not fit Geometric distortion.")
             }
             maps[layer] = Homography(m: m)
         }

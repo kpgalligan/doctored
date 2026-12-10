@@ -2,7 +2,7 @@ import AppKit
 
 /// Layer Style > Color Overlay: the layer's shape filled with one colour
 /// above its pixels, at the overlay's OWN blend mode and opacity — never
-/// the layer's ("Blend Interior Effects as Group" is off, the
+/// the layer's ("Blend interior effects as group" is off, the
 /// default), which is why a Multiply text layer with a white Normal overlay
 /// shows white. Three controls, each a `PaneRows` row bound
 /// straight to the effect; the sheet re-previews on every change. Nothing

@@ -507,7 +507,7 @@ fn a_baked_style_writes_neither_block_and_carries_the_narrowed_loss() {
     doc = set_style(doc, 1, BAKED_STYLE);
     let report = export_report(doc);
     let losses = strings(&report, "losses");
-    const SENTENCE: &str = "Layer “Top” uses knockout (deep) and Blend Interior Effects as Group, but its style is rasterized for this file, so it is not written: the rasterized pixels already hold the effects a knockout would punch with.";
+    const SENTENCE: &str = "Layer “Top” uses knockout (deep) and Blend interior effects as group, but its style is rasterized for this file, so it is not written: the rasterized pixels already hold the effects a knockout would punch with.";
     assert!(
         losses.iter().any(|text| text == SENTENCE),
         "E2's narrowed loss: {losses:?}"

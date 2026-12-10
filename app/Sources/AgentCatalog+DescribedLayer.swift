@@ -484,7 +484,7 @@ extension AgentServer {
                             ],
                             "align_with_layer": [
                                 "type": "boolean",
-                                "description": "Align with Layer: true spans the "
+                                "description": "Align with layer: true spans the "
                                     + "gradient over the bounds of the layer mask's coverage "
                                     + "(the canvas without a mask); false over the canvas. A "
                                     + "later mask edit takes effect at the next re-render.",
@@ -562,7 +562,7 @@ extension AgentServer {
                             ],
                             "align_with_layer": [
                                 "type": "boolean",
-                                "description": "Align with Layer: true spans the "
+                                "description": "Align with layer: true spans the "
                                     + "gradient over the bounds of the layer mask's coverage "
                                     + "(the canvas without a mask); false over the canvas. A "
                                     + "later mask edit takes effect at the next re-render.",

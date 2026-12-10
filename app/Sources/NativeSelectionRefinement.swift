@@ -56,7 +56,7 @@ extension SelectionRefinementCapture {
     /// The core's sentence for Decontaminate Colors in a 32-bit float document
     /// (`float_document::decontaminate_refusal`, the operator table's row).
     static let floatDecontaminateRefusal =
-        "Select and Mask's Decontaminate Colors is unavailable in a 32-bit float document"
+        "Select and Mask's Decontaminate colors is unavailable in a 32-bit float document"
 
     func applyNative(_ parameters: SelectionRefinementParameters, output: SelectionRefinementOutput,
                      in document: ImageDocument, record: [ActionStep]) throws -> SelectionRefinementResult {
