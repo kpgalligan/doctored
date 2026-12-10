@@ -121,16 +121,7 @@ extension ImageDocument {
                 ?? "The selected PSD import mode is unavailable.")
         }
         let precision = report["import_precision"] as? String ?? "rgba8"
-        let title: String
-        switch precision {
-        case "cmyk": title = "Opening CMYK Photoshop Document"
-        case "rgba32": title = "Opening 32-bit Photoshop Document"
-        case "gray": title = "Opening Grayscale Photoshop Document"
-        case "lab": title = "Opening Lab Color Photoshop Document"
-        case "bitmap": title = "Opening Bitmap Photoshop Document"
-        case "indexed": title = "Opening Indexed Color Photoshop Document"
-        default: title = "Opening 16-bit Photoshop Document"
-        }
+        let title = psdOpeningTitle(report)
         let doc = ["rgba16", "rgba32", "cmyk", "gray", "lab", "bitmap", "indexed"]
             .contains(precision)
             ? try openPrecisionPSD(at: url, mode: choice.coreMode, fingerprint: fingerprint,
@@ -142,6 +133,20 @@ extension ImageDocument {
                                            control: control)
             }
         return (doc, PSDImportState(choice: choice, report: report, precision: precision))
+    }
+
+    /// The title of the progress panel a typed PSD open shows, from the report's
+    /// `import_precision`.
+    static func psdOpeningTitle(_ report: [String: Any]) -> String {
+        switch report["import_precision"] as? String ?? "rgba8" {
+        case "cmyk": return "Opening CMYK Photoshop Document"
+        case "rgba32": return "Opening 32-bit Photoshop Document"
+        case "gray": return "Opening Grayscale Photoshop Document"
+        case "lab": return "Opening Lab Color Photoshop Document"
+        case "bitmap": return "Opening Bitmap Photoshop Document"
+        case "indexed": return "Opening Indexed Color Photoshop Document"
+        default: return "Opening 16-bit Photoshop Document"
+        }
     }
 
     /// True for a TIFF whose Photoshop layer block the core reads as layers:
