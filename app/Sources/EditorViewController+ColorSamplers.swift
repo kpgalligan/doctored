@@ -107,13 +107,16 @@ extension EditorViewController {
     /// A sheet's preview landed or went away. "After" values are read only
     /// while a sheet is attached and no channel is on display: at 16 bits
     /// from the authoritative projection the preview was made from, at 8
-    /// bits from the preview image itself; anything else reads "—".
+    /// bits from the preview image itself; a described layer's stacked render
+    /// drawn in a proofed, exposed or extended-range view
+    /// (`artworkPictureInView`) and anything else read "—".
     func colorSamplerPreviewChanged(_ image: CGImage?) {
         // A ⌥-drag threshold display is not the edit's pixels.
         if image != nil, image === canvas.clipDisplayPreview { return }
         guard let document, let doc = document.doc, let image,
               !document.colorSamplers.items.isEmpty,
-              view.window?.attachedSheet != nil, canvas.channelDisplay == nil else {
+              view.window?.attachedSheet != nil, canvas.channelDisplay == nil,
+              !artworkPictureInView(image) else {
             pushColorSamplerMarkers()
             infoPanel?.setColorSamplerAfter(nil)
             return

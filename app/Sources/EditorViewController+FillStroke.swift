@@ -12,7 +12,9 @@ import AppKit
 ///
 /// In Quick Mask, Fill… and the chords fill the Quick Mask coverage
 /// instead (`applyQuickMaskFill`, at every depth), one file-clean "Fill"
-/// step recorded as `fill_selection` with `target: "quick_mask"`.
+/// step recorded as `fill_selection` with `target: "quick_mask"`; Fill…'s
+/// sheet previews that fill on the rubylith (QuickMaskFillPreview.swift)
+/// through the same resolution (`quickMaskFill`).
 ///
 /// On a 16-bit or 32-bit float document Fill…, Stroke… and the chords branch
 /// on their first lines (after the Quick Mask branch) to
@@ -43,7 +45,8 @@ extension EditorViewController {
         if let document = document, document.quickMaskActive {
             let expected = document.selectionHistory
             let sheet = FillSheetController(
-                coverage: true, quickMask: true, options: ToolOptionsStore.shared.fillDialog
+                coverage: true, quickMask: true, options: ToolOptionsStore.shared.fillDialog,
+                preview: FillPreview(editor: self, quickMask: expected)
             ) { [weak self] in
                 self?.applyQuickMaskFill($0, expected: expected, note: "Edit ▸ Fill…")
             }
@@ -242,36 +245,55 @@ extension EditorViewController {
             NSSound.beep()
             return
         }
+        let resolved: ResolvedQuickMaskFill
+        switch quickMaskFill(settings) {
+        case nil:
+            NSSound.beep()
+            return
+        case let .failure(refusal)?:
+            showFillAlert(refusal.message)
+            return
+        case let .success(fill)?:
+            resolved = fill
+        }
+        do {
+            try document.applyQuickMaskFill(
+                resolved.fill,
+                record: .quickMaskFill(
+                    color: resolved.color, blendMode: settings.mode, opacity: resolved.opacity,
+                    space: document.nsColorSpace, note: note))
+        } catch {
+            document.presentError(error)
+            NSSound.beep()
+        }
+    }
+
+    /// Fill…'s `settings` in Quick Mask resolved as Apply resolves them, which its preview
+    /// (QuickMaskFillPreview.swift) shares: the colour quantized to the document's bytes, so the
+    /// recorded step replays exactly; the four HSL modes and Behind / Clear refused (the Quick
+    /// Mask has no transparency of its own); the sheet's opacity clamped to 0…100. nil where Apply
+    /// beeps (no document, a colour it cannot read); `.failure` where it alerts.
+    func quickMaskFill(_ settings: FillSettings) -> Result<ResolvedQuickMaskFill, DoctoredCoreError>? {
+        guard let document else { return nil }
         let space = document.nsColorSpace
         guard let authored = settings.contents.color(
             foreground: paintColor, background: backgroundColor,
             custom: settings.customColor, in: space),
             let color = ColorProfile.quantized(authored, in: space)
-        else {
-            NSSound.beep()
-            return
-        }
+        else { return nil }
         guard !DrBlendMode.degeneratesOnGray(settings.mode) else {
-            showFillAlert(FillSettings.coverageBlendRefusal)
-            return
+            return .failure(DoctoredCoreError(message: FillSettings.coverageBlendRefusal))
         }
-        // Behind and Clear: the Quick Mask has no transparency of its own.
         if let reason = PaintOnlyBlend.refusal(
             settings.mode, doc: document.doc, layer: 0, coverage: true, preserve: false) {
-            showFillAlert(reason)
-            return
+            return .failure(DoctoredCoreError(message: reason))
         }
         let opacity = min(max(settings.opacity, 0), 100)
         do {
             let fill = try QuickMaskFill(color: color, mode: settings.mode, opacity: opacity / 100)
-            try document.applyQuickMaskFill(
-                fill,
-                record: .quickMaskFill(
-                    color: color, blendMode: settings.mode, opacity: opacity, space: space,
-                    note: note))
+            return .success(ResolvedQuickMaskFill(fill: fill, color: color, opacity: opacity))
         } catch {
-            document.presentError(error)
-            NSSound.beep()
+            return .failure(DoctoredCoreError(message: error.localizedDescription))
         }
     }
 

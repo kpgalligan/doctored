@@ -4,9 +4,11 @@ import AppKit
 // thread on `viewExposureRenderer`: this file never calls `currentPrecisionProjection()` or any
 // other render. `refreshViewExposureImage()` is the float arm of `refreshProofImage()` and has no
 // other caller; every other site calls `refreshProofImage()`. `canvas.image` is never assigned a
-// view image, and `canvas.previewImage` never an exposed or candidate-mapped one, so
-// `onPreviewImageChange`'s consumers (the samplers' after column, the clipping overlay) never see
-// either. Since v1.x the same slot carries the EXTENDED-RANGE view on an EDR screen
+// view image, and `canvas.previewImage` never an exposed or candidate-mapped one, except a
+// described layer's stacked render, drawn in the window's view through `floatViewPicture`
+// (`CanvasDisplayView`); both of `onPreviewImageChange`'s consumers (the samplers' after column,
+// the clipping overlay) stand down for that picture (`artworkPictureInView`), so they never read
+// a view image. Since v1.x the same slot carries the EXTENDED-RANGE view on an EDR screen
 // (`EditorViewController+HDRPreview.swift` owns the engage rule): `requestedFloatView` says which,
 // the core's `dr_precision_doc_display_extended` renders it, and a refused extended render falls
 // back to the SDR view. The one other image drawn at the window's view is a shown spot channel's
@@ -162,36 +164,43 @@ extension EditorViewController {
         // landing reads that record, never the delivered image.
         let ticket = viewExposureLanding.issue()
         let landing = viewExposureLanding
-        let space = doc.colorSpace
         viewExposureRenderer.onRender = { [weak self] _ in self?.viewExposureDidRender() }
         viewExposureRenderer.request {
-            func store(_ image: CGImage?, peak: Float? = nil) -> CGImage? {
-                landing.store(ViewExposureLanding.Landed(
-                    image: image, peak: peak, view: view, document: doc, size: size),
-                    ticket: ticket)
-                return image
-            }
-            guard let context = try? PrecisionWorkContext(image: projection) else {
-                return store(nil)
-            }
-            // The EDR view: the core's binary16 linear buffer wrapped in the
-            // document space's extended-linearized twin. A refusal (its plan
-            // past the limit, a space with no linear form) falls back to the
-            // SDR view of the same exposure.
-            if view.extendedRange, let precision = doc.precision,
-               let extended = try? precision.displayExtended(
-                   of: projection, exposureStops: view.exposureStops,
-                   workingLimit: context.limit, otherRetained: context.otherRetained),
-               let image = EDRDisplay.image(halfFloat: extended.pixels, width: projection.width,
-                                            height: projection.height, documentSpace: space) {
-                return store(image, peak: extended.peak)
-            }
-            var sdr = view
-            sdr.extendedRange = false
-            guard let rendered = try? doc.display(of: projection, context: context, view: sdr)
-            else { return store(nil) }
-            return store(rendered.makeCGImage(in: space))
+            let picture = Self.floatViewPicture(of: doc, projection: projection, view: view)
+            landing.store(ViewExposureLanding.Landed(
+                image: picture?.image, peak: picture?.peak, view: view, document: doc, size: size),
+                ticket: ticket)
+            return picture?.image
         }
+    }
+
+    /// `projection` of float document `doc` in `view`: the exposed SDR picture, or the
+    /// extended-range one with its peak; nil when it cannot be drawn. Any thread, values only: the
+    /// window's exposure render and a stacked render's float view (`CanvasDisplayView`) both run it.
+    static func floatViewPicture(of doc: RasterDocument, projection: RasterPrecisionImage,
+                                 view: FloatDisplayView) -> (image: CGImage, peak: Float?)? {
+        let space = doc.colorSpace
+        guard let context = try? PrecisionWorkContext(image: projection) else {
+            return nil
+        }
+        // The EDR view: the core's binary16 linear buffer wrapped in the
+        // document space's extended-linearized twin. A refusal (its plan
+        // past the limit, a space with no linear form) falls back to the
+        // SDR view of the same exposure.
+        if view.extendedRange, let precision = doc.precision,
+           let extended = try? precision.displayExtended(
+               of: projection, exposureStops: view.exposureStops,
+               workingLimit: context.limit, otherRetained: context.otherRetained),
+           let image = EDRDisplay.image(halfFloat: extended.pixels, width: projection.width,
+                                        height: projection.height, documentSpace: space) {
+            return (image, extended.peak)
+        }
+        var sdr = view
+        sdr.extendedRange = false
+        guard let rendered = try? doc.display(of: projection, context: context, view: sdr),
+              let image = rendered.makeCGImage(in: space)
+        else { return nil }
+        return (image, nil)
     }
 
     /// Stops the exposure render and drops what it stored: nothing requested

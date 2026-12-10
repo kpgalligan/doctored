@@ -8,7 +8,8 @@ import AppKit
 //   mask, a 32-bit float layer and a CMYK 8 layer lands a picture while the document and History
 //   are untouched; Contents → Black lands a different one, and Apply leaves one "Fill" step equal
 //   to the last picture (the channel's own image for the channel). On the 8-bit layer Cancel first
-//   clears the picture and writes nothing. Each row collects its failure.
+//   clears the picture and writes nothing, and no picture lands in the second after. Each row
+//   collects its failure.
 // "selection stroke twin": 8-bit Edit ▸ Stroke… over a rectangle (`applyStroke`, the band path of
 //   the one selection-paint commit) on a layer, Normal and then Multiply at 60, and on a layer mask,
 //   each one "Stroke" step equal to `stroke_selection` (whose commit is the MCP's own) on the same
@@ -108,6 +109,9 @@ private func verifyFillPreviewRow(_ name: String) throws {
         _ = try flpLanded(canvas, other: nil, tag, "the first paint before Cancel")
         try dialogsDismiss(sheet, tag)
         try require(canvas.previewImage == nil, "\(tag) Cancel clears the picture")
+        // The dismissal ends the Opacity field's editing, which asks once more: nothing lands.
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        try require(canvas.previewImage == nil, "\(tag) no picture lands after Cancel")
         try require(document.doc === base && document.history.entries.count == entries,
                     "\(tag) Cancel leaves the document and History as they were")
     }

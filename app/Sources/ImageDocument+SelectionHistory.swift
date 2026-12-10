@@ -117,7 +117,7 @@ extension ImageDocument {
         let space = nsColorSpace
         return try applyQuickMaskCoverage({ doc in
             let width = doc.width, height = doc.height
-            if doc.isHighDepth || self.canvasSelection?.hasNativeCoverage == true {
+            if QuickMaskFill.fillsNatively(self.canvasSelection, in: doc) {
                 _ = try RasterResources.shared.admit(scratch: UInt64(width * height) * 2 + 4096)
                 let coverage = try fill.applyingNative(
                     to: self.canvasSelection?.maskSamples16(), width: width, height: height,

@@ -12,9 +12,11 @@ import Foundation
 // core work is a reservation run as its own lease, and the Swift-held bytes it keeps live across
 // its parts (an artwork's earlier parts' coverage while later parts admit) a `PrecisionEditPayload`
 // lease every admission counts, the kernels capped at their sum; then the display preparation (its
-// projection estimate plus the output, run as its own lease). Only the picture leaves the worker:
-// each stage's document and the prepared edit's projections end with its closure, so nothing the
-// chain holds counts against the commit's own admission once it is released.
+// projection estimate plus the output and the bytes its view draws with, run as its own lease),
+// drawn in the request's `CanvasDisplayView`: `.plain` for the sheets' previews, the canvas's own
+// view for a described layer's stacked render. Only the picture leaves the worker: each stage's
+// document and the prepared edit's projections end with its closure, so nothing the chain holds
+// counts against the commit's own admission once it is released.
 
 /// One planned stage of a `DocumentPreviewChain`: the document its run makes from its input.
 struct DocumentPreviewStage {
@@ -50,15 +52,15 @@ final class DocumentPreviewChain {
         reservationIDs.filter(SelectionWorkBudget.contains).count
     }
 
-    /// Main: renders `source` through `planners`' stages, then its display, and hands the picture
-    /// to `landed` on main; nil when a stage plans, runs or displays nothing. A newer request, or
-    /// `cancel`, drops this one's delivery without a word.
+    /// Main: renders `source` through `planners`' stages, then its display in `view`, and hands
+    /// the picture to `landed` on main; nil when a stage plans, runs or displays nothing. A newer
+    /// request, or `cancel`, drops this one's delivery without a word.
     func request(from source: RasterDocument, through planners: [Planner],
-                 landed: @escaping (CGImage?) -> Void) {
+                 view: CanvasDisplayView = .plain, landed: @escaping (CGImage?) -> Void) {
         assert(Thread.isMainThread)
         generation &+= 1
         renderer.cancel()
-        advance(source, planners: planners, version: generation, landed: landed)
+        advance(source, planners: planners, view: view, version: generation, landed: landed)
     }
 
     /// Main: the render in flight cancelled and its delivery dropped; returns at once.
@@ -77,10 +79,10 @@ final class DocumentPreviewChain {
     }
 
     /// Plans the next stage from `input` and runs it, or, with none left, its display.
-    private func advance(_ input: RasterDocument, planners: [Planner], version: UInt64,
-                         landed: @escaping (CGImage?) -> Void) {
+    private func advance(_ input: RasterDocument, planners: [Planner], view: CanvasDisplayView,
+                         version: UInt64, landed: @escaping (CGImage?) -> Void) {
         guard let planner = planners.first else {
-            display(input, version: version, landed: landed)
+            display(input, view: view, version: version, landed: landed)
             return
         }
         // The rest as a new array, so a finished stage's planner (and what it captured) is not
@@ -88,7 +90,7 @@ final class DocumentPreviewChain {
         let rest = Array(planners.dropFirst())
         do {
             try run(try planner(input), version: version, landed: landed) { [weak self] next in
-                self?.advance(next, planners: rest, version: version, landed: landed)
+                self?.advance(next, planners: rest, view: view, version: version, landed: landed)
             }
         } catch {
             landed(nil)
@@ -141,15 +143,18 @@ final class DocumentPreviewChain {
         }
     }
 
-    /// The display preparation of the chain's last document: its projection estimate plus the
-    /// output, the plan's own lease.
-    private func display(_ next: RasterDocument, version: UInt64,
+    /// The display preparation of the chain's last document, drawn in `view`: its projection
+    /// estimate plus the output and the view's own bytes, the plan's own lease.
+    private func display(_ next: RasterDocument, view: CanvasDisplayView, version: UInt64,
                          landed: @escaping (CGImage?) -> Void) {
         do {
-            let output = UInt64(next.width) * UInt64(next.height) * 4
+            let pixels = UInt64(next.width) * UInt64(next.height)
+            let output = pixels * 4
             let reservation = try SelectionWorkBudget.reservePreview(
-                bytes: try PrecisionDocumentDescriptor.sum(next.projectionScratchEstimate(),
-                                                           output + 65_536),
+                bytes: try PrecisionDocumentDescriptor.sum(
+                    next.projectionScratchEstimate(),
+                    try PrecisionDocumentDescriptor.sum(output + 65_536,
+                                                        try view.extraBytes(of: next))),
                 outputBytes: output)
             track(reservation)
             let mailbox = TransformPreviewMailbox<CGImage>()
@@ -163,21 +168,22 @@ final class DocumentPreviewChain {
                 }
                 landed(image)
             }
-            // The display preparation's own plan charges this lease. Only the picture leaves the
-            // worker: the prepared edit and its projections end with this closure.
+            // The display preparation's own plan charges this lease, and the view is drawn under
+            // the same control. Only the picture leaves the worker: the prepared edit and its
+            // projections end with this closure.
             renderer.request {
                 reservation.runAsOwnLease { control in
                     guard !control.isCancelled else { return nil }
                     let prepared = PreparedDocumentEdit(next, control: control)
-                    if let image = prepared.preview, !control.isCancelled {
+                    do {
+                        let image = try view.picture(of: prepared, control: control)
+                        guard !control.isCancelled else { return nil }
                         mailbox.put(.success(image))
                         return image
+                    } catch {
+                        if !control.isCancelled { mailbox.put(.failure(error)) }
+                        return nil
                     }
-                    if !control.isCancelled {
-                        mailbox.put(.failure(DoctoredCoreError(
-                            message: prepared.error ?? "Could not prepare the preview.")))
-                    }
-                    return nil
                 }
             }
         } catch {

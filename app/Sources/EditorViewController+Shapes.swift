@@ -33,11 +33,12 @@ import AppKit
 // and while it is dragged on past one — a new shape draws the plain overlay
 // (the style's colours) over the document and a re-edit over the composite
 // without its layer;
-// once one lands only the chrome is drawn over it. The render is unproofed
-// SDR like every preview picture, so while a channel replaces the composite,
-// or the canvas draws a proof, an exposed or an HDR view (`proofImage`), a
-// new shape keeps the overlay over that picture with no render, and a
-// re-edit shows its unproofed picture throughout.
+// once one lands only the chrome is drawn over it. Render and fallback are
+// drawn in the view the canvas draws (`canvasDisplayView`): proofed under
+// Proof Colors, at a float window's exposure or extended range; a change of
+// view asks again in the new one (`shapeStackFollowView`). While a channel
+// replaces the composite a new shape keeps the overlay over that picture with
+// no render, and a re-edit shows the composite without its layer under it.
 extension EditorViewController {
     /// The canvas's drag committed: build the payload from the options
     /// bar's style and add the layer above the active one — the same
@@ -111,8 +112,7 @@ extension EditorViewController {
             return
         }
         guard !preview.stacked, let document, let doc = document.doc else { return }
-        // A channel in place of the composite, or a proofed, exposed or HDR picture: the overlay
-        // over that picture, never an unproofed render flipping against it.
+        // A channel in place of the composite: the overlay over that picture, with no render.
         if canvas.stackedRenderStandsDown {
             if let stack = shapeStack {
                 stack.end()
@@ -131,7 +131,8 @@ extension EditorViewController {
         guard let stack = shapeStack,
               let built = newShapePayload(box: preview.box, flipped: preview.flipped,
                                           tool: preview.kind) else { return }
-        let key = ArtworkStackPreview.Key(description: .shape(built.payload), anchor: built.anchor)
+        let key = ArtworkStackPreview.Key(description: .shape(built.payload), anchor: built.anchor,
+                                          view: canvasDisplayView)
         let shown = stack.display(key) {
             .shape(try self.shapeInked(built.payload, in: stack.source, replacing: nil))
         }
@@ -149,6 +150,19 @@ extension EditorViewController {
         stack.end()
         shapeStack = nil
         if canvas.shapePreview?.stacked == true { canvas.shapePreview?.stacked = false }
+    }
+
+    /// The canvas's view changed under a shape in flight (`artworkStacksFollowView`): a re-edit
+    /// shows its session again; a drag's landed picture gives way to the overlay, which asks again
+    /// in the new view, and a drag with none asks at once.
+    func shapeStackFollowView() {
+        if shapeEditSession != nil {
+            pushShapeEditOverlay()
+        } else if canvas.shapePreview?.stacked == true {
+            canvas.shapePreview?.stacked = false
+        } else {
+            shapePreviewChanged(canvas.shapePreview)
+        }
     }
 
     /// A render landed: whoever asked shows it.
@@ -298,10 +312,10 @@ extension EditorViewController {
     }
 
     /// The session's overlay and the picture under it. Untouched, or put back exactly as it was,
-    /// the document's own composite already holds the layer in its place (while a proof or an HDR
-    /// view is drawn, its unproofed picture, so the session stays unproofed throughout); with a
-    /// channel in place of the composite, the composite without the layer under the overlay;
-    /// otherwise the stack's render of the edited payload once it lands, that picture until then.
+    /// the document's own picture already holds the layer in its place, in whatever view the
+    /// canvas draws; with a channel in place of the composite, the composite without the layer
+    /// under the overlay; otherwise the stack's render of the edited payload once it lands, the
+    /// composite without the layer until then, each in the canvas's view.
     private func pushShapeEditOverlay() {
         guard let session = shapeEditSession else {
             canvas.shapeEditOverlay = nil
@@ -309,24 +323,24 @@ extension EditorViewController {
         }
         var overlay = shapeEditPreview(session)
         let edited = editedShapePayload(session)
+        let view = canvasDisplayView
         let shown: ArtworkStackPreview.Display
         if let stack = shapeStack, let doc = document?.doc {
             if !session.dirty || edited.map({
                 shapeEditUnchanged($0.payload, anchor: $0.anchor, layer: session.layer, in: doc)
             }) == true {
-                shown = ArtworkStackPreview.Display(
-                    stacked: true, image: canvas.proofImage == nil ? nil : canvas.image)
+                shown = ArtworkStackPreview.Display(stacked: true, image: nil)
             } else if canvas.channelDisplay?.replacesComposite == true {
-                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
+                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback(in: view))
             } else if let edited {
                 let key = ArtworkStackPreview.Key(description: .shape(edited.payload),
-                                                  anchor: edited.anchor)
+                                                  anchor: edited.anchor, view: view)
                 shown = stack.display(key) {
                     .shape(try self.shapeInked(edited.payload, in: stack.source,
                                                replacing: session.layer))
                 }
             } else {
-                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
+                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback(in: view))
             }
         } else {
             shown = ArtworkStackPreview.Display(stacked: false, image: canvas.previewImage)

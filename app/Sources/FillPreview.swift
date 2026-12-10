@@ -14,7 +14,8 @@ import AppKit
 // Settings Apply would refuse — a blend mode a coverage target or a layer's transparency refuses,
 // Pattern on a coverage target, a colour it cannot read — show nothing, silently: Apply names the
 // refusal. Like every `canvas.previewImage` the picture is unproofed. The preview never writes the
-// document, its selection or History. Quick Mask's Fill… and Paths ▸ Fill Path… preview nothing.
+// document, its selection or History. In Quick Mask it previews on the rubylith instead
+// (`QuickMaskFillPreview`, which this forwards to); Paths ▸ Fill Path… previews nothing.
 
 /// The canvas preview of one Edit ▸ Fill… sheet over the target it captured.
 final class FillPreview {
@@ -25,17 +26,24 @@ final class FillPreview {
     private let precision: PrecisionEditorCapture?
     /// The typed selection's u16 coverage, read once: the commit's own.
     private let coverage: [UInt16]?
+    /// The Quick Mask variant; nil outside Quick Mask.
+    private let quickMask: QuickMaskFillPreview?
     private let renderer = PreviewRenderer()
     private let chain = DocumentPreviewChain()
     /// Bumped by every request and refusal, so an 8-bit render in flight lands only for the
     /// request that made it.
     private var generation: UInt64 = 0
+    /// Set by Apply and Cancel: the sheet's dismissal ends its Opacity field's editing, which
+    /// sends one more `show`, and a finished preview requests nothing (it would land a picture
+    /// after Cancel, or hold a reservation while Apply admits).
+    private var finished = false
 
     init(editor: EditorViewController, capture: OperationCapture) {
         self.editor = editor
         self.capture = capture
         precision = nil
         coverage = nil
+        quickMask = nil
     }
 
     init(editor: EditorViewController, precision capture: PrecisionEditorCapture) {
@@ -43,12 +51,25 @@ final class FillPreview {
         self.capture = nil
         precision = capture
         coverage = capture.selection?.maskSamples16()
+        quickMask = nil
+    }
+
+    /// Fill… in Quick Mask over the state `expected`: the rubylith previews the fill.
+    init(editor: EditorViewController, quickMask expected: SelectionHistoryState) {
+        self.editor = editor
+        capture = nil
+        precision = nil
+        coverage = nil
+        quickMask = QuickMaskFillPreview(editor: editor, expected: expected)
     }
 
     /// Main: previews `settings` (the sheet's controls now); nil shows the document as it is.
     func show(_ settings: FillSettings?) {
         assert(Thread.isMainThread)
-        if let precision {
+        guard !finished else { return }
+        if let quickMask {
+            quickMask.show(settings)
+        } else if let precision {
             showTyped(settings, precision)
         } else if let capture {
             showBytes(settings, capture)
@@ -58,6 +79,11 @@ final class FillPreview {
     /// Main: Apply. The render in flight is released before `commit` admits; the picture stays
     /// until the publication replaces it, and is cleared when nothing was published.
     func apply(_ commit: () -> Void) {
+        finished = true
+        if let quickMask {
+            quickMask.apply(commit)
+            return
+        }
         generation &+= 1
         renderer.cancel()
         chain.release()
@@ -69,6 +95,11 @@ final class FillPreview {
 
     /// Main: Cancel. Nothing in flight lands, and the picture goes.
     func cancel() {
+        finished = true
+        if let quickMask {
+            quickMask.cancel()
+            return
+        }
         clear()
     }
 

@@ -8,9 +8,12 @@ import AppKit
 //   Multiply shape, a Rectangle drag by canvas mouse events lands a stacked picture that is the
 //   committed composite byte for byte, as a new layer 1; that layer at opacity 0.5 reopens in its
 //   place (no picture of its own, the overlay stacked), and a re-box from its drawn R handle lands
-//   a stacked picture that is the committed composite again. At 8 bits with Proof Colors on, a drag
-//   tick makes no stack and keeps the overlay over the proof, and a reopen shows the unproofed
-//   composite, stacked.
+//   a stacked picture that is the committed composite again. At 8 and 16 bits and in CMYK 8 with
+//   Proof Colors on, a drag and a reopened layer's re-box land stacked pictures equal to their
+//   commits' proofs and the reopen shows no picture of its own; at 8 bits, with a sheet attached,
+//   the Color Samplers read no "after" value from the proofed picture. At 32 bits a drag at +1.5
+//   stops lands the commit's exposed picture, and at 0 stops with Proof Colors on (a float
+//   document has no soft proof) the view is plain and a drag lands the committed composite.
 // "shape edit chrome": at 100 %, the box line and every handle of a reopened rect (14 px stroke,
 //   radius 40) inside, centred and outside, rotated 30°, sheared [1, 3, 0, 1], and of a mitered
 //   triangle path shape touch none of the layer's own paint; each drawn handle presses to itself,
@@ -91,8 +94,9 @@ func verifyShapeStackedPreview() throws {
     try require(failures.isEmpty, failures.joined(separator: " ;; "))
     print("PASS: a new shape's drag and a reopened shape's re-box each land a stacked picture equal to "
           + "the committed composite under a Normal and a Multiply layer, at 8, 16 and 32 bits and in "
-          + "CMYK 8; under Proof Colors a drag keeps the overlay and a reopen shows the unproofed "
-          + "composite")
+          + "CMYK 8; under Proof Colors at 8 and 16 bits and in CMYK 8 each lands the commit's proof "
+          + "(at 8 bits the samplers read nothing from it), at +1.5 stops the commit's exposed "
+          + "picture, and a float document under Proof Colors stays plain")
 }
 
 private func verifyStackedRow(_ name: String,
@@ -171,32 +175,151 @@ private func verifyStackedRow(_ name: String,
     try pumpUntil({ !BackgroundWork.occupied && document.precisionProjectionTimer == nil }, seconds: 30)
     try require(controller.shapeStack == nil && samePicture(reboxed, document.previewImage),
                 "\(tag) the re-box's stacked picture is the committed composite")
-    guard name == "8" else { return }
+    if name == "32" {
+        try verifyStackedFloatViews(tag, document, controller, from: from, to: to)
+        return
+    }
+    // Each proof source: the 8-bit flat proof, the 16-bit display codes' and the CMYK ink proof.
+    // `set_color_samplers` is no CMYK tool, so the samplers are read at 8 bits only.
+    try verifyStackedProof(tag, document, controller, from: from, to: to, samplers: name == "8")
+}
 
-    // Proof Colors on: a drag keeps the overlay over the proof, and a reopen is unproofed, stacked.
+/// A Rectangle drag from `from` to `to` by canvas mouse events, held until its picture is stacked.
+private func stackedDrag(_ tag: String, _ controller: EditorViewController, from: CGPoint,
+                         to: CGPoint) throws -> CGImage {
+    let canvas: ImageCanvasView = controller.canvas
+    controller.selectTool(.shapeRect)
+    canvas.mouseDown(with: try stackEvent(canvas, .leftMouseDown, from))
+    canvas.mouseDragged(with: try stackEvent(canvas, .leftMouseDragged, to, [.control]))
+    do {
+        try pumpUntil({ canvas.shapePreview?.stacked == true }, seconds: 30)
+    } catch {
+        throw ProbeFailure(description: "\(tag) the drag's picture never stacked")
+    }
+    guard let dragged = canvas.previewImage else {
+        throw ProbeFailure(description: "\(tag) the stacked drag shows no picture")
+    }
+    return dragged
+}
+
+/// Runs until `document` has settled and the canvas's slot holds a picture other than `held`.
+private func stackSlotLanded(_ tag: String, _ document: ImageDocument, _ canvas: ImageCanvasView,
+                             held: CGImage?) throws {
+    do {
+        try pumpUntil({
+            !BackgroundWork.occupied && document.precisionProjectionTimer == nil
+                && canvas.proofImage != nil && canvas.proofImage !== held
+        }, seconds: 30)
+    } catch {
+        throw ProbeFailure(description: "\(tag) the commit's own view picture never landed")
+    }
+}
+
+/// A row under Proof Colors: a drag and a re-box land proofed stacked pictures equal to their
+/// commits' proofs and a reopen shows no picture of its own; with `samplers`, the Color Samplers
+/// read no "after" values from a proofed picture while a sheet is attached.
+private func verifyStackedProof(_ tag: String, _ document: ImageDocument,
+                                _ controller: EditorViewController, from: CGPoint,
+                                to: CGPoint, samplers: Bool) throws {
+    let canvas: ImageCanvasView = controller.canvas
+    let viewOptions = ToolOptionsStore.shared.view
+    defer { ToolOptionsStore.shared.view = viewOptions }
+    if samplers {
+        ToolOptionsStore.shared.view.colorSamplers = true
+        // One sampler inside the drag's box, before Proof Colors goes on.
+        let inside = ["x": Int((from.x + to.x) / 2), "y": Int((from.y + to.y) / 2)]
+        _ = try agentOK("set_color_samplers", document, ["samplers": [inside]])
+    }
+    let noSamplers: [String: Any] = ["samplers": [[String: Int]]()]
+    defer { if samplers { _ = try? agentOK("set_color_samplers", document, noSamplers) } }
     let profile = try Data(contentsOf: URL(fileURLWithPath: stackGenericCMYK))
     let setup = ProofSetup(profile: profile, profileName: "Generic CMYK Profile", path: stackGenericCMYK)
     controller.applyProofSetup(setup, proofColors: true, gamutWarning: false)
     defer { controller.applyProofSetup(setup, proofColors: false, gamutWarning: false) }
     try pumpUntil({ canvas.proofImage != nil }, seconds: 10)
-    controller.selectTool(.shapeRect)
-    canvas.mouseDown(with: try stackEvent(canvas, .leftMouseDown, from))
-    canvas.mouseDragged(with: try stackEvent(canvas, .leftMouseDragged, to, [.control]))
-    let proofed = (stack: controller.shapeStack == nil, picture: canvas.previewImage == nil,
-                   stacked: canvas.shapePreview?.stacked)
-    // Back to the press: a misclick, so the release commits nothing.
-    canvas.mouseDragged(with: try stackEvent(canvas, .leftMouseDragged, from, [.control]))
-    canvas.mouseUp(with: try stackEvent(canvas, .leftMouseUp, from, [.control]))
-    try require(proofed.stack && proofed.picture && proofed.stacked == false,
-                "\(tag) a proofed drag tick keeps the overlay: no stack \(proofed.stack), no picture "
-                    + "\(proofed.picture), stacked \(String(describing: proofed.stacked))")
-    controller.editShapeLayer(1)
-    let reopened = (picture: canvas.previewImage != nil && canvas.previewImage === canvas.image,
-                    stacked: canvas.shapeEditOverlay?.stacked == true)
-    controller.cancelShapeEditSession()
-    try require(reopened.picture && reopened.stacked,
-                "\(tag) a proofed reopen shows the unproofed composite, stacked: picture "
-                    + "\(reopened.picture), stacked \(reopened.stacked)")
+
+    // A drag lands a proofed stacked picture: the commit's proof once that lands.
+    let dragged = try stackedDrag("\(tag) (proof)", controller, from: from, to: to)
+    var held = canvas.proofImage
+    canvas.mouseUp(with: try stackEvent(canvas, .leftMouseUp, to, [.control]))
+    try stackSlotLanded("\(tag) (proof drag)", document, canvas, held: held)
+    try require(samePicture(dragged, canvas.proofImage),
+                "\(tag) a proofed drag's stacked picture is the commit's proof")
+
+    // Reopened: no picture of its own, stacked; an R-handle re-box lands a proofed picture.
+    let layer = document.activeLayerIndex
+    controller.editShapeLayer(layer)
+    guard let overlay = canvas.shapeEditOverlay, controller.shapeEditSession != nil else {
+        throw ProbeFailure(description: "\(tag) (proof) layer \(layer) did not reopen")
+    }
+    try require(canvas.previewImage == nil && overlay.stacked,
+                "\(tag) a proofed reopen shows the proof in its place: picture "
+                    + "\(canvas.previewImage != nil), stacked \(overlay.stacked)")
+    let right = ImageCanvasView.transformHandlePoints(
+        overlay.chromeQuad(magnification: canvas.magnification))[5]
+    controller.shapeEditMouseDown(right)
+    controller.shapeEditMouseDragged(CGPoint(x: right.x + 30, y: right.y), [.control])
+    controller.shapeEditSession?.drag = nil
+    try pumpUntil({ canvas.shapeEditOverlay?.stacked == true }, seconds: 30)
+    guard let reboxed = canvas.previewImage else {
+        throw ProbeFailure(description: "\(tag) the proofed re-box shows no picture")
+    }
+
+    // With that picture up and a sheet attached, the samplers read no "after" values from it.
+    if samplers {
+        let blank = NSViewController()
+        blank.view = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 80))
+        let sheet = try dialogsPresent(controller, NSViewController.self, tag) {
+            controller.presentAsSheet(blank)
+        }
+        controller.colorSamplerPreviewChanged(canvas.previewImage)
+        let markers = canvas.colorSamplerMarkers
+        let up = canvas.previewImage === reboxed && controller.shapeEditSession != nil
+        try dialogsDismiss(sheet, tag)
+        try require(up && !markers.isEmpty && markers.allSatisfy { $0.after == nil },
+                    "\(tag) the samplers read nothing from a proofed picture: picture up \(up), "
+                        + "markers \(markers.map { $0.after ?? "-" })")
+    }
+
+    held = canvas.proofImage
+    try require(controller.commitShapeEditSession(), "\(tag) the proofed re-box commits: \(uiAlerts())")
+    try stackSlotLanded("\(tag) (proof re-box)", document, canvas, held: held)
+    try require(samePicture(reboxed, canvas.proofImage),
+                "\(tag) a proofed re-box's stacked picture is the commit's proof")
+    if samplers { _ = try agentOK("set_color_samplers", document, noSamplers) }
+}
+
+/// The 32-bit row: at +1.5 stops a drag's stacked picture is the commit's exposed picture; at 0
+/// stops with Proof Colors on, a float document has no soft proof, so the view is plain and a
+/// drag's stacked picture is the committed composite.
+private func verifyStackedFloatViews(_ tag: String, _ document: ImageDocument,
+                                     _ controller: EditorViewController, from: CGPoint,
+                                     to: CGPoint) throws {
+    let canvas: ImageCanvasView = controller.canvas
+    do {
+        try controller.setViewExposure(1.5)
+        defer { try? controller.setViewExposure(0) }
+        try pumpUntil({ controller.viewExposureDisplayed }, seconds: 30)
+        let dragged = try stackedDrag("\(tag) (exposure)", controller, from: from, to: to)
+        let held = canvas.proofImage
+        canvas.mouseUp(with: try stackEvent(canvas, .leftMouseUp, to, [.control]))
+        try stackSlotLanded("\(tag) (exposure)", document, canvas, held: held)
+        try pumpUntil({ controller.viewExposureDisplayed }, seconds: 30)
+        try require(samePicture(dragged, canvas.proofImage),
+                    "\(tag) an exposed drag's stacked picture is the commit's exposed picture")
+    }
+    let profile = try Data(contentsOf: URL(fileURLWithPath: stackGenericCMYK))
+    let setup = ProofSetup(profile: profile, profileName: "Generic CMYK Profile", path: stackGenericCMYK)
+    controller.applyProofSetup(setup, proofColors: true, gamutWarning: false)
+    defer { controller.applyProofSetup(setup, proofColors: false, gamutWarning: false) }
+    try require(controller.canvasDisplayView == .plain,
+                "\(tag) a float document under Proof Colors at 0 stops draws plain: "
+                    + "\(controller.canvasDisplayView)")
+    let dragged = try stackedDrag("\(tag) (proof colors)", controller, from: from, to: to)
+    canvas.mouseUp(with: try stackEvent(canvas, .leftMouseUp, to, [.control]))
+    try pumpUntil({ !BackgroundWork.occupied && document.precisionProjectionTimer == nil }, seconds: 30)
+    try require(samePicture(dragged, document.previewImage),
+                "\(tag) under Proof Colors a float drag's stacked picture is the committed composite")
 }
 
 // MARK: - "shape edit chrome"

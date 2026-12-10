@@ -8,9 +8,9 @@ import AppKit
 /// Fill…'s own sheet previews the fill on the canvas (`preview`,
 /// `FillPreview`): first painted when the sheet appears, again on every
 /// control's change, cleared on Cancel, and kept on Apply until the
-/// publication replaces it; Quick Mask's and Fill Path…'s pass none. On a
-/// coverage target (a mask, a colour plane, an alpha
-/// channel) the Mode popup omits the four HSL modes, which need colour, and
+/// publication replaces it; Quick Mask's previews on the rubylith
+/// (`QuickMaskFillPreview`), and Fill Path…'s passes none. On a coverage
+/// target (a mask, a colour plane, an alpha channel) the Mode popup omits the four HSL modes, which need colour, and
 /// Preserve Transparency is disabled, because a plane has no transparency
 /// of its own to keep. In Quick Mask the sheet fills the Quick Mask,
 /// a coverage target like the others, and its hint says so.

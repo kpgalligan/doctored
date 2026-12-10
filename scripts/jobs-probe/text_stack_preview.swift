@@ -11,7 +11,9 @@ import AppKit
 //   picture with the editor's glyphs at once and a stacked render without them once it lands,
 //   which differs from the layer-hidden picture only around the editor's glyphs and never under
 //   the rect, comes back on a settled note for its own document, and is the committed composite.
-//   At 8 bits: Proof Colors, an editor the clamp moved, a marked-text composition and a layer in
+//   At 8 bits: under Proof Colors a reopen shows the proof with no picture of its own and a
+//   keystroke lands a proofed render equal to the commit's proof (the commit undone after); an
+//   editor the clamp moved, a marked-text composition and a layer in
 //   a hidden group keep the layer-hidden picture and the editor's glyphs with no render; a
 //   document change under the session rebuilds the stack, a live one builds nothing until it
 //   settles; the selection highlight is faint while the glyphs are hidden.
@@ -148,9 +150,9 @@ func verifyTextStackedPreview() throws {
           + "opaque rect previews in its slot at 8, 16 and 32 bits and in CMYK 8: no editor glyphs "
           + "over a landed render, the layer-hidden picture with them until it lands, only around "
           + "the glyphs and never under the rect, kept through a settled note, equal to the "
-          + "commit; at 8 bits Proof Colors, the clamp, marked text and a hidden group keep the "
-          + "editor's glyphs with no render, document changes rebuild and live ones wait, and the "
-          + "highlight is faint")
+          + "commit; at 8 bits a proofed keystroke lands the commit's proof, the clamp, marked "
+          + "text and a hidden group keep the editor's glyphs with no render, document changes "
+          + "rebuild and live ones wait, and the highlight is faint")
 }
 
 private func verifyTextStackRow(
@@ -287,9 +289,12 @@ private func verifyTextStackAtEight(_ document: ImageDocument, _ controller: Edi
     func ink() -> Int { tspInk(canvas) }
     func reservations() -> Int { controller.textStack?.outstandingReservations ?? 0 }
 
-    // (g) Proof Colors: the layer-hidden picture under the editor's glyphs, no render.
+    // (g) Proof Colors: a reopen shows the proof with no picture of its own; a keystroke lands a
+    // proofed render, the commit's proof. The commit is undone, so (h)–(m) see the document as
+    // before.
     do {
         let main = try tspMainText(document)
+        let before = document.doc
         let profile = try Data(contentsOf: URL(fileURLWithPath: stackGenericCMYK))
         let setup = ProofSetup(profile: profile, profileName: "Generic CMYK Profile",
                                path: stackGenericCMYK)
@@ -300,13 +305,25 @@ private func verifyTextStackAtEight(_ document: ImageDocument, _ controller: Edi
         }
         try pumpUntil({ canvas.proofImage != nil }, seconds: 10)
         controller.editTextLayer(main)
-        try require(ink() > 0 && samePicture(canvas.previewImage, tspLayerHidden(document, main)),
-                    "\(tag) (g) a proofed reopen shows the layer-hidden picture under the "
-                        + "editor's glyphs: ink \(ink())")
+        try require(canvas.previewImage == nil && ink() == 0,
+                    "\(tag) (g) a proofed reopen shows the proof in its place: picture "
+                        + "\(canvas.previewImage != nil), ink \(ink())")
         try tspTypeAtEnd(canvas, "x")
-        try require(reservations() == 0 && ink() > 0,
-                    "\(tag) (g) a proofed keystroke renders nothing: reservations "
-                        + "\(reservations()), ink \(ink())")
+        let proofed = try tspLanded(canvas, "\(tag) (g)")
+        let held = canvas.proofImage
+        try require(canvas.commitTextSession(), "\(tag) (g) the commit was refused: \(uiAlerts())")
+        do {
+            try pumpUntil({
+                !BackgroundWork.occupied && document.precisionProjectionTimer == nil
+                    && canvas.proofImage != nil && canvas.proofImage !== held
+            }, seconds: 30)
+        } catch {
+            throw fail("(g) the commit's proof never landed")
+        }
+        try require(samePicture(proofed, canvas.proofImage),
+                    "\(tag) (g) the proofed render is the commit's proof")
+        document.undoManager?.undo()
+        try require(document.doc === before, "\(tag) (g) undo puts the document back")
     }
 
     // (h) An editor the clamp moved off its anchor: no render.

@@ -32,8 +32,11 @@ extension EditorViewController {
     /// preference is off, while a ⌥-drag threshold display is on screen, and
     /// on a 32-bit float document under a preview that brought no float
     /// projection: that preview is tone-mapped 8-bit codes, which say nothing
-    /// about 1.0. Otherwise renders on `clippingRenderer` from values only,
-    /// and lands a result only when it is still the canvas image's size.
+    /// about 1.0. It clears too under a described layer's stacked render drawn
+    /// in a proofed, exposed or extended-range view (`artworkPictureInView`):
+    /// that picture is not the document's numbers. Otherwise renders on
+    /// `clippingRenderer` from values only, and lands a result only when it is
+    /// still the canvas image's size.
     func refreshClippingOverlay() {
         guard ToolOptionsStore.shared.view.showClipping, let document, let doc = document.doc,
               canvas.clipDisplayPreview == nil
@@ -53,7 +56,7 @@ extension EditorViewController {
                 // or the float samples themselves.
                 let projection = source.projection
                 compute = { Self.overlay(of: projection, mode: mode) }
-            } else if doc.isFloat {
+            } else if doc.isFloat || artworkPictureInView(preview) {
                 clippingRenderer.cancel()
                 canvas.clippingOverlay = nil
                 return

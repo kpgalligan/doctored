@@ -7,10 +7,14 @@ import AppKit
 // (`ImageCanvasView.textSessionGlyphsHidden`). Built from the payload the commit builds
 // (`editedTextPayload`, `textInked`), so what is previewed is what commits.
 //
+// Render and fallback are drawn in the view the canvas draws (`canvasDisplayView`): proofed under
+// Proof Colors, at a float window's exposure or extended range; a change of view asks again in the
+// new one (`artworkStacksFollowView`).
+//
 // Until a render lands for the current string, the canvas shows the composite without the layer
 // and the editor draws its glyphs over it, so a stale string never shows. So it does throughout
-// while the canvas stands a stacked render down (a channel in place of the composite, a proofed,
-// exposed or HDR picture: `stackedRenderStandsDown`), while the layer does not contribute (it, or
+// while a channel replaces the composite (`stackedRenderStandsDown`), while the layer does not
+// contribute (it, or
 // a group holding it, is hidden), while an input method is composing (its clause underlines are the
 // editor's to draw), for an empty or all-whitespace string (the commit cancels those), and while
 // the editor cannot sit on the glyphs: a layer on a path or warped, a map the upright editor cannot
@@ -78,6 +82,7 @@ extension EditorViewController {
     /// as it was, the document's own composite; otherwise the stack's render once it lands.
     private func textStackDisplay(_ stack: ArtworkStackPreview, layer idx: Int,
                                   in doc: RasterDocument) -> ArtworkStackPreview.Display {
+        let view = canvasDisplayView
         guard !canvas.stackedRenderStandsDown, doc.contributingEntries().contains(idx),
               canvas.activeTextView?.hasMarkedText() != true,
               let session = canvas.textSessionPayload(), let origin = canvas.textSessionOrigin,
@@ -85,11 +90,12 @@ extension EditorViewController {
               let edited = editedTextPayload(session, origin: origin, layer: idx, in: doc),
               textEditorOnGlyphs(edited.payload, anchor: edited.anchor)
         else {
-            return ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
+            return ArtworkStackPreview.Display(stacked: false, image: stack.fallback(in: view))
         }
         if edited.unchanged { return ArtworkStackPreview.Display(stacked: true, image: nil) }
         let payload = edited.payload
-        let key = ArtworkStackPreview.Key(description: .text(payload), anchor: edited.anchor)
+        let key = ArtworkStackPreview.Key(description: .text(payload), anchor: edited.anchor,
+                                          view: view)
         return stack.display(key) {
             .text(try self.textInked(payload, in: stack.source, replacing: idx))
         }

@@ -9,7 +9,8 @@ import AppKit
 // `fill_selection` with `target: "quick_mask"`, which refuses by name outside Quick Mask; an MCP
 // `fill_selection` with no `target` is recorded pinned to `"quick_mask"` in Quick Mask and
 // `"layer"` outside it (`ActionRecorder.pinningModeDefaults`), and `stroke_selection` still
-// refuses there.
+// refuses there. While Fill…'s sheet is open the rubylith previews the same fill, through these
+// pieces and the same depth rule (`fillsNatively`, QuickMaskFillPreview.swift).
 
 /// Edit ▸ Fill… and the four ⌥⌫ / ⌘⌫ fills in Quick Mask: ONE colour
 /// through a blend mode at an opacity over the whole Quick Mask coverage.
@@ -40,19 +41,40 @@ struct QuickMaskFill {
         self.opacity = min(max(opacity, 0), 1)
     }
 
+    /// Whether Apply fills `selection`'s coverage as native u16 samples in `doc` (a high-depth
+    /// document, or native coverage on a byte one) rather than as bytes: the one depth rule the
+    /// commit (`ImageDocument.applyQuickMaskFill`) and Fill…'s preview (QuickMaskFillPreview.swift)
+    /// share.
+    static func fillsNatively(_ selection: CanvasSelection?, in doc: RasterDocument) -> Bool {
+        doc.isHighDepth || selection?.hasNativeCoverage == true
+    }
+
     /// The byte coverage after the fill; nil `coverage` is an empty Quick
     /// Mask. Answers the input unchanged when the core reports no change.
     func applying(
         to coverage: [UInt8]?, width: Int, height: Int, space: NSColorSpace
     ) throws -> [UInt8] {
+        try applying(gray: byteGray(in: space), to: coverage, width: width, height: height)
+    }
+
+    /// Main: the colour's coverage gray (RGBA8) for the byte path, read in `space`'s coverage
+    /// space.
+    func byteGray(in space: NSColorSpace) throws -> [UInt8] {
+        guard let bytes = ColorProfile.bytes(color, in: ColorProfile.coverageSpace(space, for: color)),
+              let gray = PlaneAlgebra.coverageColor(bytes)
+        else { throw DoctoredCoreError(message: "Could not convert the fill colour.") }
+        return gray
+    }
+
+    /// Any thread: the byte coverage after filling with `gray` (`byteGray`'s) through the mode at
+    /// the opacity; nil `coverage` is an empty Quick Mask. Answers the input unchanged when the
+    /// core reports no change.
+    func applying(gray: [UInt8], to coverage: [UInt8]?, width: Int, height: Int) throws -> [UInt8] {
         let count = width * height
         let base = coverage ?? [UInt8](repeating: 0, count: count)
         guard width > 0, height > 0, base.count == count else {
             throw DoctoredCoreError(message: "Quick Mask coverage does not match the canvas.")
         }
-        guard let bytes = ColorProfile.bytes(color, in: ColorProfile.coverageSpace(space, for: color)),
-              let gray = PlaneAlgebra.coverageColor(bytes)
-        else { throw DoctoredCoreError(message: "Could not convert the fill colour.") }
         var rgba = [UInt8](repeating: 255, count: count * 4)
         for index in 0..<count {
             let value = base[index]
@@ -76,6 +98,16 @@ struct QuickMaskFill {
     func applyingNative(
         to coverage: [UInt16]?, width: Int, height: Int, space: NSColorSpace
     ) throws -> [UInt16] {
+        guard let work = try nativeWork(to: coverage, width: width, height: height, space: space)
+        else { return coverage ?? [UInt16](repeating: 0, count: width * height) }
+        return try work.run(title: "Fill")
+    }
+
+    /// Main: the native fill of `coverage` (nil is an empty Quick Mask) as planned work, its input
+    /// the coverage and the colour's u16 gray; nil when the effective opacity is 0, which changes
+    /// nothing. Apply runs it modally (`applyingNative`), the preview on its worker.
+    func nativeWork(to coverage: [UInt16]?, width: Int, height: Int,
+                    space: NSColorSpace) throws -> NativeSelectionWork? {
         let count = width * height
         let base = coverage ?? [UInt16](repeating: 0, count: count)
         guard width > 0, height > 0, base.count == count else {
@@ -84,14 +116,22 @@ struct QuickMaskFill {
         let ink = try PrecisionInk(color: color, space: ColorProfile.coverageSpace(space, for: color))
         let gray = try PrecisionScalarOperations.ink(ink)
         let effective = opacity * ink.rgba[3]
-        guard effective > 0 else { return base }
+        guard effective > 0 else { return nil }
         _ = try RasterResources.shared.admit(scratch: UInt64(count) * 4 + 4096)
         let source = [UInt16](repeating: gray, count: count)
         return try NativeSelectionWork(
             width: width, height: height,
             operation: ["kind": "blend", "channels": 1, "mode": Int(mode.rawValue),
                         "opacity": effective],
-            input: base + source
-        ).run(title: "Fill")
+            input: base + source)
     }
+}
+
+/// Fill…'s settings in Quick Mask resolved as Apply resolves them
+/// (`EditorViewController.quickMaskFill`): the fill, the quantized colour it records and the
+/// sheet's opacity (0…100) it records.
+struct ResolvedQuickMaskFill {
+    let fill: QuickMaskFill
+    let color: NSColor
+    let opacity: Double
 }

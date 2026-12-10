@@ -11,7 +11,10 @@ import CryptoKit
 //
 // A sheet's live preview wins over the proof and is UNPROOFED — a recorded decision, because
 // proofing a preview would re-run the whole chain per slider tick. Proof Setup's own preview is
-// the proof itself, drawn in this slot (`previewProofSetup`).
+// the proof itself, drawn in this slot (`previewProofSetup`). The one exception is a described
+// layer's stacked render in flight (a shape's drag, a reopened shape or text layer,
+// ArtworkStackPreview.swift), which is drawn in the window's view (`CanvasDisplayView`) through
+// this file's `ProofSource` and `ProofRenderer.render`.
 //
 // `ProofRenderer` gives each request one compound `RasterJobControl` with a child per core
 // call: the next request, `cancel()` and deinit cancel it, and a cancelled render delivers nothing,
@@ -100,8 +103,10 @@ struct ProofSetup: Equatable {
         ]
     }
 
+    /// Keys sorted, so one setup always spells one text: `CanvasDisplayView.proof` compares it.
     func jsonText(gamutWarning: Bool) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: json(gamutWarning: gamutWarning)),
+        guard let data = try? JSONSerialization.data(
+                withJSONObject: json(gamutWarning: gamutWarning), options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8)
         else { return "{}" }
         return text
@@ -206,6 +211,21 @@ enum ProofSource {
     /// A CMYK document (#1 phase 5): its composite's ink proofed by the core
     /// (`dr_precision_doc_cmyk_proof`) into Display P3.
     case cmyk(RasterDocument)
+
+    /// The source a proof of `doc` is rendered from, given its projections: the canvas's retained
+    /// ones (`refreshProofImage`) or a prepared edit's (`CanvasDisplayView`). nil only for a
+    /// non-CMYK high-depth document with no precision projection.
+    init?(_ doc: RasterDocument, byteProjection: RasterImage?,
+          precisionProjection: RasterPrecisionImage?) {
+        if doc.isCmyk {
+            self = .cmyk(doc)
+        } else if doc.isHighDepth {
+            guard let precisionProjection else { return nil }
+            self = .display(doc, precisionProjection)
+        } else {
+            self = .flat(doc, byteProjection)
+        }
+    }
 }
 
 /// How one delivered request ended. A cancelled or coalesced-away request
@@ -331,11 +351,12 @@ final class ProofRenderer {
     /// The actual core calls. Static and value-only: it runs off the main
     /// thread and must capture no AppKit state (`BackgroundWork.swift`).
     /// Each core call runs under its own child of the request's compound
-    /// `control`.
-    private static func render(source: ProofSource,
-                               proof: Data,
-                               setupJSON: String,
-                               control: RasterJobControl) throws -> ProofResult {
+    /// `control`. The canvas's request and a stacked render's proofed view
+    /// (`CanvasDisplayView`) both run it.
+    static func render(source: ProofSource,
+                       proof: Data,
+                       setupJSON: String,
+                       control: RasterJobControl) throws -> ProofResult {
         let document: RasterDocument
         let flat: RasterImage
         let start: Double

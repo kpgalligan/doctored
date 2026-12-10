@@ -1747,14 +1747,23 @@ and requires the canvas's picture then to equal the committed document's preview
 (both drawn into one RGBA8 sRGB context), the new layer at index 1; at opacity 0.5 that layer
 reopens with no picture of its own and the overlay stacked, and its R handle, pressed where it is
 drawn and dragged 30 px with ⌃, adds 30 to the width and lands a stacked picture equal to the
-commit's. At 8 bits with Proof Colors on, a drag tick makes no stack, no picture and no stacked
-overlay, and a reopen shows `canvas.image`, stacked. The second, at 100 %, reopens 14 px stroked rects
-(radius 40) inside, centred and outside, one rotated 30°, a 120 × 80 one sheared [1, 3, 0, 1] and a
-mitered triangle path shape, and requires the box line (3 pt) and the eight handle squares (8 pt and
-their 1-pt edge), rasterized antialiased, to touch none of the layer's painted pixels, each drawn
-handle to press to itself, and R dragged 20 px along the box's own x to add exactly 20 to the
-width; a 14 px line's box and handles are its own, TL and BR on its endpoints. Both restore the
-shape options they set. No window on screen.
+commit's. At 8 and 16 bits and in CMYK 8 (the flat, display-code and ink proof sources), with
+Proof Colors on (Generic CMYK) and, at 8 bits only (`set_color_samplers` is no CMYK tool), one
+sampler placed inside the drag's box and Show Color Samplers on: a drag's stacked picture must
+equal `canvas.proofImage` once the commit's own proof lands (a picture other than the one held
+before the release); the new layer reopened shows no picture, stacked; its R-handle re-box lands a
+stacked picture, and at 8 bits, with a blank view controller presented as a sheet,
+`colorSamplerPreviewChanged` must leave every marker's `after` nil; the re-box's picture must
+equal its commit's proof, and the samplers are cleared. At 32 bits, at +1.5 stops (reset after), a
+drag's stacked picture must equal the commit's exposed `proofImage`; then at 0 stops with Proof
+Colors on, `canvasDisplayView` must be `.plain` and a drag's stacked picture the committed
+composite. The second, at 100 %, reopens 14 px stroked rects (radius 40) inside, centred and
+outside, one rotated 30°, a 120 × 80 one sheared [1, 3, 0, 1] and a mitered triangle path shape,
+and requires the box line (3 pt) and the eight handle squares (8 pt and their 1-pt edge),
+rasterized antialiased, to touch none of the layer's painted pixels, each drawn handle to press to
+itself, and R dragged 20 px along the box's own x to add exactly 20 to the width; a 14 px line's
+box and handles are its own, TL and BR on its endpoints. Both restore the shape options they set.
+No window on screen.
 
 "text stacked preview" (`text_stack_preview.swift`) checks a reopened text layer previewed in its
 slot of the stack (EditorViewController+TextStack.swift), at 8 and 16 bits, at 32-bit float (the
@@ -1768,15 +1777,16 @@ at once and, within 30 s, a landed render with ink 0 that a posted settled note 
 document (b2) puts back. That render differs from the layer-hidden picture (c) only inside the
 editor's glyph bounds outset 4 px and (d) nowhere inside the rect inset 2 px; a typed "t" (e) does
 as "s" did, and the commit (f) equals its picture, the layer "Wost" at 0.5 and Multiply. At 8 bits
-only: (g) under Proof Colors a reopen and a keystroke keep the layer-hidden picture and ink with no
-reservation; (h) an overhanging point layer, whose editor the clamp moved, does the same; (i) the
-probe's own opacity edit under the session draws the ink at once and lands again, equal to the
-commit; (j) `fillBackgroundRectArray` with an opaque colour fills at alpha 102 or less while the
-glyphs are hidden and 255 when not; (k) two `updateLiveEdit` opacity ticks draw the ink over no
-picture with no reservation, and `endLiveEdit` lands a render equal to the commit at 0.65; (l)
-marked text keeps the ink and the layer-hidden picture with no reservation for 2 s and lands once
-unmarked; (m) the layer inside a hidden group keeps the ink with no reservation for 2 s. It
-restores the text options and shared colours. No window on screen.
+only: (g) under Proof Colors a reopen shows no picture and ink 0, a typed "x" lands a render with
+ink 0 that equals the commit's proof once it lands, and the commit is undone; (h) an overhanging
+point layer, whose editor the clamp moved, keeps the layer-hidden picture and ink with no
+reservation; (i) the probe's own opacity edit under the session draws the ink at once and lands
+again, equal to the commit; (j) `fillBackgroundRectArray` with an opaque colour fills at alpha 102
+or less while the glyphs are hidden and 255 when not; (k) two `updateLiveEdit` opacity ticks draw
+the ink over no picture with no reservation, and `endLiveEdit` lands a render equal to the commit
+at 0.65; (l) marked text keeps the ink and the layer-hidden picture with no reservation for 2 s and
+lands once unmarked; (m) the layer inside a hidden group keeps the ink with no reservation for
+2 s. It restores the text options and shared colours. No window on screen.
 
 "fill layer preview" (`fill_layer_preview.swift`) checks the fill-layer dialog's canvas preview
 (FillLayerPreview.swift) at 8 and 16 bits, at 32-bit float and in CMYK 8, each row collecting its
@@ -1803,8 +1813,26 @@ channel saved from a rectangle and shown alone, a 16-bit layer and mask, a 32-bi
 a CMYK 8 layer, a picture must land with the document and History unchanged, Contents → Black
 (popup and action) must land a different one, and Apply must leave one "Fill" step equal to the
 last picture (the channel's own `channelImage` for the channel). On the 8-bit layer Cancel first
-must clear the picture and leave the document and History as they were. Each row collects its
-failure.
+must clear the picture and leave the document and History as they were, and no picture may land
+in the second after it (the dismissal ends the Opacity field's editing, which asks once more).
+Each row collects its failure.
+
+"quick mask fill preview" (`quick_mask_fill_preview.swift`) checks Edit ▸ Fill…'s rubylith preview
+in Quick Mask (QuickMaskFillPreview.swift), on a 160 × 120 8-bit fixture (byte coverage) and a
+16-bit `precisionFixture` (native coverage), each with an ellipse selected before Quick Mask goes on
+and Fill… opened on 50% Gray, Normal, 50 % (the saved Fill options are restored after). At 8 bits
+first, the canvas seam: with the window drawn up to date (`displayIfNeeded` twice) its
+`viewsNeedDisplay` must be false, and once a coverage of all 128 is assigned true
+(`NSView.needsDisplay` does not read back off screen); then Cancel after a landing must clear
+`quickMaskPreviewCoverage` with the selection history and History untouched, and a Cancel sent
+right after Contents → White must leave no coverage once `SelectionWorkBudget.scratchBytes` is back
+to its figure before the sheet opened and 0.2 s more have run. On both rows a landed coverage must
+equal the probe's own `QuickMaskFill` result on the opened coverage (`applying`, or
+`applyingNative` through the canvas's byte adapter), with the selection history and History
+unchanged and a `cacheDisplay` bitmap of the canvas unlike the one taken before the sheet opened;
+Contents → Black must land Black's result, and Apply must leave one "Fill" step, one recorded
+`fill_selection` with `target: "quick_mask"`, no preview coverage, and a Quick Mask whose
+`maskBytes()` is the last preview. Each row collects its failure.
 
 "selection stroke twin" (`fill_preview.swift`) guards the 8-bit selection-paint commit that Fill…
 and Stroke… share (SelectionPaintWork.swift) against the untouched MCP twin: over a rectangle on a

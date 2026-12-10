@@ -383,6 +383,7 @@ do {
         ("fill layer preview", verifyFillLayerPreview),
         ("fill layer preview masks", verifyFillLayerPreviewMasks),
         ("fill preview", verifyFillPreview),
+        ("quick mask fill preview", verifyQuickMaskFillPreview),
         ("selection stroke twin", verifySelectionStrokeTwin),
         // #18: the Magic Eraser tool (magic_eraser.swift).
         ("magic eraser", verifyMagicEraser),

@@ -198,7 +198,8 @@ Detail belongs in the source file's own header comment.
 - `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
 - `EditorViewController+ShapeReopen.swift` — a shape layer's other doors: a Shape tool's double-click on its box, Layer ▸ Edit Shape and the row menu's Edit Shape.
-- `ArtworkStackPreview.swift` — a shape in flight or a reopened text layer rendered in its slot of the stack: the commit's own `nativeArtworkPlan`, one chain stage.
+- `ArtworkStackPreview.swift` — a shape in flight or a reopened text layer rendered in its slot of the stack, drawn in the canvas's view: the commit's own `nativeArtworkPlan`, one chain stage.
+- `CanvasDisplayView.swift` — the view a canvas draws in (plain, Proof Colors, a float exposure or extended range) as a value; a prepared edit's picture in it; `canvasDisplayView`.
 - `DocumentPreviewChain.swift` — a would-be document's preview: main-planned stages run on the preview worker (reservation and payload lease each), then its display.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.
@@ -775,7 +776,8 @@ Detail belongs in the source file's own header comment.
 - `SelectionFillStroke.swift` / `FillSheetController.swift` / `StrokeSheetController.swift` / `EditorViewController+FillStroke.swift` — Edit ▸ Fill… and Edit ▸ Stroke…, and the fill chords.
 - `EditorViewController+PatternFill.swift` — Edit ▸ Fill…'s Pattern contents at 8 bits (`applyPatternFill`); the typed commit is `+PrecisionFillStroke`'s.
 - `SelectionPaintWork.swift` — Edit ▸ Fill…/Stroke…'s 8-bit work (a layer's colour or pattern tile, a coverage target's gray), resolved on main; the commit and Fill…'s preview run it.
-- `FillPreview.swift` — Edit ▸ Fill…'s canvas preview: the 8-bit work on a `PreviewRenderer`, the typed paint as a `DocumentPreviewChain` stage.
+- `FillPreview.swift` — Edit ▸ Fill…'s canvas preview: the 8-bit work on a `PreviewRenderer`, the typed paint as a `DocumentPreviewChain` stage; Quick Mask's forwards.
+- `QuickMaskFillPreview.swift` — Edit ▸ Fill… in Quick Mask previewed on the rubylith: Apply's `QuickMaskFill` on a `PreviewRenderer`, shown by `quickMaskPreviewCoverage`.
 - `PaintOnlyBlend.swift` — Behind and Clear, the paint-only modes: which colour modes offer them and the one refusal UI and MCP ask before the core.
 - `GradientPresetLibrary.swift` — the user gradient library (`DR_GRADIENTS_DIR`): `GradientPreset`, its codec, `.doctoredgradients` files, the read-only `GradientBuiltIn` ramps, `{name}` resolution.
 - `EditorViewController+GradientLibrary.swift` — Edit ▸ Gradients (Delete, Import, Export) and `GradientPresetRow`, the stop editor's Preset popup (built-ins, library) and Save Preset….

@@ -7,23 +7,30 @@ import AppKit
 // commit's own: `nativeArtworkPlan` on main (a text plan's layout and capture with it), its run on
 // the preview worker, then `PreparedDocumentEdit`'s display — the byte render at 8 bits, the typed
 // projection's display at 16 and 32 and in every colour mode that offers the artwork, the ink arm
-// in a CMYK document. Like every `canvas.previewImage` it is unproofed SDR, so a caller stands down
-// while `ImageCanvasView.stackedRenderStandsDown` holds.
+// in a CMYK document — drawn in the view the canvas draws (`CanvasDisplayView`, carried in the
+// key): the soft proof under Proof Colors, a float window's exposure or extended range, else the
+// plain display. A caller stands down only while a channel replaces the composite
+// (`ImageCanvasView.stackedRenderStandsDown`); when the view changes, `refreshProofImage` asks
+// each open stack again in the new one (`artworkStacksFollowView`). A picture drawn in a view is
+// not the document's numbers, so the Color Samplers' after column and the clipping overlay stand
+// down for it (`artworkPictureInView`).
 //
 // One artwork stage on a `DocumentPreviewChain` (DocumentPreviewChain.swift, which holds the
 // stages' reservation arithmetic), then its display preparation. A landing keeps only its key and
 // its picture: the published document and its projections go at once, so nothing the session
 // holds counts against the commit's own admission. Until a render lands for the current key, and
-// whenever the key moves past it, the caller shows `fallback` with its cheap stand-in over it: a
-// shape's overlay (EditorViewController+Shapes.swift), the text editor's own glyphs
+// whenever the key moves past it, the caller shows `fallback(in:)` with its cheap stand-in over
+// it: a shape's overlay (EditorViewController+Shapes.swift), the text editor's own glyphs
 // (EditorViewController+TextStack.swift).
 
 /// The stacked render of one described layer in flight over one document revision.
 final class ArtworkStackPreview {
-    /// What a render is of: the commit's description before it is inked, and its anchor.
+    /// What a render is of: the commit's description before it is inked, its anchor, and the view
+    /// it is drawn in.
     struct Key: Equatable {
         let description: LayerDescription
         let anchor: CGPoint
+        let view: CanvasDisplayView
     }
 
     /// Where the artwork lands: a new layer above `above` (the commit's `.above`), or in place of
@@ -42,16 +49,13 @@ final class ArtworkStackPreview {
 
     let source: RasterDocument
     let slot: Slot
-    /// The picture shown while no render has landed for the key: nil (the document's own
-    /// composite) for a new layer; for a re-edit the composite without the layer, nil when the
-    /// layer is already hidden. Prepared on main at the first read.
-    private(set) lazy var fallback: CGImage? = {
-        guard case let .replace(index) = slot else { return nil }
-        return (try? source.withLayerVisible(index, false))
-            .flatMap { PreparedDocumentEdit($0).preview }
-    }()
     /// Main: a render landed; the editor asks `display` again.
     var onLanded: (() -> Void)?
+    /// The view the canvas's picture from this stack was last asked in (`display`,
+    /// `fallback(in:)`); nil before the first.
+    private(set) var lastView: CanvasDisplayView?
+    /// The last fallback prepared, and its view.
+    private var cachedFallback: (view: CanvasDisplayView, image: CGImage?)?
 
     private let chain = DocumentPreviewChain()
     /// The key last requested; nil once released. A request that threw keeps its key, so the
@@ -73,9 +77,42 @@ final class ArtworkStackPreview {
     /// own).
     func display(_ key: Key, inked: () throws -> LayerDescription) -> Display {
         assert(Thread.isMainThread)
-        if let landed, landed.key == key { return Display(stacked: true, image: landed.image) }
+        if let landed, landed.key == key {
+            lastView = key.view
+            return Display(stacked: true, image: landed.image)
+        }
         if key != requested { request(key, inked: inked) }
-        return Display(stacked: false, image: fallback)
+        return Display(stacked: false, image: fallback(in: key.view))
+    }
+
+    /// Main: the picture shown while no render has landed for the key, in `view`: nil (the
+    /// document's own picture) for a new layer; for a re-edit the composite without the layer, nil
+    /// when the layer is already hidden. Prepared at the first read in a view; the last one is
+    /// kept. In a view other than the plain display the whole layer-hidden document is prepared
+    /// and drawn synchronously on main, once per view change.
+    func fallback(in view: CanvasDisplayView) -> CGImage? {
+        assert(Thread.isMainThread)
+        lastView = view
+        if let cachedFallback, cachedFallback.view == view { return cachedFallback.image }
+        var image: CGImage?
+        if case let .replace(index) = slot, let hidden = try? source.withLayerVisible(index, false) {
+            if view == .plain {
+                image = PreparedDocumentEdit(hidden).preview
+            } else if let control = try? RasterJobControl() {
+                image = try? view.picture(of: PreparedDocumentEdit(hidden, control: control),
+                                          control: control)
+            }
+        }
+        cachedFallback = (view, image)
+        return image
+    }
+
+    /// Main: whether `image` is this stack's landed render or kept fallback drawn in a view other
+    /// than the plain display (a proof, an exposure or an extended range).
+    func drewInView(_ image: CGImage) -> Bool {
+        if let landed, landed.image === image { return landed.key.view != .plain }
+        if let cachedFallback, cachedFallback.image === image { return cachedFallback.view != .plain }
+        return false
     }
 
     /// Main: a commit's release — the render in flight cancelled and its reservations gone (up to
@@ -114,7 +151,7 @@ final class ArtworkStackPreview {
             return
         }
         // A stage, plan or display that fails lands nil: the key stays requested, the fallback up.
-        chain.request(from: source, through: [{ _ in stage }]) { [weak self] image in
+        chain.request(from: source, through: [{ _ in stage }], view: key.view) { [weak self] image in
             guard let self, let image else { return }
             self.landed = (key, image)
             self.onLanded?()
@@ -132,10 +169,28 @@ final class ArtworkStackPreview {
 }
 
 extension ImageCanvasView {
-    /// Whether a stacked render stands down: a channel in place of the composite, or a proofed,
-    /// exposed or HDR picture, which an unproofed SDR render would flip against. The one test the
-    /// shape drag (`shapePreviewChanged`) and the reopened text layer (`pushTextStack`) read.
+    /// Whether a stacked render stands down: a channel in place of the composite, which no render
+    /// of the stack shows. A proofed, exposed or HDR picture does not: the render is drawn in that
+    /// view (`CanvasDisplayView`). The one test the shape drag (`shapePreviewChanged`) and the
+    /// reopened text layer (`pushTextStack`) read.
     var stackedRenderStandsDown: Bool {
-        channelDisplay?.replacesComposite == true || proofImage != nil
+        channelDisplay?.replacesComposite == true
+    }
+}
+
+extension EditorViewController {
+    /// Whether `image` is an open stack's picture drawn in a proofed, exposed or extended-range
+    /// view: not the document's numbers, so the Color Samplers' after column and the clipping
+    /// overlay stand down for it.
+    func artworkPictureInView(_ image: CGImage) -> Bool {
+        shapeStack?.drewInView(image) == true || textStack?.drewInView(image) == true
+    }
+
+    /// The canvas's view changed (`refreshProofImage`): each open stack whose picture was last
+    /// asked in another view shows again in this one.
+    func artworkStacksFollowView() {
+        let view = canvasDisplayView
+        if let last = shapeStack?.lastView, last != view { shapeStackFollowView() }
+        if let last = textStack?.lastView, last != view { pushTextStack() }
     }
 }

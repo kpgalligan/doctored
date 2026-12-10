@@ -91,7 +91,8 @@ The overriding constraint: default conversions and every 11A/11B default export 
 - **Proofing is view state only**: `ProofDisplay` on `EditorViewController`, never `EditingState`, the
   `.doctored` file, undo, dirty flag or an Action. Drawn through the display-only `ImageCanvasView.proofImage` slot
   (`previewImage ?? proofImage ?? image`), never assigned to `canvas.image` (whose `didSet` resets selection etc.).
-  A sheet's live preview wins over the proof and is unproofed.
+  A sheet's live preview wins over the proof and is unproofed. A described layer's stacked render in flight (a
+  shape's drag, a reopened shape or text layer) is drawn in the window's view (`CanvasDisplayView`).
 - **16-bit proof = the display codes**: at 16 bits the canvas and the default `render_proof` proof the RETAINED
   projection's 8-bit display codes (the nearest-rounding preview the canvas already draws) through the byte proof,
   so proofed and unproofed views compare like with like. `render_proof exact:true` proofs the full 16-bit composite

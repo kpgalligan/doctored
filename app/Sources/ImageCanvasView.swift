@@ -908,6 +908,14 @@ final class ImageCanvasView: NSView {
     private var quickMaskWidth = 0
     private var quickMaskHeight = 0
     private var quickMaskImage: CGImage?
+    /// Fill…'s preview (QuickMaskFillPreview.swift): drawn in place of the stored coverage while set.
+    var quickMaskPreviewCoverage: [UInt8]? {
+        didSet {
+            guard quickMaskActive else { return }
+            rebuildQuickMaskImage(from: quickMaskPreviewCoverage ?? quickMaskBuffer)
+            needsDisplay = true
+        }
+    }
 
     // Full-image premultiplied overlay accumulating stroke geometry. Never
     // drawn directly: the projection previews strokes via the live-edit
@@ -1708,6 +1716,7 @@ final class ImageCanvasView: NSView {
     }
 
     private func clearQuickMaskState() {
+        quickMaskPreviewCoverage = nil
         quickMaskBuffer = []
         quickMaskWidth = 0
         quickMaskHeight = 0
@@ -1724,7 +1733,8 @@ final class ImageCanvasView: NSView {
     /// The tint changed sides: rebuild the coverage on display, stroke included.
     private func quickMaskTintSideChanged() {
         guard quickMaskActive else { return }
-        rebuildQuickMaskImage(from: strokeOnQuickMask ? quickMaskComposited() : quickMaskBuffer)
+        let shown = quickMaskPreviewCoverage ?? quickMaskBuffer
+        rebuildQuickMaskImage(from: strokeOnQuickMask ? quickMaskComposited() : shown)
     }
 
     /// The buffer with the in-progress stroke's overlay composited over it

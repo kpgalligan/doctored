@@ -9,8 +9,9 @@ import AppKit
 // nil at 0 stops with no candidate tone map, proofing on or off — and `proofDisplay` is kept, so
 // Redo back into 16 bits proofs again. A sheet's or gesture's live preview (`canvas.previewImage`)
 // wins over the slot there too and is drawn at 0 stops under the document's own map: the
-// unproofed-preview rule below, restated for exposure. The one preview that follows the exposure
-// is the Tone Map sheet's, which is a candidate map in the slot and never a `previewImage`. The
+// unproofed-preview rule below, restated for exposure. The previews that follow the exposure are
+// the Tone Map sheet's, which is a candidate map in the slot and never a `previewImage`, and a
+// described layer's stacked render, drawn in the window's view (`canvasDisplayView`). The
 // canvas returns to the exposed image when a preview clears.
 // A failed proof (never a cancelled one) turns Proof
 // Colors and Gamut Warning off, beeps and names the reason in `ProofDisplay.failure` — the status
@@ -34,7 +35,11 @@ import AppKit
 /// mean re-running the whole chain on every slider tick. The same holds for a
 /// float window's view exposure, which shares the slot: a preview that
 /// writes `canvas.previewImage` is drawn at 0 stops under the document's own
-/// tone map, and the exposed image returns when the preview clears.
+/// tone map, and the exposed image returns when the preview clears. The one
+/// exception is a described layer's stacked render in flight (a shape's drag,
+/// a reopened shape or text layer): it is drawn in the window's view
+/// (`canvasDisplayView`), and `refreshProofImage` re-shows it when that view
+/// changes (`artworkStacksFollowView`).
 extension EditorViewController {
     /// View ▸ Proof Colors.
     @objc func toggleProofColors(_ sender: Any?) {
@@ -133,6 +138,9 @@ extension EditorViewController {
     /// on a scheduled refresh no request is made (the refresh re-enters
     /// here). A failed proof turns itself off visibly (`proofDidFail`).
     func refreshProofImage() {
+        // A described layer's stacked render is drawn in the window's view: whatever this call
+        // changed, a stack drawn in another view shows again in this one.
+        defer { artworkStacksFollowView() }
         if document?.doc?.isFloat == true {
             proofRenderer.cancel()
             refreshViewExposureImage()
@@ -165,25 +173,20 @@ extension EditorViewController {
         // through the core, Gamut Warning against the proof profile included.
         let reconciled = setup.reconciled(isCmykDocument: doc.isCmyk)
         if reconciled != setup { proofDisplay.setup = reconciled }
-        let source: ProofSource
-        if doc.isCmyk {
-            source = .cmyk(doc)
-        } else if doc.isHighDepth {
-            guard let projection = document.retainedPrecisionProjection else {
-                // A scheduled refresh posts `imageDocumentImageDidChange`,
-                // which re-enters here (a render of the old projection is
-                // cancelled meanwhile); anything else is a projection that
-                // will not arrive, so the proof fails visibly.
-                if document.precisionProjectionTimer != nil {
-                    proofRenderer.cancel()
-                    return
-                }
-                proofDidFail(document.projectionError ?? "The 16-bit display is not available.")
+        guard let source = ProofSource(
+            doc, byteProjection: document.retainedByteProjection,
+            precisionProjection: document.retainedPrecisionProjection)
+        else {
+            // A high-depth document with no retained projection. A scheduled refresh posts
+            // `imageDocumentImageDidChange`, which re-enters here (a render of the old projection
+            // is cancelled meanwhile); anything else is a projection that will not arrive, so the
+            // proof fails visibly.
+            if document.precisionProjectionTimer != nil {
+                proofRenderer.cancel()
                 return
             }
-            source = .display(doc, projection)
-        } else {
-            source = .flat(doc, document.retainedByteProjection)
+            proofDidFail(document.projectionError ?? "The 16-bit display is not available.")
+            return
         }
         proofRenderer.request(
             source: source, setup: reconciled, gamutWarning: proofDisplay.gamutWarning
