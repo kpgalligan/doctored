@@ -151,18 +151,41 @@ fn the_sixteen_bit_file_reports_the_layered_facts_the_runner_gated() {
 
     let observations = strings(&report, "observations");
     for wanted in [
-        "(\u{201c}Curves\u{201d}) is a Photoshop Curves adjustment layer (curv); layered import carries it",
-        "(\u{201c}Brightness\u{201d}) is a Photoshop Brightness/Contrast adjustment layer (brit); layered import carries it",
-        "(\u{201c}Masked\u{201d}): ordinary raster mask samples, absolute placement",
-        "(\u{201c}Shadowed\u{201d}) has Photoshop layer effects (drop_shadow",
+        "(\u{201c}Curves\u{201d}) is a Photoshop Curves adjustment layer; layered import carries it",
+        "(\u{201c}Brightness\u{201d}) is a Photoshop Brightness/Contrast adjustment layer; layered import carries it",
+        "(\u{201c}Masked\u{201d}) keeps its mask, with its position",
+        "(\u{201c}Shadowed\u{201d}) has Photoshop layer effects (Drop Shadow",
         "(\u{201c}Empty\u{201d}) has no pixels; layered import creates it as an empty canvas-sized layer.",
-        "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer (SoCo) with no pixels; layered import carries it as a Doctored solid color fill layer",
+        "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer",
     ] {
         assert!(
             observations.iter().any(|o| o.contains(wanted)),
             "missing observation {wanted}: {observations:?}"
         );
     }
+    // The sentences name what a person sees; the record codes are the
+    // report's `record_codes` field, never a sentence's words.
+    for code in ["(curv)", "(brit)", "(SoCo)", "drop_shadow"] {
+        assert!(
+            !observations.iter().chain(&losses).any(|o| o.contains(code)),
+            "{code} in a sentence: {observations:?}"
+        );
+    }
+    let codes = report["record_codes"].as_array().expect("record_codes");
+    let record = |name: &str| {
+        codes
+            .iter()
+            .find(|c| c["name"] == name && c.get("layer").is_some())
+            .unwrap_or_else(|| panic!("no record code for {name}: {codes:?}"))
+    };
+    assert_eq!(record("Curves")["key"], "curv", "{codes:?}");
+    assert_eq!(record("Curves")["op"], "curves", "{codes:?}");
+    assert_eq!(record("Brightness")["key"], "brit", "{codes:?}");
+    assert_eq!(record("Brightness")["op"], "bcs", "{codes:?}");
+    // Photoshop writes every effect slot on a styled record, the unused ones
+    // disabled, so the carried list leads with the authored shadow.
+    assert_eq!(record("Shadowed")["effects"][0], "drop_shadow", "{codes:?}");
+    assert_eq!(record("Fill")["key"], "SoCo", "{codes:?}");
 }
 
 #[test]
@@ -347,7 +370,7 @@ fn the_eight_bit_twin_holds_the_same_stack_in_photoshops_other_forms() {
     let observations = strings(&report, "observations");
     assert!(
         observations.iter().any(|o| o.contains(
-            "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer (SoCo) in Photoshop's form"
+            "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
         )),
         "{observations:?}"
     );

@@ -82,6 +82,7 @@ use crate::psd_import16::{
 use crate::psd_import_gray::record_plane;
 use crate::psd_layer_effects::{Carried, StyleBody};
 use crate::psd_layer_pixels::LayerPixels;
+use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
 /// The saved-composite choice of a Lab file, as the report notes it.
@@ -342,9 +343,9 @@ pub(crate) fn lbcl_srgb(lab: [f64; 3]) -> [u8; 3] {
 }
 
 /// The record walk's Lab lines (`psd_import::report`): each kept record's
-/// style carried (`psd_import::report_style` of the style the open keeps)
-/// or, when [`style_refusal`] refuses, that sentence as a loss; and each
-/// blend key the Lab document does not offer.
+/// style carried (the style the open keeps, worded by
+/// `psd_record_notes::word`) or, when [`style_refusal`] refuses, that
+/// refusal as a loss; and each blend key the Lab document does not offer.
 pub(crate) fn lab_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
@@ -353,13 +354,24 @@ pub(crate) fn lab_report_lines(
     observations: &mut Vec<String>,
 ) {
     let canvas = (c.width, c.height);
-    let mut style = |body: &StyleBody, target: String, plane: (u32, u32)| {
-        match style_refusal(
+    let mut style = |body: &StyleBody, subject: Subject<'_>, plane: (u32, u32)| match style_refusal(
         body, plane,
     ) {
-        Some(reason) => losses.push(format!("{target} has Photoshop layer effects that a Lab Color document cannot carry ({reason}); they are discarded.")),
-        None => crate::psd_import::report_style(&lab_body(body, plane), &target, losses, observations),
-    }
+        Some(reason) => word(
+            subject,
+            &[Note::StyleRefused {
+                document: "a Lab Color document",
+                reason: &reason,
+            }],
+            losses,
+            observations,
+        ),
+        None => word(
+            subject,
+            &[Note::Style(&lab_body(body, plane))],
+            losses,
+            observations,
+        ),
     };
     for (index, layer) in psd.layers().iter().enumerate() {
         if dropped(psd, records, index) {
@@ -367,7 +379,10 @@ pub(crate) fn lab_report_lines(
         }
         style(
             &records.layer_styles[index],
-            format!("Layer {index} (\u{201c}{}\u{201d})", layer.name()),
+            Subject::Layer {
+                index,
+                name: layer.name(),
+            },
             record_plane(records, index, canvas),
         );
     }
@@ -375,7 +390,10 @@ pub(crate) fn lab_report_lines(
         let id = index as u32 + 1;
         style(
             &records.group_styles[index],
-            format!("Group {id} (\u{201c}{}\u{201d})", psd.groups()[&id].name()),
+            Subject::Group {
+                id,
+                name: psd.groups()[&id].name(),
+            },
             canvas,
         );
     }
@@ -415,17 +433,18 @@ fn unused_profile(c: &Container<'_>) -> Option<String> {
 
 /// The file-level Lab lines (`psd_import::report`): the Lab open's own
 /// observation, an unused embedded profile, the merged transparency when the
-/// saved composite opens, the saved channels and the colour samplers.
+/// saved composite opens and its merged alpha holds a sample below full
+/// (`translucent_composite`), the saved channels and the colour samplers.
 pub(crate) fn lab_file_lines(
     c: &Container<'_>,
-    composite_available: bool,
+    translucent_composite: bool,
     losses: &mut Vec<String>,
     observations: &mut Vec<String>,
 ) {
     observations.push("This file opens as a Lab Color document, keeping its own L*a*b* values and declared depth, with either choice.".into());
     observations.extend(unused_profile(c));
-    if c.merged_alpha && usize::from(c.channels) > LAB_PLANES && composite_available {
-        observations.push("Saved-composite transparency is decoded from a preview stored against white; faint transparent colors may have less detail than editable layers.".into());
+    if translucent_composite {
+        observations.push(MERGED_TRANSPARENCY.into());
     }
     let extra = c
         .channels

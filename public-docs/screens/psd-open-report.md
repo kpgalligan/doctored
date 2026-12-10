@@ -17,5 +17,6 @@ the title reads Open Photoshop document “rooftops.psd”, and a sentence says 
 file's saved appearance as one raster layer while Import Layers keeps the supported editable layers
 and may change the appearance. A scrolling compatibility report follows: 8-bit RGB · 2048 × 1366
 pixels; Verified losses in this file, with none detected; then Observed in this file, with notes on
-the rectangle layer's drop shadow, the Curves layer's mask and the Curves adjustment itself, and more
-below. The buttons are Open Stored Composite, Import Layers and Cancel.
+the rectangle layer's Drop Shadow, the Curves layer's mask and the Curves adjustment itself. Below the
+report, a closed disclosure triangle labelled General importer limitations holds the importer's
+general limits. The buttons are Open Stored Composite, Import Layers and Cancel.

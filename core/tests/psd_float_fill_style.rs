@@ -656,3 +656,63 @@ fn a_32_bit_gradient_fill_record_refuses_the_layered_open_by_name() {
     let error = open(&path).err().expect("the layered open refuses");
     assert!(error.contains(sentence), "{error}");
 }
+
+#[test]
+fn a_32_bit_invert_adjustment_is_reported_only_as_omitted() {
+    // Doctored's own 32-bit PSD with its `SoCo` replaced by an empty `nvrt`
+    // (Invert, which a float document cannot hold), every enclosing length
+    // moved by the same amount, as the gradient case above splices it.
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("rz32.psd");
+    save(&scene(), &path, PSD, LAYERS).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let records = lr32(&bytes);
+    let fill = &records.records[1];
+    let (_, at, old) = fill
+        .blocks
+        .iter()
+        .find(|(key, _, _)| key == b"SoCo")
+        .expect("SoCo");
+    let mut body = Vec::<u8>::new();
+    while (body.len() as i64 - old.len() as i64).rem_euclid(4) != 0 {
+        body.push(0);
+    }
+    let delta = body.len() as i64 - old.len() as i64;
+    let mut spliced = bytes[..*at].to_vec();
+    spliced.extend(b"8BIMnvrt");
+    spliced.extend((body.len() as u32).to_be_bytes());
+    spliced.extend(&body);
+    spliced.extend(&bytes[at + 12 + old.len()..]);
+    let colour_mode = be32(&bytes, 26) as usize;
+    let resources = be32(&bytes, 30 + colour_mode) as usize;
+    let layer_and_mask = 34 + colour_mode + resources;
+    for word in [layer_and_mask, records.length_at, fill.extra_at] {
+        assert!(word < *at);
+        let moved = (i64::from(be32(&spliced, word)) + delta) as u32;
+        spliced[word..word + 4].copy_from_slice(&moved.to_be_bytes());
+    }
+    let path = write(&directory, "invert32.psd", &spliced);
+    let report = import_report(&path);
+    assert_eq!(report["layered_available"], true, "{report}");
+    let losses: Vec<&str> = report["verified_losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|loss| {
+            loss.contains(
+                "Layer 1 (“Fill”) is a Photoshop Invert adjustment layer that a 32-bit float document cannot hold",
+            )
+        })
+        .collect();
+    assert_eq!(losses.len(), 1, "{report}");
+    assert!(
+        !report["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|o| o.contains("Layer 1 (“Fill”)") && o.contains("layered import carries it")),
+        "{report}"
+    );
+}

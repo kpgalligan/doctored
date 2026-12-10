@@ -158,7 +158,7 @@ fn the_photoshop_blend_if_file_imports_with_every_authored_ramp() {
         );
         assert!(
             observations.iter().any(|o| o.contains(&format!(
-                "(“{}”) has Photoshop layer effects (drop_shadow, outer_glow, stroke, gradient_overlay, color_overlay, satin, inner_glow, inner_shadow, bevel_emboss and Blend If ranges on {}); layered import carries them as a Doctored layer style.",
+                "(“{}”) has Photoshop layer effects (Drop Shadow, Outer Glow, Stroke, Gradient Overlay, Color Overlay, Satin, Inner Glow, Inner Shadow, Bevel & Emboss and Blend If ranges on {}); layered import carries them as a Doctored layer style.",
                 wanted.name, wanted.channel
             ))),
             "the {} carry sentence: {observations:?}",
@@ -216,7 +216,9 @@ fn the_photoshop_mask_file_imports_with_every_authored_placement() {
     assert_eq!(
         observations
             .iter()
-            .filter(|o| o.contains("The imported mask is independent (unlinked)"))
+            .filter(
+                |o| o.contains("The mask comes in unlinked, so moving the layer does not move it.")
+            )
             .count(),
         3,
         "{observations:?}"
@@ -250,7 +252,7 @@ fn the_photoshop_mask_file_imports_with_every_authored_placement() {
         assert!(!layer.mask_properties.linked, "{}", wanted.name);
         assert!(
             observations.iter().any(|o| o.contains(&format!(
-                "(“{}”): ordinary raster mask samples, absolute placement",
+                "(“{}”) keeps its mask, with its position, enabled state and the value outside its edges.",
                 wanted.name
             ))),
             "the {} placement sentence: {observations:?}",
@@ -275,7 +277,7 @@ fn the_relative_twin_reads_as_photoshop_does() {
         observations
             .iter()
             .filter(|o| o.contains(
-                "placement at its stored rectangle (the PSD position-relative flag, bit 0, is set and not applied, as Photoshop reads it)"
+                "keeps its mask at the position the file stores, with its enabled state and the value outside its edges; the file's flag marking that position as relative to the layer is not applied."
             ))
             .count(),
         3,

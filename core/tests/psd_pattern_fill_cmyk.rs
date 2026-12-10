@@ -416,13 +416,17 @@ fn a_cmyk_pattern_fill_layer_round_trips_in_photoshops_ptfl_form() {
             report["losses"]
         );
         // Reopened: the same two fill layers.
-        let observations = import_report(&path)["observations"].to_string();
+        let reopened_report = import_report(&path);
+        let observations = reopened_report["observations"].to_string();
         for name in ["Fill 0", "Fill 1"] {
             assert!(
-                observations.contains(&format!(
-                    "(“{name}”) is a Photoshop Pattern Fill layer (PtFl)"
-                )),
+                observations.contains(&format!("(“{name}”) is a Photoshop Pattern Fill layer")),
                 "{what}: {observations}"
+            );
+            assert_eq!(
+                crate::common::psd_photoshop::layer_code(&reopened_report, name)["key"],
+                "PtFl",
+                "{what}"
             );
         }
         let losses = import_report(&path)["verified_losses"].to_string();
@@ -521,7 +525,7 @@ fn a_pixel_less_cmyk_ptfl_is_carried_or_omitted_with_its_reason() {
         assert!(
             report["observations"]
                 .to_string()
-                .contains("(“Fill 0”) is a Photoshop Pattern Fill layer (PtFl) with no pixels;"),
+                .contains("(“Fill 0”) is a Photoshop Pattern Fill layer with no pixels;"),
             "{depth}: {}",
             report["observations"]
         );
@@ -555,7 +559,7 @@ fn a_pixel_less_cmyk_ptfl_is_carried_or_omitted_with_its_reason() {
         std::fs::write(&crafted, &bytes).unwrap();
         let losses = import_report(&crafted)["verified_losses"].to_string();
         assert!(
-            losses.contains("(“Fill 0”) is a Photoshop Pattern Fill layer (PtFl) whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
+            losses.contains("(“Fill 0”) is a Photoshop Pattern Fill layer whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
             "{depth}: {losses}"
         );
         let back = open(&crafted);

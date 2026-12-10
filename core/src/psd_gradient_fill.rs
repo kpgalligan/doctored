@@ -1,9 +1,9 @@
 //! Photoshop's Gradient Fill layer record `GdFl`, read and
 //! written: every `GdFl` body — its decode, the settings a Doctored gradient
-//! fill cannot hold (named as losses), the layer description, the render
-//! components, the export parse, the encoded body and the report sentences.
-//! The record walk, the forms and the admission are `psd_fill_layer`'s, which
-//! dispatches here.
+//! fill cannot hold (named as losses, which the import report words through
+//! `psd_record_notes`), the layer description, the render components, the
+//! export parse and the encoded body. The record walk, the forms and the
+//! admission are `psd_fill_layer`'s, which dispatches here.
 //!
 //! # The body
 //!
@@ -381,30 +381,4 @@ pub(crate) fn items(carry: &GradientCarry, colours: FxColours<'_>) -> Vec<(Vec<u
     )];
     out.extend(gradient_items(&fill, colours, carry.linear.as_deref()));
     out
-}
-
-/// The import report's lines for a carried `GdFl` (module doc's Reading):
-/// the observation (`clause` is the record's form,
-/// `psd_fill_layer::Form::clause`) and one loss per setting the fill cannot
-/// hold.
-pub(crate) fn report(
-    index: usize,
-    name: &str,
-    carry: &GradientCarry,
-    clause: &str,
-    observations: &mut Vec<String>,
-    losses: &mut Vec<String>,
-) {
-    let layer = format!("Layer {index} (“{name}”) is a Photoshop {KIND} layer (GdFl)");
-    observations.push(format!(
-        "{layer}{clause}; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping.{}",
-        if carry.linear.is_some() {
-            " Its stop colours are kept as wide colours."
-        } else {
-            ""
-        }
-    ));
-    for fragment in &carry.losses {
-        losses.push(format!("{layer} whose {fragment}; layered import carries the fill without it, so its appearance can differ from Photoshop's."));
-    }
 }

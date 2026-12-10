@@ -250,7 +250,7 @@ is, so the composite open reads a second copy).
   bits_per_channel (8 or 16) with more than one layer; for each PSD and PSB,
   `psd_mode composite` of the second copy is color_mode gray with one layer.
   `styled8.psd`'s report observes the “Overlay” layer's effects carried
-  (its sentence names color_overlay).
+  (its sentence names Color Overlay).
 
 Phase 3b (G33–G35), fixed before the run. The PSD document is a 16 × 12 Gray
 document (Dot Gain 20 %) of #808080: layer "Shape" an opaque #c0c0c0
@@ -265,7 +265,7 @@ rectangle (2, 2)–(10, 8) with a mask revealing (3, 3)–(9, 7), Multiply at
   channel (take2's layout; the TIFF: Photometric 1, SamplesPerPixel 1 and
   BitsPerSample ONE inline SHORT, 16); `inspect_psd` of the psd answers
   import_precision "gray" and observes the "Styled" style carried (its
-  sentence names color_overlay and Blend If on gray); `open_document
+  sentence names Color Overlay and Blend If on gray); `open_document
   psd_mode layers` of the psd, psb and tiff each is color_mode gray,
   bits_per_channel 16, with the source's layer names, kinds and order, and
   `render` within 1 code of the source's at every pixel; `psd_mode
@@ -2146,7 +2146,7 @@ def main():
             if name == 'styled8.psd':
                 carried = [o for o in report['observations']
                            if '(“Overlay”) has Photoshop layer effects (' in o]
-                assert carried and 'color_overlay' in carried[0], report['observations']
+                assert carried and 'Color Overlay' in carried[0], report['observations']
                 entry['carried'] = carried[0]
             if not name.endswith('.tif'):
                 second = gray_files / ('composite-' + name)
@@ -2241,7 +2241,7 @@ def main():
                 assert report['import_precision'] == 'gray', report
                 carried = [o for o in report['observations'] if '(“Styled”) has Photoshop layer '
                            'effects (' in o]
-                assert carried and 'color_overlay' in carried[0] \
+                assert carried and 'Color Overlay' in carried[0] \
                     and 'Blend If ranges on gray' in carried[0], report['observations']
             assert mode(back) == 'gray' and bits_of(back) == 16, (container, mode(back))
             assert shape_of(back) == shape_of(pdoc), (container, shape_of(back), shape_of(pdoc))

@@ -606,6 +606,7 @@ Detail belongs in the source file's own header comment.
 - `RawLocalSync.swift` — Synchronize RAW Settings' Masking: the source's locals as a replace payload, feather scaling, replay parse, `RawLocalMaskStore`.
 - `PSDExport.swift` / `PSDExportAccessoryController.swift` / `ImageDocument+PSDExport.swift` — Export As ▸ PSD… and MCP twins `inspect_psd_export` / `export_psd` (`AgentServer+PSDExport.swift`).
 - `PSDImport.swift` — the PSD/PSB/layered-TIFF import chooser and opens: 8-bit, 16-bit, 32-bit float, CMYK (Color Settings' CMYK policy), Grayscale (working Gray) and Lab Color.
+- `PSDReportView.swift` — the PSD open notice's report: the per-file lines first, the general importer limitations behind a closed disclosure.
 - `HostImageEncoder.swift` / `VectorImport.swift` / `VectorImportSheetController.swift` / `ImageDocument+VectorImport.swift` — Phase 11D's host-side flows: HEIC and AVIF encode, PDF/SVG import.
 - `PDFExport.swift` / `PDFExportAccessoryController.swift` / `AgentServer+FormatAdditions.swift` — Phase 11D's PDF export and the four flows' MCP tools.
 - `AppActivity.swift` — the `NSProcessInfo` activity assertion both agent tool paths (the MCP trampoline and `AssistantHelperSession.runTool`) hold around a tool call.

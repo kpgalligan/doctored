@@ -159,7 +159,7 @@ fn qualify(name: &str, bytes: &[u8], manifest: &Value) -> Box<DrDocument> {
         assert!(
             notice["observations"]
                 .to_string()
-                .contains("independent (unlinked)"),
+                .contains("The mask comes in unlinked"),
             "{notice}"
         );
     }
@@ -391,7 +391,7 @@ fn closed_isolated_and_pass_through_folder_masks_keep_verified_ids() {
 }
 /// The report sentence a mask with bit 0 set gets, counted over a report.
 const FLAG_PHRASE: &str =
-    "placement at its stored rectangle (the PSD position-relative flag, bit 0, is set and not applied, as Photoshop reads it)";
+    "the file's flag marking that position as relative to the layer is not applied";
 fn flag_phrases(notice: &Value) -> usize {
     notice["observations"]
         .as_array()
@@ -434,7 +434,7 @@ fn a_position_relative_raster_mask_sits_at_its_stored_rectangle() {
                 assert_eq!(
                     notice["observations"]
                         .to_string()
-                        .contains("absolute placement"),
+                        .contains("keeps its mask, with its position"),
                     phrases == 0,
                     "{notice}"
                 );

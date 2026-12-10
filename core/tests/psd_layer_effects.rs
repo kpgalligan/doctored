@@ -507,8 +507,28 @@ fn an_authored_record_carries_its_effects_fill_opacity_and_ranges() {
         .find(|o| o.contains("has Photoshop layer effects"))
         .expect("the carry observation");
     assert!(
-        observation.contains("(drop_shadow, outer_glow, stroke, gradient_overlay, color_overlay, satin, inner_glow, inner_shadow, bevel_emboss, fill opacity 50 % and Blend If ranges on red)"),
+        observation.contains("(Drop Shadow, Outer Glow, Stroke, Gradient Overlay, Color Overlay, Satin, Inner Glow, Inner Shadow, Bevel & Emboss, fill opacity 50 % and Blend If ranges on red)"),
         "{observation}"
+    );
+    assert!(
+        report["record_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|code| code["effects"]
+                == json!([
+                    "drop_shadow",
+                    "outer_glow",
+                    "stroke",
+                    "gradient_overlay",
+                    "color_overlay",
+                    "satin",
+                    "inner_glow",
+                    "inner_shadow",
+                    "bevel_emboss"
+                ])),
+        "{}",
+        report["record_codes"]
     );
     assert!(
         observation.contains("settings it does not model (the glows' technique) are ignored"),

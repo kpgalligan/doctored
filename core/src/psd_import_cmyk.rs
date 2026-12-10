@@ -45,7 +45,7 @@
 //!   Magenta, Yellow or Black (`style_blend_if::source_weight_ink`).
 //!
 //! A carried style is observed with the RGB import's sentence
-//! ([`cmyk_report_lines`], `psd_import::report_style`); type and
+//! ([`cmyk_report_lines`], `psd_record_notes::word`); type and
 //! smart-object records import as their pixels with their marker sentences,
 //! and a shape layer (a fill under a carried `vmsk`) as its fill layer under
 //! its vector mask. The open ends as every typed open does
@@ -73,6 +73,7 @@ use crate::psd_group_records::GroupRecords;
 use crate::psd_import16::{emit_typed_tree, layered_counts, typed_blend};
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
+use crate::psd_record_notes::{word, Note, Subject};
 
 /// The canvas term of the layered open's plan: the host's display
 /// preparation of the opened document (its view render and display bytes,
@@ -379,8 +380,8 @@ pub(crate) fn open_cmyk_layers(
 }
 
 /// The record walk's CMYK lines (`psd_import::report`): every raster's,
-/// carried adjustment record's and folder's style through
-/// `psd_import::report_style`; every record kind keeps its style (a carried
+/// carried adjustment record's and folder's style, worded by
+/// `psd_record_notes::word`; every record kind keeps its style (a carried
 /// adjustment record and a Pass Through group included).
 pub(crate) fn cmyk_report_lines(
     psd: &psd::Psd,
@@ -394,33 +395,68 @@ pub(crate) fn cmyk_report_lines(
         if records.omitted(index) {
             continue;
         }
-        crate::psd_import::report_style(
-            &records.layer_styles[index],
-            &format!("Layer {index} (“{}”)", layer.name()),
+        word(
+            Subject::Layer {
+                index,
+                name: layer.name(),
+            },
+            &[Note::Style(&records.layer_styles[index])],
             losses,
             observations,
         );
     }
     for index in 0..records.groups.len() {
         let id = index as u32 + 1;
-        crate::psd_import::report_style(
-            &records.group_styles[index],
-            &format!("Group {id} (“{}”)", psd.groups()[&id].name()),
+        word(
+            Subject::Group {
+                id,
+                name: psd.groups()[&id].name(),
+            },
+            &[Note::Style(&records.group_styles[index])],
             losses,
             observations,
         );
     }
 }
 
+/// Whether a CMYK file's saved composite declares merged alpha and holds a
+/// sample below full in it. Only a negative layer count declares it
+/// (`Container::merged_alpha`): a positive-count file's fifth plane is a
+/// spot or alpha channel, never read here. The plane is stored as the alpha
+/// itself, opaque = the depth's maximum (not inverted as the inks are;
+/// `psd_export_cmyk`'s `cmyk_composite_planes` writes it so). The kept planes
+/// are decoded and freed here, before any composite decode the caller makes.
+pub(crate) fn merged_alpha_translucent(container: &Container<'_>) -> Result<bool, String> {
+    if !(container.merged_alpha && container.channels > 4) {
+        return Ok(false);
+    }
+    let bytes = container.sample_bytes() as usize;
+    let pixels = container.width as usize * container.height as usize;
+    let planes = container.composite_planes(5, bytes)?;
+    if planes.len() != 5 * pixels * bytes {
+        return Err("PSD composite plane length mismatch".into());
+    }
+    let alpha = &planes[4 * pixels * bytes..];
+    Ok(if bytes == 2 {
+        alpha
+            .chunks_exact(2)
+            .any(|s| u16::from_be_bytes([s[0], s[1]]) < u16::MAX)
+    } else {
+        alpha.iter().any(|&a| a < u8::MAX)
+    })
+}
+
 /// The file-level CMYK lines (`psd_import::report`): the CMYK open's own
 /// observation, the untagged profile sentence, the merged transparency and
 /// the saved channels the file carries, and its colour samplers. The merged
 /// transparency is named only when the saved composite opens (a TIFF has
-/// none here), as in the RGB branch.
+/// none here) and its merged alpha holds a sample below full
+/// (`translucent_composite`, [`merged_alpha_translucent`]): an opaque one
+/// leaves the composite as stored with nothing unread.
 pub(crate) fn cmyk_file_lines(
     container: &Container<'_>,
     policy: Option<&(CmykPolicy, Option<String>)>,
-    composite_available: bool,
+    translucent_composite: bool,
     losses: &mut Vec<String>,
     observations: &mut Vec<String>,
 ) {
@@ -428,7 +464,7 @@ pub(crate) fn cmyk_file_lines(
     if let Some((_, Some(sentence))) = policy {
         observations.push(sentence.clone());
     }
-    if container.merged_alpha && container.channels > 4 && composite_available {
+    if translucent_composite {
         observations.push(crate::cmyk_io::MERGED_ALPHA.into());
     }
     let spots = container.report_spot_records();

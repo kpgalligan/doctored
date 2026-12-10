@@ -457,8 +457,13 @@ fn selective_color_is_written_as_adobes_table_and_reopens() {
     assert!(fixture::strings(&report, "observations")
         .iter()
         .any(|line| line.contains(
-            "is a Photoshop Selective Color adjustment layer (selc); layered import carries it"
+            "is a Photoshop Selective Color adjustment layer; layered import carries it"
         )));
+    let code = report["record_codes"]
+        .as_array()
+        .and_then(|codes| codes.iter().find(|c| c["op"] == "selective_color"))
+        .unwrap_or_else(|| panic!("no selective_color record code: {report}"));
+    assert_eq!(code["key"], "selc", "{code}");
     let reopened = fixture::open8(&path, LAYERS).expect("reopen");
     let read: Value =
         serde_json::from_str(reopened.layers[1].meta.as_deref().expect("meta")).unwrap();

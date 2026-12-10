@@ -572,7 +572,7 @@ fn the_overlay_blend_if_and_levels_hypotheses_as_measured() {
         .find(|o| o.contains("(\u{201c}Overlay\u{201d}) has Photoshop layer effects ("))
         .unwrap_or_else(|| panic!("{notice}"))
         .to_string();
-    assert!(carried.contains("color_overlay"), "{carried}");
+    assert!(carried.contains("Color Overlay"), "{carried}");
     let doc = open(&path, 0);
     let d = unsafe { &*doc };
     // H-L, recorded only: whether Photoshop's Mode ▸ Lab Color (Mrge false)

@@ -248,11 +248,14 @@ fn every_kind_the_file_carries_has_its_measured_meta_and_sentence() {
             );
             assert!(
                 observations.iter().any(|o| o.contains(&format!(
-                    "(“{}”) is a Photoshop {} adjustment layer ({}); layered import carries it as a Doctored {} adjustment layer",
-                    kind.key, kind.name, kind.key, kind.op))),
+                    "(“{}”) is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer",
+                    kind.key, kind.name))),
                 "the {} carry sentence: {observations:?}",
                 kind.key
             );
+            let code = common::psd_photoshop::layer_code(&report, kind.key);
+            assert_eq!(code["key"], kind.key, "{code}");
+            assert_eq!(code["op"], kind.op, "{code}");
         } else {
             let reason = kind.decline_reason.expect("a decline names its reason");
             assert_eq!(layer.meta, None, "{} is declined", kind.key);

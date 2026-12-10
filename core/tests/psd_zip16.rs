@@ -373,8 +373,13 @@ fn a_photoshop_shaped_lr16_file_imports_layered_and_opens_sample_exact() {
     );
     assert!(
         strings(&notice, "observations").iter().any(|o| o.contains(
-            "(“Fill”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels; layered import carries it"
+            "(“Fill”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it"
         )),
+        "{notice}"
+    );
+    assert_eq!(
+        crate::common::psd_photoshop::layer_code(&notice, "Fill")["key"],
+        "SoCo",
         "{notice}"
     );
 

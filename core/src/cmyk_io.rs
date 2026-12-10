@@ -316,6 +316,10 @@ impl PrecisionDocument {
         let (w, h) = (container.width, container.height);
         admit(0, open_scratch(w, h, bytes.len(), 0)?, other, limit)?;
         job.reserve(open_scratch(w, h, bytes.len(), 0)?)?;
+        // Read before the decode, its planes freed first, so the two never
+        // sit in memory together; a plane that cannot be read is named.
+        let translucent =
+            crate::psd_import_cmyk::merged_alpha_translucent(container).unwrap_or(true);
         let samples = container
             .cmyk_composite()
             .map_err(|e| format!("PSD {path}: {e}"))?;
@@ -325,7 +329,7 @@ impl PrecisionDocument {
             .map_err(|e| format!("PSD {path}: {e}"))?
             .unwrap_or_default();
         let mut warnings: Vec<String> = sentence.into_iter().collect();
-        if container.merged_alpha && container.channels > 4 {
+        if translucent {
             warnings.push(MERGED_ALPHA.into());
         }
         let out = single_layer(
@@ -343,7 +347,11 @@ impl PrecisionDocument {
     }
 }
 
-/// A CMYK PSD's merged transparency is not reconstructed.
+/// A CMYK PSD's merged transparency is not reconstructed. Named only when the
+/// merged alpha holds a sample below full
+/// (`psd_import_cmyk::merged_alpha_translucent`); a fully opaque one, which
+/// Doctored's own CMYK export writes for an opaque document, leaves the
+/// composite as stored with nothing unread.
 pub(crate) const MERGED_ALPHA: &str = "This CMYK PSD's saved composite has merged transparency, which is not read: the composite opens as stored, matted on white.";
 
 /// A CMYK file's policy: its embedded profile

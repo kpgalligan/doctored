@@ -36,7 +36,7 @@ use tempfile::TempDir;
 use crate::cmyk_fixture::press_profile;
 use crate::cmyk_psd_fixture::{self as cmyk_psd, Comp, PsdSpec, Rec};
 use crate::common::p3_oracle::p3_to_linear_srgb;
-use crate::common::psd_photoshop::{blocks_in, rgbc_numbers};
+use crate::common::psd_photoshop::{blocks_in, layer_code, rgbc_numbers};
 use crate::common::{solid, take_err_string};
 use crate::icc_lut_builders as builders;
 use crate::psd16_fixture as fixture16;
@@ -417,10 +417,11 @@ fn an_8_and_16_bit_solid_fill_layer_round_trips_in_photoshops_soco_form() {
     for name in ["Fill 0", "Fill 1"] {
         assert!(
             observed.contains(&format!(
-                "(“{name}”) is a Photoshop Solid Color Fill layer (SoCo) in Photoshop's form"
+                "(“{name}”) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
             )),
             "{observed}"
         );
+        assert_eq!(layer_code(&report, name)["key"], "SoCo", "{report}");
     }
     assert!(
         !report["verified_losses"].to_string().contains("Fill"),
@@ -615,7 +616,7 @@ fn a_display_p3_green_crosses_as_a_wide_colour_at_both_depths() {
     assert!(
         report["observations"]
             .to_string()
-            .contains("(“Green”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping. Its colour lies outside sRGB and is kept as a wide colour."),
+            .contains("(“Green”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping. Its colour lies outside sRGB and is kept as a wide colour."),
         "{}",
         report["observations"]
     );
@@ -818,7 +819,7 @@ fn a_cmyk_solid_fill_layer_round_trips_its_ink_in_cmyc() {
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(
-                "(“Fill 0”) is a Photoshop Solid Color Fill layer (SoCo) in Photoshop's form"
+                "(“Fill 0”) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
             ),
             "{what}: {observed}"
         );
@@ -882,16 +883,20 @@ fn every_soco_form_is_read_and_named_in_the_report() {
         (
             &unflagged_path,
             "Fill 0",
-            "with pixels it does not mark irrelevant (no flags bit 4)",
+            "with its own pixels not marked as a preview",
         ),
         (&less_path, "Fill 0", "with no pixels;"),
-        (&less_path, "Fill 1", "in Photoshop's form"),
+        (
+            &less_path,
+            "Fill 1",
+            "with its own pixels marked as a preview",
+        ),
     ] {
         let report = import_report(path);
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!(
-                "(“{name}”) is a Photoshop Solid Color Fill layer (SoCo) {clause}"
+                "(“{name}”) is a Photoshop Solid Color Fill layer {clause}"
             )),
             "{name} {clause}: {observed}"
         );
@@ -962,7 +967,7 @@ fn a_soco_that_does_not_decode_is_omitted_or_stays_a_raster() {
         ("Version", "descriptor version is not 16"),
     ] {
         assert!(
-            losses.contains(&format!("(“{name}”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.")),
+            losses.contains(&format!("(“{name}”) is a Photoshop Solid Color Fill layer with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.")),
             "{name}: {losses}"
         );
     }
@@ -1024,7 +1029,7 @@ fn a_soco_that_does_not_decode_is_omitted_or_stays_a_raster() {
     std::fs::write(&path, bytes).unwrap();
     let losses = import_report(&path)["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Rgb”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels whose colour is not a CMYK colour; layered import omits it and its mask."),
+        losses.contains("(“Rgb”) is a Photoshop Solid Color Fill layer with no pixels whose colour is not a CMYK colour; layered import omits it and its mask."),
         "{losses}"
     );
     assert!(
@@ -1155,7 +1160,7 @@ fn a_profile_that_cannot_be_rendered_into_declines_its_solids_and_keeps_its_patt
     assert_eq!(report["layered_available"], Value::Bool(true), "{report}");
     let losses = report["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Less”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels whose colour cannot be rendered in the file's profile ("),
+        losses.contains("(“Less”) is a Photoshop Solid Color Fill layer with no pixels whose colour cannot be rendered in the file's profile ("),
         "{losses}"
     );
     for fragment in [
@@ -1165,9 +1170,9 @@ fn a_profile_that_cannot_be_rendered_into_declines_its_solids_and_keeps_its_patt
         assert!(losses.contains(fragment), "{fragment}: {losses}");
     }
     assert!(
-        report["observations"]
-            .to_string()
-            .contains("(“Pattern”) is a Photoshop Pattern Fill layer (PtFl) in Photoshop's form"),
+        report["observations"].to_string().contains(
+            "(“Pattern”) is a Photoshop Pattern Fill layer with its own pixels marked as a preview"
+        ),
         "{}",
         report["observations"]
     );
@@ -1298,12 +1303,12 @@ fn photoshops_own_solid_fill_layers_read_as_their_colour_within_the_bound() {
         let form = if entry["soco"]["bounds"] == json!([0, 0, 0, 0]) {
             "with no pixels"
         } else {
-            "in Photoshop's form"
+            "with its own pixels marked as a preview"
         };
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!(
-                "(“SF”) is a Photoshop Solid Color Fill layer (SoCo) {form}"
+                "(“SF”) is a Photoshop Solid Color Fill layer {form}"
             )),
             "{key}: {observed}"
         );

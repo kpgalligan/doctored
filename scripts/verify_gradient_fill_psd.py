@@ -258,7 +258,7 @@ def open_case(drive, key):
     style, stops, cmyk = file_gradient(path)
     align = file_align(path)
     report, doc = drive.open(path)
-    observed = [o for o in report['observations'] if 'Gradient Fill layer (GdFl)' in o]
+    observed = [o for o in report['observations'] if 'Gradient Fill layer' in o]
     assert observed, ('observation', key, report['observations'])
     assert not [loss for loss in report.get('verified_losses', []) if '(“GF”)' in loss], \
         ('no loss', key, report.get('verified_losses'))

@@ -354,40 +354,21 @@ impl<'a> MaskRecord<'a> {
         layer.mask_properties = properties;
         Ok(())
     }
-
-    pub fn report(
-        self,
-        target: &str,
-        kind: &str,
-        losses: &mut Vec<String>,
-        observations: &mut Vec<String>,
-    ) {
-        match self {
-            Self::Absent => {}
-            Self::FromPath => losses.push(format!(
-                "{target} has a vector mask Doctored does not keep as a path (it starts from all pixels, holds a subpath of one anchor or an operation Doctored does not know, or the document's paths reach their anchor cap); it is imported as a raster mask drawn from its path."
-            )),
-            Self::Dropped(reason) => losses.push(format!(
-                "{target} has a {kind} or advanced mask metadata; layered import drops it: {reason}."
-            )),
-            Self::Ordinary(mask) => {
-                if mask.rendered {
-                    losses.push(format!(
-                        "{target} has a vector mask Doctored does not keep as a path (it starts from all pixels, holds a subpath of one anchor or an operation Doctored does not know, or the document's paths reach their anchor cap); the mask the file rendered from it is imported as a raster mask."
-                    ));
-                }
-                let placement = if mask.position_relative_flag {
-                    "placement at its stored rectangle (the PSD position-relative flag, bit 0, is set and not applied, as Photoshop reads it)"
-                } else { "absolute placement" };
-                observations.push(format!(
-                    "{target}: ordinary raster mask samples, {placement}, enabled state and outside default are retained. The imported mask is independent (unlinked); PSD linkage is not inferred or preserved."
-                ));
-            }
-        }
-    }
 }
 
 impl OrdinaryMask<'_> {
+    /// The plane is the file's rendering of a vector mask the import does
+    /// not carry ([`VectorMaskRole::Rendered`]); the report names it.
+    pub(crate) fn rendered(self) -> bool {
+        self.rendered
+    }
+
+    /// The record sets the position-relative flag (bit 0), which is recorded
+    /// for the report and never applied (module doc).
+    pub(crate) fn position_relative(self) -> bool {
+        self.position_relative_flag
+    }
+
     fn dimensions(self) -> Result<(u32, u32), String> {
         // The raster rectangle's signed bounds, per-container side limit and
         // 100 MP restriction, without introducing a second geometry policy.

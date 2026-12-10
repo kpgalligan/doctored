@@ -500,7 +500,7 @@ def cmyk(app, depth, folder):
     psd_path = Path(folder) / f'pattern-cmyk-{depth}.psd'
     app.call('export_psd', document_id=document, path=str(psd_path), mode='layers', format='psd')
     inspected = app.call('inspect_psd', path=str(psd_path))
-    assert any('Pattern Fill layer (PtFl)' in o for o in inspected['observations']), inspected
+    assert any('Pattern Fill layer' in o for o in inspected['observations']), inspected
     opened = app.call('open_document', path=str(psd_path), psd_mode='layers',
                       psd_fingerprint=inspected['source_fingerprint'])['document']['id']
     assert layers(app, opened)[layer]['fill'] == fill, layers(app, opened)[layer]
@@ -703,7 +703,7 @@ def psd(app, depth, folder):
     path = Path(folder) / f'pattern-fill-{depth}.psd'
     app.call('export_psd', document_id=document, path=str(path), mode='layers', format='psd')
     inspected = app.call('inspect_psd', path=str(path))
-    assert any('Pattern Fill layer (PtFl)' in o for o in inspected['observations']), inspected
+    assert any('Pattern Fill layer' in o for o in inspected['observations']), inspected
     reopened = app.call('open_document', path=str(path), psd_mode='layers',
                         psd_fingerprint=inspected['source_fingerprint'])['document']['id']
     points = sample_points(width, height)

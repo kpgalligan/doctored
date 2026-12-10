@@ -341,6 +341,43 @@ fn exhaustive_alpha_color_pairs_keep_exact_inverse_and_bounded_opaque_backdrop_a
     }
 }
 
+/// The PSD's layer count, signed: negative declares merged alpha.
+fn layer_count(bytes: &[u8]) -> i16 {
+    let length = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 26;
+    at += 4 + length(at); // colour mode data
+    at += 4 + length(at); // image resources
+    at += 8; // the layer-and-mask and layer-information lengths
+    i16::from_be_bytes([bytes[at], bytes[at + 1]])
+}
+
+#[test]
+fn an_opaque_doctored_export_reopens_without_the_transparency_note() {
+    // Doctored's writer declares merged alpha on every RGB export; a fully
+    // opaque document's merged alpha is all 255, so nothing faint is lost.
+    let temp = TempDir::new().unwrap();
+    let doc = common::doc_from(&temp, "opaque.png", &common::opaque_pattern(8, 6));
+    let path = temp.path().join("opaque.psd");
+    let mut error = ptr::null_mut();
+    let saved = unsafe {
+        common::save_psd_with_composite(doc, cpath(&path).as_ptr(), 0, 0, ptr::null(), &mut error)
+    };
+    unsafe { doctored_core::ffi_doc::dr_doc_free(doc) };
+    assert!(saved, "{}", take_err_string(error));
+    assert!(
+        layer_count(&std::fs::read(&path).unwrap()) < 0,
+        "merged alpha is declared"
+    );
+    let notice = report(&path);
+    assert_eq!(notice["stored_composite_available"], true, "{notice}");
+    assert!(
+        !notice["observations"]
+            .to_string()
+            .contains("faint transparent colors"),
+        "{notice}"
+    );
+}
+
 #[test]
 fn composite_reconstruction_never_changes_independent_raster_or_rle_mask_storage() {
     let rgba = [

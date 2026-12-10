@@ -544,7 +544,7 @@ fn gray_psd_psb_and_tiff_open_as_gray_documents_with_their_layers() {
             assert_eq!(report["layered_available"], true, "{what}: {report}");
             let observations = report["observations"].to_string();
             assert!(
-                observations.contains("(“Over”) has Photoshop layer effects (color_overlay and Blend If ranges on gray)"),
+                observations.contains("(“Over”) has Photoshop layer effects (Color Overlay and Blend If ranges on gray)"),
                 "{what}: {report}"
             );
             let losses = report["verified_losses"].to_string();
@@ -737,7 +737,7 @@ fn blend_if_off_gray_drops_the_style_by_name_and_a_refused_adjustment_is_omitted
     let over = find(d.root_layers(), "Over");
     assert!(over.style().is_none() && over.blend_if().is_none());
     assert!(
-        losses.contains("(“Hue”) is a Photoshop Color Balance adjustment layer (blnc) that a Grayscale document cannot hold (Color Balance is unavailable in a Grayscale document.)"),
+        losses.contains("(“Hue”) is a Photoshop Color Balance adjustment layer that a Grayscale document cannot hold (Color Balance is unavailable in a Grayscale document.)"),
         "{losses}"
     );
     assert_eq!(

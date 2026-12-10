@@ -19,8 +19,9 @@ per file and malformed admitted data refused.
   rectangle (independent of layer rectangle and canvas). All raw coverage bytes are retained, including
   off-canvas. Density 1 and feather 0 are the only imported parameters. The body's two trailing bytes are
   padding.
-- Imported masks are **explicitly unlinked** (`linked=false`); the report says PSD linkage was not inferred
-  or preserved. *Why:* the spec distinguishes position-relativity from a content link.
+- Imported masks are **explicitly unlinked** (`linked=false`); the report says the mask comes in
+  unlinked, so moving the layer does not move it. *Why:* the spec distinguishes position-relativity from
+  a content link.
 - Folder masks follow verified folder IDs (duplicate names, empty groups). A group's native raw offset is
   its mask anchor. Masks on folders dissolved by the ten-level limit are reported losses; a mask on a
   discarded bounding divider **refuses** the layered choice.

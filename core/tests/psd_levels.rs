@@ -363,9 +363,14 @@ fn the_remaining_declines_keep_their_reasons() {
     for (name, _, reason) in declined_cases() {
         assert!(
             losses.iter().any(|l| l.contains(&format!(
-                "(“{name}”) is a Photoshop Levels adjustment layer (levl) with no pixels whose {reason};"
+                "(“{name}”) is a Photoshop Levels adjustment layer with no pixels whose {reason};"
             ))),
             "the {name} reason: {losses:?}"
+        );
+        assert_eq!(
+            common::psd_photoshop::layer_code(&report, name)["key"],
+            "levl",
+            "{name}"
         );
     }
     let doc = open_psd(&path, &report);

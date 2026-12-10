@@ -370,7 +370,7 @@ def main():
                      '2 colour samplers are not imported into a CMYK document.']:
             assert line in losses, (line, losses)
         observations = '\n'.join(report['observations'])
-        assert '(“Shadow”) has Photoshop layer effects (drop_shadow' in observations, observations
+        assert '(“Shadow”) has Photoshop layer effects (Drop Shadow' in observations, observations
         assert 'and Blend If ranges on gray); layered import carries them' in observations, \
             observations
         assert 'Blend If' not in losses, losses

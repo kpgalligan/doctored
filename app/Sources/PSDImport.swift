@@ -258,8 +258,9 @@ extension ImageDocument {
     }
 }
 
-/// Shown before any document window is created. The complete report stays
-/// scrollable, with per-file facts clearly separated from general limits.
+/// Shown before any document window is created. The report's per-file facts
+/// stay scrollable and come first; the general limits wait behind a closed
+/// disclosure (`PSDReportView`).
 private enum PSDCompatibilityNotice {
     /// What the layered-TIFF form of the notice answers.
     enum LayeredTIFFChoice {
@@ -308,62 +309,10 @@ private enum PSDCompatibilityNotice {
         return choices.indices.contains(selected) ? choices[selected] : .cancel
     }
 
+    /// The report's accessory view (`PSDReportView`): the per-file lines first, the general
+    /// importer limitations behind a closed disclosure.
     private static func reportView(_ report: [String: Any], refusalKeys: [String],
-                                   note: String?) -> NSView {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 540, height: 280))
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.setAccessibilityIdentifier("psd-report")
-        let text = NSTextView(frame: scroll.bounds)
-        text.isEditable = false
-        text.isSelectable = true
-        text.font = DS.sans(12)
-        text.textContainerInset = NSSize(width: 8, height: 8)
-        text.isHorizontallyResizable = false
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        var lines = ["\(report["depth"] ?? "?")-bit \(report["color_mode"] ?? "Unknown") · "
-            + "\(report["width"] ?? "?") × \(report["height"] ?? "?") pixels"]
-        if report["import_precision"] as? String == "rgba16" {
-            lines.append("This file opens as a 16-bit document, with either choice.")
-        }
-        if report["import_precision"] as? String == "rgba32" {
-            lines.append("This file opens as a 32-bit float document, with either choice.")
-        }
-        if report["import_precision"] as? String == "cmyk" {
-            lines.append("This file opens as a CMYK document, keeping its own ink and embedded CMYK "
-                + "profile, with either choice.")
-        }
-        if report["import_precision"] as? String == "gray" {
-            lines.append("This file opens as a Grayscale document, keeping its own gray values, "
-                + "with either choice.")
-        }
-        if report["import_precision"] as? String == "lab" {
-            lines.append("This file opens as a Lab Color document, keeping its own L*a*b* values, "
-                + "with either choice.")
-        }
-        if report["import_precision"] as? String == "bitmap" {
-            lines.append("This file opens as a Bitmap document, keeping its own black and white "
-                + "pixels, from its stored composite.")
-        }
-        if report["import_precision"] as? String == "indexed" {
-            lines.append("This file opens as an Indexed Color document, keeping its palette, "
-                + "transparent index and every index, from its stored composite.")
-        }
-        for (title, key) in [("Verified losses in this file", "verified_losses"),
-                              ("Observed in this file", "observations"),
-                              ("General importer limitations", "general_limitations")] {
-            let items = report[key] as? [String] ?? []
-            lines += ["", title]
-            lines += items.isEmpty ? ["None detected by the current parser."] : items.map { "• " + $0 }
-        }
-        for key in refusalKeys {
-            if let refusal = report[key] as? String { lines += ["", refusal] }
-        }
-        if let note { lines += ["", note] }
-        text.string = lines.joined(separator: "\n")
-        scroll.documentView = text
-        return scroll
+                                   note: String?) -> PSDReportView {
+        PSDReportView(report: report, refusalKeys: refusalKeys, note: note)
     }
 }

@@ -307,7 +307,7 @@ fn psd16(records: &[fixture16::Record]) -> Vec<u8> {
 }
 
 fn carried_sentence(name: &str) -> String {
-    format!("(“{name}”) is a Photoshop Channel Mixer adjustment layer (mixr); layered import carries it as a Doctored channel_mixer adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.")
+    format!("(“{name}”) is a Photoshop Channel Mixer adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.")
 }
 
 // ------------------------------------------------------------ 8-bit import --
@@ -461,10 +461,15 @@ fn declined_bodies_are_omitted_with_their_exact_reason() {
     assert_eq!(report["layered_available"], Value::Bool(true), "{report}");
     let losses = strings(&report, "verified_losses");
     for (name, _, reason) in declined_records() {
-        let sentence = format!("(“{name}”) is a Photoshop Channel Mixer adjustment layer (mixr) with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.");
+        let sentence = format!("(“{name}”) is a Photoshop Channel Mixer adjustment layer with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.");
         assert!(
             losses.iter().any(|l| l.ends_with(&sentence)),
             "{name}: {losses:?}"
+        );
+        assert_eq!(
+            common::psd_photoshop::layer_code(&report, name)["key"],
+            "mixr",
+            "{name}"
         );
     }
     let doc = open_psd(&path, &report);

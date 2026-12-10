@@ -168,8 +168,7 @@ func verifyPSDImports() throws {
         alertCount += 1
         if let document = observedDocument { observedUnopened = observedUnopened && document.doc == nil }
         guard let alert = object as? NSAlert else { return NSApplication.ModalResponse.abort.rawValue }
-        if let scroll = alert.accessoryView as? NSScrollView,
-           let text = scroll.documentView as? NSTextView { observedReport = text.string }
+        if let text = (alert.accessoryView as? PSDReportView)?.textView.string { observedReport = text }
         let index = alert.buttons.firstIndex { $0.title == selectedTitle } ?? alert.buttons.count - 1
         return NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index
     }
@@ -187,8 +186,9 @@ func verifyPSDImports() throws {
         try require(document.psdImport?.choice == mode, "PSD UI choice retained")
         try require(document.profileAdoption == .unchanged, "PSD UI must retain source profile")
         try require(observedUnopened, "PSD became editable before compatibility notice")
+        // The per-file lines show at open; the general limits wait behind the closed disclosure.
         try require(observedReport.contains("Verified losses in this file")
-            && observedReport.contains("General importer limitations"), "PSD notice report separation")
+            && !observedReport.contains("General importer limitations"), "PSD notice report separation")
         guard let image = document.doc?.layerImage(0), let pixel = image.sample(x: 0, y: 0, reach: 0) else {
             throw ProbeFailure(description: "PSD UI imported no pixels")
         }

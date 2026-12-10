@@ -566,9 +566,12 @@ fn eight_bit_bodies_import_as_adjustment_layers_with_their_expected_metas() {
     for kind in imported_kinds() {
         let key = String::from_utf8_lossy(&kind.key).to_string();
         assert!(
-            observations.iter().any(|o| o.contains(&format!("(“{}”) is a Photoshop {} adjustment layer ({key}); layered import carries it as a Doctored {} adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.", kind.name, kind.kind, kind.op))),
+            observations.iter().any(|o| o.contains(&format!("(“{}”) is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.", kind.name, kind.kind))),
             "the {key} carried observation: {observations:?}"
         );
+        let code = common::psd_photoshop::layer_code(&report, kind.name);
+        assert_eq!(code["key"], key.as_str(), "{code}");
+        assert_eq!(code["op"], kind.op, "{code}");
     }
     assert_eq!(
         observations
@@ -744,8 +747,13 @@ fn declined_bodies_are_omitted_with_their_exact_reason() {
         let key = String::from_utf8_lossy(&key).to_string();
         assert!(
             losses.iter().any(|l| l.contains(&format!("(“{name}”) is a Photoshop"))
-                && l.contains(&format!("adjustment layer ({key}) with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance."))),
+                && l.contains(&format!("adjustment layer with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance."))),
             "the {name} reason: {losses:?}"
+        );
+        assert_eq!(
+            common::psd_photoshop::layer_code(&report, name)["key"],
+            key.as_str(),
+            "{name}"
         );
         assert!(
             losses
@@ -760,7 +768,7 @@ fn declined_bodies_are_omitted_with_their_exact_reason() {
     );
     let observations = strings(&report, "observations");
     assert!(
-        observations.iter().any(|o| o.contains("(“Fill”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels; layered import carries it as a Doctored solid color fill layer")),
+        observations.iter().any(|o| o.contains("(“Fill”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer")),
         "the SoCo is carried: {observations:?}"
     );
     for (name, _, _, _) in declined_records() {

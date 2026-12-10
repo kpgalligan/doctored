@@ -483,7 +483,8 @@ fn lab_psd_records_planes_and_report_open_as_a_lab_document() {
         );
         assert!(
             observations.contains("(\u{201c}Overlay\u{201d}) has Photoshop layer effects (")
-                && observations.contains("color_overlay"),
+                && observations.contains("Color Overlay")
+                && !observations.contains("color_overlay"),
             "{observations}"
         );
         assert!(
@@ -491,7 +492,7 @@ fn lab_psd_records_planes_and_report_open_as_a_lab_document() {
             "{losses}"
         );
         assert!(
-            losses.contains("(\u{201c}Exposure\u{201d}) is a Photoshop Exposure adjustment layer (expA) that a Lab Color document cannot hold ("),
+            losses.contains("(\u{201c}Exposure\u{201d}) is a Photoshop Exposure adjustment layer that a Lab Color document cannot hold ("),
             "{losses}"
         );
         assert!(
@@ -701,6 +702,38 @@ fn mode_one_opens_the_stored_composite_unmatted_against_lab_white() {
             }
         }
         free(doc);
+    }
+}
+
+/// The saved-composite transparency note belongs to a merged alpha that
+/// holds a sample below full: an all-opaque one gets no note.
+#[test]
+fn the_transparency_note_names_only_a_translucent_merged_alpha() {
+    let dir = TempDir::new().unwrap();
+    for bits in [8u16, 16] {
+        let top: u16 = if bits == 8 { 255 } else { 65535 };
+        let build = Build { bits, large: false };
+        for translucent in [false, true] {
+            let mut file = spec(bits, false, None, true);
+            file.composite[3].fill(top);
+            if translucent {
+                file.composite[3][0] = 0;
+            }
+            let path = written(
+                &dir,
+                &format!("merged{bits}{translucent}.psd"),
+                &lab_psd(&file, &build.records()[..1]),
+            );
+            let r = report(&path);
+            assert_eq!(r["stored_composite_available"], true, "{r}");
+            assert_eq!(
+                r["observations"]
+                    .to_string()
+                    .contains("faint transparent colors"),
+                translucent,
+                "{bits} bits, translucent {translucent}: {r}"
+            );
+        }
     }
 }
 

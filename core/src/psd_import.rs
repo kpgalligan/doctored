@@ -8,14 +8,20 @@
 //! `stored_composite_available: false` and mode 1 returns that sentence.
 //! Reports separate parser-observed losses from general importer limitations;
 //! the bounded folder-record walk adds verified group properties and losses.
+//! Each record's sentences are worded by `psd_record_notes` in plain words,
+//! and the record codes they no longer name are the report's `record_codes`.
+//! The saved-composite transparency note is added only when the decoded
+//! merged alpha holds a sample below full.
 //!
 //! The byte importer and flat open still refuse 16-bit and name the typed path,
 //! and refuse 32-bit naming the float path. A 32-bit RGB file reports
 //! `import_precision` `"rgba32"`: its profile must pass
 //! `psd_import_float::profile_refusal`, its stored composite is
 //! `psd_import_float::composite32`, a carried Gradient or Pattern fill refuses
-//! the layered choice (`psd_import_float::layered_refusal`) and its float
-//! losses and observation come from `psd_import_float::float_report_lines`.
+//! the layered choice (`psd_import_float::layered_refusal`), a carried
+//! adjustment the float rules refuse (`psd_import_float::adjustment_refusal`)
+//! gets the omission loss, and its other float losses and observation come
+//! from `psd_import_float::float_report_lines`.
 //!
 //! A CMYK file (colour mode 4, #1 phase 3) runs through the SAME record walk
 //! with its own admission (`Container::cmyk_layered_admission`), profile
@@ -64,7 +70,7 @@ use crate::job_control::JobContext;
 use crate::psd_adjustment::AdjustmentBody;
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
-use crate::psd_layer_effects::{channel_list, knockout_clause, StyleBody};
+use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
 
 const GENERAL_LIMITATIONS: &[&str] = &[
     "Layer styles arrive as Photoshop layer effects (lfx2, lfxs on a group, or lmfx for stacked instances: up to 10 each of Drop Shadow, Inner Shadow, Stroke, Color Overlay and Gradient Overlay), fill opacity (iOpa) and Blend If blending ranges, and are carried as one Doctored layer style whose parameters are mapped onto Doctored's own renderer; a Pattern Overlay (patternFill) and a Stroke filled with a pattern (FrFX PntT Ptrn) arrive with their pattern from the file's Patt table (8- or 16-bit RGB or Gray tiles up to 512 px); contours with their Anti-aliased (TrnS, MpgS), the glows' Range and the bevel's Contour sub-panel are carried too, and so is the shadows' and glows' Noise (Nose), the glows' gradient fill and Jitter (Grad, ShdN) and the bevel's Texture (useTexture, with its pattern from the same table); legacy effects (lrFX) and the glows' technique are not imported, and an effect Doctored cannot render is discarded with its reason. Text/shape descriptions, smart objects and other live Photoshop constructs are not imported as editable state. Photoshop Invert, Threshold, Posterize, Levels, Curves, Color Balance, Hue/Saturation, Photo Filter, Exposure, Vibrance, Black & White, Channel Mixer, Selective Color and Brightness/Contrast adjustment layers are carried as Doctored adjustment layers with their parameters mapped onto Doctored's own arithmetic, so their appearance can differ from Photoshop's; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted from Import Layers, reported per record; the stored composite keeps their appearance. Knockout (knko: shallow or deep) and Blend Interior Effects as Group (infx) are carried on that same layer style at both depths; clbl is not interpreted.",
@@ -191,56 +197,13 @@ pub(crate) fn parse_with<'a>(
     Ok((psd, records))
 }
 
-/// One record's carried or declined layer style, as the shared report words
-/// it. The marker sentences are unchanged and still carry whatever this style
-/// did not (`FeatureMarkers::carry_style`).
-pub(crate) fn report_style(
-    body: &StyleBody,
-    target: &str,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
-) {
-    match body {
-        StyleBody::Absent => {}
-        StyleBody::Carried(carried) => {
-            let mut what = carried.effects.join(", ");
-            if carried.fill {
-                if !what.is_empty() {
-                    what.push_str(", ");
-                }
-                what.push_str(&format!(
-                    "fill opacity {:.0} %",
-                    carried.style.fill_opacity * 100.0
-                ));
-            }
-            // The two blending-options keys, named in the same clause list
-            // and before Blend If, which stays the sentence's last clause.
-            if let Some(clause) = knockout_clause(
-                if carried.knockout {
-                    carried.style.knockout
-                } else {
-                    crate::style::Knockout::None
-                },
-                carried.interior,
-            ) {
-                if !what.is_empty() {
-                    what.push_str(", ");
-                }
-                what.push_str(&clause);
-            }
-            if let Some(blend_if) = carried.style.blend_if.filter(|_| carried.ranges) {
-                if !what.is_empty() {
-                    what.push_str(" and ");
-                }
-                let channels: Vec<_> = blend_if.ranges().map(|r| r.channel).collect();
-                what.push_str(&format!("Blend If ranges on {}", channel_list(&channels)));
-            }
-            observations.push(format!("{target} has Photoshop layer effects ({what}); layered import carries them as a Doctored layer style. Effect parameters are mapped onto Doctored's own renderer and settings it does not model (the glows' technique) are ignored, so its appearance can differ from Photoshop's."));
-        }
-        StyleBody::Declined { reason } => losses.push(format!(
-            "{target} has Photoshop layer effects whose {reason}; layered import discards them without applying them."
-        )),
-    }
+/// Whether any of `alphas` is below `full`: a saved composite's merged alpha
+/// holds a translucent sample. An incomparable (NaN) float counts as below.
+fn below_full<T: Copy + PartialOrd>(mut alphas: impl Iterator<Item = T>, full: T) -> bool {
+    alphas.any(|a| {
+        a.partial_cmp(&full)
+            .is_none_or(|order| order == std::cmp::Ordering::Less)
+    })
 }
 
 pub(crate) fn fingerprint(bytes: &[u8]) -> String {
@@ -260,13 +223,18 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     let read = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
     // A Bitmap file (colour mode 0, #1 Bitmap phase 1c) has its own report
     // (`bitmap_psd`): one 1-bit composite, no layers.
+    // Neither walks a record, so neither has a record code.
     if read.color == 0 {
-        return crate::bitmap_psd::import_report(&read, bytes, path);
+        let mut out = crate::bitmap_psd::import_report(&read, bytes, path)?;
+        out["record_codes"] = json!([]);
+        return Ok(out);
     }
     // An Indexed Color file (colour mode 2, #1) has its own report
     // (`indexed_psd`): one index plane and its table, no layered choice.
     if read.color == 2 {
-        return crate::indexed_psd::import_report(&read, bytes, path);
+        let mut out = crate::indexed_psd::import_report(&read, bytes, path)?;
+        out["record_codes"] = json!([]);
+        return Ok(out);
     }
     // A Duotone file (#1 Duotone phase 1b) reports as the Gray file it
     // stores (`Container::duotone_gray`), with its inks beside it.
@@ -359,11 +327,13 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     } else {
         None
     };
-    // Only availability is reported here, so the composite is decoded at the
-    // file's own depth and discarded; a 16-bit file's preview is `composite16`,
-    // a CMYK file's `cmyk_composite` behind its own admission (a TIFF has
-    // none here).
-    let composite = if cmyk {
+    // Only availability and translucency are reported here, so the composite
+    // is decoded at the file's own depth, its merged alpha read (`Ok(true)`
+    // when a sample is below full) and the samples discarded; a 16-bit
+    // file's preview is `composite16`, a CMYK file's `cmyk_composite` behind
+    // its own admission (a TIFF has none here), whose merged alpha
+    // `merged_alpha_translucent` reads once its samples are freed.
+    let composite: Option<Result<bool, String>> = if cmyk {
         Some(
             container
                 .cmyk_admission()
@@ -375,24 +345,35 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                     Some(refusal) => Err(refusal.clone()),
                     None => Ok(()),
                 })
-                .and_then(|()| container.cmyk_composite().map(|_| ())),
+                .and_then(|()| container.cmyk_composite())
+                .map(|samples| {
+                    drop(samples);
+                    crate::psd_import_cmyk::merged_alpha_translucent(&container).unwrap_or(true)
+                }),
         )
     } else if lab {
-        common_refusal
-            .is_none()
-            .then(|| crate::psd_import_lab::lab_composite(&container).map(|_| ()))
+        common_refusal.is_none().then(|| {
+            crate::psd_import_lab::lab_composite(&container)
+                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), u16::MAX))
+        })
     } else if common_refusal.is_none() {
         Some(if container.depth == 16 {
-            container.composite16().map(|_| ())
+            container
+                .composite16()
+                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), u16::MAX))
         } else if container.depth == 32 {
             // A 32-bit RGB or gray file (#1 phase 3c).
-            crate::psd_import_float::composite32(&container).map(|_| ())
+            crate::psd_import_float::composite32(&container)
+                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), 1.0))
         } else {
-            container.composite().map(|_| ())
+            container
+                .composite()
+                .map(|image| below_full(image.pixels().map(|p| p[3]), u8::MAX))
         })
     } else {
         None
     };
+    let translucent_composite = matches!(composite, Some(Ok(true)));
     let mut observations = Vec::<String>::new();
     let mut losses = Vec::<String>::new();
     let mut layered_plan_bytes = None;
@@ -402,168 +383,127 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     if let Some(Ok((psd, records))) = parsed.as_ref() {
         layer_count = Some(psd.layers().len());
         group_count = Some(psd.groups().len());
+        // The RGB report words each record's style here; a CMYK, gray or Lab
+        // file's styles are worded by its own lines (`cmyk_report_lines`,
+        // `gray_report_lines`, `lab_report_lines`).
+        let styled = !cmyk && !gray && !lab;
+        // A 32-bit file's document profile, for the float rules' adjustment
+        // refusal: the file's profile (or sRGB) as the open relabels it, the
+        // same fallback `float_report_lines` takes below.
+        let float_profile = float.then(|| {
+            crate::psd_import_float::document_profile(
+                profile
+                    .as_ref()
+                    .ok()
+                    .and_then(Clone::clone)
+                    .unwrap_or_else(crate::icc::IccProfile::srgb),
+            )
+        });
         for (index, layer) in psd.layers().iter().enumerate() {
             let raw = &records.layers[index];
-            records.layer_features[index].report(
-                &format!("Layer {index} (“{}”)", layer.name()),
-                &mut losses,
-                &mut observations,
-            );
+            let subject = Subject::Layer {
+                index,
+                name: layer.name(),
+            };
+            records.layer_features[index].report(&subject.label(), &mut losses, &mut observations);
             if let Some(carried) = records.carried(index) {
-                // A gray file's adjustment the Gray table refuses is omitted
-                // by the gray open (#1 phase 3a).
-                if let Some(reason) = gray
-                    .then(|| crate::psd_import_gray::adjustment_refusal(layer, carried, gray_float))
-                    .flatten()
-                {
-                    losses.push(format!("Layer {index} (“{}”) is a Photoshop {} adjustment layer ({}) that a Grayscale document cannot hold ({reason}); layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.", layer.name(), carried.kind, String::from_utf8_lossy(&carried.key)));
-                    continue;
-                }
-                // …and a Lab file's the Lab table refuses (#1 Lab phase 3a).
-                if let Some(reason) = lab
-                    .then(|| crate::psd_import_lab::adjustment_refusal(carried))
-                    .flatten()
-                {
-                    losses.push(format!("Layer {index} (“{}”) is a Photoshop {} adjustment layer ({}) that a Lab Color document cannot hold ({reason}); layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.", layer.name(), carried.kind, String::from_utf8_lossy(&carried.key)));
-                    continue;
-                }
-                // Carried at the origin as a canvas-sized adjustment layer,
-                // so the outside-canvas observation cannot apply to it.
-                records.masks[index].report(
-                    &format!("Layer {index} (“{}”)", layer.name()),
-                    "raster mask channel",
-                    &mut losses,
-                    &mut observations,
-                );
-                observations.push(format!(
-                    "Layer {index} (“{}”) is a Photoshop {} adjustment layer ({}); layered import carries it as a Doctored {} adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.",
-                    layer.name(),
-                    carried.kind,
-                    String::from_utf8_lossy(&carried.key),
-                    carried.op()
-                ));
-                // Its effects, Fill and Blend If ride along as the
-                // adjustment layer's style, reported as a raster's are.
-                if !cmyk && !gray && !lab {
-                    report_style(
-                        &records.layer_styles[index],
-                        &format!("Layer {index} (“{}”)", layer.name()),
+                // An adjustment the document's table refuses is omitted by its
+                // open: a gray file's the Gray table refuses (#1 phase 3a), a
+                // Lab file's the Lab table refuses (#1 Lab phase 3a) and a
+                // 32-bit file's the float rules refuse.
+                let refusal = if gray {
+                    crate::psd_import_gray::adjustment_refusal(layer, carried, gray_float)
+                        .map(|reason| ("a Grayscale document", reason))
+                } else if lab {
+                    crate::psd_import_lab::adjustment_refusal(carried)
+                        .map(|reason| ("a Lab Color document", reason))
+                } else {
+                    float_profile
+                        .as_ref()
+                        .and_then(|p| {
+                            crate::psd_import_float::adjustment_refusal(layer, carried, p)
+                        })
+                        .map(|reason| ("a 32-bit float document", reason))
+                };
+                if let Some((document, reason)) = refusal {
+                    word(
+                        subject,
+                        &[Note::AdjustmentRefused {
+                            kind: carried.kind,
+                            document,
+                            reason: &reason,
+                        }],
                         &mut losses,
                         &mut observations,
                     );
+                    continue;
                 }
+                // Carried at the origin as a canvas-sized adjustment layer,
+                // so the outside-canvas observation cannot apply to it. Its
+                // effects, Fill and Blend If ride along as the adjustment
+                // layer's style, reported as a raster's are.
+                let mut notes = vec![Note::Mask(records.masks[index]), Note::Adjustment(carried)];
+                if styled {
+                    notes.push(Note::Style(&records.layer_styles[index]));
+                }
+                word(subject, &notes, &mut losses, &mut observations);
                 continue;
             }
             if let Some(fill) = records.fill(index) {
-                // A gray file's fill layers are omitted (#1 phase 3a).
-                if gray {
-                    losses.push(format!("Layer {index} (“{}”) is a Photoshop {} layer ({}); a Grayscale document's layered import omits fill layers and their masks. The stored composite keeps the saved appearance.", layer.name(), fill.kind_name(), String::from_utf8_lossy(&fill.key())));
-                    continue;
-                }
-                // …and so does a Lab file's (#1 Lab phase 3a).
-                if lab {
-                    losses.push(format!("Layer {index} (“{}”) is a Photoshop {} layer ({}); a Lab Color document's layered import omits fill layers and their masks. The stored composite keeps the saved appearance.", layer.name(), fill.kind_name(), String::from_utf8_lossy(&fill.key())));
+                // A gray file's fill layers are omitted (#1 phase 3a), and so
+                // are a Lab file's (#1 Lab phase 3a).
+                let refused = if gray {
+                    Some("a Grayscale document")
+                } else if lab {
+                    Some("a Lab Color document")
+                } else {
+                    None
+                };
+                if let Some(document) = refused {
+                    word(
+                        subject,
+                        &[Note::FillRefused {
+                            kind: fill.kind_name(),
+                            document,
+                        }],
+                        &mut losses,
+                        &mut observations,
+                    );
                     continue;
                 }
                 // Carried at the origin as a canvas-sized pattern, solid color
                 // or gradient fill layer (`psd_fill_layer`), as
                 // an adjustment is, in whichever form the record took.
-                records.masks[index].report(
-                    &format!("Layer {index} (“{}”)", layer.name()),
-                    "raster mask channel",
-                    &mut losses,
-                    &mut observations,
-                );
-                if let crate::psd_fill_layer::FillKind::Gradient(carry) = &fill.kind {
-                    crate::psd_gradient_fill::report(
-                        index,
-                        layer.name(),
-                        carry,
-                        fill.form.clause(),
-                        &mut observations,
-                        &mut losses,
-                    );
-                } else {
-                    observations.push(match &fill.kind {
-                        crate::psd_fill_layer::FillKind::Pattern { .. } => format!(
-                            "Layer {index} (“{}”) is a Photoshop Pattern Fill layer (PtFl){}; layered import carries it as a Doctored pattern fill layer with its tile, Scale, Angle, Link with Layer, phase, mask, opacity, blend mode and clipping.",
-                            layer.name(),
-                            fill.form.clause()
-                        ),
-                        kind => format!(
-                            "Layer {index} (“{}”) is a Photoshop {} layer ({}){}; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping.{}",
-                            layer.name(),
-                            fill.kind_name(),
-                            String::from_utf8_lossy(&fill.key()),
-                            fill.form.clause(),
-                            if matches!(
-                                kind,
-                                crate::psd_fill_layer::FillKind::Solid {
-                                    linear: Some(_),
-                                    ..
-                                }
-                            ) {
-                                " Its colour lies outside sRGB and is kept as a wide colour."
-                            } else {
-                                ""
-                            }
-                        ),
-                    });
+                let mut notes = vec![Note::Mask(records.masks[index]), Note::Fill(fill)];
+                if styled {
+                    notes.push(Note::Style(&records.layer_styles[index]));
                 }
-                // A CMYK file's styles are reported by `cmyk_report_lines`.
-                if !cmyk && !gray && !lab {
-                    report_style(
-                        &records.layer_styles[index],
-                        &format!("Layer {index} (“{}”)", layer.name()),
-                        &mut losses,
-                        &mut observations,
-                    );
-                }
+                word(subject, &notes, &mut losses, &mut observations);
                 continue;
             }
             if records.omitted(index) {
                 // The record is dropped whole, so its mask and its rectangle
                 // have nothing left to disclose.
-                if let AdjustmentBody::Declined { key, reason, .. } = &records.adjustments[index] {
-                    if *key == crate::psd_fill_layer::KEY {
-                        losses.push(format!("Layer {index} (“{}”) is a Photoshop Pattern Fill layer (PtFl) whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.", layer.name()));
-                        continue;
+                let note = match &records.adjustments[index] {
+                    AdjustmentBody::Declined { key, reason, .. }
+                        if crate::psd_fill_layer::is_key(*key) =>
+                    {
+                        Note::FillDeclined { key: *key, reason }
                     }
-                    if *key == crate::psd_fill_layer::SOLID_KEY {
-                        losses.push(format!("Layer {index} (“{}”) is a Photoshop Solid Color Fill layer (SoCo) with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.", layer.name()));
-                        continue;
+                    AdjustmentBody::Declined { kind, reason, .. } => {
+                        Note::AdjustmentDeclined { kind, reason }
                     }
-                    if *key == crate::psd_gradient_fill::KEY {
-                        losses.push(format!("Layer {index} (“{}”) is a Photoshop Gradient Fill layer (GdFl) with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.", layer.name()));
-                        continue;
-                    }
-                }
-                if let AdjustmentBody::Declined { key, kind, reason } = &records.adjustments[index]
-                {
-                    losses.push(format!("Layer {index} (“{}”) is a Photoshop {kind} adjustment layer ({}) with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.", layer.name(), String::from_utf8_lossy(key)));
-                    continue;
-                }
-                let key = records.layer_features[index]
-                    .adjustment_key()
-                    .map(|key| String::from_utf8_lossy(&key).trim_end().to_string())
-                    .unwrap_or_default();
-                losses.push(format!("Layer {index} (“{}”) is a Photoshop adjustment or fill layer ({key}) with no pixels; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.", layer.name()));
+                    _ => Note::UnknownRecord,
+                };
+                word(subject, &[note], &mut losses, &mut observations);
                 continue;
             }
-            if !cmyk && !gray && !lab {
-                report_style(
-                    &records.layer_styles[index],
-                    &format!("Layer {index} (“{}”)", layer.name()),
-                    &mut losses,
-                    &mut observations,
-                );
+            let mut notes = Vec::new();
+            if styled {
+                notes.push(Note::Style(&records.layer_styles[index]));
             }
-            records.masks[index].report(
-                &format!("Layer {index} (“{}”)", layer.name()),
-                "raster mask channel",
-                &mut losses,
-                &mut observations,
-            );
+            notes.push(Note::Mask(records.masks[index]));
+            word(subject, &notes, &mut losses, &mut observations);
             if raw.is_empty() {
                 // Created at the origin, so the outside-canvas observation
                 // below cannot apply to it either.
@@ -584,25 +524,16 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
             for (index, group) in records.groups.iter().enumerate() {
                 let id = index as u32 + 1;
                 let name = psd.groups()[&id].name();
-                group.features.report(
-                    &format!("Group {id} (“{name}”)"),
-                    &mut losses,
-                    &mut observations,
-                );
-                if !cmyk && !gray && !lab {
-                    report_style(
-                        &records.group_styles[index],
-                        &format!("Group {id} (“{name}”)"),
-                        &mut losses,
-                        &mut observations,
-                    );
+                let subject = Subject::Group { id, name };
+                group
+                    .features
+                    .report(&subject.label(), &mut losses, &mut observations);
+                let mut notes = Vec::new();
+                if styled {
+                    notes.push(Note::Style(&records.group_styles[index]));
                 }
-                group.mask.report(
-                    &format!("Group {id} (“{name}”)"),
-                    "raster mask record/channel",
-                    &mut losses,
-                    &mut observations,
-                );
+                notes.push(Note::Mask(group.mask));
+                word(subject, &notes, &mut losses, &mut observations);
                 if group.scene {
                     losses.push(format!("Group {id} (“{name}”) has a nonstandard scene subtype; layered import retains only the ordinary folder."));
                 }
@@ -716,7 +647,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         crate::psd_import_cmyk::cmyk_file_lines(
             &container,
             policy.as_ref().and_then(|p| p.as_ref().ok()),
-            composite.as_ref().is_some_and(|result| result.is_ok()),
+            translucent_composite,
             &mut losses,
             &mut observations,
         );
@@ -724,24 +655,23 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         crate::psd_import_gray::gray_file_lines(
             &container,
             gray_policy.as_ref().and_then(|p| p.as_ref().ok()),
-            composite.as_ref().is_some_and(|result| result.is_ok()),
+            translucent_composite,
             &mut losses,
             &mut observations,
         );
     } else if lab {
         crate::psd_import_lab::lab_file_lines(
             &container,
-            composite.as_ref().is_some_and(|result| result.is_ok()),
+            translucent_composite,
             &mut losses,
             &mut observations,
         );
     } else {
-        let base_channels = if container.color == 3 { 3 } else { 1 };
-        if container.merged_alpha
-            && container.channels > base_channels
-            && composite.as_ref().is_some_and(|result| result.is_ok())
-        {
-            observations.push("Saved-composite transparency is decoded from a preview stored against white; faint transparent colors may have less detail than editable layers.".into());
+        // Only a saved composite that opens, with a merged alpha sample below
+        // full: an opaque merged alpha (Doctored's own writer declares one on
+        // every export) leaves nothing faint to lose.
+        if translucent_composite {
+            observations.push(MERGED_TRANSPARENCY.into());
         }
         let spots = container.report_spot_records();
         let extra = spots.alpha;
@@ -797,6 +727,11 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
             .map(|(p, _)| p.name().to_string()),
         (None, None) => profile.ok().flatten().map(|p| p.name().to_string()),
     };
+    // The record codes the sentences no longer carry (`psd_record_notes`).
+    let record_codes = match parsed.as_ref() {
+        Some(Ok((psd, records))) => crate::psd_record_notes::record_codes(psd, records),
+        _ => json!([]),
+    };
     let mut out = json!({
         "format": container.kind.name(), "path": path, "source_fingerprint": fingerprint(original), "width": container.width, "height": container.height,
         "depth": container.depth, "color_mode": container.color_name(),
@@ -806,7 +741,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         "layered_note": "Availability means bounded raster/mask extents, channel/row framing, decode memory and the existing metadata parser were admitted. Pixel decoding can still refuse; it never substitutes a composite implicitly.",
         "stored_composite_available": composite_error.is_none(), "stored_composite_refusal": composite_error,
         "stored_composite_note": if cmyk { crate::psd_import_cmyk::STORED_COMPOSITE_NOTE } else if gray { crate::psd_import_gray::STORED_COMPOSITE_NOTE } else if lab { crate::psd_import_lab::STORED_COMPOSITE_NOTE } else { "Uses the file's saved composite, including reconstruction from white when it has merged transparency. It is a single raster layer; editable layers, masks and descriptions are intentionally discarded. The saved composite may reflect an older save by the authoring application." },
-        "verified_losses": losses, "observations": observations,
+        "verified_losses": losses, "observations": observations, "record_codes": record_codes,
         "general_limitations": if cmyk { crate::psd_import_cmyk::CMYK_GENERAL_LIMITATIONS } else if gray { crate::psd_import_gray::GRAY_GENERAL_LIMITATIONS } else if lab { crate::psd_import_lab::LAB_GENERAL_LIMITATIONS } else { GENERAL_LIMITATIONS },
         "profile": profile_name,
         "resolution": resolution.ok().flatten().map(|r| json!({"x": r.x, "y": r.y})),

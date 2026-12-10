@@ -537,7 +537,10 @@ fn photoshops_layered_cmyk_files_import_exactly() {
         match file {
             "adjust16.psd" => {
                 assert_adjustments(entry, document);
-                assert!(has(&r["observations"], "(“Bright/Contrast”) is a Photoshop Brightness/Contrast adjustment layer (brit); layered import carries it as a Doctored bcs adjustment layer"));
+                assert!(has(&r["observations"], "(“Bright/Contrast”) is a Photoshop Brightness/Contrast adjustment layer; layered import carries it as a Doctored adjustment layer"));
+                let code = crate::common::psd_photoshop::layer_code(&r, "Bright/Contrast");
+                assert_eq!(code["key"], "brit", "{code}");
+                assert_eq!(code["op"], "bcs", "{code}");
             }
             "unsupported8.psd" => {
                 let losses = &r["verified_losses"];
@@ -559,7 +562,7 @@ fn photoshops_layered_cmyk_files_import_exactly() {
                 // batch (#1), the gray Blend If since the Blend If batch.
                 let observations = &r["observations"];
                 for line in [
-                    "(“Shadow”) has Photoshop layer effects (drop_shadow",
+                    "(“Shadow”) has Photoshop layer effects (Drop Shadow",
                     "and Blend If ranges on gray); layered import carries them",
                 ] {
                     assert!(

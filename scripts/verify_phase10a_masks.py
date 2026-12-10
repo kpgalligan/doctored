@@ -155,7 +155,7 @@ def load_corpus(directory):
 
 def check_preflight(name, expected, preflight):
     assert preflight['requires_explicit_choice'] and preflight['stored_composite_available'], (name, preflight)
-    retained = [text for text in preflight['observations'] if 'ordinary raster mask samples' in text]
+    retained = [text for text in preflight['observations'] if 'keeps its mask' in text]
     if name in REFUSAL_CASES:
         assert preflight['layered_available'] is False
         assert expected['layered_refusal_contains'] in preflight['layered_refusal']
@@ -168,7 +168,7 @@ def check_preflight(name, expected, preflight):
         assert preflight['layered_available'] is True and not preflight['verified_losses'], (name, preflight)
         masks = [layer for layer in expected['layers'] if layer.get('mask') is not None]
         assert len(retained) == len(masks), (name, preflight)
-        assert all('independent (unlinked)' in text and 'PSD linkage is not inferred or preserved' in text for text in retained)
+        assert all('comes in unlinked' in text for text in retained)
 
 
 def mask_workflow(app, native, expected, folder):

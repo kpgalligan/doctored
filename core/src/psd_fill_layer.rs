@@ -91,8 +91,8 @@
 //! `GdFl` is carried as a Doctored gradient fill layer through the same
 //! walk, forms, mask and admission; every body question — its decode and
 //! named losses, its description, its render component, its export parse and
-//! encoded body, its report sentences — is `psd_gradient_fill`'s, and this
-//! module only dispatches. An RGB gradient renders in the file's profile like
+//! encoded body — is `psd_gradient_fill`'s, and this module only dispatches
+//! (the report's sentences are `psd_record_notes`'s, for every fill kind). An RGB gradient renders in the file's profile like
 //! an RGB solid ([`FillKind::renders_in_profile`], so [`solid_refusal`]
 //! declines it too) and its wide stops charge the encoder
 //! ([`FillKind::is_wide`]). It is written in Photoshop's form: with pixels at
@@ -177,18 +177,6 @@ pub(crate) enum Form {
     Irrelevant,
     /// Pixels without bit 4.
     Unflagged,
-}
-
-impl Form {
-    /// The report's clause after "(PtFl)": which form, and that its pixels
-    /// are replaced by the re-rendered fill.
-    pub(crate) fn clause(self) -> &'static str {
-        match self {
-            Form::PixelLess => " with no pixels",
-            Form::Irrelevant => " in Photoshop's form, its own rendering marked irrelevant to the document's appearance (flags bit 4), which layered import discards and re-renders across the canvas from the fill's description",
-            Form::Unflagged => " with pixels it does not mark irrelevant (no flags bit 4), which layered import discards and re-renders across the canvas from the fill's description",
-        }
-    }
 }
 
 /// What a carried fill record holds.

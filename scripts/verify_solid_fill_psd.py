@@ -143,7 +143,7 @@ def case(drive, key):
     manifest = json.loads((FIXTURES / 'photoshop.json').read_text())['files'][key]
     depth = manifest['case']['depth']
     report, doc = drive.open(path)
-    observed = [o for o in report['observations'] if 'Solid Color Fill layer (SoCo)' in o]
+    observed = [o for o in report['observations'] if 'Solid Color Fill layer' in o]
     assert observed, ('observation', key, report['observations'])
     assert not any('SF' in loss for loss in report['verified_losses']), report['verified_losses']
     layer = drive.call('get_document', document_id=doc)['layers'][1]

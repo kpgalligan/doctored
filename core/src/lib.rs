@@ -712,6 +712,7 @@ pub mod psd_paths;
 mod psd_pattern_fill;
 mod psd_patterns;
 mod psd_raster_masks;
+mod psd_record_notes;
 mod psd_samplers;
 mod psd_spot;
 mod psd_spot_records;

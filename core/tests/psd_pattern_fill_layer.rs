@@ -763,9 +763,15 @@ fn an_8_bit_pattern_fill_layer_round_trips_in_photoshops_ptfl_form() {
     let report = import_report(&path);
     let observed = report["observations"].to_string();
     assert!(
-        observed
-            .contains("(“Fill 0”) is a Photoshop Pattern Fill layer (PtFl) in Photoshop's form"),
+        observed.contains(
+            "(“Fill 0”) is a Photoshop Pattern Fill layer with its own pixels marked as a preview"
+        ),
         "{observed}"
+    );
+    assert_eq!(
+        crate::common::psd_photoshop::layer_code(&report, "Fill 0")["key"],
+        "PtFl",
+        "{report}"
     );
     assert!(
         !report["verified_losses"].to_string().contains("Fill"),
@@ -867,16 +873,20 @@ fn every_ptfl_form_is_read_and_named_in_the_report() {
         (
             &unflagged_path,
             "Fill 0",
-            "with pixels it does not mark irrelevant (no flags bit 4)",
+            "with its own pixels not marked as a preview",
         ),
         (&less_path, "Fill 0", "with no pixels;"),
-        (&less_path, "Fill 1", "in Photoshop's form"),
+        (
+            &less_path,
+            "Fill 1",
+            "with its own pixels marked as a preview",
+        ),
     ] {
         let report = import_report(path);
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!(
-                "(“{name}”) is a Photoshop Pattern Fill layer (PtFl) {clause}"
+                "(“{name}”) is a Photoshop Pattern Fill layer {clause}"
             )),
             "{name} {clause}: {observed}"
         );
@@ -972,7 +982,7 @@ fn a_ptfl_whose_tile_is_missing_stays_a_raster_or_is_omitted_with_its_reason() {
     std::fs::write(&crafted, &bytes).unwrap();
     let losses = import_report(&crafted)["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Fill 0”) is a Photoshop Pattern Fill layer (PtFl) whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
+        losses.contains("(“Fill 0”) is a Photoshop Pattern Fill layer whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
         "{losses}"
     );
     let reopened = open8(&crafted);
@@ -1031,13 +1041,11 @@ fn photoshops_own_pattern_fill_layers_read_as_their_fill_within_the_bound() {
         let form = if entry["ptfl"]["bounds"] == json!([0, 0, 0, 0]) {
             "with no pixels"
         } else {
-            "in Photoshop's form"
+            "with its own pixels marked as a preview"
         };
         let observed = report["observations"].to_string();
         assert!(
-            observed.contains(&format!(
-                "(“PF”) is a Photoshop Pattern Fill layer (PtFl) {form}"
-            )),
+            observed.contains(&format!("(“PF”) is a Photoshop Pattern Fill layer {form}")),
             "{key}: {observed}"
         );
         assert!(

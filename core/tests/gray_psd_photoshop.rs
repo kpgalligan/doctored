@@ -517,7 +517,7 @@ fn the_levels_overlay_and_blend_if_hypotheses_as_measured() {
         .unwrap_or_else(|| panic!("{notice}"))
         .to_string();
     assert!(
-        carried.contains("color_overlay") && carried.contains("layered import carries them"),
+        carried.contains("Color Overlay") && carried.contains("layered import carries them"),
         "{carried}"
     );
     let doc = open(&path);

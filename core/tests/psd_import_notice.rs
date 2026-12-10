@@ -278,6 +278,37 @@ fn grayscale_composite_alpha_is_coverage_not_a_green_color_plane() {
     }
 }
 
+/// The saved-composite transparency note belongs to a merged alpha that
+/// holds a sample below full: an opaque one (Doctored's own writer declares
+/// merged alpha on every export) gets no note, at 8 bits in RGB and Gray.
+#[test]
+fn the_transparency_note_names_only_a_translucent_merged_alpha() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("merged.psd");
+    let rgb: [&[u8]; 3] = [&[10, 11], &[20, 21], &[30, 31]];
+    let gray: [&[u8]; 1] = [&[200, 165]];
+    for (color, colours) in [(3u16, &rgb[..]), (1, &gray[..])] {
+        for (alpha, noted) in [([255u8, 255], false), ([255, 254], true)] {
+            let mut planes = colours.to_vec();
+            planes.push(&alpha);
+            std::fs::write(
+                &path,
+                psd(8, color, &planes, false, false, true, false, &[]),
+            )
+            .unwrap();
+            let r = report(&path);
+            assert_eq!(r["stored_composite_available"], true, "{r}");
+            assert_eq!(
+                r["observations"]
+                    .to_string()
+                    .contains("faint transparent colors"),
+                noted,
+                "colour mode {color}, alpha {alpha:?}: {r}"
+            );
+        }
+    }
+}
+
 #[test]
 fn unsupported_depth_color_and_profile_never_fall_back() {
     let dir = TempDir::new().unwrap();

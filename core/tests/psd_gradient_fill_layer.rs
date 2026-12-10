@@ -43,7 +43,7 @@ use tempfile::TempDir;
 use crate::cmyk_fixture::press_profile;
 use crate::cmyk_psd_fixture::{self as cmyk_psd, Comp, PsdSpec, Rec};
 use crate::common::p3_oracle::p3_to_linear_srgb;
-use crate::common::psd_photoshop::blocks_in;
+use crate::common::psd_photoshop::{blocks_in, layer_code};
 use crate::common::{solid, take_err_string};
 use crate::psd16_fixture as fixture16;
 use crate::psd_descriptor_fixture as builder;
@@ -584,8 +584,9 @@ fn an_8_and_16_bit_gradient_fill_layer_round_trips_in_photoshops_gdfl_form() {
     let byte_stop = |i: usize| STOPS[i].1.map(f64::from).to_vec();
     let carried = |report: &Value, form: &str| {
         let observed = report["observations"].to_string();
-        let want = format!("(“Grad”) is a Photoshop Gradient Fill layer (GdFl) {form}");
+        let want = format!("(“Grad”) is a Photoshop Gradient Fill layer {form}");
         assert!(observed.contains(&want), "{observed}");
+        assert_eq!(layer_code(report, "Grad")["key"], "GdFl", "{report}");
         assert!(
             !report["verified_losses"].to_string().contains("Grad"),
             "{report}"
@@ -602,7 +603,10 @@ fn an_8_and_16_bit_gradient_fill_layer_round_trips_in_photoshops_gdfl_form() {
     let r = record(&records, "Grad");
     assert_pixel_form(r, MASKED_RECT, true, &|x, y| pixels.get_pixel(x, y).0);
     assert_body(&gdfl_of(&bytes, "Grad"), "Lnr ", &byte_stop, "psd8");
-    carried(&import_report(&path), "in Photoshop's form");
+    carried(
+        &import_report(&path),
+        "with its own pixels marked as a preview",
+    );
     let reopened = open8(&path);
     assert_eq!(reopened.layers.len(), 2);
     let layer = &reopened.layers[1];
@@ -784,7 +788,7 @@ fn a_display_p3_green_band_crosses_as_wide_stops_at_both_depths() {
     std::fs::write(&path, file).unwrap();
     let observed = import_report(&path)["observations"].to_string();
     assert!(
-        observed.contains("(“Band”) is a Photoshop Gradient Fill layer (GdFl) with no pixels; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping. Its stop colours are kept as wide colours."),
+        observed.contains("(“Band”) is a Photoshop Gradient Fill layer with no pixels; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping. Its stop colours are kept as wide colours."),
         "{observed}"
     );
     let doc = open16(&path);
@@ -937,9 +941,10 @@ fn a_cmyk_gradient_fill_layer_round_trips_its_inks_in_cmyc() {
         let report = import_report(&path);
         let observed = report["observations"].to_string();
         assert!(
-            observed.contains("(“Grad”) is a Photoshop Gradient Fill layer (GdFl)"),
+            observed.contains("(“Grad”) is a Photoshop Gradient Fill layer"),
             "{observed}"
         );
+        assert_eq!(layer_code(&report, "Grad")["key"], "GdFl", "{report}");
         assert!(
             !report["verified_losses"].to_string().contains("Grad"),
             "{what}"
@@ -1045,7 +1050,7 @@ fn every_setting_a_gradient_fill_cannot_hold_is_named_as_a_loss() {
     // The report counts layers top first.
     for (index, (name, _, _, fragment)) in cases.iter().enumerate() {
         let layer = format!(
-            "Layer {} (“{name}”) is a Photoshop Gradient Fill layer (GdFl)",
+            "Layer {} (“{name}”) is a Photoshop Gradient Fill layer",
             cases.len() - 1 - index
         );
         assert!(
@@ -1130,9 +1135,8 @@ fn a_gdfl_that_does_not_decode_is_omitted_or_stays_a_raster() {
     std::fs::write(&path, fixture8::fixture(&records, [2, 2], false)).unwrap();
     let losses = import_report(&path)["verified_losses"].to_string();
     for (name, _, reason) in &cases {
-        let want = format!(
-            "(“{name}”) is a Photoshop Gradient Fill layer (GdFl) with no pixels whose {reason}"
-        );
+        let want =
+            format!("(“{name}”) is a Photoshop Gradient Fill layer with no pixels whose {reason}");
         assert!(losses.contains(&want), "{name}: {losses}");
     }
     for fragment in [
@@ -1175,7 +1179,7 @@ fn a_gdfl_that_does_not_decode_is_omitted_or_stays_a_raster() {
     std::fs::write(&path, cmyk_psd::psd(&spec, &records)).unwrap();
     let losses = import_report(&path)["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Rgb”) is a Photoshop Gradient Fill layer (GdFl) with no pixels whose gradient stop colour is not a CMYK colour; layered import omits it and its mask."),
+        losses.contains("(“Rgb”) is a Photoshop Gradient Fill layer with no pixels whose gradient stop colour is not a CMYK colour; layered import omits it and its mask."),
         "{losses}"
     );
     assert!(
@@ -1220,8 +1224,8 @@ fn a_profile_that_cannot_be_rendered_into_declines_its_gradient_like_its_solid()
     assert_eq!(report["layered_available"], Value::Bool(true), "{report}");
     let losses = report["verified_losses"].to_string();
     for (name, kind) in [
-        ("Grad", "Gradient Fill layer (GdFl)"),
-        ("Solid", "Solid Color Fill layer (SoCo)"),
+        ("Grad", "Gradient Fill layer"),
+        ("Solid", "Solid Color Fill layer"),
     ] {
         let want = format!("(“{name}”) is a Photoshop {kind} with no pixels whose colour cannot be rendered in the file's profile (");
         assert!(losses.contains(&want), "{name}: {losses}");
@@ -1422,9 +1426,9 @@ fn photoshops_own_gradient_fill_layers_read_as_their_gradient_within_the_bound()
         let form = if pixel_less {
             "with no pixels;"
         } else {
-            "in Photoshop's form"
+            "with its own pixels marked as a preview"
         };
-        let layer = "(“GF”) is a Photoshop Gradient Fill layer (GdFl)";
+        let layer = "(“GF”) is a Photoshop Gradient Fill layer";
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!("{layer} {form}")),

@@ -439,14 +439,28 @@ fn assert_report(r: &Value, depth: u16) {
         .all(|g| !g.as_str().unwrap().contains("Embedded RGB ICC")));
     let (losses, observations) = (&r["verified_losses"], &r["observations"]);
     assert!(has(observations, "This file opens as a CMYK document, keeping its own ink and embedded CMYK profile, with either choice."));
-    assert!(has(observations, "(“Selective”) is a Photoshop Selective Color adjustment layer (selc); layered import carries it as a Doctored selective_color adjustment layer"));
-    assert!(has(losses, "(“MapCurve”) is a Photoshop Curves adjustment layer (curv) with no pixels whose curve is drawn (mapped), which has no CMYK form in Doctored"));
+    assert!(has(observations, "(“Selective”) is a Photoshop Selective Color adjustment layer; layered import carries it as a Doctored adjustment layer"));
+    assert!(has(losses, "(“MapCurve”) is a Photoshop Curves adjustment layer with no pixels whose curve is drawn (mapped), which has no CMYK form in Doctored"));
     assert!(has(observations, "(“Knock”) has Photoshop layer effects (knockout (shallow) and Blend If ranges on gray); layered import carries them as a Doctored layer style."));
     assert!(!has(losses, "Blend If"), "{losses}");
     // A CMYK adjustment record carries its style.
     assert!(has(observations, "(“Curves”) has Photoshop layer effects (fill opacity 40 %, knockout (shallow)); layered import carries them as a Doctored layer style."));
     assert!(!has(losses, "(“Curves”)"), "{losses}");
-    assert!(has(observations, "(“Levels”) is a Photoshop Levels adjustment layer (levl); layered import carries it as a Doctored levels adjustment layer"));
+    assert!(has(observations, "(“Levels”) is a Photoshop Levels adjustment layer; layered import carries it as a Doctored adjustment layer"));
+    // The record codes are the report's fields, not the sentences' words.
+    let codes = r["record_codes"].as_array().expect("record_codes");
+    let code = |name: &str| {
+        codes
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("no record code for {name}: {codes:?}"))
+    };
+    assert_eq!(code("Selective")["key"], "selc", "{codes:?}");
+    assert_eq!(code("Selective")["op"], "selective_color", "{codes:?}");
+    assert_eq!(code("Levels")["key"], "levl", "{codes:?}");
+    assert_eq!(code("Levels")["op"], "levels", "{codes:?}");
+    assert_eq!(code("MapCurve")["key"], "curv", "{codes:?}");
+    assert!(code("MapCurve").get("op").is_none(), "{codes:?}");
     for list in [losses, observations] {
         for text in ["sRGB", "white", "16-bit document"] {
             assert!(!has(list, text), "{text} in {list}");
@@ -710,8 +724,17 @@ fn merged_alpha_and_saved_channels_are_named_and_untagged_refuses_without_a_work
         canvas: (4, 4),
         depth: 8,
         icc,
-        // Four inks, the merged alpha and one more saved channel.
-        composite: (0..6).map(|_| vec![255; 16]).collect(),
+        // Four inks, the merged alpha (one sample below full) and one more
+        // saved channel.
+        composite: (0..6)
+            .map(|c| {
+                let mut plane = vec![255; 16];
+                if c == 4 {
+                    plane[5] = 128;
+                }
+                plane
+            })
+            .collect(),
         merged_alpha: true,
         large: false,
         lr16: false,
@@ -725,6 +748,10 @@ fn merged_alpha_and_saved_channels_are_named_and_untagged_refuses_without_a_work
     let doc = open_psd(&path, 0).unwrap();
     assert_eq!(samples, unsafe { &*doc }.cmyk_layer_samples(0).unwrap());
     free(doc);
+    assert!(
+        composite_warnings(&path).contains(MERGED),
+        "the stored composite's warning"
+    );
     // No embedded profile and (in this binary) no working CMYK profile: both
     // choices refuse by name.
     let untagged = dir.path().join("untagged.psd");
@@ -733,4 +760,126 @@ fn merged_alpha_and_saved_channels_are_named_and_untagged_refuses_without_a_work
     let refusal = "the CMYK PSD has no embedded colour profile and no working CMYK profile is set";
     assert_eq!(r["layered_refusal"], refusal);
     assert_eq!(r["stored_composite_refusal"], refusal);
+}
+
+/// The words naming a CMYK saved composite's merged transparency, in the
+/// report and in the stored-composite open's warnings.
+const MERGED: &str = "has merged transparency, which is not read";
+
+/// The stored-composite open's `import_warnings`, as text.
+fn composite_warnings(path: &Path) -> String {
+    let doc = open_psd(path, 1).unwrap();
+    let warnings = unsafe { &*doc }.info().unwrap()["import_warnings"].to_string();
+    free(doc);
+    warnings
+}
+
+/// A 4 × 4 CMYK PSD of one opaque raster over composite planes `planes`.
+fn one_raster(profile: &[u8], planes: Vec<Vec<u16>>, merged_alpha: bool) -> Vec<u8> {
+    let samples = pixels(4, 4, 1, false);
+    let records = vec![Rec::raster(
+        "Only",
+        rect(0, 0, 4, 4),
+        ink_channels(&samples, 4, 8, false, Comp::Rle, false),
+    )];
+    psd(
+        &PsdSpec {
+            canvas: (4, 4),
+            depth: 8,
+            icc: Some(profile),
+            composite: planes,
+            merged_alpha,
+            large: false,
+            lr16: false,
+            resources: Vec::new(),
+        },
+        &records,
+    )
+}
+
+/// The PSD's layer count, signed: negative declares merged alpha.
+fn layer_count(bytes: &[u8]) -> i16 {
+    let length = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 26;
+    at += 4 + length(at); // colour mode data
+    at += 4 + length(at); // image resources
+    at += 8; // the layer-and-mask and layer-information lengths
+    i16::from_be_bytes([bytes[at], bytes[at + 1]])
+}
+
+#[test]
+fn an_opaque_merged_alpha_is_not_named_and_a_translucent_one_is() {
+    let dir = TempDir::new().unwrap();
+    let profile = press_profile("Press Test");
+    for translucent in [false, true] {
+        let mut planes: Vec<Vec<u16>> = (0..5).map(|_| vec![255; 16]).collect();
+        if translucent {
+            planes[4][5] = 128;
+        }
+        let path = dir.path().join(format!("merged{translucent}.psd"));
+        std::fs::write(&path, one_raster(&profile, planes, true)).unwrap();
+        let r = report(&path);
+        assert_eq!(r["stored_composite_available"], true, "{r}");
+        assert_eq!(has(&r["observations"], MERGED), translucent, "{r}");
+        let warnings = composite_warnings(&path);
+        assert_eq!(warnings.contains(MERGED), translucent, "{warnings}");
+    }
+}
+
+#[test]
+fn a_positive_layer_counts_fifth_plane_is_a_saved_channel_never_merged_transparency() {
+    // Without merged alpha declared, plane 4 is a spot or alpha channel:
+    // all 0 there must not read as a translucent composite.
+    let dir = TempDir::new().unwrap();
+    let profile = press_profile("Press Test");
+    let planes = (0..5)
+        .map(|c| vec![if c == 4 { 0 } else { 255 }; 16])
+        .collect();
+    let path = dir.path().join("spot.psd");
+    std::fs::write(&path, one_raster(&profile, planes, false)).unwrap();
+    let r = report(&path);
+    assert!(!has(&r["observations"], MERGED), "{r}");
+    assert!(
+        has(
+            &r["verified_losses"],
+            "1 additional saved channels (spot or alpha) detected in the header"
+        ),
+        "{r}"
+    );
+    let warnings = composite_warnings(&path);
+    assert!(!warnings.contains(MERGED), "{warnings}");
+}
+
+#[test]
+fn an_opaque_doctored_cmyk_export_reopens_without_the_merged_transparency_line() {
+    let dir = TempDir::new().unwrap();
+    let profile = press_profile("Press Test");
+    let source = dir.path().join("source.psd");
+    let planes = (0..4).map(|_| vec![255; 16]).collect();
+    std::fs::write(&source, one_raster(&profile, planes, false)).unwrap();
+    let doc = open_psd(&source, 0).unwrap();
+    let path = dir.path().join("export.psd");
+    let mut err = ptr::null_mut();
+    let saved = unsafe {
+        doctored_core::ffi_psd::dr_precision_doc_save_psd(
+            doc,
+            ptr::null(),
+            cpath(&path).as_ptr(),
+            0,
+            0,
+            LIMIT,
+            0,
+            ptr::null(),
+            &mut err,
+        )
+    };
+    free(doc);
+    assert!(saved, "{}", take_err_string(err));
+    assert!(
+        layer_count(&std::fs::read(&path).unwrap()) < 0,
+        "merged alpha is declared"
+    );
+    let r = report(&path);
+    assert_eq!(r["stored_composite_available"], true, "{r}");
+    assert!(!has(&r["observations"], MERGED), "{r}");
 }

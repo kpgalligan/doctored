@@ -495,7 +495,7 @@ Levels adjustment layer `Levels` on top. Headers and tags are read here
   3 samples, no 34675/338; the reopened files' names, order and kinds as
   L55, and `render channel lightness|a|b` EQUAL to the source's.
 - **L57 the style travels.** `inspect_psd` of the 8-bit PSD export observes
-  the `Top` layer's effects with `color_overlay` and the `Ranged` layer's
+  the `Top` layer's effects with Color Overlay and the `Ranged` layer's
   Blend If ranges carried, and the reopened `Ranged` keeps Blend If on
   channel `red` with underlying [0, 0, 96, 160].
 
@@ -3295,7 +3295,7 @@ def main():
         path57 = folder / 'lab56_layers.psd'
         report57 = call('inspect_psd', path=str(path57))
         observed = [o for o in report57.get('observations') or [] if isinstance(o, str)]
-        top57 = [o for o in observed if '\u201cTop\u201d' in o and 'color_overlay' in o]
+        top57 = [o for o in observed if '\u201cTop\u201d' in o and 'Color Overlay' in o]
         ranged57 = [o for o in observed if '\u201cRanged\u201d' in o and 'Blend If ranges on' in o]
         assert top57 and ranged57, observed
         back57 = reopen_layers(path57)

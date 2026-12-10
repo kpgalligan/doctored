@@ -234,17 +234,22 @@ fn assert_declines_and_carry(report: &Value) {
     let losses = strings(report, "verified_losses");
     for (layer, kind, key, reason) in DECLINED {
         let sentence = format!(
-            "(“{layer}”) is a Photoshop {kind} adjustment layer ({key}) with no pixels whose {reason};"
+            "(“{layer}”) is a Photoshop {kind} adjustment layer with no pixels whose {reason};"
         );
         assert!(
             losses.iter().any(|l| l.contains(&sentence)),
             "the {layer} decline: {losses:?}"
         );
+        assert_eq!(
+            common::psd_photoshop::layer_code(report, layer)["key"],
+            key,
+            "{layer}"
+        );
     }
     assert_eq!(
         losses
             .iter()
-            .filter(|l| l.contains("adjustment layer (") && l.contains("with no pixels whose"))
+            .filter(|l| l.contains("adjustment layer with no pixels whose"))
             .count(),
         DECLINED.len(),
         "{losses:?}"
@@ -252,22 +257,27 @@ fn assert_declines_and_carry(report: &Value) {
     let observations = strings(report, "observations");
     assert!(
         observations.iter().any(|o| o.contains(
-            "(“curv_channels”) is a Photoshop Curves adjustment layer (curv); layered import carries it as a Doctored curves adjustment layer"
+            "(“curv_channels”) is a Photoshop Curves adjustment layer; layered import carries it as a Doctored adjustment layer"
         )),
         "the curv_channels carry: {observations:?}"
     );
     assert!(
         observations.iter().any(|o| o.contains(
-            "(“curv_map”) is a Photoshop Curves adjustment layer (curv); layered import carries it as a Doctored curves adjustment layer"
+            "(“curv_map”) is a Photoshop Curves adjustment layer; layered import carries it as a Doctored adjustment layer"
         )),
         "the curv_map carry: {observations:?}"
     );
     for case in LEVELS {
         assert!(
             observations.iter().any(|o| o.contains(&format!(
-                "(“{case}”) is a Photoshop Levels adjustment layer (levl); layered import carries it as a Doctored levels adjustment layer"
+                "(“{case}”) is a Photoshop Levels adjustment layer; layered import carries it as a Doctored adjustment layer"
             ))),
             "the {case} carry: {observations:?}"
+        );
+        assert_eq!(
+            common::psd_photoshop::layer_code(report, case)["op"],
+            "levels",
+            "{case}"
         );
     }
 }

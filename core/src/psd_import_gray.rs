@@ -88,6 +88,7 @@ use crate::psd_import16::{
     style_plane, typed_blend, typed_style_refusal,
 };
 use crate::psd_layer_effects::{Carried, StyleBody};
+use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
 /// The saved-composite choice of a gray file, as the report notes it.
@@ -345,9 +346,9 @@ pub(crate) fn record_plane(
 }
 
 /// The record walk's gray lines (`psd_import::report`): each record's style
-/// carried (`psd_import::report_style` of the style the open keeps) or, when
-/// [`style_refusal`] refuses, that sentence as a loss; and each blend key
-/// the Gray document does not offer (`float`, the twin, at 32 bits).
+/// carried (the style the open keeps, worded by `psd_record_notes::word`)
+/// or, when [`style_refusal`] refuses, that refusal as a loss; and each blend
+/// key the Gray document does not offer (`float`, the twin, at 32 bits).
 pub(crate) fn gray_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
@@ -363,16 +364,21 @@ pub(crate) fn gray_report_lines(
     } else {
         "a Grayscale document"
     };
-    let mut style = |body: &StyleBody, target: String, plane: (u32, u32)| match style_refusal(
+    let mut style = |body: &StyleBody, subject: Subject<'_>, plane: (u32, u32)| match style_refusal(
         body, plane, thirty_two,
     ) {
-        Some(reason) => {
-            let loss = format!("{target} has Photoshop layer effects that {document} cannot carry ({reason}); they are discarded.");
-            losses.push(loss);
-        }
-        None => crate::psd_import::report_style(
-            &gray_body(body, plane, thirty_two),
-            &target,
+        Some(reason) => word(
+            subject,
+            &[Note::StyleRefused {
+                document,
+                reason: &reason,
+            }],
+            losses,
+            observations,
+        ),
+        None => word(
+            subject,
+            &[Note::Style(&gray_body(body, plane, thirty_two))],
             losses,
             observations,
         ),
@@ -383,7 +389,10 @@ pub(crate) fn gray_report_lines(
         }
         style(
             &records.layer_styles[index],
-            format!("Layer {index} (\u{201c}{}\u{201d})", layer.name()),
+            Subject::Layer {
+                index,
+                name: layer.name(),
+            },
             record_plane(records, index, canvas),
         );
     }
@@ -391,7 +400,10 @@ pub(crate) fn gray_report_lines(
         let id = index as u32 + 1;
         style(
             &records.group_styles[index],
-            format!("Group {id} (\u{201c}{}\u{201d})", psd.groups()[&id].name()),
+            Subject::Group {
+                id,
+                name: psd.groups()[&id].name(),
+            },
             canvas,
         );
     }
@@ -424,12 +436,13 @@ pub(crate) fn gray_report_lines(
 /// observation (at 32 bits, for a linear twin [`gray_policy`] relabels, the
 /// relabel in its place), an untagged file's working-Gray observation (the
 /// report takes no working Gray, so it names none), the merged transparency
-/// when the saved composite opens, the saved channels and the colour
+/// when the saved composite opens and its merged alpha holds a sample below
+/// full (`translucent_composite`), the saved channels and the colour
 /// samplers.
 pub(crate) fn gray_file_lines(
     c: &Container<'_>,
     policy: Option<&(GrayPolicy, Option<String>)>,
-    composite_available: bool,
+    translucent_composite: bool,
     losses: &mut Vec<String>,
     observations: &mut Vec<String>,
 ) {
@@ -452,8 +465,8 @@ pub(crate) fn gray_file_lines(
     if let Some((_, Some(_))) = policy {
         observations.push("The file has no usable embedded Gray profile; the working Gray (Color Settings) is assigned as it is opened.".into());
     }
-    if c.merged_alpha && c.channels > 1 && composite_available {
-        observations.push("Saved-composite transparency is decoded from a preview stored against white; faint transparent colors may have less detail than editable layers.".into());
+    if translucent_composite {
+        observations.push(MERGED_TRANSPARENCY.into());
     }
     let spots = c.report_spot_records();
     let extra = spots.alpha;

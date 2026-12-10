@@ -18,6 +18,19 @@ use serde_json::Value;
 
 use super::{cpath, take_err_string};
 
+/// The report's `record_codes` entry for the layer record named `name`: the
+/// key, op and effect names the report's sentences do not carry.
+pub fn layer_code<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["record_codes"]
+        .as_array()
+        .and_then(|codes| {
+            codes
+                .iter()
+                .find(|code| code["name"] == name && code.get("layer").is_some())
+        })
+        .unwrap_or_else(|| panic!("no record code for “{name}”: {}", report["record_codes"]))
+}
+
 /// `dr_doc_open_psd`'s two import choices.
 pub const LAYERS: i32 = 0;
 pub const COMPOSITE: i32 = 1;

@@ -54,8 +54,7 @@ func verifyCmykPsdImportReport() throws {
         guard let alert = object as? NSAlert else { return NSApplication.ModalResponse.abort.rawValue }
         observedTitle = alert.messageText
         observedButtons = alert.buttons.map(\.title)
-        if let scroll = alert.accessoryView as? NSScrollView,
-           let text = scroll.documentView as? NSTextView { observedReport = text.string }
+        if let text = (alert.accessoryView as? PSDReportView)?.textView.string { observedReport = text }
         let index = alert.buttons.firstIndex { $0.title == selectedTitle } ?? alert.buttons.count - 1
         return NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index
     }

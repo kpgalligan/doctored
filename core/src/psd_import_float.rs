@@ -71,6 +71,7 @@ use crate::psd_import16::{
 };
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, plane_bytes, LayerPixels, PeakInputs};
+use crate::psd_record_notes::{word, Note, Subject};
 
 /// Why this profile cannot be a float document's, or `None` (an untagged
 /// file is sRGB): the `float_io` rule — an RGB matrix/TRC model whose curves
@@ -297,7 +298,10 @@ pub(crate) fn adjustment_refusal(
 }
 
 /// The losses and observation a 32-bit import adds to the shared report
-/// (module doc's float rules), in record order then group order.
+/// (module doc's float rules), in record order then group order. A record
+/// the open does not build ([`builds`]) has no line here: the walk words an
+/// omitted record, and a carried adjustment the float rules refuse
+/// (`psd_import::report`).
 pub(crate) fn float_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
@@ -306,34 +310,36 @@ pub(crate) fn float_report_lines(
     losses: &mut Vec<String>,
     observations: &mut Vec<String>,
 ) {
+    const DOCUMENT: &str = "a 32-bit float document";
     let file = profile;
     let profile = &document_profile(Arc::clone(file));
     for (index, layer) in psd.layers().iter().enumerate() {
-        if records.omitted(index) {
+        if !builds(psd, records, index, profile) {
             continue;
         }
-        let target = format!("Layer {index} (“{}”)", layer.name());
-        if let Some(carried) = records.carried(index) {
-            if let Some(reason) = adjustment_refusal(layer, carried, profile) {
-                losses.push(format!(
-                    "{target} is a Photoshop {} adjustment layer that a 32-bit float document cannot carry ({reason}); layered import omits it. The stored composite keeps the saved appearance.",
-                    carried.kind
-                ));
-                continue;
-            }
-        }
+        let subject = Subject::Layer {
+            index,
+            name: layer.name(),
+        };
         if let Some(reason) = style_refusal(
             &records.layer_styles[index],
             record_plane(records, index, canvas),
         ) {
-            losses.push(format!(
-                "{target} has Photoshop layer effects that a 32-bit float document cannot carry ({reason}); they are discarded."
-            ));
+            word(
+                subject,
+                &[Note::StyleRefused {
+                    document: DOCUMENT,
+                    reason: &reason,
+                }],
+                losses,
+                observations,
+            );
         }
         let (blend, kept) = float_blend(layer);
         if kept != blend {
             losses.push(format!(
-                "{target} has the blend key {blend:?}, which a 32-bit float document cannot represent; it is imported as Normal."
+                "{} has the blend key {blend:?}, which {DOCUMENT} cannot represent; it is imported as Normal.",
+                subject.label()
             ));
         }
     }
@@ -341,9 +347,15 @@ pub(crate) fn float_report_lines(
         let id = index as u32 + 1;
         let name = psd.groups()[&id].name();
         if let Some(reason) = style_refusal(&records.group_styles[index], canvas) {
-            losses.push(format!(
-                "Group {id} (“{name}”) has Photoshop layer effects that a 32-bit float document cannot carry ({reason}); they are discarded."
-            ));
+            word(
+                Subject::Group { id, name },
+                &[Note::StyleRefused {
+                    document: DOCUMENT,
+                    reason: &reason,
+                }],
+                losses,
+                observations,
+            );
         }
         let typed = typed_blend(group.blend, true);
         if !typed.is_some_and(|mode| mode == BlendMode::PassThrough || admitted_blend(mode)) {
