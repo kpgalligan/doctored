@@ -188,7 +188,7 @@ extension AgentServer {
                 ["file": $0.file.path, "sentence": $0.sentence]
             }
             if !refusals.isEmpty { result["profile_refusals"] = refusals }
-            // A folder's image files a sheet does not open (HEIC, RAW and the like).
+            // A folder's image files a sheet does not open (movies, PDF, SVG and the like).
             if !skipped.isEmpty { result["skipped"] = skipped.map(\.path) }
             return try jsonResult(result)
         } catch let error as ToolError {
@@ -442,10 +442,14 @@ extension AgentServer {
                  + "each untagged CMYK file, converted from the working CMYK profile.",
                  ["files": ["type": "array", "items": ["type": "string"],
                             "description": "Image files or folders, in the order given. A folder "
-                                + "is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP "
-                                + "and PSD files in Finder's name order; its other image files "
-                                + "(HEIC, RAW and the like) are left out and listed in the "
-                                + "reply's skipped."],
+                                + "is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP, "
+                                + "PSD, HEIC, HEIF, JPEG XL, AVIF, JPEG 2000 and camera RAW files "
+                                + "in Finder's name order; its other image files (movies, PDF, "
+                                + "SVG, OpenEXR, Radiance HDR and the like) are left out and "
+                                + "listed in the reply's skipped. A HEIC, HEIF, JPEG XL, AVIF or "
+                                + "JPEG 2000 cell is the 8-bit decode File > Open makes of it (a "
+                                + "gain-map photo's SDR base), and a camera RAW cell is its "
+                                + "default development, as open_document gives it."],
                   "documents": ["type": "array", "items": ["type": "integer"]],
                   "layout": layout, "output": output]),
             // The Export As sheet's Metadata policy > Manage…

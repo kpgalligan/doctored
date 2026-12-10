@@ -46,7 +46,8 @@ delivery on the existing Actions/Batch infrastructure. Everything had to ride [1
 - **Captions are host-rendered bitmaps**; the core places/clips but rasterizes no text.
 - **Contact sheet sources** (2026-12-09): Items is the three layer items, Open documents
   (`ContactSheet.openDocuments`) or Files… (files and folders; a folder is replaced in place by its
-  `ContactSheet.fileTypes` files — what the core's flat open reads — in name order, `BatchRun.imageURLs(in:)`, and
+  `ContactSheet.fileTypes` files — what the core's flat open reads, the host stills (HEIC/HEIF, JPEG XL, AVIF,
+  JPEG 2000) and camera RAW — in name order, `BatchRun.imageURLs(in:)`, and
   its other image files are counted as left out; MCP `files` may name folders and the reply lists `skipped`). Order,
   for layer items: Panel order (top first, the default) or Stack order (bottom first, so a folder loaded with Load
   Files into Stack runs in name order). An empty preset library shows one disabled "No export presets saved yet."
@@ -110,3 +111,7 @@ New export features must keep default-policy byte identity and the `metadata` re
   `DocumentJobs.panelDelay`, Cancel/Esc at any stage), and a layer cell is encoded at its cell size
   (`ContactSheetLayout.encodeSize`). Admission and captions stay on main; a 16-bit document cell's display
   projection stays uncharged, because the open document already holds it.
+- `DONE` (2026-12-10) — a host-still file cell is File ▸ Open's 8-bit decode (`HostSourceWork`) and a camera RAW
+  cell its default development, rasterized (`openRetainedRaw`, `StackLoad.plainRaster`), each admitted at its
+  open's own figure with the built cells as `own` (`ContactSheetFileCell`); a failure names the file, and the
+  RAW develop's own wait has no Cancel. File cells stay full size until the compose ([#390](https://github.com/kpgalligan/doctored/issues/390)).

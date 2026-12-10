@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 // than a refusal, and a 16-bit document's cell is its display projection re-tagged with the
 // document profile. `build` is ONE action (`BackgroundWork.oneAction`): every layer or file cell
 // and the compose are stages of one compound control under one panel, so Cancel/Esc stops it
-// wherever it is. `ContactSheet.bitDepthRefusal` is checked in `deliver` and in both
+// wherever it is, except during a camera RAW cell's develop, whose wait has no Cancel
+// (`ContactSheetFileCell`). `ContactSheet.bitDepthRefusal` is checked in `deliver` and in both
 // `contact_sheet*` handlers BEFORE any cell is built. Captions are the ONE place this feature draws
 // type: `Bitmap.renderStraightRGBA(appKit: true, space: sRGB)` with `DS.sans(11)`, black on a light
 // background and white on a dark one by Rec.709 luma — the core places bitmaps and rasterizes no
@@ -192,15 +193,19 @@ enum ContactSheet {
         "Building cell \(number) of \(count)…"
     }
 
-    /// What a file cell may be: the containers the core's flat open
-    /// (`RasterDocument.open`) reads. HEIC, JPEG XL, camera RAW and video are
-    /// decoded by the platform when a document opens, so a folder's files of
-    /// those types are left out of a sheet and counted (`expandingFolders`).
+    /// What a file cell may be (`ContactSheetFileCell`): the containers the
+    /// core's flat open (`RasterDocument.open`) reads, the host stills (HEIC,
+    /// HEIF, JPEG XL, AVIF, JPEG 2000) and camera RAW. HEIC and the like are
+    /// decoded as File ▸ Open decodes them, at 8 bits, and a camera RAW is its
+    /// default development; a folder's other image files (movies, PDF, SVG and
+    /// the like) are left out of a sheet and counted (`expandingFolders`).
     static let fileTypes: [UTType] = ContactSheetFileCell.coreTypes
+        + ContactSheetFileCell.hostStillTypes + [.rawImage]
 
     /// Why a Files… choice or a `files` list yields no cell.
-    static let noFilesRefusal = "None of the chosen files is a PNG, JPEG, TIFF, BMP, GIF, WebP "
-        + "or PSD file, which is what a contact sheet opens."
+    static let noFilesRefusal = "None of the chosen files is a PNG, JPEG, TIFF, BMP, GIF, WebP, "
+        + "PSD, HEIC, HEIF, JPEG XL, AVIF, JPEG 2000 or camera RAW file, which is what a contact "
+        + "sheet opens."
 
     /// Each folder in `urls` replaced, in place, by its files a sheet can open
     /// in Finder's name order (`BatchRun.imageURLs(in:)`, natural order); the
@@ -272,11 +277,11 @@ enum ContactSheet {
     /// Layer cells are encoded CANVAS-FRAMED, so an empty item is a
     /// background-coloured cell rather than a refusal and every cell of one
     /// document lines up, and at the cell's size (`ContactSheetLayout.encodeSize`).
-    /// Each layer encode and each core JPEG/PNG file open is admitted on main
-    /// before its stage runs, with the cells already built as its `own` bytes:
-    /// a layer cell charges `ExportCapture.scratchEstimate` as Export Layers
-    /// does, a file cell `FlatOpenAdmission.charge(for:)` as `openDocument(at:)`
-    /// does — other containers are not charged before decoding, there as here.
+    /// Each layer encode and each file open is admitted on main before its
+    /// stage runs, with the cells already built as its `own` bytes: a layer
+    /// cell charges `ExportCapture.scratchEstimate` as Export Layers does, a
+    /// file cell what File ▸ Open charges its route (`ContactSheetFileCell.open`
+    /// names each route's charge).
     /// A document cell is built on main (its projection is already held).
     static func build(_ source: ContactSheetSource, layout: ContactSheetLayout) throws
         -> ContactSheetBuild {

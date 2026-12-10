@@ -176,9 +176,9 @@ enum RawImportMode {
 /// Main thread only, and always set and cleared with a `defer` around the
 /// open it belongs to: `NSDocumentController` opens documents synchronously
 /// on the main thread, so the value cannot be observed by anything but the
-/// open it was set for. Three writers — the agent's `open_document`, Batch,
-/// and `revert(toContentsOf:ofType:)` — and one reader, the RAW branch of
-/// `ImageDocument.openDocument`.
+/// open it was set for. Five writers — the agent's `open_document`, Batch,
+/// `revert(toContentsOf:ofType:)`, `StackLoad.opened` and
+/// `ContactSheetFileCell` — and one reader, `ImageDocument.openRetainedRaw`.
 enum RawImportRequest {
     static var mode: RawImportMode = .ask
 }

@@ -1,12 +1,29 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// A contact sheet's file cell: what a file may be and how one is charged,
-/// admitted and opened as a stage of `ContactSheet.build`.
+/// A contact sheet's file cell: what a file may be, which of File ▸ Open's decodes opens it and
+/// what that open is charged, as a stage of `ContactSheet.build`. The route follows
+/// `ImageDocument.openDocument(at:)`'s order — a native file, then a camera RAW, then a host
+/// still, then the core — and every cell is 8-bit: the sheet is composed at 8 bits, so no cell
+/// pays for a 16-bit master it would only reduce.
 enum ContactSheetFileCell {
     /// The containers the core's flat open (`RasterDocument.open`) reads.
     static let coreTypes: [UTType] = [.png, .jpeg, .tiff, .bmp, .gif, .webP]
         + [UTType("com.adobe.photoshop-image")].compactMap { $0 }
+
+    /// The stills the platform decodes (`HostStillDecoder`), as File ▸ Open's host open does.
+    static let hostStillTypes: [UTType] = [.heic, .heif]
+        + ["public.jpeg-xl", "public.avif", "public.jpeg-2000"].compactMap { UTType($0) }
+
+    /// Which decode opens a file cell.
+    enum Route {
+        /// `RasterDocument.open`, whose error names the file when it cannot read it.
+        case core
+        /// `HostSourceWork`'s 8-bit decode of the still alone.
+        case hostStill
+        /// `ImageDocument.openRetainedRaw`'s default development at 8 bits, rasterized.
+        case cameraRaw(RawProbe)
+    }
 
     /// A file's type: its content type, else its extension's.
     static func contentType(of url: URL) -> UTType? {
@@ -14,11 +31,61 @@ enum ContactSheetFileCell {
             ?? UTType(filenameExtension: url.pathExtension)
     }
 
+    /// `openDocument(at:)`'s ladder for a cell: a native file never takes a platform decode, a
+    /// camera RAW is one only when Core Image can develop it, and a host still is known by its
+    /// type. Anything else takes the core's open.
+    static func route(_ url: URL) -> Route {
+        if ImageDocument.hasNativeSignature(at: url) { return .core }
+        if RawImage.isRawFile(url), let probe = RawImage.inspect(url: url) {
+            return .cameraRaw(probe)
+        }
+        if let type = contentType(of: url),
+           hostStillTypes.contains(where: { type.conforms(to: $0) }) {
+            return .hostStill
+        }
+        return .core
+    }
+
     /// Main thread. Charges, admits and opens one file cell as `span` of `control`'s compound
-    /// operation: a core JPEG/PNG open is charged `FlatOpenAdmission.charge(for:)` as
-    /// `openDocument(at:)` charges it, with the cells already built as its `own` bytes.
+    /// operation, with the cells already built as its `own` bytes. Each route is charged the
+    /// figure its File ▸ Open admits: a core JPEG/PNG open `FlatOpenAdmission.charge(for:)`
+    /// (other core containers are not charged before decoding, there as here), an 8-bit host
+    /// still the larger of `HostStillDecoder.openScratch` and its capture's `scratch` (a deeper
+    /// one the capture's), and a camera RAW `RawSourceWork.scratch`. A host still's and a camera
+    /// RAW's own inner waits join the action's one panel; their failures name the file
+    /// (`cellRefusal`).
     static func open(_ url: URL, built: UInt64, control: RasterJobControl,
                      span: (Double, Double)) throws -> ContactSheetCell {
+        let label = (url.lastPathComponent as NSString).deletingPathExtension
+        switch route(url) {
+        case .core:
+            return try openCore(url, label: label, built: built, control: control, span: span)
+        case .hostStill:
+            let source = try openHostStill(url, built: built, control: control)
+            return ContactSheetCell(source: source, label: label, file: url)
+        case .cameraRaw(let probe):
+            let source = try openCameraRaw(probe, built: built, control: control)
+            return ContactSheetCell(source: source, label: label, file: url)
+        }
+    }
+
+    /// A failure opening `url` as a cell, naming the file; a cancel passes through unchanged.
+    static func cellRefusal(_ url: URL, _ error: Error) -> Error {
+        if error is JobCancelled { return error }
+        if let cocoa = error as? CocoaError, cocoa.code == .userCancelled { return error }
+        return DoctoredCoreError(message: "“\(url.lastPathComponent)” could not be opened as a "
+            + "contact sheet cell: " + error.localizedDescription)
+    }
+
+    /// `body`, its failure worded by `cellRefusal`.
+    private static func refusing<T>(_ url: URL, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch { throw cellRefusal(url, error) }
+    }
+
+    /// The core's flat open, its errors and profile refusal as they are.
+    private static func openCore(_ url: URL, label: String, built: UInt64,
+                                 control: RasterJobControl,
+                                 span: (Double, Double)) throws -> ContactSheetCell {
         let charge = try FlatOpenAdmission.charge(for: url)
         if let charge {
             _ = try RasterResources.shared.admit(scratch: charge, own: built,
@@ -31,9 +98,65 @@ enum ContactSheetFileCell {
                 }
             }
         }
-        return ContactSheetCell(
-            source: opened,
-            label: (url.lastPathComponent as NSString).deletingPathExtension,
-            profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url), file: url)
+        return ContactSheetCell(source: opened, label: label,
+                                profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url),
+                                file: url)
+    }
+
+    /// `ImageDocument.openHostSource`'s 8-bit still, without its metadata, PPI and mattes pass
+    /// (a cell needs only pixels and profile) and without Live Photo pairing: the still alone.
+    /// A gain-map photo is its SDR base and a PQ or HLG still is refused, by the decoder.
+    private static func openHostStill(_ url: URL, built: UInt64,
+                                      control: RasterJobControl) throws -> RasterDocument {
+        let (input, charge) = try refusing(url) { () throws -> (HostSourceInput, UInt64) in
+            let input = try HostSourceInput(files: [("still", url)])
+            guard let still = input.entries.first, let depth = still.depth, depth <= 8 else {
+                return (input, input.scratch)
+            }
+            let open = try HostStillDecoder.openScratch(width: still.width, height: still.height,
+                                                        encoded: still.bytes)
+            return (input, max(open, input.scratch))
+        }
+        _ = try RasterResources.shared.admit(scratch: charge, own: built,
+                                             remedy: ContactSheetAdmission.remedy)
+        return try refusing(url) { () throws -> RasterDocument in
+            let prepared = try HostSourceWork.capture(input)
+            return try BackgroundWork.wait(title: ContactSheet.title, control: control) {
+                try WorkerTask(scratchEstimate: input.scratch) {
+                    try HostSourceWork.initialDocument(prepared, highDepth: false)
+                }
+            }
+        }
+    }
+
+    /// `ImageDocument.openRetainedRaw`'s default development at 8 bits (`StackLoad.opened`'s
+    /// headless modes, with `.rgba8`), rasterized (`StackLoad.plainRaster`) so the cell keeps
+    /// neither the camera file nor its master.
+    private static func openCameraRaw(_ probe: RawProbe, built: UInt64,
+                                      control: RasterJobControl) throws -> RasterDocument {
+        let url = probe.url
+        let charge = try refusing(url) {
+            try RawSourceWork.scratch(width: Int(probe.pixelSize.width),
+                                      height: Int(probe.pixelSize.height),
+                                      encoded: RawSourceSnapshot.size(url))
+        }
+        _ = try RasterResources.shared.admit(scratch: charge, own: built,
+                                             remedy: ContactSheetAdmission.remedy)
+        return try refusing(url) { () throws -> RasterDocument in
+            let opened: ImageDocument.Opened
+            do {
+                let previousRaw = RawImportRequest.mode
+                RawImportRequest.mode = .headless(RawDevelopSettings())
+                defer { RawImportRequest.mode = previousRaw }
+                let previousPrecision = PrecisionImportRequest.mode
+                PrecisionImportRequest.mode = .rgba8
+                defer { PrecisionImportRequest.mode = previousPrecision }
+                opened = try ImageDocument.openRetainedRaw(probe)
+            }
+            let developed = opened.doc
+            return try BackgroundWork.wait(title: ContactSheet.title, control: control) {
+                try WorkerTask(scratchEstimate: charge) { try StackLoad.plainRaster(developed) }
+            }
+        }
     }
 }

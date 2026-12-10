@@ -13,7 +13,7 @@ import AppKit
 // panel itself is never shown (`useFiles` is its completion).
 
 /// Straight RGBA8 of a one-layer document's layer 0.
-private func csPixels(_ document: ImageDocument, _ what: String) throws
+func csPixels(_ document: ImageDocument, _ what: String) throws
     -> (width: Int, height: Int, bytes: [UInt8])
 {
     guard let image = document.doc?.layerCanvasImage(0),
@@ -60,7 +60,7 @@ private func csFrames(_ folder: URL, side: Int) throws -> [URL] {
 }
 
 /// Opens File ▸ Contact Sheet… on `controller` and waits for it to show.
-private func csOpenDialog(_ controller: EditorViewController, _ what: String) throws
+func csOpenDialog(_ controller: EditorViewController, _ what: String) throws
     -> ContactSheetSheetController
 {
     let known = Set((controller.presentedViewControllers ?? []).map(ObjectIdentifier.init))
@@ -86,7 +86,7 @@ private func csDismiss(_ sheet: NSViewController) {
 }
 
 /// The dialog's summary line, by reflection.
-private func csSummary(_ sheet: ContactSheetSheetController, _ what: String) throws -> NSTextField {
+func csSummary(_ sheet: ContactSheetSheetController, _ what: String) throws -> NSTextField {
     guard let summary = Mirror(reflecting: sheet).children
         .first(where: { $0.label == "summary" })?.value as? NSTextField else {
         throw ProbeFailure(description: "\(what): the dialog has no summary field")
@@ -95,7 +95,7 @@ private func csSummary(_ sheet: ContactSheetSheetController, _ what: String) thr
 }
 
 /// Presses Build Sheet and answers the one document it opened, once the dialog has closed.
-private func csBuild(_ sheet: ContactSheetSheetController, _ what: String) throws -> ImageDocument {
+func csBuild(_ sheet: ContactSheetSheetController, _ what: String) throws -> ImageDocument {
     let before = NSDocumentController.shared.documents
     try uiSend(try uiControl(sheet.view, id: "contact-sheet.run", as: NSControl.self),
                "\(what) Build Sheet")
@@ -110,8 +110,8 @@ private func csBuild(_ sheet: ContactSheetSheetController, _ what: String) throw
 }
 
 /// One MCP call that opens one sheet document: its reply and the document.
-private func csSheetCall(_ tool: String, _ arguments: [String: Any], document: ImageDocument?,
-                         _ what: String) throws -> (reply: [String: Any], sheet: ImageDocument) {
+func csSheetCall(_ tool: String, _ arguments: [String: Any], document: ImageDocument?,
+                 _ what: String) throws -> (reply: [String: Any], sheet: ImageDocument) {
     let before = NSDocumentController.shared.documents
     let reply: [String: Any]
     if let document {
@@ -303,9 +303,9 @@ func verifyContactSheetOrder() throws {
 
 /// "contact sheet sources": (a) Items ▸ Open documents builds, pixel for pixel, what
 /// `contact_sheet_from_sources` builds from the same documents; (b) `useFiles` with a folder of
-/// a2, a10, b and c.heic shows Files…, 3 cells and 1 left out, an empty folder changes nothing,
+/// a2, a10, b and c.svg shows Files…, 3 cells and 1 left out, an empty folder changes nothing,
 /// and Build Sheet matches `files` naming the three files and `files` naming the folder (whose
-/// reply lists c.heic as skipped), red, green, blue; no build records a step. The Items action
+/// reply lists c.svg as skipped), red, green, blue; no build records a step. The Items action
 /// is sent only with Open documents chosen, so no open panel can appear.
 func verifyContactSheetSources() throws {
     let tag = "[contact sheet sources]"
@@ -359,7 +359,7 @@ func verifyContactSheetSources() throws {
 
     let folder = try uiCaseFolder("contact-sheet-sources")
     let frames = try csFrames(folder, side: 256)
-    try Data([0]).write(to: folder.appendingPathComponent("c.heic"))
+    try Data([0]).write(to: folder.appendingPathComponent("c.svg"))
     let empty = try uiCaseFolder("contact-sheet-empty")
     let layout = ContactSheetLayout.defaults
     var sheets: [(String, ImageDocument)] = []
@@ -400,7 +400,7 @@ func verifyContactSheetSources() throws {
             URL(fileURLWithPath: $0).lastPathComponent
         }
     }
-    try require(skipped == ["c.heic"], "\(tag) the folder's reply skips c.heic: \(skipped)")
+    try require(skipped == ["c.svg"], "\(tag) the folder's reply skips c.svg: \(skipped)")
     let reference = try csPixels(sheets[0].1, "\(tag) dialog files")
     for (name, sheet) in sheets {
         let centres = try csCentres(sheet, count: 3, layout: layout, "\(tag) \(name)")

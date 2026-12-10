@@ -465,6 +465,7 @@ do {
         ("contact sheet cancel cells", verifyContactSheetCancelCells),
         ("contact sheet order", verifyContactSheetOrder),
         ("contact sheet sources", verifyContactSheetSources),
+        ("contact sheet host files", verifyContactSheetHostFiles),
         ("contact sheet presets", verifyContactSheetPresets),
         ("float lens correction sheet", verifyFloatLensCorrectionSheet),
         ("float liquify sheet", verifyFloatLiquifySheet),

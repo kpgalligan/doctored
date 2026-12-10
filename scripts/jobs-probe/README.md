@@ -1108,15 +1108,33 @@ order is refused, and `ActionPlayer.run` replays the stack step red, green,
 blue. "contact sheet sources": Items ▸ Open documents (the Items action is sent
 only with that item chosen) builds, pixel for pixel, the sheet
 `contact_sheet_from_sources` builds from the same documents; `useFiles` with a
-folder of a2, a10, b and c.heic (the Files… panel's completion; the panel
+folder of a2, a10, b and c.svg (the Files… panel's completion; the panel
 itself is a hand check) shows Files… and "3 cells … · 1 left out", an empty
 folder changes nothing, and Build Sheet, `files` naming the three PNGs and
-`files` naming the folder (`skipped`: c.heic) all give the same red, green,
+`files` naming the folder (`skipped`: c.svg) all give the same red, green,
 blue sheet, with no step recorded. "contact sheet presets": with the probe's
 empty library the Preset pop-up holds one disabled "No export presets saved
 yet." item and Output's "Export through a preset" is disabled with its
 tooltip; once a preset is saved (and deleted after) a new dialog lists it and
 enables that output.
+
+"contact sheet host files" (`contact_sheet_host_files.swift`): a folder of
+`core/tests/fixtures/host_stills_opaque`'s source8.png, heic8, jxl8, avif8,
+jp2-8, gainmap and heic10, the Develop cases' `develop.dng` and a one-byte
+i.svg expands to the eight files a…h in name order with i.svg left out;
+`ContactSheet.build` makes eight cells under exactly one "Contact Sheet" panel,
+not shown at once, with the worker free after: a…g 64×48 and the camera file
+384×512 (upright), each 8-bit, one layer, no retained source; the lossless
+HEIC, JPEG XL, AVIF and JPEG 2000 cells match the PNG's within 1 per RGB sample
+with equal alpha, and the 10-bit HEIC's matches source16.png's core cell within
+2 (each measured maximum is printed). The dialog's `useFiles` shows "8 cells …
+· 1 left out" for that folder, "1 cells …" with nothing left out for a folder
+of one HEIC, and for a folder of only an SVG returns false with
+`ContactSheet.noFilesRefusal` as its message, the same sentence
+`contact_sheet_from_sources` refuses with; Build Sheet equals, pixel for pixel,
+`files` naming the folder (`cells` 8, `skipped` i.svg). A one-byte bad.heic is
+refused with "“bad.heic” could not be opened as a contact sheet cell: …",
+nothing opened and the worker free. No step is recorded.
 
 "float lens correction sheet", "float liquify sheet" and "paths panel stroke
 float" (`ui_float_sheets.swift`) on a float layer: Lens Correction's

@@ -2973,7 +2973,7 @@ File > Contact Sheet…'s Items > Files… and Open documents: the same sheet bu
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
 | `documents` | `array<integer>` | no | — | — |
-| `files` | `array<string>` | no | — | Image files or folders, in the order given. A folder is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP and PSD files in Finder's name order; its other image files (HEIC, RAW and the like) are left out and listed in the reply's skipped. |
+| `files` | `array<string>` | no | — | Image files or folders, in the order given. A folder is replaced in place by its PNG, JPEG, TIFF, BMP, GIF, WebP, PSD, HEIC, HEIF, JPEG XL, AVIF, JPEG 2000 and camera RAW files in Finder's name order; its other image files (movies, PDF, SVG, OpenEXR, Radiance HDR and the like) are left out and listed in the reply's skipped. A HEIC, HEIF, JPEG XL, AVIF or JPEG 2000 cell is the 8-bit decode File > Open makes of it (a gain-map photo's SDR base), and a camera RAW cell is its default development, as open_document gives it. |
 | `layout` | `object` | no | — | Grid layout: columns 1–32, cell_width/cell_height 16–2048, gutter 0–256, caption_height 0–128, captions (bool), background "#rrggbb"\|"#rrggbbaa", filter nearest\|bilinear\|catmull-rom\|lanczos3. width = gutter + columns*(cell_width+gutter); height = gutter + rows*(cell_height+caption_height+gutter). |
 | `output` | `object` | no | — | {"kind":"document"} opens the sheet as a new document, or {"kind":"export", preset \| settings + destination + pattern, metadata_policy?} writes it. A sheet is composed at 8 bits, so an export output with bit_depth 16 is refused before any cell is built. |
 
