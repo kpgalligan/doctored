@@ -196,8 +196,7 @@ enum ContactSheet {
     /// (`RasterDocument.open`) reads. HEIC, JPEG XL, camera RAW and video are
     /// decoded by the platform when a document opens, so a folder's files of
     /// those types are left out of a sheet and counted (`expandingFolders`).
-    static let fileTypes: [UTType] = [.png, .jpeg, .tiff, .bmp, .gif, .webP]
-        + [UTType("com.adobe.photoshop-image")].compactMap { $0 }
+    static let fileTypes: [UTType] = ContactSheetFileCell.coreTypes
 
     /// Why a Files… choice or a `files` list yields no cell.
     static let noFilesRefusal = "None of the chosen files is a PNG, JPEG, TIFF, BMP, GIF, WebP "
@@ -218,9 +217,8 @@ enum ContactSheet {
                 continue
             }
             for entry in BatchRun.imageURLs(in: url) {
-                let type = (try? entry.resourceValues(forKeys: [.contentTypeKey]))?.contentType
-                    ?? UTType(filenameExtension: entry.pathExtension)
-                if let type, fileTypes.contains(where: { type.conforms(to: $0) }) {
+                if let type = ContactSheetFileCell.contentType(of: entry),
+                   fileTypes.contains(where: { type.conforms(to: $0) }) {
                     files.append(entry)
                 } else {
                     skipped.append(entry)
@@ -355,25 +353,11 @@ enum ContactSheet {
                 var built: UInt64 = 0
                 for (k, url) in urls.enumerated() {
                     control.hostStage = cellStageLine(k + 1, of: urls.count)
-                    let charge = try FlatOpenAdmission.charge(for: url)
-                    if let charge {
-                        _ = try RasterResources.shared.admit(scratch: charge, own: built,
-                                                             remedy: ContactSheetAdmission.remedy)
-                    }
-                    let span = stageSpan(k, of: urls.count)
-                    let opened = try BackgroundWork.wait(title: title, control: control) {
-                        try WorkerTask(scratchEstimate: charge ?? 0) {
-                            try control.withChildOperation(from: span.0, to: span.1) { child in
-                                try RasterDocument.open(url: url, control: child)
-                            }
-                        }
-                    }
+                    let cell = try ContactSheetFileCell.open(url, built: built, control: control,
+                                                             span: stageSpan(k, of: urls.count))
                     try control.checkCancelled()
-                    built = try PrecisionDocumentDescriptor.sum(built, opened.ownRetainedBytes())
-                    cells.append(ContactSheetCell(
-                        source: opened,
-                        label: (url.lastPathComponent as NSString).deletingPathExtension,
-                        profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url), file: url))
+                    built = try PrecisionDocumentDescriptor.sum(built, cell.source.ownRetainedBytes())
+                    cells.append(cell)
                 }
             }
             let (sheet, planBytes) = try compose(cells, layout: layout, control: control,

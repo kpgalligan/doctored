@@ -438,6 +438,7 @@ Detail belongs in the source file's own header comment.
 - `MetadataPolicy.swift` / `MetadataPolicySheets.swift` — Phase 11B production outputs, all of them through 11A's `ExportCapture` / `ExportSettings` / preset / naming path.
 - `LayerExport.swift` / `LayerExportSheetController.swift` / `ContactSheet.swift` / `ContactSheetSheetController.swift` / `AgentServer+ProductionOutputs.swift` — layer export, contact sheet, MCP.
 - `ContactSheetAdmission.swift` — the contact sheet compose's measured working-memory plan, admitted before the compose job.
+- `ContactSheetFileCell.swift` — a contact sheet's file cell: the core flat open, charged as File ▸ Open charges it.
 - `PrecisionExport.swift` / `AgentServer+PrecisionExport.swift` — paired document/u16 projection captures for PNG/TIFF16, or deliberate 8-bit export with dithering and loss reports.
 - `PrecisionAdjustment.swift` — internal typed descriptions and captured tone/color edits.
 - `Action.swift` / `ActionIdentity.swift` / `ActionGeometry.swift` / `ActionParameters.swift` / `ActionAssets.swift` / `ActionPlayer.swift` — the Actions feature and its 12B reusability.
