@@ -5,8 +5,9 @@ import AppKit
 // the angle; `textSessionPresentation` is the ONE placement rule (a transformed layer whose quad
 // overlaps the canvas opens exactly at its anchor, everything else at the upright clamp, a new
 // session's at the whole-pixel anchor its commit takes),
-// point text never wraps (`fitUnwrappedTextSession`), and the commit reads
-// `textSessionOrigin`, never the text view's frame, and `textSessionBox`. A reopening click's
+// point text never wraps (`fitUnwrappedTextSession`), and the commit reads `textSessionOrigin`
+// and `textSessionBox` (the host's `boxWidth`), never the text view's frame, which AppKit may
+// widen to whole device pixels at a fractional zoom. A reopening click's
 // caret lands where it was clicked (`placeTextSessionCaret`), a Text-tool drag previews its box
 // (`drawTextBoxDrag`), and an open session is the only outline (`activeLayerBoundsGuide`). While
 // the canvas shows the session's own render (EditorViewController+TextStack),
@@ -23,13 +24,19 @@ import AppKit
 final class TextSessionHostView: NSView {
     let placement: TextSessionPlacement
     let sessionOrigin: CGPoint
+    /// The box width the session opened at (beginTextSession's clamped `width`): the editor's
+    /// text-container width and a paragraph commit's `.width`. AppKit may widen the text view's
+    /// frame to whole device pixels at a fractional zoom, so nothing reads the frame for the box.
+    let boxWidth: CGFloat
     /// Point text: the editor never wraps it (`fitUnwrappedTextSession`),
     /// because the commit lays point text out unwrapped.
     let unwrapped: Bool
 
-    init(origin: CGPoint, placement: TextSessionPlacement, unwrapped: Bool = false) {
+    init(origin: CGPoint, placement: TextSessionPlacement, boxWidth: CGFloat,
+         unwrapped: Bool = false) {
         self.placement = placement
         self.sessionOrigin = origin
+        self.boxWidth = boxWidth
         self.unwrapped = unwrapped
         super.init(frame: NSRect(origin: origin, size: .zero))
     }
@@ -69,16 +76,17 @@ extension ImageCanvasView {
     }
 
     /// Puts `textView` at (0, 0) in a new host over the canvas and sizes the
-    /// host around it.
+    /// host around it. The container never tracks the view's width: a box
+    /// keeps `boxWidth` however AppKit rounds the frame, and point text is
+    /// fitted by `fitUnwrappedTextSession`.
     func installTextSessionHost(
         _ textView: CanvasTextView, origin: CGPoint, placement: TextSessionPlacement,
-        unwrapped: Bool = false
+        boxWidth: CGFloat, unwrapped: Bool = false
     ) {
-        let host = TextSessionHostView(origin: origin, placement: placement, unwrapped: unwrapped)
+        let host = TextSessionHostView(
+            origin: origin, placement: placement, boxWidth: boxWidth, unwrapped: unwrapped)
         textView.setFrameOrigin(.zero)
-        if unwrapped {
-            textView.textContainer?.widthTracksTextView = false
-        }
+        textView.textContainer?.widthTracksTextView = false
         host.addSubview(textView)
         addSubview(host)
         textSessionHost = host
@@ -151,17 +159,18 @@ extension ImageCanvasView {
     /// The session's description as the commit hands it off: string, typography, colour and the
     /// box it wraps in (`textSessionBox`); nil without a session.
     func textSessionPayload() -> TextLayerPayload? {
-        guard let textView = activeTextView else { return nil }
+        guard let textView = activeTextView, let box = textSessionBox else { return nil }
         return ArtworkTextEditing.payload(
-            view: textView, style: textStyle, ink: textView.textColor ?? paintColor,
-            box: textSessionBox(width: textView.frame.width))
+            view: textView, style: textStyle, ink: textView.textColor ?? paintColor, box: box)
     }
 
-    /// The box a session `width` wide commits: point text for an unwrapped
-    /// session (a click's, or a reopened point-text layer's), else
-    /// paragraph text wrapping at `width`.
-    func textSessionBox(width: CGFloat) -> TextBox {
-        textSessionHost?.unwrapped == true ? .point : .width(Double(width))
+    /// The box the session commits: point text for an unwrapped session (a
+    /// click's, or a reopened point-text layer's), else paragraph text
+    /// wrapping at the host's `boxWidth`, never the text view's frame; nil
+    /// without a session.
+    var textSessionBox: TextBox? {
+        guard let host = textSessionHost else { return nil }
+        return host.unwrapped ? .point : .width(Double(host.boxWidth))
     }
 
     /// Puts the open session's caret at the character nearest `point`, a

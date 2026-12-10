@@ -9,11 +9,17 @@ import Foundation
 // other spelling (`index` for a declared `layer`, or `layer` for a declared `index`) has it
 // renamed to the declared one first, so its handler and its recorded step see one spelling.
 // The player's own Action steps skip the check (`ActionPlayer.isPlaying`): a saved step holding
-// a key an earlier build or a model recorded replays as it always has. `apply_filter` keeps its
-// own per-filter check (`refuseUnknownFilterArguments`). Keys `execute` and the handlers add
-// later (`native_stroke`, `analysis_scope`, `params`, `__appearance`, the recorder's pins) are
-// added after this check, so a caller cannot pass an internal one (`__appearance`, a recorded
-// `migration`).
+// a key an earlier build or a model recorded replays as it always has. A step authored now
+// (`save_action`, the Actions window's Edit JSON sheet) takes the same check by step number
+// (`authoredStepRefusal`), less `recordedOnlyArguments` (keys the app's own recorder writes,
+// never accepted live), and a step carried unchanged from the file being replaced or repaired is
+// not re-checked: `carriedSteps(fromJSON:)` reads that file's raw JSON, never `Action.decode`, so
+// a file that does not decode keeps the exemption, and matches by content. `import_action` and
+// Import… install a bundle as written and name each such key (`undeclaredStepNotice`).
+// `apply_filter` keeps its own per-filter check (`refuseUnknownFilterArguments`), which also
+// runs at replay. Keys `execute` and the handlers add later (`native_stroke`, `analysis_scope`,
+// `params`, `__appearance`, the recorder's pins) are added after this check, so a caller cannot
+// pass an internal one (`__appearance`, a recorded `migration`).
 
 extension AgentServer {
     /// `Unknown tool: <name>` for a name with no handler, else nil; for a renamed tool's earlier
@@ -81,6 +87,47 @@ extension AgentServer {
     /// every filter's keys, and `refuseUnknownFilterArguments` refuses by the named filter's.
     static let ownArgumentCheckTools: Set<String> = ["apply_filter"]
 
+    /// Keys the app's own recorder writes that no live call may pass: accepted in a stored step.
+    /// `migrate_raw_decoder`'s `migration` is recorded by RawDecoderMigration and read by its
+    /// handler only during playback.
+    static let recordedOnlyArguments: [String: Set<String>] = ["migrate_raw_decoder": ["migration"]]
+
+    /// One step (1-based, as `Action.decode` numbers them) and its keys its tool does not declare.
+    struct UndeclaredStepArguments: Equatable {
+        let step: Int
+        let tool: String
+        let keys: [String]
+    }
+
+    /// A step as a file holds it: the tool and arguments `Action.decode` would read
+    /// (`LegacyNames.currentTool` / `currentArguments` applied), less `document_id`.
+    struct CarriedStep {
+        let tool: String
+        let arguments: [String: Any]
+    }
+
+    /// `arguments` with the layer's other spelling renamed to the one `tool` declares
+    /// (`indexSpellingTools`, `layerSpellingTools`); unchanged for any other tool.
+    static func renamingLayerSpelling(tool: String, arguments: [String: Any]) -> [String: Any] {
+        var renamed = arguments
+        if indexSpellingTools.contains(tool), renamed["layer"] == nil,
+           let value = renamed.removeValue(forKey: "index") {
+            renamed["layer"] = value
+        } else if layerSpellingTools.contains(tool), renamed["index"] == nil,
+                  let value = renamed.removeValue(forKey: "layer") {
+            renamed["index"] = value
+        }
+        return renamed
+    }
+
+    /// The sorted keys of `arguments` (already renamed) that `tool` does not declare, `document_id`
+    /// aside; [] for `ownArgumentCheckTools` and for a tool the catalog lacks.
+    static func undeclaredKeys(tool: String, arguments: [String: Any]) -> [String] {
+        guard !ownArgumentCheckTools.contains(tool),
+              let declared = declaredArgumentNames[tool] else { return [] }
+        return arguments.keys.filter { $0 != "document_id" && !declared.contains($0) }.sorted()
+    }
+
     /// The live call's arguments, with the layer's other spelling renamed to the declared one,
     /// or the refusal of every key the tool's schema does not declare (`document_id` is always
     /// accepted). The player's own step, `ownArgumentCheckTools` and a tool the catalog lacks
@@ -88,20 +135,91 @@ extension AgentServer {
     func declaredArguments(tool: String, arguments: [String: Any]) throws -> [String: Any] {
         guard !ActionPlayer.isPlaying, !Self.ownArgumentCheckTools.contains(tool),
               let declared = Self.declaredArgumentNames[tool] else { return arguments }
-        var renamed = arguments
-        if Self.indexSpellingTools.contains(tool), renamed["layer"] == nil,
-           let value = renamed.removeValue(forKey: "index") {
-            renamed["layer"] = value
-        } else if Self.layerSpellingTools.contains(tool), renamed["index"] == nil,
-                  let value = renamed.removeValue(forKey: "layer") {
-            renamed["index"] = value
-        }
-        let unknown = renamed.keys
-            .filter { $0 != "document_id" && !declared.contains($0) }.sorted()
+        let renamed = Self.renamingLayerSpelling(tool: tool, arguments: arguments)
+        let unknown = Self.undeclaredKeys(tool: tool, arguments: renamed)
         guard !unknown.isEmpty else { return renamed }
         throw undeclaredArgumentError(
             tool: tool, unknown: unknown, takes: declared.sorted(),
             hint: undeclaredArgumentHint(tool: tool, unknown: unknown, arguments: renamed))
+    }
+
+    /// Every step of `action` (disabled ones too) whose renamed arguments hold keys its tool
+    /// does not declare, less `recordedOnlyArguments[tool]`, in step order.
+    static func undeclaredStepArguments(in action: Action) -> [UndeclaredStepArguments] {
+        var found: [UndeclaredStepArguments] = []
+        for (index, step) in action.steps.enumerated() {
+            let renamed = renamingLayerSpelling(tool: step.tool, arguments: step.arguments)
+            let recorded = recordedOnlyArguments[step.tool] ?? []
+            let keys = undeclaredKeys(tool: step.tool, arguments: renamed)
+                .filter { !recorded.contains($0) }
+            guard !keys.isEmpty else { continue }
+            found.append(UndeclaredStepArguments(step: index + 1, tool: step.tool, keys: keys))
+        }
+        return found
+    }
+
+    /// Each entry of `data`'s top-level `steps` array that is an object with a string `tool`,
+    /// read with `JSONSerialization` and NEVER through `Action.decode`, so a step left as it was
+    /// in a file whose other steps do not decode still counts. It mirrors `Action`'s
+    /// `stepShape`/`decodeStep` reading of a step: the tool through `LegacyNames.currentTool`,
+    /// the arguments through `LegacyNames.currentArguments`. A missing or non-object `arguments`
+    /// reads as [:]; any other entry is skipped; [] for nil, or for data that is not a JSON
+    /// object with a `steps` array.
+    static func carriedSteps(fromJSON data: Data?) -> [CarriedStep] {
+        guard let data,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let steps = object["steps"] as? [Any] else { return [] }
+        return steps.compactMap { entry in
+            guard let step = entry as? [String: Any], let named = step["tool"] as? String else {
+                return nil
+            }
+            let tool = LegacyNames.currentTool(named)
+            var arguments = (step["arguments"] as? [String: Any])
+                .map { LegacyNames.currentArguments(tool: tool, $0) } ?? [:]
+            arguments.removeValue(forKey: "document_id")
+            return CarriedStep(tool: tool, arguments: arguments)
+        }
+    }
+
+    /// The refusal of the first step of an authored `action` that holds an undeclared key and
+    /// is not carried: no entry of `carried()` has its tool and `NSDictionary`-equal arguments
+    /// (the step's less `document_id`). Matched by content, not position, so a deleted or
+    /// reordered step changes nothing; `carried` is evaluated only when a step holds an
+    /// undeclared key. "step N: " and the live call's sentence; nil when none.
+    func authoredStepRefusal(
+        _ action: Action, carriedFrom carried: @autoclosure () -> [CarriedStep]
+    ) -> String? {
+        let found = Self.undeclaredStepArguments(in: action)
+        guard !found.isEmpty else { return nil }
+        let carriedSteps = carried()
+        for entry in found {
+            let step = action.steps[entry.step - 1]
+            var arguments = step.arguments
+            arguments.removeValue(forKey: "document_id")
+            let isCarried = carriedSteps.contains {
+                $0.tool == step.tool && ($0.arguments as NSDictionary).isEqual(to: arguments)
+            }
+            guard !isCarried else { continue }
+            let renamed = Self.renamingLayerSpelling(tool: step.tool, arguments: step.arguments)
+            let declared = Self.declaredArgumentNames[step.tool] ?? []
+            let error = undeclaredArgumentError(
+                tool: step.tool, unknown: entry.keys, takes: declared.sorted(),
+                hint: undeclaredArgumentHint(tool: step.tool, unknown: entry.keys,
+                                             arguments: renamed))
+            return "step \(entry.step): " + error.message
+        }
+        return nil
+    }
+
+    /// What an import says of the steps it installed as written: `step N: <tool> has no
+    /// argument <keys>` per step, joined by "; ", then that a run ignores them; nil for [].
+    func undeclaredStepNotice(_ found: [UndeclaredStepArguments]) -> String? {
+        guard !found.isEmpty else { return nil }
+        let clauses = found.map { "step \($0.step): \($0.tool) has no argument \(quoted($0.keys))" }
+        let total = found.reduce(0) { $0 + $1.keys.count }
+        return clauses.joined(separator: "; ")
+            + (total == 1 ? " (kept as written; a run ignores it)"
+                : " (kept as written; a run ignores them)")
     }
 
     /// The sentence that says where an undeclared key belongs: the adjustment-layer tools'
@@ -151,7 +269,7 @@ extension AgentServer {
         let names = declaredNames(in: catalog)
         var clauses: [String] = []
         for tool in indexSpellingTools.union(layerSpellingTools).union(ownArgumentCheckTools)
-            .sorted() where names[tool] == nil {
+            .union(recordedOnlyArguments.keys).sorted() where names[tool] == nil {
             clauses.append("\(tool) is named by the argument check and missing from the catalog")
         }
         for tool in indexSpellingTools.sorted() {

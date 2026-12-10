@@ -1527,6 +1527,24 @@ typed " 5 " is 5; a changed or cleared default, a retype with a rename, a
 removed row and a named add row each ask for exactly their edits, and "5.5" as
 an integer is refused by sentence.
 
+"action undeclared keys" (`action_undeclared_keys.swift`) checks an Action step
+key its tool does not declare in the Actions window. A fresh Edit JSON sheet
+(`ActionJSONSheetController`) per subcase, presented over a fixture's editor
+window, opens on a baseline whose step 1 is `add_layer_mask {layer: 0, kind:
+"hide_all", mode: "reveal_all"}` and has its text replaced and Apply clicked:
+the baseline unchanged is applied; a new step 2 `brush_stroke {colr}` is
+refused showing `step 2: brush_stroke has no argument "colr"`; step 1 with
+`kind: "reveal_all"` is refused showing `step 1: add_layer_mask has no argument
+"mode"`; new `migrate_raw_decoder {migration}` and `add_layer_mask {index}`
+steps are applied; and a Repair, opened on the baseline plus a step 2 `no_such_tool`
+that `Action.decode` refuses and edited to the baseline, is applied. Import…
+(`ActionsViewController.importActionBundle(at:)`) of a bundle holding that
+step 1 shows `Imported “Stray Keys Probe” — step 1: add_layer_mask has no
+argument "mode" (kept as written; a run ignores it)` and the library copy keeps
+`mode`; a clean bundle shows exactly `Imported “Clean Keys Probe”`. Both
+imported actions are deleted. Red without the check: the two refusals and the
+import notice were absent; the other subcases pass either way.
+
 "fade sheet" (`ui_fade.swift`, v1) runs Image ▸ Adjustments ▸ Invert at 8 and 16
 bits; Edit ▸ Fade… then validates titled "Fade Invert…"; at 16 bits a sheet
 cancelled with its Opacity field still editing, still held, keeps no preview
@@ -1858,6 +1876,19 @@ reservation for 2 s and lands once unmarked; (l) a new raster layer grouped alon
 0.5 and Multiply, the child active: a new session lands a render equal to the commit inside the
 group, and with the group hidden keeps ink with no reservation for 2 s; (m) a cancel leaves no
 stack and no picture. It restores the text options and shared colours. No window on screen.
+
+"text box width at a fractional zoom" (`text_box_width.swift`) checks that a box text session keeps
+its declared width (`TextSessionHostView.boxWidth`) at 8 bits and at 32-bit float (the fixture
+resized to 160 × 120), each row collecting its failure. At a magnification of 43/30, where 120.5
+image px times the zoom and the backing scale is not whole (else the row fails as proving
+nothing), the Text tool's box press at (16.4, 8.6), 120.5 wide, typed "Wo Wo": (a) after 2 s of
+run loop the session payload's box is `.width(120.5)` and the text container is 120.5 wide, the
+text view's frame width named in the message; (b) the commit's new layer stores a 120.5 box;
+(c) with the file marked clean and no undo, the layer reopened (`openTextSession`) keeps (a)'s box
+after 2 s, and committed unchanged leaves the same document handle, nothing to undo and a clean
+file. Red without the fix: (a) read 120.698 at 8 bits and 121.0465 at 32 bits, the frame AppKit
+widened to whole device pixels. It restores the text options and shared colours. No window on
+screen.
 
 "fill layer preview" (`fill_layer_preview.swift`) checks the fill-layer dialog's canvas preview
 (FillLayerPreview.swift) at 8 and 16 bits, at 32-bit float and in CMYK 8, each row collecting its

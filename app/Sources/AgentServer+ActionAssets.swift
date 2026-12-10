@@ -123,6 +123,15 @@ extension AgentServer {
             if let action = ActionLibrary.action(named: imported.name) {
                 let missing = ActionAssets.missing(in: action)
                 if !missing.isEmpty { result["missing_assets"] = missing }
+                // Installed as written, and said: a step from an earlier build or another
+                // machine may hold a key its tool does not declare, which a run ignores.
+                let undeclared = Self.undeclaredStepArguments(in: action)
+                if let note = undeclaredStepNotice(undeclared) {
+                    result["undeclared_arguments"] = undeclared.map {
+                        ["step": $0.step, "tool": $0.tool, "arguments": $0.keys] as [String: Any]
+                    }
+                    result["note"] = note
+                }
             }
             return try jsonResult(result)
         } catch let error as ActionAssets.Failure {

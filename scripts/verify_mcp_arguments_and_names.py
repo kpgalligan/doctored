@@ -41,7 +41,12 @@ difference only for a step that carries canvas coordinates. Runs against the Deb
   `open_second_view {hdr_preview}` and `quick_mask_stroke {spacing, angle, roundness}` in Quick
   Mask still answer. An Action step holding an undeclared key replays while the same call live
   is refused, and a recorded `migrate_raw_decoder {migration}` step fails at its source, not at
-  the check or the playback guard.
+  the check or the playback guard. `save_action` refuses a step holding an undeclared key by
+  step number and saves `migrate_raw_decoder {migration}` and `add_layer_mask {index}`; an
+  overwrite keeps a step carried unchanged from the file it replaces, in a file that decodes
+  and in one `Action.decode` refuses, and refuses a new key beside it; `import_action` installs
+  such a step as written, naming it under `undeclared_arguments` and in its `note`, the
+  imported action replays, and a clean bundle's reply names nothing.
 
 The app is this script's own child (`phase5_support.App`). Prints one PASS or FAIL line per
 check; exits non-zero unless every line is PASS.
@@ -575,6 +580,74 @@ def run(app, folder):
         assert not problems, problems
     check('G: a saved step with an undeclared key replays while the live call is refused; a '
           'recorded migrate_raw_decoder step fails at its source', saved_steps_replay)
+
+    def authored_steps_refused():
+        actions = app.folder / 'actions'
+        actions.mkdir(parents=True, exist_ok=True)
+        stray = {'tool': 'add_layer_mask',
+                 'arguments': {'layer': 0, 'kind': 'hide_all', 'mode': 'reveal_all'}}
+        clause = 'step 1: add_layer_mask has no argument "mode"'
+        problems = []
+        refused, text = raw(app, 'save_action', name='Authored Stray', steps=[stray])
+        names = [row['name'] for row in app.call('list_actions')['actions']]
+        if not refused or clause not in text or 'Authored Stray' in names:
+            problems.append(('authored', refused, text[:300], 'Authored Stray' in names))
+        for name, step in (
+                ('Authored Migration', {'tool': 'migrate_raw_decoder',
+                                        'arguments': {'layer': 0, 'migration': migration}}),
+                ('Authored Index', {'tool': 'add_layer_mask',
+                                    'arguments': {'index': 0, 'kind': 'hide_all'}})):
+            refused, text = raw(app, 'save_action', name=name, steps=[step])
+            if refused:
+                problems.append((name, text[:300]))
+        # A step carried unchanged from the file an overwrite replaces is not re-checked, in a
+        # file that decodes and in one whose other step `Action.decode` refuses.
+        (actions / 'carried-step.json').write_text(json.dumps({
+            'doctored_action': 1, 'name': 'Carried Step', 'steps': [stray]}))
+        refused, text = raw(app, 'save_action', name='Carried Step', overwrite=True,
+                            steps=[stray, {'tool': 'new_layer', 'arguments': {}}])
+        if refused:
+            problems.append(('carried', text[:300]))
+        refused, text = raw(app, 'save_action', name='Carried Step', overwrite=True,
+                            steps=[stray, {'tool': 'new_layer', 'arguments': {'nme': 'x'}}])
+        if not refused or 'step 2: new_layer has no argument "nme"' not in text:
+            problems.append(('carried, new key', refused, text[:300]))
+        (actions / 'broken-carried.json').write_text(json.dumps({
+            'doctored_action': 1, 'name': 'Broken Carried',
+            'steps': [stray, {'tool': 'new_layer', 'arguments': {'name': {'$param': 'nope'}}}]}))
+        refused, text = raw(app, 'save_action', name='Broken Carried', overwrite=True,
+                            steps=[stray, {'tool': 'new_layer', 'arguments': {}}])
+        if refused:
+            problems.append(('broken carried', text[:300]))
+        # import_action installs the step as written, names the key, and the run ignores it.
+        bundles = folder / 'undeclared-bundles'
+        for slug, name, step in (
+                ('imported-stray', 'Imported Stray', stray),
+                ('imported-clean', 'Imported Clean',
+                 {'tool': 'add_layer_mask', 'arguments': {'layer': 0, 'kind': 'hide_all'}})):
+            bundle = bundles / f'{slug}.draction'
+            bundle.mkdir(parents=True, exist_ok=True)
+            (bundle / 'action.json').write_text(json.dumps({
+                'doctored_action': 1, 'name': name, 'steps': [step]}))
+        refused, text = raw(app, 'import_action', path=str(bundles / 'imported-stray.draction'))
+        reply = {} if refused else json.loads(text)
+        expected = [{'step': 1, 'tool': 'add_layer_mask', 'arguments': ['mode']}]
+        if refused or reply.get('undeclared_arguments') != expected \
+                or clause not in reply.get('note', ''):
+            problems.append(('import', refused, text[:400]))
+        doc = two_layers(8)
+        refused, text = raw(app, 'run_action', document_id=doc, name='Imported Stray')
+        report = {} if refused else json.loads(text)
+        if refused or not report.get('ok') or masks(doc)[0] is not True:
+            problems.append(('imported replay', refused, text[:300], masks(doc)))
+        close(app, doc)
+        refused, text = raw(app, 'import_action', path=str(bundles / 'imported-clean.draction'))
+        reply = {} if refused else json.loads(text)
+        if refused or 'undeclared_arguments' in reply or 'note' in reply:
+            problems.append(('clean import', refused, text[:300]))
+        assert not problems, problems
+    check('G: save_action refuses a step key its tool does not declare and import_action names '
+          'one', authored_steps_refused)
 
 
 def main():

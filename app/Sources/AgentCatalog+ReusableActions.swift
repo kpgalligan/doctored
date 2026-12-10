@@ -207,6 +207,9 @@ extension AgentServer {
                     + "Finder's __MACOSX/ and dot-files are ignored, and an entry that would "
                     + "land outside the bundle, a symbolic link, zip64 or encryption refuses. "
                     + "The bundle's own decode refusals surface verbatim, by step number. "
+                    + "A step holding an argument its tool does not declare (from an earlier "
+                    + "build or another machine) is imported as written and named under "
+                    + "undeclared_arguments; a run ignores it. "
                     + "`name` renames it on the way in. Without overwrite a name that is "
                     + "already taken refuses rather than replacing an action somebody built; "
                     + "with it, both the action and its assets folder are replaced.",

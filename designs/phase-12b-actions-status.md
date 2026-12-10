@@ -138,12 +138,16 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   (`withReplayUndo`) by the MCP rule that each tool call is one undo step (`AgentServer.performGroupedEdit`); Batch stays
   one entry per file because it saves and closes each document; ⌃F is one entry. `undo`/`redo` stay refused as
   steps. jobs-probe "action failure prompt" (h).
-- **Undeclared arguments at replay:** a live call refuses an argument its schema does not declare
-  (`AgentServer+ArgumentChecks.swift`); the player's own step (`ActionPlayer.isPlaying`) skips that check,
-  so a saved step holding a key an earlier build or a model recorded replays as before, ignored where its
-  handler ignores it (a model-written `save_action` step with a stray key on a tool that used to refuse it
-  now replays with the key ignored instead of failing). A layer named by its other spelling (`index` for
-  `layer`, or the reverse) is recorded under the declared one.
+- **Undeclared arguments:** a live call refuses an argument its schema does not declare
+  (`AgentServer+ArgumentChecks.swift`). A step authored now (`save_action`, the Actions window's Edit JSON
+  sheet) is refused the same way by step number (`authoredStepRefusal`), except a key the app's own
+  recorder writes (`recordedOnlyArguments`, `migrate_raw_decoder`'s `migration`, never accepted live) and a
+  step carried unchanged from the file being replaced or repaired (`carriedSteps(fromJSON:)` reads that
+  file's raw JSON, not `Action.decode`, so a file that does not decode keeps it; matched by content).
+  `import_action` and Import… install a bundle as written and name each such key (`undeclared_arguments`
+  and `note`; the window's status line). The player's own step (`ActionPlayer.isPlaying`) skips the check,
+  so a saved step holding such a key replays as before, ignored where its handler ignores it. A layer
+  named by its other spelling (`index` for `layer`, or the reverse) is recorded under the declared one.
 
 ## Rejected alternatives
 - Persisting ids in 12B — would bump both format versions for value an in-session id already delivers (done later, additively, in 12E-1).

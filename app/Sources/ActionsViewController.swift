@@ -1349,11 +1349,21 @@ extension ActionsViewController: NSTableViewDataSource, NSTableViewDelegate, NSM
         panel.prompt = "Import"
         panel.message = "Choose a .draction bundle or a .draction.zip file."
         guard panel.runModal() == .OK, let bundle = panel.url else { return }
+        importActionBundle(at: bundle)
+    }
+
+    /// Installs the `.draction` bundle at `bundle` (the panel's choice) into the library and
+    /// says so in the status line, naming each step key its tool does not declare: installed as
+    /// written, as `import_action` installs it, and ignored by a run.
+    func importActionBundle(at bundle: URL) {
         do {
             let imported = try ActionAssets.importBundle(
                 at: bundle, name: nil, overwrite: false)
             selectedKey = "action:" + imported.name.lowercased()
-            statusOverride = "Imported “\(imported.name)”"
+            let notice = ActionLibrary.action(named: imported.name).flatMap {
+                AgentServer.shared.undeclaredStepNotice(AgentServer.undeclaredStepArguments(in: $0))
+            }
+            statusOverride = "Imported “\(imported.name)”" + (notice.map { " — " + $0 } ?? "")
             reload()
         } catch let error as ActionAssets.Failure {
             present(failure: error.message)

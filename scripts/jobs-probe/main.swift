@@ -505,6 +505,8 @@ do {
         ("text click and drag", verifyTextClickAndDrag),
         ("text stacked preview", verifyTextStackedPreview),
         ("text stacked preview new session", verifyTextStackedNewSession),
+        // A box session's declared width at a fractional zoom (text_box_width.swift).
+        ("text box width at a fractional zoom", verifyTextBoxWidth),
         ("option field widths", verifyOptionFieldWidths),
         ("options bar color picker", verifyOptionsBarColorPicker),
         // The options bar's accessibility and keys, pop-up titles, the selection bar's commands
@@ -591,6 +593,8 @@ do {
         ("kys import", verifyKysImport),
         // #20: the Parameters… sheet's row-to-edit rule (action_parameter_rows.swift).
         ("action parameter rows", verifyActionParameterRows),
+        // Edit JSON and Import… on a step key its tool does not declare (action_undeclared_keys.swift).
+        ("action undeclared keys", verifyActionUndeclaredKeys),
         ("fade sheet", verifyFadeSheets),
         // Image ▸ Mode ▸ Indexed Color… and Bitmap…'s sheets (indexed_bitmap_sheets.swift).
         ("indexed sheet palettes", verifyIndexedSheetPalettes),

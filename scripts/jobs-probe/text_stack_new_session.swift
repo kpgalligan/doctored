@@ -121,11 +121,6 @@ private func verifyTextNewSessionRow(
     guard let doc = document.doc else { throw fail("no document") }
     let (width, height) = (doc.width, doc.height)
 
-    // At 100 %: at a zoom whose device pixels do not divide the box (the float row's 1.43 on a 2×
-    // backing), AppKit widens a box session's text view to a whole device pixel once it draws, and
-    // the commit takes that width; that is the editor's, not the stack's.
-    canvas.enclosingScrollView?.magnification = 1
-    try require(canvas.magnification == 1, "\(tag) the canvas is at 100 %: \(canvas.magnification)")
     // The Text tool at size 40 in opaque red; an opaque rect below y 40; the Background active.
     controller.selectTool(.text)
     controller.fontSize = 40

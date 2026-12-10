@@ -189,6 +189,11 @@ extension AgentServer {
     /// `open_document` validates its own `raw` object with. Nothing is
     /// written until the whole action decodes.
     ///
+    /// A step key its tool does not declare is then refused by step index
+    /// with the live call's sentence (`authoredStepRefusal`), except in a
+    /// step carried unchanged from the file an `overwrite` replaces, read
+    /// from that file's raw JSON (`carriedSteps(fromJSON:)`).
+    ///
     /// `__unrecorded` steps are ACCEPTED here (`Action.isKnownStepTool`) and
     /// refused only at run time: `stop_recording` produces them whenever the
     /// session touched a command with no MCP twin, so refusing them at save
@@ -246,6 +251,13 @@ extension AgentServer {
         switch Action.decode(data) {
         case .success(let decoded): action = decoded
         case .failure(let error): throw ToolError(message: error.message)
+        }
+        // The file the save replaces is what `ActionLibrary.save` writes to; without
+        // `overwrite` a taken name was refused above, so there is none.
+        if let refusal = authoredStepRefusal(
+            action, carriedFrom: Self.carriedSteps(fromJSON: ActionLibrary.fileURL(
+                forActionNamed: name).flatMap { try? Data(contentsOf: $0) })) {
+            throw ToolError(message: refusal)
         }
         let url: URL
         do {

@@ -9,6 +9,11 @@ import AppKit
 /// ("step 3: unknown tool \"blurr\"", "raw.exposure must be between -4 and 4
 /// (got 9)"), because that message names both what is wrong and where.
 ///
+/// A step key its tool does not declare is refused next, by step number, as
+/// `save_action` refuses it (`AgentServer.authoredStepRefusal`), except in a
+/// step left as the opening text held it (`AgentServer.carriedSteps(fromJSON:)`
+/// reads that text raw, so a broken file being repaired keeps the exemption).
+///
 /// A refusal does NOT dismiss: the text stays exactly as typed, with the
 /// reason under it, so a fix is one edit away rather than a re-open and a
 /// re-type.
@@ -125,6 +130,13 @@ final class ActionJSONSheetController: NSViewController {
         case .failure(let error):
             show(error.message)
         case .success(let action):
+            // A step left as the sheet opened it is carried, read from the raw text, so a file
+            // being repaired keeps its exemption.
+            if let refusal = AgentServer.shared.authoredStepRefusal(
+                action, carriedFrom: AgentServer.carriedSteps(fromJSON: Data(initialJSON.utf8))) {
+                show(refusal)
+                return
+            }
             if let refusal = apply(action, text) {
                 show(refusal)
                 return

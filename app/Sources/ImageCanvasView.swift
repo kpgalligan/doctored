@@ -3092,7 +3092,6 @@ final class ImageCanvasView: NSView {
         textView.alignment = textStyle.alignment
         textView.minSize = NSSize(width: width, height: height)
         textView.maxSize = NSSize(width: width, height: 10_000_000)
-        textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: width, height: 10_000_000)
         // Zero padding so the live session lines up with the committed text.
         textView.textContainer?.lineFragmentPadding = 0
@@ -3100,7 +3099,7 @@ final class ImageCanvasView: NSView {
         textView.onCommandReturn = { [weak self] in self?.commitTextSession() }
         installTextSessionHost(
             textView, origin: presented.origin, placement: presented.placement,
-            unwrapped: pointText)
+            boxWidth: width, unwrapped: pointText)
         activeTextView = textView
         textSessionLayer = editingLayer
         // Pre-filled text arrives with the typing attributes, and the box is
