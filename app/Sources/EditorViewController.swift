@@ -205,7 +205,7 @@ final class EditorViewController: NSViewController {
     var isCommittingPrecisionCrop = false
     var shapeEditSession: ShapeEditSession?
     /// The stacked render of a shape in flight (EditorViewController+Shapes.swift).
-    var shapeStack: ShapeStackPreview?
+    var shapeStack: ArtworkStackPreview?
 
     // What brush/eraser edit (see PaintTarget), plus the layer it was chosen
     // for: selecting a different layer drops the choice back to .layer.

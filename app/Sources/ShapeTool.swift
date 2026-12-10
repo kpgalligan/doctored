@@ -97,7 +97,7 @@ struct ShapeToolPreview {
     /// session, `ShapeEditSession.scaledOutline`); nil for the box kinds.
     var outline: ShapeOutline?
     /// True while the canvas's preview picture is the commit's own render with the shape in its
-    /// place in the stack (ShapeStackPreview.swift): then only the chrome is drawn over it, never
+    /// place in the stack (ArtworkStackPreview.swift): then only the chrome is drawn over it, never
     /// the style's colours over the layers above.
     var stacked = false
 
@@ -300,7 +300,7 @@ struct ShapeToolPreview {
 /// which layer, the box being adjusted, and the drag in flight. Owned by
 /// EditorViewController (the +Shapes extension drives it); the canvas
 /// draws `shapeEditOverlay` — the chrome, over the layer re-rendered in its
-/// place in the stack (ShapeStackPreview.swift) — and routes the gesture,
+/// place in the stack (ArtworkStackPreview.swift) — and routes the gesture,
 /// the crop session's division of labor. Styling is deliberately NOT here — the session reads
 /// the options bar's live shape style, which editShapeLayer seeds from the
 /// layer's own payload on open.

@@ -4,7 +4,7 @@ import Foundation
 // A preview of the document a commit would publish, run as that commit's own work off the main
 // thread: one or more stages, each planned on main from the document the stage before it made (the
 // first from the source), then the display preparation of the last one. The shape in flight
-// (ShapeStackPreview.swift) runs one artwork stage; a new fill layer runs its artwork, its mask and
+// (ArtworkStackPreview.swift) runs one artwork stage; a new fill layer runs its artwork, its mask and
 // an aligned re-render (FillLayerPreview.swift); a typed Edit ▸ Fill… runs its paint
 // (FillPreview.swift).
 //

@@ -1729,7 +1729,7 @@ the base 255 beside the ink), engaging again when the spot row's eye is off and 
 it is on, and engaging after one undo of the add.
 
 "shape stacked preview" and "shape edit chrome" (`shape_stack_preview.swift`) check a shape in
-flight in its place in the stack (ShapeStackPreview.swift) and its re-edit box. The first, at 8 and
+flight in its place in the stack (ArtworkStackPreview.swift) and its re-edit box. The first, at 8 and
 16 bits, at 32-bit float and in CMYK 8, adds two rect shapes (the upper Multiply) with the
 Background active, drags a Rectangle by canvas mouse events until the drag's preview is stacked,
 and requires the canvas's picture then to equal the committed document's preview byte for byte

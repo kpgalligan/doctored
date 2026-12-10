@@ -16,7 +16,7 @@ import Foundation
 // render lands and whenever the key moves past it (EditorViewController+Shapes.swift).
 
 /// The stacked render of one shape in flight over one document revision.
-final class ShapeStackPreview {
+final class ArtworkStackPreview {
     /// What a render is of: the commit's payload before it is inked, and its anchor.
     struct Key: Equatable {
         let payload: ShapeLayerPayload

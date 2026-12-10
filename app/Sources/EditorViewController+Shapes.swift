@@ -25,7 +25,7 @@ import AppKit
 // from the box's own handle, so the edge never jumps to the pointer.
 //
 // IN ITS PLACE IN THE STACK. A shape in flight is previewed as the document
-// its commit would publish (ShapeStackPreview.swift): a new shape's drag
+// its commit would publish (ArtworkStackPreview.swift): a new shape's drag
 // above the active layer, a reopened layer in its own slot, each with the
 // slot's opacity, blend mode, mask and style under the layers above it,
 // built from the same payload the commit builds (`newShapePayload`,
@@ -123,7 +123,7 @@ extension EditorViewController {
         }
         if shapeStack == nil || shapeStack?.source !== doc {
             shapeStack?.end()
-            let stack = ShapeStackPreview(source: doc, slot: .insert(above: document.activeLayerIndex),
+            let stack = ArtworkStackPreview(source: doc, slot: .insert(above: document.activeLayerIndex),
                                           fallback: nil)
             stack.onLanded = { [weak self] in self?.shapeStackLanded() }
             shapeStack = stack
@@ -131,7 +131,7 @@ extension EditorViewController {
         guard let stack = shapeStack,
               let built = newShapePayload(box: preview.box, flipped: preview.flipped,
                                           tool: preview.kind) else { return }
-        let shown = stack.display(ShapeStackPreview.Key(payload: built.payload, anchor: built.anchor)) {
+        let shown = stack.display(ArtworkStackPreview.Key(payload: built.payload, anchor: built.anchor)) {
             try self.shapeInked(built.payload, in: stack.source, replacing: nil)
         }
         if canvas.previewImage !== shown.image { canvas.previewImage = shown.image }
@@ -257,12 +257,12 @@ extension EditorViewController {
         optionsBar.refreshValues()
         shapeEditSession = Self.reopenedShapeSession(idx, payload: payload, anchor: anchor)
         // The session previews the layer re-rendered in its own slot
-        // (ShapeStackPreview.swift). Until a render lands for a changed box
+        // (ArtworkStackPreview.swift). Until a render lands for a changed box
         // or style, the composite without the layer is shown under the
         // overlay, or the old shape would ghost behind every adjustment. An
         // already-hidden layer has nothing to hide (nil is correct).
         shapeStack?.end()
-        let stack = ShapeStackPreview(
+        let stack = ArtworkStackPreview(
             source: doc, slot: .replace(idx),
             fallback: (try? doc.withLayerVisible(idx, false)).flatMap { PreparedDocumentEdit($0).preview })
         stack.onLanded = { [weak self] in self?.shapeStackLanded() }
@@ -310,24 +310,24 @@ extension EditorViewController {
         }
         var overlay = shapeEditPreview(session)
         let edited = editedShapePayload(session)
-        let shown: ShapeStackPreview.Display
+        let shown: ArtworkStackPreview.Display
         if let stack = shapeStack, let doc = document?.doc {
             if !session.dirty || edited.map({
                 shapeEditUnchanged($0.payload, anchor: $0.anchor, layer: session.layer, in: doc)
             }) == true {
-                shown = ShapeStackPreview.Display(
+                shown = ArtworkStackPreview.Display(
                     stacked: true, image: canvas.proofImage == nil ? nil : canvas.image)
             } else if canvas.channelDisplay?.replacesComposite == true {
-                shown = ShapeStackPreview.Display(stacked: false, image: stack.fallback)
+                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
             } else if let edited {
-                shown = stack.display(ShapeStackPreview.Key(payload: edited.payload, anchor: edited.anchor)) {
+                shown = stack.display(ArtworkStackPreview.Key(payload: edited.payload, anchor: edited.anchor)) {
                     try self.shapeInked(edited.payload, in: stack.source, replacing: session.layer)
                 }
             } else {
-                shown = ShapeStackPreview.Display(stacked: false, image: stack.fallback)
+                shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
             }
         } else {
-            shown = ShapeStackPreview.Display(stacked: false, image: canvas.previewImage)
+            shown = ArtworkStackPreview.Display(stacked: false, image: canvas.previewImage)
         }
         if canvas.previewImage !== shown.image { canvas.previewImage = shown.image }
         overlay.stacked = shown.stacked

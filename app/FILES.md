@@ -197,7 +197,7 @@ Detail belongs in the source file's own header comment.
 - `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
 - `EditorViewController+ShapeReopen.swift` — a shape layer's other doors: a Shape tool's double-click on its box, Layer ▸ Edit Shape and the row menu's Edit Shape.
-- `ShapeStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` as one `DocumentPreviewChain` stage.
+- `ArtworkStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` as one `DocumentPreviewChain` stage.
 - `DocumentPreviewChain.swift` — a would-be document's preview: main-planned stages run on the preview worker (reservation and payload lease each), then its display.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.

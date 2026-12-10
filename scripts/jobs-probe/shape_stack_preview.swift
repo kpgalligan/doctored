@@ -1,7 +1,7 @@
 import AppKit
 
 // A shape in flight in its place in the stack, and its re-edit box clear of its own paint
-// (ShapeStackPreview.swift, EditorViewController+Shapes.swift, ShapeToolPreview.chromeQuad), run
+// (ArtworkStackPreview.swift, EditorViewController+Shapes.swift, ShapeToolPreview.chromeQuad), run
 // off screen:
 //
 // "shape stacked preview": at 8 and 16 bits, at 32-bit float and in CMYK 8, under a Normal and a

@@ -392,7 +392,7 @@ enum NativeArtwork {
 /// `nativeArtwork` in its two halves: `RasterDocument.nativeArtworkPlan` is the main-thread half
 /// (the description fitted, inked and placed, its drawing captured and evaluated, its metadata
 /// leased) and `run` the worker half (the render and the publication), so a preview runs the very
-/// render a commit runs (ShapeStackPreview.swift). Value-only: the source handle, the evaluation,
+/// render a commit runs (ArtworkStackPreview.swift). Value-only: the source handle, the evaluation,
 /// the JSON, the profile, the leases and the slot.
 struct NativeArtworkPlan {
     /// What the render publishes into: an RGB-shaped document with its profile, or a CMYK
