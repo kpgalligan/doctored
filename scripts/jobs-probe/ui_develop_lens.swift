@@ -144,11 +144,11 @@ func verifyDevelopLensLine() throws {
                     throw ProbeFailure(description: "\(tag) the window has no lens row")
                 }
                 try require(row.isEnabled && box.isEnabled && box.state == .on,
-                            "\(tag) Enable Profile Corrections is enabled and on")
+                            "\(tag) Enable profile corrections is enabled and on")
                 on = lensDevelopBytes(develop)
                 try require(on != nil, "\(tag) the window shows a preview")
                 box.state = .off
-                try uiSend(box, "\(tag) untick Enable Profile Corrections")
+                try uiSend(box, "\(tag) untick Enable profile corrections")
                 try require(!develop.previewIsReady, "\(tag) the untick starts a development")
             },
             lensDevelopStep("the uncorrected preview; tick") { develop, _ in
@@ -158,7 +158,7 @@ func verifyDevelopLensLine() throws {
                     throw ProbeFailure(description: "\(tag) the lens checkbox went away")
                 }
                 box.state = .on
-                try uiSend(box, "\(tag) tick Enable Profile Corrections")
+                try uiSend(box, "\(tag) tick Enable profile corrections")
                 try require(!develop.previewIsReady, "\(tag) the tick starts a development")
             },
             lensDevelopStep("the corrected preview; the Local Masks tab") { develop, card in
@@ -226,7 +226,7 @@ func verifyDevelopLensLine() throws {
     try require(document.doc === source && document.undoManager?.canUndo != true,
                 "\(tag) one undo restores the development")
     print("PASS: develop lens line — on camera.NEF Redevelop RAW's line reads \"\(line)\" with "
-        + "Enable Profile Corrections enabled and on; unticking changes the preview and ticking "
+        + "Enable profile corrections enabled and on; unticking changes the preview and ticking "
         + "changes it back; a radial over the centre with Exposure +1 is one recorded "
         + "edit_raw_development step whose top and bottom 8% strips stay within \(worst) code of the "
         + "development and whose centre is brighter, one undo (58f5cc9c, b7114688)")

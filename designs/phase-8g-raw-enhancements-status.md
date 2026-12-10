@@ -201,7 +201,10 @@ code over 577.5 M components; native masters exact over 192.5 M components; mask
   cancel-and-defer: 100 %, divisor 1, geometry, a vignette reference, camera locals, a colour sample, a remap, an
   unmemoized generated mask, a camera setting with no pick of its key. A proxy side's histogram and Clipping read its
   samples ("preview sample, 1 pixel in d²"); its endpoint counts wait for the rest. Held on the issue: H1 Texture
-  moves, H2 a local Sharpness below 0 and H3 camera settings stay exact. Open: the import card (phase 2) and a
+  moves, H2 a local Sharpness below 0 and H3 camera settings stay exact. Phase 2 (the import card, File ▸ Open and
+  Place, `RawDevelopPreviewSession`) reads the same `admits`, `recipeRuns` and `holds`; its exact develop picks its
+  base through `RetainedRawDecoder.develop`'s `onBase` (after Lensfun, before the vignette); a proxy runs
+  `RawDevelopProxy.developed` and never sets a side; the import card has no locals and cancels no develop. Open: a
   quiet-machine Release timing of both cards.
 - `DONE` — the 32-bit float (linear) RAW development, generated and Sky locals, the Develop Filter and its masks and syncing locals across pictures (Decisions above).
 - `DROPPED` (2026-10-30) — expanded ProRes cross-decoder comparison (from 8F): retained host sources were removed 2026-10-10 and frames land as plain pixels, so decoder agreement has no user-visible effect.

@@ -159,7 +159,7 @@ struct RawCapabilities: Equatable, Codable {
 
 extension RawCapabilities {
     /// Where a NEW development starts: the file's as-shot values with
-    /// Enable Profile Corrections on whenever the file carries a lens profile,
+    /// Enable profile corrections on whenever the file carries a lens profile,
     /// as a photo editor's Develop starts. `defaults` stays the decoder's own
     /// as-shot record, which saved recipes and decoder migration compare
     /// against; only the starting point changes.
@@ -185,7 +185,7 @@ struct RawProbe {
     /// which file they are developing when three are queued behind it.
     let cameraModel: String?
     /// The lens the file names ("Canon RF 24-105mm F4 L IS USM") or nil —
-    /// the Develop window's line under Enable Profile Corrections.
+    /// the Develop window's line under Enable profile corrections.
     let lensModel: String?
     let capabilities: RawCapabilities
     /// The bundled Lensfun database's automatic match (v1-lensfun), asked only when the decoder

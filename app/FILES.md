@@ -591,7 +591,7 @@ Detail belongs in the source file's own header comment.
 - `RawPresence.swift` — Develop Texture, Clarity and Dehaze: the Presence kernels on the finished 16-bit or 32-bit float development, just before grain.
 - `RawLocalRecipe.swift` — recipe 3 camera-relative baseline, qualified moiré, profile-aware vignette and up to 16 ordered locals, at most four camera variants.
 - `RawDevelopWindowController+Locals.swift` / `RawLocalDevelopSession.swift` / `RawLocalGestureView.swift` — retained Develop locals, native overlay, brush footprint, Fit/100%/pan source gestures.
-- `RawDevelopProxy.swift` — the Redevelop card's preview while a control moves: eligibility, the kept Fit pick, scaled operations and recipe, the proxy development.
+- `RawDevelopProxy.swift` — the Redevelop and import cards' preview while a control moves: shared eligibility, the kept Fit pick, scaled operations and recipe, the proxy development.
 - `RawLocalControls.swift` / `RawEnhancementControls.swift` — the Develop local and enhancement controls.
 - `RawLocalRange.swift` — a RAW local's luminance/colour range: model, operation JSON parse/emit, validation, the core settings form.
 - `RawLocalGenerated.swift` — a RAW local's Vision-generated coverage (subject, people): the kind, the base-development adapter, the refusal and the session's drop rule.

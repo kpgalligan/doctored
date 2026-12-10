@@ -216,9 +216,9 @@ final class RawLocalDevelopSession {
         }
         let held = next.flatMap { next in heldValues.map { RawDevelopProxy.holds($0, next) } } ?? true
         heldValues = next
-        var proxy = moving && !redisplay && !viewport.nativeDetail && divisor > 1
-            && savedBefore != nil && !held
-        if proxy, let key, proxyBase?.key == key {
+        var proxy = RawDevelopProxy.admits(moving: moving, redisplay: redisplay, viewport: viewport,
+            divisor: divisor, before: savedBefore != nil, held: held, key: key, kept: proxyBase?.key)
+        if proxy, let key {
             proxy = RawDevelopProxy.runs(captured: captured, settings: settings,
                 operations: operations, key: key, cache: cache)
         } else { proxy = false }

@@ -117,7 +117,8 @@ extension RawDevelopWindowController {
             workflowSession = session
             session.onFrame = { [weak panel] frame in panel?.present(frame) }
             session.onStatus = { [weak self, weak panel] status, ready in
-                panel?.setStatus(status, ready: ready, updating: self?.workflowSession?.isUpdating == true)
+                panel?.setStatus(status, ready: ready, updating: self?.workflowSession?.isUpdating == true,
+                                 proxy: self?.workflowSession?.showsProxy == true)
                 self?.previewIsReady = ready
                 self?.applyButton?.isEnabled = ready
             }
@@ -186,7 +187,7 @@ extension RawDevelopWindowController {
                 && (requested.recipe.values.temperature != descriptor.recipe.values.temperature
                     || requested.recipe.values.tint != descriptor.recipe.values.tint)
             session.request(descriptor: requested, whiteBalanceChanged: whiteBalanceChanged,
-                viewport: panel.currentViewport())
+                viewport: panel.currentViewport(), moving: controlMoving)
         } catch {
             panel.setStatus(error.localizedDescription, ready: false)
             previewIsReady = false

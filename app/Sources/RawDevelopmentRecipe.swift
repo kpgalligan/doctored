@@ -51,7 +51,7 @@ struct RawDevelopmentRecipe: Codable, Equatable {
     var vignetteReference: RawVignetteReference?
     /// The bundled Lensfun profile matched at the first development when the decoder carries no
     /// lens profile (v1-lensfun); absent otherwise, so a recipe without one encodes exactly as
-    /// before. Enable Profile Corrections applies it (`lensfunApplies`); the decoder's own profile,
+    /// before. Enable profile corrections applies it (`lensfunApplies`); the decoder's own profile,
     /// when there is one, always wins, and the two are never both applied.
     var lensProfile: RawLensfunProfile?
 
@@ -556,8 +556,14 @@ enum RetainedRawDecoder {
         }
     }
 
+    /// `onBase` gets the base development (the camera render, Lensfun-corrected when
+    /// `lensfunApplies`; the stage `RawLocalEvaluation.baseDevelopment` makes) and `effective`,
+    /// once, just before the vignette stage; never with `cameraOnly`; nil changes nothing. The
+    /// import card's exact develop picks its Develop proxy base from it (`RawDevelopProxy`).
     static func develop(url: URL, descriptor: RawSourceDescriptor, maximumScratch: UInt64 = UInt64.max,
-                        whiteBalanceChanged: Bool = false, cameraOnly: Bool = false) throws -> (RasterDocument, RawSourceDescriptor) {
+                        whiteBalanceChanged: Bool = false, cameraOnly: Bool = false,
+                        onBase: ((RasterDocument, RawSourceDescriptor) -> Void)? = nil) throws
+        -> (RasterDocument, RawSourceDescriptor) {
         guard cameraOnly || descriptor.recipe.enhancements?.locals.isEmpty != false else {
             throw DoctoredCoreError(message: "Local RAW development requires its retained native mask resources.")
         }
@@ -639,6 +645,7 @@ enum RetainedRawDecoder {
             if descriptor.recipe.lensfunApplies {
                 developed = try developed.applyingRawLensfun(descriptor.recipe.lensProfile)
             }
+            onBase?(developed, effective)
             if let vignette = descriptor.recipe.enhancements?.vignette, vignette.edgeExposure != 0 {
                 developed = try developed.developLocals(variants: [], masks: [], settings: "[]",
                     vignette: vignette.coreJSON(width: width, height: height,

@@ -571,6 +571,9 @@ do {
         // The Develop preview while a control moves (ui_develop_proxy.swift).
         ("develop proxy presence", verifyDevelopProxyPresence),
         ("develop proxy local", verifyDevelopProxyLocal),
+        // The import card's proxy and the card's checkbox labels (ui_develop_import_proxy.swift).
+        ("develop import proxy", verifyDevelopImportProxy),
+        ("develop checkbox text", verifyDevelopCheckboxText),
         // The 32-bit float RAW development's opacity rule on hand-made buffers.
         ("raw float alpha rule", verifyRawFloatAlphaRule),
         ("develop lens line", verifyDevelopLensLine),

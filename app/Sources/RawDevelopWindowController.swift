@@ -358,7 +358,7 @@ final class RawDevelopWindowController: NSObject {
         // The decoder's own lens profile (distortion, chromatic aberration,
         // vignetting), on by default when the file carries one.
         let lens = cardCheckboxRow(
-            label: "Lens profile:", title: "Enable Profile Corrections",
+            label: "Lens profile:", title: "Enable profile corrections",
             on: values.lensCorrection
         ) { [weak self] on in
             self?.values.lensCorrection = on
@@ -422,13 +422,13 @@ final class RawDevelopWindowController: NSObject {
         return card
     }
 
-    /// The Lensfun profile Enable Profile Corrections switches (v1-lensfun): the recipe's, matched
+    /// The Lensfun profile Enable profile corrections switches (v1-lensfun): the recipe's, matched
     /// at its first development when the decoder carries no lens profile.
     var lensfunProfile: RawLensfunProfile? {
         probe.capabilities.lensCorrection ? nil : descriptor?.recipe.lensProfile
     }
 
-    /// The line under Enable Profile Corrections: which lens the file names,
+    /// The line under Enable profile corrections: which lens the file names,
     /// and whether its profile is what the switch applies.
     private func lensProfileLine() -> NSView {
         let lens = probe.lensModel ?? "not recorded"

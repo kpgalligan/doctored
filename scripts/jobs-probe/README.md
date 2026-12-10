@@ -1367,6 +1367,19 @@ moving is a proxy within a code of the release's exact frame, Feather moving is
 one; Camera EV, Feather over it and Sharpness −40 stay exact; a Subject with no
 memo throws `RawDevelopProxy.Unavailable` and is never a proxy).
 
+Two on File ▸ Open's Develop card (`ui_develop_import_proxy.swift`, through
+`RawDevelopWindowController.runImport` and its `RawDevelopPreviewSession`, with
+private copies of the proxy helpers): "develop import proxy" on `proxy.dng` (an
+Edge exposure drag lands a pick-size proxy within a code of the release's exact
+frame; Clarity, Grain and Clarity after Exposure moving land proxies, undimmed,
+Open off, with the preview-sample strings and no exact develop; each release
+develops exactly once; Texture, Exposure and a move at 100% stay exact; Open
+returns the card's settings, and its last after side equals their direct
+`RetainedRawDecoder.develop`) and "develop checkbox text" on `develop.dng` (the
+lens checkbox reads "Enable profile corrections", "Visualize HDR" keeps its
+acronym, and every titled checkbox in the card is sentence style, by a private
+copy of `sheet_text_case.swift`'s rule).
+
 Three cases on File ▸ Automate ▸ Batch… (`batch_card.swift`), each on a saved
 empty action, with `.last-batch` (the window's last run, in `DR_ACTIONS_DIR`)
 seeded as raw JSON and removed before and after: "batch card fit" (with no
@@ -1422,7 +1435,7 @@ and MCP `set_view` takes 20.
 "develop lens line" (`ui_develop_lens.swift`, 58f5cc9c, b7114688) runs last,
 on `camera/camera.NEF` from `DR_JOBS_PROBE_FIXTURES` (no decoder lens profile,
 a Lensfun match), with its own copies of the Develop helpers. In Redevelop RAW
-the line under Enable Profile Corrections reads "corrected by the Lensfun
+the line under Enable profile corrections reads "corrected by the Lensfun
 profile <lens> (Lensfun database v0.3.4)" with the checkbox enabled and on;
 unticking it changes the preview and ticking it changes it back. A radial over
 the centre (radius 12% of the frame) with Exposure +1 and Apply is one recorded

@@ -26,7 +26,7 @@ final class RawSourceGeometryControls: NSObject, NSTextFieldDelegate {
         let basis = geometry?.referenceSize.map { "the saved \($0[0])×\($0[1]) reference" }
             ?? "the whole photo"
         // Wrapped at the sidebar's width: as one line it ran past the column and was cut off.
-        let note = NSTextField(wrappingLabelWithString: "Enable Profile Corrections applies a "
+        let note = NSTextField(wrappingLabelWithString: "Enable profile corrections applies a "
             + "lens profile automatically; these fields set one by hand. The optical centre is "
             + "measured on \(basis).")
         note.font = DS.sans(11)

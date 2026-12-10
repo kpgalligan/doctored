@@ -15,7 +15,12 @@ import AppKit
 // detail displays one source pixel per backing pixel, including Retina. One shared `WorkerTask`
 // runs at a time, requests coalesce and generations reject stale results. Closing a modal clears display/master references; a cancelled
 // window's task owner remains until its mailbox is consumed and the worker slot released. Do not
-// add a second full decode reservation to the current worker's admission.
+// add a second full decode reservation to the current worker's admission. While a control moves
+// at Fit, a camera session's eligible request develops on the Fit-size pick of its last exact
+// base instead (`RawDevelopProxy.swift`, the import card's phase 2): only an exact develop picks,
+// through `RetainedRawDecoder.develop`'s `onBase`; a proxy never sets a side, so its frame is
+// never Apply's and the release develops exactly; and neither kind cancels a develop, because a
+// camera decode cannot be cancelled.
 
 /// One native master and its whole-image readout. Viewport changes never
 /// re-develop RAW or count a downsampled display as the image's histogram.
@@ -240,11 +245,27 @@ final class RawDevelopPreviewSession {
         let descriptor: RawSourceDescriptor?
         let whiteBalanceChanged: Bool
         let viewport: RawDevelopViewport
+        /// The whole proxy eligibility, decided in `request` (`RawDevelopProxy`).
+        let proxy: Bool
+        /// `RawLocalEvaluation.baseKey` of the descriptor; nil without a camera, or when it
+        /// cannot be made.
+        let key: String?
+
+        /// This request as an exact one.
+        var exact: Request {
+            Request(generation: generation, descriptor: descriptor,
+                whiteBalanceChanged: whiteBalanceChanged, viewport: viewport, proxy: false, key: key)
+        }
     }
     private struct ResultValue {
         let before: RawDevelopInspectionSource
         let after: RawDevelopInspectionSource
         let frame: RawDevelopPreviewFrame
+        /// The pick an exact job made of its after side's base development, under the
+        /// request's key.
+        let kept: RawDevelopProxy.Base?
+        /// A proxy job's result: shown, never kept as a side.
+        let proxy: Bool
     }
     private struct Camera {
         let probe: RawProbe
@@ -267,6 +288,21 @@ final class RawDevelopPreviewSession {
     private var deadline = Date.distantPast
     private var closed = false
     private let payload: PrecisionEditPayload
+    /// The kept pick of the last exact base development (`RawDevelopProxy`).
+    private var proxyBase: RawDevelopProxy.Base?
+    /// The last camera request's `RawDevelopProxy.heldValues`; nil before one.
+    private var heldValues: [String: Double]?
+    /// The active job runs as a proxy.
+    private var activeProxy = false
+    /// The active camera job's control: an exact job's pick and a proxy's stages run under it.
+    private var control: RasterJobControl?
+    /// The frame on screen is a proxy's.
+    private(set) var showsProxy = false
+    /// Non-proxy jobs started with no known after side, and proxy jobs started, for the probes.
+    private(set) var exactDevelops = 0
+    private(set) var proxyDevelops = 0
+    /// The newest request is a proxy.
+    var requestsProxy: Bool { (pending ?? active)?.proxy == true }
 
     // Main-thread-only parking. The timer callback can be weak without losing
     // an in-flight WorkerTask when a modal controller closes.
@@ -306,17 +342,37 @@ final class RawDevelopPreviewSession {
         payload = try PrecisionEditPayload.admitted(bytes: 256 * 1024)
     }
 
+    /// `moving`: a control is being dragged (`RawDevelopWindowController.controlMoving`). Such a
+    /// request of a camera session develops on the kept pick (a proxy) when `RawDevelopProxy`'s
+    /// rules allow it, all decided here; a proxy throttles on a pending proxy's deadline. Every
+    /// other request is the exact one and waits 0.12 s after the last change. Neither cancels
+    /// the active job.
     func request(descriptor: RawSourceDescriptor? = nil, whiteBalanceChanged: Bool = false,
-                 viewport: RawDevelopViewport) {
+                 viewport: RawDevelopViewport, moving: Bool = false) {
         assert(Thread.isMainThread)
         guard !closed else { return }
-        generation &+= 1
-        pending = Request(generation: generation, descriptor: descriptor,
-            whiteBalanceChanged: whiteBalanceChanged, viewport: viewport)
         if afterDescriptor != descriptor { after = nil }
-        deadline = Date().addingTimeInterval(0.12)
         // Both sides kept: the request only draws them again for the new view.
-        onStatus?(before != nil && after != nil ? Self.redisplayStatus : Self.developingStatus, false)
+        let redisplay = before != nil && after != nil
+        var key: String?
+        var proxy = false
+        if camera != nil, let descriptor {
+            key = try? RawLocalEvaluation.baseKey(descriptor)
+            let next = RawDevelopProxy.heldValues(recipe: descriptor.recipe, operations: [], nodes: [])
+            let held = heldValues.map { RawDevelopProxy.holds($0, next) } ?? true
+            heldValues = next
+            proxy = RawDevelopProxy.admits(moving: moving, redisplay: redisplay, viewport: viewport,
+                divisor: proxyBase?.divisor ?? 1, before: before != nil, held: held, key: key,
+                kept: proxyBase?.key) && RawDevelopProxy.recipeRuns(descriptor.recipe)
+        }
+        generation &+= 1
+        let throttled = proxy && pending?.proxy == true
+        pending = Request(generation: generation, descriptor: descriptor,
+            whiteBalanceChanged: whiteBalanceChanged, viewport: viewport, proxy: proxy, key: key)
+        if !throttled { deadline = Date().addingTimeInterval(0.12) }
+        if !proxy { showsProxy = false }
+        onStatus?(redisplay ? Self.redisplayStatus
+            : proxy && showsProxy ? RawDevelopProxy.status : Self.developingStatus, false)
         keepPolling()
     }
 
@@ -328,6 +384,10 @@ final class RawDevelopPreviewSession {
         onStatus = nil
         before = nil
         after = nil
+        control?.cancel()
+        proxyBase = nil
+        heldValues = nil
+        showsProxy = false
         if task == nil { stopPolling() }
     }
 
@@ -346,25 +406,57 @@ final class RawDevelopPreviewSession {
         Self.activeSessions.removeValue(forKey: id)
     }
 
+    /// A proxy job's failure, handled before and never by the exact path. A cancel does nothing;
+    /// anything else drops the pick, so later moving requests develop exactly until an exact
+    /// develop keeps one, and the newest request develops again exactly.
+    private func proxyFailed(_ error: Error, request: Request?) {
+        guard !(error is JobCancelled) else { return }
+        proxyBase = nil
+        showsProxy = false
+        guard let request, request.generation == generation else { return }
+        pending = request.exact
+        deadline = Date().addingTimeInterval(0.12)
+        onStatus?(Self.developingStatus, false)
+    }
+
     private func poll() {
         if let task, let result = task.take() {
             self.task = nil
+            control = nil
             let request = active
             active = nil
+            let ranProxy = activeProxy
+            activeProxy = false
             if !closed {
                 switch result {
                 case .success(let value):
-                    before = value.before
-                    if request?.generation == generation {
-                        after = value.after
-                        afterDescriptor = request?.descriptor
-                        onFrame?(value.frame)
-                        onStatus?(request?.descriptor?.recipe.isLinearFloat == true
-                            ? "32-bit float preview ready"
-                            : "Native 16-bit preview ready", true)
+                    if let kept = value.kept { proxyBase = kept }
+                    if value.proxy {
+                        // Shown while it is the newest request or only another proxy waits behind
+                        // it (the control is still moving). It sets no side, so the release
+                        // develops exactly.
+                        if request?.generation == generation || pending?.proxy == true {
+                            showsProxy = true
+                            onFrame?(value.frame)
+                            onStatus?(RawDevelopProxy.status, false)
+                        }
+                    } else {
+                        before = value.before
+                        if request?.generation == generation {
+                            after = value.after
+                            afterDescriptor = request?.descriptor
+                            showsProxy = false
+                            onFrame?(value.frame)
+                            onStatus?(request?.descriptor?.recipe.isLinearFloat == true
+                                ? "32-bit float preview ready"
+                                : "Native 16-bit preview ready", true)
+                        }
                     }
+                case .failure(let error) where ranProxy:
+                    proxyFailed(error, request: request)
                 case .failure(let error):
                     if request?.generation == generation {
+                        showsProxy = false
                         onStatus?(error.localizedDescription, false)
                     }
                 }
@@ -381,6 +473,7 @@ final class RawDevelopPreviewSession {
         pending = nil
         do {
             let scratch: UInt64
+            let control: RasterJobControl?
             if let camera, after == nil {
                 // A float development is charged at the float decode
                 // figure plus 24 B/px for its inspection copies.
@@ -388,10 +481,24 @@ final class RawDevelopPreviewSession {
                     || camera.descriptor.recipe.isLinearFloat
                 let width = Int(camera.probe.pixelSize.width)
                 let height = Int(camera.probe.pixelSize.height)
-                scratch = try PrecisionDocumentDescriptor.sum(
+                var figure = try PrecisionDocumentDescriptor.sum(
                     RawSourceWork.scratch(width: width, height: height,
                         encoded: UInt64(camera.snapshot.bytes.count), float: float),
                     float ? UInt64(width) * UInt64(height) * 24 : 0)
+                // An exact job keeps a pick of its base beside the job, and a proxy job reads
+                // one: an accounted owner at the Fit pick's size (`RawDevelopProxy.keptBytes`).
+                // A proxy job is admitted at the exact develop's whole figure.
+                let divisor = RawDevelopProxy.divisor(width: width, height: height)
+                if divisor > 1 {
+                    let size = RawDevelopProxy.size(width: width, height: height, divisor: divisor)
+                    figure = try PrecisionDocumentDescriptor.sum(figure, RawDevelopProxy.keptBytes(
+                        width: size.width, height: size.height, locals: 0, float: float))
+                }
+                scratch = figure
+                // Without a control (none made, or its limit refused) nothing picks and nothing
+                // proxies: the exact develop runs as it always did.
+                let made = try? RasterJobControl()
+                control = made?.setScratchLimit(scratch) == true ? made : nil
             } else {
                 // #4: a viewport-only frame of known sides draws each f32
                 // side's extended image on a screen with headroom or with
@@ -404,6 +511,7 @@ final class RawDevelopPreviewSession {
                     $0 + RawDevelopPreviewFrame.extendedOutputPixels($1, viewport: request.viewport)
                 }
                 scratch = 48 * 1024 * 1024 + Self.extendedFramePerPixel * pixels
+                control = nil
             }
             _ = try RasterResources.shared.admit(scratch: scratch)
             let camera = self.camera
@@ -412,15 +520,40 @@ final class RawDevelopPreviewSession {
             let initialBefore = self.initialBefore
             let fixedAfter = self.fixedAfter
             let payload = self.payload
-            active = request
+            // A proxy request runs as one only on a kept pick of its camera key, beside a known
+            // before side, under a control; otherwise it develops exactly.
+            let proxyBase = request.proxy && knownBefore != nil && control != nil
+                && self.proxyBase?.key == request.key ? self.proxyBase : nil
+            let ran = proxyBase == nil ? request.exact : request
+            active = ran
+            activeProxy = proxyBase != nil
+            self.control = control
+            if proxyBase != nil { proxyDevelops += 1 } else if knownAfter == nil { exactDevelops += 1 }
             task = try WorkerTask(scratchEstimate: scratch) {
                 try withExtendedLifetime(payload) {
+                    if let proxyBase, let control {
+                        return try Self.proxyFrame(request: ran, base: proxyBase,
+                            before: knownBefore, scratch: scratch, control: control)
+                    }
+                    // The one place this session picks: of the base development the after side's
+                    // develop makes, under the request's camera key. A failed pick leaves no
+                    // proxy, never a failed frame.
+                    var kept: RawDevelopProxy.Base?
+                    let picking: (RasterDocument, RawSourceDescriptor) -> Void = { base, effective in
+                        guard let key = ran.key, let control else { return }
+                        let divisor = RawDevelopProxy.divisor(width: base.width, height: base.height)
+                        guard divisor > 1 else { return }
+                        kept = try? RawDevelopProxy.pick(
+                            (base, RawLocalEvaluation.cameraDescriptor(effective)), key: key,
+                            divisor: divisor, control: control)
+                    }
                     let before: RawDevelopInspectionSource
                     if let knownBefore { before = knownBefore }
                     else if let initialBefore { before = try RawDevelopInspectionSource(initialBefore) }
                     else if let camera {
                         let developed = try RetainedRawDecoder.develop(url: camera.snapshot.url,
-                            descriptor: camera.descriptor, maximumScratch: scratch)
+                            descriptor: camera.descriptor, maximumScratch: scratch,
+                            onBase: ran.descriptor == camera.descriptor ? picking : nil)
                         guard let image = developed.0.precision?.layerSource(0) else {
                             throw DoctoredCoreError(message: "The RAW before image has no native samples.")
                         }
@@ -430,26 +563,52 @@ final class RawDevelopPreviewSession {
                     let after: RawDevelopInspectionSource
                     if let knownAfter { after = knownAfter }
                     else if let fixedAfter { after = try RawDevelopInspectionSource(fixedAfter) }
-                    else if let camera, let descriptor = request.descriptor {
+                    else if let camera, let descriptor = ran.descriptor {
                         if descriptor == camera.descriptor { after = before }
                         else {
                             let developed = try RetainedRawDecoder.develop(url: camera.snapshot.url,
                                 descriptor: descriptor, maximumScratch: scratch,
-                                whiteBalanceChanged: request.whiteBalanceChanged)
+                                whiteBalanceChanged: ran.whiteBalanceChanged, onBase: picking)
                             guard let image = developed.0.precision?.layerSource(0) else {
                                 throw DoctoredCoreError(message: "The RAW after image has no native samples.")
                             }
                             after = try RawDevelopInspectionSource(image)
                         }
                     } else { throw DoctoredCoreError(message: "The RAW development request is unavailable.") }
-                    let frame = try RawDevelopPreviewFrame(before: before, after: after, viewport: request.viewport)
-                    return ResultValue(before: before, after: after, frame: frame)
+                    let frame = try RawDevelopPreviewFrame(before: before, after: after, viewport: ran.viewport)
+                    return ResultValue(before: before, after: after, frame: frame, kept: kept, proxy: false)
                 }
             }
         } catch {
             active = nil
+            activeProxy = false
+            self.control = nil
+            showsProxy = false
             onStatus?(error.localizedDescription, false)
             stopPolling()
         }
+    }
+
+    /// Worker thread. A proxy job: the request developed on the kept pick
+    /// (`RawDevelopProxy.developed`), its after side read at the pick's divisor, beside the known
+    /// before side. The Redevelop card's twin is `RawLocalDevelopSession.proxyFrame`.
+    private static func proxyFrame(request: Request, base: RawDevelopProxy.Base,
+                                   before: RawDevelopInspectionSource?, scratch: UInt64,
+                                   control: RasterJobControl) throws -> ResultValue {
+        guard let before, let descriptor = request.descriptor else {
+            throw RawDevelopProxy.Unavailable(errorDescription: "The development is not inspected yet.")
+        }
+        let image = try control.withChildOperation(from: 0, to: 0.8) {
+            try RawDevelopProxy.developed(descriptor, on: base, maximumScratch: scratch, control: $0)
+        }
+        let after = try control.withChildOperation(from: 0.8, to: 0.85) {
+            try RawDevelopInspectionSource(image, control: $0, proxyDivisor: base.divisor)
+        }
+        let frame = try control.withChildOperation(from: 0.85, to: 1) {
+            try RawDevelopPreviewFrame(before: before, after: after, viewport: request.viewport,
+                                       control: $0)
+        }
+        guard !control.isCancelled else { throw JobCancelled() }
+        return ResultValue(before: before, after: after, frame: frame, kept: nil, proxy: true)
     }
 }

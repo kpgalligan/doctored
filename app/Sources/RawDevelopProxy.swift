@@ -1,16 +1,20 @@
 import AppKit
 
-// The Redevelop card's preview while a control moves (#251, phase 1). While a slider is dragged
-// at Fit, `RawLocalDevelopSession` develops the request on the Fit-size pick of the last exact
-// base development and shows that proxy; the release develops exactly. Apply,
-// `edit_raw_development`, `inspect_raw_development` and the saved recipe only ever read exact
-// results, and the frame at rest is always the exact one.
+// The Develop cards' preview while a control moves (#251). While a slider is dragged at Fit, the
+// Redevelop card's `RawLocalDevelopSession` (phase 1) and the import card's
+// `RawDevelopPreviewSession` (File ▸ Open of a camera file, and Place; phase 2) develop the
+// request on the Fit-size pick of the last exact base development and show that proxy; the
+// release develops exactly. Both read the same rules here (`admits`, `recipeRuns`, `holds`), so
+// one answer changes both. Apply, `edit_raw_development`, `inspect_raw_development` and the saved
+// recipe only ever read exact results, and the frame at rest is always the exact one.
 //
 // The pick is the core's Fit rule (`RasterPrecisionImage.developPick`, `develop_inspect.rs`'s
 // `cell_span` centre of each cell), so a pointwise development of it shown at divisor 1 is the
 // exact Fit frame's own sample points. Only an exact develop makes a pick, from the base it
 // developed (or the saved master when that is the base), kept under its camera key; a proxy
-// needs the request's key to equal it and never decodes. At proxy every source-pixel length is
+// needs the request's key to equal it and never decodes. The import card's exact develop hands
+// its base to the pick through `RetainedRawDecoder.develop`'s `onBase`, and a proxy there runs
+// `developed`; that card has no locals and cancels no develop. At proxy every source-pixel length is
 // divided by the divisor and every source position is mapped onto the pick (`position`); a
 // local's Sharpness and Noise Reduction are left out (fixed target-pixel radii), grain runs at
 // size / divisor (floor 0.5), Presence scales itself with the plane. What runs exact instead:
@@ -162,15 +166,29 @@ enum RawDevelopProxy {
         return found
     }
 
+    /// The recipe half of every card's rule: no explicit geometry, no vignette reference.
+    static func recipeRuns(_ recipe: RawDevelopmentRecipe) -> Bool {
+        recipe.sourceGeometry == nil && recipe.vignetteReference == nil
+    }
+
+    /// The gates both cards read: moving, not a redisplay, Fit, divisor > 1, a before side known,
+    /// no held move (`holds`: H1, H2), and `key != nil && key == kept` (H3: a camera setting whose
+    /// key has no kept pick stays exact).
+    static func admits(moving: Bool, redisplay: Bool, viewport: RawDevelopViewport, divisor: Int,
+                       before: Bool, held: Bool, key: String?, kept: String?) -> Bool {
+        moving && !redisplay && !viewport.nativeDetail && divisor > 1 && before && !held
+            && key != nil && key == kept
+    }
+
     /// Main thread, cheap: whether a proxy can develop this request without the camera file.
     /// False on any throw, on a remap, on a resulting local with Camera EV, its own white balance
-    /// or a colour sample, on explicit geometry or a vignette reference, and on a generated mask
-    /// with no memo for `key`. The operations are replayed onto the captured nodes as `applying`
-    /// replays them, masks aside.
+    /// or a colour sample, on a recipe `recipeRuns` refuses, and on a generated mask with no memo
+    /// for `key`. The operations are replayed onto the captured nodes as `applying` replays them,
+    /// masks aside.
     static func runs(captured: RawLocalState, settings: RawDevelopSettings,
                      operations: [[String: Any]], key: String, cache: RawLocalVariantCache) -> Bool {
         guard let recipe = try? captured.descriptor.recipe.updating(settings),
-              recipe.sourceGeometry == nil, recipe.vignetteReference == nil else { return false }
+              recipeRuns(recipe) else { return false }
         var nodes = captured.nodes
         do {
             for operation in operations {
@@ -219,6 +237,25 @@ enum RawDevelopProxy {
         let picked = try control.withChildOperation { try master.developPick(divisor: divisor, control: $0) }
         let document = try control.withChildOperation { try RasterDocument.plainSource(picked, control: $0) }
         return Base(key: key, divisor: divisor, document: document, descriptor: base.1)
+    }
+
+    /// Worker thread. `requested` developed on `base`'s pick, never decoding: `RawLocalEvaluation
+    /// .developStages(snapshot: nil, previous: base.descriptor, previousSource: nil, layer: 0,
+    /// masks: [], cache: RawLocalVariantCache(), base: (base.document, base.descriptor))` on
+    /// `recipe(requested.recipe, divisor: base.divisor)`; layer 0 of `final`, else `Unavailable`.
+    /// The import card's proxy (`RawDevelopPreviewSession`).
+    static func developed(_ requested: RawSourceDescriptor, on base: Base, maximumScratch: UInt64,
+                          control: RasterJobControl) throws -> RasterPrecisionImage {
+        var request = requested
+        request.recipe = recipe(requested.recipe, divisor: base.divisor)
+        let developed = try RawLocalEvaluation.developStages(snapshot: nil, requested: request,
+            previous: base.descriptor, previousSource: nil, layer: 0, masks: [],
+            cache: RawLocalVariantCache(), maximumScratch: maximumScratch, control: control,
+            base: (base.document, base.descriptor))
+        guard let image = developed.final.precision?.layerSource(0) else {
+            throw Unavailable(errorDescription: "The preview development has no native samples.")
+        }
+        return image
     }
 
     /// The bytes a session keeps between proxies at a `width` × `height` pick: the pick (8 B/px,
