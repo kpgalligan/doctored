@@ -4,8 +4,8 @@
 //! entries of `style_cache` and the typed ones of `precision_style_cache`), a
 //! byte mask's derived (feathered) and aligned planes (`doc_mask`), the LUT
 //! memo's parsed tables (`adjust_lut`), and a Layers panel scrub's planes
-//! (`doc_scrub`: the composite below the scrubbed unit and an adjustment's
-//! targets).
+//! (`doc_scrub`'s and `precision_scrub`'s: the composite below the scrubbed
+//! unit and an adjustment's targets).
 //!
 //! **Ownership.** The registry holds the one strong reference to each payload;
 //! the cache that made it holds a [`Ticket`] (a `Weak` of the payload and a

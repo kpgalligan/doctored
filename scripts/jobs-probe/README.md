@@ -2265,6 +2265,17 @@ commit from rest to open no cache (`liveScrubsOpened` unchanged) in one step, a 
 and three non-ended `scrubFill` ticks on it to count (1, 0, 2); after every tick the retained
 byte projection equals the bytes of a fresh `render()`.
 
+`layers_panel_typed_scrub_cache.swift`'s "layers panel typed scrub cache" requires, on the 64 × 48
+RGB 16 and RGB 32 documents (`colourModeRows`) with a Classic gradient map
+(`add_adjustment_layer`) above the photo, three non-ended `scrubOpacity` ticks on the map to
+render through the drag session's `RasterPrecisionScrubCache` with counts (1, 1, n) after tick n
+(the plane below and the map's targets built once, then reused), each tick's fresh
+`canvas.previewImage` bytes to equal the preview of a `PreparedDocumentEdit` of the document the
+drag builds (no cache), the ended tick to release the session and its preview with one "Layer
+Opacity" step and `PrecisionOpacityDrag.scrubCachesOpened` up by one, a one-tick `scrubOpacity`
+commit to open no cache in one step, and at 16 bits three non-ended `scrubFill` ticks on a
+drop-shadowed layer above the map to count (1, 0, 2); no alert is presented.
+
 `layers_panel_locks.swift`'s "layers panel lock badge" requires `LayerBadgeView.lockGlyph` to
 draw `lock` for an own Position lock and an inherited Transparency lock, `lock.fill` for an own and
 an inherited Lock All, and nothing for none; a standalone position-locked, linked badge to answer

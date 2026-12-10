@@ -41,7 +41,7 @@ Detail belongs in the source file's own header comment.
 - `DoctoredCore+StylePresets.swift` — `RasterStylePresets`: the preset canonicalizer, the twelve built-ins, `.asl` decode and encode.
 - `DoctoredCore+Jobs.swift` — content-aware fill, heal jobs, resource reports and cache eviction.
 - `DoctoredCore+IndependentMasks.swift` — independent masks, colour range, quick selection, the edge map and its trace (`RasterEdgeMap`), refinement, the foreground estimate and typed cutouts.
-- `DoctoredCore+ScrubCache.swift` — `RasterScrubCache`, the Layers panel's 8-bit Opacity/Fill drag cache (`ImageDocument.liveScrub`); `renderGroupPixelBudget`.
+- `DoctoredCore+ScrubCache.swift` — `RasterScrubCache`, the Layers panel's 8-bit Opacity/Fill drag cache (`ImageDocument.liveScrub`), typed twin `RasterPrecisionScrubCache`; `renderGroupPixelBudget`.
 - `DoctoredCore+AssistedAnnotation.swift` — assisted annotation replays and trimap strokes (internal Phase 9I experiment).
 - `DoctoredCore+PrecisionConversion.swift` — deliberate precision promotion/downconversion plans and authoritative statistics.
 - `DoctoredCore+PrecisionInfo.swift` — `infoMeasured()`: the typed inspection tree with its JSON length, the base of the facade metadata's retained lease.
@@ -407,7 +407,7 @@ Detail belongs in the source file's own header comment.
 - `NativeMaskApplication.swift` — Layer ▸ Apply Layer Mask at 16 bits and 32-bit float, disabled-mask coverage included.
 - `PrecisionStylePreview.swift` — the Layer Style sheet's 16-bit live preview: bookkeeping style/light edits, a projection reservation, reduced above 4 MP.
 - `PrecisionLayerVia.swift` — Layer Via Copy/Cut at 16 bits and 32-bit float: the typed `layer_via` request, the ⌘J/⇧⌘J canvas action and the MCP branch.
-- `PrecisionOpacityDrag.swift` / `EditorViewController+OpacityDrag.swift` — the Layers panel's Opacity or Fill drag on a typed document: one capture, one builder for preview and commit.
+- `PrecisionOpacityDrag.swift` / `EditorViewController+OpacityDrag.swift` — the Layers panel's Opacity or Fill drag on a typed document: one capture, one builder for preview and commit, a scrub cache.
 - `LayerInsertion.swift` — `LayerInsertPosition` is the host side of the CORE's one slot rule (`core/src/layer_insert.rs`, whose module doc IS the rule).
 - `LayerNaming.swift` — a new group's default name ("Group N") and an adjustment or fill layer's (its kind, then "<kind> 2"…): the lowest number no entry carries, for UI and MCP.
 - `PrecisionAdjustmentSession.swift` / `PrecisionProfileEditing.swift` — the existing tone/profile controls retain typed sources through admitted previews and final work.

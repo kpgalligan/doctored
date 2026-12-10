@@ -7,8 +7,9 @@
 //! test sizes its bound from an entry it measured first, so no figure here
 //! depends on the renderer's plane sizes, and each frees what it made (the
 //! LUT memo through the eviction export) so the next one starts empty.
-//! The Layers panel scrub cache's planes (`doc_scrub`) are a class here too:
-//! their bytes, their eviction and their share of the bound.
+//! The Layers panel scrub caches' planes (`doc_scrub`, and its typed twin
+//! `precision_scrub`) are a class here too: their bytes, their eviction and
+//! their share of the bound.
 
 #[path = "common/resource_report.rs"]
 mod resource_report;
@@ -21,7 +22,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_mask::dr_doc_set_mask_properties;
-use doctored_core::ffi_precision::dr_precision_doc_render;
+use doctored_core::ffi_precision::{dr_precision_doc_render, dr_precision_doc_set_layer_opacity};
 use doctored_core::ffi_resources::dr_set_process_working_limit;
 use doctored_core::ffi_scrub::*;
 use doctored_core::ffi_style::dr_doc_set_layer_style;
@@ -30,7 +31,7 @@ use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use doctored_core::{DrImage, DrScrubCache};
+use doctored_core::{DrImage, DrScrubCache, PrecisionScrubCache};
 use serde_json::{json, Value};
 
 const W: u32 = 400;
@@ -557,6 +558,187 @@ fn a_plane_past_the_share_is_never_built_and_evicts_nothing() {
     let cache = Scrub::over(&doc, 1);
     for opacity in [0.9, 0.7, 0.5, 0.3, 0.1] {
         doc = cache.tick(doc, 1, opacity);
+    }
+    let evicted = number(&section(), "evictions") - before;
+    assert_eq!(
+        (cache.counts(), evicted),
+        ((0, 0, 0), 0),
+        "no plane built and nothing evicted"
+    );
+}
+
+// ------------------------------------------------- the typed scrub cache --
+
+/// The Classic map as a 16-bit adjustment record's description.
+const TYPED_MAP: &str = r##"{"type":"adjust","evaluation":"precision_v1","op":"gradient_map","params":{"method":"classic","gradient":{"stops":[{"position":0,"color":"#203060"},{"position":1,"color":"#f0d090"}]}}}"##;
+
+/// A 16-bit soft disc (no style) with the map above it (record 1), and when
+/// `shadowed` a disc carrying the drop shadow above that (record 2).
+fn typed_map_document(seed: u16, shadowed: bool) -> PrecisionDocument {
+    let profile = IccProfile::srgb();
+    let disc = |seed: u16| {
+        let pixels: Vec<[u16; 4]> = (0..W * H)
+            .map(|i| {
+                let (x, y) = (
+                    (i % W) as f32 - W as f32 / 2.0,
+                    (i / W) as f32 - H as f32 / 2.0,
+                );
+                let inside = x * x + y * y < 120.0 * 120.0;
+                [seed, 30000, 50000, if inside { 65535 } else { 0 }]
+            })
+            .collect();
+        let image = PrecisionImage::from_rgba16(W, H, pixels, profile.clone(), None).unwrap();
+        PrecisionDocumentLayer::raster("Disc", image, (0, 0), 1.0, true).unwrap()
+    };
+    let mut layers = vec![
+        disc(seed),
+        PrecisionDocumentLayer::adjustment("Map", TYPED_MAP, 1.0, true, &profile).unwrap(),
+    ];
+    if shadowed {
+        layers.push(
+            disc(seed + 1)
+                .with_layer_style(Some(&LayerStyle::from_json(SHADOW).unwrap()), (W, H))
+                .unwrap(),
+        );
+    }
+    PrecisionDocument::from_parts(
+        W,
+        H,
+        profile,
+        Metadata::default(),
+        Resolution::default(),
+        layers,
+    )
+    .unwrap()
+}
+
+struct TypedScrub(*mut PrecisionScrubCache);
+
+impl Drop for TypedScrub {
+    fn drop(&mut self) {
+        unsafe { dr_precision_scrub_cache_free(self.0) };
+    }
+}
+
+impl TypedScrub {
+    fn over(doc: &PrecisionDocument, idx: usize) -> TypedScrub {
+        let cache = unsafe { dr_precision_scrub_cache_create(doc, idx) };
+        assert!(!cache.is_null());
+        TypedScrub(cache)
+    }
+
+    fn counts(&self) -> (u64, u64, u64) {
+        let (mut below, mut adjusted, mut reused) = (0, 0, 0);
+        assert!(unsafe {
+            dr_precision_scrub_cache_counts(self.0, &mut below, &mut adjusted, &mut reused)
+        });
+        (below, adjusted, reused)
+    }
+
+    /// One tick's document rendered through the cache: it must equal the
+    /// ordinary render.
+    fn tick(&self, doc: &PrecisionDocument) {
+        let mut error = ptr::null_mut();
+        let out = unsafe {
+            dr_precision_scrub_cache_render(
+                self.0,
+                doc,
+                REFERENCE_WORKING_BYTES,
+                0,
+                ptr::null(),
+                &mut error,
+            )
+        };
+        assert!(!out.is_null(), "a typed scrub tick: {}", take_error(error));
+        let ticked: Vec<u16> = unsafe { Box::from_raw(out) }
+            .to_rgba16()
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(ticked == render(doc), "a tick differs");
+    }
+}
+
+/// `doc` with record `idx` at each of `opacities`, every one made at the
+/// limit in force (a typed edit checks that its result can be saved and
+/// reopened inside the process limit, which the tests' bounds take far
+/// under that), so a test makes them before it lowers the bound.
+fn typed_ticks(doc: &PrecisionDocument, idx: usize, opacities: &[f32]) -> Vec<PrecisionDocument> {
+    opacities
+        .iter()
+        .map(|&opacity| {
+            let mut error = ptr::null_mut();
+            let out = unsafe { dr_precision_doc_set_layer_opacity(doc, idx, opacity, &mut error) };
+            assert!(!out.is_null(), "an opacity: {}", take_error(error));
+            *unsafe { Box::from_raw(out) }
+        })
+        .collect()
+}
+
+#[test]
+fn typed_scrub_planes_are_one_entry_and_the_report_counts_them() {
+    let _serial = serial();
+    let doc = typed_map_document(80, false);
+    let cache = TypedScrub::over(&doc, 1);
+    cache.tick(&typed_ticks(&doc, 1, &[0.7])[0]);
+    let planned = pixels() * BOTH_BYTES;
+    let figures = section();
+    assert_eq!(class(&figures, "scrub_planes"), (planned, 1), "{figures}");
+    assert_eq!(category(&report(&[]), "scrub_cache"), planned);
+    drop(cache);
+    assert_eq!(class(&section(), "scrub_planes"), (0, 0));
+    assert_eq!(category(&report(&[]), "scrub_cache"), 0);
+}
+
+#[test]
+fn typed_scrub_evicted_renders_ordinarily_from_then_on() {
+    let _serial = serial();
+    let doc = typed_map_document(81, false);
+    let cache = TypedScrub::over(&doc, 1);
+    let ticks = typed_ticks(&doc, 1, &[0.8, 0.6, 0.4, 0.2, 0.5]);
+    cache.tick(&ticks[0]);
+    cache.tick(&ticks[1]);
+    evict(&[]);
+    for doc in &ticks[2..] {
+        cache.tick(doc);
+    }
+    assert_eq!(
+        cache.counts(),
+        (1, 1, 1),
+        "one build, one reuse, then ordinary"
+    );
+}
+
+#[test]
+fn typed_scrub_planes_past_the_share_keep_the_composite_below_only() {
+    let _serial = serial();
+    let doc = typed_map_document(82, false);
+    let ticks = typed_ticks(&doc, 1, &[0.9, 0.7, 0.5, 0.3, 0.1]);
+    // Half the bound holds the plane below (16 bytes a pixel), not both (28).
+    set_bound(pixels() * 40);
+    let cache = TypedScrub::over(&doc, 1);
+    for doc in &ticks {
+        cache.tick(doc);
+    }
+    assert_eq!(cache.counts(), (1, 0, 4));
+}
+
+#[test]
+fn typed_scrub_plane_past_the_share_is_never_built_and_evicts_nothing() {
+    let _serial = serial();
+    let doc = typed_map_document(83, true);
+    let ticks = typed_ticks(&doc, 1, &[0.9, 0.7, 0.5, 0.3, 0.1]);
+    render(&doc);
+    let style_bytes = class(&section(), "typed_style_planes").0;
+    assert!(style_bytes > 0);
+    // The bound holds the plane below (not half of it holds it), and the
+    // plane below with the shadow's planes is past it.
+    set_bound(pixels() * BELOW_BYTES + style_bytes / 2);
+    let before = number(&section(), "evictions");
+    let cache = TypedScrub::over(&doc, 1);
+    for doc in &ticks {
+        cache.tick(doc);
     }
     let evicted = number(&section(), "evictions") - before;
     assert_eq!(

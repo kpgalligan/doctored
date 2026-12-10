@@ -29,6 +29,7 @@
 
 use std::sync::Arc;
 
+use crate::adjust_precision::PrecisionGuide;
 use crate::blend::{
     composite_source_into, dissolve_threshold, gate_source_into, mix_adjusted_rgb, BlendKind,
     BlendMode,
@@ -831,6 +832,41 @@ impl PrecisionScene {
         other_retained_bytes: u64,
         job: JobContext<'_>,
     ) -> Result<PrecisionImage, String> {
+        // The scene's SEED decides whether D5 may establish a Background here
+        // (`precision_style_knockout`); with no knockout in the scene this is
+        // `render_layers` on the whole list, unchanged.
+        self.render_walked_with_context(
+            storage,
+            working_limit_bytes,
+            other_retained_bytes,
+            job,
+            |acc, progress, env| {
+                crate::precision_style_knockout::render_projection(
+                    &self.layers,
+                    (self.width, self.height),
+                    self.origin,
+                    acc,
+                    progress,
+                    env,
+                    &self.knockout_seed,
+                )
+            },
+        )
+    }
+
+    /// [`Self::render_with_context`] with its top-level walk handed in: the
+    /// same admission, plan, accumulator, environment, re-encode and store,
+    /// so a `walk` leaving the accumulator exactly as `render_projection`
+    /// does renders the same samples (the typed scrub cache,
+    /// `precision_scrub`).
+    pub(crate) fn render_walked_with_context(
+        &self,
+        storage: PrecisionStorage,
+        working_limit_bytes: u64,
+        other_retained_bytes: u64,
+        job: JobContext<'_>,
+        walk: impl FnOnce(&mut [[f32; 4]], &mut Progress<'_>, &StyleEnv<'_>) -> Result<(), String>,
+    ) -> Result<PrecisionImage, String> {
         job.check()?;
         // A metadata-only plan has bounded allocation too, even when final
         // raster admission will refuse. Charge that before creating Inventory.
@@ -862,18 +898,7 @@ impl PrecisionScene {
         let colors = StyleEnv::colors_for(&self.profile);
         let float_style = StyleEnv::float_style_for(&self.profile, self.float)?;
         let env = self.style_env(colors.as_ref(), float_style.as_ref(), None);
-        // The scene's SEED decides whether D5 may establish a Background here
-        // (`precision_style_knockout`); with no knockout in the scene this is
-        // `render_layers` on the whole list, unchanged.
-        crate::precision_style_knockout::render_projection(
-            &self.layers,
-            (self.width, self.height),
-            self.origin,
-            &mut acc,
-            &mut progress,
-            &env,
-            &self.knockout_seed,
-        )?;
+        walk(&mut acc, &mut progress, &env)?;
         // The ONE re-encode of a linear-light render: the accumulator holds
         // LINEAR components, so it returns to the document's encoding here,
         // continuously (`TypedTransfer::encode`) — the existing
@@ -1164,41 +1189,20 @@ pub(crate) fn render_layers(
                     progress.advance(acc.len() + guide_work as usize)?;
                     continue;
                 }
-                let start = progress.completed as f64 / progress.total as f64;
-                let end = (progress.completed + guide_work) as f64 / progress.total as f64;
-                let guide = state.kernel.guide(
-                    dimensions.0,
-                    dimensions.1,
-                    &|i| crate::precision_evaluation::encoded_view16(acc[i], env.transfer),
-                    progress.job.range(start, end),
-                )?;
-                progress.advance(guide_work as usize)?;
+                let guide = adjustment_guide16(state, dimensions, acc, guide_work, progress, env)?;
                 let mask = prepare_mask(layer, progress)?;
-                for (start, chunk) in acc.chunks_mut(4096).enumerate() {
-                    for (j, pixel) in chunk.iter_mut().enumerate() {
-                        if pixel[3] == 0.0 {
-                            continue;
-                        }
-                        let i = start * 4096 + j;
-                        let x = (i % dimensions.0 as usize) as u32;
-                        let y = (i / dimensions.0 as usize) as u32;
-                        let g = guide.as_ref().map_or(0.0, |guide| guide.at(x, y));
-                        let k = layer.opacity
-                            * mask
-                                .as_ref()
-                                .map_or(1.0, |m| m.at(i64::from(x) + gx, i64::from(y) + gy));
-                        adjust_backdrop_sample16(
-                            pixel,
-                            state,
-                            g,
-                            k,
-                            kind,
-                            env,
-                            (i64::from(x) + gx, i64::from(y) + gy),
-                        )?;
-                    }
-                    progress.advance(chunk.len())?;
-                }
+                walk_adjustment16(
+                    acc,
+                    dimensions,
+                    origin,
+                    layer.opacity,
+                    guide.as_ref(),
+                    mask.as_ref(),
+                    progress,
+                    |pixel, _, g, k, xy| {
+                        adjust_backdrop_sample16(pixel, state, g, k, kind, env, xy)
+                    },
+                )?;
             }
             Kind::Group(children) => {
                 let mut group = zero_plane(acc.len(), progress)?;
@@ -1412,7 +1416,25 @@ pub(crate) fn adjust_backdrop_sample16(
     env: &StyleEnv<'_>,
     xy: (i64, i64),
 ) -> Result<(), String> {
-    let cb = [pixel[0], pixel[1], pixel[2]];
+    let target = adjusted_target16([pixel[0], pixel[1], pixel[2]], state, guide, kind, env, xy)?;
+    mix_adjusted_target16(pixel, target, k, kind, xy);
+    Ok(())
+}
+
+/// The first half of [`adjust_backdrop_sample16`]: what the adjustment moves
+/// the backdrop `cb` toward, a function of the backdrop, the guide value and
+/// the position only (no opacity, no coverage), so the typed scrub cache
+/// (`precision_scrub`) can keep it across ticks. Both nonfinite checks are
+/// here; under Dissolve the answer is the adjusted colour itself.
+#[inline]
+pub(crate) fn adjusted_target16(
+    cb: [f32; 3],
+    state: &PrecisionAdjustmentState,
+    guide: f32,
+    kind: BlendKind,
+    env: &StyleEnv<'_>,
+    xy: (i64, i64),
+) -> Result<[f32; 3], String> {
     // The TRANSCODE rule (`doc_evaluation`): a pointwise
     // kernel is defined on ENCODED numbers, so under
     // `linear_light` the backdrop is re-encoded for it —
@@ -1441,13 +1463,10 @@ pub(crate) fn adjust_backdrop_sample16(
     // returns `cs`, so Normal is bit-identical to a plain
     // mix), then lerped back by `k = opacity * coverage`.
     // Dissolve has no blend function and keeps its
-    // canvas-absolute all-or-nothing dither; alpha never
-    // changes on either path.
+    // canvas-absolute all-or-nothing dither (`mix_adjusted_target16`); alpha
+    // never changes on either path.
     if let BlendKind::Dissolve = kind {
-        if dissolve_threshold(xy.0, xy.1) < k {
-            pixel[..3].copy_from_slice(&adjusted);
-        }
-        return Ok(());
+        return Ok(adjusted);
     }
     let effective = match kind {
         BlendKind::Separable(f) => [
@@ -1461,7 +1480,82 @@ pub(crate) fn adjust_backdrop_sample16(
     if effective.iter().any(|c| !c.is_finite()) {
         return Err("high-depth adjustment produced nonfinite RGB".into());
     }
-    mix_adjusted_rgb(pixel, effective, k);
+    Ok(effective)
+}
+
+/// The second half of [`adjust_backdrop_sample16`]: `target` (from
+/// [`adjusted_target16`]) lerped in by `k = opacity * coverage`, or under
+/// Dissolve shown whole where the dither passes.
+#[inline]
+pub(crate) fn mix_adjusted_target16(
+    pixel: &mut [f32; 4],
+    target: [f32; 3],
+    k: f32,
+    kind: BlendKind,
+    xy: (i64, i64),
+) {
+    if let BlendKind::Dissolve = kind {
+        if dissolve_threshold(xy.0, xy.1) < k {
+            pixel[..3].copy_from_slice(&target);
+        }
+        return;
+    }
+    mix_adjusted_rgb(pixel, target, k);
+}
+
+/// The `Kind::Adjustment` arm's guide over the backdrop `acc`, charged
+/// `guide_work` units of `progress` (the arm's own range and advance).
+pub(crate) fn adjustment_guide16(
+    state: &PrecisionAdjustmentState,
+    dimensions: (u32, u32),
+    acc: &[[f32; 4]],
+    guide_work: u64,
+    progress: &mut Progress<'_>,
+    env: &StyleEnv<'_>,
+) -> Result<Option<PrecisionGuide>, String> {
+    let start = progress.completed as f64 / progress.total as f64;
+    let end = (progress.completed + guide_work) as f64 / progress.total as f64;
+    let guide = state.kernel.guide(
+        dimensions.0,
+        dimensions.1,
+        &|i| crate::precision_evaluation::encoded_view16(acc[i], env.transfer),
+        progress.job.range(start, end),
+    )?;
+    progress.advance(guide_work as usize)?;
+    Ok(guide)
+}
+
+/// The `Kind::Adjustment` arm's loop: `visit(pixel, index, guide value, k =
+/// opacity · coverage, canvas xy)` for every pixel of `acc` whose alpha is not
+/// 0, in the arm's order and 4096-pixel chunks, each chunk advancing
+/// `progress`. The arm visits with [`adjust_backdrop_sample16`]; the typed
+/// scrub cache (`precision_scrub`) with the two halves.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn walk_adjustment16(
+    acc: &mut [[f32; 4]],
+    dimensions: (u32, u32),
+    origin: (i32, i32),
+    opacity: f32,
+    guide: Option<&PrecisionGuide>,
+    mask: Option<&PreparedMask<'_>>,
+    progress: &mut Progress<'_>,
+    mut visit: impl FnMut(&mut [f32; 4], usize, f32, f32, (i64, i64)) -> Result<(), String>,
+) -> Result<(), String> {
+    let (gx, gy) = (i64::from(origin.0), i64::from(origin.1));
+    for (start, chunk) in acc.chunks_mut(4096).enumerate() {
+        for (j, pixel) in chunk.iter_mut().enumerate() {
+            if pixel[3] == 0.0 {
+                continue;
+            }
+            let i = start * 4096 + j;
+            let x = (i % dimensions.0 as usize) as u32;
+            let y = (i / dimensions.0 as usize) as u32;
+            let g = guide.map_or(0.0, |guide| guide.at(x, y));
+            let k = opacity * mask.map_or(1.0, |m| m.at(i64::from(x) + gx, i64::from(y) + gy));
+            visit(pixel, i, g, k, (i64::from(x) + gx, i64::from(y) + gy))?;
+        }
+        progress.advance(chunk.len())?;
+    }
     Ok(())
 }
 

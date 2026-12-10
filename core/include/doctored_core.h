@@ -11695,6 +11695,37 @@ bool dr_scrub_cache_counts(const DrScrubCache *cache, uint64_t *below_builds,
     uint64_t *adjusted_builds, uint64_t *reused_renders);
 void dr_scrub_cache_free(DrScrubCache *cache);
 
+/*
+ * The typed twin of the scrub cache above (precision_scrub), for a 16-bit,
+ * 32-bit float or colour-mode document's Layers panel Opacity/Fill drag.
+ * dr_precision_scrub_cache_create makes a cache over record idx, holding no
+ * planes yet: NULL for a NULL doc or idx >= the record count. Each render
+ * plans from the document it is handed. dr_precision_scrub_cache_render
+ * answers exactly what dr_precision_doc_render(doc, limit,
+ * other_retained_bytes, control, err_out) answers: the same samples, errors
+ * and cancel ("operation cancelled"); a NULL cache or doc answers NULL with
+ * err_out set. It fills the cache (a memo that never changes a result): the
+ * f32 composite below the record's top-level unit and, for an unstyled
+ * adjustment record, each pixel's adjusted target. Its planes share the 8-bit
+ * cache's admission (half the registry's bound, decided before they are
+ * built), registry class ("scrub_planes", category "scrub_cache") and
+ * eviction (dr_mixed_resources_evict_caches; an evicted cache renders
+ * ordinarily from then on). A CMYK document, a knockout Background, an entry
+ * in the bottom unit and planes past the share render ordinarily.
+ * dr_precision_scrub_cache_counts writes the planes below built, the
+ * adjustment target planes built and the renders finished from held planes;
+ * false with every output untouched on any NULL.
+ * dr_precision_scrub_cache_free: NULL is a no-op.
+ */
+typedef struct PrecisionScrubCache DrPrecisionScrubCache;
+DrPrecisionScrubCache *dr_precision_scrub_cache_create(const DrPrecisionDocument *doc, size_t idx);
+DrPrecisionImage *dr_precision_scrub_cache_render(DrPrecisionScrubCache *cache,
+    const DrPrecisionDocument *doc, uint64_t limit, uint64_t other_retained_bytes,
+    const DrJobControl *control, char **err_out);
+bool dr_precision_scrub_cache_counts(const DrPrecisionScrubCache *cache, uint64_t *below_builds,
+    uint64_t *adjusted_builds, uint64_t *reused_renders);
+void dr_precision_scrub_cache_free(DrPrecisionScrubCache *cache);
+
 #ifdef __cplusplus
 }
 #endif

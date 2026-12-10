@@ -653,6 +653,7 @@ mod precision_retouch_heal;
 mod precision_sampler;
 pub mod precision_sampling;
 pub mod precision_scalar_statistics;
+mod precision_scrub;
 mod precision_selected_pixels;
 mod precision_stack_mode;
 mod precision_stamp_flatten;
@@ -892,6 +893,8 @@ pub use edge_map::DrEdgeMap;
 pub use pattern_define::samples_from_linear;
 #[doc(hidden)]
 pub use pattern_samples::TileSamples;
+/// The Layers panel's typed scrub cache handle (`dr_precision_scrub_cache_create`).
+pub use precision_scrub::PrecisionScrubCache;
 /// The regional window request, re-exported so black-box tests can reach
 /// the `#[doc(hidden)]` `…_with_group_budget` twins (13A-3b-ii); the plan
 /// itself is read through `dr_doc_render_region_plan` /

@@ -5,6 +5,8 @@ import CoreGraphics
 //
 // `PreparedDocumentEdit` keeps authoritative typed projection separate from display, and
 // `ImageDocument` prepares before publishing a typed edit/history entry.
+//
+// An optional `scrub` renders the typed projection through a drag's scrub cache (`PrecisionOpacityDrag`).
 
 /// Pixels and display projection evaluated on the same immutable revision.
 /// CGImage construction is the existing PreviewRenderer seam, with no AppKit.
@@ -20,7 +22,8 @@ struct PreparedDocumentEdit {
     /// Legacy byte rendering and CoreGraphics construction have boundary checks;
     /// their existing internals remain noncancellable.
     init(_ document: RasterDocument, scratch: JobScratch? = nil,
-         control: RasterJobControl? = nil, borrowedInputBytes: UInt64 = 0) {
+         control: RasterJobControl? = nil, borrowedInputBytes: UInt64 = 0,
+         scrub: RasterPrecisionScrubCache? = nil) {
         self.document = document
         do {
             try control?.beginCompoundOperation()
@@ -38,10 +41,13 @@ struct PreparedDocumentEdit {
                         guard child.setScratchLimit(estimate) else {
                             throw DoctoredCoreError(message: "Could not configure native display memory.")
                         }
-                        return try document.renderPrecision(control: child, additionalRetainedBytes: borrowedInputBytes)
+                        return try scrub?.render(document, control: child,
+                                                 additionalRetainedBytes: borrowedInputBytes)
+                            ?? document.renderPrecision(control: child, additionalRetainedBytes: borrowedInputBytes)
                     }
                 } else {
-                    projection = try document.renderPrecision(additionalRetainedBytes: borrowedInputBytes)
+                    projection = try scrub?.render(document, additionalRetainedBytes: borrowedInputBytes)
+                        ?? document.renderPrecision(additionalRetainedBytes: borrowedInputBytes)
                 }
                 let context = try PrecisionWorkContext(image: projection, additionalRetainedBytes: borrowedInputBytes)
                 let display: RasterImage

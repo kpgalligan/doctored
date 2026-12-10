@@ -1178,6 +1178,20 @@ impl PrecisionDocument {
         other_retained: u64,
         job: JobContext<'_>,
     ) -> Result<PrecisionImage, String> {
+        let (scene, other) = self.admitted_scene(cut, limit, other_retained, job)?;
+        scene.render_with_context(self.render_storage(), limit, other, job)
+    }
+
+    /// The prefix every scene render shares: the job check, the bookkeeping
+    /// admission and reservation, then the scene of `cut` with
+    /// `other_retained` plus the document's bytes outside it.
+    pub(crate) fn admitted_scene(
+        &self,
+        cut: Cut<'_>,
+        limit: u64,
+        other_retained: u64,
+        job: JobContext<'_>,
+    ) -> Result<(PrecisionScene, u64), String> {
         job.check()?;
         admit(0, BOOKKEEPING_BYTES, other_retained, limit)?;
         job.reserve(BOOKKEEPING_BYTES)?;
@@ -1185,7 +1199,23 @@ impl PrecisionDocument {
         let other = other_retained
             .checked_add(extra)
             .ok_or("high-depth retained byte calculation overflow")?;
-        scene.render_with_context(self.render_storage(), limit, other, job)
+        Ok((scene, other))
+    }
+
+    /// How many of the uncut scene's top-level render layers come from the
+    /// top-level records below `entry`, an unclipped record (or the stack's
+    /// length): the conversion walks clip runs that never cross an unclipped
+    /// record, so the prefix converts to exactly the scene's first layers
+    /// (`precision_scrub`).
+    pub(crate) fn scene_split(&self, entry: usize) -> Result<usize, String> {
+        Ok(render_layers(
+            &self.layers[..entry],
+            0,
+            Cut::NONE,
+            None,
+            self.float.is_some(),
+        )?
+        .len())
     }
 
     /// The uncut render with the knockout SEED replaced
@@ -1203,13 +1233,7 @@ impl PrecisionDocument {
         other_retained: u64,
         job: JobContext<'_>,
     ) -> Result<PrecisionImage, String> {
-        job.check()?;
-        admit(0, BOOKKEEPING_BYTES, other_retained, limit)?;
-        job.reserve(BOOKKEEPING_BYTES)?;
-        let (scene, extra) = self.scene_cut(Cut::NONE)?;
-        let other = other_retained
-            .checked_add(extra)
-            .ok_or("high-depth retained byte calculation overflow")?;
+        let (scene, other) = self.admitted_scene(Cut::NONE, limit, other_retained, job)?;
         scene
             .with_frame(frame.0, frame.1)?
             .with_knockout_seed(seed)

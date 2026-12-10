@@ -9,7 +9,10 @@ import AppKit
 // preview reservation; `previewImage = nil` and the controller's session-nil sit in `defer`s
 // covering every exit including the throw. `cancel()`'s one caller is
 // `releaseDisplayForWindowClose()`, so a gesture interrupted without an `ended` tick — a window
-// closed mid-drag — drops its capture and its preview there.
+// closed mid-drag — drops its capture and its preview there. The drag's scrub cache
+// (`RasterPrecisionScrubCache`) is made at the first preview, captured by each preview's closure
+// and released in `cancelInFlight()`, so it dies with the prefix and never outlives the window; an
+// in-flight render keeps its own reference until it returns, and a one-tick `finish` makes none.
 
 /// The Layers panel's continuous OPACITY or FILL drag at TYPED depth (Phase
 /// 12E-2, P7-27): one `PrecisionEditorCapture` for the whole gesture, one
@@ -36,6 +39,13 @@ final class PrecisionOpacityDrag {
     private var control: RasterJobControl?
     private var generation: UInt64 = 0
     private let delivered = DeliveredGeneration()
+    private var scrub: RasterPrecisionScrubCache?
+
+    /// The drag's scrub cache's counts, nil before the first preview (the probe's observable).
+    var scrubCounts: RasterPrecisionScrubCache.Counts? { scrub?.counts }
+
+    /// Scrub caches made by every drag so far (main only; the probe's observable).
+    private(set) static var scrubCachesOpened = 0
 
     init(_ document: ImageDocument, canvas: ImageCanvasView, property: Property = .opacity) throws {
         capture = try PrecisionEditorCapture(document)
@@ -106,6 +116,7 @@ final class PrecisionOpacityDrag {
             let reservation = try SelectionWorkBudget.reservePreview(
                 bytes: display + Self.bookkeepingBytes, outputBytes: 0)
             control = reservation.control
+            let scrub = scrubCache()
             let previewControl = reservation.control
             renderer.cancelCompute = { previewControl.cancel() }
             let delivered = self.delivered
@@ -113,7 +124,7 @@ final class PrecisionOpacityDrag {
             // worker leaves this lease out of `otherRetained`.
             renderer.request {
                 reservation.runAsOwnLease { token in
-                    let prepared = PreparedDocumentEdit(next)
+                    let prepared = PreparedDocumentEdit(next, scrub: scrub)
                     delivered.set(generation)
                     return token.isCancelled ? nil : prepared.preview
                 }
@@ -172,6 +183,18 @@ final class PrecisionOpacityDrag {
         generation &+= 1
         control?.cancel()
         renderer.cancel()
+        scrub = nil
+    }
+
+    /// The drag's scrub cache, made at the first preview over the lowest record the drag
+    /// changes, so everything below it holds still for the whole gesture.
+    private func scrubCache() -> RasterPrecisionScrubCache? {
+        if scrub == nil {
+            scrub = RasterPrecisionScrubCache(
+                capture.facade, index: capture.selectedLayers.min() ?? capture.layer)
+            if scrub != nil { Self.scrubCachesOpened += 1 }
+        }
+        return scrub
     }
 
     /// The reservation's own bookkeeping slack: `reservePreview` requires a

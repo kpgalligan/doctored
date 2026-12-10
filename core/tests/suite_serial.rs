@@ -4,9 +4,13 @@
 //! plain `cargo test`.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/cmyk_fixture.rs"]
+mod cmyk_fixture;
 mod common;
 #[path = "common/float_fixture.rs"]
 mod float_fixture;
+#[path = "common/icc_lut_builders.rs"]
+mod icc_lut_builders;
 mod live_filter_support;
 #[path = "common/phase4_corpus.rs"]
 mod phase4_corpus;
@@ -80,6 +84,8 @@ mod precision_projection_unseeded;
 mod precision_rect_writers;
 #[path = "precision_retouch_writers.rs"]
 mod precision_retouch_writers;
+#[path = "precision_scrub_cache.rs"]
+mod precision_scrub_cache;
 #[path = "precision_style_cache.rs"]
 mod precision_style_cache;
 #[path = "precision_whole_readers.rs"]

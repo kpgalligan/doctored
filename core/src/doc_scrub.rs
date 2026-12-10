@@ -5,6 +5,8 @@
 //! is what the adjustment moves each backdrop pixel toward. The cache keeps
 //! both and a tick is one mix plus the units above, every byte equal to
 //! `DrDocument::flattened_cut_with_job` of the same document (`dr_doc_flattened`).
+//! Its typed twin (`precision_scrub`, 16-bit, 32-bit float and colour-mode
+//! documents) shares this module's payload, share rule and registry class.
 //!
 //! # The plan (per render, from the document passed)
 //!
@@ -103,11 +105,38 @@ pub struct ScrubCounts {
 /// The registry payload: the straight f32 accumulator after every unit below
 /// the cache unit, and on the fast path each covered pixel's adjusted target.
 pub(crate) struct ScrubPlanes {
-    below: Vec<[f32; 4]>,
-    targets: Option<Vec<[f32; 3]>>,
+    pub(crate) below: Vec<[f32; 4]>,
+    pub(crate) targets: Option<Vec<[f32; 3]>>,
+}
+
+/// Which planes a build may make for a `pixels`-pixel canvas, decided before
+/// anything is built (module doc, "Admission and the registry"): `None` when
+/// the plane below alone is past [`SCRUB_SHARE_DIVISOR`]'s share of the
+/// registry bound (the ordinary render), `Some(false)` for the plane below
+/// only, `Some(true)` for both.
+pub(crate) fn admitted_planes(pixels: u64) -> Option<bool> {
+    let share = cache_registry::bound() / SCRUB_SHARE_DIVISOR;
+    let below_bytes = pixels.saturating_mul(BELOW_PIXEL_BYTES);
+    if below_bytes > share {
+        return None;
+    }
+    let target_bytes = pixels.saturating_mul(TARGET_PIXEL_BYTES);
+    Some(below_bytes.saturating_add(target_bytes) <= share)
 }
 
 impl ScrubPlanes {
+    /// The built planes as one registry entry (class `ScrubPlanes`, sized by
+    /// the report's own walk): the `Arc` the tick reads and the cache's
+    /// ticket.
+    pub(crate) fn retain(
+        below: Vec<[f32; 4]>,
+        targets: Option<Vec<[f32; 3]>>,
+    ) -> (Arc<Self>, Ticket<Self>) {
+        let planes = Arc::new(Self { below, targets });
+        let ticket = retain(CacheClass::ScrubPlanes, &planes, planes.registry_bytes());
+        (planes, ticket)
+    }
+
     /// The planes' allocations: the report's `scrub_cache` category and the
     /// registry's size for the entry.
     fn record_resources(&self, inventory: &mut Inventory) {
@@ -205,7 +234,7 @@ impl Key {
     }
 }
 
-fn same_arc<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
+pub(crate) fn same_arc<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -367,11 +396,14 @@ impl DrScrubCache {
         }
         let (w, h) = (doc.width, doc.height);
         let pixels = u64::from(w) * u64::from(h);
-        let share = cache_registry::bound() / SCRUB_SHARE_DIVISOR;
-        let below_bytes = pixels.saturating_mul(BELOW_PIXEL_BYTES);
-        if held.is_none() && below_bytes > share {
-            return doc.flattened_cut_with_job(group_pixels, Cut::NONE, job);
-        }
+        let fits_targets = if held.is_none() {
+            let Some(fits) = admitted_planes(pixels) else {
+                return doc.flattened_cut_with_job(group_pixels, Cut::NONE, job);
+            };
+            fits
+        } else {
+            false
+        };
         // `flattened_cut_with_job`'s set-up, statement for statement.
         crate::adjust_calibrated::validate_context_with_job(&doc.layers, &doc.profile, job)?;
         let transfer = doc.transfer()?;
@@ -387,8 +419,6 @@ impl DrScrubCache {
         let (planes, reused) = match held {
             Some(Source::Planes(planes)) => (planes, true),
             _ => {
-                let target_bytes = pixels.saturating_mul(TARGET_PIXEL_BYTES);
-                let fits_targets = below_bytes.saturating_add(target_bytes) <= share;
                 let mut below = vec![[0.0f32; 4]; pixels as usize];
                 doc_group::composite_level_into(
                     &mut below,
@@ -407,8 +437,7 @@ impl DrScrubCache {
                     )?),
                     _ => None,
                 };
-                let planes = Arc::new(ScrubPlanes { below, targets });
-                let ticket = retain(CacheClass::ScrubPlanes, &planes, planes.registry_bytes());
+                let (planes, ticket) = ScrubPlanes::retain(below, targets);
                 self.counts.below_builds += 1;
                 if planes.targets.is_some() {
                     self.counts.adjusted_builds += 1;

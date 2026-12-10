@@ -50,6 +50,61 @@ final class RasterScrubCache {
     }
 }
 
+// MARK: - The typed twin
+
+/// One 16-bit, 32-bit float or colour-mode Opacity or Fill drag's cache over record `index`
+/// (`dr_precision_scrub_cache_*`): each tick renders exactly what
+/// `RasterDocument.renderPrecision` renders, from the composite below the record's unit and, for an
+/// unstyled adjustment record, its adjusted targets, both kept from the first tick. The drag
+/// session (`PrecisionOpacityDrag`) owns it; its renders run on the preview worker, so `render`
+/// and `counts` both hold a private lock.
+final class RasterPrecisionScrubCache {
+    typealias Counts = RasterScrubCache.Counts
+
+    private let ptr: OpaquePointer
+    private let lock = NSLock()
+
+    /// Nil for a byte document or an index past the records.
+    init?(_ document: RasterDocument, index: Int) {
+        guard let precision = document.precision, index >= 0,
+              let ptr = dr_precision_scrub_cache_create(precision.ptr, index) else { return nil }
+        self.ptr = ptr
+    }
+
+    deinit { dr_precision_scrub_cache_free(ptr) }
+
+    /// `document.renderPrecision(control:additionalRetainedBytes:)` through the cache, under the
+    /// same working context.
+    func render(_ document: RasterDocument, control: RasterJobControl? = nil,
+                additionalRetainedBytes: UInt64 = 0) throws -> RasterPrecisionImage {
+        guard let precision = document.precision else {
+            throw DoctoredCoreError(message: "This document stores byte pixels.")
+        }
+        let context = try PrecisionWorkContext(source: precision,
+                                               additionalRetainedBytes: additionalRetainedBytes)
+        lock.lock()
+        defer { lock.unlock() }
+        var error: UnsafeMutablePointer<CChar>?
+        guard let result = dr_precision_scrub_cache_render(
+            ptr, precision.ptr, context.limit, context.otherRetained, control?.ptr, &error) else {
+            throw DoctoredCoreError(
+                message: takeErrorMessage(error, fallback: "High-depth rendering failed."))
+        }
+        return RasterPrecisionImage(owning: result)
+    }
+
+    /// The planes built and the renders that reused them (the probe's observable).
+    var counts: Counts {
+        lock.lock()
+        defer { lock.unlock() }
+        var below: UInt64 = 0
+        var adjusted: UInt64 = 0
+        var reused: UInt64 = 0
+        _ = dr_precision_scrub_cache_counts(ptr, &below, &adjusted, &reused)
+        return Counts(belowBuilds: below, adjustedBuilds: adjusted, reusedRenders: reused)
+    }
+}
+
 extension RasterDocument {
     /// The group-buffer budget a byte render passes the core: 0 (the production limit) unless the
     /// `RenderGroupPixelBudget` default lowers it. Argv-style defaults keep qualification limits

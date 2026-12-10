@@ -833,6 +833,7 @@ do {
         ("layers panel fill scrub 8", verifyLayersPanelFillScrub8),
         ("layers panel fill scrub typed", verifyLayersPanelFillScrubTyped),
         ("layers panel opacity scrub cache", verifyLayersPanelScrubCache),
+        ("layers panel typed scrub cache", verifyLayersPanelTypedScrubCache),
         ("layers panel lock badge", verifyLayersPanelLockBadge),
         // Edit ▸ Clear records erase_selection; the neural filters' paths say Filters ▸
         // (erase_selection.swift).
