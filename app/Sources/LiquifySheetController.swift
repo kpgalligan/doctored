@@ -197,6 +197,11 @@ final class LiquifySheetController: NSViewController {
         options.orientation = .vertical; options.alignment = .leading; options.spacing = 6
         let row = NSStackView(views: [preview, options])
         row.orientation = .horizontal; row.alignment = .top; row.spacing = 24
+        // Held at its fitting height at the preview's top: the row pulls a shorter view toward its
+        // own height, and a grid has no intrinsic height, so the slack went into the Tool row and
+        // opened a band above Size. The row's extra height now stays below the column.
+        options.heightAnchor.constraint(equalToConstant: options.fittingSize.height).isActive = true
+        options.topAnchor.constraint(equalTo: preview.topAnchor).isActive = true
         // The preview takes the room the editor window leaves beside the options column and
         // above the rest of the sheet, from `previewMinimum` up to the proxy's own size.
         let room = Self.sheetRoom(in: editor?.view.window)

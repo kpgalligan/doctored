@@ -1506,6 +1506,19 @@ tool, none twice. Red under statics mapped by name, letters left in capitals,
 removals ignored, the fixed chords unchecked and the default-holder pass
 omitted.
 
+"shortcut reset column" (`shortcut_reset_column.swift`) builds the Settings card
+as "settings card tabs" does, without running it, gives the Shortcuts table's
+scroll view a legacy and then an overlay scroller, and requires the table to fit
+its clip view, the Reset column and every visible Reset button (the top rows,
+then the tool rows at the end) inside the visible rect and each button at least
+its fitting width, the scroll view 420 × 290 and the card within 700 pt; across
+the two styles the Shortcut and Reset widths hold, the Command column's change
+equals the clip's, and Command is at least 150 pt beside the legacy scroller.
+It prints the measured effective style, intercell spacing, column widths,
+overhead and clip width of each style. Red under the default last-column-only
+autoresizing style, which shrank Reset to 10 pt beside a legacy scroller and
+22 pt beside an overlay one.
+
 "action parameter rows" (`action_parameter_rows.swift`, #20) reads Parameters…
 sheet rows through `ActionParametersEditorSheetController.edits(for:)`, the
 rule Save runs: a row left as the sheet filled it asks for nothing, a string
@@ -2050,6 +2063,13 @@ the "preview kept through apply" lines.
 layer, Gaussian Blur, a new Solid Color fill layer and Liquify to carry the card's heading.
 "sheet hugs content" requires the Solid Color fill layer sheet (under 240 pt), Feather and Levels
 (at most 668 pt) to be their content's fitting height.
+"liquify options layout" (`liquify_options_layout.swift`) opens Liquify on a 1200 × 1000 fixture over
+a 1280 × 720 and then a 1280 × 800 pt window and requires the Tool, Size, Pressure and Density rows
+at most two row spacings apart, the grid and the options column at their fitting heights with the
+column's top on the preview's, no ambiguous view in the column, the sheet within `sheetRoom(in:)`,
+the preview at least `previewMinimum` tall and taller in the taller window, and every `liquify.*`
+identifier to resolve; each sheet is cancelled. Red with the column unpinned: the row stretched it
+to the preview's height and the grid gave the slack to the Tool row (146.5 pt above Size at 720).
 "layer style sheet fit" (`layer_style_fit.swift`) opens the Layer Style sheet on Bevel & Emboss
 over a 1280 × 720 pt window and requires its fitting height, at most 668 pt, an unscrolled pane
 and the Contour and Texture rows hidden; Contour on shows Range within 668 pt, Texture on shows

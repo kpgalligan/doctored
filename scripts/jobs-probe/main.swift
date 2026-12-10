@@ -585,6 +585,8 @@ do {
         ("tool keys", verifyToolKeys),
         // #20: named shortcut sets (shortcut_sets.swift).
         ("shortcut sets", verifyShortcutSets),
+        // Every Shortcuts row's Reset button shows whole beside either scroller (shortcut_reset_column.swift).
+        ("shortcut reset column", verifyShortcutResetColumn),
         // #20: `.kys` import into a new set (kys_import.swift).
         ("kys import", verifyKysImport),
         // #20: the Parameters… sheet's row-to-edit rule (action_parameter_rows.swift).
@@ -777,6 +779,8 @@ do {
         ("preview kept through apply", verifyPreviewKeptThroughApply),
         ("sheet window titles", verifySheetWindowTitles),
         ("sheet hugs content", verifySheetHugsContent),
+        // Liquify's options column stays packed at the preview's top (liquify_options_layout.swift).
+        ("liquify options layout", verifyLiquifyOptionsLayout),
         // The opening zoom, Fit beside the zoom pill, the ladder, the rulers' toggle and their ink (view_framing.swift).
         ("opening fit after frame change", verifyOpeningFitAfterFrameChange),
         ("fit clears zoom pill", verifyFitClearsZoomPill),

@@ -209,6 +209,14 @@ final class ShortcutsSheetController: NSObject, NSTableViewDataSource, NSTableVi
         let reset = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("reset"))
         reset.title = ""
         reset.width = 60
+        // Only the Command column gives or takes width (250 is its starting width), so the table
+        // fits its clip view whichever scroller the system shows and Shortcut and Reset keep their
+        // widths beside it; the default last-column-only style shrank Reset to a sliver. Shortcut
+        // and Reset do not resize by hand either, so no drag pushes Reset past the scroller.
+        command.resizingMask = .autoresizingMask
+        chord.resizingMask = []
+        reset.resizingMask = []
+        table.columnAutoresizingStyle = .sequentialColumnAutoresizingStyle
         table.addTableColumn(command)
         table.addTableColumn(chord)
         table.addTableColumn(reset)
