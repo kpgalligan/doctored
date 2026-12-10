@@ -48,11 +48,12 @@ extension EditorViewController {
         canvas.beginTextSession(at: origin, width: width)
     }
 
-    /// A text session closed, committed or cancelled: drops the layer-hidden
-    /// preview a re-edit session put up and the bar's baseline
-    /// (`textStyleAfterOptionsEdit`), and types the next session with the
-    /// bar's style rather than the closed layer's.
+    /// A text session closed, committed or cancelled: drops the stacked
+    /// preview a re-edit session put up (its stack and its picture) and the
+    /// bar's baseline (`textStyleAfterOptionsEdit`), and types the next
+    /// session with the bar's style rather than the closed layer's.
     func textSessionEnded() {
+        endTextStack()
         canvas.previewImage = nil
         textBarBaseline = nil
         canvas.textStyle = currentTextStyle()
@@ -136,11 +137,6 @@ extension EditorViewController {
         // The options bar reflects what is being edited, and the session
         // draws with those very parameters.
         applyTextOptions(payload)
-        // Hide the layer's own raster underneath the session, or the old
-        // glyphs ghost behind every edit to the string. An already-hidden
-        // layer has nothing to hide: the pure op returns nil and the session
-        // runs over the unmodified canvas, which is correct.
-        canvas.previewImage = (try? doc.withLayerVisible(idx, false)).flatMap { PreparedDocumentEdit($0).preview }
         canvas.beginTextSession(
             at: anchor, width: width, string: payload.string, editingLayer: idx,
             selectAll: selectAll, placement: placement, pointText: payload.box == .point)
@@ -148,6 +144,9 @@ extension EditorViewController {
         if let click {
             canvas.placeTextSessionCaret(at: click, layerAnchor: anchor)
         }
+        // The layer previews in its own slot of the stack while it is edited, or the old glyphs
+        // ghost behind every edit to the string (EditorViewController+TextStack.swift).
+        beginTextStack(layer: idx, in: doc)
     }
 
     /// The Text session's preview ink (#1 phase 6b): on a Grayscale document each run is shown
@@ -201,67 +200,23 @@ extension EditorViewController {
             NSSound.beep()
             return false
         }
-        // The session's numbers in the document's ink, before
-        // the no-op compare below reads them against the layer's.
-        let payload = payload.inInk(doc.artworkInk)
-        let name = TextLayer.layerName(for: payload.string)
-
         // A CMYK layer compares and commits on its sRGB appearance; the commit converts the
-        // colours to ink first (`inkedArtwork`, the swatches' stored inks and the layer's own
+        // colours to ink first (`textInked`: the swatches' stored inks and the layer's own
         // among the matches), and records and renders that (#1).
-        let swatches = CmykInkMatch.swatches(paint: paintColor, background: backgroundColor)
-        if let idx = editing, let info = doc.layerInfo(idx), let old = doc.displayedTextPayload(idx) {
-            // The editor edits the string, never the map: the layer's own
-            // transform re-attaches to the edited description.
-            var payload = payload
-            payload.transform = old.transform
-            // Nor the path: a placed layer stays on it, edited straight (TP-8), and stays one
-            // line — the session stays open on a line break. Nor the warp: a warped layer
-            // stays warped, edited straight (WT-7).
-            payload = payload.withOnPath(old.onPath).withWarp(old.warp)
+        if let idx = editing, let info = doc.layerInfo(idx),
+           let edited = editedTextPayload(payload, origin: origin, layer: idx, in: doc) {
+            let (payload, anchor, old) = (edited.payload, edited.anchor, edited.original)
+            let name = TextLayer.layerName(for: payload.string)
+            // A placed layer stays one line: the session stays open on a line break.
             if old.onPath != nil, TextOnPath.hasLineBreak(payload.string) {
                 document.presentError(DoctoredCoreError(
                     message: "Text on a path is one line: remove the line break, or choose "
                         + "Layer ▸ Remove Text from Path first."))
                 return false
             }
-            // A point-text layer stays point text — the editor's width was
-            // only its viewport (D11). A stored box wider than the editor's
-            // cap (`TextLayer.maxBoxWidth` — a file from elsewhere) came
-            // back AT the cap: that is the same box, not an edit.
-            switch (old.box, payload.box) {
-            case (.point, _):
-                payload.box = .point
-            case let (.width(stored), .width(session))
-                where stored > TextLayer.maxBoxWidth && session == TextLayer.maxBoxWidth:
-                payload.box = old.box
-            default:
-                break
-            }
-            // A re-edit never moves the origin: the editor is not draggable
-            // (and opened at the layer's anchor, or at the canvas's upright
-            // clamp of it), so the layer keeps its EXACT anchor. Re-placing
-            // the editor's origin through the whole-pixel rule would round a
-            // fractional anchor — one a transform composition left behind,
-            // even under a map that has snapped back to the identity — and
-            // register a phantom edit that nudges the glyphs by up to half a
-            // pixel. `origin` is that anchor by construction (or its upright
-            // clamp); it is only consulted should the layer's anchor have
-            // become unrecoverable under the session.
-            let anchor = doc.describedAnchor(idx)
-                ?? DescribedLayer.placementAnchor(origin, transform: old.transform)
             // Opening a text layer and closing it unchanged (⌘Return, or a
             // tool switch) must not register an undo step or dirty the file.
-            // A legacy layer's box is materialized only by a REAL edit, never
-            // by an unchanged ⌘Return, so the comparison treats its
-            // unspecified box as the session's; the session's payload carries
-            // fraction [0, 0] by construction, and the anchor — the layer's
-            // own — is re-stamped by the re-render unchanged. The ink outset
-            // is the render's to measure (TextInkRect.swift), never the session's.
-            let comparable = old.box == .unspecified ? old.withBox(payload.box) : old
-            guard comparable.withOriginFraction(.zero).withInkOutset(nil) != payload else {
-                return true
-            }
+            guard !edited.unchanged else { return true }
             // The name follows the text only while it still IS the text: a
             // name the user typed themselves survives the re-edit.
             let nameFollowsText = info.name == TextLayer.layerName(for: old.string)
@@ -270,9 +225,14 @@ extension EditorViewController {
             // refused and `applyEdit` beeped with nothing said.
             guard !refuseLockedEdit(layer: idx, kind: DR_EDIT_PIXELS) else { return false }
             let beforeEdit = document.doc
-            guard let committed = inkedText(payload, in: doc, replacing: idx, swatches: swatches) else {
+            guard let committed = inkedText(payload, in: doc, replacing: idx) else {
                 return false
             }
+            // The preview's render in flight leaves before the commit admits, and the stack
+            // leaves the session so the commit's own publication does not rebuild it.
+            let stack = textStack
+            textStack = nil
+            stack?.releaseForCommit()
             // Whether the edit THREW (its sentence already presented by
             // `applyEdit`), so the lock alert below never follows it. A
             // publication the core refused on a transparency-locked layer is
@@ -300,13 +260,21 @@ extension EditorViewController {
                 // raster, and only then — so it is named here, after the
                 // fact, instead of leaving `applyEdit`'s bare beep.
                 if !threw { refuseLockedRerender(layer: idx) }
+                // The session stays open: its stack comes back and asks again for what the
+                // release dropped.
+                textStack = stack
+                pushTextStack()
                 return false
             }
+            stack?.end()
             // The active layer is unchanged, so the change notification alone
             // refreshes the panel, the status bar and the layer boundary.
             return true
         }
 
+        // The session's numbers in the document's ink.
+        let payload = payload.inInk(doc.artworkInk)
+        let name = TextLayer.layerName(for: payload.string)
         let anchor = DescribedLayer.placementAnchor(origin, transform: .identity)
         let below = document.activeLayerIndex
         let before = document.doc
@@ -315,7 +283,7 @@ extension EditorViewController {
         // so `below + 1` would select the wrong row (§4.5's one definition).
         let landing = before.map { LayerInsertPosition.above.landingIndex(in: $0, anchor: below) }
             ?? below + 1
-        guard let committed = inkedText(payload, in: doc, replacing: nil, swatches: swatches) else {
+        guard let committed = inkedText(payload, in: doc, replacing: nil) else {
             return false
         }
         document.applyEdit(
@@ -330,14 +298,78 @@ extension EditorViewController {
         return true
     }
 
-    /// `payload` in `doc`'s ink (`inkedArtwork`); nil, with the error presented, when the colours
-    /// cannot be converted. Any other document's payload as it is.
-    private func inkedText(_ payload: TextLayerPayload, in doc: RasterDocument, replacing: Int?,
-                           swatches: [CmykInkMatch]) -> TextLayerPayload? {
+    /// What a re-edit of text layer `idx` commits from the session's `payload` at `origin`: the
+    /// payload and its anchor, the layer's own displayed payload, and whether the edit leaves the
+    /// layer exactly as it is; nil when the layer holds no text description. The commit's
+    /// builder, and the stacked preview's (EditorViewController+TextStack.swift).
+    func editedTextPayload(
+        _ payload: TextLayerPayload, origin: CGPoint, layer idx: Int, in doc: RasterDocument
+    ) -> (payload: TextLayerPayload, anchor: CGPoint, original: TextLayerPayload,
+          unchanged: Bool)? {
+        guard let old = doc.displayedTextPayload(idx) else { return nil }
+        // The session's numbers in the document's ink, before
+        // the no-op compare below reads them against the layer's.
+        var payload = payload.inInk(doc.artworkInk)
+        // The editor edits the string, never the map: the layer's own
+        // transform re-attaches to the edited description.
+        payload.transform = old.transform
+        // Nor the path: a placed layer stays on it, edited straight (TP-8), and stays one
+        // line (the commit refuses a line break). Nor the warp: a warped layer
+        // stays warped, edited straight (WT-7).
+        payload = payload.withOnPath(old.onPath).withWarp(old.warp)
+        // A point-text layer stays point text — the editor's width was
+        // only its viewport (D11). A stored box wider than the editor's
+        // cap (`TextLayer.maxBoxWidth` — a file from elsewhere) came
+        // back AT the cap: that is the same box, not an edit.
+        switch (old.box, payload.box) {
+        case (.point, _):
+            payload.box = .point
+        case let (.width(stored), .width(session))
+            where stored > TextLayer.maxBoxWidth && session == TextLayer.maxBoxWidth:
+            payload.box = old.box
+        default:
+            break
+        }
+        // A re-edit never moves the origin: the editor is not draggable
+        // (and opened at the layer's anchor, or at the canvas's upright
+        // clamp of it), so the layer keeps its EXACT anchor. Re-placing
+        // the editor's origin through the whole-pixel rule would round a
+        // fractional anchor — one a transform composition left behind,
+        // even under a map that has snapped back to the identity — and
+        // register a phantom edit that nudges the glyphs by up to half a
+        // pixel. `origin` is that anchor by construction (or its upright
+        // clamp); it is only consulted should the layer's anchor have
+        // become unrecoverable under the session.
+        let anchor = doc.describedAnchor(idx)
+            ?? DescribedLayer.placementAnchor(origin, transform: old.transform)
+        // A legacy layer's box is materialized only by a REAL edit, never
+        // by an unchanged ⌘Return, so the comparison treats its
+        // unspecified box as the session's; the session's payload carries
+        // fraction [0, 0] by construction, and the anchor — the layer's
+        // own — is re-stamped by the re-render unchanged. The ink outset
+        // is the render's to measure (TextInkRect.swift), never the session's.
+        let comparable = old.box == .unspecified ? old.withBox(payload.box) : old
+        let unchanged = comparable.withOriginFraction(.zero).withInkOutset(nil) == payload
+        return (payload, anchor, old, unchanged)
+    }
+
+    /// `payload` in `doc`'s ink (`inkedArtwork`): the swatches' stored inks and, re-editing, the
+    /// layer's own among the matches — what a commit records and renders, and so what the
+    /// stacked preview renders. Any other document's payload as it is.
+    func textInked(_ payload: TextLayerPayload, in doc: RasterDocument,
+                   replacing: Int?) throws -> TextLayerPayload {
+        let swatches = CmykInkMatch.swatches(paint: paintColor, background: backgroundColor)
+        guard case let .text(inked) = try doc.inkedArtwork(
+            .text(payload), replacing: replacing, swatches: swatches) else { return payload }
+        return inked
+    }
+
+    /// `payload` in `doc`'s ink (`textInked`); nil, with the error presented, when the colours
+    /// cannot be converted.
+    private func inkedText(_ payload: TextLayerPayload, in doc: RasterDocument,
+                           replacing: Int?) -> TextLayerPayload? {
         do {
-            guard case let .text(inked) = try doc.inkedArtwork(.text(payload), replacing: replacing,
-                                                               swatches: swatches) else { return payload }
-            return inked
+            return try textInked(payload, in: doc, replacing: replacing)
         } catch {
             _ = document?.presentError(error)
             return nil

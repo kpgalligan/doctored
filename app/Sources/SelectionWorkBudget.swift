@@ -7,10 +7,11 @@ import Foundation
 // whose worker re-reads the registry use it too: the 8-bit `TransformMaskPreview` geometry stage,
 // `MaskSheetPreview`, `PrecisionProfileEditing`'s preview, the typed Evaluation sheet preview,
 // `PrecisionOpacityDrag`, the Convert to Profile sheet's retained-state preview,
-// `PrecisionAdjustmentSession`'s preview and every stage of a `DocumentPreviewChain` (the shape in
-// flight's `ArtworkStackPreview` and the fill-layer and Edit ▸ Fill… previews, `FillLayerPreview` and
-// `FillPreview`). Use it only when every byte of the reservation is charged by the worker's own
-// stages: bytes held in Swift across stages go in a `PrecisionEditPayload` lease instead (the
+// `PrecisionAdjustmentSession`'s preview and every stage of a `DocumentPreviewChain` (the
+// `ArtworkStackPreview` of a shape in flight or a reopened text layer, and the fill-layer and
+// Edit ▸ Fill… previews, `FillLayerPreview` and `FillPreview`). Use it only when every byte of the
+// reservation is charged by the worker's own stages: bytes held in Swift across stages go in a
+// `PrecisionEditPayload` lease instead (the
 // adjustment preview's coverage — only a `.create` insertion's u16 selection mask, n×2, because a
 // destructive edit's coverage is its own `PrecisionScalarBuffer` payload and its core plan charges
 // canvas×2; a described-artwork stage's scratch in `TransformMaskPreview`,
@@ -24,9 +25,11 @@ import Foundation
 // A commit releases its own cancelled preview's `SelectionWorkBudget` reservation before admission:
 // byte Free Transform, ⌘T and Move Selected via
 // `TransformMaskPreview.cancelReleasingReservations`, the 16-bit gestures in
-// `PrecisionGeometryGesture.finish`, a shape in flight via `ArtworkStackPreview.releaseForCommit`
-// and `end`, and the fill previews' Apply via `DocumentPreviewChain.release` —
-// `PreviewRenderer.cancel()` drops a not-yet-run debounced request's closure at once.
+// `PrecisionGeometryGesture.finish`, a shape in flight and a reopened text layer via
+// `ArtworkStackPreview.releaseForCommit` and `end` (the text commit detaches its stack first, so
+// its own publication rebuilds none), and the fill previews' Apply via
+// `DocumentPreviewChain.release` — `PreviewRenderer.cancel()` drops a not-yet-run debounced
+// request's closure at once.
 
 /// Preview closures can outlive their sheet and cooperative cancellation. A
 /// reservation follows the closure's actual lifetime, including a debounced or

@@ -7,7 +7,10 @@ import AppKit
 // point text never wraps (`fitUnwrappedTextSession`), and the commit reads
 // `textSessionOrigin`, never the text view's frame, and `textSessionBox`. A reopening click's
 // caret lands where it was clicked (`placeTextSessionCaret`), a Text-tool drag previews its box
-// (`drawTextBoxDrag`), and an open session is the only outline (`activeLayerBoundsGuide`).
+// (`drawTextBoxDrag`), and an open session is the only outline (`activeLayerBoundsGuide`). While
+// the canvas shows a reopened layer's own render of the session (EditorViewController+TextStack),
+// the editor draws its caret and a faint selection but no glyphs (`textSessionGlyphsHidden`);
+// `textSessionPayload()` is the one payload the commit and that render both read.
 
 /// The on-canvas text editor's host: a flipped canvas subview
 /// whose frame sits at the session's origin and turns and scales the
@@ -121,6 +124,30 @@ extension ImageCanvasView {
 
     /// The session's anchor in canvas space; nil without a session.
     var textSessionOrigin: CGPoint? { textSessionHost?.sessionOrigin }
+
+    /// Whether the session's editor draws its glyphs clear: the layout manager's
+    /// `glyphsHidden` (ArtworkTextEditing.swift). False without a session.
+    var textSessionGlyphsHidden: Bool {
+        get {
+            (activeTextView?.layoutManager as? ArtworkEditingLayoutManager)?.glyphsHidden == true
+        }
+        set {
+            guard let textView = activeTextView,
+                  let manager = textView.layoutManager as? ArtworkEditingLayoutManager,
+                  manager.glyphsHidden != newValue else { return }
+            manager.glyphsHidden = newValue
+            textView.needsDisplay = true
+        }
+    }
+
+    /// The session's description as the commit hands it off: string, typography, colour and the
+    /// box it wraps in (`textSessionBox`); nil without a session.
+    func textSessionPayload() -> TextLayerPayload? {
+        guard let textView = activeTextView else { return nil }
+        return ArtworkTextEditing.payload(
+            view: textView, style: textStyle, ink: textView.textColor ?? paintColor,
+            box: textSessionBox(width: textView.frame.width))
+    }
 
     /// The box a session `width` wide commits: point text for an unwrapped
     /// session (a click's, or a reopened point-text layer's), else

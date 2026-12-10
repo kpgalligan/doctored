@@ -501,6 +501,7 @@ do {
         ("text caret at click", verifyTextCaretAtClick),
         ("text one outline", verifyTextOneOutline),
         ("text click and drag", verifyTextClickAndDrag),
+        ("text stacked preview", verifyTextStackedPreview),
         ("option field widths", verifyOptionFieldWidths),
         ("options bar color picker", verifyOptionsBarColorPicker),
         // The options bar's accessibility and keys, pop-up titles, the selection bar's commands

@@ -206,6 +206,8 @@ final class EditorViewController: NSViewController {
     var shapeEditSession: ShapeEditSession?
     /// The stacked render of a shape in flight (EditorViewController+Shapes.swift).
     var shapeStack: ArtworkStackPreview?
+    /// The stacked render of a reopened text layer (EditorViewController+TextStack.swift).
+    var textStack: ArtworkStackPreview?
 
     // What brush/eraser edit (see PaintTarget), plus the layer it was chosen
     // for: selecting a different layer drops the choice back to .layer.
@@ -364,6 +366,7 @@ final class EditorViewController: NSViewController {
             self?.commitTextLayer(payload, origin: origin, editing: editingLayer) ?? true
         }
         canvas.onTextSessionEnd = { [weak self] in self?.textSessionEnded() }
+        canvas.onTextSessionChange = { [weak self] in self?.pushTextStack() }
         canvas.onToolKey = { [weak self] tool in self?.selectToolForKey(tool) }
         installPrecisionToolPolicy()
         canvas.onQuickMaskKey = { [weak self] in self?.toggleQuickMask(nil) }
@@ -1357,6 +1360,7 @@ final class EditorViewController: NSViewController {
         refreshClippingOverlay()
         canvas.previewImage = nil
         channelDisplayDidChange(note)
+        textStackDocumentDidChange(note)
         layoutCanvasHost(canvasSize: newSize)
         if dimensionsChanged {
             zoomToFit()

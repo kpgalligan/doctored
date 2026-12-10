@@ -3,10 +3,10 @@ import Foundation
 
 // A preview of the document a commit would publish, run as that commit's own work off the main
 // thread: one or more stages, each planned on main from the document the stage before it made (the
-// first from the source), then the display preparation of the last one. The shape in flight
-// (ArtworkStackPreview.swift) runs one artwork stage; a new fill layer runs its artwork, its mask and
-// an aligned re-render (FillLayerPreview.swift); a typed Edit ▸ Fill… runs its paint
-// (FillPreview.swift).
+// first from the source), then the display preparation of the last one. A shape in flight and a
+// reopened text layer (ArtworkStackPreview.swift) run one artwork stage; a new fill layer runs its
+// artwork, its mask and an aligned re-render (FillLayerPreview.swift); a typed Edit ▸ Fill… runs
+// its paint (FillPreview.swift).
 //
 // The stages share one `PreviewRenderer`, each `PrecisionGeometryGesture`'s arrangement: a stage's
 // core work is a reservation run as its own lease, and the Swift-held bytes it keeps live across

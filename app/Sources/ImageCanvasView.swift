@@ -745,6 +745,8 @@ final class ImageCanvasView: NSView {
     /// Fired whenever a text session goes away, committed or cancelled (the
     /// receiver drops any preview it put up for the session).
     var onTextSessionEnd: (() -> Void)?
+    /// Fired whenever the open session's text, style or box changed (`resizeActiveTextSession`).
+    var onTextSessionChange: (() -> Void)?
 
     var onToolKey: ((EditorTool) -> Void)?
     var canBeginToolGesture: ((EditorTool) -> Bool)?
@@ -3131,6 +3133,7 @@ final class ImageCanvasView: NSView {
         }
         syncTextSessionHost()
         needsDisplay = true
+        onTextSessionChange?()
     }
 
     /// Hands the session's text off as a DESCRIPTION — string, typography,
@@ -3146,12 +3149,10 @@ final class ImageCanvasView: NSView {
             cancelTextSession()
             return true
         }
-        let sessionColor = textView.textColor ?? paintColor
         let origin = textSessionOrigin ?? textView.frame.origin
         let width = textView.frame.width
         let editingLayer = textSessionLayer
-        let payload = ArtworkTextEditing.payload(
-            view: textView, style: textStyle, ink: sessionColor, box: textSessionBox(width: width))
+        guard let payload = textSessionPayload() else { return true }
 
         // A NEW session pushed fully outside the image (e.g. the canvas
         // shrank underneath it) has nothing to contribute; skip the empty

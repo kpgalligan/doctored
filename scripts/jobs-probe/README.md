@@ -1745,6 +1745,28 @@ handle to press to itself, and R dragged 20 px along the box's own x to add exac
 width; a 14 px line's box and handles are its own, TL and BR on its endpoints. Both restore the
 shape options they set. No window on screen.
 
+"text stacked preview" (`text_stack_preview.swift`) checks a reopened text layer previewed in its
+slot of the stack (EditorViewController+TextStack.swift), at 8 and 16 bits, at 32-bit float (the
+fixture resized to 160 × 120 so the editor fits) and in CMYK 8, each row collecting its failure.
+Point text "Wo" (size 40) at opacity 0.5, Multiply, masked from a selection on its right part and
+stroked 2 px outside sits under an opaque rect over its lower half. "Ink" is the session's own glyph
+ink: its layout manager's `drawGlyphs` into an RGBA8 bitmap, the pixels with alpha above 0; "the
+layer-hidden picture" is the probe's own render of the document with the layer hidden. Reopened
+(a), the canvas shows no picture and ink 0; a typed "s" (b) shows the layer-hidden picture with ink
+at once and, within 30 s, a landed render with ink 0 that a posted settled note for the same
+document (b2) puts back. That render differs from the layer-hidden picture (c) only inside the
+editor's glyph bounds outset 4 px and (d) nowhere inside the rect inset 2 px; a typed "t" (e) does
+as "s" did, and the commit (f) equals its picture, the layer "Wost" at 0.5 and Multiply. At 8 bits
+only: (g) under Proof Colors a reopen and a keystroke keep the layer-hidden picture and ink with no
+reservation; (h) an overhanging point layer, whose editor the clamp moved, does the same; (i) the
+probe's own opacity edit under the session draws the ink at once and lands again, equal to the
+commit; (j) `fillBackgroundRectArray` with an opaque colour fills at alpha 102 or less while the
+glyphs are hidden and 255 when not; (k) two `updateLiveEdit` opacity ticks draw the ink over no
+picture with no reservation, and `endLiveEdit` lands a render equal to the commit at 0.65; (l)
+marked text keeps the ink and the layer-hidden picture with no reservation for 2 s and lands once
+unmarked; (m) the layer inside a hidden group keeps the ink with no reservation for 2 s. It
+restores the text options and shared colours. No window on screen.
+
 "fill layer preview" (`fill_layer_preview.swift`) checks the fill-layer dialog's canvas preview
 (FillLayerPreview.swift) at 8 and 16 bits, at 32-bit float and in CMYK 8, each row collecting its
 failure. Layer ▸ New Fill Layer ▸ Gradient… must land a `canvas.previewImage` unlike the

@@ -113,7 +113,7 @@ extension EditorViewController {
         guard !preview.stacked, let document, let doc = document.doc else { return }
         // A channel in place of the composite, or a proofed, exposed or HDR picture: the overlay
         // over that picture, never an unproofed render flipping against it.
-        if canvas.channelDisplay?.replacesComposite == true || canvas.proofImage != nil {
+        if canvas.stackedRenderStandsDown {
             if let stack = shapeStack {
                 stack.end()
                 shapeStack = nil
@@ -123,16 +123,17 @@ extension EditorViewController {
         }
         if shapeStack == nil || shapeStack?.source !== doc {
             shapeStack?.end()
-            let stack = ArtworkStackPreview(source: doc, slot: .insert(above: document.activeLayerIndex),
-                                          fallback: nil)
+            let stack = ArtworkStackPreview(source: doc,
+                                            slot: .insert(above: document.activeLayerIndex))
             stack.onLanded = { [weak self] in self?.shapeStackLanded() }
             shapeStack = stack
         }
         guard let stack = shapeStack,
               let built = newShapePayload(box: preview.box, flipped: preview.flipped,
                                           tool: preview.kind) else { return }
-        let shown = stack.display(ArtworkStackPreview.Key(payload: built.payload, anchor: built.anchor)) {
-            try self.shapeInked(built.payload, in: stack.source, replacing: nil)
+        let key = ArtworkStackPreview.Key(description: .shape(built.payload), anchor: built.anchor)
+        let shown = stack.display(key) {
+            .shape(try self.shapeInked(built.payload, in: stack.source, replacing: nil))
         }
         if canvas.previewImage !== shown.image { canvas.previewImage = shown.image }
         if shown.stacked { canvas.shapePreview?.stacked = true }
@@ -262,9 +263,7 @@ extension EditorViewController {
         // overlay, or the old shape would ghost behind every adjustment. An
         // already-hidden layer has nothing to hide (nil is correct).
         shapeStack?.end()
-        let stack = ArtworkStackPreview(
-            source: doc, slot: .replace(idx),
-            fallback: (try? doc.withLayerVisible(idx, false)).flatMap { PreparedDocumentEdit($0).preview })
+        let stack = ArtworkStackPreview(source: doc, slot: .replace(idx))
         stack.onLanded = { [weak self] in self?.shapeStackLanded() }
         shapeStack = stack
         pushShapeEditOverlay()
@@ -320,8 +319,11 @@ extension EditorViewController {
             } else if canvas.channelDisplay?.replacesComposite == true {
                 shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)
             } else if let edited {
-                shown = stack.display(ArtworkStackPreview.Key(payload: edited.payload, anchor: edited.anchor)) {
-                    try self.shapeInked(edited.payload, in: stack.source, replacing: session.layer)
+                let key = ArtworkStackPreview.Key(description: .shape(edited.payload),
+                                                  anchor: edited.anchor)
+                shown = stack.display(key) {
+                    .shape(try self.shapeInked(edited.payload, in: stack.source,
+                                               replacing: session.layer))
                 }
             } else {
                 shown = ArtworkStackPreview.Display(stacked: false, image: stack.fallback)

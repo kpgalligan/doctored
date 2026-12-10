@@ -17,7 +17,7 @@ import AppKit
 //   and the R handle pressed where drawn and dragged 20 px along the box's own x adds exactly 20 to
 //   its width. A line's box and handles are its own, on its endpoints.
 
-private let stackGenericCMYK = "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc"
+let stackGenericCMYK = "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc"
 
 private func stackEvent(
     _ canvas: ImageCanvasView, _ type: NSEvent.EventType, _ point: CGPoint,
@@ -33,7 +33,7 @@ private func stackEvent(
 }
 
 /// `image`'s pixels drawn into one RGBA8 sRGB context of its own size.
-private func stackPixels(_ image: CGImage?) -> [UInt8]? {
+func stackPixels(_ image: CGImage?) -> [UInt8]? {
     guard let image, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
     let (width, height) = (image.width, image.height)
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -49,7 +49,7 @@ private func stackPixels(_ image: CGImage?) -> [UInt8]? {
 }
 
 /// Whether two pictures are the same size and the same pixels.
-private func samePicture(_ a: CGImage?, _ b: CGImage?) -> Bool {
+func samePicture(_ a: CGImage?, _ b: CGImage?) -> Bool {
     guard let a, let b, a.width == b.width, a.height == b.height, let left = stackPixels(a) else {
         return false
     }
@@ -57,7 +57,7 @@ private func samePicture(_ a: CGImage?, _ b: CGImage?) -> Bool {
 }
 
 /// A fresh fixture converted to CMYK through Image ▸ Mode's commit.
-private func stackCmykDocument() throws -> (ImageDocument, EditorViewController) {
+func stackCmykDocument() throws -> (ImageDocument, EditorViewController) {
     let document = try fixture(width: 160, height: 100)
     let controller = try editor(document)
     controller.commitColorMode(.cmyk, profile: try Data(contentsOf: URL(fileURLWithPath: stackGenericCMYK)),

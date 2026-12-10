@@ -1,29 +1,32 @@
-import CoreGraphics
-import Foundation
+import AppKit
 
-// A shape in flight — a new shape's drag, or a shape layer reopened for editing — previewed as the
-// document its commit would publish: the shape rendered in its slot of the stack (above the active
-// layer, or in place of the reopened one) with the slot's opacity, blend mode, mask and style, under
-// the layers above it. The render is the commit's own: `nativeArtworkPlan` on main, its run on the
-// preview worker, then `PreparedDocumentEdit`'s display — the byte render at 8 bits, the typed
-// projection's display at 16 and 32 and in every colour mode that offers shapes, the ink arm in a
-// CMYK document. Like every `canvas.previewImage` it is unproofed SDR.
+// A described layer in flight — a new shape's drag, a shape layer reopened for editing, or a text
+// layer reopened for editing — previewed as the document its commit would publish: the artwork
+// rendered in its slot of the stack (above the active layer, or in place of the reopened one) with
+// the slot's opacity, blend mode, mask and style, under the layers above it. The render is the
+// commit's own: `nativeArtworkPlan` on main (a text plan's layout and capture with it), its run on
+// the preview worker, then `PreparedDocumentEdit`'s display — the byte render at 8 bits, the typed
+// projection's display at 16 and 32 and in every colour mode that offers the artwork, the ink arm
+// in a CMYK document. Like every `canvas.previewImage` it is unproofed SDR, so a caller stands down
+// while `ImageCanvasView.stackedRenderStandsDown` holds.
 //
 // One artwork stage on a `DocumentPreviewChain` (DocumentPreviewChain.swift, which holds the
 // stages' reservation arithmetic), then its display preparation. A landing keeps only its key and
 // its picture: the published document and its projections go at once, so nothing the session
-// holds counts against the commit's own admission. The editor draws the cheap overlay until a
-// render lands and whenever the key moves past it (EditorViewController+Shapes.swift).
+// holds counts against the commit's own admission. Until a render lands for the current key, and
+// whenever the key moves past it, the caller shows `fallback` with its cheap stand-in over it: a
+// shape's overlay (EditorViewController+Shapes.swift), the text editor's own glyphs
+// (EditorViewController+TextStack.swift).
 
-/// The stacked render of one shape in flight over one document revision.
+/// The stacked render of one described layer in flight over one document revision.
 final class ArtworkStackPreview {
-    /// What a render is of: the commit's payload before it is inked, and its anchor.
+    /// What a render is of: the commit's description before it is inked, and its anchor.
     struct Key: Equatable {
-        let payload: ShapeLayerPayload
+        let description: LayerDescription
         let anchor: CGPoint
     }
 
-    /// Where the shape lands: a new layer above `above` (the commit's `.above`), or in place of
+    /// Where the artwork lands: a new layer above `above` (the commit's `.above`), or in place of
     /// the reopened layer.
     enum Slot: Equatable {
         case insert(above: Int)
@@ -40,8 +43,13 @@ final class ArtworkStackPreview {
     let source: RasterDocument
     let slot: Slot
     /// The picture shown while no render has landed for the key: nil (the document's own
-    /// composite) for a new shape, the composite without the layer for a re-edit.
-    let fallback: CGImage?
+    /// composite) for a new layer; for a re-edit the composite without the layer, nil when the
+    /// layer is already hidden. Prepared on main at the first read.
+    private(set) lazy var fallback: CGImage? = {
+        guard case let .replace(index) = slot else { return nil }
+        return (try? source.withLayerVisible(index, false))
+            .flatMap { PreparedDocumentEdit($0).preview }
+    }()
     /// Main: a render landed; the editor asks `display` again.
     var onLanded: (() -> Void)?
 
@@ -55,15 +63,15 @@ final class ArtworkStackPreview {
     /// This preview's reservations still in `SelectionWorkBudget` (the jobs-probe's seam).
     var outstandingReservations: Int { chain.outstandingReservations }
 
-    init(source: RasterDocument, slot: Slot, fallback: CGImage?) {
+    init(source: RasterDocument, slot: Slot) {
         self.source = source
         self.slot = slot
-        self.fallback = fallback
     }
 
     /// Main: the landed render when it is of `key`; otherwise the fallback, with `key` requested
-    /// when it is not already (`inked` gives the payload in the document's ink, the commit's own).
-    func display(_ key: Key, inked: () throws -> ShapeLayerPayload) -> Display {
+    /// when it is not already (`inked` gives the description in the document's ink, the commit's
+    /// own).
+    func display(_ key: Key, inked: () throws -> LayerDescription) -> Display {
         assert(Thread.isMainThread)
         if let landed, landed.key == key { return Display(stacked: true, image: landed.image) }
         if key != requested { request(key, inked: inked) }
@@ -86,7 +94,7 @@ final class ArtworkStackPreview {
         requested = nil
     }
 
-    private func request(_ key: Key, inked: () throws -> ShapeLayerPayload) {
+    private func request(_ key: Key, inked: () throws -> LayerDescription) {
         chain.cancel()
         requested = key
         let stage: DocumentPreviewStage
@@ -94,11 +102,11 @@ final class ArtworkStackPreview {
             let (layer, replacing, name): (Int, Bool, String)
             switch slot {
             case let .insert(above):
-                (layer, replacing, name) = (above, false, ShapeLayer.layerName(for: key.payload))
+                (layer, replacing, name) = (above, false, Self.newLayerName(key.description))
             case let .replace(index):
                 (layer, replacing, name) = (index, true, source.layerInfo(index)?.name ?? "")
             }
-            stage = .artwork(try source.nativeArtworkPlan(.shape(try inked()), anchor: key.anchor,
+            stage = .artwork(try source.nativeArtworkPlan(try inked(), anchor: key.anchor,
                                                           layer: layer, replacing: replacing,
                                                           name: name, position: .above))
         } catch {
@@ -111,5 +119,23 @@ final class ArtworkStackPreview {
             self.landed = (key, image)
             self.onLanded?()
         }
+    }
+
+    /// The name a new layer of `description` takes, the commit's.
+    private static func newLayerName(_ description: LayerDescription) -> String {
+        switch description {
+        case let .text(payload): return TextLayer.layerName(for: payload.string)
+        case let .shape(payload): return ShapeLayer.layerName(for: payload)
+        case let .fill(payload): return FillLayer.layerName(for: payload)
+        }
+    }
+}
+
+extension ImageCanvasView {
+    /// Whether a stacked render stands down: a channel in place of the composite, or a proofed,
+    /// exposed or HDR picture, which an unproofed SDR render would flip against. The one test the
+    /// shape drag (`shapePreviewChanged`) and the reopened text layer (`pushTextStack`) read.
+    var stackedRenderStandsDown: Bool {
+        channelDisplay?.replacesComposite == true || proofImage != nil
     }
 }

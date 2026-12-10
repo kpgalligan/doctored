@@ -183,6 +183,7 @@ Detail belongs in the source file's own header comment.
 - `PaintTarget.swift` — `RasterPlane` (one 8-bit plane, mirroring `DrPlane`) and `PaintTarget`, what a stroke, fill or adjustment edits: the layer, its mask, a plane or a channel.
 - `TextLayer.swift` — text layers: `TextBox`, `TextStyle`, `TextLayerPayload` (the meta) and `TextLayer`, the one render-and-name entry point the tool and the agent share.
 - `EditorViewController+Text.swift` — the text tool's layer logic: click to open or re-open a text layer, the panel's double-click, and the commit into a re-editable text layer.
+- `EditorViewController+TextStack.swift` — a reopened text layer previewed in its slot while edited: the stack, the editor's hidden glyphs, the live and settled notes.
 - `TextOnPath.swift` — text on a path (payload v6): `TextOnPath`, the straightened line, the TP-6 source rect, `onPathStart` and the length / hidden-glyph metrics.
 - `TextInkRect.swift` — a text raster covers its glyphs' ink (payload v7 `ink_outset`): `TextInkOutset`, the measure, `shownGlyphs` and `inkFitted`, the one stamping rule.
 - `TextWarp.swift` — Warp Text (payload v8): `TextWarp`, `TextLayerPayload.withWarp` and the WT-4 source rect (`dr_outline_map_bounds` of the straight rect).
@@ -197,7 +198,7 @@ Detail belongs in the source file's own header comment.
 - `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
 - `EditorViewController+ShapeReopen.swift` — a shape layer's other doors: a Shape tool's double-click on its box, Layer ▸ Edit Shape and the row menu's Edit Shape.
-- `ArtworkStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` as one `DocumentPreviewChain` stage.
+- `ArtworkStackPreview.swift` — a shape in flight or a reopened text layer rendered in its slot of the stack: the commit's own `nativeArtworkPlan`, one chain stage.
 - `DocumentPreviewChain.swift` — a would-be document's preview: main-planned stages run on the preview worker (reservation and payload lease each), then its display.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.

@@ -43,6 +43,14 @@ struct TextSessionPlacement: Equatable {
 
     var isIdentity: Bool { rotationDegrees == 0 && scale == 1 }
 
+    /// Whether the placement of `map` shows it exactly: invertible, not mirrored, and one turn
+    /// and one scale with no shear (the identity included), so the editor's glyphs lie on the
+    /// layer's own and a render of the layer can stand in for them.
+    static func showsExactly(_ map: LinearMap) -> Bool {
+        map.isInvertible && map.determinant > 0
+            && abs(map.a - map.d) <= LinearMap.epsilon && abs(map.b + map.c) <= LinearMap.epsilon
+    }
+
     /// `origin + s·R(θ)·p` in CG order: x′ = cos·x − sin·y, y′ = sin·x + cos·y.
     func apply(_ p: CGPoint, origin: CGPoint) -> CGPoint {
         let radians = Double(rotationDegrees) * Double.pi / 180

@@ -13,6 +13,11 @@ final class ArtworkEditingLayoutManager: NSLayoutManager {
     /// The colour a run is SHOWN in (#1 phase 6b: a Grayscale document's gray of it); the
     /// storage, and so the payload, keep the authored colour. Colour glyphs keep their own.
     var displayInk: ((NSColor) -> NSColor)?
+    /// The canvas shows the reopened layer's own render under the editor
+    /// (EditorViewController+TextStack.swift): the editor draws none of its glyphs (colour runs,
+    /// underlines, strikethroughs and attachments with them) and its selection highlight at 35 % of
+    /// its alpha, so the rendered glyphs show through it. The caret is the text view's and stays.
+    var glyphsHidden = false
 
     override init() { super.init() }
     @available(*, unavailable)
@@ -49,6 +54,27 @@ final class ArtworkEditingLayoutManager: NSLayoutManager {
             textMatrix: textMatrix, attributes: opaque, in: context)
         context.endTransparencyLayer()
         context.restoreGState()
+    }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard !glyphsHidden else { return }
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// The colour arrives set in the current context; a changed one is put back before returning.
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        guard glyphsHidden else {
+            super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange,
+                                          color: color)
+            return
+        }
+        let faint = color.withAlphaComponent(color.alphaComponent * 0.35)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        faint.set()
+        super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange,
+                                      color: faint)
     }
 }
 
