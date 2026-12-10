@@ -24,8 +24,8 @@ final class DepthBlurSheetController: NSViewController {
     private let previewStatus = NSTextField(labelWithString: "")
     private var sliders: [NSSlider] = []
     private var valueLabels: [NSTextField] = []
-    private let focusSubject = NSButton(checkboxWithTitle: "Focus Subject", target: nil, action: nil)
-    private let depthOnly = NSButton(checkboxWithTitle: "Output Depth Map Only", target: nil, action: nil)
+    private let focusSubject = NSButton(checkboxWithTitle: "Focus subject", target: nil, action: nil)
+    private let depthOnly = NSButton(checkboxWithTitle: "Output depth map only", target: nil, action: nil)
     private let output = NSPopUpButton(frame: .zero, pullsDown: false)
     let picker: RadialBlurCenterAccessory
     private var didRequestInitialPreview = false
@@ -123,7 +123,7 @@ final class DepthBlurSheetController: NSViewController {
         let apply = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
             title: "Depth Blur",
-            hint: "Click Focal Point to choose what stays sharp, or let Focus Subject keep the subject sharp.",
+            hint: "Click Focal Point to choose what stays sharp, or let Focus subject keep the subject sharp.",
             content: precisionSession?.content(content) ?? withPreviewStatus(content),
             buttonRow: makeButtonRow(cancel: cancel, apply: apply, leading: [sheetFootnote("one undo step")]))
         syncFocusControls()

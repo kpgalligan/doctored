@@ -195,7 +195,7 @@ extension EditorViewController {
             + "by a straight line."
         let sheet = FillSheetController(
             coverage: paintTarget.isCoverage, quickMask: false,
-            options: ToolOptionsStore.shared.fillDialog, pattern: false, title: "Fill path",
+            options: ToolOptionsStore.shared.fillDialog, pattern: false, title: "Fill Path",
             hint: hint
         ) { [weak self] in self?.commitFillPathSheet($0) }
         presentAsSheet(sheet)

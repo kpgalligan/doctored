@@ -27,7 +27,7 @@ final class StrokeSheetController: NSViewController {
     private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let opacityField = NSTextField(string: "100")
     private let preserveBox = NSButton(
-        checkboxWithTitle: "Preserve Transparency", target: nil, action: nil)
+        checkboxWithTitle: "Preserve transparency", target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
 
     init(

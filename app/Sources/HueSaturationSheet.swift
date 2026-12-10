@@ -187,7 +187,7 @@ final class HueSaturationSheet: AdjustmentSheet {
             self?.setColorize(on)
         }
         let targetedRow = checkboxRow(
-            "Targeted Adjustment", value: monitor != nil, changesValues: false
+            "Targeted adjustment", value: monitor != nil, changesValues: false
         ) { [weak self] on in self?.setTargeted(on) }
         // A float document has no 0…255 sample to read the hue of, and a
         // CMYK document's samples are ink, not RGB (#1).

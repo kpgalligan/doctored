@@ -38,7 +38,7 @@ final class ColorBalanceSheet: AdjustmentSheet {
     /// (`adjust_color_balance.rs`, `channel_params`): black point `b = max(0, −S)`, white point
     /// `w = 255 − max(0, H)` and midtone `t = M + (S + H) / 2`, so a Shadows push and an
     /// opposite Highlights push on one slider cancel in `t`.
-    private static let note = "With Preserve Luminosity on, each tone counts only how far its "
+    private static let note = "With Preserve luminosity on, each tone counts only how far its "
         + "three sliders differ, so pushing all three alike changes nothing. With it off, "
         + "Shadows and Highlights also shift the midtones, and opposite pushes in the two on one "
         + "slider can cancel out."
@@ -84,7 +84,7 @@ final class ColorBalanceSheet: AdjustmentSheet {
             showAxis.append(retuner(row, percentText))
         }
         let preserveRow = checkboxRow(
-            "Preserve Luminosity", value: preserveLuminosity
+            "Preserve luminosity", value: preserveLuminosity
         ) { [weak self] on in self?.preserveLuminosity = on }
 
         let note = NSTextField(wrappingLabelWithString: Self.note)

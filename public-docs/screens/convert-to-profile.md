@@ -5,7 +5,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Convert to profile dialog on an sRGB photo. A hint says Convert transforms every layer's pixels
+The Convert to Profile dialog on an sRGB photo. A hint says Convert transforms every layer's pixels
 into another space, so each layer keeps its appearance while its numbers change, and that layer
 masks, alpha channels and layer descriptions are coverage, not colour, and are left exactly as they
 are. Destination reads sRGB, Intent is Relative Colorimetric, Black point compensation is checked, and

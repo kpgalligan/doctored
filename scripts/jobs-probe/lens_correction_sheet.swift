@@ -123,22 +123,22 @@ func verifyLensAutoScale() throws {
         let steps = try uiRecorded {
             let sheet = try lcSheet(controller, what)
             let box = try uiControl(sheet.view, id: "lens-correction.auto-scale", as: NSButton.self)
-            try require(box.state == .off, "\(what) Auto Scale opens unticked")
+            try require(box.state == .off, "\(what) Auto scale opens unticked")
             try lcSet(sheet, "Vertical:", -50, what)
             box.state = .on
-            try uiSend(box, "\(what) ticking Auto Scale")
+            try uiSend(box, "\(what) ticking Auto scale")
             let scale = try lcSlider(sheet, "Scale:"), field = try lcField(sheet, "Scale:")
             try require(scale.doubleValue == 115 && !scale.isEnabled && !field.isEnabled
                         && field.stringValue == "115%",
-                        "\(what) Auto Scale holds Scale at 115, disabled with \"115%\": "
+                        "\(what) Auto scale holds Scale at 115, disabled with \"115%\": "
                         + "\(scale.doubleValue) enabled \(scale.isEnabled), field \"\(field.stringValue)\" "
                         + "enabled \(field.isEnabled)")
             box.state = .off
-            try uiSend(box, "\(what) unticking Auto Scale")
+            try uiSend(box, "\(what) unticking Auto scale")
             try require(scale.isEnabled && field.isEnabled && scale.doubleValue == 115,
                         "\(what) unticked, Scale is free at 115: \(scale.doubleValue) enabled \(scale.isEnabled)")
             box.state = .on
-            try uiSend(box, "\(what) ticking Auto Scale again")
+            try uiSend(box, "\(what) ticking Auto scale again")
             try lcApply(sheet, what)
         }
         try require(document.history.cursor == entries + 1
@@ -158,7 +158,7 @@ func verifyLensAutoScale() throws {
         report.append("\(depth)-bit")
     }
     print("PASS: lens auto scale — at \(report.joined(separator: " and ")) on a 400 × 300 layer, "
-        + "Vertical −50 then Auto Scale holds Scale at 115 (\"115%\") with the slider and its field "
+        + "Vertical −50 then Auto scale holds Scale at 115 (\"115%\") with the slider and its field "
         + "disabled, unticking frees it at 115, and Apply is one \"Lens Correction\" step recording "
         + "apply_filter lens_correction auto_scale true with no scale, every border pixel opaque")
 }
@@ -250,10 +250,10 @@ func verifyLensTypedValues() throws {
                 "\(tag) Shift-Up and five Ups step Scale to 115: \(scale.doubleValue) \"\(editor.string)\"")
     let box = try uiControl(sheet.view, id: "lens-correction.auto-scale", as: NSButton.self)
     box.state = .on
-    try uiSend(box, "\(tag) ticking Auto Scale while Scale is edited")
+    try uiSend(box, "\(tag) ticking Auto scale while Scale is edited")
     try require(scaleField.currentEditor() == nil && !scale.isEnabled && !scaleField.isEnabled
                 && scale.doubleValue == 115 && scaleField.stringValue == "115%",
-                "\(tag) Auto Scale ends the edit and shows its 115 as \"115%\", disabled: "
+                "\(tag) Auto scale ends the edit and shows its 115 as \"115%\", disabled: "
                 + "\(scale.doubleValue) enabled \(scale.isEnabled), field \"\(scaleField.stringValue)\" "
                 + "enabled \(scaleField.isEnabled) editing \(scaleField.currentEditor() != nil)")
     try lcCancel(sheet, tag)
@@ -262,7 +262,7 @@ func verifyLensTypedValues() throws {
         + "+100; a focused, untyped Distortion field follows its slider to +40 and keeps it when "
         + "editing ends; a typed \"2.5\" in Angle survives Distortion moving, and Apply ends that "
         + "edit and records angle 2.5, distortion 40, vertical 100; Scale stepped to 115 in its "
-        + "field reads \"115%\", disabled, once Auto Scale pins it there")
+        + "field reads \"115%\", disabled, once Auto scale pins it there")
 }
 
 /// `value` unwrapped, or a failure saying `message`.

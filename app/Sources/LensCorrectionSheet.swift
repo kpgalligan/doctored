@@ -33,7 +33,7 @@ extension SliderSheetController {
             "vignette_midpoint", "vertical_perspective", "horizontal_perspective", "angle", "scale",
         ]
         let autoScale = FilterCheckboxAccessory(
-            title: "Auto Scale", initial: false, identifier: "lens-correction.auto-scale",
+            title: "Auto scale", initial: false, identifier: "lens-correction.auto-scale",
             toolTip: "Sets Scale to the smallest value that leaves no empty edge")
         let lens = LensProfileAccessory(document: document)
         let plane = document.lensPlaneSize

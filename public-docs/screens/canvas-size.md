@@ -4,7 +4,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Canvas size dialog. A hint says it grows or trims the canvas without scaling, and that layers
+The Canvas Size dialog. A hint says it grows or trims the canvas without scaling, and that layers
 keep their pixels and can be revealed again later. Current size reads 2048 × 1366 px, and Width and
 Height hold the same numbers. Below them, a line reads New size: 2048 × 1366 px, and a Relative
 checkbox, unchecked, would make Width and Height amounts added to the current size. Below that,

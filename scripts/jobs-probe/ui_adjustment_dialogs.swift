@@ -135,8 +135,8 @@ func verifyAdjustmentPresetReopen() throws {
     let bcs = try dialogsPresent(controller, AdjustmentSheet.self, tag) {
         controller.editAdjustmentLayer(index)
     }
-    let box = buttons(bcs.view).first { $0.title == "Use Legacy" }
-    findings.check(box?.state == .on, "the older bcs layer reopens with Use Legacy "
+    let box = buttons(bcs.view).first { $0.title == "Use legacy" }
+    findings.check(box?.state == .on, "the older bcs layer reopens with Use legacy "
                    + (box == nil ? "missing" : "off"))
     let legacy = bcs.currentParams()["legacy"] as? Bool
     findings.check(legacy == true, "the older bcs layer reopens with legacy \(String(describing: legacy))")
@@ -146,7 +146,7 @@ func verifyAdjustmentPresetReopen() throws {
     try findings.finish()
     print("PASS: adjustment preset reopen — Levels, Curves and Hue/Saturation layers off their "
         + "defaults reopen on Custom, empty ones on Default, New Adjustment Layer ▸ Hue/Saturation "
-        + "on Default; an older Brightness/Contrast layer reopens with Use Legacy on, legacy true "
+        + "on Default; an older Brightness/Contrast layer reopens with Use legacy on, legacy true "
         + "and Custom")
 }
 

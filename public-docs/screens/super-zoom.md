@@ -9,5 +9,5 @@
 The Super Zoom dialog on a selection around the small chimney. A hint says it enlarges the layer into
 a new document and that the preview shows the result at 100 %. The preview shows the chimney and its
 roof against the clouds enlarged two times, with scroll bars to pan the enlarged picture. Zoom is set
-to ×2, beside ×4; Noise Reduction and Sharpen are at 0; Enhance Image Details is checked and Remove
-JPEG Artifacts is off. A new document footnote sits beside Cancel and OK.
+to ×2, beside ×4; Noise Reduction and Sharpen are at 0; Enhance image details is checked and Remove
+JPEG artifacts is off. A new document footnote sits beside Cancel and OK.

@@ -115,9 +115,9 @@ private func verifySkyReplacementSheet(depth: Int) throws {
         try uiSend(popup, "\(tag) the sky popup")
         try require(sheet.choice == .library(presets[1]), "\(tag) picking a sky selects it")
         let decontaminate = try uiControl(sheet.view, id: "sky-replacement-decontaminate", as: NSButton.self)
-        try require(decontaminate.title == "Decontaminate Edge" && decontaminate.state == .on
+        try require(decontaminate.title == "Decontaminate edge" && decontaminate.state == .on
                     && sheet.settings.decontaminate,
-                    "\(tag) Decontaminate Edge is on by default")
+                    "\(tag) Decontaminate edge is on by default")
         let outputs = try uiControl(sheet.view, id: "sky-replacement-output", as: NSPopUpButton.self)
         try require(outputs.itemTitles == ["New Layers", "Duplicate Layer"] && outputs.indexOfSelectedItem == 0
                     && sheet.settings.output == .newLayers,
@@ -184,7 +184,7 @@ func verifySkyReplacementSheet() throws {
         + "sky model once and previews a ≤1024 px copy of the document on the canvas with the sky reduced by "
         + "f = min(1, 4·max(pw/sw, ph/sh)), every library sky titled by name at indentation 1; Lighting "
         + "Adjustment 80 and a second library sky re-render with the document untouched; "
-        + "Output To lists New Layers (default) then Duplicate Layer; Decontaminate Edge is on by default; "
+        + "Output To lists New Layers (default) then Duplicate Layer; Decontaminate edge is on by default; "
         + "OK is one \"Sky Replacement\" step adding the active Sky Replacement Group (five entries, the "
         + "Foreground Edge first) at 8 bits and one active layer (Duplicate Layer picked) at 16 bits, the "
         + "canvas preview cleared, one "

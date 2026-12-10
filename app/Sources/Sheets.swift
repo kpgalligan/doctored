@@ -32,7 +32,22 @@ let sheetInset: CGFloat = 22
 /// Assembles a design-system sheet: 420px card by default (`width:` for a
 /// wider one — the Layer Style sheet's two panes), 15px/700 title, optional
 /// 12px muted hint, content, then the button row; a `SheetCardView` as tall
-/// as its content, which titles its sheet's window with `title`.
+/// as its content, which titles its sheet's window with `title`. The card's
+/// width constraint is its `widthPin`.
+///
+/// Text style for every sheet and dialog card. A title is title case: every
+/// word capitalised but a, an, and, as, at, by, for, from, in, into, of, on,
+/// or, the, to, via, with after the first, and both halves of a hyphenated or
+/// slashed word ("Convert to Profile", "Content-Aware Fill", "New
+/// Hue/Saturation Layer"), as the menus and History steps are. A checkbox
+/// label is sentence style: the first word capitalised, later words lower case
+/// except an acronym (a word holding two or more capital letters: CMYK, HDR,
+/// JPEG, RAW, RGB, sRGB), single letters and a menu command's name as its menu
+/// writes it ("Use for Quick Export"); a box that is the same setting as a
+/// menu command takes that command's title ("Proof Colors", "Gamut Warning",
+/// "Ask When Pasting"). A hint, refusal, catalog description or doc that names
+/// a box writes it as the box reads. Checked by the jobs-probe case "sheet
+/// text case".
 func makeSheetView(
     title: String? = nil, hint: String? = nil, content: NSView, buttonRow: NSStackView,
     width: CGFloat = sheetWidth
@@ -67,8 +82,10 @@ func makeSheetView(
     buttonRow.translatesAutoresizingMaskIntoConstraints = false
     container.addSubview(stack)
     container.addSubview(buttonRow)
+    let widthPin = container.widthAnchor.constraint(equalToConstant: width)
+    container.widthPin = widthPin
     NSLayoutConstraint.activate([
-        container.widthAnchor.constraint(equalToConstant: width),
+        widthPin,
         stack.topAnchor.constraint(equalTo: container.topAnchor, constant: sheetInset),
         stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: sheetInset),
         stack.trailingAnchor.constraint(
@@ -284,7 +301,7 @@ final class CanvasSizeSheetController: NSViewController {
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.identifier = NSUserInterfaceItemIdentifier("canvas-size-apply")
         view = makeSheetView(
-            title: "Canvas size",
+            title: "Canvas Size",
             hint: "Grows or trims the canvas without scaling. Layers keep "
                 + "their pixels and can be revealed again later.",
             content: grid,
@@ -387,7 +404,7 @@ final class FeatherSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Feather selection",
+            title: "Feather Selection",
             hint: "Softens the selection edge, so fills, gradients, and "
                 + "strokes fade out across the radius.",
             content: grid,
@@ -1058,9 +1075,9 @@ final class AdjustmentLayerSheetController: NSViewController {
         if let fineControls { let stack = NSStackView(views: [content, fineControls]); stack.orientation = .vertical; content = stack }
         let title: String
         if case .edit = mode {
-            title = "\(op.displayName) options"
+            title = "\(op.displayName) Options"
         } else {
-            title = "New \(op.displayName) layer"
+            title = "New \(op.displayName) Layer"
         }
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))

@@ -67,7 +67,7 @@ private func verifyBehindClearSheet() throws {
         guard let popup = views.compactMap({ $0 as? NSPopUpButton })
                 .first(where: { $0.itemTitles.contains("Multiply") }),
               let preserve = views.compactMap({ $0 as? NSButton })
-                .first(where: { $0.title == "Preserve Transparency" })
+                .first(where: { $0.title == "Preserve transparency" })
         else { throw ProbeFailure(description: "\(tag) the Mode popup and the checkbox") }
         let listed = popup.itemTitles.contains("Behind") && popup.itemTitles.contains("Clear")
         try require(listed == offered, "\(tag) offered \(offered): \(popup.itemTitles)")
@@ -76,7 +76,7 @@ private func verifyBehindClearSheet() throws {
         popup.selectItem(withTitle: "Behind")
         _ = popup.sendAction(popup.action, to: popup.target)
         try require(!preserve.isEnabled && preserve.state == .off,
-                    "\(tag) Behind turns Preserve Transparency off")
+                    "\(tag) Behind turns Preserve transparency off")
         popup.selectItem(withTitle: "Normal")
         _ = popup.sendAction(popup.action, to: popup.target)
         try require(preserve.isEnabled, "\(tag) Normal enables it again")

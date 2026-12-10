@@ -239,13 +239,13 @@ func verifyProofSetupOpeningProfile() throws {
         let cmykSheet = try colorProofSheet(cmyk.controller, tag)
         check(cmykSheet, "a CMYK window")
         findings.check(cmykSheet.preserveBox.state == .on,
-                       "a CMYK window: Preserve CMYK Numbers is off")
+                       "a CMYK window: Preserve CMYK numbers is off")
         try dialogsDismiss(cmykSheet, tag)
     }
     try findings.finish()
     print("PASS: proof setup opening profile — with no setup on the window the sheet opens on the "
         + "working CMYK at Color Settings' intent and compensation, Proof Colors off, on a setup a "
-        + "preset can save; on a CMYK document Preserve CMYK Numbers is on")
+        + "preset can save; on a CMYK document Preserve CMYK numbers is on")
 }
 
 private func colorProofBytes(_ controller: EditorViewController) -> Data? {

@@ -438,8 +438,8 @@ class AdjustmentSheet: NSViewController {
         let title: String
         switch mode {
         case .destructive: title = op.displayName
-        case .create: title = "New \(op.displayName) layer"
-        case .edit: title = "\(op.displayName) options"
+        case .create: title = "New \(op.displayName) Layer"
+        case .edit: title = "\(op.displayName) Options"
         }
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))

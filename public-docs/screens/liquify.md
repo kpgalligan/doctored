@@ -12,5 +12,5 @@ The Liquify workspace after one Forward Warp stroke, its preview at 100%. In the
 and its chimney have been pushed up into the clouds as a rounded hump, and the green mesh over the
 picture bends upward with it, its lines straight again away from the stroke. Beside the preview are
 Tool Forward Warp, Size 205 px, Pressure 50% and Density 50%, each a field above a slider, Show
-Mesh and Show Mask, both checked, and the Undo Stroke and Restore All buttons. Under the preview
+mesh and Show mask, both checked, and the Undo Stroke and Restore All buttons. Under the preview
 are Fit and 100% and the zoom, 100%; Cancel and Apply are at the bottom right.

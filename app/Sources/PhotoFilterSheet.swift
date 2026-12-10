@@ -149,7 +149,7 @@ final class PhotoFilterSheet: AdjustmentSheet {
             "Density:", range: 0...100, value: density * 100, format: percentText
         ) { [weak self] value in self?.density = value.rounded() / 100 }
         let preserveRow = checkboxRow(
-            "Preserve Luminosity", value: preserveLuminosity
+            "Preserve luminosity", value: preserveLuminosity
         ) { [weak self] on in self?.preserveLuminosity = on }
 
         return AdjustmentSheet.grid([presetRow, colorViews, densityRow, preserveRow])

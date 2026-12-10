@@ -14,8 +14,8 @@ the far sky is blurred into soft grey shapes, while the near rooftops stay dark 
 
 ## sheet
 
-The Depth Blur dialog. A hint says to pick a focal point on the image, or let Focus Subject keep the
-subject sharp. Focus Subject is greyed, since the photo has no subject to find. A thumbnail of the
+The Depth Blur dialog. A hint says to pick a focal point on the image, or let Focus subject keep the
+subject sharp. Focus subject is greyed, since the photo has no subject to find. A thumbnail of the
 photo labelled Blur Center holds a cross at its middle. Sliders follow: Focal Distance 0, Focal Range
-20, Blur Strength 50, Haze 0, Warmth 0, Brightness 0, Saturation 0 and Grain 0. Output Depth Map
-Only is off and Output is set to Current Layer, above a one undo step footnote, Cancel and Apply.
+20, Blur Strength 50, Haze 0, Warmth 0, Brightness 0, Saturation 0 and Grain 0. Output depth map
+only is off and Output is set to Current Layer, above a one undo step footnote, Cancel and Apply.

@@ -1,9 +1,9 @@
 import AppKit
 
 /// Color Range's coverage preview source: the captured document reduced to the
-/// coverage well's pixel size, so a preview computes over at most 500 × 376
-/// pixels instead of the whole canvas. Apply never reads it: the selection is
-/// always computed on the captured full-size document.
+/// coverage well's pixel size, twice the well, so a preview computes over at
+/// most 1000 × 752 pixels instead of the whole canvas. Apply never reads it:
+/// the selection is always computed on the captured full-size document.
 ///
 /// 8 bits: the captured projection resized bilinearly, as a one-layer document
 /// carrying the captured document's profile (the Lab distances are measured in
@@ -16,11 +16,11 @@ struct ColorRangePreviewSource {
     let width: Int
     let height: Int
 
-    /// The canvas fitted inside twice the well (`SelectionPreviewView.size`,
-    /// a 2x backing's pixels) at its exact aspect; nil when it already fits.
-    static func size(width: Int, height: Int) -> (width: Int, height: Int)? {
-        let limitWidth = Int(SelectionPreviewView.size.width * 2)
-        let limitHeight = Int(SelectionPreviewView.size.height * 2)
+    /// The canvas fitted inside twice `well` (the well's size in points, a 2x
+    /// backing's pixels) at its exact aspect; nil when it already fits.
+    static func size(width: Int, height: Int, well: CGSize) -> (width: Int, height: Int)? {
+        let limitWidth = Int(well.width * 2)
+        let limitHeight = Int(well.height * 2)
         guard width > 0, height > 0, width > limitWidth || height > limitHeight else { return nil }
         if width * limitHeight >= height * limitWidth {
             let reduced = Int((Double(height) * Double(limitWidth) / Double(width)).rounded())

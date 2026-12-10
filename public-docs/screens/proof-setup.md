@@ -6,7 +6,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Proof setup dialog. A hint says a proof shows what the document would look like on another
+The Proof Setup dialog. A hint says a proof shows what the document would look like on another
 medium and changes nothing: the master, every render and every export are untouched, and there is no
 undo step. Preset reads Custom, beside Save… and a greyed Delete, above a greyed Default for new
 windows. Simulate is U.S. Web Coated (SWOP) v2 and Intent is Relative Colorimetric. Below them,

@@ -129,7 +129,7 @@ final class ApplyImageSheetController: NSViewController {
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.isEnabled = canApply
         view = makeSheetView(
-            title: "Apply image", hint: hintText, content: nativeSession?.content(grid) ?? grid,
+            title: "Apply Image", hint: hintText, content: nativeSession?.content(grid) ?? grid,
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton, leading: [sheetFootnote(footnoteText)]))
     }

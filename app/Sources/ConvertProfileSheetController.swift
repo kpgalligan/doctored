@@ -276,7 +276,7 @@ final class ConvertProfileSheetController: NSViewController {
         refreshPreflight()
         syncControls()
         view = makeSheetView(
-            title: "Convert to profile",
+            title: "Convert to Profile",
             hint: "Convert transforms every layer's pixels into another space, so each layer "
                 + "keeps its appearance while its numbers change. Layer masks, alpha channels "
                 + "and layer descriptions are coverage, not colour, and are left exactly as "

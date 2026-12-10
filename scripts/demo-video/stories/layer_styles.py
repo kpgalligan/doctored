@@ -239,7 +239,7 @@ def beats(width, height):
                  "settle": 0.3},
                 # Fill Opacity is a blending option: without it the saved style would show the
                 # letters filled again.
-                {"action": "click", "target": {"button": "Include Layer Blending Options"},
+                {"action": "click", "target": {"button": "Include layer blending options"},
                  "state": True, "glide": 0.7, "settle": 0.3},
                 {"action": "click", "target": {"button": "Save"}, "glide": 0.7, "settle": 1.0},
                 # The new swatch lands in the panel's Ungrouped section. Point at it, then rest

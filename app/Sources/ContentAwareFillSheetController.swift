@@ -104,7 +104,7 @@ final class ContentAwareFillSheetController: NSViewController, NSTextFieldDelega
         let cancel = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let apply = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         cancel.identifier = .init("caf.cancel"); apply.identifier = .init("caf.apply"); applyButton = apply
-        view = makeSheetView(title: "Content-aware fill", hint: Self.hint,
+        view = makeSheetView(title: "Content-Aware Fill", hint: Self.hint,
             content: controls, buttonRow: makeButtonRow(cancel: cancel, apply: apply), width: 970)
         refresh()
         preview.mode = .excludeBrush

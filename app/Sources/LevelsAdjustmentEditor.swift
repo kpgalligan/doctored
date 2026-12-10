@@ -336,8 +336,8 @@ final class LevelsAdjustmentEditor: NSViewController {
         let title: String
         switch mode {
         case .destructive: title = AdjustmentLayerOp.levels.displayName
-        case .create: title = "New \(AdjustmentLayerOp.levels.displayName) layer"
-        case .edit: title = "\(AdjustmentLayerOp.levels.displayName) options"
+        case .create: title = "New \(AdjustmentLayerOp.levels.displayName) Layer"
+        case .edit: title = "\(AdjustmentLayerOp.levels.displayName) Options"
         }
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))

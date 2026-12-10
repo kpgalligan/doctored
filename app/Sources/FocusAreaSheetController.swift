@@ -9,7 +9,7 @@ final class FocusAreaSheetController: NSViewController {
         value: 50, minValue: FocusAreaParameters.rangeRange.lowerBound,
         maxValue: FocusAreaParameters.rangeRange.upperBound, target: nil, action: nil)
     private let rangeField = NSTextField(string: "50")
-    private let softenCheckbox = NSButton(checkboxWithTitle: "Soften Edge", target: nil, action: nil)
+    private let softenCheckbox = NSButton(checkboxWithTitle: "Soften edge", target: nil, action: nil)
 
     init(onApply: @escaping (FocusAreaParameters) -> Void) {
         self.onApply = onApply
@@ -49,7 +49,7 @@ final class FocusAreaSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Focus area",
+            title: "Focus Area",
             hint: "Selects the in-focus part of the picture from its local sharpness. Auto picks "
                 + "the cut; a lower In-Focus Range selects more. Flat areas count only when a "
                 + "sharp area encloses them.",

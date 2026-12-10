@@ -37,8 +37,8 @@ final class LiquifySheetController: NSViewController {
     private let scroll = NSScrollView()
     private let zoomLabel = NSTextField(labelWithString: "")
     private let toolPopup = NSPopUpButton()
-    private let showMesh = NSButton(checkboxWithTitle: "Show Mesh", target: nil, action: nil)
-    private let showMask = NSButton(checkboxWithTitle: "Show Mask", target: nil, action: nil)
+    private let showMesh = NSButton(checkboxWithTitle: "Show mesh", target: nil, action: nil)
+    private let showMask = NSButton(checkboxWithTitle: "Show mask", target: nil, action: nil)
     /// Size, Pressure, Density, in that order (a control's tag is its index).
     private var fields: [NSTextField] = []
     private var sliders: [NSSlider] = []

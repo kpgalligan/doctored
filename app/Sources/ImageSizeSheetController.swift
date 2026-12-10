@@ -211,7 +211,7 @@ final class ImageSizeSheetController: NSViewController, NSTextFieldDelegate {
         applyButton.identifier = NSUserInterfaceItemIdentifier("image-size-apply")
         self.applyButton = applyButton
         view = makeSheetView(
-            title: "Image size",
+            title: "Image Size",
             hint: "Percent uses the pixel size when this sheet opened. With Resample off "
                 + "the pixels stay unchanged and only print resolution and size change.",
             content: grid,

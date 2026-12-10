@@ -75,8 +75,8 @@ func verifySheetWindowTitles() throws {
                 controller.showLevels(nil)
             }
         }),
-        ("New Hue/Saturation layer", "New Hue/Saturation layer", {
-            try chromeOpen(controller, HueSaturationSheet.self, "New Hue/Saturation layer") {
+        ("New Hue/Saturation Layer", "New Hue/Saturation Layer", {
+            try chromeOpen(controller, HueSaturationSheet.self, "New Hue/Saturation Layer") {
                 controller.newAdjustmentLayerOp(hueSaturation)
             }
         }),

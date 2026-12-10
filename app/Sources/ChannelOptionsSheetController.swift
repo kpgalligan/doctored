@@ -54,6 +54,7 @@ final class ChannelOptionsSheetController: NSViewController {
 
     override func loadView() {
         nameField.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        nameField.identifier = NSUserInterfaceItemIdentifier("channel-options-name")
         DSField.style(nameField)
 
         for radio in [maskedRadio, selectedRadio, spotRadio] {
@@ -87,6 +88,9 @@ final class ChannelOptionsSheetController: NSViewController {
         opacityField.formatter = formatter
         opacityField.target = self
         opacityField.action = #selector(fieldChanged(_:))
+        // Tab or a click away sends the action too (set here, not left to the initialiser's default).
+        opacityField.cell?.sendsActionOnEndEditing = true
+        opacityField.identifier = NSUserInterfaceItemIdentifier("channel-options-opacity-field")
         opacityField.widthAnchor.constraint(equalToConstant: 56).isActive = true
         DSField.style(opacityField)
 
@@ -146,6 +150,10 @@ final class ChannelOptionsSheetController: NSViewController {
     }
 
     @objc private func applyClicked(_ sender: Any?) {
+        // A value typed into the Opacity field without Return reaches the slider
+        // (`fieldChanged`) before Apply reads it: a button press leaves the first
+        // responder where it is (FadeSheetController's rule).
+        view.window?.makeFirstResponder(nil)
         guard document.doc === source, !document.hasClosed else {
             document.presentError(DoctoredCoreError(message: "The document changed. Reopen Channel Options to use its current channels."))
             return

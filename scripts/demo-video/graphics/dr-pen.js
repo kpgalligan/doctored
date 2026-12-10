@@ -280,7 +280,7 @@ function selectStage(frame, ctx, u, gx, gy, w, h, props) {
   const sheet = `<g opacity="${sheetOn}">
       <rect x="${px}" y="${sy}" width="${pw}" height="${0.5 * h}" rx="${10 * u}" fill="#1B2620"
         stroke="${PAPER}" stroke-opacity="0.25" stroke-width="${1.2 * u}"/>
-      ${sans(px + 18 * u, sy + 38 * u, "Make selection", 22 * u, PAPER, 1, 600)}
+      ${sans(px + 18 * u, sy + 38 * u, "Make Selection", 22 * u, PAPER, 1, 600)}
       ${sans(px + 18 * u, sy + 84 * u, "Feather Radius", 17 * u, PAPER, 0.75)}
       <rect x="${px + 170 * u}" y="${sy + 64 * u}" width="${60 * u}" height="${28 * u}" rx="${4 * u}" fill="${INK}"
         stroke="${PAPER}" stroke-opacity="0.35"/>

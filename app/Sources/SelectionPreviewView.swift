@@ -6,7 +6,18 @@ import AppKit
 /// Subject Targets and Transform Selection set none); `isBusy` shows a small
 /// spinner in the top-trailing corner while its owner computes.
 final class SelectionPreviewView: NSView {
+    /// The default well, and the smallest any sheet sets.
     static let size = CGSize(width: 250, height: 188)
+
+    /// The well's size in points; Color Range sets a larger one that follows the editor window.
+    var wellSize: CGSize = SelectionPreviewView.size {
+        didSet {
+            widthPin?.constant = wellSize.width
+            heightPin?.constant = wellSize.height
+        }
+    }
+    private var widthPin: NSLayoutConstraint?
+    private var heightPin: NSLayoutConstraint?
 
     var image: CGImage? { didSet { needsDisplay = true } }
     var onPoint: ((CGPoint) -> Void)?
@@ -25,8 +36,11 @@ final class SelectionPreviewView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        widthAnchor.constraint(equalToConstant: Self.size.width).isActive = true
-        heightAnchor.constraint(equalToConstant: Self.size.height).isActive = true
+        let width = widthAnchor.constraint(equalToConstant: Self.size.width)
+        let height = heightAnchor.constraint(equalToConstant: Self.size.height)
+        NSLayoutConstraint.activate([width, height])
+        widthPin = width
+        heightPin = height
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isHidden = true

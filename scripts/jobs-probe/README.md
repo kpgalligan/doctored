@@ -822,7 +822,7 @@ removed Live Photo layers and the straighten's `rasterized_layers`: every
 description a straighten meets now re-renders.) Fill… (`applyFill`) and
 `fill_selection` with nothing selected must grow a 10 × 10 layer at (20, 15) to
 the 64 × 48 canvas, every pixel the fill colour, as one "Fill" step, and keep
-its rect under Preserve Transparency and for a selection inside it.
+its rect under Preserve transparency and for a selection inside it.
 `ConvertPrecisionSheetController.initialStructure` must answer Preserve Layers
 for a two-layer 8-bit, a 16-bit and a 1,024-layer document (the most the host
 can build: the core refuses the 1,025th layer, so the record cap's blocked plan
@@ -1617,7 +1617,7 @@ SKIP when either is not ready there). It asserts the ≤1024 px preview document
 the preview's sky is no larger than f = min(1, 4·max(proxyW/sw, proxyH/sh)) allows,
 that the canvas previews the thumbnail's picture, that every library sky is titled by
 its name at indentation 1, that Lighting Adjustment and a second library sky re-render
-with the document untouched, that Decontaminate Edge is on by default, and that OK is
+with the document untouched, that Decontaminate edge is on by default, and that OK is
 one "Sky Replacement" step adding one active layer with the canvas preview cleared, one
 recorded `sky_replacement` step naming the sky with `decontaminate` true and a note
 naming the model, and one undo; at 8 bits it keeps Output To's default New Layers (the
@@ -2101,22 +2101,28 @@ noted `Edit ▸ Clear`, and to add one History entry; the Depth Blur step's note
 and `ColorizeRun.menu` to start `Filters ▸ Neural Filters ▸`.
 
 `color_range_sheet.swift` opens Select ▸ Color Range… on owned documents, resets the dialog's
-stored values first and puts them back after. "color range layout" requires two builds of the
+stored values first and puts them back after. "color range layout" sizes the editor window's
+content layout rect to 1280 × 720 and requires two builds of the
 sheet to place every visible grid control in the same frame; no visible view of the grid to have
 an ambiguous layout; Combine, Softness, Upper L*, Range % and Clear Samples to end at the coverage
 preview's right edge (within 0.5 pt) for every range; Clear Samples not to move when the readout
 changes, and the readout to say "1 color; …", then "2 colors; …"; the hint under the title to be
-one line; and, for each of the 13 ranges, exactly the rows its table names to be shown (Select,
-Combine and Invert always; Tolerance and Localized/Range % for Sampled Colors; Softness for
-Sampled Colors, Highlights, Midtones, Shadows and Custom Lightness; Lower/Upper L* for Custom
-Lightness; Fuzziness for Skin Tones), in a sheet under 720 pt tall.
+one line; the two wells to be the same size and larger than 250 × 188, in a sheet no wider than
+`LiquifySheetController.sheetRoom(in:)`'s room; and, for each of the 13 ranges, exactly the rows
+its table names to be shown (Select, Combine and Invert always; Tolerance and Localized/Range % for
+Sampled Colors; Softness for Sampled Colors, Highlights, Midtones, Shadows and Custom Lightness;
+Lower/Upper L* for Custom Lightness; Fuzziness for Skin Tones), in a sheet no taller than that
+room. It then asks for 1920 × 1200 (AppKit holds a window to its screen, so it takes what it gets
+when that is larger than 1280 × 720 each way) and requires a fresh sheet's wells to be larger, or
+at 500 × 376, and every range to fit that room again.
 
 "color range preview" runs on an 8-bit and a 16-bit 1200 × 900 document (red left of 300 and
-right of 899, green between). It requires the coverage well to be black with a line of text
-before a sample, to say "Computing coverage…" right after the first, and the coverage to land at
-500 × 375 covering both reds and not the green; a Tolerance change to keep that image, with the
-well's spinner showing, until the new one lands, and the spinner then to hide; and Localized Color
-Clusters at a Range of 10 % to cover the sampled red only. On the 8-bit run Apply's selection must
+right of 899, green between) in a 1280 × 720 window. It requires the coverage well to be black
+with a line of text before a sample, to say "Computing coverage…" right after the first, and the
+coverage to land within 2 px of twice the well's width (wider than 500) covering both reds and
+not the green; a Tolerance change to keep that image, with the well's spinner showing, until the
+new one lands, and the spinner then to hide; and Localized color clusters at a Range of 10 % to
+cover the sampled red only, at the same width. On the 8-bit run Apply's selection must
 equal the core's full-size coverage of the sheet's values; on the 16-bit run, after a rename, a
 Tolerance change's render must leave the well empty, its spinner hidden, saying "Coverage preview
 unavailable". "color range remove sample" requires,
@@ -2191,7 +2197,7 @@ document and its marks to equal those the case computes from its own samples, on
 under a New Exposure Layer sheet at +1, and a `previewImage` with no precision source to clear them
 until it ends. "proof setup opening profile" requires the sheet to open on the working CMYK at Color
 Settings' intent and compensation, Proof Colors off, on a setup a preset can save, and Preserve CMYK
-Numbers on for a CMYK document. "proof setup preview" requires an intent change, Proof Colors and a
+numbers on for a CMYK document. "proof setup preview" requires an intent change, Proof Colors and a
 preloaded default preset to draw the bytes the same setup draws when applied; Cancel and a plain
 dismiss to put the window's proof fields and image back, also after a proof that failed (its reason in
 the note, the box and Apply left alone); a late action from the colour well to change nothing; and no
@@ -2219,7 +2225,7 @@ Brightness/Contrast layer's and requires no visible label to start with a negati
 Vibrance's Saturation at -0.5 to read "-1%" and store -0.01. "adjustment footnotes fit" requires each
 of those sheets' footnotes to be no wider than its button row gives it, Color Balance's to read "one
 undo step". "color balance note and ends" requires a new Color Balance layer's note to name Preserve
-Luminosity and the pushes that cancel, whole inside the card, the sheet inside 668 pt and the same
+luminosity and the pushes that cancel, whole inside the card, the sheet inside 668 pt and the same
 height with the box off and on, each axis slider's two colours under its ends (within 3 pt, clear of
 every other control) with its label and readout on its row, and the Tone pop-up to retune a
 Highlights push. "channel mixer note" requires the RGB note to name the orange Total, white, black and
@@ -2368,14 +2374,14 @@ slider to keep 40 when editing ends; then types "2.5" into Angle, moves Distorti
 and requires Angle's editor to keep "2.5", and Apply, with that edit still open, to record angle
 2.5, distortion 40 and vertical_perspective 100. Then on a fresh sheet it sets Vertical −50,
 steps Scale's field with `moveUpAndModifySelection:` and five `moveUp:` to 115 (the editor
-reading "115%") and ticks Auto Scale, whose own 115 (⌈100 + 0.4 · 50 · 239 / 320⌉) must end the
+reading "115%") and ticks Auto scale, whose own 115 (⌈100 + 0.4 · 50 · 239 / 320⌉) must end the
 edit and leave the disabled field reading "115%". "lens sheet groups" opens the sheet on an 8-bit
 and a 16-bit 320 × 240 picture with no EXIF and requires the five headings (DISTORTION, CHROMATIC
 ABERRATION, VIGNETTE, PERSPECTIVE, TRANSFORM) in order, each above its group's first label; the
 ten end words under their sliders' ends; every row's label and readout within 3 pt of its
 slider's centre line; `view.fittingSize.height` at most 668 pt (printed as `INFO: lens correction
 sheet <depth> <w> × <h> pt`); and `DemoDriverTargets.slide(.slider(label), …)` resolving all nine
-labels with Auto Scale off.
+labels with Auto scale off.
 
 "lens channel frame" (`lens_channel_frame.swift`) writes a 600 × 400 JPEG with ImageIO whose TIFF
 and Exif name the core test's Z 6 and NIKKOR Z 24-70mm f/4 S at 30 mm f/4 (no fixture needed),
@@ -2386,6 +2392,26 @@ makes the channel the paint target with the square active. At 8 bits and, after
 "auto" and `target` "channel:Edge" that changes the channel, and after undo `apply_filter` with
 those arguments must give the same channel samples, with no alert: the canvas is the frame the
 Auto match compares with the EXIF, not the square's.
+
+"sheet text case" (`sheet_text_case.swift`) holds the text style `makeSheetView`'s doc comment
+writes. Each of 47 rows opens one sheet on its own fixture, through the editor action where it
+needs no model or switch (a selection, a work path, saved and clipping paths, a CMYK, Gray, 16-bit
+or 32-bit document, an adjustment layer for the four adjustment title sites' edit mode) and by
+direct construction for Assisted Edge Annotation, Depth Blur, Sky Replacement and Super Zoom. It
+requires the card's 15 pt bold heading to be the expected one where the row names one and to be
+title case; every expected checkbox label to be among the sheet's checkboxes (hidden ones
+included; a checkbox is a button whose cell's role is checkbox); and every expected label and
+every visible checkbox to be sentence style (an acronym, two or more capitals in a word, a single
+letter and "Proof Colors", "Gamut Warning", "Ask When Pasting" and "Quick Export" excepted). Color
+Settings is read under `ModalSteps` and Person Parts from `PersonPart.allCases`' titles. Every
+failure is collected; each sheet is cancelled and its document closed.
+
+"channel options typed values" (`channel_options_commit.swift`) adds a channel to a 48 × 40
+fixture and opens Channel Options on it as the Channels panel does. It types "Typed" into
+`channel-options-name`, then "30" into `channel-options-opacity-field` in their field editors and
+presses Apply with `uiSend`, Opacity still editing; then, reopened, "40" into Opacity and "Last"
+into Name, Name still editing. Each Apply must add one History entry and leave the typed name and
+the opacity 0.30, then 0.40, within 1e-6 (the core stores it as a 32-bit float; the default is 0.5).
 
 `picker_wells.swift`: "picker wells" runs thirteen parts, each on its own fixture, and names every
 part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a

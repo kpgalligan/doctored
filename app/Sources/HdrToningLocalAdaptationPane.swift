@@ -46,7 +46,7 @@ final class HdrToningLocalAdaptationPane {
         strengthRow = cardSliderRow(label: "Strength:", min: 0.1, max: 4, value: values.strength,
                                     scale: .logarithmic, format: { String(format: "%.2f", $0) }
         ) { value in box.pane?.set(\.strength, value) }
-        smoothRow = cardCheckboxRow(label: "", title: "Smooth Edges", on: values.smoothEdges
+        smoothRow = cardCheckboxRow(label: "", title: "Smooth edges", on: values.smoothEdges
         ) { on in box.pane?.set(\.smoothEdges, on) }
         gammaRow = cardSliderRow(label: "Gamma:", min: 0.1, max: 10, value: values.gamma,
                                  format: { String(format: "%.2f", $0) }

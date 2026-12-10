@@ -79,7 +79,7 @@ final class ScalarMorphologySheetController: NSViewController {
         DSField.style(radius); radius.widthAnchor.constraint(equalToConstant: 100).isActive = true
         let grid = NSGridView(views: [[fieldLabel("Operation:"), operation], [fieldLabel("Radius (px):"), radius]])
         grid.rowSpacing = 10; grid.columnSpacing = 12
-        view = makeSheetView(title: "Modify native plane", hint: "Edits the captured scalar target through the current selection. Radius: 0–64 pixels.",
+        view = makeSheetView(title: "Modify Native Plane", hint: "Edits the captured scalar target through the current selection. Radius: 0–64 pixels.",
             content: grid, buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
                 apply: sheetApplyButton(target: self, action: #selector(applyClicked(_:)))))

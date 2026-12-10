@@ -93,9 +93,9 @@ func verifyHdrToningSheetFit() throws {
                   "Detail:", "Shadow:", "Highlight:", "Vibrance:", "Saturation:"] {
         findings.check(dialogsLabel(label, in: view) != nil, "no visible \(label) label at open")
     }
-    let smooth = buttons(view).first { $0.title == "Smooth Edges" }
+    let smooth = buttons(view).first { $0.title == "Smooth edges" }
     findings.check(smooth.map { !$0.isHiddenOrHasHiddenAncestor } == true,
-                   "the Smooth Edges checkbox is not visible at open")
+                   "the Smooth edges checkbox is not visible at open")
     for id in ["hdr-toning-preset-popup", "hdr-toning-preset-purpose", "hdr-toning-method",
                "hdr-toning-mode", "hdr-toning-curve"] {
         let control = try? uiControl(view, id: id, as: NSView.self)

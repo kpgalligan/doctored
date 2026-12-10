@@ -254,7 +254,7 @@ func verifyColorBalanceNoteAndEnds() throws {
     let view = sheet.view
     view.layoutSubtreeIfNeeded()
 
-    let note = readoutsLabels(view).first { $0.stringValue.contains("Preserve Luminosity") }
+    let note = readoutsLabels(view).first { $0.stringValue.contains("Preserve luminosity") }
     if let note, let holder = note.superview {
         let frame = dialogsFrame(note, in: view)
         // The text's extent: a label's frame is 2 pt wider each side than its alignment rect,
@@ -271,31 +271,31 @@ func verifyColorBalanceNoteAndEnds() throws {
         findings.check(abs(frame.height - fitting) <= 0.5,
                        "the note is \(frame.height) pt tall, its text \(fitting) pt")
     } else {
-        findings.check(false, "no visible note names Preserve Luminosity")
+        findings.check(false, "no visible note names Preserve luminosity")
     }
     let content = view.fittingSize.height
     findings.check(content <= dialogsFitHeight, "content \(content) pt, over \(dialogsFitHeight)")
 
-    if let box = buttons(view).first(where: { $0.title == "Preserve Luminosity" }) {
+    if let box = buttons(view).first(where: { $0.title == "Preserve luminosity" }) {
         let window = view.window?.frame.height ?? 0
         for state in [NSControl.StateValue.off, .on] {
             box.state = state
-            try uiSend(box, "\(tag) Preserve Luminosity \(state == .on ? "on" : "off")")
+            try uiSend(box, "\(tag) Preserve luminosity \(state == .on ? "on" : "off")")
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             view.window?.layoutIfNeeded()
             view.layoutSubtreeIfNeeded()
             let windowNow = view.window?.frame.height ?? 0
             let contentNow = view.fittingSize.height
-            print("INFO: color balance note and ends: Preserve Luminosity "
+            print("INFO: color balance note and ends: Preserve luminosity "
                 + "\(state == .on ? "on" : "off"): window \(windowNow) pt (\(window) before), "
                 + "content \(contentNow) pt (\(content) before)")
             findings.check(abs(windowNow - window) <= 0.5 && abs(contentNow - content) <= 0.5,
-                           "with Preserve Luminosity \(state == .on ? "on" : "off") the window is "
+                           "with Preserve luminosity \(state == .on ? "on" : "off") the window is "
                            + "\(windowNow) pt (\(window)) and the content \(contentNow) pt "
                            + "(\(content))")
         }
     } else {
-        findings.check(false, "no Preserve Luminosity checkbox")
+        findings.check(false, "no Preserve luminosity checkbox")
     }
 
     let axes: [(String, String, String)] = [
@@ -358,7 +358,7 @@ func verifyColorBalanceNoteAndEnds() throws {
     }
     try dialogsDismiss(sheet, tag)
     try findings.finish()
-    print("PASS: color balance note and ends — the note names Preserve Luminosity and the "
+    print("PASS: color balance note and ends — the note names Preserve luminosity and the "
         + "cancelling pushes, whole at the card's width; the heights hold as the box changes; each "
         + "axis names its two colours under its ends; the Tone pop-up retunes the sliders")
 }

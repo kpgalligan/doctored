@@ -15,7 +15,7 @@ final class GrayProfileSheetController: NSViewController {
 
     private let profilePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let intentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let bpcBox = NSButton(checkboxWithTitle: "Use Black Point Compensation", target: nil, action: nil)
+    private let bpcBox = NSButton(checkboxWithTitle: "Black point compensation", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private var applyButton: NSButton!
 

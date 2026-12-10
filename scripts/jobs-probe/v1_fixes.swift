@@ -292,7 +292,7 @@ func verifyFillGrowsTrimmedLayer() throws {
     // (b) Under Preserve Transparency the layer keeps its rect.
     controller.applyFill(settings(preserve: true))
     try require(document.doc !== base && v1Rect(document.doc, 1) == [20, 15, 10, 10],
-                "\(tag) (b) Preserve Transparency keeps the rect: \(v1Rect(document.doc, 1))")
+                "\(tag) (b) Preserve transparency keeps the rect: \(v1Rect(document.doc, 1))")
     try require(allBlue(document.doc?.layerPixels(1), count: 100),
                 "\(tag) (b) the layer's own pixels are the fill colour")
     try requireOneUndo("(b)")
@@ -326,7 +326,7 @@ func verifyFillGrowsTrimmedLayer() throws {
     try require(AutomationAlerts.recorded.count == alerts,
                 "\(tag) no alert: \(AutomationAlerts.recorded.suffix(2).map(\.messageText))")
     print("PASS: fill grows trimmed layer — Fill… and fill_selection with nothing selected grow a "
-        + "trimmed layer to the canvas and fill all of it as one undo step; Preserve Transparency "
+        + "trimmed layer to the canvas and fill all of it as one undo step; Preserve transparency "
         + "and a selection inside the layer keep its rect")
 }
 

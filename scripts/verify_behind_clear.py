@@ -49,7 +49,7 @@ STROKE = [[0.5, 4.5], [11.5, 4.5]]
 NAMED = {
     'mask': 'has none of its own',
     'quick_mask': 'has none of its own',
-    'preserve': 'which Preserve Transparency keeps',
+    'preserve': 'which Preserve transparency keeps',
     'lock': "which the layer's transparency lock keeps",
     'cmyk': 'The Behind blend mode is unavailable in a CMYK document',
     'indexed': 'The Behind blend mode is unavailable in an Indexed Color document',

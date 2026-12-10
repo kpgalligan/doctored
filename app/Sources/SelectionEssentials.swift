@@ -182,11 +182,11 @@ struct ColorRangeParameters {
                 guard clusterRange.isFinite, (0...100).contains(clusterRange),
                       points.count == (samples16 ?? samples).count,
                       points.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0 >= 0 } }) else {
-                    throw DoctoredCoreError(message: "Localized Color Clusters needs one canvas point per sample and a Range from 0 to 100 %.")
+                    throw DoctoredCoreError(message: "Localized color clusters needs one canvas point per sample and a Range from 0 to 100 %.")
                 }
             }
         } else if localized {
-            throw DoctoredCoreError(message: "Localized Color Clusters applies only to Sampled Colors.")
+            throw DoctoredCoreError(message: "Localized color clusters applies only to Sampled Colors.")
         } else if range == "tonal" {
             guard lower.isFinite, upper.isFinite, (0...100).contains(lower),
                   (0...100).contains(upper), lower <= upper else {

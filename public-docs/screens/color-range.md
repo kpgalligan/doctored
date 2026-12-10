@@ -11,7 +11,7 @@ the left and the coverage preview on the right, where white is selected: the dar
 left and top and many of the gaps between the clouds are white, while the bright clouds around the
 sun and the rooftops stay black. The readout says 1 color and gives the sampled RGB values 73,
 83, 95, with Clear Samples at the right edge. Below are Select set to Sampled Colors and Combine
-set to Replace, Tolerance ΔE 20 and Softness 10, the Invert and Localized Color Clusters
+set to Replace, Tolerance ΔE 20 and Softness 10, the Invert and Localized color clusters
 checkboxes and Range %, a note that white selects fully and gray partly, and Cancel and Apply;
 the rows Sampled Colors does not use (the L* bounds and Fuzziness) are hidden. A one-line hint at
 the top says to click the image to sample a color and Option-click to remove the nearest sample;

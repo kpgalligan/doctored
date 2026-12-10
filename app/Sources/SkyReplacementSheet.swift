@@ -86,7 +86,7 @@ final class SkyReplacementSheetController: NSViewController {
     private var sliders: [NSSlider] = []
     private var valueLabels: [NSTextField] = []
     private let flip = NSButton(checkboxWithTitle: "Flip", target: nil, action: nil)
-    private let decontaminate = NSButton(checkboxWithTitle: "Decontaminate Edge", target: nil, action: nil)
+    private let decontaminate = NSButton(checkboxWithTitle: "Decontaminate edge", target: nil, action: nil)
     private let lightingMode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let output = NSPopUpButton(frame: .zero, pullsDown: false)
     private var okButton: NSButton?

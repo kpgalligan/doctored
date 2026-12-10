@@ -78,7 +78,7 @@ final class AssistedTaskCardSheetController: NSViewController {
         begin.isEnabled = false
         beginButton = begin
         view = makeSheetView(
-            title: "Assisted edge annotation — case \(caseID)",
+            title: "Assisted Edge Annotation — Case \(caseID)",
             hint: "5 minutes and 20 modifying gestures, one attempt. The timer starts when you "
                 + "press Begin, and the photograph is not shown until then.",
             content: content,

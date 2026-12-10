@@ -33,7 +33,7 @@ extension AgentServer {
         "vertical_perspective and horizontal_perspective -100..100 default 0, negative ",
         "vertical widens the top and negative horizontal the left; angle -180..180 degrees ",
         "default 0, positive turns the picture counterclockwise; scale 50-150 percent default ",
-        "100; auto_scale (Auto Scale, default false): the core sets scale to the smallest whole ",
+        "100; auto_scale (Auto scale, default false): the core sets scale to the smallest whole ",
         "percent 50-150 at which every edge pixel's source is inside the picture for the other ",
         "values and the profile, 100 when nothing but scale would move a point, 150 when none ",
         "fills; refused together with scale. The whole layer or plane is resampled about its ",

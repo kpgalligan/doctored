@@ -36,7 +36,7 @@ final class ProofSetupSheetController: NSViewController {
     private let warningBox = NSButton(checkboxWithTitle: "Gamut Warning",
                                       target: nil, action: nil)
     /// Preserve CMYK Numbers (#1 phase 5): shown on a CMYK document only.
-    let preserveBox = NSButton(checkboxWithTitle: "Preserve CMYK Numbers",
+    let preserveBox = NSButton(checkboxWithTitle: "Preserve CMYK numbers",
                                target: nil, action: nil)
     /// A CMYK document proofs through CMYK profiles only, with no gamut warning.
     private let isCmyk: Bool
@@ -219,7 +219,7 @@ final class ProofSetupSheetController: NSViewController {
             greaterThanOrEqualToConstant: ColorProfileControls.noteHeight(longestNotes))
             .isActive = true
         view = makeSheetView(
-            title: "Proof setup",
+            title: "Proof Setup",
             hint: "A proof shows what the document would look like on another medium. It "
                 + "changes nothing: the master, every render and every export are untouched, "
                 + "and there is no undo step.",

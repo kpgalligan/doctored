@@ -165,7 +165,7 @@ final class BrushDynamicsSheetController: NSViewController, NSPopoverDelegate {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Brush dynamics",
+            title: "Brush Dynamics",
             hint: "Size and opacity can follow pen pressure or tilt through a curve, down to a "
                 + "minimum; jitter shrinks each dab at random, and scatter spreads the dabs "
                 + "across the stroke, in percent of the brush size."

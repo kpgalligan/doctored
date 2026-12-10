@@ -102,7 +102,7 @@ final class SaveSelectionSheetController: NSViewController {
         let saveButton = StickerButton(
             title: "Save", style: .primary, target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Save selection",
+            title: "Save Selection",
             hint: "Writes the current selection into an alpha channel. An existing channel "
                 + "combines with it under the operation below; a new one takes it as it is.",
             content: grid,

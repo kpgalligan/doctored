@@ -46,7 +46,7 @@ extension AgentServer {
         let preserveNumbers: [String: Any] = [
             "type": "boolean",
             "description": "A CMYK document only (refused on RGB): send its ink to the proof "
-                + "profile unconverted — Proof Setup's Preserve CMYK Numbers.",
+                + "profile unconverted — Proof Setup's Preserve CMYK numbers.",
         ]
         let plate: [String: Any] = [
             "type": "string", "enum": ["cyan", "magenta", "yellow", "black", "none"],

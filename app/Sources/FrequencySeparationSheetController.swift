@@ -58,7 +58,7 @@ final class FrequencySeparationSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Frequency separation",
+            title: "Frequency Separation",
             hint: "Splits the layer into a blurred Low layer and a High detail layer above it "
                 + Self.recomposition(form) + " where it is opaque. Retouch tone on Low and texture "
                 + "on High. The selection is ignored.",

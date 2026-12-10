@@ -8,5 +8,5 @@
 The Hue/Saturation dialog. Preset reads Default and Range reads Master, above the hue strip: the
 spectrum, and under it the same spectrum after the adjustment. Below are Hue at 0°, Saturation at
 0% and Lightness at 0%, each a slider with its value, then the Colorize checkbox, Center, Inner and
-Falloff shown greyed with "—" (Master has no band to place), and the Targeted Adjustment
+Falloff shown greyed with "—" (Master has no band to place), and the Targeted adjustment
 checkbox; both checkboxes are off. The note one undo step sits beside Cancel and Apply.

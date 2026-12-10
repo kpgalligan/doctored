@@ -14,7 +14,7 @@ enum RasterLensCore {
         let scale = dr_lens_correction_fill_scale(json, UInt32(clamping: width), UInt32(clamping: height),
                                                   &error)
         if scale == 0, error != nil {
-            throw DoctoredCoreError(message: takeErrorMessage(error, fallback: "Could not compute Auto Scale."))
+            throw DoctoredCoreError(message: takeErrorMessage(error, fallback: "Could not compute Auto scale."))
         }
         return Int(scale)
     }

@@ -18,8 +18,8 @@ enum PersonPart: String, CaseIterable {
     var title: String {
         switch self {
         case .hair: return "Hair"
-        case .faceSkin: return "Facial Skin"
-        case .bodySkin: return "Body Skin"
+        case .faceSkin: return "Facial skin"
+        case .bodySkin: return "Body skin"
         case .clothes: return "Clothes"
         }
     }

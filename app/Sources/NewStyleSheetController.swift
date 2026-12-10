@@ -11,9 +11,9 @@ final class NewStyleSheetController: NSViewController {
     private let layer: Int
     private let nameField = NSTextField(string: "Style 1")
     private let groupField = NSTextField(string: "")
-    private let effectsBox = NSButton(checkboxWithTitle: "Include Layer Effects", target: nil,
+    private let effectsBox = NSButton(checkboxWithTitle: "Include layer effects", target: nil,
                                       action: nil)
-    private let blendingBox = NSButton(checkboxWithTitle: "Include Layer Blending Options",
+    private let blendingBox = NSButton(checkboxWithTitle: "Include layer blending options",
                                        target: nil, action: nil)
     private let message = NSTextField(wrappingLabelWithString: "")
 

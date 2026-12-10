@@ -9,7 +9,7 @@
 ## window
 
 The Lens Correction dialog open over the editor, which is dimmed behind it. A grid of thin lines
-in square cells is drawn across the photo, plainest over the sky: the alignment grid Show Grid
+in square cells is drawn across the photo, plainest over the sky: the alignment grid Show grid
 draws on the canvas while the dialog is open.
 
 ## sheet
@@ -19,6 +19,6 @@ ends marked Fix Pincushion and Fix Barrel), Chromatic Aberration (Red/Cyan and B
 +0), Vignette (Vignette at +0 between Darken and Lighten, Midpoint at 50), Perspective (Vertical
 at +0 between Widen Top and Widen Bottom, Horizontal at +0 between Widen Left and Widen Right)
 and Transform (Angle 0.0° between Clockwise and Counterclockwise, Scale 100%). Each slider's
-value is an editable field beside it. Auto Scale is unchecked, Lens Profile reads None, with the
-line No lens profile. under it, and Show Grid is checked. The note one undo step sits beside
+value is an editable field beside it. Auto scale is unchecked, Lens Profile reads None, with the
+line No lens profile. under it, and Show grid is checked. The note one undo step sits beside
 Cancel and Apply.

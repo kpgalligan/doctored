@@ -13,6 +13,18 @@ import AppKit
 final class SheetCardView: NSView {
     /// The heading the card shows, or nil for a card without one.
     let sheetTitle: String?
+    /// The card's width constraint, set once by `makeSheetView`.
+    var widthPin: NSLayoutConstraint?
+
+    /// The card's width: setting it moves `widthPin` and the frame's width together (Color
+    /// Range's wells follow the editor window).
+    var cardWidth: CGFloat {
+        get { widthPin?.constant ?? frame.width }
+        set {
+            widthPin?.constant = newValue
+            setFrameSize(NSSize(width: newValue, height: frame.height))
+        }
+    }
 
     /// `makeSheetView` sizes the card to its content once its constraints are in.
     init(width: CGFloat, title: String?) {

@@ -77,7 +77,7 @@ final class PathSelectionSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Make selection",
+            title: "Make Selection",
             hint: "The path's fill becomes the selection. An open subpath is closed by a "
                 + "straight line.",
             content: grid,
@@ -151,7 +151,7 @@ final class MakeWorkPathSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Make work path",
+            title: "Make Work Path",
             hint: "Traces the selection's edge into the work path"
                 + (replacesWorkPath ? ", replacing the one the document has" : "")
                 + ". A larger tolerance follows the edge less closely and makes fewer anchors.",
@@ -228,7 +228,7 @@ final class ClippingFlatnessSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Clipping path flatness",
+            title: "Clipping Path Flatness",
             hint: "The tolerance, in device pixels, an output device flattens the clipping "
                 + "path's curves to. A PSD, PSB or TIFF carries it with the clipping path. Empty "
                 + "or 0 sets none.",
@@ -301,7 +301,7 @@ final class PathCombineSheetController: NSViewController {
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Combine paths",
+            title: "Combine Paths",
             hint: "Replaces “\(path)” with its fill combined with the other path's. The other "
                 + "path is unchanged; the result's subpaths are closed.",
             content: grid,
@@ -361,7 +361,7 @@ final class PathStrokeSheetController: NSViewController {
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.setAccessibilityIdentifier("stroke-path-apply")
         view = makeSheetView(
-            title: "Stroke path", hint: hint, content: grid,
+            title: "Stroke Path", hint: hint, content: grid,
             buttonRow: makeButtonRow(
                 cancel: cancelButton, apply: applyButton,
                 leading: [sheetFootnote("one undo step")]))

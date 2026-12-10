@@ -193,7 +193,7 @@ func runScalarUI(depth: Int, fixtures: URL, output: URL) throws -> [String: Any]
     let withChannel = document.doc ?? original
     try require(try withChannel.channelCount == 1 && scalarSamples(withChannel, .channel(0)) == codes, "UI saves exact native selection")
     document.undoManager?.undo(); pump()
-    try require(document.doc === original, "Save selection has one Undo")
+    try require(document.doc === original, "Save Selection has one Undo")
     document.undoManager?.redo(); pump()
     editor.agentSetSelection(nil)
     editor.loadSelection(from: .channel(0), mode: .replace, invert: false)

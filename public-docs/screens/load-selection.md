@@ -8,7 +8,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Load selection dialog. Source is set to Rooftops, a selection saved earlier as a channel; below
+The Load Selection dialog. Source is set to Rooftops, a selection saved earlier as a channel; below
 it are an unchecked Invert box and Operation set to Replace. The hint says a channel, a layer's
 transparency or mask, or a colour plane can be loaded, and that an empty source simply deselects. A
 note reads selection undo, beside Cancel and Load.

@@ -58,7 +58,7 @@ final class BrightnessContrastSheet: AdjustmentSheet {
                 "Contrast:", range: -1...1, value: contrast, format: twoPlaces
             ) { [weak self] value in self?.contrast = snapped(value) },
             saturationRow,
-            checkboxRow("Use Legacy", value: legacy) { [weak self] on in self?.legacy = on },
+            checkboxRow("Use legacy", value: legacy) { [weak self] on in self?.legacy = on },
         ])
     }
 

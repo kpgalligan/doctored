@@ -87,23 +87,23 @@ func verifyDepthBlurFocusControls() throws {
     let focus = try uiControl(sheet.view, id: "depth-blur-focus-subject", as: NSButton.self)
     let distance = try uiControl(sheet.view, id: "depth-blur-focal_distance", as: NSSlider.self)
     findings.check(!sheet.picker.showsPoint, "at open the cross shows with no picked point")
-    findings.check(!distance.isEnabled, "at open Focal Distance is enabled under Focus Subject")
+    findings.check(!distance.isEnabled, "at open Focal Distance is enabled under Focus subject")
 
     try depthBlurClick(well, at: CGPoint(x: 0.25, y: 0.75), tag)
     findings.check(sheet.settings.focalPoint != nil && !sheet.settings.focusSubject && focus.state == .off,
                    "a well click: point \(String(describing: sheet.settings.focalPoint)), "
-                   + "Focus Subject \(sheet.settings.focusSubject)")
+                   + "Focus subject \(sheet.settings.focusSubject)")
     findings.check(sheet.picker.showsPoint, "a picked point does not show the cross")
     findings.check(distance.isEnabled, "a picked point leaves Focal Distance disabled")
 
     focus.state = .on
-    try uiSend(focus, "\(tag) Focus Subject on")
-    findings.check(!sheet.picker.showsPoint, "Focus Subject on still shows the cross")
-    findings.check(!distance.isEnabled, "Focus Subject on leaves Focal Distance enabled")
+    try uiSend(focus, "\(tag) Focus subject on")
+    findings.check(!sheet.picker.showsPoint, "Focus subject on still shows the cross")
+    findings.check(!distance.isEnabled, "Focus subject on leaves Focal Distance enabled")
     focus.state = .off
-    try uiSend(focus, "\(tag) Focus Subject off")
-    findings.check(sheet.picker.showsPoint, "Focus Subject off does not show the picked point again")
-    findings.check(distance.isEnabled, "Focus Subject off leaves Focal Distance disabled")
+    try uiSend(focus, "\(tag) Focus subject off")
+    findings.check(sheet.picker.showsPoint, "Focus subject off does not show the picked point again")
+    findings.check(distance.isEnabled, "Focus subject off leaves Focal Distance disabled")
 
     distance.doubleValue = 40
     try uiSend(distance, "\(tag) Focal Distance 40")
@@ -122,7 +122,7 @@ func verifyDepthBlurFocusControls() throws {
     let bareDistance = try uiControl(bare.view, id: "depth-blur-focal_distance", as: NSSlider.self)
     findings.check(!bareFocus.isEnabled
                    && bareFocus.toolTip == "No subject found: pick a focal point or set Focal Distance",
-                   "without a subject Focus Subject is enabled \(bareFocus.isEnabled), tooltip "
+                   "without a subject Focus subject is enabled \(bareFocus.isEnabled), tooltip "
                    + "\(bareFocus.toolTip ?? "nil")")
     findings.check(bareDistance.isEnabled, "without a subject Focal Distance is disabled")
     findings.check(!bare.picker.showsPoint, "without a subject the cross shows with no picked point")
@@ -130,8 +130,8 @@ func verifyDepthBlurFocusControls() throws {
     try findings.finish()
     print("PASS: depth blur focus controls — the picker is labelled Focal Point with its own tooltip; "
         + "the cross shows only while a picked point drives the focus; Focal Distance is disabled under "
-        + "Focus Subject and, moved, clears the point so the request sends focal_distance 40 and no "
-        + "focal_point; with no subject Focus Subject is disabled with its tooltip")
+        + "Focus subject and, moved, clears the point so the request sends focal_distance 40 and no "
+        + "focal_point; with no subject Focus subject is disabled with its tooltip")
 }
 
 /// "depth blur preview proxy": the sheet's preview has a proxy stage above 1 MP at 8 and 16 bits
@@ -179,11 +179,11 @@ func verifyDepthBlurPreviewProxy() throws {
     subject.focusSubject = true
     let depth = DepthBlurRun.params(subject, input, layerOrigin: .zero, scale: 1)["depth"] as? [String: Any]
     findings.check(input.encodedSubject != nil && depth?["subject"] as? String == input.encodedSubject,
-                   "with Focus Subject on the subject is not the capture's encoded string")
+                   "with Focus subject on the subject is not the capture's encoded string")
     try findings.finish()
     print("PASS: depth blur preview proxy — the preview has a proxy stage at 1600×1200 at 8 and 16 bits "
         + "and none at 320×240; two settings (one at a proxy's 3×) send the capture's one encoded "
-        + "samples string, which decodes to the depth map bit for bit, and Focus Subject sends its "
+        + "samples string, which decodes to the depth map bit for bit, and Focus subject sends its "
         + "encoded subject")
 }
 
@@ -320,7 +320,7 @@ func verifyDepthBlurSheet() throws {
         settings.focusSubject = focus
         let depth = DepthBlurRun.params(settings, input, layerOrigin: .zero, scale: 1)["depth"] as? [String: Any]
         try require((depth?["subject"] != nil) == focus,
-                    "[depth blur sheet] the subject mask is sent only with Focus Subject on (focus \(focus))")
+                    "[depth blur sheet] the subject mask is sent only with Focus subject on (focus \(focus))")
     }
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DR_JOBS_PROBE_FIXTURES"]
         ?? (NSHomeDirectory() + "/devel/doctored-fixtures")).appendingPathComponent("models")
@@ -337,5 +337,5 @@ func verifyDepthBlurSheet() throws {
     print("PASS: depth blur sheet — at 8 and 16 bits Filters ▸ Neural Filters ▸ Depth Blur… runs the fixture "
         + "store's model once and opens the sheet; Blur Strength 90 previews with the document untouched; "
         + "Apply is one \"Depth Blur\" step, one recorded depth_blur step carrying the settings and no depth "
-        + "map, and one undo; the request carries the subject mask only with Focus Subject on")
+        + "map, and one undo; the request carries the subject mask only with Focus subject on")
 }

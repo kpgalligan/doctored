@@ -73,11 +73,61 @@ private func crLabel(_ grid: NSView, _ text: String, _ what: String) throws -> N
     return label
 }
 
-/// "color range layout": two builds of the sheet place every grid control in the same frame; no
-/// visible view of the grid has an ambiguous layout; Combine, Softness, Upper L*, Range % and
-/// Clear Samples end at the coverage preview's right edge; Clear Samples does not move when the
-/// readout changes, and the readout says "1 color", then "2 colors"; the hint is one line; and for
-/// each of the 13 ranges exactly the rows it uses are shown, in a sheet under 720 pt tall.
+/// The largest well, `ColorRangeSheetController.wellMaximum` (the probe's copy).
+private let crWellMaximum = CGSize(width: 500, height: 376)
+
+/// Sizes the editor window so its content layout rect is `wanted`, kept off screen
+/// (`layer_style_fit.swift`'s way), and answers the window. AppKit keeps a window inside the
+/// screen it lands on, so with `largerThan` a window the screen holds to less than `wanted` passes
+/// when it is still larger than that size each way (a 1117 pt display gives 1920 × 1052).
+@discardableResult
+private func crSizeWindow(_ document: ImageDocument, _ wanted: NSSize, _ tag: String,
+                          largerThan: NSSize? = nil) throws -> NSWindow {
+    guard let window = document.windowControllers.first?.window else {
+        throw ProbeFailure(description: "\(tag) no editor window")
+    }
+    for _ in 0..<2 {
+        let layout = window.contentLayoutRect.size
+        let content = window.contentRect(forFrameRect: window.frame).size
+        window.setContentSize(NSSize(width: content.width + wanted.width - layout.width,
+                                     height: content.height + wanted.height - layout.height))
+    }
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    let layout = window.contentLayoutRect.size
+    if let floor = largerThan {
+        try require(layout.width > floor.width && layout.height > floor.height,
+                    "\(tag) the editor window's content layout rect is \(layout), asked \(wanted), "
+                    + "not larger than \(floor)")
+    } else {
+        try require(abs(layout.width - wanted.width) <= 0.5 && abs(layout.height - wanted.height) <= 0.5,
+                    "\(tag) the editor window's content layout rect is \(layout), not \(wanted)")
+    }
+    return window
+}
+
+/// The two wells' size: both the same and larger than 250 × 188, in a sheet no wider than `room`.
+private func crWells(_ sheet: ColorRangeSheetController, _ room: CGSize, _ tag: String) throws -> CGSize {
+    let source = try uiControl(sheet.view, id: "colorRange.source", as: SelectionPreviewView.self)
+    let coverage = try uiControl(sheet.view, id: "colorRange.coverage", as: SelectionPreviewView.self)
+    let size = coverage.frame.size
+    try require(source.frame.size == size, "\(tag) the wells differ: Captured image \(source.frame.size), "
+                + "coverage \(size)")
+    try require(size.width > 250 && size.height > 188, "\(tag) the wells are \(size), not larger "
+                + "than 250 × 188")
+    let width = sheet.view.frame.width
+    try require(width <= room.width, "\(tag) the sheet is \(width) pt wide, the room \(room.width)")
+    return size
+}
+
+/// "color range layout": with the editor window's content at 1280 × 720, two builds of the sheet
+/// place every grid control in the same frame; no visible view of the grid has an ambiguous layout;
+/// Combine, Softness, Upper L*, Range % and Clear Samples end at the coverage preview's right edge;
+/// Clear Samples does not move when the readout changes, and the readout says "1 color", then
+/// "2 colors"; the hint is one line; the two wells are the same size and larger than 250 × 188 in
+/// a sheet no wider than the room `LiquifySheetController.sheetRoom(in:)` gives; and for each of the
+/// 13 ranges exactly the rows it uses are shown, in a sheet no taller than that room. At
+/// 1920 × 1200 (as near as the screen allows, larger than 1280 × 720 each way) a fresh sheet's
+/// wells are larger again (or at the 500 × 376 maximum) and every range fits again.
 func verifyColorRangeLayout() throws {
     let tag = "[color range layout]"
     let saved = crResetOptions()
@@ -85,11 +135,14 @@ func verifyColorRangeLayout() throws {
     let document = try fixture(width: 64, height: 48)
     defer { document.close() }
     let controller = try editor(document)
+    let window = try crSizeWindow(document, NSSize(width: 1280, height: 720), tag)
+    let room = LiquifySheetController.sheetRoom(in: window)
     let ids = ["colorRange.range", "colorRange.mode", "colorRange.tolerance", "colorRange.softness",
                "colorRange.lower", "colorRange.upper", "colorRange.fuzziness", "colorRange.invert",
                "colorRange.localized", "colorRange.clusterRange"]
     var builds: [[String: CGRect]] = []
     var heights: [String] = []
+    var wells = CGSize.zero
     for build in 0..<2 {
         let sheet = try crOpen(controller, "\(tag) build \(build + 1)")
         defer { crDismiss(sheet) }
@@ -99,17 +152,36 @@ func verifyColorRangeLayout() throws {
             if !control.isHiddenOrHasHiddenAncestor { frames[id] = crFrame(control, in: sheet) }
         }
         builds.append(frames)
-        if build == 1 { heights = try crCheckLayout(sheet, tag) }
+        if build == 1 {
+            wells = try crWells(sheet, room, "\(tag) 1280 × 720")
+            heights = try crCheckLayout(sheet, room, tag)
+        }
     }
     try require(builds[0] == builds[1], "\(tag) two builds place the grid's controls alike: "
                 + "\(builds[0].filter { builds[1][$0.key] != $0.value }.keys.sorted())")
+
+    let large = try crSizeWindow(document, NSSize(width: 1920, height: 1200), tag,
+                                 largerThan: NSSize(width: 1280, height: 720))
+    let content = large.contentLayoutRect.size
+    let size = "\(Int(content.width)) × \(Int(content.height))"
+    let wide = LiquifySheetController.sheetRoom(in: large)
+    let sheet = try crOpen(controller, "\(tag) \(size)")
+    defer { crDismiss(sheet) }
+    let larger = try crWells(sheet, wide, "\(tag) \(size)")
+    try require((larger.width > wells.width && larger.height > wells.height) || larger == crWellMaximum,
+                "\(tag) at \(size) the wells are \(larger), at 1280 × 720 \(wells)")
+    let largeHeights = try crCheckLayout(sheet, wide, "\(tag) \(size)")
     print("PASS: \(tag) the grid is unambiguous and the same in two builds, its right column ends at "
           + "the preview's edge, Clear Samples stays put, the readout counts in words, the hint is "
-          + "one line and each range shows its own rows; heights \(heights.joined(separator: ", "))")
+          + "one line and each range shows its own rows inside the window; wells "
+          + "\(Int(wells.width)) × \(Int(wells.height)) at 1280 × 720 (heights "
+          + "\(heights.joined(separator: ", "))) and \(Int(larger.width)) × \(Int(larger.height)) at "
+          + "\(size) (heights \(largeHeights.joined(separator: ", ")))")
 }
 
 /// The single-build checks of "color range layout"; answers each range's sheet height.
-private func crCheckLayout(_ sheet: ColorRangeSheetController, _ tag: String) throws -> [String] {
+private func crCheckLayout(_ sheet: ColorRangeSheetController, _ room: CGSize,
+                           _ tag: String) throws -> [String] {
     guard let grid = uiViews(sheet.view, as: NSGridView.self).first else {
         throw ProbeFailure(description: "\(tag) no grid")
     }
@@ -187,7 +259,8 @@ private func crCheckLayout(_ sheet: ColorRangeSheetController, _ tag: String) th
         try require(abs(end - edge) <= 0.5, "\(tag) \(name): Clear Samples ends at \(end), the "
                     + "coverage preview at \(edge)")
         let height = sheet.view.fittingSize.height
-        try require(height < 720, "\(tag) \(name): the sheet is \(height) pt tall")
+        try require(height <= room.height, "\(tag) \(name): the sheet is \(height) pt tall, the "
+                    + "room \(room.height)")
         heights.append("\(name) \(Int(height.rounded()))")
     }
     return heights
@@ -249,11 +322,12 @@ private func crRequireEmptyWell(_ well: SelectionPreviewView, _ what: String) th
 }
 
 /// "color range preview": run on an 8-bit and a 16-bit 1200 × 900 fixture (red, green, red).
-/// Before a sample the coverage well is black with a line of text; right after the first sample it
-/// says "Computing coverage…"; the coverage lands at the well's pixel size, 500 × 375, covering
-/// both reds; a Tolerance change keeps that image, with the spinner showing, until the new one
-/// lands, and the spinner then hides; Localized Color Clusters at a Range of 10 % covers the left
-/// red only. On the 8-bit run Apply's selection is the full-size coverage of the same values; on
+/// The editor window's content is 1280 × 720. Before a sample the coverage well is black with a
+/// line of text; right after the first sample it says "Computing coverage…"; the coverage lands at
+/// twice the well's size (within 2 px of twice its width, so wider than 500), covering both reds;
+/// a Tolerance change keeps that image, with the spinner showing, until the new one lands, and the
+/// spinner then hides; Localized color clusters at a Range of 10 % covers the left red only, at
+/// the same size. On the 8-bit run Apply's selection is the full-size coverage of the same values; on
 /// the 16-bit run a render that lands after a rename leaves the well empty, saying "Coverage
 /// preview unavailable".
 func verifyColorRangePreview() throws {
@@ -289,6 +363,7 @@ private func crPreviewRun(depth: Int) throws {
     }
     defer { document.close() }
     let controller = try editor(document)
+    try crSizeWindow(document, NSSize(width: 1280, height: 720), tag)
     let sheet = try crOpen(controller, tag)
     defer { crDismiss(sheet) }
     guard let well = try crMember(sheet, "maskView", tag) as? SelectionPreviewView else {
@@ -303,8 +378,10 @@ private func crPreviewRun(depth: Int) throws {
                 + "says \(computing.map { "\"\($0)\"" } ?? "nothing")")
     try pumpUntil({ well.image != nil }, seconds: 60)
     guard let first = well.image else { throw ProbeFailure(description: "\(tag) no coverage") }
-    try require(first.width == 500 && first.height == 375, "\(tag) the coverage is "
-                + "\(first.width) × \(first.height), not the well's 500 × 375")
+    let twice = 2 * well.bounds.width
+    try require(abs(CGFloat(first.width) - twice) <= 2 && first.width > 500, "\(tag) the coverage is "
+                + "\(first.width) × \(first.height), not twice the \(well.bounds.width) pt well's width "
+                + "and wider than 500")
     let left = try crGray(first, 150 / 1200, 0.5), middle = try crGray(first, 0.5, 0.5)
     let right = try crGray(first, 1050 / 1200, 0.5)
     try require(left > 200 && right > 200 && middle < 50, "\(tag) one red sample covers both reds "
@@ -322,7 +399,7 @@ private func crPreviewRun(depth: Int) throws {
 
     let localized = try uiControl(sheet.view, id: "colorRange.localized", as: NSButton.self)
     localized.state = .on
-    try uiSend(localized, "\(tag) Localized Color Clusters")
+    try uiSend(localized, "\(tag) Localized color clusters")
     let range = try uiControl(sheet.view, id: "colorRange.clusterRange", as: NSTextField.self)
     range.stringValue = "10"
     try uiSend(range, "\(tag) Range 10")
@@ -331,8 +408,9 @@ private func crPreviewRun(depth: Int) throws {
                   seconds: 60)
     guard let local = well.image else { throw ProbeFailure(description: "\(tag) no local coverage") }
     let near = try crGray(local, 150 / 1200, 0.5), far = try crGray(local, 1050 / 1200, 0.5)
-    try require(local.width == 500 && near > 200 && far < 50, "\(tag) Localized at 10 % covers the "
-                + "sampled red only: \(local.width) wide, left \(near), right \(far)")
+    try require(local.width == first.width && near > 200 && far < 50, "\(tag) Localized at 10 % "
+                + "covers the sampled red only, \(first.width) wide: \(local.width) wide, left "
+                + "\(near), right \(far)")
 
     guard depth == 8 else {
         // A render that lands after the document changed empties the well, which says so.
@@ -346,7 +424,8 @@ private func crPreviewRun(depth: Int) throws {
         try require(stale == "Coverage preview unavailable", "\(tag) after a render over a changed "
                     + "document the well says \(stale.map { "\"\($0)\"" } ?? "nothing")")
         print("PASS: \(tag) an empty black well with a line of text, \"Computing coverage…\", "
-              + "500 × 375 coverage, the old coverage and a spinner while a change renders, "
+              + "coverage at twice the well's size (\(first.width) × \(first.height)), the old "
+              + "coverage and a spinner while a change renders, "
               + "Localized at 10 % covering the sampled red only, and \"Coverage preview "
               + "unavailable\" once a render lands over a changed document")
         return
@@ -362,8 +441,9 @@ private func crPreviewRun(depth: Int) throws {
     let applied = document.canvasSelection?.maskBytes()
     try require(applied?.count == width * height && applied == expected, "\(tag) Apply's selection "
                 + "is not the full-size coverage of the sheet's values")
-    print("PASS: \(tag) an empty black well with a line of text, \"Computing coverage…\", 500 × 375 "
-          + "coverage, the old coverage and a spinner while a change renders, Localized at 10 % "
+    print("PASS: \(tag) an empty black well with a line of text, \"Computing coverage…\", coverage "
+          + "at twice the well's size (\(first.width) × \(first.height)), the old coverage and a "
+          + "spinner while a change renders, Localized at 10 % "
           + "covering the sampled red only, and Apply's selection the full-size coverage")
 }
 

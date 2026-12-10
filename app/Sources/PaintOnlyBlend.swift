@@ -47,7 +47,7 @@ enum PaintOnlyBlend {
         }
         if preserve {
             return "The \(name) blend mode changes a layer's transparency, which Preserve "
-                + "Transparency keeps. Turn it off, or choose another mode."
+                + "transparency keeps. Turn it off, or choose another mode."
         }
         if let doc, doc.transparencyLockOwner(layer) != nil {
             return "The \(name) blend mode changes a layer's transparency, which the layer's "

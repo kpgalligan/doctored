@@ -10,5 +10,5 @@ The Curves dialog with an S-curve. Under a hint on adding, removing and drawing 
 menu reads Custom, Channel reads RGB and Edit is set to Points rather than Pencil. The curve bends
 through two added points, darkening the shadows and lifting the highlights, over the photo's
 histogram, with the straight diagonal behind it. An After histogram follows, then a Point 1 menu
-with Fine entry Input and Output fields, Reset, a Targeted Adjustment checkbox, a note that the
+with Fine entry Input and Output fields, Reset, a Targeted adjustment checkbox, a note that the
 dialog makes one undo step, and Cancel and Apply.

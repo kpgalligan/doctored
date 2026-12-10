@@ -249,7 +249,7 @@ final class CurvesAdjustmentSheetController: NSViewController {
             load: { [weak self] in self?.loadPreset($0) })
         presetControl = presets
         let targeted = NSButton(
-            checkboxWithTitle: "Targeted Adjustment", target: self,
+            checkboxWithTitle: "Targeted adjustment", target: self,
             action: #selector(targetedChanged(_:)))
         targeted.font = DS.sans(13)
         // A float document has no 0…255 sample to place a point at; a CMYK
@@ -284,8 +284,8 @@ final class CurvesAdjustmentSheetController: NSViewController {
         let title: String
         switch mode {
         case .destructive: title = AdjustmentLayerOp.curves.displayName
-        case .create: title = "New \(AdjustmentLayerOp.curves.displayName) layer"
-        case .edit: title = "\(AdjustmentLayerOp.curves.displayName) options"
+        case .create: title = "New \(AdjustmentLayerOp.curves.displayName) Layer"
+        case .edit: title = "\(AdjustmentLayerOp.curves.displayName) Options"
         }
         let cancelButton = sheetCancelButton(target: self, action: #selector(cancelClicked(_:)))
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))

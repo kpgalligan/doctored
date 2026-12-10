@@ -46,7 +46,7 @@ final class FillSheetController: NSViewController, NSTextFieldDelegate {
     private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let opacityField = NSTextField(string: "100")
     private let preserveBox = NSButton(
-        checkboxWithTitle: "Preserve Transparency", target: nil, action: nil)
+        checkboxWithTitle: "Preserve transparency", target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
 
     /// `pattern` false leaves Pattern out of Contents on any target; `title`
@@ -176,7 +176,7 @@ final class FillSheetController: NSViewController, NSTextFieldDelegate {
                 + "mode at the opacity: white adds to the selection, black removes it."
             : "Fills the selection — or the whole target when nothing is selected — "
                 + contentsWords + ", through the blend mode at the opacity. "
-                + "Preserve Transparency keeps the layer's alpha as it is.")
+                + "Preserve transparency keeps the layer's alpha as it is.")
         view = makeSheetView(
             title: sheetTitle,
             hint: hint,

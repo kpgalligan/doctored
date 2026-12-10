@@ -18,7 +18,7 @@ final class LensGridAccessory: NSObject, FilterSheetAccessory {
     init(canvas: ImageCanvasView) {
         self.canvas = canvas
         let host = LensGridHostView()
-        checkbox = NSButton(checkboxWithTitle: "Show Grid", target: nil, action: nil)
+        checkbox = NSButton(checkboxWithTitle: "Show grid", target: nil, action: nil)
         checkbox.state = .on
         let grid = NSGridView(views: [[NSView(), checkbox]])
         grid.columnSpacing = 12

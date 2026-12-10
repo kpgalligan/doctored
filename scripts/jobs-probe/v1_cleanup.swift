@@ -123,15 +123,15 @@ func verifyLensGridOverlay() throws {
 
     let first = try present()
     try require(overlays() == 1, "\(tag) one grid overlay while the sheet is up: \(overlays())")
-    guard let box = buttons(first.view).first(where: { $0.title == "Show Grid" }) else {
-        throw ProbeFailure(description: "\(tag) the sheet has no Show Grid checkbox")
+    guard let box = buttons(first.view).first(where: { $0.title == "Show grid" }) else {
+        throw ProbeFailure(description: "\(tag) the sheet has no Show grid checkbox")
     }
     box.state = .off
-    try press(box, "unticking Show Grid")
-    try require(overlays() == 0, "\(tag) unticking Show Grid removes the overlay: \(overlays())")
+    try press(box, "unticking Show grid")
+    try require(overlays() == 0, "\(tag) unticking Show grid removes the overlay: \(overlays())")
     box.state = .on
-    try press(box, "ticking Show Grid")
-    try require(overlays() == 1, "\(tag) ticking Show Grid puts it back: \(overlays())")
+    try press(box, "ticking Show grid")
+    try require(overlays() == 1, "\(tag) ticking Show grid puts it back: \(overlays())")
     try press(buttons(first.view).first { $0.title == "Cancel" }, "Cancel")
     try pumpUntil({ first.view.window?.isVisible != true }, seconds: 30)
     try require(overlays() == 0, "\(tag) Cancel removes the overlay: \(overlays())")
@@ -141,6 +141,6 @@ func verifyLensGridOverlay() throws {
     try press(buttons(second.view).first { $0.keyEquivalent == "\r" }, "Apply")
     try pumpUntil({ second.view.window?.isVisible != true && !BackgroundWork.occupied }, seconds: 30)
     try require(overlays() == 0, "\(tag) Apply removes the overlay: \(overlays())")
-    print("PASS: Lens Correction's grid overlay shows with the sheet, follows Show Grid, and is "
+    print("PASS: Lens Correction's grid overlay shows with the sheet, follows Show grid, and is "
           + "removed by Cancel and by Apply")
 }

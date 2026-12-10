@@ -24,8 +24,8 @@ final class CmykProfileSheetController: NSViewController {
 
     private let profilePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let intentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let bpcBox = NSButton(checkboxWithTitle: "Use Black Point Compensation", target: nil, action: nil)
-    private let flattenBox = NSButton(checkboxWithTitle: "Flatten Image to Preserve Appearance",
+    private let bpcBox = NSButton(checkboxWithTitle: "Black point compensation", target: nil, action: nil)
+    private let flattenBox = NSButton(checkboxWithTitle: "Flatten image to preserve appearance",
                                       target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private var applyButton: NSButton!

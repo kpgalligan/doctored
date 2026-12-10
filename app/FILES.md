@@ -222,8 +222,8 @@ Detail belongs in the source file's own header comment.
 - `Selection.swift` — the shared selection model: `CanvasSelection` (an exact path for geometric shapes, retained byte or u16 coverage otherwise) and `SelectionCombineMode`.
 - `ImageDocument+SelectionHistory.swift` — the selection command boundary menus, gestures and MCP share; transient coverage (Quick Mask too) belongs to the document, never saved to `.doctored`.
 - `ImageCanvasView+SelectionFeedback.swift` — view-only feedback for selection gestures: the committed selection stays visible while a new shape is dragged.
-- `SelectionPreviewView.swift` — a fit-to-view preview in canvas pixel coordinates (Option-click apart), an empty well's line and a busy spinner; Color Range samples the source.
-- `ColorRangePreview.swift` — `ColorRangePreviewSource`: Color Range's preview document reduced to the well's pixels (500 × 376 at most) and its scaled points; Apply never reads it.
+- `SelectionPreviewView.swift` — a fit-to-view preview in canvas pixel coordinates (Option-click apart), an empty well's line, a busy spinner and a settable well size; Color Range samples the source.
+- `ColorRangePreview.swift` — `ColorRangePreviewSource`: Color Range's preview document reduced to the well's pixels (twice the well, 1000 × 752 at most) and its scaled points; Apply never reads it.
 - `ColorRangeSheetController.swift` — Select ▸ Color Range…: Sampled Colors, hue presets, tones, Skin Tones, Out Of Gamut, Custom; candidate coverage previewed, re-checked on Apply.
 - `FocusArea.swift` / `DoctoredCore+FocusArea.swift` — Select ▸ Focus Area…: parameters, the capture's core call (`dr_selection_focus_area`), the refusal and the recorded step.
 - `FocusAreaSheetController.swift` / `EditorViewController+FocusArea.swift` — the Focus Area… sheet (Auto, In-Focus Range, Soften Edge), its validation and commit.

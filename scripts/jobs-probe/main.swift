@@ -862,6 +862,10 @@ do {
         ("lens channel frame", verifyLensChannelFrame),
         // A Remove stroke joins the strokes a refused job gives back, never past 64 (remove_given_back.swift).
         ("remove given back", verifyRemoveGivenBack),
+        // Sheet headings in title case, checkbox labels in sentence style (sheet_text_case.swift).
+        ("sheet text case", verifySheetTextCase),
+        // Channel Options' Apply takes a Name and an Opacity still being edited (channel_options_commit.swift).
+        ("channel options typed values", verifyChannelOptionsTypedValues),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

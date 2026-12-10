@@ -125,7 +125,7 @@ final class AssignProfileSheetController: NSViewController {
         applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         syncControls()
         view = makeSheetView(
-            title: "Assign profile",
+            title: "Assign Profile",
             hint: "Assign relabels the document: the pixel numbers stay exactly where they "
                 + "are and the space they are read in changes.",
             content: content,

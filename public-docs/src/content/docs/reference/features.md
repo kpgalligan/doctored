@@ -322,7 +322,7 @@ The design record behind each area is in the repository's
   rest of the path (`combine_paths` with `subpath_indices`), and Fill Path,
   Stroke Path and Make Selection… act on them alone. The panel's **Fill
   Path…** sheet picks the contents, blend mode, opacity and Preserve
-  Transparency, and **Stroke Path…** the Brush or the Eraser.
+  transparency, and **Stroke Path…** the Brush or the Eraser.
   Fifteen MCP tools mirror them (`list_paths`, `set_path`, `rename_path`,
   `duplicate_path`, `delete_path`, `combine_paths`, `set_clipping_path`, `path_to_selection`,
   `selection_to_path`, `fill_path`, `stroke_path`, `get_vector_mask`,
@@ -373,7 +373,7 @@ The design record behind each area is in the repository's
   with Caps Lock on the pointer is a ring of the Width; it works at 8, 16 and
   32 bits, and MCP `select_magnetic` drives the same session (its `freehand`
   points are the ⌥-drag) and records the resolved `select_freehand` outline; **Color
-  Range** samples document-profile colors (Localized Color Clusters weights
+  Range** samples document-profile colors (Localized color clusters weights
   each by distance from where it was taken), or selects a hue preset (Reds …
   Magentas), Skin Tones with a Fuzziness, Out Of Gamut (what View ▸ Gamut
   Warning flags) or a tonal range, each with Invert, at 8, 16 and 32 bits and
@@ -505,7 +505,7 @@ The design record behind each area is in the repository's
   layer stack and recolor everything below them at composite time, their
   parameters editable forever. Layer > New Adjustment Layer offers
   twenty-two ops — Brightness/Contrast/Saturation (a modern curve that keeps
-  black and white fixed, or the earlier linear form under Use Legacy, which
+  black and white fixed, or the earlier linear form under Use legacy, which
   every existing layer, Action and file keeps), Levels (input black, white
   and gamma plus output black and white, with a channel popup switching
   between the composite RGB stage and Red/Green/Blue stages, each channel
@@ -535,7 +535,7 @@ The design record behind each area is in the repository's
   [#2](https://github.com/kpgalligan/doctored/issues/2)), Photo Filter (the
   standard warming and cooling filters, or any colour, at a chosen density;
   at 8 and 16 bits it multiplies in the profile's D50 connection space and
-  Preserve Luminosity is a Luminosity blend, measured against Photoshop),
+  Preserve luminosity is a Luminosity blend, measured against Photoshop),
   Channel Mixer (a 3×4 matrix with a monochrome mode, its coefficients
   truncated to 1/1024, measured against Photoshop), Selective Color (nine
   ranges of CMYK nudges, relative or absolute), Shadows/Highlights (whose
@@ -583,7 +583,7 @@ The design record behind each area is in the repository's
   Save, Rename and Delete; `list_adjustment_presets`,
   `save_adjustment_preset`, `rename_adjustment_preset` and
   `delete_adjustment_preset` over MCP). Curves and Hue/Saturation have a
-  Targeted Adjustment checkbox: a press on the image samples the adjustment's
+  Targeted adjustment checkbox: a press on the image samples the adjustment's
   input under the cursor, and a drag moves that curve point or colour range.
   Every adjustment layer is
   created with a layer mask gating where the adjustment applies — built from
@@ -940,7 +940,7 @@ The design record behind each area is in the repository's
   structure to lose, and tone maps its composite at native depth as one
   cancellable job and one undo step: Local Adaptation (the default: an
   edge-aware base and detail split of the log luminance with Radius,
-  Strength, Smooth Edges, Gamma, Exposure, Detail, Shadow, Highlight,
+  Strength, Smooth edges, Gamma, Exposure, Detail, Shadow, Highlight,
   Vibrance, Saturation and a Toning Curve drawn over the image's histogram),
   Equalize Histogram, Exposure and Gamma, or Highlight Compression; its
   built-in presets are Default and eight looks (Natural, Crisp Detail, Soft,
@@ -1028,7 +1028,7 @@ The design record behind each area is in the repository's
   histogram and offer Auto (with Auto Options), the black, grey and white
   eyedroppers and ⌥ clipping on ink. Assign and Convert to Profile (CMYK to
   CMYK, or to RGB), 8 ↔ 16 Bits/Channel, File ▸ New in CMYK, Proof Setup
-  (Custom with Preserve CMYK Numbers, Working CMYK and its four plates) and
+  (Custom with Preserve CMYK numbers, Working CMYK and its four plates) and
   the export workspace (to sRGB, or keeping CMYK for JPEG and TIFF, with
   resizing, output sharpening, a TIFF depth change and the metadata policy)
   work on a CMYK document; Edit ▸ Color Settings… holds the working spaces, the
@@ -1863,7 +1863,7 @@ The design record behind each area is in the repository's
   Reconstruct, and Freeze / Thaw, which paint a mask that protects pixels. The
   brush has Size, Strength and Density, ⌥ reverses the tool and holding still
   keeps applying; Undo Stroke and Restore All work inside the workspace, Show
-  Mesh and Show Freeze draw overlays, a selection confines the result, Cancel
+  mesh and Show mask draw overlays, a selection confines the result, Cancel
   discards and Apply commits one undo step as a cancellable job, at 8, 16 and
   32 bits. The warp is a displacement grid of at most 2048 nodes on the long
   side, and a large layer previews on a reduced proxy with the same grid and
@@ -1874,8 +1874,8 @@ The design record behind each area is in the repository's
   pressure are not built. Filters ▸ Lens Correction… corrects Distortion,
   Red/Cyan and Blue/Yellow fringe, Vignette (amount and midpoint) and vertical
   and horizontal perspective with an angle and a scale, with a live preview
-  and a Show Grid overlay; what the corrected picture does not cover is
-  transparent, unless Auto Scale sets Scale to the smallest whole percent
+  and a Show grid overlay; what the corrected picture does not cover is
+  transparent, unless Auto scale sets Scale to the smallest whole percent
   that leaves no empty edge. Its sliders sit under five headings, the signed
   ones with words for their two ends, and each takes a typed value and the
   arrow keys (Angle in tenths of a degree). Its Lens Profile popup adds a
@@ -1885,7 +1885,7 @@ The design record behind each area is in the repository's
   the sliders in the same resample. It runs at 8, 16 and 32 bits as a
   cancellable job; `apply_filter` takes `lens_correction` with `profile`
   (`auto`, `none` or a lens id from `list_lens_profiles`) and `auto_scale`,
-  and Actions record it (Auto Scale as the flag, so a replay fills each
+  and Actions record it (Auto scale as the flag, so a replay fills each
   picture's own frame). Filters ▸ Presence… adds Texture,
   Clarity and Dehaze, each −100 to 100 with 0 changing nothing: Texture and
   Clarity scale a fine and a coarser band of detail over an edge-aware base,
@@ -1996,7 +1996,7 @@ The design record behind each area is in the repository's
   model, Depth Anything V2 Small running through Core ML, estimates the layer's
   depth once, and pixels away from the focus are blurred with Lens Blur's disc
   at a radius that grows with their distance from the focal plane. The focus is
-  the subject Vision finds (Focus Subject), a point you click, or a focal
+  the subject Vision finds (Focus subject), a point you click, or a focal
   distance, with a focal range kept sharp; Haze, Warmth, Brightness,
   Saturation and Grain finish it, and Depth Map Only shows the map itself. It
   writes to the current layer or a new one, confined by the selection, at 8,
@@ -2016,7 +2016,7 @@ The design record behind each area is in the repository's
   tiled run equals a one-tile run, at 8 and 16 bits (32 bits and CMYK refuse
   by name, and a missing model is refused with its download offered). Super
   Zoom enlarges a layer ×2 or ×4 into a new document with Real-ESRGAN
-  (Enhance Image Details; off, a classical resample), optionally removing
+  (Enhance image details; off, a classical resample), optionally removing
   JPEG artifacts, reducing noise and sharpening, and refuses a result past
   100 megapixels; JPEG Artifacts Removal (Low, Medium or High; FBCNN)
   rewrites the layer or writes a new one; Colorize colours a layer from its
@@ -2035,7 +2035,7 @@ The design record behind each area is in the repository's
   the source holding "Foreground Color" and "Foreground Lighting" Curves
   layers and the masked "Sky" layer, each part editable and kept in `.doctored` and
   PSD at both depths; Duplicate Layer writes one flattened "Sky Replacement"
-  layer instead. Decontaminate Edge, on by default, takes the old
+  layer instead. Decontaminate edge, on by default, takes the old
   sky's colour out of the horizon's edge pixels so a dark sky shows no light
   halo; with New Layers it adds a "Foreground Edge" layer, masked to the
   edge, at the bottom of the group. Actions record it, and MCP has
@@ -2188,7 +2188,7 @@ The design record behind each area is in the repository's
 - Edit > Fill… (⇧F5, or ⇧⌫) fills the selection — or the whole target when
   nothing is selected — with the foreground or background colour, a picked
   colour, black, 50% gray or white, through any layer blend mode at an
-  opacity, in one undo step; Preserve Transparency keeps the layer's alpha as
+  opacity, in one undo step; Preserve transparency keeps the layer's alpha as
   it is, exactly as Lock Transparency does, and on a semi-transparent pixel the
   colour mixes in at the fill's own opacity × coverage. It fills the target the Channels
   panel names: a layer mask or an alpha channel takes the colour's gray, and a
@@ -2210,9 +2210,9 @@ The design record behind each area is in the repository's
   menu's, so its replay outside Quick Mask refuses by name rather than filling
   the active layer. Outside Quick
   Mask, Fill… and the four chords work in 16-bit documents too, on the same
-  targets, with the blend mode, opacity and Preserve Transparency; there a
+  targets, with the blend mode, opacity and Preserve transparency; there a
   trimmed layer grows to the pixels the fill changes, as the 16-bit brush does
-  (not under Preserve Transparency or Lock Transparency), and at 8 bits
+  (not under Preserve transparency or Lock Transparency), and at 8 bits
   Fill…, ⌥⌫, ⌘⌫ and `fill_selection` grow a trimmed layer to its union with
   the canvas when the fill reaches past it, with the same two exceptions; a
   fill in Clear mode never grows a layer at either depth, since it only
@@ -2234,11 +2234,11 @@ The design record behind each area is in the repository's
   nothing selected it strokes the true edge of the active layer's own pixels,
   including any part of the layer beyond the canvas, and grows the layer to
   hold the stroke in the same step — past the canvas too, unless
-  Preserve Transparency or Lock Transparency keeps its alpha; a mask,
+  Preserve transparency or Lock Transparency keeps its alpha; a mask,
   colour-plane or alpha-channel target still needs a selection. It strokes the
   same targets as Fill…, and a selection's band, which stays within the
   canvas, grows a trimmed or offset layer to cover the canvas in the same step,
-  so Outside and Center land at full width (Preserve Transparency and Lock
+  so Outside and Center land at full width (Preserve transparency and Lock
   Transparency keep the layer as it is). `stroke_selection` is the MCP twin.
   Like Fill… it works at 8, 16 and 32 bits (at 16 and 32 bits a selection's
   band grows a trimmed layer only to the pixels it changes), and in a 32-bit

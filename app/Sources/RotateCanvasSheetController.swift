@@ -99,7 +99,7 @@ final class RotateCanvasSheetController: NSViewController {
         let applyButton = sheetApplyButton(target: self, action: #selector(applyClicked(_:)))
         applyButton.identifier = NSUserInterfaceItemIdentifier("rotate-canvas-apply")
         view = makeSheetView(
-            title: "Rotate canvas",
+            title: "Rotate Canvas",
             hint: "Turns the whole picture by any angle and grows the canvas to hold it. "
                 + "Every layer, mask and saved channel is resampled; text and shape "
                 + "layers are redrawn and stay editable. An exact quarter turn is lossless.",

@@ -28,7 +28,7 @@ final class ColorSettingsWindowController: NSObject {
     private let askWhenPastingBox = NSButton(checkboxWithTitle: "Ask When Pasting", target: nil, action: nil)
     private let enginePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let intentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let bpcBox = NSButton(checkboxWithTitle: "Use Black Point Compensation", target: nil, action: nil)
+    private let bpcBox = NSButton(checkboxWithTitle: "Black point compensation", target: nil, action: nil)
     private let message = NSTextField(wrappingLabelWithString: "")
     private var modal: ModalCardWindowController?
     /// The CMYK popup's choices in item order (Load… is the last item and has none).

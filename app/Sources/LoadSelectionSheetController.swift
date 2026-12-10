@@ -132,7 +132,7 @@ final class LoadSelectionSheetController: NSViewController {
         let loadButton = StickerButton(
             title: "Load", style: .primary, target: self, action: #selector(applyClicked(_:)))
         view = makeSheetView(
-            title: "Load selection",
+            title: "Load Selection",
             hint: "Loads a channel, a layer's transparency or mask, or a colour plane as the "
                 + "selection. An empty source simply deselects.",
             content: grid,

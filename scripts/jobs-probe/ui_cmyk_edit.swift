@@ -230,10 +230,10 @@ func verifyCmykHueSaturation() throws {
     }
     try pumpUntil({ opened()?.view.window?.isVisible == true }, seconds: 20)
     guard let sheet = opened() else { throw ProbeFailure(description: "\(tag) no Hue/Saturation sheet") }
-    guard let targeted = buttons(sheet.view).first(where: { $0.title == "Targeted Adjustment" }) else {
-        throw ProbeFailure(description: "\(tag) no Targeted Adjustment checkbox")
+    guard let targeted = buttons(sheet.view).first(where: { $0.title == "Targeted adjustment" }) else {
+        throw ProbeFailure(description: "\(tag) no Targeted adjustment checkbox")
     }
-    try require(!targeted.isEnabled, "\(tag) Targeted Adjustment is disabled on CMYK")
+    try require(!targeted.isEnabled, "\(tag) Targeted adjustment is disabled on CMYK")
     guard let slider = uiViews(sheet.view, as: NSSlider.self).first(where: {
         $0.minValue == -180 && $0.maxValue == 180
     }) else { throw ProbeFailure(description: "\(tag) no master Hue slider") }

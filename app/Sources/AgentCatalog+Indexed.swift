@@ -105,7 +105,7 @@ extension AgentServer {
                        "description": "Toward Indexed Color: the diffusion amount in percent (75); "
                         + "diffusion only."],
             "preserve_exact": ["type": "boolean",
-                               "description": "Toward Indexed Color: Preserve Exact Colors; diffusion "
+                               "description": "Toward Indexed Color: Preserve exact colors; diffusion "
                                 + "only."],
         ]
         let note = " mode \"indexed\" converts an 8-bit RGB or 8-bit "

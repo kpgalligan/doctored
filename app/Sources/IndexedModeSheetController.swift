@@ -75,7 +75,7 @@ final class IndexedModeSheetController: NSViewController {
     private let mattePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let ditherPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let amountField = NSTextField(string: "75")
-    private let preserveBox = NSButton(checkboxWithTitle: "Preserve Exact Colors", target: nil, action: nil)
+    private let preserveBox = NSButton(checkboxWithTitle: "Preserve exact colors", target: nil, action: nil)
     private let previewBox = NSButton(checkboxWithTitle: "Preview", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private var applyButton: NSButton!

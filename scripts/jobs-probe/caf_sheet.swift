@@ -37,7 +37,7 @@ private func cafDocument() throws -> ImageDocument {
     }
     guard let image = RasterImage.from(rgba: bytes, width: cafWidth, height: cafHeight),
           let document = ImageDocument.makeUntitled(with: image) else {
-        throw ProbeFailure(description: "Content-aware fill sheet fixture allocation")
+        throw ProbeFailure(description: "Content-Aware Fill sheet fixture allocation")
     }
     document.undoManager?.groupsByEvent = false
     document.updateChangeCount(.changeCleared)
@@ -55,7 +55,7 @@ private func cafDocument() throws -> ImageDocument {
 private func cafSelect(_ document: ImageDocument, _ shape: CanvasSelection.Shape) throws {
     guard let selection = CanvasSelection(shape: shape, canvasWidth: cafWidth,
                                           canvasHeight: cafHeight) else {
-        throw ProbeFailure(description: "Content-aware fill sheet selection")
+        throw ProbeFailure(description: "Content-Aware Fill sheet selection")
     }
     document.setCanvasSelection(selection)
     document.undoManager?.removeAllActions()

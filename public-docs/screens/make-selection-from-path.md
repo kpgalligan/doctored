@@ -11,7 +11,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Make selection dialog for the current path. The hint says the path's fill becomes the selection
+The Make Selection dialog for the current path. The hint says the path's fill becomes the selection
 and that an open subpath is closed by a straight line. Feather Radius is 0 px, Anti-aliased is
 checked, and Operation reads New Selection, the only choice while nothing is selected. A note gives
 the feather range, 0 to 250 px, beside Cancel and Apply.

@@ -8,9 +8,11 @@ import AppKit
 /// (`ColorRangeDialogOptions`).
 ///
 /// The grid shows only the rows the chosen range uses (`updateControls`), and
-/// its right-hand column ends at the coverage well's edge. The coverage preview
-/// computes on a copy reduced to the well's pixel size (`ColorRangePreviewSource`,
-/// built once off main; a request made before it is ready waits for it), keeps
+/// its right-hand column ends at the coverage well's edge. The two wells grow
+/// with the editor window up to `wellMaximum` while the sheet stays inside the
+/// window for every range (`fitWells`). The coverage preview computes on a copy
+/// reduced to the well's pixel size (`ColorRangePreviewSource`, built once off
+/// main; a request made before it is ready waits for it), keeps
 /// the last coverage on screen with a spinner while the next one renders, and
 /// shows one line of text in its empty well. Out Of Gamut previews at full size.
 /// Apply always computes on the captured full-size document.
@@ -31,7 +33,7 @@ final class ColorRangeSheetController: NSViewController {
     private var points: [[Int]] = []
     private let invertBox = NSButton(checkboxWithTitle: "Invert", target: nil, action: nil)
     private let localizedBox = NSButton(
-        checkboxWithTitle: "Localized Color Clusters", target: nil, action: nil)
+        checkboxWithTitle: "Localized color clusters", target: nil, action: nil)
     private var clusterRangeField: NSTextField!
     private let sampleLabel = NSTextField(labelWithString: "No colors sampled")
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -71,15 +73,6 @@ final class ColorRangeSheetController: NSViewController {
         sourceView.identifier = NSUserInterfaceItemIdentifier("colorRange.source")
         maskView.identifier = NSUserInterfaceItemIdentifier("colorRange.coverage")
         renderer.onRender = { [weak self] image in self?.previewLanded(image) }
-        if let size = ColorRangePreviewSource.size(width: capture.doc.width, height: capture.doc.height) {
-            let capture = capture
-            previewLoader = ProxySourceLoader(
-                build: {
-                    ColorRangePreviewBuild(source: try? ColorRangePreviewSource(
-                        capture: capture, width: size.width, height: size.height))
-                },
-                onReady: { [weak self] in self?.previewSourceReady() })
-        }
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("ColorRangeSheetController does not support NSCoder") }
@@ -158,7 +151,69 @@ final class ColorRangeSheetController: NSViewController {
             content: content, buttonRow: makeButtonRow(
                 cancel: sheetCancelButton(target: self, action: #selector(cancelClicked(_:))),
                 apply: applyButton), width: 556)
+        fitWells()
+        startPreviewLoader()
         requestPreview()
+    }
+
+    /// The largest wells: twice the default on each side.
+    static let wellMaximum = CGSize(width: 500, height: 376)
+
+    /// The wells for `room` (the editor window's room for a sheet) when the card outside them
+    /// takes `chrome`: the scale s = min((room.width − chrome.width) / 2 / 250, (room.height −
+    /// chrome.height) / 188), clamped to 1…2 (2 is `wellMaximum`), gives (⌊250 s⌋, ⌊188 s⌋).
+    static func wellSize(room: CGSize, chrome: CGSize) -> CGSize {
+        let base = SelectionPreviewView.size
+        let across = (room.width - chrome.width) / 2 / base.width
+        let down = (room.height - chrome.height) / base.height
+        let scale = min(max(min(across, down), 1), wellMaximum.width / base.width)
+        return CGSize(width: floor(base.width * scale), height: floor(base.height * scale))
+    }
+
+    /// Sizes both wells for the editor window (`LiquifySheetController.sheetRoom(in:)`, a
+    /// 1280 × 720 window's room when there is none). The chrome's height is the card's tallest
+    /// fitting height over the 13 ranges with a three-line status, less the default well, so the
+    /// sheet fits the window whichever range is chosen; its width is the card's insets and the
+    /// previews' 12 pt gap (`selectionPreviewRow`). The card then takes the wells' width and its
+    /// fitting height at the stored range.
+    private func fitWells() {
+        guard let card = view as? SheetCardView else { return }
+        let stored = rangePopup.indexOfSelectedItem
+        status.stringValue = "M\nM\nM"
+        var tallest: CGFloat = 0
+        for index in 0..<rangePopup.numberOfItems {
+            rangePopup.selectItem(at: index)
+            updateControls()
+            card.layoutSubtreeIfNeeded()
+            tallest = max(tallest, card.fittingSize.height)
+        }
+        let chrome = CGSize(width: 2 * sheetInset + 12,
+                            height: tallest - SelectionPreviewView.size.height)
+        let well = Self.wellSize(room: LiquifySheetController.sheetRoom(in: editor?.view.window),
+                                 chrome: chrome)
+        sourceView.wellSize = well
+        maskView.wellSize = well
+        card.cardWidth = 2 * well.width + chrome.width
+        status.preferredMaxLayoutWidth = 2 * well.width + 12
+        rangePopup.selectItem(at: stored)
+        updateControls()
+        status.stringValue = ""
+        card.layoutSubtreeIfNeeded()
+        card.setFrameSize(NSSize(width: card.cardWidth, height: card.fittingSize.height))
+    }
+
+    /// The reduced preview source at twice the coverage well's size, built off main once the well
+    /// has its size; none when the canvas already fits.
+    private func startPreviewLoader() {
+        guard let size = ColorRangePreviewSource.size(
+            width: capture.doc.width, height: capture.doc.height, well: maskView.wellSize) else { return }
+        let capture = capture
+        previewLoader = ProxySourceLoader(
+            build: {
+                ColorRangePreviewBuild(source: try? ColorRangePreviewSource(
+                    capture: capture, width: size.width, height: size.height))
+            },
+            onReady: { [weak self] in self?.previewSourceReady() })
     }
 
     /// The detail a one-line hint leaves out, on the controls it describes.

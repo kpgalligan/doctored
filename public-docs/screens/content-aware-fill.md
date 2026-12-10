@@ -8,7 +8,7 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The Content-aware fill dialog for a selection around the tall chimney on the right of the photo.
+The Content-Aware Fill dialog for a selection around the tall chimney on the right of the photo.
 Under a hint on including and excluding source areas and on the size limits are Sample All
 Layers, an Ignore adjustment layers checkbox and Output This Layer; Ring (px) 48, Seed 0 and
 Prepare Final Result; then the source tool menu reading Exclude Brush, Radius (px) 20, Include All

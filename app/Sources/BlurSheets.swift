@@ -29,7 +29,7 @@ extension SliderSheetController {
         }
         return SliderSheetController(
             document: document, canvas: canvas,
-            title: "Gaussian blur", actionName: "Gaussian Blur",
+            title: "Gaussian Blur", actionName: "Gaussian Blur",
             sliders: [
                 FilterSliderDescriptor(
                     label: "Radius (sigma):", min: 0.5, max: 25, initial: 2,
