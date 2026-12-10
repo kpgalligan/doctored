@@ -219,6 +219,12 @@ struct OperationCapture {
         return display(result.flatMap { writing($0, selection: selection) } ?? doc)
     }
 
+    /// The picture of a rewritten document (`result`, nil for a rewrite that changed nothing,
+    /// which shows the captured document): Edit ▸ Fill…'s preview (FillPreview.swift).
+    func preview(document result: RasterDocument?) -> CGImage? {
+        display(result ?? doc)
+    }
+
     private func display(_ result: RasterDocument) -> CGImage? {
         switch previewBase {
         case .composite:

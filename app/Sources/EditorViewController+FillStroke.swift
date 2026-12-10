@@ -6,7 +6,9 @@ import AppKit
 /// Edit ▸ Fill… and the four ⌥⌫ / ⌘⌫ fills: one commit,
 /// `applyFill`, for the sheet, the menu items and their key chords. The MCP
 /// twin is `fill_selection` (AgentServer+FillStroke.swift), and a fill
-/// records that tool's step.
+/// records that tool's step. The sheet previews on the canvas what its Apply
+/// would publish (FillPreview.swift), running the work Apply commits
+/// (`fillWork`, SelectionPaintWork.swift).
 ///
 /// In Quick Mask, Fill… and the chords fill the Quick Mask coverage
 /// instead (`applyQuickMaskFill`, at every depth), one file-clean "Fill"
@@ -18,7 +20,7 @@ import AppKit
 ///
 /// Edit ▸ Stroke… (8 bits): `applyStroke` turns the captured
 /// selection into a canvas-space band (`StrokeSettings.band`) and fills it
-/// through the SAME private commit, `commitSelectionPaint`, as one "Stroke"
+/// through the SAME commit, `commitSelectionPaint`, as one "Stroke"
 /// undo step. With nothing selected on a layer
 /// (`StrokeSettings.outline`) the core strokes the layer's own alpha edge in
 /// layer space instead (`commitLayerEdgeStroke`), growing the layer past the
@@ -53,7 +55,11 @@ extension EditorViewController {
             return
         }
         if refuseOperationScope(.fill) { return }
-        guard let document = document, let captured = document.captureOperation() else {
+        // The preview draws over what the canvas shows: the composite, or the plane or channel
+        // shown in its place.
+        guard let document = document,
+              let captured = document.captureOperation(previewBase: canvas.channelDisplay?.baseKind)
+        else {
             NSSound.beep()
             return
         }
@@ -61,7 +67,8 @@ extension EditorViewController {
             coverage: captured.target.isCoverage, quickMask: false,
             options: ToolOptionsStore.shared.fillDialog,
             paintOnly: Self.sheetOffersPaintOnly(
-                doc: captured.doc, coverage: captured.target.isCoverage)
+                doc: captured.doc, coverage: captured.target.isCoverage),
+            preview: FillPreview(editor: self, capture: captured)
         ) { [weak self] in self?.applyFill($0, capture: captured) }
         presentAsSheet(sheet)
     }
@@ -143,36 +150,74 @@ extension EditorViewController {
             applyPatternFill(settings, capture: capture, document: document, note: note)
             return
         }
-        guard let color = settings.contents.color(
-            foreground: paintColor, background: backgroundColor,
-            custom: settings.customColor, in: document.nsColorSpace)
-        else {
+        if capture.target.isCoverage, DrBlendMode.degeneratesOnGray(settings.mode) {
+            showFillAlert(FillSettings.coverageBlendRefusal)
+            return
+        }
+        guard let work = fillWork(settings, capture: capture), let color = work.color else {
             NSSound.beep()
             return
         }
-        let opacity = min(max(settings.opacity, 0), 100) / 100
-        let coverage = capture.target.isCoverage
-        let preserve = settings.preserveTransparency && !coverage
         let record: [ActionStep] = .fillSelection(
-            color: color, blendMode: settings.mode, opacity: opacity * 100,
-            preserveTransparency: preserve,
+            color: color, blendMode: settings.mode, opacity: work.opacity * 100,
+            preserveTransparency: work.preserve,
             target: capture.target.layerEditAgentName(in: capture.doc),
             space: document.nsColorSpace, note: note)
         // A fill reaching past a trimmed layer grows it, as Stroke… does
         // (never for Clear, which only takes alpha away).
         let base: RasterDocument
         do {
-            base = try capture.paintDestination(
-                mask: capture.selection, preserve: preserve || settings.mode == DR_BLEND_CLEAR)
+            base = try work.destination()
         } catch {
             document.presentError(error)
             NSSound.beep()
             return
         }
         commitSelectionPaint(
-            color: color, mode: settings.mode, opacity: opacity, preserve: preserve,
-            mask: capture.selection, capture: capture, document: document, actionName: "Fill",
-            record: record, noOp: FillSettings.transparentNoOp, base: base)
+            work, base: base, document: document, actionName: "Fill", record: record,
+            noOp: FillSettings.transparentNoOp)
+    }
+
+    /// The 8-bit paint of `color` on `capture`'s target: a coverage target's gray, read in
+    /// `coverageSpace` so white stays 255 on a LUT-mode document (`PlaneAlgebra.fillColor`), as a
+    /// scratch fill through `mode` at `opacity` (0…1); a layer's colour in the document's bytes.
+    /// nil when the colour cannot be read.
+    func selectionPaint(
+        _ color: NSColor, capture: OperationCapture, mode: DrBlendMode, opacity: Double
+    ) -> SelectionPaintWork.Paint? {
+        guard capture.target.isCoverage else { return .color(colorBytes(color)) }
+        let space = document?.nsColorSpace ?? .sRGB
+        guard let bytes = ColorProfile.bytes(color, in: ColorProfile.coverageSpace(space, for: color)),
+              let gray = PlaneAlgebra.fillColor(bytes, target: capture.target)
+        else { return nil }
+        return .gray(.fillSelection(rgba: gray, mode: mode, opacity: opacity))
+    }
+
+    /// Fill…'s 8-bit work for `settings` on `capture`, which Apply commits and the sheet's preview
+    /// runs (FillPreview.swift): the colour or the Pattern tile resolved now, the opacity in the
+    /// core's 0…1, Preserve Transparency off on a coverage target. nil where Apply beeps or
+    /// alerts: Pattern on a coverage target or with no tile, a colour it cannot read. The blend
+    /// mode refusals are the caller's.
+    func fillWork(_ settings: FillSettings, capture: OperationCapture) -> SelectionPaintWork? {
+        let opacity = min(max(settings.opacity, 0), 100) / 100
+        let coverage = capture.target.isCoverage
+        if settings.contents == .pattern {
+            guard !coverage, let tile = settings.pattern?.tileBytes() else { return nil }
+            return SelectionPaintWork(
+                capture: capture, mask: capture.selection,
+                paint: .pattern(rgba: tile.rgba, width: tile.width, height: tile.height),
+                mode: settings.mode, opacity: opacity, preserve: settings.preserveTransparency,
+                color: nil)
+        }
+        guard let document,
+              let color = settings.contents.color(
+                foreground: paintColor, background: backgroundColor,
+                custom: settings.customColor, in: document.nsColorSpace),
+              let paint = selectionPaint(color, capture: capture, mode: settings.mode, opacity: opacity)
+        else { return nil }
+        return SelectionPaintWork(
+            capture: capture, mask: capture.selection, paint: paint, mode: settings.mode,
+            opacity: opacity, preserve: settings.preserveTransparency && !coverage, color: color)
     }
 
     /// Fill… / ⌥⌫ / ⌘⌫ in Quick Mask: the whole Quick Mask coverage
@@ -292,72 +337,53 @@ extension EditorViewController {
             showFillAlert(StrokeSettings.emptyBand)
             return
         }
+        if capture.target.isCoverage, DrBlendMode.degeneratesOnGray(settings.mode) {
+            showFillAlert(FillSettings.coverageBlendRefusal)
+            return
+        }
+        guard let paint = selectionPaint(
+            settings.color, capture: capture, mode: settings.mode, opacity: opacity)
+        else {
+            NSSound.beep()
+            return
+        }
+        let work = SelectionPaintWork(
+            capture: capture, mask: band, paint: paint, mode: settings.mode, opacity: opacity,
+            preserve: preserve, color: settings.color)
         let base: RasterDocument
         do {
-            base = try capture.paintDestination(
-                mask: band, preserve: preserve || settings.mode == DR_BLEND_CLEAR)
+            base = try work.destination()
         } catch {
             document.presentError(error)
             NSSound.beep()
             return
         }
         commitSelectionPaint(
-            color: settings.color, mode: settings.mode, opacity: opacity, preserve: preserve,
-            mask: band, capture: capture, document: document, actionName: "Stroke",
-            record: record, noOp: StrokeSettings.transparentNoOp,
-            clippedNoOp: StrokeSettings.outsideLayerNoOp, base: base)
+            work, base: base, document: document, actionName: "Stroke", record: record,
+            noOp: StrokeSettings.transparentNoOp, clippedNoOp: StrokeSettings.outsideLayerNoOp)
     }
 
-    /// The one commit behind Fill… and Stroke…: `color` through `mode` at
-    /// `opacity` (0…1) weighted by the canvas-sized `mask` (nil for the whole
-    /// canvas). A coverage target fills with the colour's gray
-    /// (`PlaneAlgebra.fillColor`: 30/59/11 on a colour plane, Rec. 709 on a
-    /// mask or alpha channel) and
-    /// refuses the four HSL modes by name. When nothing changed, `noOp` is
-    /// shown if the layer's alpha was kept (Preserve Transparency or a
-    /// transparency lock); otherwise `clippedNoOp`, when given (Stroke…'s
-    /// colour, opacity and mode can leave every pixel under its band as it
-    /// was). A layer fill reads `base` (the grown layer,
-    /// `OperationCapture.paintDestination`) when given, else the capture's
-    /// document.
-    private func commitSelectionPaint(
-        color: NSColor, mode: DrBlendMode, opacity: Double, preserve: Bool, mask: [UInt8]?,
-        capture: OperationCapture, document: ImageDocument, actionName: String,
-        record: [ActionStep], noOp: String, clippedNoOp: String? = nil,
-        base: RasterDocument? = nil
+    /// The one commit behind Fill…, Fill… with Pattern contents and Stroke…: `work`
+    /// (SelectionPaintWork.swift, resolved by the caller with its refusals) rewritten on `base`
+    /// (`work.destination()`) as one undo step. When a layer's paint changed nothing, `noOp` is
+    /// shown if the layer's alpha was kept (Preserve Transparency or a transparency lock);
+    /// otherwise `clippedNoOp`, when given (Stroke…'s colour, opacity and mode can leave every
+    /// pixel under its band as it was).
+    func commitSelectionPaint(
+        _ work: SelectionPaintWork, base: RasterDocument, document: ImageDocument,
+        actionName: String, record: [ActionStep], noOp: String, clippedNoOp: String? = nil
     ) {
-        if capture.target.isCoverage {
-            guard !DrBlendMode.degeneratesOnGray(mode) else {
-                showFillAlert(FillSettings.coverageBlendRefusal)
-                return
-            }
-            // Read in `coverageSpace`: white stays 255 on a LUT-mode document.
-            guard let bytes = ColorProfile.bytes(
-                    color, in: ColorProfile.coverageSpace(document.nsColorSpace, for: color)),
-                  let gray = PlaneAlgebra.fillColor(bytes, target: capture.target)
-            else {
-                NSSound.beep()
-                return
-            }
-            let op = PlaneScratchOp.fillSelection(rgba: gray, mode: mode, opacity: opacity)
-            document.applyCapturedRewrite(capture, actionName, record: record) {
-                capture.applyingScratch(op, mask: mask)
-            }
-            return
-        }
-        let rgba = colorBytes(color)
-        let source = base ?? capture.doc
+        let capture = work.capture
         var unchanged = false
         document.applyCapturedRewrite(capture, actionName, record: record) {
-            let updated = source.selectionFilled(
-                capture.layerIndex, mask: mask, rgba: rgba, mode: mode,
-                opacity: opacity, preserveTransparency: preserve)
+            let updated = work.rewrite(on: base)
             unchanged = updated == nil
             return updated
         }
+        if case .gray = work.paint { return }
         guard unchanged else { return }
         showUnchangedAlert(
-            preserve: preserve, doc: capture.doc, layer: capture.layerIndex, noOp: noOp,
+            preserve: work.preserve, doc: capture.doc, layer: capture.layerIndex, noOp: noOp,
             clippedNoOp: clippedNoOp)
     }
 

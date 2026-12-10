@@ -30,7 +30,8 @@ extension EditorViewController {
             coverage: capture.target.isCoverage, quickMask: false,
             options: ToolOptionsStore.shared.fillDialog,
             paintOnly: Self.sheetOffersPaintOnly(
-                doc: capture.facade, coverage: capture.target.isCoverage)
+                doc: capture.facade, coverage: capture.target.isCoverage),
+            preview: FillPreview(editor: self, precision: capture)
         ) { [weak self] in self?.applyPrecisionFill($0, capture: capture, note: "Edit ▸ Fill…") }
         presentAsSheet(sheet)
     }
@@ -89,37 +90,19 @@ extension EditorViewController {
             applyPrecisionPatternFill(s, capture: capture, document: document, note: note)
             return
         }
-        guard let picked = s.contents.color(
-            foreground: paintColor, background: backgroundColor,
-            custom: s.customColor, in: document.nsColorSpace)
-        else {
+        guard let request = precisionFillRequest(s, capture: capture) else {
             NSSound.beep()
             return
         }
-        let opacity = min(max(s.opacity, 0), 100) / 100
         let coverage = capture.target.isCoverage
-        // #1 Lab phase 2e: a Lab layer fills Foreground / Background Color with the swatch's
-        // Lab ink when it has one; a coverage target keeps the sRGB swatch.
-        let labInks = ToolOptionsStore.shared.sharedState
-        let labInk = coverage ? nil : s.contents == .foreground ? labInks.foregroundLab
-            : s.contents == .background ? labInks.backgroundLab : nil
-        let color = LabPaint.color(picked, stored: labInk, in: document.doc)
-        let preserve = s.preserveTransparency && !coverage
         if coverage, DrBlendMode.degeneratesOnGray(s.mode) {
             showFillAlert(FillSettings.coverageBlendRefusal)
             return
         }
         guard confirmPrecisionRasterize(capture, document) else { return }
-        var request = PrecisionFillStroke.Request(
-            layer: capture.layer, target: capture.target, color: color, mode: s.mode,
-            opacity: opacity, preserve: preserve)
-        // #1: the swatch's stored CMYK ink for Foreground / Background Color.
-        let shared = ToolOptionsStore.shared.sharedState
-        request.cmykInk = s.contents == .foreground ? shared.foregroundInk
-            : s.contents == .background ? shared.backgroundInk : nil
         let record: [ActionStep] = .fillSelection(
-            color: color, blendMode: s.mode, opacity: opacity * 100,
-            preserveTransparency: preserve,
+            color: request.color, blendMode: s.mode, opacity: request.opacity * 100,
+            preserveTransparency: request.preserve,
             target: capture.target.layerEditAgentName(in: capture.facade),
             space: document.nsColorSpace, note: note,
             rgba32: PrecisionFillStroke.recordedLinear(request, capture: capture))
@@ -130,12 +113,48 @@ extension EditorViewController {
             try capture.publish(result, to: document, name: "Fill", record: record)
             if result == nil, !coverage {
                 showUnchangedAlert(
-                    preserve: preserve, doc: capture.facade, layer: capture.layer,
+                    preserve: request.preserve, doc: capture.facade, layer: capture.layer,
                     noOp: FillSettings.transparentNoOp, clippedNoOp: nil)
             }
         } catch {
             presentPrecisionError(error)
         }
+    }
+
+    /// Fill…'s typed request for `s` on `capture`, which both commits run and the sheet's preview
+    /// plans (FillPreview.swift): the colour resolved now — a Lab layer's Foreground or
+    /// Background Color the swatch's Lab ink when it has one (#1 Lab phase 2e; a coverage target
+    /// keeps the sRGB swatch), a CMYK document's the swatch's stored ink (#1) — or Pattern's
+    /// tile, the opacity in the core's 0…1, Preserve Transparency off on a coverage target. nil
+    /// where the commits beep: a colour or a pattern they cannot read.
+    func precisionFillRequest(
+        _ s: FillSettings, capture: PrecisionEditorCapture
+    ) -> PrecisionFillStroke.Request? {
+        let opacity = min(max(s.opacity, 0), 100) / 100
+        if s.contents == .pattern {
+            guard let pattern = s.pattern else { return nil }
+            var request = PrecisionFillStroke.Request(
+                layer: capture.layer, target: capture.target, color: .black, mode: s.mode,
+                opacity: opacity, preserve: s.preserveTransparency)
+            request.pattern = pattern
+            return request
+        }
+        guard let document,
+              let picked = s.contents.color(
+                foreground: paintColor, background: backgroundColor,
+                custom: s.customColor, in: document.nsColorSpace)
+        else { return nil }
+        let coverage = capture.target.isCoverage
+        let shared = ToolOptionsStore.shared.sharedState
+        let labInk = coverage ? nil : s.contents == .foreground ? shared.foregroundLab
+            : s.contents == .background ? shared.backgroundLab : nil
+        var request = PrecisionFillStroke.Request(
+            layer: capture.layer, target: capture.target,
+            color: LabPaint.color(picked, stored: labInk, in: document.doc), mode: s.mode,
+            opacity: opacity, preserve: s.preserveTransparency && !coverage)
+        request.cmykInk = s.contents == .foreground ? shared.foregroundInk
+            : s.contents == .background ? shared.backgroundInk : nil
+        return request
     }
 
     /// Fill… with Pattern contents at 16 and 32 bits and in every colour mode: the typed
@@ -149,18 +168,14 @@ extension EditorViewController {
             showFillAlert(FillSettings.patternCoverageRefusal)
             return
         }
-        guard let pattern = s.pattern else {
+        guard let request = precisionFillRequest(s, capture: capture), let pattern = request.pattern
+        else {
             NSSound.beep()
             return
         }
         guard confirmPrecisionRasterize(capture, document) else { return }
-        let opacity = min(max(s.opacity, 0), 100) / 100
-        var request = PrecisionFillStroke.Request(
-            layer: capture.layer, target: capture.target, color: .black, mode: s.mode,
-            opacity: opacity, preserve: s.preserveTransparency)
-        request.pattern = pattern
         let record: [ActionStep] = .fillSelection(
-            pattern: pattern, blendMode: s.mode, opacity: opacity * 100,
+            pattern: pattern, blendMode: s.mode, opacity: request.opacity * 100,
             preserveTransparency: s.preserveTransparency,
             target: capture.target.layerEditAgentName(in: capture.facade), note: note)
         do {

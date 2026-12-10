@@ -12,13 +12,16 @@ import AppKit
 /// re-edited layer's own inks — a gradient stop's by its unchanged hex — kept
 /// exactly), then records and renders that. A pattern fill works there too:
 /// its tile's texels separate to ink at render, as a Pattern
-/// Overlay's do.
+/// Overlay's do. While the dialog is open the canvas previews what Apply
+/// would publish (`FillLayerPreview`: these commits' own stages, off the
+/// main thread).
 extension EditorViewController {
     /// Layer ▸ New Fill Layer ▸ Solid Color…: opens on the foreground colour.
     @objc func newSolidColorFillLayer(_ sender: Any?) {
         guard let doc = fillLayerSource() else { return }
         let color = ArtworkColor.rgba(paintColor) ?? [0, 0, 0, 1]
-        presentNewFillLayer(FillLayerPayload(color: color, canvas: (doc.width, doc.height)))
+        presentNewFillLayer(FillLayerPayload(color: color, canvas: (doc.width, doc.height)),
+                            source: doc)
     }
 
     /// Layer ▸ New Fill Layer ▸ Gradient…: opens on Foreground → Background,
@@ -32,7 +35,8 @@ extension EditorViewController {
                 position: Double(index), color: LayerStyleColor.hex(color),
                 opacity: Double(color.alphaComponent))
         }
-        presentNewFillLayer(FillLayerPayload(gradient: gradient, canvas: (doc.width, doc.height)))
+        presentNewFillLayer(FillLayerPayload(gradient: gradient, canvas: (doc.width, doc.height)),
+                            source: doc)
     }
 
     /// Layer ▸ New Fill Layer ▸ Pattern…: opens on the Checkerboard
@@ -40,7 +44,8 @@ extension EditorViewController {
     @objc func newPatternFillLayer(_ sender: Any?) {
         guard let doc = fillLayerSource() else { return }
         let pattern = PatternFill(pattern: PatternRef(preset: "checkerboard"))
-        presentNewFillLayer(FillLayerPayload(pattern: pattern, canvas: (doc.width, doc.height)))
+        presentNewFillLayer(FillLayerPayload(pattern: pattern, canvas: (doc.width, doc.height)),
+                            source: doc)
     }
 
     /// Layer ▸ Layer Content Options…: the active fill layer's dialog, as a
@@ -72,11 +77,14 @@ extension EditorViewController {
         return doc
     }
 
-    private func presentNewFillLayer(_ payload: FillLayerPayload) {
+    private func presentNewFillLayer(_ payload: FillLayerPayload, source doc: RasterDocument) {
+        guard let document else { return }
         let title = Self.fillTitle(payload, prefix: "New ") + " Layer"
+        let preview = FillLayerPreview(
+            editor: self, source: doc, slot: .new(below: document.activeLayerIndex))
         // A new layer is made at reference point (0, 0).
         presentAsSheet(FillLayerSheetController(
-            title: title, payload: payload, reference: (0, 0)
+            title: title, payload: payload, reference: (0, 0), preview: preview
         ) { [weak self] in
             self?.commitNewFillLayer($0)
         })
@@ -136,8 +144,10 @@ extension EditorViewController {
         // Editing a layer makes it the active one, as the shape re-edit does.
         if document.activeLayerIndex != idx { setActiveLayer(idx) }
         let title = Self.fillTitle(payload, prefix: "")
+        let preview = FillLayerPreview(
+            editor: self, source: doc, slot: .edit(layer: idx, opened: payload))
         presentAsSheet(FillLayerSheetController(
-            title: title, payload: payload, reference: doc.layerReference(idx)
+            title: title, payload: payload, reference: doc.layerReference(idx), preview: preview
         ) { [weak self] in
             self?.commitFillLayerEdit(idx, $0, opened: payload, source: doc)
         })
@@ -168,18 +178,24 @@ extension EditorViewController {
     }
 
     /// `payload` in `doc`'s ink (`inkedArtwork`), the swatches' stored inks matched by colour
-    /// and, for a gradient stop, by its `#rrggbb`. nil, with the error presented, when the colours
-    /// cannot be converted.
-    private func inkedFill(_ payload: FillLayerPayload, in doc: RasterDocument,
-                           replacing: Int?) -> FillLayerPayload? {
+    /// and, for a gradient stop, by its `#rrggbb`; throws when the colours cannot be converted.
+    /// The commits and the dialog's preview (`FillLayerPreview`) ink through it.
+    func fillInked(_ payload: FillLayerPayload, in doc: RasterDocument,
+                   replacing: Int?) throws -> FillLayerPayload {
         let swatches = CmykInkMatch.swatches(paint: paintColor, background: backgroundColor)
         let stops = swatches.map {
             CmykInkMatch(srgb: CmykArtworkHex.unit(CmykArtworkHex.six($0.srgb)), ink: $0.ink)
         }
+        guard case let .fill(inked) = try doc.inkedArtwork(.fill(payload), replacing: replacing,
+                                                           swatches: swatches + stops) else { return payload }
+        return inked
+    }
+
+    /// `fillInked`, nil with the error presented.
+    private func inkedFill(_ payload: FillLayerPayload, in doc: RasterDocument,
+                           replacing: Int?) -> FillLayerPayload? {
         do {
-            guard case let .fill(inked) = try doc.inkedArtwork(.fill(payload), replacing: replacing,
-                                                               swatches: swatches + stops) else { return payload }
-            return inked
+            return try fillInked(payload, in: doc, replacing: replacing)
         } catch {
             _ = document?.presentError(error)
             return nil

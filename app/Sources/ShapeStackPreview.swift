@@ -9,14 +9,11 @@ import Foundation
 // projection's display at 16 and 32 and in every colour mode that offers shapes, the ink arm in a
 // CMYK document. Like every `canvas.previewImage` it is unproofed SDR.
 //
-// Two stages on one `PreviewRenderer`, each `PrecisionGeometryGesture`'s arrangement: the render as
-// that gesture's artwork stage (a 64 KiB core reservation run as its own lease, the plan's scratch
-// a `PrecisionEditPayload` lease every admission counts, the kernels capped at their sum), then the
-// display preparation (its projection estimate plus the output, run as its own lease). A landing
-// keeps only its key and its picture: the published document and its projections go at once, so
-// nothing the session holds counts against the commit's own admission. The editor draws the
-// cheap overlay until a render lands and whenever the key moves past it
-// (EditorViewController+Shapes.swift).
+// One artwork stage on a `DocumentPreviewChain` (DocumentPreviewChain.swift, which holds the
+// stages' reservation arithmetic), then its display preparation. A landing keeps only its key and
+// its picture: the published document and its projections go at once, so nothing the session
+// holds counts against the commit's own admission. The editor draws the cheap overlay until a
+// render lands and whenever the key moves past it (EditorViewController+Shapes.swift).
 
 /// The stacked render of one shape in flight over one document revision.
 final class ShapeStackPreview {
@@ -48,19 +45,15 @@ final class ShapeStackPreview {
     /// Main: a render landed; the editor asks `display` again.
     var onLanded: (() -> Void)?
 
-    private let renderer = PreviewRenderer()
-    private var generation: UInt64 = 0
+    private let chain = DocumentPreviewChain()
     /// The key last requested; nil once released. A request that threw keeps its key, so the
     /// same key is not asked for again until another has been.
     private var requested: Key?
     /// The landed render, never its `PreparedDocumentEdit`.
     private var landed: (key: Key, image: CGImage)?
-    private var reservationIDs = Set<UUID>()
 
     /// This preview's reservations still in `SelectionWorkBudget` (the jobs-probe's seam).
-    var outstandingReservations: Int {
-        reservationIDs.filter(SelectionWorkBudget.contains).count
-    }
+    var outstandingReservations: Int { chain.outstandingReservations }
 
     init(source: RasterDocument, slot: Slot, fallback: CGImage?) {
         self.source = source
@@ -82,10 +75,7 @@ final class ShapeStackPreview {
     /// it; a key that had not landed is asked for again by the next `display`.
     func releaseForCommit() {
         assert(Thread.isMainThread)
-        generation &+= 1
-        renderer.cancel()
-        _ = SelectionWorkBudget.awaitRelease(reservationIDs, timeout: 5)
-        reservationIDs = Set(reservationIDs.filter(SelectionWorkBudget.contains))
+        chain.release()
         if requested != landed?.key { requested = nil }
     }
 
@@ -97,10 +87,9 @@ final class ShapeStackPreview {
     }
 
     private func request(_ key: Key, inked: () throws -> ShapeLayerPayload) {
-        generation &+= 1
-        let version = generation
-        renderer.cancel()
+        chain.cancel()
         requested = key
+        let stage: DocumentPreviewStage
         do {
             let (layer, replacing, name): (Int, Bool, String)
             switch slot {
@@ -109,97 +98,18 @@ final class ShapeStackPreview {
             case let .replace(index):
                 (layer, replacing, name) = (index, true, source.layerInfo(index)?.name ?? "")
             }
-            let plan = try source.nativeArtworkPlan(.shape(try inked()), anchor: key.anchor,
-                                                    layer: layer, replacing: replacing, name: name,
-                                                    position: .above)
-            // The render's own core plan charges the reservation, which the worker runs as its own
-            // lease; the artwork keeps earlier parts' coverage live while later parts admit, so
-            // its scratch is a payload lease every admission counts.
-            let stages = (core: UInt64(65_536), artwork: plan.scratchBytes)
-            var artwork = stages.artwork > 0
-                ? try PrecisionEditPayload.admitted(bytes: stages.artwork) : nil
-            let reservation = try SelectionWorkBudget.reservePreview(bytes: stages.core, outputBytes: 0)
-            track(reservation)
-            // The kernels' own cap is the two stages' sum.
-            if artwork != nil {
-                guard reservation.control.setScratchLimit(
-                    try PrecisionDocumentDescriptor.sum(stages.core, stages.artwork)) else {
-                    throw DoctoredCoreError(message: "Could not bound shape preview memory.")
-                }
-            }
-            let mailbox = TransformPreviewMailbox<RasterDocument>()
-            renderer.cancelCompute = { reservation.control.cancel() }
-            renderer.onRender = { [weak self] _ in
-                guard let self, self.generation == version, let result = mailbox.take() else { return }
-                // Releases the finished stage's closure before the display stage admits.
-                self.renderer.cancel()
-                if case let .success(next) = result { self.prepare(next, key: key, version: version) }
-            }
-            renderer.request {
-                reservation.runAsOwnLease { control in
-                    // Released before the reservation, so a commit draining preview reservations
-                    // never finds it still counted.
-                    defer { artwork = nil }
-                    guard !control.isCancelled else { return nil }
-                    do {
-                        guard let next = try plan.run(control: control) else {
-                            throw DoctoredCoreError(message: "The shape preview published nothing.")
-                        }
-                        guard !control.isCancelled else { return nil }
-                        mailbox.put(.success(next))
-                    } catch {
-                        if !control.isCancelled { mailbox.put(.failure(error)) }
-                    }
-                    return nil
-                }
-            }
+            stage = .artwork(try source.nativeArtworkPlan(.shape(try inked()), anchor: key.anchor,
+                                                          layer: layer, replacing: replacing,
+                                                          name: name, position: .above))
         } catch {
             // The key stays requested with nothing in flight: the fallback stays up.
+            return
         }
-    }
-
-    private func prepare(_ next: RasterDocument, key: Key, version: UInt64) {
-        do {
-            let output = UInt64(next.width) * UInt64(next.height) * 4
-            let reservation = try SelectionWorkBudget.reservePreview(
-                bytes: try PrecisionDocumentDescriptor.sum(next.projectionScratchEstimate(),
-                                                           output + 65_536),
-                outputBytes: output)
-            track(reservation)
-            let mailbox = TransformPreviewMailbox<CGImage>()
-            renderer.cancelCompute = { reservation.control.cancel() }
-            renderer.onRender = { [weak self] _ in
-                guard let self, self.generation == version, let result = mailbox.take() else { return }
-                self.renderer.cancel()
-                // A failed display keeps nothing: the key stays requested, the fallback up.
-                guard case let .success(image) = result else { return }
-                self.landed = (key, image)
-                self.onLanded?()
-            }
-            // The display preparation's own plan charges this lease. Only the picture leaves the
-            // worker: the prepared edit and its projections end with this closure.
-            renderer.request {
-                reservation.runAsOwnLease { control in
-                    guard !control.isCancelled else { return nil }
-                    let prepared = PreparedDocumentEdit(next, control: control)
-                    if let image = prepared.preview, !control.isCancelled {
-                        mailbox.put(.success(image))
-                        return image
-                    }
-                    if !control.isCancelled {
-                        mailbox.put(.failure(DoctoredCoreError(
-                            message: prepared.error ?? "Could not prepare the shape preview.")))
-                    }
-                    return nil
-                }
-            }
-        } catch {
-            // No display stage: nothing lands for this key.
+        // A stage, plan or display that fails lands nil: the key stays requested, the fallback up.
+        chain.request(from: source, through: [{ _ in stage }]) { [weak self] image in
+            guard let self, let image else { return }
+            self.landed = (key, image)
+            self.onLanded?()
         }
-    }
-
-    private func track(_ reservation: SelectionWorkBudget.Reservation) {
-        reservationIDs = Set(reservationIDs.filter(SelectionWorkBudget.contains))
-        reservationIDs.insert(reservation.id)
     }
 }

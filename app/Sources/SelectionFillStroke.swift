@@ -12,7 +12,7 @@ import AppKit
 // Edit ▸ Stroke… (no key equivalent, needs a selection): `StrokeLocation` / `StrokeSettings`
 // / `StrokeDialogOptions` (colour not persisted; the well opens on the foreground), `applyStroke`
 // computes the band in CANVAS space from the capture's selection (`StrokeSettings.band` →
-// `dr_selection_stroke`) and fills it through the same private commit as `applyFill`
+// `dr_selection_stroke`) and fills it through the same commit as `applyFill`
 // (`commitSelectionPaint`; `OperationCapture.applyingScratch(_:mask:)` on a coverage target),
 // `stroke_selection` the MCP twin sharing `fill_selection`'s argument parsing and commit. When
 // nothing is selected on a LAYER target, Stroke… outlines the layer's own alpha edge in LAYER

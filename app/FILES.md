@@ -197,7 +197,8 @@ Detail belongs in the source file's own header comment.
 - `ShapeTool.swift` — the style a shape drags with, the drag and re-edit previews, and `chromeQuad`: the re-edit box and handles just outside the shape's raster bound.
 - `EditorViewController+Shapes.swift` — the shape tools (U): drag out a rectangle, ellipse or line into a re-editable shape layer; a refused re-edit keeps its session open.
 - `EditorViewController+ShapeReopen.swift` — a shape layer's other doors: a Shape tool's double-click on its box, Layer ▸ Edit Shape and the row menu's Edit Shape.
-- `ShapeStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` run and display on the preview worker.
+- `ShapeStackPreview.swift` — a shape in flight rendered in its place in the stack: the commit's own `nativeArtworkPlan` as one `DocumentPreviewChain` stage.
+- `DocumentPreviewChain.swift` — a would-be document's preview: main-planned stages run on the preview worker (reservation and payload lease each), then its display.
 - `DescribedLayer.swift` — the shared geometry of described layers (text, shapes) under a `LinearMap`, `LayerDescription`, and the two pure document ops every described-layer commit runs.
 - `DescribedLayerGeometry.swift` — `DocumentGeometry`: a whole-document geometry op and what it does to each described layer's map; `applyingDocumentGeometry`, `transformingDescribedLayer`.
 - `DescribedDrawingPlan.swift` — one geometry/drawing plan for coloured rasters and typed scalar coverage; a text plan holds TextKit objects and is main-thread-only.
@@ -769,6 +770,8 @@ Detail belongs in the source file's own header comment.
 - `ColorSamplerReadoutView.swift` / `AgentServer+ColorSamplers.swift` — the samplers' Info readout and MCP `get_color_samplers` / `set_color_samplers`.
 - `SelectionFillStroke.swift` / `FillSheetController.swift` / `StrokeSheetController.swift` / `EditorViewController+FillStroke.swift` — Edit ▸ Fill… and Edit ▸ Stroke…, and the fill chords.
 - `EditorViewController+PatternFill.swift` — Edit ▸ Fill…'s Pattern contents at 8 bits (`applyPatternFill`); the typed commit is `+PrecisionFillStroke`'s.
+- `SelectionPaintWork.swift` — Edit ▸ Fill…/Stroke…'s 8-bit work (a layer's colour or pattern tile, a coverage target's gray), resolved on main; the commit and Fill…'s preview run it.
+- `FillPreview.swift` — Edit ▸ Fill…'s canvas preview: the 8-bit work on a `PreviewRenderer`, the typed paint as a `DocumentPreviewChain` stage.
 - `PaintOnlyBlend.swift` — Behind and Clear, the paint-only modes: which colour modes offer them and the one refusal UI and MCP ask before the core.
 - `GradientPresetLibrary.swift` — the user gradient library (`DR_GRADIENTS_DIR`): `GradientPreset`, its codec, `.doctoredgradients` files, the read-only `GradientBuiltIn` ramps, `{name}` resolution.
 - `EditorViewController+GradientLibrary.swift` — Edit ▸ Gradients (Delete, Import, Export) and `GradientPresetRow`, the stop editor's Preset popup (built-ins, library) and Save Preset….
@@ -779,6 +782,7 @@ Detail belongs in the source file's own header comment.
 - `PrecisionFillStroke.swift` / `EditorViewController+PrecisionFillStroke.swift` / `AgentServer+PrecisionFillStroke.swift` — the 16-bit and 32-bit float Fill and Stroke branches.
 - `FillLayer.swift` — fill layers (pattern; moves, turns, CMYK): `FillLayerPayload`, its drawing, `refittingFillLayers`, `positionPin(refitting:)`, `carriesPatternFill`.
 - `FillLayerSheetController.swift` / `EditorViewController+FillLayers.swift` / `AgentServer+FillLayers.swift` — Layer ▸ New Fill Layer, the dialog, MCP `add_fill_layer` / `edit_fill_layer`.
+- `FillLayerPreview.swift` — the fill-layer dialog's canvas preview: the commit's stages (layer, mask, aligned re-render) on a `DocumentPreviewChain`.
 - `GradientRamp.swift` / `EditorViewController+GradientTool.swift` — the Gradient tool's resolved ramp (stops, shape, legacy two-colour path) and its 8-bit layer commit.
 - `GradientStopsPane.swift` / `GradientStopsSheetController.swift` — the stop editor the fill-layer dialog, the Gradient tool's Edit… sheet and the style panes share.
 - `QuickMaskEdits.swift` / `EditorViewController+QuickMaskEdits.swift` / `AgentServer+QuickMaskEdits.swift` — Gaussian Blur and Gradient in Quick Mask, UI and MCP.

@@ -380,6 +380,10 @@ do {
         ("gradient preset name", verifyGradientPresetName),
         ("gradient built-ins", verifyGradientBuiltIns),
         ("gradient fill radial rule", verifyGradientFillRadialRule),
+        ("fill layer preview", verifyFillLayerPreview),
+        ("fill layer preview masks", verifyFillLayerPreviewMasks),
+        ("fill preview", verifyFillPreview),
+        ("selection stroke twin", verifySelectionStrokeTwin),
         // #18: the Magic Eraser tool (magic_eraser.swift).
         ("magic eraser", verifyMagicEraser),
         // #18: the Background Eraser tool (background_eraser.swift).

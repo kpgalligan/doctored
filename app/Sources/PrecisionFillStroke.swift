@@ -106,6 +106,15 @@ enum PrecisionFillStroke {
         }
     }
 
+    /// A paint planned on main: its core scratch, its run on any thread under a caller's control
+    /// (Edit ▸ Fill…'s preview, FillPreview.swift), and its run as a job behind the progress panel
+    /// (`title`, the commits').
+    struct PaintWork {
+        let scratchEstimate: UInt64
+        let compute: (RasterJobControl) throws -> RasterPrecisionDocument?
+        let run: (String) throws -> RasterPrecisionDocument?
+    }
+
     /// Layer: `paint_blend` over `coverage` (nil = the whole canvas); a
     /// float layer's colour plane: the same with `"plane"`. Any other
     /// coverage target: the scalar `paint` kind with the blend mode, a 16-bit
@@ -114,6 +123,13 @@ enum PrecisionFillStroke {
     static func paint(
         _ r: Request, coverage: [UInt16]?, capture: PrecisionEditorCapture, title: String
     ) throws -> RasterPrecisionDocument? {
+        try paintWork(r, coverage: coverage, capture: capture).run(title)
+    }
+
+    /// `paint`'s work, planned: its refusals thrown now, its result nil when nothing changed.
+    static func paintWork(
+        _ r: Request, coverage: [UInt16]?, capture: PrecisionEditorCapture
+    ) throws -> PaintWork {
         let width = capture.facade.width, height = capture.facade.height
         let samples = coverage ?? [UInt16](repeating: 65535, count: width * height)
         var floatPlane: RasterPlane?
@@ -133,7 +149,9 @@ enum PrecisionFillStroke {
                             "opacity": r.opacity * ink.rgba[3],
                             "blend_mode": Int(r.mode.rawValue)],
                 input: samples, selection: false)
-            return try work.run(title: title)
+            return PaintWork(scratchEstimate: work.scratchEstimate,
+                             compute: { try work.compute(control: $0) },
+                             run: { try work.run(title: $0) })
         }
         if capture.source.isCmyk {
             // #1: a CMYK layer fills in ink, in the CMYK modes (`cmyk_paint`).
@@ -148,7 +166,7 @@ enum PrecisionFillStroke {
             if let pattern = r.pattern { fields["pattern"] = pattern.patternObject }
             let command = try CmykPaint.command(fields)
             let input = try PrecisionScalarBuffer(samples: samples, width: width, height: height)
-            return try PrecisionPixelEdit(capture.source, command: command, input: input).run(title: title)
+            return pixelWork(try PrecisionPixelEdit(capture.source, command: command, input: input))
         }
         let ink = try ink(r, capture: capture)
         var request: [String: Any] = [
@@ -161,7 +179,13 @@ enum PrecisionFillStroke {
         if let pattern = r.pattern { request["pattern"] = pattern.patternObject }
         let command = try PrecisionPixelCommand(request)
         let input = try PrecisionScalarBuffer(samples: samples, width: width, height: height)
-        return try PrecisionPixelEdit(capture.source, command: command, input: input).run(title: title)
+        return pixelWork(try PrecisionPixelEdit(capture.source, command: command, input: input))
+    }
+
+    private static func pixelWork(_ work: PrecisionPixelEdit) -> PaintWork {
+        PaintWork(scratchEstimate: work.scratchEstimate,
+                  compute: { try work.compute(control: $0) },
+                  run: { try work.run(title: $0) })
     }
 
     /// Edit ▸ Stroke…'s canvas-sized u16 band of `selection`, `widthPx` wide

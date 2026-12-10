@@ -1745,6 +1745,42 @@ handle to press to itself, and R dragged 20 px along the box's own x to add exac
 width; a 14 px line's box and handles are its own, TL and BR on its endpoints. Both restore the
 shape options they set. No window on screen.
 
+"fill layer preview" (`fill_layer_preview.swift`) checks the fill-layer dialog's canvas preview
+(FillLayerPreview.swift) at 8 and 16 bits, at 32-bit float and in CMYK 8, each row collecting its
+failure. Layer ▸ New Fill Layer ▸ Gradient… must land a `canvas.previewImage` unlike the
+document's own picture while the document handle and the History entries are unchanged; Style →
+Radial (popup and action) must land a different one, and Apply must leave one "New Gradient Fill
+Layer" step whose composite is the last picture (both drawn into one RGBA8 sRGB context, the shape
+case's method). The new layer reopened must show no picture while unchanged, Reverse must land one
+and Cancel clear it with the document and History as they were; reopened again, Scale 50 (field
+and action) and Apply must leave one "Edit Fill Layer" step equal to the last picture. At 8 bits,
+as the new dialog opens and before its first picture, the Gradient Fill hint must be one to 3.5
+default line heights of its font, Align with Layer's tooltip must state the re-render rule, and the
+dialog's fitting height, printed, at most 668 pt; the three failures are collected together.
+
+"fill layer preview masks" (`fill_layer_preview.swift`), at 8 and 16 bits with a 70 × 50
+rectangle selected, opens a new Gradient (Align with Layer turned on, its picture landing again),
+a new Solid Color and, at 8 bits, a new Pattern; each picture must equal Apply's composite, with
+one History entry added and the new layer masked.
+
+"fill preview" (`fill_preview.swift`) checks Edit ▸ Fill…'s canvas preview (FillPreview.swift)
+opened on Contents 50% Gray (the saved Fill options are restored after): on an 8-bit layer under
+an ellipse, an 8-bit trimmed layer with nothing selected, an 8-bit layer mask, an 8-bit alpha
+channel saved from a rectangle and shown alone, a 16-bit layer and mask, a 32-bit float layer and
+a CMYK 8 layer, a picture must land with the document and History unchanged, Contents → Black
+(popup and action) must land a different one, and Apply must leave one "Fill" step equal to the
+last picture (the channel's own `channelImage` for the channel). On the 8-bit layer Cancel first
+must clear the picture and leave the document and History as they were. Each row collects its
+failure.
+
+"selection stroke twin" (`fill_preview.swift`) guards the 8-bit selection-paint commit that Fill…
+and Stroke… share (SelectionPaintWork.swift) against the untouched MCP twin: over a rectangle on a
+160 × 120 fixture, `applyStroke` (6 px, centre, blue) at Normal 100 % and at Multiply 60 % must each
+move the History cursor one "Stroke" step and, undone, give back the same handle;
+`stroke_selection` with the same arguments must report `changed` and land the same layer rect and
+pixels. On a layer mask (black, inside, 4 px) Stroke…'s mask coverage must equal
+`stroke_selection`'s with `target: "mask"`, and no alert may be recorded.
+
 "shape reopen entries", "shape bar labels", "path menu entries" and "quick mask key hint"
 (`shape_path_entries.swift`) check every door back into a shape layer (`LayerSourceEditor`) and the
 menu entries beside it. The file reaches the reopen rule only through its doors and names each new

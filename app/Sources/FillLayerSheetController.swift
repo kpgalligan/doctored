@@ -17,12 +17,18 @@ import AppKit
 ///
 /// The dialog edits a `FillLayerPayload` and hands it to `onApply`; the
 /// commit, its undo step and its recorded step are the caller's
-/// (`EditorViewController+FillLayers`). Colours are authored sRGB. There is no
-/// live canvas preview: the gradient's ramp draws in the editor.
+/// (`EditorViewController+FillLayers`). Colours are authored sRGB. While it is
+/// open the canvas previews what Apply would publish (`preview`,
+/// `FillLayerPreview`): first painted when the dialog appears, again on every
+/// control's change, cleared on Cancel, and kept on Apply until the
+/// publication replaces it; a new layer commits before the dialog is
+/// dismissed.
 final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     private let titleText: String
     private var payload: FillLayerPayload
     private let onApply: (FillLayerPayload) -> Void
+    private let preview: FillLayerPreview?
+    private var didRequestInitialPreview = false
     /// The layer's reference point (`RasterDocument.layerReference`): a
     /// linked pattern's origin is phase + this.
     private let reference: (x: Int, y: Int)
@@ -39,10 +45,11 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     private static let styleTitles = ["Linear", "Radial", "Angle", "Reflected", "Diamond"]
 
     init(title: String, payload: FillLayerPayload, reference: (x: Int, y: Int),
-         onApply: @escaping (FillLayerPayload) -> Void) {
+         preview: FillLayerPreview? = nil, onApply: @escaping (FillLayerPayload) -> Void) {
         titleText = title
         self.payload = payload
         self.reference = reference
+        self.preview = preview
         self.onApply = onApply
         super.init(nibName: nil, bundle: nil)
     }
@@ -61,11 +68,9 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
                 + "size. Paint on the layer's mask to choose where it shows."
         } else if let gradient = payload.gradient {
             content = gradientContent(gradient)
-            hint = "The gradient spans the whole canvas and follows its size, or with Align "
-                + "with Layer the bounds of the layer's mask; a Radial reaches the edge along "
-                + "Angle. Paint on the mask to choose where it shows; an aligned gradient takes "
-                + "a new mask's bounds when next re-rendered (Apply after changing a setting "
-                + "here, or a canvas change)."
+            hint = "The gradient spans the whole canvas, or with Align with Layer the bounds "
+                + "of the layer's mask; a Radial reaches the edge along Angle. Paint on the mask "
+                + "to choose where it shows."
         } else {
             content = solidContent(payload.color ?? [0, 0, 0, 1])
             hint = "The color covers the whole canvas and follows it when the canvas changes "
@@ -79,12 +84,22 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
             buttonRow: makeButtonRow(cancel: cancelButton, apply: applyButton))
     }
 
+    /// The first paint: what the controls spell as the dialog opens.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard !didRequestInitialPreview else { return }
+        didRequestInitialPreview = true
+        previewEdited()
+    }
+
     // MARK: - Content
 
     private func solidContent(_ rgba: [Double]) -> NSView {
         colorWell.color = ArtworkColor.color(rgba) ?? .black
         colorWell.pickerTitle = "Color Picker (Solid Color)"
         colorWell.identifier = NSUserInterfaceItemIdentifier("fill-layer-color")
+        colorWell.target = self
+        colorWell.action = #selector(controlChanged(_:))
         colorWell.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             colorWell.widthAnchor.constraint(equalToConstant: 64),
@@ -98,11 +113,14 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     private func gradientContent(_ gradient: GradientFill) -> NSView {
         let pane = GradientStopsPane(fill: gradient)
         self.pane = pane
+        pane.onChange = { [weak self] _ in self?.previewEdited() }
         pane.onPresetSmoothness = { [weak self] in self?.showSmoothness($0) }
         pane.currentSmoothness = { [weak self] in self?.typedSmoothness() ?? 1 }
         stylePopup.addItems(withTitles: Self.styleTitles)
         stylePopup.selectItem(at: GradientFill.styles.firstIndex(of: gradient.style) ?? 0)
         stylePopup.identifier = NSUserInterfaceItemIdentifier("fill-layer-style")
+        stylePopup.target = self
+        stylePopup.action = #selector(controlChanged(_:))
         for (field, value, id) in [
             (angleField, gradient.angle, "fill-layer-angle"),
             (scaleField, gradient.scale * 100, "fill-layer-scale"),
@@ -117,16 +135,25 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
             field.identifier = NSUserInterfaceItemIdentifier(id)
             DSField.style(field)
             field.widthAnchor.constraint(equalToConstant: 62).isActive = true
+            field.target = self
+            field.action = #selector(controlChanged(_:))
+            field.delegate = self
         }
         angleField.toolTip = "Degrees: 0 runs left to right, 90 bottom to top. A Radial's radius "
             + "reaches the edge along this angle (half the width at 0°, half the height at 90°), "
             + "times Scale."
+        for box in [reverseBox, alignBox] {
+            box.font = DS.sans(13)
+            box.target = self
+            box.action = #selector(controlChanged(_:))
+        }
         reverseBox.state = gradient.reverse ? .on : .off
-        reverseBox.font = DS.sans(13)
         reverseBox.identifier = NSUserInterfaceItemIdentifier("fill-layer-reverse")
         alignBox.state = gradient.alignWithLayer ? .on : .off
-        alignBox.font = DS.sans(13)
         alignBox.identifier = NSUserInterfaceItemIdentifier("fill-layer-align")
+        alignBox.toolTip = "The gradient spans the bounds of the layer's mask instead of the whole "
+            + "canvas, and takes a new mask's bounds when next re-rendered: Apply after changing a "
+            + "setting here, or a canvas change."
         let grid = Self.grid([
             [fieldLabel("Style:"), stylePopup],
             [fieldLabel("Angle:"), Self.suffixed(angleField, "°")],
@@ -148,7 +175,10 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     private func patternContent() -> NSView {
         let binding = EffectBinding<PatternFill>(
             get: { [weak self] in self?.payload.patternFill ?? PatternFill() },
-            set: { [weak self] value in self?.payload.patternFill = value })
+            set: { [weak self] value in
+                self?.payload.patternFill = value
+                self?.previewEdited()
+            })
         let reference = self.reference
         patternRows = PatternFillRows.make(
             binding: binding,
@@ -221,6 +251,23 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
     /// A chosen preset's Smoothness, shown in the field (`GradientStopsPane`'s Preset row).
     private func showSmoothness(_ smoothness: Double) {
         smoothnessField.doubleValue = smoothness * 100
+        previewEdited()
+    }
+
+    /// The canvas preview of what the controls spell now, from the first paint on.
+    private func previewEdited() {
+        guard didRequestInitialPreview else { return }
+        preview?.show(edited())
+    }
+
+    /// Style, Reverse, Align with Layer, the colour well and a number field's Return.
+    @objc private func controlChanged(_ sender: Any?) {
+        previewEdited()
+    }
+
+    /// Angle, Scale or Smoothness typed.
+    func controlTextDidChange(_ obj: Notification) {
+        previewEdited()
     }
 
     @objc private func applyClicked(_ sender: Any?) {
@@ -230,11 +277,26 @@ final class FillLayerSheetController: NSViewController, NSTextFieldDelegate {
             return
         }
         colorWell.deactivate()
-        dismiss(self)
-        onApply(result)
+        guard let preview else {
+            dismiss(self)
+            onApply(result)
+            return
+        }
+        // A new layer publishes before the dialog is dismissed, so the Layers panel lists its row
+        // as the dialog closes; an edit dismisses first.
+        preview.apply {
+            if preview.commitsBeforeDismiss {
+                onApply(result)
+                dismiss(self)
+            } else {
+                dismiss(self)
+                onApply(result)
+            }
+        }
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        preview?.cancel()
         colorWell.deactivate()
         dismiss(self)
     }

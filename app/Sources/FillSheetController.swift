@@ -4,8 +4,12 @@ import AppKit
 ///
 /// The sheet only collects a `FillSettings`; its caller captured the edit
 /// target when it opened it and commits through `applyFill`, so the fill
-/// lands on the layer, mask, plane or channel the user saw named. There is
-/// no live preview. On a coverage target (a mask, a colour plane, an alpha
+/// lands on the layer, mask, plane or channel the user saw named. Edit ▸
+/// Fill…'s own sheet previews the fill on the canvas (`preview`,
+/// `FillPreview`): first painted when the sheet appears, again on every
+/// control's change, cleared on Cancel, and kept on Apply until the
+/// publication replaces it; Quick Mask's and Fill Path…'s pass none. On a
+/// coverage target (a mask, a colour plane, an alpha
 /// channel) the Mode popup omits the four HSL modes, which need colour, and
 /// Preserve Transparency is disabled, because a plane has no transparency
 /// of its own to keep. In Quick Mask the sheet fills the Quick Mask,
@@ -19,7 +23,7 @@ import AppKit
 /// Paths panel ▸ Fill Path… opens the same sheet with its own title and hint
 /// and without Pattern (`fill_path` fills one colour;
 /// EditorViewController+PathSelect.swift).
-final class FillSheetController: NSViewController {
+final class FillSheetController: NSViewController, NSTextFieldDelegate {
     private let coverage: Bool
     private let quickMask: Bool
     private let sheetTitle: String
@@ -29,6 +33,8 @@ final class FillSheetController: NSViewController {
     /// Preserve Transparency off, since both change the layer's alpha.
     private let paintOnly: Bool
     private let options: FillDialogOptions
+    private let preview: FillPreview?
+    private var didRequestInitialPreview = false
     private let onApply: (FillSettings) -> Void
     private let offered: [FillContents]
     private let patterns: [PatternChoice]
@@ -44,16 +50,18 @@ final class FillSheetController: NSViewController {
     private let status = NSTextField(labelWithString: "")
 
     /// `pattern` false leaves Pattern out of Contents on any target; `title`
-    /// and `hint` replace Edit ▸ Fill…'s own (nil keeps its hint).
+    /// and `hint` replace Edit ▸ Fill…'s own (nil keeps its hint); `preview`
+    /// is Edit ▸ Fill…'s canvas preview (nil for none).
     init(
         coverage: Bool, quickMask: Bool, options: FillDialogOptions, paintOnly: Bool = false,
         pattern: Bool = true, title: String = "Fill", hint: String? = nil,
-        onApply: @escaping (FillSettings) -> Void
+        preview: FillPreview? = nil, onApply: @escaping (FillSettings) -> Void
     ) {
         self.coverage = coverage
         self.quickMask = quickMask
         self.paintOnly = paintOnly && !coverage && !quickMask
         self.options = options
+        self.preview = preview
         self.onApply = onApply
         sheetTitle = title
         sheetHint = hint
@@ -89,10 +97,14 @@ final class FillSheetController: NSViewController {
         if let key = options.pattern, let index = patterns.firstIndex(where: { $0.key == key }) {
             patternPopup.selectItem(at: index)
         }
+        patternPopup.target = self
+        patternPopup.action = #selector(controlChanged(_:))
 
         colorWell.color = TextLayer.color(fromHex: options.customColor) ?? .black
         colorWell.pickerTitle = "Color Picker (Fill Color)"
         colorWell.setAccessibilityIdentifier("fill-color")
+        colorWell.target = self
+        colorWell.action = #selector(controlChanged(_:))
         colorWell.widthAnchor.constraint(equalToConstant: 54).isActive = true
         colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let contentsRow = NSStackView(views: [contentsPopup, colorWell])
@@ -119,6 +131,9 @@ final class FillSheetController: NSViewController {
         opacityField.doubleValue = min(max(options.opacity, 0), 100)
         opacityField.widthAnchor.constraint(equalToConstant: 74).isActive = true
         DSField.style(opacityField)
+        opacityField.target = self
+        opacityField.action = #selector(controlChanged(_:))
+        opacityField.delegate = self
         let percent = NSTextField(labelWithString: "%")
         percent.font = DS.mono(13)
         percent.textColor = DS.textMuted
@@ -129,6 +144,8 @@ final class FillSheetController: NSViewController {
         preserveBox.font = DS.sans(13)
         preserveBox.isEnabled = !coverage
         preserveBox.state = options.preserveTransparency && !coverage ? .on : .off
+        preserveBox.target = self
+        preserveBox.action = #selector(controlChanged(_:))
         modeChanged(nil)
 
         status.font = DS.sans(12)
@@ -169,10 +186,19 @@ final class FillSheetController: NSViewController {
                 leading: [sheetFootnote("one undo step")]))
     }
 
+    /// The first paint: what the controls spell as the sheet opens.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard !didRequestInitialPreview else { return }
+        didRequestInitialPreview = true
+        previewSettings()
+    }
+
     // MARK: - Actions
 
     @objc private func contentsChanged(_ sender: Any?) {
         updateColorWell()
+        previewSettings()
     }
 
     /// Behind and Clear change the layer's alpha, so either disables and
@@ -181,6 +207,47 @@ final class FillSheetController: NSViewController {
         let changesAlpha = DrBlendMode.isPaintOnly(ChannelMathControls.blendMode(modePopup))
         if changesAlpha { preserveBox.state = .off }
         preserveBox.isEnabled = !coverage && !changesAlpha
+        previewSettings()
+    }
+
+    /// The Pattern popup, the colour well, Preserve Transparency and Opacity's Return.
+    @objc private func controlChanged(_ sender: Any?) {
+        previewSettings()
+    }
+
+    /// Opacity typed.
+    func controlTextDidChange(_ obj: Notification) {
+        previewSettings()
+    }
+
+    /// The canvas preview of the controls now, from the first paint on.
+    private func previewSettings() {
+        guard didRequestInitialPreview else { return }
+        preview?.show(currentSettings())
+    }
+
+    /// The Opacity field's number when it is one from 0 to 100. An empty
+    /// field is not "0": the formatter would read it as one and the fill
+    /// would silently change nothing.
+    private var typedOpacity: Double? {
+        let text = opacityField.stringValue.trimmingCharacters(in: .whitespaces)
+        let opacity = opacityField.doubleValue
+        guard !text.isEmpty, opacity.isFinite, (0...100).contains(opacity) else { return nil }
+        return opacity
+    }
+
+    /// The settings the controls spell now; nil for an Opacity that is not a
+    /// number from 0 to 100, or Pattern with none to choose.
+    private func currentSettings() -> FillSettings? {
+        guard let opacity = typedOpacity else { return nil }
+        let pattern = selectedContents == .pattern ? selectedPattern : nil
+        if selectedContents == .pattern, pattern == nil { return nil }
+        var settings = FillSettings(
+            contents: selectedContents, customColor: colorWell.color,
+            mode: ChannelMathControls.blendMode(modePopup), opacity: opacity,
+            preserveTransparency: preserveBox.isEnabled && preserveBox.state == .on)
+        settings.pattern = pattern?.ref
+        return settings
     }
 
     /// The well is shown only for Color…, the one choice it names; the
@@ -203,40 +270,37 @@ final class FillSheetController: NSViewController {
     }
 
     @objc private func applyClicked(_ sender: Any?) {
-        let text = opacityField.stringValue.trimmingCharacters(in: .whitespaces)
-        let opacity = opacityField.doubleValue
-        // An empty field is not "0": the formatter would read it as one and
-        // the fill would silently change nothing.
-        guard !text.isEmpty, opacity.isFinite, (0...100).contains(opacity) else {
+        guard typedOpacity != nil else {
             NSSound.beep()
             status.stringValue = "Opacity must be a number from 0 to 100."
             return
         }
-        let mode = ChannelMathControls.blendMode(modePopup)
-        let preserve = preserveBox.isEnabled && preserveBox.state == .on
-        let custom = colorWell.color
-        let pattern = selectedContents == .pattern ? selectedPattern : nil
-        if selectedContents == .pattern, pattern == nil {
+        guard let settings = currentSettings() else {
             NSSound.beep()
             status.stringValue = "Choose a pattern."
             return
         }
-        var settings = FillSettings(
-            contents: selectedContents, customColor: custom, mode: mode, opacity: opacity,
-            preserveTransparency: preserve)
-        settings.pattern = pattern?.ref
+        let pattern = selectedContents == .pattern ? selectedPattern : nil
         ToolOptionsStore.shared.fillDialog = FillDialogOptions(
-            contents: selectedContents.rawValue, customColor: TextLayer.hex(custom),
-            blendMode: DrBlendMode.displayName(for: mode), opacity: opacity,
+            contents: selectedContents.rawValue, customColor: TextLayer.hex(colorWell.color),
+            blendMode: DrBlendMode.displayName(for: settings.mode), opacity: settings.opacity,
             preserveTransparency: coverage
-                ? options.preserveTransparency : preserve,
+                ? options.preserveTransparency : settings.preserveTransparency,
             pattern: pattern?.key ?? options.pattern)
         colorWell.deactivate()
-        dismiss(self)
-        onApply(settings)
+        guard let preview else {
+            dismiss(self)
+            onApply(settings)
+            return
+        }
+        preview.apply {
+            dismiss(self)
+            onApply(settings)
+        }
     }
 
     @objc private func cancelClicked(_ sender: Any?) {
+        preview?.cancel()
         colorWell.deactivate()
         dismiss(self)
     }
