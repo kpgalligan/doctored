@@ -1312,6 +1312,27 @@ after a radial is refused on the status line with the frame, Apply and the
 canvas kept) and "develop overlay toggle" (Mask overlay sits in the preview
 toolbar, shown on Local Masks only, and removes and restores the overlay).
 
+Six more on `develop.dng` (`ui_develop_brush.swift` and `ui_develop_view.swift`,
+with the helpers of `ui_develop.swift`; each sends its pointer events straight
+to the view and posts nothing): "develop brush footprint" (New Empty's Radius px
+and the canvas brush start at a fiftieth of the source's long side, the Hardness
+note follows the Hardness row, and a pointer move over the picture draws a ring
+of the brush's radius at the preview's scale, seen in a `cacheDisplay` render,
+gone when the pointer leaves and absent on Before), "develop new local stays
+selected" (right after a radial drag the list and the name field show "Local 1"
+with Apply off, and the evaluated local is the same selection), "develop split
+divider" (Split's divider starts in the middle with a 10 pt grab zone, drags on
+the same frame with nothing developing, stops at the edge; at 100% a drag away
+from it pans and a drag from it moves it; over a brush the divider's zone
+reaches the canvas), "develop detail canvas" (on the import card the canvas
+fills its pane at Fit and at 100% is the region it shows, centred, while the
+region follows the pane), "develop view keeps frame" (100%, a pan and Clipping
+keep the frame dimmed under the view-update status with Apply off on both
+cards, and the overlay with the same local and Mask overlay; Mask overlay off,
+the Global tab and No local selected clear it at once) and "develop comparison
+keeps frame" (the decoder comparison's 100% keeps its frame dimmed until the
+detail frame lands).
+
 Three cases on File ▸ Automate ▸ Batch… (`batch_card.swift`), each on a saved
 empty action, with `.last-batch` (the window's last run, in `DR_ACTIONS_DIR`)
 seeded as raw JSON and removed before and after: "batch card fit" (with no

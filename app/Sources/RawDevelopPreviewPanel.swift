@@ -4,6 +4,13 @@ import AppKit
 /// and explicit decoder migration. Pixel work stays in the native source APIs.
 final class RawDevelopPreviewPanel: NSView {
     let canvas = RawDevelopCanvasView()
+    /// The pane the canvas is centred in. At Fit the canvas fills it; at 100%
+    /// the canvas takes the shown region's size (`fitCanvas`), while the region
+    /// itself follows the pane (`paneBackingSize`), so no empty band shows.
+    private let canvasHost = NSView()
+    private var fillConstraints: [NSLayoutConstraint] = []
+    private lazy var detailWidth = canvas.widthAnchor.constraint(equalToConstant: 1)
+    private lazy var detailHeight = canvas.heightAnchor.constraint(equalToConstant: 1)
     private let histogram = HistogramView()
     private let zoom = NSSegmentedControl(labels: ["Fit", "100%"], trackingMode: .selectOne,
         target: nil, action: nil)
@@ -75,8 +82,20 @@ final class RawDevelopPreviewPanel: NSView {
         histogram.setAccessibilityIdentifier("raw-develop-histogram")
         histogram.widthAnchor.constraint(equalToConstant: width).isActive = true
         histogram.heightAnchor.constraint(equalToConstant: 66).isActive = true
-        canvas.widthAnchor.constraint(equalToConstant: width).isActive = true
-        canvas.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        canvasHost.widthAnchor.constraint(equalToConstant: width).isActive = true
+        canvasHost.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvasHost.addSubview(canvas)
+        fillConstraints = [canvas.widthAnchor.constraint(equalTo: canvasHost.widthAnchor),
+                           canvas.heightAnchor.constraint(equalTo: canvasHost.heightAnchor)]
+        detailWidth.priority = NSLayoutConstraint.Priority(999)
+        detailHeight.priority = NSLayoutConstraint.Priority(999)
+        NSLayoutConstraint.activate([
+            canvas.centerXAnchor.constraint(equalTo: canvasHost.centerXAnchor),
+            canvas.centerYAnchor.constraint(equalTo: canvasHost.centerYAnchor),
+            canvas.widthAnchor.constraint(lessThanOrEqualTo: canvasHost.widthAnchor),
+            canvas.heightAnchor.constraint(lessThanOrEqualTo: canvasHost.heightAnchor)
+        ] + fillConstraints)
         for label in [location, histogramTitle, endpoints, status] {
             label.font = DS.mono(10)
             label.textColor = DS.textMuted
@@ -86,8 +105,8 @@ final class RawDevelopPreviewPanel: NSView {
         status.setAccessibilityIdentifier("raw-develop-status")
         location.setAccessibilityIdentifier("raw-develop-location")
         endpoints.setAccessibilityIdentifier("raw-develop-endpoints")
-        let stack = NSStackView(views: [toolbar, hdrRow, canvas, navigation, location, histogramTitle,
-                                        histogram, endpoints, status])
+        let stack = NSStackView(views: [toolbar, hdrRow, canvasHost, navigation, location,
+                                        histogramTitle, histogram, endpoints, status])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -112,9 +131,34 @@ final class RawDevelopPreviewPanel: NSView {
 
     func currentViewport() -> RawDevelopViewport {
         var viewport = self.viewport
-        viewport.backingSize = canvas.backingSize
+        viewport.backingSize = paneBackingSize
         viewport.extendedRange = screenHasHeadroom
         return viewport
+    }
+
+    /// The pane's backing-pixel size, which a 100% region follows; never the
+    /// canvas's, which 100% narrows to the region shown.
+    private var paneBackingSize: CGSize {
+        let size = canvasHost.bounds.size
+        let scale = canvasHost.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        return CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+    }
+
+    /// At 100% the canvas takes `frame`'s region size, centred in the pane, so
+    /// it is exactly the picture it draws; at Fit, or with no frame, it fills
+    /// the pane. Called only where the canvas's frame changes, so the two match.
+    private func fitCanvas(to frame: RawDevelopPreviewFrame?) {
+        if let frame, frame.viewport.nativeDetail {
+            // The canvas draw's scale: one region pixel per backing pixel.
+            let scale = canvas.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+            detailWidth.constant = CGFloat(frame.afterDisplay.width) / scale
+            detailHeight.constant = CGFloat(frame.afterDisplay.height) / scale
+            NSLayoutConstraint.deactivate(fillConstraints)
+            NSLayoutConstraint.activate([detailWidth, detailHeight])
+        } else {
+            NSLayoutConstraint.deactivate([detailWidth, detailHeight])
+            NSLayoutConstraint.activate(fillConstraints)
+        }
     }
 
     /// The window's screen can show more than SDR white
@@ -137,6 +181,7 @@ final class RawDevelopPreviewPanel: NSView {
             return
         }
         previewFrame = nil
+        fitCanvas(to: nil)
         canvas.preview = nil
         histogram.bins = nil
         endpoints.stringValue = ""
@@ -168,6 +213,7 @@ final class RawDevelopPreviewPanel: NSView {
 
     func present(_ frame: RawDevelopPreviewFrame) {
         self.previewFrame = frame
+        fitCanvas(to: frame)
         canvas.preview = frame
         setStale(false)
         // Only a 32-bit float side holds values above white.
@@ -184,6 +230,7 @@ final class RawDevelopPreviewPanel: NSView {
     func clear() {
         onChange = nil
         previewFrame = nil
+        fitCanvas(to: nil)
         canvas.preview = nil
         canvas.applyExtendedRange(false)
         canvas.onPan = nil
@@ -195,7 +242,7 @@ final class RawDevelopPreviewPanel: NSView {
     }
 
     private func requestChange() {
-        viewport.backingSize = canvas.backingSize
+        viewport.backingSize = paneBackingSize
         viewport.extendedRange = screenHasHeadroom
         onChange?()
     }

@@ -88,7 +88,9 @@ struct RawDevelopViewport: Equatable {
         }
         // The core bounds a detail crop to 1024 samples on each side. Smaller
         // panes request exactly their backing-pixel extent; larger panes center
-        // a bounded crop without magnifying it or silently reducing detail.
+        // a bounded crop without magnifying it or silently reducing detail, and
+        // the panel narrows its canvas to that crop, centred in the pane
+        // (`RawDevelopPreviewPanel.fitCanvas`).
         let width = min(imageWidth, max(1, min(1024, Int(backingSize.width.rounded(.down)))))
         let height = min(imageHeight, max(1, min(1024, Int(backingSize.height.rounded(.down)))))
         let x = min(max(0, Int((center.x * CGFloat(imageWidth)).rounded()) - width / 2), imageWidth - width)
@@ -275,6 +277,11 @@ final class RawDevelopPreviewSession {
     /// 100 % (VF32D), so ⌈1.25 × max E⌉ needs 16 per pixel; the whole charge
     /// ÷ max E is 2.723/2.724/2.989 (VF32F) and 3.327/3.329/3.329 (VF32D).
     static let extendedFramePerPixel: UInt64 = 16
+    /// The status line while a side develops.
+    static let developingStatus = "Updating native preview…"
+    /// The status line while a view-only change (Fit or 100%, a pan, Clipping)
+    /// draws developed sides again; the local session says it too.
+    static let redisplayStatus = "Updating the view…"
     var onFrame: ((RawDevelopPreviewFrame) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
     /// True while a newer frame is waiting or developing.
@@ -304,7 +311,8 @@ final class RawDevelopPreviewSession {
             whiteBalanceChanged: whiteBalanceChanged, viewport: viewport)
         if afterDescriptor != descriptor { after = nil }
         deadline = Date().addingTimeInterval(0.12)
-        onStatus?("Updating native preview…", false)
+        // Both sides kept: the request only draws them again for the new view.
+        onStatus?(before != nil && after != nil ? Self.redisplayStatus : Self.developingStatus, false)
         keepPolling()
     }
 

@@ -554,6 +554,13 @@ do {
         ("develop local labels", verifyDevelopLocalLabels),
         ("develop local tool after gradient", verifyDevelopLocalToolAfterGradient),
         ("develop overlay toggle", verifyDevelopOverlayToggle),
+        // The Develop brush and new local; Split, 100% and views (ui_develop_brush/_view.swift).
+        ("develop brush footprint", verifyDevelopBrushFootprint),
+        ("develop new local stays selected", verifyDevelopNewLocalStaysSelected),
+        ("develop split divider", verifyDevelopSplitDivider),
+        ("develop detail canvas", verifyDevelopDetailCanvas),
+        ("develop view keeps frame", verifyDevelopViewKeepsFrame),
+        ("develop comparison keeps frame", verifyDevelopComparisonKeepsFrame),
         // The 32-bit float RAW development's opacity rule on hand-made buffers.
         ("raw float alpha rule", verifyRawFloatAlphaRule),
         ("develop lens line", verifyDevelopLensLine),

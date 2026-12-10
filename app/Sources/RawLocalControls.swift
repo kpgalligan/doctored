@@ -21,14 +21,26 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     private let toneRows = RawLocalToneControls()
     private var toolRow: CardControlRow?
     private var buttons: [NSButton] = []
-    private var radius: Double = 24
-    private var hardness: Double = 0.7
-    private var flow: Double = 1
+    /// The brush rows' values, which the window hands to the canvas's brush.
+    private(set) var radius: Double
+    private(set) var hardness: Double = 0.7
+    private(set) var flow: Double = 1
+    /// A local just created and not yet in `state`: shown in the list and the
+    /// name field, selected, until the evaluation that adds it lands (`update`).
+    private var pendingLocal: (id: String, name: String)?
     private var newGradient = false
     private var ready = false
     private static var copiedSettings: [String: Any]?
     /// Mask tool's pop-up, in its order.
     private static let tools: [RawLocalGestureView.Tool] = [.pan, .add, .subtract, .radial, .linear, .sample]
+
+    /// Radius px for a `width` × `height` source: a fiftieth of its long side.
+    /// Fit shows the long side across the preview's 400–600 pt, so the footprint
+    /// starts 16–24 pt across whatever the camera; a fixed 24 px drew under 2 pt
+    /// on a 48 MP file.
+    static func defaultRadius(width: Int, height: Int) -> Double {
+        min(1024, max(1, (Double(max(width, height)) / 50).rounded()))
+    }
 
     var showsOverlay: Bool { overlayToggle.state == .on }
     var selectedNode: RawLocalNode? { state.nodes.first { $0.id == selectedID } }
@@ -38,7 +50,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         onOperation = nil; onSelection = nil; onTool = nil; onBrush = nil; onError = nil
         state = RawLocalState(descriptor: state.descriptor, width: state.width, height: state.height,
             nodes: [], masks: [])
-        selectedID = nil; newGradient = false
+        selectedID = nil; newGradient = false; pendingLocal = nil
         rangeRows.selectionChanged()
         setReady(false)
     }
@@ -46,6 +58,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     init(state: RawLocalState) {
         self.state = state
         selectedID = state.nodes.first?.id
+        radius = Self.defaultRadius(width: state.width, height: state.height)
         super.init()
         view.orientation = .vertical; view.alignment = .leading; view.spacing = 10
         let note = NSTextField(wrappingLabelWithString:
@@ -106,6 +119,14 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         toolRow = tools; view.addArrangedSubview(tools)
         addBrush("Radius px:", "radius", 0.5...1024, radius) { $0.radius = $1 }
         addBrush("Hardness:", "hardness", 0...1, hardness) { $0.hardness = $1 }
+        // The one Hardness row also sets a radial's edge (`RawLocalGestureView`'s radial command).
+        let hardnessNote = NSTextField(wrappingLabelWithString:
+            "Hardness also sets the edge of each radial you draw.")
+        hardnessNote.font = DS.sans(11); hardnessNote.textColor = DS.textMuted
+        hardnessNote.preferredMaxLayoutWidth = 370
+        hardnessNote.widthAnchor.constraint(equalToConstant: 370).isActive = true
+        hardnessNote.setAccessibilityIdentifier("raw-local-hardness-note")
+        view.addArrangedSubview(hardnessNote)
         addBrush("Flow:", "flow", 0...1, flow) { $0.flow = $1 }
         overlayToggle.state = .on; overlayToggle.target = self
         overlayToggle.action = #selector(overlayChanged(_:))
@@ -126,15 +147,27 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
 
     func update(state: RawLocalState, ready: Bool) {
         self.state = state; self.ready = ready
+        pendingLocal = nil
         if let id = selectedID, !state.nodes.contains(where: { $0.id == id }) {
             selectedID = nil; rangeRows.selectionChanged()
         }
+        reloadList()
+        fillControls()
+        setReady(ready)
+    }
+
+    /// "No local selected", the state's locals, then a pending new one; the
+    /// selected local's row is selected.
+    private func reloadList() {
         list.removeAllItems()
         list.addItem(withTitle: "No local selected")
         list.addItems(withTitles: state.nodes.map { ($0.enabled ? "" : "Disabled · ") + $0.name })
-        list.selectItem(at: state.nodes.firstIndex(where: { $0.id == selectedID }).map { $0 + 1 } ?? 0)
-        fillControls()
-        setReady(ready)
+        var row = state.nodes.firstIndex(where: { $0.id == selectedID }).map { $0 + 1 } ?? 0
+        if let pendingLocal, !state.nodes.contains(where: { $0.id == pendingLocal.id }) {
+            list.addItem(withTitle: pendingLocal.name)
+            if pendingLocal.id == selectedID { row = list.numberOfItems - 1 }
+        }
+        list.selectItem(at: row)
     }
 
     func setReady(_ value: Bool) {
@@ -291,12 +324,16 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
             throw DoctoredCoreError(message: "This source already has sixteen local masks.")
         }
         let previous = selectedID, id = UUID().uuidString.lowercased()
+        let title = name ?? "Local \(state.nodes.count + 1)"
         selectedID = id
         do {
-            var operation: [String: Any] = ["op": "create", "id": id,
-                "name": name ?? "Local \(state.nodes.count + 1)", "mask": mask]
+            var operation: [String: Any] = ["op": "create", "id": id, "name": title, "mask": mask]
             if let range { operation["range"] = range }
             try onOperation?(operation, 0)
+            // Shown and selected from now, through the evaluation that adds it to `state`.
+            pendingLocal = (id, title)
+            self.name.stringValue = title
+            reloadList()
             // The new local is selected now: a Colour tick still waiting for its first sample
             // belonged to the last one. A refused create keeps the old selection and its tick.
             rangeRows.selectionChanged()

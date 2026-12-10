@@ -73,6 +73,9 @@ extension RawDevelopWindowController {
         gesture.autoresizingMask = [.width, .height]
         gesture.canvas = panel.canvas
         gesture.enabled = false
+        gesture.radius = controls.radius
+        gesture.hardness = controls.hardness
+        gesture.opacity = controls.flow
         panel.canvas.addSubview(gesture)
         localGesture = gesture
         gesture.onCommand = { [weak controls] command, dabs in controls?.accept(command, dabs: dabs) }
@@ -88,7 +91,9 @@ extension RawDevelopWindowController {
             self?.previewIsReady = ready
             self?.applyButton?.isEnabled = ready && session.canApply
             gesture?.enabled = ready && self?.localSection == true && controls?.canDraw == true
-            if !ready { gesture?.overlay = nil }
+            // A view-only change with the same local and Mask overlay keeps the
+            // overlay over its kept frame; anything else clears it at once.
+            if !ready, self?.localSession?.keepsOverlay != true { gesture?.overlay = nil }
             controls?.setReady(ready)
         }
         panel.onChange = { [weak self] in self?.requestPreview() }

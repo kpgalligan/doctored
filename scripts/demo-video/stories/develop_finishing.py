@@ -13,8 +13,8 @@ The card: the preview panel on the left (RawDevelopPreviewPanel: the Fit / 100% 
 `raw-develop-zoom`; After / Before / Split, `raw-develop-comparison`; Clipping; the canvas,
 `raw-develop-canvas`; the X and Y position sliders, `raw-develop-center-x` / `-y`, enabled only
 at 100%; the histogram and status lines), and the controls column on the right, a scroll view.
-Split draws the camera's development (Before) on the canvas's left half and the new one (After)
-on its right half, about a fixed divider in the middle (RawDevelopCanvasView.draw), at Fit or at
+Split draws the camera's development (Before) left of a divider and the new one (After) right of
+it; the divider starts in the middle and drags (RawDevelopCanvasView.draw), at Fit or at
 100%. Neither segmented control has a per-segment target, so the clicks use `{"id", "at"}` at
 fractions of the control: measured with NSSegmentedControl's fitting width and its labels'
 widths (2026-12-06), Fit/100% is 92 pt wide with 100% from about 0.40 to 1.00, and
@@ -50,8 +50,8 @@ inflatables and lights in a brick courtyard at night under two floodlights. Judg
   on the gingerbread inflatable's smooth face and body (centred near image x 2960, y 3024, so X
   0.367 and Y 0.5 put the divider down its middle) the After half is finely speckled beside the
   smooth Before half. A 100% view is 1024 x 856 native pixels here (the canvas's backing size,
-  its width capped at 1024 by RawDevelopViewport.region, so a band of the canvas stays empty at
-  each side), x 2425-3449 and y 2596-3452 at that centre: the lower face, the candy cane, an arm
+  its width capped at 1024 by RawDevelopViewport.region, so at 100% the canvas narrows to the
+  region, centred), x 2425-3449 and y 2596-3452 at that centre: the lower face, the candy cane, an arm
   and the body (take 2, 2026-12-06).
 
 Slides: Clarity 0 to 60 is about 48 pt of knob travel, Dehaze 0 to 40 about 32 pt, Amount 0 to

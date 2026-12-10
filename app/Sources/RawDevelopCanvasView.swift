@@ -4,10 +4,14 @@ import AppKit
 /// 100%, one source pixel occupies one backing pixel, including Retina screens.
 /// Pan changes only a normalized crop center; every crop comes from the native
 /// master: u16, or an f32 master's SDR-clipped view, or its extended image on
-/// a screen with headroom or with Visualize HDR (#4).
+/// a screen with headroom or with Visualize HDR (#4). Split's divider is a
+/// fraction of the canvas that a drag in its grab zone moves; it only redraws
+/// the frame on screen, so it never develops anything.
 final class RawDevelopCanvasView: NSView {
     enum Comparison: Int { case after, before, split }
-    var comparison: Comparison = .after { didSet { needsDisplay = true } }
+    var comparison: Comparison = .after {
+        didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) }
+    }
     var preview: RawDevelopPreviewFrame? {
         didSet {
             if let preview {
@@ -16,12 +20,32 @@ final class RawDevelopCanvasView: NSView {
             }
             applyExtendedRange(preview?.extendedPeak != nil)
             needsDisplay = true
+            window?.invalidateCursorRects(for: self)
         }
     }
     /// The EDR layer and window state (`RawDevelopHDRPreview.swift`).
     var extendedRange = RawDevelopExtendedRangeState()
     var onPan: ((CGPoint) -> Void)?
     var onViewportChange: (() -> Void)?
+    /// Split's divider as a fraction of the canvas's width, 0 (all After) to
+    /// 1 (all Before); view state only, starting in the middle.
+    var splitFraction: CGFloat = 0.5 {
+        didSet {
+            splitFraction = min(1, max(0, splitFraction))
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    var splitX: CGFloat { bounds.width * splitFraction }
+    /// How far either side of the divider a press grabs it rather than pans.
+    static let dividerGrabHalfWidth: CGFloat = 5
+    /// The strip a press grabs the divider in, while Split shows a frame.
+    var dividerGrabZone: CGRect? {
+        guard comparison == .split, preview != nil else { return nil }
+        return CGRect(x: splitX - Self.dividerGrabHalfWidth, y: 0,
+                      width: 2 * Self.dividerGrabHalfWidth, height: bounds.height)
+    }
+    private var draggingDivider = false
     private var dragPoint: CGPoint?
     private var nativeDetail = false
     private var nativeSize = CGSize(width: 1, height: 1)
@@ -33,7 +57,8 @@ final class RawDevelopCanvasView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         setAccessibilityIdentifier("raw-develop-canvas")
-        setAccessibilityLabel("RAW preview; drag to pan in 100 percent detail")
+        setAccessibilityLabel("RAW preview; drag to pan in 100 percent detail; "
+            + "in Split, drag the divider")
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("RawDevelopCanvasView does not support NSCoder") }
@@ -53,6 +78,11 @@ final class RawDevelopCanvasView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         onViewportChange?()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let zone = dividerGrabZone { addCursorRect(zone, cursor: .resizeLeftRight) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -82,12 +112,13 @@ final class RawDevelopCanvasView: NSView {
         case .after: draw(preview.afterDisplay)
         case .before: draw(preview.beforeDisplay)
         case .split:
-            draw(preview.beforeDisplay, clippedTo: CGRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height))
-            draw(preview.afterDisplay, clippedTo: CGRect(x: bounds.width / 2, y: 0, width: bounds.width / 2, height: bounds.height))
+            let x = splitX
+            draw(preview.beforeDisplay, clippedTo: CGRect(x: 0, y: 0, width: x, height: bounds.height))
+            draw(preview.afterDisplay, clippedTo: CGRect(x: x, y: 0, width: bounds.width - x, height: bounds.height))
             DS.textStrong.setStroke()
             let divider = NSBezierPath()
-            divider.move(to: CGPoint(x: bounds.midX, y: 0))
-            divider.line(to: CGPoint(x: bounds.midX, y: bounds.height))
+            divider.move(to: CGPoint(x: x, y: 0))
+            divider.line(to: CGPoint(x: x, y: bounds.height))
             divider.lineWidth = 1
             divider.stroke()
         }
@@ -97,28 +128,46 @@ final class RawDevelopCanvasView: NSView {
         case .before: names = ["Before"]
         case .split: names = ["Before", "After"]
         }
+        let attrs: [NSAttributedString.Key: Any] = [.font: DS.mono(11), .foregroundColor: NSColor.white,
+            .backgroundColor: NSColor.black.withAlphaComponent(0.65)]
         for (index, name) in names.enumerated() {
-            let x: CGFloat = index == 0 ? 9 : bounds.midX + 9
-            let attrs: [NSAttributedString.Key: Any] = [.font: DS.mono(11), .foregroundColor: NSColor.white,
-                .backgroundColor: NSColor.black.withAlphaComponent(0.65)]
-            (" \(name) " as NSString).draw(at: CGPoint(x: x, y: 9), withAttributes: attrs)
+            let label = " \(name) " as NSString
+            var x: CGFloat = 9
+            if comparison == .split {
+                // Beside the divider, each on its own side, kept inside the canvas.
+                let width = label.size(withAttributes: attrs).width
+                x = index == 0 ? splitX - 9 - width : splitX + 9
+                x = min(max(4, x), bounds.width - 4 - width)
+            }
+            label.draw(at: CGPoint(x: x, y: 9), withAttributes: attrs)
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        dragPoint = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        if dividerGrabZone?.contains(point) == true {
+            draggingDivider = true
+            dragPoint = nil
+        } else {
+            dragPoint = point
+        }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let previous = dragPoint, nativeDetail else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if draggingDivider {
+            // The divider follows the pointer; the frame is only redrawn.
+            if bounds.width > 0 { splitFraction = point.x / bounds.width }
+            return
+        }
+        guard let previous = dragPoint, nativeDetail else { return }
         let scale = window?.backingScaleFactor ?? 1
         let delta = CGPoint(x: (previous.x - point.x) * scale / nativeSize.width,
             y: (previous.y - point.y) * scale / nativeSize.height)
         dragPoint = point
         onPan?(delta)
     }
-    override func mouseUp(with event: NSEvent) { dragPoint = nil }
+    override func mouseUp(with event: NSEvent) { dragPoint = nil; draggingDivider = false }
     override func scrollWheel(with event: NSEvent) {
         guard nativeDetail else { super.scrollWheel(with: event); return }
         let scale = window?.backingScaleFactor ?? 1

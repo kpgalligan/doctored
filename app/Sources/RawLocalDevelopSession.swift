@@ -25,6 +25,13 @@ final class RawLocalDevelopSession {
         let selected: String?
         let overlay: Bool
         let canonicalEditing: Bool
+        /// The candidate at its revision is reused: only the view changes.
+        let redisplay: Bool
+    }
+    /// Which local's overlay a frame carries, and whether it carries one.
+    private struct OverlayKey: Equatable {
+        let selected: String?
+        let overlay: Bool
     }
     private struct Candidate {
         let revision: UInt64
@@ -70,12 +77,26 @@ final class RawLocalDevelopSession {
     /// The sentence of a dropped generation, shown ahead of each ready status until the next
     /// operation or Reset.
     private var notice: String?
+    /// The key of the request whose frame `onFrame` last presented.
+    private var shownOverlay: OverlayKey?
     private var closed = false
     private static var activeSessions: [UUID: RawLocalDevelopSession] = [:]
     var onFrame: ((RawDevelopPreviewFrame, CGImage?, RawLocalState) -> Void)?
     var onStatus: ((String, Bool) -> Void)?
     /// True while a newer frame is waiting or developing.
     var isUpdating: Bool { !closed && (pending != nil || task != nil) }
+    /// The status line while the operations or settings develop again; a
+    /// view-only change says `RawDevelopPreviewSession.redisplayStatus`.
+    static let developingStatus = "Updating native RAW development…"
+    /// True while the newest request only redraws the current candidate
+    /// (Fit or 100%, a pan, Clipping, the selected local or Mask overlay).
+    var isRedisplay: Bool { !closed && (pending ?? active)?.redisplay == true }
+    /// True while that redraw keeps the local and Mask overlay of the frame
+    /// on screen, so its overlay still describes the kept frame.
+    var keepsOverlay: Bool {
+        guard isRedisplay, let request = pending ?? active else { return false }
+        return shownOverlay == OverlayKey(selected: request.selected, overlay: request.overlay)
+    }
     var canApply: Bool {
         guard let candidate else { return false }
         let optics = candidate.state.descriptor.recipe.sourceGeometry
@@ -139,20 +160,21 @@ final class RawLocalDevelopSession {
         assert(Thread.isMainThread)
         guard !closed else { return }
         if self.settings != settings { self.settings = settings; revision &+= 1 }
+        let redisplay = reusable(revision: revision, overlay: overlay) != nil
         generation &+= 1
         pending = Request(generation: generation, revision: revision, settings: settings,
             operations: operations, viewport: viewport, selected: selected, overlay: overlay,
-            canonicalEditing: canonicalEditing)
+            canonicalEditing: canonicalEditing, redisplay: redisplay)
         if active?.revision != revision { control?.cancel() }
         result = nil
         deadline = Date().addingTimeInterval(0.12)
-        onStatus?("Updating native RAW development…", false)
+        onStatus?(redisplay ? RawDevelopPreviewSession.redisplayStatus : Self.developingStatus, false)
         keepPolling()
     }
 
     func cancel() {
         assert(Thread.isMainThread)
-        closed = true; pending = nil; result = nil; candidate = nil
+        closed = true; pending = nil; result = nil; candidate = nil; shownOverlay = nil
         onFrame = nil; onStatus = nil; control?.cancel(); cache.clear()
         if task == nil { stopPolling() }
     }
@@ -171,6 +193,17 @@ final class RawLocalDevelopSession {
         Self.activeSessions.removeValue(forKey: id)
     }
 
+    /// The candidate a request at `revision` reuses instead of evaluating again,
+    /// or nil; `poll`'s comment where it reads this gives the rule.
+    private func reusable(revision: UInt64, overlay: Bool) -> Candidate? {
+        if let candidate, candidate.revision == revision,
+           !overlay || candidate.base != nil
+               || !candidate.state.nodes.contains(where: { $0.range != nil }) {
+            return candidate
+        }
+        return nil
+    }
+
     private func poll() {
         if let task, let completed = task.take() {
             self.task = nil; control = nil
@@ -186,6 +219,7 @@ final class RawLocalDevelopSession {
                         if !request.canonicalEditing { globalReviewedRevision = revision }
                         result = RawLocalDevelopResult(document: value.candidate.document,
                             settings: request.settings, operations: request.operations, retainedPayload: payload)
+                        shownOverlay = OverlayKey(selected: request.selected, overlay: request.overlay)
                         onFrame?(value.frame, value.overlay, state)
                         let float = value.candidate.state.descriptor.recipe.isLinearFloat
                         let ready = canApply
@@ -217,12 +251,7 @@ final class RawLocalDevelopSession {
             // the displayed state no longer does. A candidate at this revision already holds
             // those nodes, so it is evaluated again only when they hold a range and it was made
             // without a base (nothing had changed while the overlay was off).
-            let known: Candidate?
-            if let candidate, candidate.revision == request.revision,
-               !request.overlay || candidate.base != nil
-                   || !candidate.state.nodes.contains(where: { $0.range != nil }) {
-                known = candidate
-            } else { known = nil }
+            let known = reusable(revision: request.revision, overlay: request.overlay)
             let previousBefore = candidate?.before
             // A superseded candidate is not held beside the new evaluation.
             if known == nil { candidate = nil }

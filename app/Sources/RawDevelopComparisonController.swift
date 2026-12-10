@@ -27,9 +27,10 @@ final class RawDevelopComparisonController: NSObject {
             apply.setAccessibilityIdentifier("raw-migration-apply")
             cancel.setAccessibilityIdentifier("raw-migration-keep")
             session.onFrame = { [weak panel] frame in panel?.present(frame) }
-            session.onStatus = { [weak self, weak panel, weak apply] status, ready in
+            session.onStatus = { [weak self, weak panel, weak apply, weak session] status, ready in
                 self?.ready = ready
-                panel?.setStatus(status, ready: ready)
+                // The last frame stays up, dimmed, while a newer one develops.
+                panel?.setStatus(status, ready: ready, updating: session?.isUpdating == true)
                 apply?.isEnabled = ready
             }
             panel.onChange = { [weak session, weak panel] in

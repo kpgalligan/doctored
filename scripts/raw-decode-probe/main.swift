@@ -427,7 +427,10 @@ func previewRequest(_ session: RawLocalDevelopSession, settings: RawDevelopSetti
                     selected: String?) -> (String, Bool) {
     var outcome: (String, Bool)?
     session.onStatus = { status, ready in
-        if ready || status != "Updating native RAW development…" { outcome = (status, ready) }
+        if ready || ![RawLocalDevelopSession.developingStatus,
+                      RawDevelopPreviewSession.redisplayStatus].contains(status) {
+            outcome = (status, ready)
+        }
     }
     session.request(settings: settings, viewport: RawDevelopViewport(), selected: selected,
                     overlay: selected != nil, canonicalEditing: selected != nil)
@@ -777,7 +780,8 @@ func hdrLocal() throws {
         var done = false
         session.onFrame = { frame, _, _ in shown = frame }
         session.onStatus = { status, ready in
-            guard ready || status != "Updating native RAW development…" else { return }
+            guard ready || ![RawLocalDevelopSession.developingStatus,
+                             RawDevelopPreviewSession.redisplayStatus].contains(status) else { return }
             done = true
             if !ready { fields["\(label)_status"] = status }
         }

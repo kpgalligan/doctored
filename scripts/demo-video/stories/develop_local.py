@@ -19,7 +19,8 @@ RawLocalControls' stack, one hidden at a time. RawLocalControls.swift: the local
 name, Enabled, Density, Feather px, Camera EV, White balance, Temperature, Tint, then
 RawLocalToneControls' rows (Exposure EV -4...4, Contrast, Highlights 0...100, Shadows 0...100,
 ...), the range rows, Mask tool (`raw-local-tool`: Pan, Brush Add, Brush Subtract, Replace
-Radial, Replace Linear, Sample Colour), Radius px (0.5...1024, 24 by default), Hardness, Flow
+Radial, Replace Linear, Sample Colour), Radius px (0.5...1024, a fiftieth of the source's long
+side by default, 161 here), Hardness, Flow
 and the local's actions. The Mask overlay checkbox (`raw-local-overlay`) sits in the preview's
 toolbar on this tab. At the top of the column everything from New Radial to Shadows shows
 without a scroll (the public-docs screen of this tab), so only the brush beat scrolls.
@@ -71,7 +72,7 @@ STROKE = ((6560, 2950), (6560, 4650))     # down the green figure on the right, 
 # about 24 pt, past the 10 pt below which the driver nudges and lands short (DV-18).
 WALL = {"exposure": -1.2, "highlights": 80}
 GARDEN = {"exposure": 0.7, "shadows": 50}
-RADIUS = 320                   # px, from 24: about 46 pt of the slider's travel
+RADIUS = 320                   # px, from the default 161: about 25 pt of the slider's travel
 # The menu chip's bottom-left corner in 1080-line units: over the card's controls column, clear
 # of its title and file name (Develop RAW's take).
 MENU_CHIP = {"x": 1084, "y": 760}

@@ -18,7 +18,8 @@ The Local Masks sidebar of Redevelop RAW scrolled to its end. The local's tone r
 Saturation 30, Clarity, Texture, Sharpness and Noise Reduction. Luminance has Limit to a luminance
 range checked, with Low 0.20, High 0.90 and both falloffs 0.10, and Invert the luminance range
 unchecked. Limit to a sampled colour is off, so its Sampled Lab, Amount ΔE, Falloff ΔE and Invert
-rows are greyed out. Mask tool reads Brush Add, with Radius px 24.00, Hardness 0.70 and Flow 1.00,
-and Show effective mask overlay is checked. The local's actions follow: Invert, Remap…, Earlier,
+rows are greyed out. Mask tool reads Brush Add, with Radius px 121.00, Hardness 0.70 with the note
+"Hardness also sets the edge of each radial you draw." under it, and Flow 1.00, and Show effective
+mask overlay is checked. The local's actions follow: Invert, Remap…, Earlier,
 Later and Remove, Recompute (greyed out), and Copy Settings and Paste Settings. In the preview the
 mask overlay tints the globe.
