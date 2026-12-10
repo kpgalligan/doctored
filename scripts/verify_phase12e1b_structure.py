@@ -14,7 +14,9 @@ file did not start is ever signalled.
   produces one layer whose samples equal an f64 source-over oracle COMPOSED
   IN THIS FILE from the operands' own samples — within 1 code of 65535 at 16
   bits and a relative 1e-5 at float — with the structure this file states and
-  one `undo` restoring the previous stack.
+  one `undo` restoring the previous stack. Below 32 bits a layer's opacity
+  composites at its byte, floor(v * 255 + 0.5) / 255 (`core/src/opacity_byte.rs`),
+  so the 16-bit oracle weights each operand by that; float weights it exactly.
 - **B2 the locks refuse the right edits, by the host's own sentences.** Lock
   Pixels refuses `brush_stroke`, Lock Position refuses `transform_layer`,
   Lock All refuses `add_layer_mask`, and Lock Pixels on the LOWER layer
@@ -49,6 +51,7 @@ file.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -75,8 +78,10 @@ CORNER = (CANVAS[0] - 2, CANVAS[1] - 2)
 CODE_TOLERANCE = 1.0
 FLOAT_TOLERANCE = 1e-5
 
-# B1's fixture, three flat layers bottom-first. The alphas are exact in
-# binary so the oracle and the compositor differ only in the final round.
+# B1's fixture, three flat layers bottom-first. The alphas are layer
+# opacities: exact in binary, so at float the oracle and the compositor differ
+# only in the final round; at 16 bits each composites at its byte
+# (`composited_opacity`: 0.5 -> 128/255, 0.25 -> 64/255).
 LAYERS = [
     ('Base', (0.25, 0.125, 0.0625, 1.0)),
     ('Middle', (0.75, 0.5, 0.25, 0.5)),
@@ -121,6 +126,15 @@ def over(backdrop, source, opacity=1.0):
     return tuple(
         [(source[c] * sa + backdrop[c] * backdrop[3] * (1.0 - sa)) / out_a for c in range(3)]
         + [out_a])
+
+
+def composited_opacity(opacity, kind):
+    """The opacity a layer composites with. Below 32 bits (`kind == 'codes'`)
+    it composites at its byte, floor(v * 255 + 0.5) / 255
+    (`core/src/opacity_byte.rs`); 32-bit float composites it exactly."""
+    if kind == 'codes':
+        return math.floor(opacity * 255.0 + 0.5) / 255.0
+    return opacity
 
 
 def stack_oracle(members):
@@ -255,14 +269,14 @@ def build_stack(app, depth, label):
 
 
 def members_oracle(app, document, indices, at=None):
-    """The named layers' samples, each weighted by its own opacity, composited
-    bottom-first over transparency."""
+    """The named layers' samples, each weighted by the opacity it composites
+    with (`composited_opacity`), composited bottom-first over transparency."""
     summary = app.call('get_document', document_id=document)
     members = []
     kind = 'codes'
     for index in indices:
         values, kind = sample(app, document, index, at=at)
-        opacity = float(summary['layers'][index].get('opacity', 1.0))
+        opacity = composited_opacity(float(summary['layers'][index].get('opacity', 1.0)), kind)
         members.append((values[0], values[1], values[2], values[3] * opacity))
     return stack_oracle(members), kind
 

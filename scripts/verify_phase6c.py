@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Verify an explicitly supplied final Release app through isolated external MCP.
+"""Verify an explicitly supplied built Debug or Release app through isolated external MCP.
 
-Copies/signs the app under a private temporary root and changes only that copy's
-bundle identifier. Uses the existing Phase6 mask suite, then checks that
+Copies the app with `ditto` (which keeps the embedded Sparkle framework's symlinks, as
+`scripts/updater_check.py` D9's copy does), re-signs the copy ad hoc under a private
+temporary root and changes only that copy's bundle identifier; when the run ends the
+copy is unregistered from LaunchServices and its defaults domain removed. Uses the
+existing Phase6 mask suite, then checks that
 refine_selection refuses each field it does not take by name (trimap,
 trimap_strokes, foreground, color_space, a typo) and exact basic refinement
 Undo/Redo. No build is started;
@@ -25,11 +28,34 @@ import uuid
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
+import app_under_test  # noqa: E402
+from updater_check import LSREGISTER  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def fingerprint(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def forget_copy(app, identifier):
+    """Unregister the private copy from LaunchServices and remove its per-run defaults domain.
+
+    The master copy is `updater_check.delete_smoke_defaults` (bound to its own bundle id): the
+    domain goes through `defaults`, not by unlinking its plist first, because cfprefsd caches it;
+    cfprefsd then leaves an empty plist behind, which is unlinked once it reads back empty.
+    """
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run([LSREGISTER, "-u", str(app)], **quiet)
+    subprocess.run(["defaults", "delete", identifier], **quiet)
+    path = Path.home() / "Library/Preferences" / f"{identifier}.plist"
+    try:
+        with path.open("rb") as handle:
+            empty = plistlib.load(handle) == {}
+        if empty:
+            path.unlink()
+    except Exception:  # absent, unreadable or not a plist: left alone
+        pass
 
 
 def refinement_gate(folder):
@@ -82,25 +108,29 @@ def refinement_gate(folder):
                   "before_history": history, "after_history": after,
                   "source_sha256": source_hash, "unchanged_raw_pixels": original}
         write_report(folder / "report.json", report)
-    print("PASS: final Release external MCP rejects advanced/unknown parameters atomically; basic feather has exact clean one-step Undo/Redo", flush=True)
+    print("PASS: built Debug or Release external MCP rejects advanced/unknown parameters atomically; basic feather has exact clean one-step Undo/Redo", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, required=True, help="Final built Release .app bundle; no build is performed")
+    parser.add_argument("--app", type=Path, required=True,
+                        help="A built Debug or Release .app bundle; no build is performed")
     parser.add_argument("--keep", action="store_true")
     arguments = parser.parse_args()
     source_app = arguments.app.resolve()
     source_executable = source_app / "Contents/MacOS/Doctored"
     assert source_app.suffix == ".app" and source_executable.is_file(), source_app
+    # The copy's scratch path would hide a stale or a Distribution source from the launcher's check.
+    app_under_test.require_fresh_app(source_executable)
     folder = Path(tempfile.mkdtemp(prefix="rasterize-phase6c-release-"))
-    print(f"Final Release verification scratch: {folder}", flush=True)
+    print(f"Debug or Release verification scratch: {folder}", flush=True)
+    app = folder / "Doctored.app"
+    identifier = None
     try:
         executable_hash = fingerprint(source_executable)
-        app = folder / "Doctored.app"
-        shutil.copytree(source_app, app)
+        subprocess.run(["ditto", str(source_app), str(app)], check=True)
         executable = app / "Contents/MacOS/Doctored"
-        assert fingerprint(executable) == executable_hash, "Private copy must begin with the exact Release executable"
+        assert fingerprint(executable) == executable_hash, "Private copy must begin with the exact source executable"
         info = app / "Contents/Info.plist"
         properties = plistlib.loads(info.read_bytes())
         identifier = "com.kgalligan.doctored.phase6c-verification." + uuid.uuid4().hex
@@ -123,6 +153,10 @@ def main():
     except BaseException:
         print(f"Failure artifacts retained: {folder}", flush=True)
         raise
+    finally:
+        # Every run mints a new bundle id, so the copy's registration and defaults go each time.
+        if identifier is not None:
+            forget_copy(app, identifier)
     if not arguments.keep:
         shutil.rmtree(folder)
 

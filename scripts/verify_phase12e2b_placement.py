@@ -28,12 +28,15 @@ THE FIXTURE, at every depth this drive builds one for:
 
 Placing an OPAQUE RED image at each of the three positions then lands it at a
 different place in that composite, and the three oracles are different
-numbers, which is what makes the gate discriminating:
+numbers, which is what makes the gate discriminating. Below 32 bits a group's
+opacity composites at its byte, floor(v * 255 + 0.5) / 255
+(`core/src/opacity_byte.rs`), so the group's 0.5 composites as a = 128/255,
+and the placement gates run at 8 and 16 bits only:
 
     above Background -> the group's BACKDROP becomes red, and its blue
-                        content composites over it at 0.5: (0.5, 0.0, 0.5)
+                        content composites over it at a:   (1 - a, 0.0, a)
     into_group       -> the group's CONTENT becomes red, over the white
-                        backdrop at 0.5:                   (1.0, 0.5, 0.5)
+                        backdrop at a:                     (1.0, 1 - a, 1 - a)
     top              -> the whole projection is red:        (1.0, 0.0, 0.0)
 
 - **P1 / P2 embedded placement at 8 and 16 bits.** The `get_document` table,
@@ -80,6 +83,7 @@ number below is written in this file.
 """
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -105,6 +109,9 @@ Client.timeout = 300
 CANVAS = (16, 8)
 SAMPLE = (4, 3)
 GROUP_OPACITY = 0.5
+# Below 32 bits a group's opacity composites at its byte, floor(v * 255 + 0.5) / 255
+# (`core/src/opacity_byte.rs`): 128/255. The placement gates run at 8 and 16 bits only.
+COMPOSITED_GROUP_OPACITY = math.floor(GROUP_OPACITY * 255 + 0.5) / 255
 FLOAT_FIXTURE = ROOT / 'core/tests/fixtures/float_11f/scene.tiff'
 FFMPEG = shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg'
 THREAD_EDITS = 200
@@ -119,17 +126,18 @@ FLOAT_PLACE_TOLERANCE = 1.0 / 255.0
 FIXTURE_TABLE = [('Background', 0, False), ('Mid', 1, False), ('Group', 0, False)]
 
 # Where a placed layer lands, what the table becomes and what the composite
-# then reads. The oracle is straight-alpha source-over in f64, written out:
-#   above      group(blue) at 0.5 over red      -> 0.5*blue + 0.5*red
-#   into_group group(red)  at 0.5 over white    -> 0.5*red  + 0.5*white
+# then reads. The oracle is straight-alpha source-over in f64, written out,
+# with a = COMPOSITED_GROUP_OPACITY:
+#   above      group(blue) at a over red        -> a*blue + (1 - a)*red
+#   into_group group(red)  at a over white      -> a*red  + (1 - a)*white
 #   top        red at alpha 1 over anything     -> red
 POSITIONS = {
     'above': {'anchor': 'Background', 'landing': 1,
-              'value': (0.5, 0.0, 0.5),
+              'value': (1.0 - COMPOSITED_GROUP_OPACITY, 0.0, COMPOSITED_GROUP_OPACITY),
               'table': [('Background', 0, False), ('Placed', 0, False),
                         ('Mid', 1, False), ('Group', 0, False)]},
     'into_group': {'anchor': 'Group', 'landing': 2,
-                   'value': (1.0, 0.5, 0.5),
+                   'value': (1.0, 1.0 - COMPOSITED_GROUP_OPACITY, 1.0 - COMPOSITED_GROUP_OPACITY),
                    'table': [('Background', 0, False), ('Mid', 1, False),
                              ('Placed', 1, False), ('Group', 0, False)]},
     'top': {'anchor': 'Background', 'landing': 3,

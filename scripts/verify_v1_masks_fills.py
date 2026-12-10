@@ -16,17 +16,21 @@ At 8 and 16 bits:
   selection and read sample by sample.
 - QUICK MASK: in Quick Mask, `apply_filter blur` softens the coverage (an
   edge sample becomes partial, the far interior stays full) and `gradient`
-  lays a black-to-white ramp over it (the samples follow (x + 0.5) / width);
+  lays a black-to-white ramp over it (the samples follow the Classic ramp
+  S((x + 0.5) / width), `classic_fraction`);
   each is one history step; `target: "quick_mask"` outside Quick Mask is
   refused by name; a `gradient` naming neither `start_color` nor `stops` is
   refused and takes no step.
-- CARRY: a rectangle selection's bounds after crop, canvas_size, rotate 90 and
-  image_size are the rectangle through the op's map, and undo restores both
-  the canvas and the selection; a polygon whose bounding box reaches the crop
+- CARRY: a rectangle selection's bounds after crop, canvas_size, rotate 90,
+  image_size and flip are the rectangle through the op's map, and undo restores both
+  the canvas and the selection (the canvas carries a black corner mark, so a
+  flip changes the stored pixels and is not the identical-result no-op);
+  a polygon whose bounding box reaches the crop
   window while the polygon does not leaves no selection, and undo restores it;
   a feathered selection keeps its samples, shifted, through a crop.
-- STOPS: a three-stop linear `gradient` paints the piecewise-linear ramp, and
-  a diamond one its corner-standing squares; a `gradient` naming no ramp
+- STOPS: a three-stop linear `gradient` paints the Classic ramp (`classic_ramp`:
+  the uniform Catmull-Rom spline through the stops), and
+  a diamond one its corner-standing squares (linear); a `gradient` naming no ramp
   (neither `start_color` nor `stops`; at 16 bits nor `start_rgba`) and a stop
   whose `opacity` is not a number are refused and take no step.
 
@@ -218,6 +222,34 @@ def close(a, b, eps):
     return all(abs(x - y) <= eps for x, y in zip(a, b))
 
 
+# The Classic ramp, the default gradient at Smoothness 100 % (`core/src/gradient_field.rs`,
+# module doc "The Classic ramp"): between stops k and k + 1, at the segment fraction f, the
+# cubic Hermite through the two stops with tangents (v[k + 1] - v[k - 1]) / 2 in
+# segment-fraction units, the end stops repeated (a uniform Catmull-Rom). Diamond stays linear.
+
+def classic_fraction(f: float) -> float:
+    """The two-stop Classic ramp, S(f) = (f + 3f^2 - 2f^3) / 2, f clamped to [0, 1]."""
+    f = min(max(f, 0.0), 1.0)
+    return (f + 3 * f * f - 2 * f * f * f) / 2
+
+
+def classic_ramp(stops: list[tuple[float, tuple[float, ...]]], t: float) -> list[float]:
+    """The Classic ramp of `stops` ((position, channels) pairs, sorted) at `t`, per channel,
+    each clamped to [0, 1]: the Gradient tool's spline is unbounded (the same module doc,
+    "The bracket bound"), the store is not."""
+    for k, ((p0, c0), (p1, c1)) in enumerate(zip(stops, stops[1:])):
+        if t <= p1:
+            f = min(max((t - p0) / (p1 - p0), 0.0), 1.0)
+            before = stops[k - 1][1] if k > 0 else c0
+            after = stops[k + 2][1] if k + 2 < len(stops) else c1
+            f2, f3 = f * f, f * f * f
+            h00, h10 = 2 * f3 - 3 * f2 + 1, f3 - 2 * f2 + f
+            h01, h11 = -2 * f3 + 3 * f2, f3 - f2
+            return [min(max(h00 * a + h10 * (b - p) / 2 + h01 * b + h11 * (n - a) / 2, 0.0), 1.0)
+                    for a, b, p, n in zip(c0, c1, before, after)]
+    return list(stops[-1][1])
+
+
 # ---------------------------------------------------------------- cases --
 
 def invert(app, depth):
@@ -296,7 +328,8 @@ def quick_mask(app, depth):
     assert cursor(app, document) == start, 'a refused gradient leaves no step'
     assert coverage(app, document, width, height) == hard, 'a refused gradient changes nothing'
 
-    # An opaque black-to-white ramp replaces the coverage with (x + 0.5) / width.
+    # An opaque black-to-white ramp replaces the coverage with the Classic ramp of the pixel
+    # centre, S((x + 0.5) / width).
     start = cursor(app, document)
     reply = app.call('gradient', document_id=document, x0=0, y0=12, x1=width, y1=12,
                      start_color='#000000', end_color='#FFFFFF')
@@ -305,18 +338,18 @@ def quick_mask(app, depth):
     ramp = coverage(app, document, width, height)
     slack = 400 if depth == 16 else 600
     for x in range(width):
-        want = (x + 0.5) / width * 65535
+        want = classic_fraction((x + 0.5) / width) * 65535
         for y in (0, 12, height - 1):
             assert abs(ramp[y * width + x] - want) <= slack, (x, y, ramp[y * width + x], want)
 
-    # Stops: black, white in the middle, black again.
+    # Stops: black, white in the middle, black again, along the Classic ramp.
     app.call('gradient', document_id=document, x0=0, y0=12, x1=width, y1=12, target='quick_mask',
              stops=[{'position': 0, 'color': '#000000'}, {'position': 0.5, 'color': '#FFFFFF'},
                     {'position': 1, 'color': '#000000'}])
     tent = coverage(app, document, width, height)
     for x in range(width):
         t = (x + 0.5) / width
-        want = (1 - abs(2 * t - 1)) * 65535
+        want = classic_ramp([(0.0, (0.0,)), (0.5, (1.0,)), (1.0, (0.0,))], t)[0] * 65535
         assert abs(tent[12 * width + x] - want) <= slack, (x, tent[12 * width + x], want)
     app.call('set_quick_mask', document_id=document, active=False)
     return dict(edge=[soft[12 * width + 9], soft[12 * width + 10]])
@@ -346,6 +379,10 @@ def carry(app, depth):
         ('image_size', dict(width=80, height=60), (80, 60), (20, 16, 24, 12)),
         ('flip', dict(axis='horizontal'), (40, 30), (40 - 10 - 12, 8, 12, 6)),
     ]
+    # A black mark in one corner, so the canvas is not mirror-symmetric: a flip of an identical
+    # stored result is the documented no-op (changed: false, no step) and carries no selection.
+    app.call('select_rect', document_id=document, x=0, y=0, width=4, height=4)
+    app.call('fill_selection', document_id=document, layer=0, color='#000000')
     seen = {}
     select()
     for tool, arguments, size, want in cases:
@@ -419,11 +456,7 @@ def stops(app, depth):
                     for p, c in ramp])
 
     def expected(t):
-        for (p0, c0), (p1, c1) in zip(ramp, ramp[1:]):
-            if t <= p1:
-                f = (t - p0) / (p1 - p0)
-                return [a + (b - a) * f for a, b in zip(c0, c1)]
-        return list(ramp[-1][1])
+        return classic_ramp(ramp, t)
 
     for x in (0, 7, 16, 31, 32, 40, 55, 63):
         got = unit(app, document, depth, 0, x, 3)
@@ -470,12 +503,14 @@ def fill_solid_matches(app, document, depth, layer, rgb, alpha=1.0):
 
 
 def fill_ramp_matches(app, document, depth, layer):
-    """A black-to-white linear fill at angle 0 reads (x + 0.5) / width in the
-    storage's own unit at every depth (black and white are 0 and 1 in both
-    the encoded and the linear form, and the ramp is linear between them)."""
+    """A black-to-white linear fill at angle 0 reads the Classic ramp S(x / width)
+    in the storage's own unit at every depth: a gradient fill layer samples the
+    pixel's TOP-LEFT corner along the line through the box centre
+    (`core/src/style_gradient.rs`, module doc), and black and white are 0 and 1
+    in both the encoded and the linear form."""
     width, height = canvas(app, document)
     for x in (0, width // 4, width // 2, width - 1):
-        t = (x + 0.5) / width
+        t = classic_fraction(x / width)
         got = unit(app, document, depth, layer, x, height // 2)
         assert close(got, [t, t, t, 1.0], 2.5 / 255), (depth, x, got, t)
 
@@ -514,7 +549,7 @@ def fill(app, depth, folder):
     app.call('edit_fill_layer', document_id=document, layer=gradient, gradient={'reverse': True})
     assert cursor(app, document) == start + 1
     got = unit(app, document, depth, gradient, 0, height // 2)
-    assert close(got, [1 - 0.5 / width] * 3 + [1.0], 2.5 / 255), got
+    assert close(got, [1 - classic_fraction(0.0)] * 3 + [1.0], 2.5 / 255), got
     app.call('edit_fill_layer', document_id=document, layer=gradient, gradient={'reverse': False})
 
     # Save as .rz and reopen: the same descriptions and the same pixels.
@@ -570,7 +605,7 @@ def refit(app, depth, made):
     row = layers(app, document)[gradient]
     assert rect_of(row) == [0, 0, height, width], row
     for y in (0, width // 2, width - 1):
-        t = (y + 0.5) / width
+        t = classic_fraction(y / width)
         got = unit(app, document, depth, gradient, height // 2, y)
         assert close(got, [t, t, t, 1.0], 2.5 / 255), (y, got, t)
     app.call('undo', document_id=document)
