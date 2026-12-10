@@ -486,13 +486,16 @@ enum RawLocalWork {
     }
 
     /// `provided`: the masks `coverage` creates name (Synchronize RAW Settings' Masking).
+    /// `known`: `state(source, layer:)` already read for this immutable source (a Develop
+    /// session's own), so its masks are not decoded and hashed again.
     static func request(source: RasterDocument, layer: Int,
                         settings: RawDevelopSettings = .init(), operations: [[String: Any]] = [],
                         provided: [RasterRawLocalMask] = [],
-                        cache: RawLocalVariantCache? = nil) throws -> RawLocalRenderRequest {
+                        cache: RawLocalVariantCache? = nil,
+                        captured known: RawLocalState? = nil) throws -> RawLocalRenderRequest {
         _ = try LinkedImageWork.requireSource(source, layer: layer, editing: true)
         let payload = try PrecisionEditPayload.admitted(bytes: 4 * 1024 * 1024)
-        let captured = try state(source, layer: layer)
+        let captured = try known ?? state(source, layer: layer)
         let operations = try RawLocalOperations.capture(operations, provided: provided.count)
         try RawSourceWork.requireFloatDocument(settings, in: source)
         let desired = try captured.descriptor.recipe.updating(settings)
@@ -603,13 +606,15 @@ struct RawLocalRenderRequest {
     }
 
     /// `base` is the base development the stages mixed from (the camera-only render, Lensfun-
-    /// corrected when the profile applies), which a local's range reads; nil when nothing was
-    /// developed. `needsBase` (the Develop overlay is on) makes
+    /// corrected when the profile applies) with its descriptor, which a local's range reads and
+    /// the Develop proxy picks from; nil when nothing was developed. `needsBase` (the Develop
+    /// overlay is on) makes
     /// an unchanged request develop anyway so the base is there to read, but only when the
     /// applied nodes hold a range: a request that nets to no range (New Range, then Remove) has
     /// nothing to draw and stays the unchanged source, so Apply publishes nothing for it.
     func evaluatePreview(control supplied: RasterJobControl, needsBase: Bool = false) throws ->
-        (document: RasterDocument, editingSource: RasterDocument, base: RasterDocument?) {
+        (document: RasterDocument, editingSource: RasterDocument,
+         base: (RasterDocument, RawSourceDescriptor)?) {
         defer { withExtendedLifetime(payload) {} }
         let control = supplied
         guard !control.isCancelled else { throw JobCancelled() }

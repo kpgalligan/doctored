@@ -29,6 +29,10 @@
 //! blue/red/magenta; the peak it returns excludes them. Visualize HDR's marker ORs the same
 //! samples through `above_white_float` (strictly above 1.0) and writes the host's one colour,
 //! winning over a Clipping marker in its cells; its count is kept apart from Clipping's.
+//!
+//! The pick ([`PrecisionImage::develop_pick`], #251) is the same cell-centre sample of every
+//! Fit cell, kept at the source's storage as a small image: the Develop card develops its
+//! preview-while-moving on it, so that preview samples the pixels the Fit frame shows.
 use crate::clip_display::{above_white_float, clipped_channels, clipped_channels_float};
 use crate::display_encoding::extended_display_sample;
 use crate::doc::DrDocument;
@@ -423,5 +427,77 @@ impl PrecisionImage {
         job.report(1., 5)?;
         out.copy_from_slice(&written);
         Ok((peak, marked, hdr_marked))
+    }
+
+    /// The Fit rule's pick of the whole image at `divisor` (#251): output
+    /// `ceil(w / divisor) × ceil(h / divisor)`, each side at most 1600, whose
+    /// pixel (i, j) is the source sample at [`cell_span`]'s centre of cell
+    /// (i, j), the sample `develop_preview` and `develop_preview_extended`
+    /// show there. The storage is kept: u16 codes exactly
+    /// (`from_rgba16_unseeded`), f32 samples exactly, beyond 0…1 included
+    /// (`from_rgba32_extended`); the profile is shared. So a development run
+    /// on the pick and shown at divisor 1 samples the very pixels the Fit
+    /// frame of the full development shows: the Develop card's preview while
+    /// a control moves. Admits `BOOKKEEPING_BYTES` + 2 × output pixels ×
+    /// bytes per pixel (the walk's buffer and the image built from it) under
+    /// `limit` beside `other`. Refuses divisor 0, an output side past 1600,
+    /// admission and a cancel; the token is single-use.
+    pub fn develop_pick(
+        &self,
+        divisor: u32,
+        limit: u64,
+        other: u64,
+        control: Option<&DrJobControl>,
+    ) -> Result<PrecisionImage, String> {
+        let _run = control.map(DrJobControl::begin).transpose()?;
+        let job = control.map_or(JobContext::NONE, JobContext::new);
+        job.check()?;
+        if divisor == 0 {
+            return Err("develop pick needs a positive divisor".into());
+        }
+        let (source_width, source_height) = self.dimensions();
+        let width = source_width.div_ceil(divisor);
+        let height = source_height.div_ceil(divisor);
+        if width > MAX_PREVIEW_SIDE || height > MAX_PREVIEW_SIDE {
+            return Err("develop pick is limited to 1600 pixels per side".into());
+        }
+        let float = self.storage() == PrecisionStorage::Rgba32Float;
+        // RGBA u16 is 8 bytes a pixel, RGBA f32 16 (the formats).
+        let bytes_per_pixel: u64 = if float { 16 } else { 8 };
+        let scratch =
+            BOOKKEEPING_BYTES + 2 * u64::from(width) * u64::from(height) * bytes_per_pixel;
+        admit(self.retained_bytes(), scratch, other, limit)?;
+        job.reserve(scratch)?;
+        let count = width as usize * height as usize;
+        let profile = self.profile().clone();
+        // Every centre lies inside the image, so a miss is a broken plane.
+        const OUTSIDE: &str = "develop pick sample outside its source";
+        let result = if float {
+            let mut out = reserved_vec(count)?;
+            for row in 0..height {
+                job.report(f64::from(row) / f64::from(height), 6)?;
+                let (_, _, cy) = cell_span(0, source_height, row, divisor);
+                for column in 0..width {
+                    job.every(column as usize)?;
+                    let (_, _, cx) = cell_span(0, source_width, column, divisor);
+                    out.push(self.sample_at(cx, cy).ok_or(OUTSIDE)?);
+                }
+            }
+            PrecisionImage::from_rgba32_extended(width, height, out, profile, None)?
+        } else {
+            let mut out = reserved_vec(count)?;
+            for row in 0..height {
+                job.report(f64::from(row) / f64::from(height), 6)?;
+                let (_, _, cy) = cell_span(0, source_height, row, divisor);
+                for column in 0..width {
+                    job.every(column as usize)?;
+                    let (_, _, cx) = cell_span(0, source_width, column, divisor);
+                    out.push(self.rgba16_at(cx, cy).ok_or(OUTSIDE)?);
+                }
+            }
+            PrecisionImage::from_rgba16_unseeded(width, height, out, profile, None)?
+        };
+        job.report(1., 5)?;
+        Ok(result)
     }
 }

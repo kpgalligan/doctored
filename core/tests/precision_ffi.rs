@@ -416,6 +416,17 @@ fn null_safety_sweep_every_typed_export() {
             doctored_core::ffi_develop_inspect::dr_precision_image_storage(ptr::null()),
             0
         );
+        assert!(
+            doctored_core::ffi_develop_inspect::dr_precision_image_develop_pick(
+                ptr::null(),
+                1,
+                LIMIT,
+                0,
+                ptr::null(),
+                e
+            )
+            .is_null()
+        );
         let mut peak = 0f32;
         let mut marked = 0u64;
         let mut hdr_marked = 0u64;

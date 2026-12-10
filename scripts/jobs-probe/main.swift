@@ -566,6 +566,9 @@ do {
         ("develop detail canvas", verifyDevelopDetailCanvas),
         ("develop view keeps frame", verifyDevelopViewKeepsFrame),
         ("develop comparison keeps frame", verifyDevelopComparisonKeepsFrame),
+        // The Develop preview while a control moves (ui_develop_proxy.swift).
+        ("develop proxy presence", verifyDevelopProxyPresence),
+        ("develop proxy local", verifyDevelopProxyLocal),
         // The 32-bit float RAW development's opacity rule on hand-made buffers.
         ("raw float alpha rule", verifyRawFloatAlphaRule),
         ("develop lens line", verifyDevelopLensLine),

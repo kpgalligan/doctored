@@ -86,8 +86,10 @@ extension RawDevelopWindowController {
             gesture?.overlay = overlay
             controls?.update(state: state, ready: true)
         }
+        session.onProxyFrame = { [weak panel] frame in panel?.present(frame) }
         session.onStatus = { [weak self, weak panel, weak gesture, weak controls] status, ready in
-            panel?.setStatus(status, ready: ready, updating: self?.localSession?.isUpdating == true)
+            panel?.setStatus(status, ready: ready, updating: self?.localSession?.isUpdating == true,
+                             proxy: self?.localSession?.showsProxy == true)
             self?.previewIsReady = ready
             self?.applyButton?.isEnabled = ready && session.canApply
             gesture?.enabled = ready && self?.localSection == true && controls?.canDraw == true
@@ -105,8 +107,16 @@ extension RawDevelopWindowController {
         session.request(settings: pendingSettings(), viewport: panel.currentViewport(),
             selected: localControls?.selectedID,
             overlay: localSection && localControls?.showsOverlay == true,
-            canonicalEditing: localSection)
+            canonicalEditing: localSection, moving: controlMoving)
         return true
+    }
+
+    /// Whether this change comes from a control still being dragged: a continuous slider sends
+    /// its action under `.leftMouseDragged` while it moves and under `.leftMouseUp` at release
+    /// (`ClipTrackingSlider`'s rule), so the release, a click, a key step or a typed value is a
+    /// rest. A moving change may develop on the preview proxy (`RawDevelopProxy`).
+    var controlMoving: Bool {
+        motionOverride ?? (NSApp.currentEvent?.type == .leftMouseDragged)
     }
 
     @objc private func localSectionChanged(_ sender: NSSegmentedControl) {

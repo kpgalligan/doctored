@@ -3,10 +3,13 @@
 
     python3 scripts/jobs-probe/raw_fixtures.py <folder>
 
-Creates <folder> and writes three synthetic DNGs into it:
+Creates <folder> and writes four synthetic DNGs into it:
 
   develop.dng   `phase3_fixtures.synthetic_dng` at its defaults (512 x 384,
                 orientation 6): "develop range rows" and "develop output space".
+  proxy.dng     the same at 2048 x 1536 (1536 x 2048 oriented, so its Fit
+                divisor is 2): "develop proxy presence" and "develop proxy
+                local".
   flat.dng      `verify_v1_raw_subject.flat_dng`: one grey, nothing for Vision
                 to find ("develop generated masks").
   portrait.dng  `verify_v1_raw_subject.portrait_dng`: the portrait at
@@ -47,7 +50,7 @@ def main():
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except Exception as error:  # noqa: BLE001 - every failure is a SKIP line
-        for name in ("develop.dng", "flat.dng", "portrait.dng"):
+        for name in ("develop.dng", "proxy.dng", "flat.dng", "portrait.dng"):
             skip(folder, name, error)
         return 0
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -58,6 +61,13 @@ def main():
         print("BUILT develop.dng", flush=True)
     except Exception as error:  # noqa: BLE001
         skip(folder, "develop.dng", error)
+
+    try:
+        import phase3_fixtures
+        phase3_fixtures.synthetic_dng(folder / "proxy.dng", width=2048, height=1536)
+        print("BUILT proxy.dng", flush=True)
+    except Exception as error:  # noqa: BLE001
+        skip(folder, "proxy.dng", error)
 
     try:
         import verify_v1_raw_subject as subject

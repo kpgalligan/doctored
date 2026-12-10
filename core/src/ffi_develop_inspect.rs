@@ -307,6 +307,43 @@ pub unsafe extern "C" fn dr_precision_image_develop_preview_extended(
     }
 }
 
+/// The Fit rule's pick of a developed master (#251): output
+/// ceil(w/divisor) × ceil(h/divisor), each side at most 1600, whose pixel
+/// (i, j) is the cell-centre sample dr_precision_image_develop_preview shows
+/// for cell (i, j), at the source's own storage (u16 codes or f32 samples,
+/// exactly, f32 beyond 0…1 included) and sharing its profile. Admits 1 MiB +
+/// 2 × output pixels × bytes per pixel (8 for u16, 16 for f32) under `limit`
+/// beside `other_retained_bytes`. NULL with err_out set for divisor 0, a
+/// larger side, admission and a cancel. Free with dr_precision_image_free.
+/// # Safety
+/// image/control NULL/live; control single-use; err_out NULL/writable.
+#[no_mangle]
+pub unsafe extern "C" fn dr_precision_image_develop_pick(
+    image: *const PrecisionImage,
+    divisor: u32,
+    limit: u64,
+    other_retained_bytes: u64,
+    control: *const DrJobControl,
+    err_out: *mut *mut c_char,
+) -> *mut PrecisionImage {
+    unsafe {
+        fallible_op(
+            err_out,
+            "picking a developed preview source",
+            ptr::null_mut(),
+            || {
+                required_handle(image)?.develop_pick(
+                    divisor,
+                    limit,
+                    other_retained_bytes,
+                    control.as_ref(),
+                )
+            },
+            boxed,
+        )
+    }
+}
+
 /// The bits per channel of an image's sample storage: 16 for rgba16_unorm,
 /// 32 for rgba32_float (the Develop window asks which masters have an
 /// extended Fit preview). 0 for NULL. Reads no pixel, allocates nothing.

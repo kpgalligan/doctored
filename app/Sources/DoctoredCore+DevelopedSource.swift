@@ -122,6 +122,24 @@ extension RasterPrecisionImage {
         return RasterImage(owning: result)
     }
 
+    /// The Fit rule's pick of the whole image at `divisor` (#251): one sample per
+    /// cell, the cell centre `developPreview` shows there, as an image of
+    /// ceil(w/divisor) × ceil(h/divisor) (at most 1600 per side) at this
+    /// image's own storage and profile. The Develop card's preview while a
+    /// control moves is developed on it (`RawDevelopProxy`).
+    func developPick(divisor: Int, control: RasterJobControl? = nil) throws -> RasterPrecisionImage {
+        guard (1...Int(UInt32.max)).contains(divisor) else {
+            throw DoctoredCoreError(message: "Invalid develop pick divisor.")
+        }
+        let context = try PrecisionWorkContext(image: self)
+        var error: UnsafeMutablePointer<CChar>?
+        guard let result = dr_precision_image_develop_pick(ptr, UInt32(divisor), context.limit,
+            context.otherRetained, control?.ptr, &error) else {
+            throw DoctoredCoreError(message: takeErrorMessage(error, fallback: "Could not pick the developed preview source."))
+        }
+        return RasterPrecisionImage(owning: result)
+    }
+
     /// The extended-range preview of an f32 image (a 32-bit float
     /// development, #4) at Fit or 100 % (divisor 1): the cell centres
     /// `developPreview` samples, through rule X at gain 1, as RGBA binary16

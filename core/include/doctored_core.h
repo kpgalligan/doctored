@@ -11638,6 +11638,21 @@ uint64_t dr_tile_pool_window_bytes(void);
 bool dr_zip_pack_dir(const char *dir, const char *zip_path, char **err_out);
 bool dr_zip_unpack(const char *zip_path, const char *dest_dir, char **err_out);
 
+/*
+ * The Develop card's preview while a control moves (#251).
+ * dr_precision_image_develop_pick is the Fit rule's pick of a developed
+ * master: output ceil(w/divisor) x ceil(h/divisor), each side <= 1600, whose
+ * pixel (i, j) is the cell-centre sample dr_precision_image_develop_preview
+ * shows for cell (i, j), at the source's own storage (u16 codes or f32
+ * samples, exactly; f32 beyond 0..1 included), sharing its profile. Admits
+ * 1MiB + 2*out_w*out_h*bytes per pixel (8 for u16, 16 for f32) under limit
+ * beside other_retained_bytes. NULL with err_out set for divisor 0, a larger
+ * side, admission and a cancel. control is single-use. Released with
+ * dr_precision_image_free.
+ */
+DrPrecisionImage *dr_precision_image_develop_pick(const DrPrecisionImage *image, uint32_t divisor,
+    uint64_t limit, uint64_t other_retained_bytes, const DrJobControl *control, char **err_out);
+
 #ifdef __cplusplus
 }
 #endif

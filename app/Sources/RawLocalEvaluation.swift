@@ -79,13 +79,7 @@ enum RawLocalEvaluation {
         let key = try baseKey(requested)
         if let cached = cache.value(for: key) { return cached }
         let camera: (RasterDocument, RawSourceDescriptor)
-        if let previousSource, baseRequest == previousCamera,
-           previous.recipe.sourceGeometry == nil,
-           previous.recipe.enhancements?.locals.isEmpty != false,
-           (previous.recipe.enhancements?.vignette.edgeExposure ?? 0) == 0,
-           previous.recipe.enhancements?.grain == nil,
-           previous.recipe.enhancements?.presence == nil,
-           !previous.recipe.lensfunApplies {
+        if let previousSource, baseRequest == previousCamera, savedMasterIsBase(previous) {
             camera = (try previousSource.rawLocalBaseSource(layer: layer), baseRequest)
         } else {
             let wbChanged = baseRequest.recipe.values.customWhiteBalance
@@ -102,26 +96,54 @@ enum RawLocalEvaluation {
         return base
     }
 
+    /// Whether the saved master of a layer developed by `previous` is its base development
+    /// exactly: no explicit geometry, no local, no vignette, grain or Presence and no Lensfun
+    /// stage ran after the camera-only render. `baseDevelopment` then reads the saved master
+    /// for a matching camera request, and the Develop proxy picks from it (`RawDevelopProxy`).
+    static func savedMasterIsBase(_ previous: RawSourceDescriptor) -> Bool {
+        previous.recipe.sourceGeometry == nil
+            && previous.recipe.enhancements?.locals.isEmpty != false
+            && (previous.recipe.enhancements?.vignette.edgeExposure ?? 0) == 0
+            && previous.recipe.enhancements?.grain == nil
+            && previous.recipe.enhancements?.presence == nil
+            && !previous.recipe.lensfunApplies
+    }
+
+    /// What a development without its camera file refuses with: the Develop proxy
+    /// (`RawDevelopProxy`) runs the stages on a supplied base and never decodes.
+    static let noCameraFile = "This development needs the camera file, which a preview-sized development does not read."
+
     /// `supplied` is this request's base development when the caller already made it
-    /// (`baseDevelopment`, for a generated mask); it is developed here otherwise. The base and
-    /// each decoded camera variant are Lensfun-corrected before the locals mix (v1-lensfun), so
-    /// local coverage and range reads are in the corrected frame.
-    static func developStages(snapshot: RawSourceSnapshot, requested: RawSourceDescriptor,
+    /// (`baseDevelopment`, for a generated mask; the Develop proxy's pick); it is developed here
+    /// otherwise. With no `snapshot` (the proxy) every stage that reads the camera file — the base
+    /// development, a disabled local's canonical descriptor, a variant decode — throws
+    /// `noCameraFile`. The base and each decoded camera variant are Lensfun-corrected before the
+    /// locals mix (v1-lensfun), so local coverage and range reads are in the corrected frame.
+    /// `base` is the base development the locals mixed over, with its descriptor.
+    static func developStages(snapshot: RawSourceSnapshot?, requested: RawSourceDescriptor,
                         previous: RawSourceDescriptor, previousSource: RasterDocument?, layer: Int,
                         masks: [RasterRawLocalMask], cache: RawLocalVariantCache,
                         maximumScratch: UInt64, control: RasterJobControl,
                         migrating: Bool = false,
                         base supplied: (RasterDocument, RawSourceDescriptor)? = nil) throws ->
-                        (final: RasterDocument, editing: RasterDocument, base: RasterDocument,
-                         descriptor: RawSourceDescriptor) {
+                        (final: RasterDocument, editing: RasterDocument,
+                         base: (RasterDocument, RawSourceDescriptor), descriptor: RawSourceDescriptor) {
         func check() throws {
             guard !control.isCancelled else { throw JobCancelled() }
         }
+        func cameraFile() throws -> RawSourceSnapshot {
+            guard let snapshot else { throw DoctoredCoreError(message: noCameraFile) }
+            return snapshot
+        }
         try check()
         let cacheTicket = cache.ticket()
-        let base = try supplied ?? baseDevelopment(snapshot: snapshot, requested: requested,
-            previous: previous, previousSource: previousSource, layer: layer, cache: cache,
-            maximumScratch: maximumScratch, control: control, migrating: migrating)
+        let base: (RasterDocument, RawSourceDescriptor)
+        if let supplied { base = supplied }
+        else {
+            base = try baseDevelopment(snapshot: cameraFile(), requested: requested,
+                previous: previous, previousSource: previousSource, layer: layer, cache: cache,
+                maximumScratch: maximumScratch, control: control, migrating: migrating)
+        }
         try check()
         var effective = requested
         effective.recipe.values = base.1.recipe.values
@@ -192,14 +214,14 @@ enum RawLocalEvaluation {
                 decoded = base
             } else if !node.enabled || node.density == 0 {
                 try check()
-                let resolved = try RetainedRawDecoder.canonicalDescriptor(url: snapshot.url,
+                let resolved = try RetainedRawDecoder.canonicalDescriptor(url: cameraFile().url,
                     descriptor: variant, whiteBalanceChanged: wbChanged)
                 decoded = (base.0, resolved)
             } else if let cached = cache.value(for: key) {
                 decoded = cached
             } else {
                 try check()
-                let camera = try RetainedRawDecoder.develop(url: snapshot.url, descriptor: variant,
+                let camera = try RetainedRawDecoder.develop(url: cameraFile().url, descriptor: variant,
                     maximumScratch: maximumScratch, whiteBalanceChanged: wbChanged, cameraOnly: true)
                 try check()
                 // Each variant is corrected as the base is, so the locals mix in one frame.
@@ -256,7 +278,7 @@ enum RawLocalEvaluation {
             }
             try check()
         }
-        return (final, mixed, base.0, effective)
+        return (final, mixed, base, effective)
     }
 
     static func replacing(source: RasterDocument, layer: Int, asset: RasterDocument,

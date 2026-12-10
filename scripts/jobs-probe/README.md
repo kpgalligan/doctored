@@ -1277,7 +1277,7 @@ Develop Filter's step is named "Develop Filter", as at 8 bits (the 16- and
 (`ui_develop.swift`) open camera files `raw_fixtures.py` builds into
 `DR_JOBS_PROBE_RAW_DIR` (`verify.py` runs it as a child process and prints its
 log; a missing file fails only the case that needs it, naming the file):
-`develop.dng` (`phase3_fixtures.synthetic_dng`), `flat.dng` and `portrait.dng`
+`develop.dng` and `proxy.dng` (`phase3_fixtures.synthetic_dng`), `flat.dng` and `portrait.dng`
 (`verify_v1_raw_subject`). In Redevelop RAW a New Range local's Low, High and
 Low falloff reach the last operation and the local, the overlay changes with
 them, Colour with no colour asks for one click with Sample Colour and the click
@@ -1332,6 +1332,17 @@ cards, and the overlay with the same local and Mask overlay; Mask overlay off,
 the Global tab and No local selected clear it at once) and "develop comparison
 keeps frame" (the decoder comparison's 100% keeps its frame dimmed until the
 detail frame lands).
+
+Two on `proxy.dng` (`ui_develop_proxy.swift`: the same synthetic DNG at 2048 x
+1536, so its Fit divisor is 2; the controller's `motionOverride` stands in for a
+held mouse and each step waits on a shown frame): "develop proxy presence"
+(Clarity and Grain moving land pick-size proxy frames, undimmed, Apply off, with
+the preview-sample strings and no exact develop; each release develops exactly
+once; Texture, Exposure and a move at 100% stay exact; Apply publishes what
+`RawLocalWork.prepare` makes) and "develop proxy local" (a radial's tone Exposure
+moving is a proxy within a code of the release's exact frame, Feather moving is
+one; Camera EV, Feather over it and Sharpness −40 stay exact; a Subject with no
+memo throws `RawDevelopProxy.Unavailable` and is never a proxy).
 
 Three cases on File ▸ Automate ▸ Batch… (`batch_card.swift`), each on a saved
 empty action, with `.last-batch` (the window's last run, in `DR_ACTIONS_DIR`)

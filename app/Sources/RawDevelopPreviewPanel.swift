@@ -104,6 +104,7 @@ final class RawDevelopPreviewPanel: NSView {
         status.preferredMaxLayoutWidth = width
         status.setAccessibilityIdentifier("raw-develop-status")
         location.setAccessibilityIdentifier("raw-develop-location")
+        histogramTitle.setAccessibilityIdentifier("raw-develop-histogram-title")
         endpoints.setAccessibilityIdentifier("raw-develop-endpoints")
         let stack = NSStackView(views: [toolbar, hdrRow, canvasHost, navigation, location,
                                         histogramTitle, histogram, endpoints, status])
@@ -172,10 +173,15 @@ final class RawDevelopPreviewPanel: NSView {
     /// and endpoints stay up dimmed, under the status line that says so, until
     /// `present` replaces them; the caller keeps Apply off meanwhile. A
     /// not-ready status with nothing developing (an error, a closed session)
-    /// clears them.
-    func setStatus(_ text: String, ready: Bool, updating: Bool = false) {
+    /// clears them. A proxy frame (`proxy`, the preview while a control moves,
+    /// `RawDevelopProxy`) stays up undimmed while the next proxy develops.
+    func setStatus(_ text: String, ready: Bool, updating: Bool = false, proxy: Bool = false) {
         status.stringValue = text
         if ready { setStale(false); return }
+        if proxy, previewFrame != nil {
+            setStale(false)
+            return
+        }
         if updating, previewFrame != nil {
             setStale(true)
             return
@@ -274,7 +280,12 @@ final class RawDevelopPreviewPanel: NSView {
         histogram.bins = source.bins
         let name = before ? "Before" : "After"
         let float = source.extendedMaster != nil
-        histogramTitle.stringValue = "\(name) · entire \(source.image.width) × \(source.image.height) image · RGB"
+        // A proxy side (`RawDevelopProxy`) is one sample in d² of the development: its histogram
+        // and Clipping read those samples, and the exact endpoint counts wait for the rest.
+        let proxy = source.proxyDivisor > 1
+        histogramTitle.stringValue = (proxy
+            ? "\(name) · preview sample, 1 pixel in \(source.proxyDivisor * source.proxyDivisor) · RGB"
+            : "\(name) · entire \(source.image.width) × \(source.image.height) image · RGB")
             + (float ? " · stops −12…+6 EV" : "")
         func counts(_ keys: [String]) -> String {
             let rows = keys.compactMap { source.histogram[$0] as? [NSNumber] }
@@ -282,7 +293,9 @@ final class RawDevelopPreviewPanel: NSView {
             return (0..<3).map { c in String(rows.reduce(UInt64(0)) { $0 + $1[c].uint64Value }) }
                 .joined(separator: " / ")
         }
-        if float {
+        if proxy {
+            endpoints.stringValue = "Exact endpoint counts follow when the control rests."
+        } else if float {
             // #4: a float side's endpoints are the float histogram's
             // inclusive counts, the clipping markers' rule.
             endpoints.stringValue = "Clipped (R / G / B): shadows (≤ 0) "
@@ -305,7 +318,9 @@ final class RawDevelopPreviewPanel: NSView {
         } else { range = "" }
         location.stringValue = frame.viewport.nativeDetail
             ? "100% · x \(r.x), y \(r.y) · \(r.width) × \(r.height) pixels · drag to pan\(range)"
-            : "Fit · whole image · histogram counts every pixel\(range)"
+            : proxy
+                ? "Fit · whole image · preview while the control moves · histogram and Clipping read its samples\(range)"
+                : "Fit · whole image · histogram counts every pixel\(range)"
     }
 
     /// The Visualize HDR checkbox, its tooltip (the rule) and its swatch (the

@@ -124,6 +124,9 @@ final class RawDevelopWindowController: NSObject {
     var localValidate: (() throws -> Void)?
     var localSection = false
     var localTool = RawLocalGestureView.Tool.pan
+    /// Stands in for the mouse's state in `controlMoving` when set (the jobs probe's Develop
+    /// proxy cases); nil reads the current event.
+    var motionOverride: Bool?
     var globalControlsView: NSView?
     var localSidebarView: NSStackView?
     weak var controlsScroll: NSScrollView?

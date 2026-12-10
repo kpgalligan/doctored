@@ -204,7 +204,13 @@ extension RasterDocument {
     /// document is the master's own depth: 16-bit for a 16-bit SDR development, 32-bit
     /// float for a 32-bit float (linear) one.
     func rawLocalBaseSource(layer: Int, control: RasterJobControl? = nil) throws -> RasterDocument {
-        let image = try sourceMaster(layer)
+        try Self.plainSource(try sourceMaster(layer), control: control)
+    }
+    /// `image` shared in a plain native document at its own depth (the core's
+    /// `dr_precision_doc_from_image`): a retained master for `rawLocalBaseSource`, or the
+    /// Develop proxy's pick (`RawDevelopProxy.pick`).
+    static func plainSource(_ image: RasterPrecisionImage,
+                            control: RasterJobControl? = nil) throws -> RasterDocument {
         let context = try rawLocalContext(images: [image])
         var error: UnsafeMutablePointer<CChar>?
         guard let result = dr_precision_doc_from_image(image.ptr, context.limit, context.other, control?.ptr, &error) else {

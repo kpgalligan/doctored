@@ -43,6 +43,8 @@ mod banded_reduce_noise;
 mod cleanup_filters;
 #[path = "develop_inspection.rs"]
 mod develop_inspection;
+#[path = "develop_pick.rs"]
+mod develop_pick;
 #[path = "develop_preview_extended.rs"]
 mod develop_preview_extended;
 #[path = "filter_depth_blur.rs"]

@@ -27,12 +27,16 @@ struct RawDevelopInspectionSource {
     let extendedMaster: RasterPrecisionImage?
     let histogram: [String: Any]
     let bins: HistogramBins
+    /// 1 for a whole development; d for the Develop proxy (`RawDevelopProxy`), whose image is
+    /// one sample in d² of the development, so its histogram counts those samples only.
+    let proxyDivisor: Int
 
     /// `image` is a u16 master, kept as it is, or an f32 one, kept as its
     /// SDR-clipped u16 view (made without the job token) beside the master.
     /// The histogram consumes the token: a u16 master's u16 histogram, an f32
     /// master's float one (stop bins, above-white counts).
-    init(_ image: RasterPrecisionImage, control: RasterJobControl? = nil) throws {
+    init(_ image: RasterPrecisionImage, control: RasterJobControl? = nil, proxyDivisor: Int = 1) throws {
+        self.proxyDivisor = proxyDivisor
         extendedMaster = image.isFloatStorage ? image : nil
         let view = try image.developInspection()
         self.image = view

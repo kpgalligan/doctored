@@ -191,6 +191,18 @@ code over 577.5 M components; native masters exact over 192.5 M components; mask
 - `DONE` — lens calibration datasets and more camera/lens controls: `core/src/lens_db.rs` bundles the Lensfun database with EXIF camera/lens matching.
 - `OPEN` [#11](https://github.com/kpgalligan/doctored/issues/11) — broader camera/decoder corpus, larger mask/gesture and multi-source/history workloads (carryover P7-33).
 - `OPEN` [#11](https://github.com/kpgalligan/doctored/issues/11) — source-heavy scale (carryover P7-32); since 2026-11-12 the source snapshot and fingerprint stages check Cancel per 1 MiB block (`ImageSourceFile.fingerprint`). The camera decode itself is a host call (CIRAWFilter) with no cancel inside; RAW work checks the shared cancellation owner before and after each camera stage (`app/Sources/RawDevelopmentRecipe.swift`), which is where it cancels.
+- `OPEN` [#251](https://github.com/kpgalligan/doctored/issues/251) — the Develop preview while a control moves. Phase 1
+  (the Redevelop card, `RawDevelopProxy.swift`): a change whose event is `.leftMouseDragged` (`controlMoving`) at Fit
+  develops on the Fit-size pick of the last exact base (`dr_precision_image_develop_pick`, `cell_span`'s centres, at
+  the base's storage); the release develops exactly, and Apply, the MCP tools and the saved recipe read only exact
+  results. Only an exact develop picks (its base, or the saved master when that is the base), under its camera key; a
+  proxy never decodes. At proxy, positions map onto the pick, `(X − ⌊d/2⌋ − 0.5)/d + 0.5`, radii and feather ÷ d,
+  grain size max(0.5, size/d), a local's Sharpness and Noise Reduction left out. Exact instead, with the
+  cancel-and-defer: 100 %, divisor 1, geometry, a vignette reference, camera locals, a colour sample, a remap, an
+  unmemoized generated mask, a camera setting with no pick of its key. A proxy side's histogram and Clipping read its
+  samples ("preview sample, 1 pixel in d²"); its endpoint counts wait for the rest. Held on the issue: H1 Texture
+  moves, H2 a local Sharpness below 0 and H3 camera settings stay exact. Open: the import card (phase 2) and a
+  quiet-machine Release timing of both cards.
 - `DONE` — the 32-bit float (linear) RAW development, generated and Sky locals, the Develop Filter and its masks and syncing locals across pictures (Decisions above).
 - `DROPPED` (2026-10-30) — expanded ProRes cross-decoder comparison (from 8F): retained host sources were removed 2026-10-10 and frames land as plain pixels, so decoder agreement has no user-visible effect.
 - `DROPPED` (2026-10-30) — measuring decoder migration's `RawLocalWork.scratch` envelope as its own stage: it re-measures a shipped charge that covers every measured four-local case at ≥ 1.25×, with no failure recorded.
