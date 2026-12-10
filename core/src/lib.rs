@@ -210,6 +210,7 @@ mod doc_retouch_output;
 pub mod doc_rotate;
 pub mod doc_sampler;
 mod doc_scope;
+mod doc_scrub;
 pub mod doc_select;
 mod doc_sky_group;
 mod doc_sky_replace;
@@ -345,6 +346,7 @@ pub mod ffi_retained_source;
 pub mod ffi_rotate;
 pub mod ffi_sampler;
 pub mod ffi_scope;
+pub mod ffi_scrub;
 pub mod ffi_selected_adjustment;
 pub mod ffi_selected_pixels;
 pub mod ffi_selection_tools;
@@ -874,6 +876,8 @@ mod working_cmyk;
 mod xmp_rdf;
 pub mod zip_store;
 
+/// The Layers panel scrub's cache handle (`dr_scrub_cache_create`).
+pub use doc_scrub::DrScrubCache;
 pub use dr_image::DrImage;
 pub(crate) use dr_image::Format;
 /// Re-exported for `tests/persisted_warp_native.rs`'s `serialized_fallback_planes_count_at_the_decoded_cap`.

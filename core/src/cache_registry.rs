@@ -2,8 +2,10 @@
 //! disposable cache payload that holds planes or tables, shared by every
 //! document and job in the process: a style's rendered planes (the byte
 //! entries of `style_cache` and the typed ones of `precision_style_cache`), a
-//! byte mask's derived (feathered) and aligned planes (`doc_mask`), and the
-//! LUT memo's parsed tables (`adjust_lut`).
+//! byte mask's derived (feathered) and aligned planes (`doc_mask`), the LUT
+//! memo's parsed tables (`adjust_lut`), and a Layers panel scrub's planes
+//! (`doc_scrub`: the composite below the scrubbed unit and an adjustment's
+//! targets).
 //!
 //! **Ownership.** The registry holds the one strong reference to each payload;
 //! the cache that made it holds a [`Ticket`] (a `Weak` of the payload and a
@@ -59,15 +61,18 @@ pub(crate) enum CacheClass {
     MaskAligned,
     /// A LUT memo slot's meta and parsed adjustment (`adjust_lut::memoized`).
     Lut,
+    /// A scrub cache's planes (`doc_scrub::ScrubPlanes`).
+    ScrubPlanes,
 }
 
 impl CacheClass {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::StylePlanes,
         Self::TypedStylePlanes,
         Self::MaskDerived,
         Self::MaskAligned,
         Self::Lut,
+        Self::ScrubPlanes,
     ];
 
     fn name(self) -> &'static str {
@@ -77,6 +82,7 @@ impl CacheClass {
             Self::MaskDerived => "mask_derived",
             Self::MaskAligned => "mask_aligned",
             Self::Lut => "lut",
+            Self::ScrubPlanes => "scrub_planes",
         }
     }
 }
@@ -230,6 +236,42 @@ pub(crate) fn retain<T: Any + Send + Sync>(
         token: Arc::new(Token { id, used }),
         payload: Arc::downgrade(payload),
     }
+}
+
+/// Every live payload of `class`, as the type its owner registered (an entry
+/// of another type is skipped): the report's walk over a class no document
+/// reaches (`doc_scrub::record_cached_resources`). The clones are taken under
+/// the lock and handed back after it is released.
+pub(crate) fn live_payloads<T: Any + Send + Sync>(class: CacheClass) -> Vec<Arc<T>> {
+    let payloads: Vec<Payload> = registry()
+        .entries
+        .iter()
+        .filter(|e| e.class == class)
+        .map(|e| Arc::clone(&e.payload))
+        .collect();
+    payloads
+        .into_iter()
+        .filter_map(|payload| payload.downcast::<T>().ok())
+        .collect()
+}
+
+/// Drops every entry of `class` (the eviction export's scrub planes,
+/// `doc_scrub::evict_cached_resources`). Their tickets stop upgrading at
+/// once; the payloads are dropped after the lock is released. Not counted in
+/// `evictions`, which counts the bound's evictions only.
+pub(crate) fn evict_class(class: CacheClass) {
+    let removed: Vec<Payload> = {
+        let mut registry = registry();
+        let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut registry.entries)
+            .into_iter()
+            .partition(|e| e.class == class);
+        registry.entries = kept;
+        for entry in &gone {
+            registry.bytes -= entry.bytes;
+        }
+        gone.into_iter().map(|e| e.payload).collect()
+    };
+    drop(removed);
 }
 
 /// The registry's figures: the bound, the total bytes and entries, the

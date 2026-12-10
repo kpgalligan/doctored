@@ -2139,6 +2139,16 @@ restore it; one ended tick to set the fill on RGB 32, Grayscale 8, Lab 8 and CMY
 Opacity drag to stay one "Layer Opacity" step that leaves the fill; and no alert. Steps are
 counted by `history.cursor`, which an undo moves back.
 
+`layers_panel_scrub_cache.swift`'s "layers panel opacity scrub cache" requires, on a 160 × 120
+RGB 8 document with a Classic gradient map (`add_adjustment_layer`) above the photo, three
+non-ended `scrubOpacity` ticks on the map to render through `ImageDocument.liveScrub` with counts
+(1, 1, 2) (the plane below and the map's targets built once, reused twice), the ended tick to
+release the cache and the live edit with one "Layer Opacity" step, a one-tick `scrubOpacity`
+commit from rest to open no cache (`liveScrubsOpened` unchanged) in one step, a one-tick
+`scrubFill` on a drop-shadowed layer above the map to open none in one "Layer Fill Opacity" step,
+and three non-ended `scrubFill` ticks on it to count (1, 0, 2); after every tick the retained
+byte projection equals the bytes of a fresh `render()`.
+
 `layers_panel_locks.swift`'s "layers panel lock badge" requires `LayerBadgeView.lockGlyph` to
 draw `lock` for an own Position lock and an inherited Transparency lock, `lock.fill` for an own and
 an inherited Lock All, and nothing for none; a standalone position-locked, linked badge to answer

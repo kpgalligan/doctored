@@ -7,6 +7,8 @@
 //! test sizes its bound from an entry it measured first, so no figure here
 //! depends on the renderer's plane sizes, and each frees what it made (the
 //! LUT memo through the eviction export) so the next one starts empty.
+//! The Layers panel scrub cache's planes (`doc_scrub`) are a class here too:
+//! their bytes, their eviction and their share of the bound.
 
 #[path = "common/resource_report.rs"]
 mod resource_report;
@@ -21,12 +23,14 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_mask::dr_doc_set_mask_properties;
 use doctored_core::ffi_precision::dr_precision_doc_render;
 use doctored_core::ffi_resources::dr_set_process_working_limit;
+use doctored_core::ffi_scrub::*;
 use doctored_core::ffi_style::dr_doc_set_layer_style;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
+use doctored_core::{DrImage, DrScrubCache};
 use serde_json::{json, Value};
 
 const W: u32 = 400;
@@ -106,9 +110,9 @@ fn take_error(error: *mut c_char) -> String {
     text
 }
 
-/// An opaque disc on a transparent `W × H` layer (`seed` shifts its colour,
-/// so no two documents share pixels), carrying `style` when given.
-fn disc(seed: u8, style: Option<&str>) -> Doc {
+/// An opaque disc on a transparent `W × H` image (`seed` shifts its colour,
+/// so no two documents share pixels).
+fn disc_image(seed: u8) -> *mut DrImage {
     let mut pixels = vec![0_u8; W as usize * H as usize * 4];
     for y in 0..H {
         for x in 0..W {
@@ -121,20 +125,31 @@ fn disc(seed: u8, style: Option<&str>) -> Doc {
     }
     let image = unsafe { dr_image_from_rgba(pixels.as_ptr(), W, H) };
     assert!(!image.is_null());
-    let doc = unsafe { dr_doc_from_image(image) };
-    unsafe { dr_image_free(image) };
-    assert!(!doc.is_null());
-    let doc = Doc(doc);
-    let Some(style) = style else { return doc };
+    image
+}
+
+/// Layer `idx` of `doc` carrying `style`.
+fn styled(doc: Doc, idx: usize, style: &str) -> Doc {
     let style = CString::new(style).unwrap();
     let mut error = ptr::null_mut();
-    let styled = unsafe { dr_doc_set_layer_style(doc.0, 0, style.as_ptr(), &mut error) };
+    let styled = unsafe { dr_doc_set_layer_style(doc.0, idx, style.as_ptr(), &mut error) };
     assert!(
         !styled.is_null(),
         "a styled document: {}",
         take_error(error)
     );
     Doc(styled)
+}
+
+/// A document of one disc layer (`disc_image`), carrying `style` when given.
+fn disc(seed: u8, style: Option<&str>) -> Doc {
+    let image = disc_image(seed);
+    let doc = unsafe { dr_doc_from_image(image) };
+    unsafe { dr_image_free(image) };
+    assert!(!doc.is_null());
+    let doc = Doc(doc);
+    let Some(style) = style else { return doc };
+    styled(doc, 0, style)
 }
 
 /// The document's flattened pixels (which fills its caches).
@@ -283,6 +298,7 @@ fn class_figures_sum_and_match_the_report_categories() {
         "mask_derived",
         "mask_aligned",
         "lut",
+        "scrub_planes",
     ]
     .iter()
     .map(|name| class(&figures, name).0)
@@ -294,6 +310,7 @@ fn class_figures_sum_and_match_the_report_categories() {
         "mask_derived",
         "mask_aligned",
         "lut",
+        "scrub_planes",
     ]
     .iter()
     .map(|name| class(&figures, name).1)
@@ -405,4 +422,146 @@ fn typed_style_entries_are_members_and_leave_least_recent_first() {
     assert_eq!(typed_planes(&first), 0, "the older entry left");
     assert!(typed_planes(&second) > 0, "the newer entry stays");
     assert_eq!(render(&first), samples, "an evicted entry renders the same");
+}
+
+// ------------------------------------------------------- the scrub cache --
+
+/// A Classic gradient map's meta (under the LUT memo's floor: no LUT entry).
+const MAP: &str = r##"{"type":"adjust","op":"gradient_map","params":{"method":"classic","gradient":{"stops":[{"position":0,"color":"#203060"},{"position":1,"color":"#f0d090"}]}}}"##;
+
+/// The planes' planned bytes per pixel: 16 below, 12 targets.
+const BELOW_BYTES: u64 = 16;
+const BOTH_BYTES: u64 = 28;
+
+fn pixels() -> u64 {
+    u64::from(W) * u64::from(H)
+}
+
+/// `image` added above entry `below`.
+fn adding(doc: Doc, below: usize, image: *mut DrImage) -> Doc {
+    let name = CString::new("layer").unwrap();
+    let out = unsafe { dr_doc_adding_image_layer(doc.0, below, image, name.as_ptr()) };
+    unsafe { dr_image_free(image) };
+    assert!(!out.is_null());
+    Doc(out)
+}
+
+/// A disc with a gradient map above it (entry 1).
+fn map_document(seed: u8) -> Doc {
+    let swatch = unsafe { dr_image_from_rgba([255_u8, 0, 255, 255].as_ptr(), 1, 1) };
+    assert!(!swatch.is_null());
+    let doc = adding(disc(seed, None), 0, swatch);
+    let meta = CString::new(MAP).unwrap();
+    let out = unsafe { dr_doc_with_layer_meta(doc.0, 1, meta.as_ptr()) };
+    assert!(!out.is_null());
+    Doc(out)
+}
+
+struct Scrub(*mut DrScrubCache);
+
+impl Drop for Scrub {
+    fn drop(&mut self) {
+        unsafe { dr_scrub_cache_free(self.0) };
+    }
+}
+
+impl Scrub {
+    fn over(doc: &Doc, idx: usize) -> Scrub {
+        let cache = unsafe { dr_scrub_cache_create(doc.0, idx) };
+        assert!(!cache.is_null());
+        Scrub(cache)
+    }
+
+    fn counts(&self) -> (u64, u64, u64) {
+        let (mut below, mut adjusted, mut reused) = (0, 0, 0);
+        assert!(unsafe { dr_scrub_cache_counts(self.0, &mut below, &mut adjusted, &mut reused) });
+        (below, adjusted, reused)
+    }
+
+    /// Entry `idx` at `opacity`, rendered through the cache: it must equal
+    /// the ordinary render.
+    fn tick(&self, doc: Doc, idx: usize, opacity: f32) -> Doc {
+        let doc = Doc(unsafe { dr_doc_with_layer_opacity(doc.0, idx, opacity) });
+        assert!(!doc.0.is_null());
+        let mut error = ptr::null_mut();
+        let image = unsafe { dr_scrub_cache_render(self.0, doc.0, 0, ptr::null(), &mut error) };
+        assert!(!image.is_null(), "a scrub tick: {}", take_error(error));
+        let ticked = unsafe {
+            std::slice::from_raw_parts(dr_image_pixels_rgba(image), W as usize * H as usize * 4)
+        }
+        .to_vec();
+        unsafe { dr_image_free(image) };
+        assert!(ticked == flatten(&doc), "the tick at {opacity} differs");
+        doc
+    }
+}
+
+#[test]
+fn scrub_planes_are_one_entry_and_the_report_counts_them() {
+    let _serial = serial();
+    let doc = map_document(80);
+    let cache = Scrub::over(&doc, 1);
+    let _doc = cache.tick(doc, 1, 0.7);
+    let planned = pixels() * BOTH_BYTES;
+    let figures = section();
+    assert_eq!(class(&figures, "scrub_planes"), (planned, 1), "{figures}");
+    assert_eq!(category(&report(&[]), "scrub_cache"), planned);
+    drop(cache);
+    assert_eq!(class(&section(), "scrub_planes"), (0, 0));
+    assert_eq!(category(&report(&[]), "scrub_cache"), 0);
+}
+
+#[test]
+fn an_evicted_scrub_renders_ordinarily_from_then_on() {
+    let _serial = serial();
+    let cache_doc = map_document(81);
+    let cache = Scrub::over(&cache_doc, 1);
+    let mut doc = cache.tick(cache_doc, 1, 0.8);
+    doc = cache.tick(doc, 1, 0.6);
+    evict(&[]);
+    for opacity in [0.4, 0.2, 0.5] {
+        doc = cache.tick(doc, 1, opacity);
+    }
+    assert_eq!(
+        cache.counts(),
+        (1, 1, 1),
+        "one build, one reuse, then ordinary"
+    );
+}
+
+#[test]
+fn planes_past_the_share_keep_the_composite_below_only() {
+    let _serial = serial();
+    let mut doc = map_document(82);
+    // Half the bound holds the plane below (16 bytes a pixel), not both (28).
+    set_bound(pixels() * 40);
+    let cache = Scrub::over(&doc, 1);
+    for opacity in [0.9, 0.7, 0.5, 0.3, 0.1] {
+        doc = cache.tick(doc, 1, opacity);
+    }
+    assert_eq!(cache.counts(), (1, 0, 4));
+}
+
+#[test]
+fn a_plane_past_the_share_is_never_built_and_evicts_nothing() {
+    let _serial = serial();
+    let doc = adding(map_document(83), 1, disc_image(84));
+    let mut doc = styled(doc, 2, SHADOW);
+    flatten(&doc);
+    let style_bytes = class(&section(), "style_planes").0;
+    assert!(style_bytes > 0);
+    // The bound holds the plane below (not half of it holds it), and the
+    // plane below with the shadow's planes is past it.
+    set_bound(pixels() * BELOW_BYTES + style_bytes / 2);
+    let before = number(&section(), "evictions");
+    let cache = Scrub::over(&doc, 1);
+    for opacity in [0.9, 0.7, 0.5, 0.3, 0.1] {
+        doc = cache.tick(doc, 1, opacity);
+    }
+    let evicted = number(&section(), "evictions") - before;
+    assert_eq!(
+        (cache.counts(), evicted),
+        ((0, 0, 0), 0),
+        "no plane built and nothing evicted"
+    );
 }

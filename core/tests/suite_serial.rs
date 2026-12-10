@@ -88,5 +88,7 @@ mod precision_whole_readers;
 mod raw_develop_reads;
 #[path = "resources.rs"]
 mod resources;
+#[path = "scrub_cache.rs"]
+mod scrub_cache;
 #[path = "style_cache.rs"]
 mod style_cache;

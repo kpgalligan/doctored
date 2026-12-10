@@ -11665,6 +11665,36 @@ DrPrecisionImage *dr_precision_image_develop_pick(const DrPrecisionImage *image,
 bool dr_doc_pads_background(const DrDocument *doc);
 bool dr_precision_doc_pads_background(const DrPrecisionDocument *doc);
 
+/*
+ * The Layers panel's 8-bit Opacity/Fill scrub cache (doc_scrub).
+ * dr_scrub_cache_create makes a cache over entry idx, holding no planes yet:
+ * NULL for a NULL doc or idx >= the layer count. Each render plans from the
+ * document it is handed, so one cache serves every tick of a drag.
+ * dr_scrub_cache_render answers exactly what dr_doc_flattened(doc,
+ * group_buffer_pixels, control, err_out) answers: the same bytes, errors and
+ * cancel ("operation cancelled"), 0 the production group budget; a NULL cache
+ * or doc answers NULL with err_out set. It fills the cache (a memo that never
+ * changes a result): the f32 composite below the entry's top-level unit and,
+ * for an unstyled adjustment layer, each pixel's adjusted target, so a later
+ * tick mixes instead of re-rendering the stack below and the adjustment.
+ * Planes are admitted up to half the resident-cache registry's bound, decided
+ * before they are built; they are a registry entry (class "scrub_planes" in
+ * the report's cache_registry object, category "scrub_cache"), and
+ * dr_mixed_resources_evict_caches drops them. A cache whose planes the
+ * registry evicted renders ordinarily from then on. A knockout document, an
+ * entry in the bottom unit and planes past the share render ordinarily.
+ * dr_scrub_cache_counts writes the planes below built, the adjustment target
+ * planes built and the renders finished from held planes; false with every
+ * output untouched on any NULL. dr_scrub_cache_free: NULL is a no-op.
+ */
+typedef struct DrScrubCache DrScrubCache;
+DrScrubCache *dr_scrub_cache_create(const DrDocument *doc, size_t idx);
+DrImage *dr_scrub_cache_render(DrScrubCache *cache, const DrDocument *doc, uint64_t group_buffer_pixels,
+    const DrJobControl *control, char **err_out);
+bool dr_scrub_cache_counts(const DrScrubCache *cache, uint64_t *below_builds,
+    uint64_t *adjusted_builds, uint64_t *reused_renders);
+void dr_scrub_cache_free(DrScrubCache *cache);
+
 #ifdef __cplusplus
 }
 #endif

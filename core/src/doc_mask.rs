@@ -118,6 +118,27 @@ impl MaskProperties {
         }
     }
 
+    /// Whether every value the projection reads is the same, bit for bit —
+    /// the scrub cache's key (`doc_scrub`). The destructure names every field,
+    /// so a new property breaks the build here until it is compared or
+    /// declared unread; the two caches are memos of these values, not values.
+    pub(crate) fn same_values(&self, other: &Self) -> bool {
+        let Self {
+            offset,
+            linked,
+            density,
+            feather,
+            outside_coverage,
+            cache: _,
+            aligned_cache: _,
+        } = self;
+        *offset == other.offset
+            && *linked == other.linked
+            && density.to_bits() == other.density.to_bits()
+            && feather.to_bits() == other.feather.to_bits()
+            && *outside_coverage == other.outside_coverage
+    }
+
     pub(crate) fn valid(&self, dimensions: (u32, u32)) -> bool {
         matches!(self.outside_coverage, 0 | 255)
             && self.density.is_finite()

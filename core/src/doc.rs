@@ -523,11 +523,7 @@ fn composite_adjustment_into(
     env: CompositeEnv<'_>,
 ) -> Result<(), String> {
     let transfer = env.transfer;
-    let active_mask = layer.active_mask_with_job(env.job.checkpoints_only())?;
     let kind = blend_kind_byte(layer.blend, transfer.is_none());
-    let (lw, lh) = layer.pixels.dimensions();
-    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
-    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
     // A SPATIAL adjustment (Shadows/Highlights) weights its lift by a
     // large-radius ALPHA-WEIGHTED blur of the backdrop's luma. The plane is
     // built ONCE here, from the accumulator, and read per pixel below; every
@@ -540,13 +536,49 @@ fn composite_adjustment_into(
         &|i| crate::doc_evaluation::encoded_view(acc[i], transfer),
         env.job.checkpoints_only(),
     )?;
+    walk_adjustment_coverage(
+        acc_w,
+        acc_h,
+        origin,
+        layer,
+        opacity,
+        env.job,
+        |ai, k, (ax, ay), canvas_xy| {
+            // 0.0 for a guide-less op: `apply_at`'s guide argument is only
+            // ever read by an op whose `guide` returned a plane.
+            let g = guide.as_ref().map_or(0.0, |plane| plane.at(ax, ay));
+            adjust_backdrop_sample(&mut acc[ai], adjustment, k, g, kind, transfer, canvas_xy);
+        },
+    )
+}
+
+/// The coverage walk of [`composite_adjustment_into`] — its row, mask and
+/// coverage loop, moved here unchanged so the scrub cache (`doc_scrub`)
+/// visits exactly the pixels the ordinary composite adjusts: `visit(ai, k,
+/// (ax, ay), canvas_xy)` once per accumulator pixel whose `k = coverage *
+/// opacity` is above 0, row by row, polling `job` per row. With no enabled
+/// mask every pixel is covered (an unmasked adjustment is canvas-wide); an
+/// enabled mask confines it, 0 outside the mask's extent.
+pub(crate) fn walk_adjustment_coverage(
+    acc_w: u32,
+    acc_h: u32,
+    origin: (i32, i32),
+    layer: &Layer,
+    opacity: f32,
+    job: JobContext<'_>,
+    mut visit: impl FnMut(usize, f32, (u32, u32), (i64, i64)),
+) -> Result<(), String> {
+    let active_mask = layer.active_mask_with_job(job.checkpoints_only())?;
+    let (lw, lh) = layer.pixels.dimensions();
+    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
+    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
     // The mask columns this accumulator reads (layer space), clamped to the
     // layer; each row's span is read in place once (`GrayRaster::row`).
     let mx0 = (-rel_x).clamp(0, i64::from(lw));
     let mx1 = (i64::from(acc_w) - rel_x).clamp(0, i64::from(lw));
     let mut mask_row = Vec::new();
     for ay in 0..i64::from(acc_h) {
-        env.job.check()?;
+        job.check()?;
         let ly = ay - rel_y;
         let mask = match &active_mask {
             None => None,
@@ -571,12 +603,7 @@ fn composite_adjustment_into(
             }
             let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
             let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-            // 0.0 for a guide-less op: `apply_at`'s guide argument is only
-            // ever read by an op whose `guide` returned a plane.
-            let g = guide
-                .as_ref()
-                .map_or(0.0, |plane| plane.at(ax as u32, ay as u32));
-            adjust_backdrop_sample(&mut acc[ai], adjustment, k, g, kind, transfer, canvas_xy);
+            visit(ai, k, (ax as u32, ay as u32), canvas_xy);
         }
     }
     Ok(())
@@ -586,7 +613,9 @@ fn composite_adjustment_into(
 /// per-pixel body, moved here unchanged so the regional compositor
 /// (`doc_regional`) runs the same f32 statements in the same order. `k` is
 /// `coverage * opacity` (already > 0) and `guide` this pixel's guide value
-/// (0.0 for a guide-less op).
+/// (0.0 for a guide-less op). Its two halves, [`adjusted_target`] and
+/// [`mix_adjusted_target`], are what the scrub cache (`doc_scrub`) runs
+/// apart: the target once per backdrop, the mix once per opacity.
 #[inline]
 pub(crate) fn adjust_backdrop_sample(
     px: &mut [f32; 4],
@@ -601,7 +630,30 @@ pub(crate) fn adjust_backdrop_sample(
     if bg[3] <= 0.0 {
         return; // nothing to adjust; alpha (and color) stay exact
     }
-    let cb = [bg[0], bg[1], bg[2]];
+    let target = adjusted_target(
+        [bg[0], bg[1], bg[2]],
+        adjustment,
+        guide,
+        kind,
+        transfer,
+        canvas_xy,
+    );
+    mix_adjusted_target(px, target, k, kind, canvas_xy);
+}
+
+/// The first half of [`adjust_backdrop_sample`]: what the backdrop colour
+/// `cb` moves toward, independent of `k`. Dissolve, which has no blend
+/// function, answers the adjusted colour itself; every other kind the
+/// adjusted colour pushed through the blend as the SOURCE against `cb`.
+#[inline]
+pub(crate) fn adjusted_target(
+    cb: [f32; 3],
+    adjustment: &Adjustment,
+    guide: f32,
+    kind: BlendKind,
+    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
+    canvas_xy: (i64, i64),
+) -> [f32; 3] {
     // The TRANSCODE rule (`doc_evaluation`): a pointwise kernel is
     // defined on ENCODED numbers, so under `linear_light` the
     // backdrop is re-encoded for it — to a LATTICE value, which is
@@ -614,23 +666,110 @@ pub(crate) fn adjust_backdrop_sample(
             transfer.decode(adjustment.apply_at(transfer.encode_f32(cb), guide, canvas_xy))
         }
     };
-    if let BlendKind::Dissolve = kind {
-        let (cx, cy) = canvas_xy;
-        if dissolve_threshold(cx, cy) < k {
-            *px = [adjusted[0], adjusted[1], adjusted[2], bg[3]];
-        }
-        return;
-    }
-    let effective = match kind {
+    match kind {
+        BlendKind::Dissolve => adjusted,
         BlendKind::Separable(f) => [
             f(cb[0], adjusted[0]),
             f(cb[1], adjusted[1]),
             f(cb[2], adjusted[2]),
         ],
         BlendKind::NonSeparable(f) => f(cb, adjusted),
-        BlendKind::Dissolve => unreachable!("dissolve handled above"),
-    };
-    crate::blend::mix_adjusted_rgb(px, effective, k);
+    }
+}
+
+/// The second half of [`adjust_backdrop_sample`]: `px` (alpha above 0) moved
+/// toward `target` by `k`. Dissolve keeps its all-or-nothing dither: the
+/// pixel takes the target with probability `k`, otherwise stays.
+#[inline]
+pub(crate) fn mix_adjusted_target(
+    px: &mut [f32; 4],
+    target: [f32; 3],
+    k: f32,
+    kind: BlendKind,
+    canvas_xy: (i64, i64),
+) {
+    if let BlendKind::Dissolve = kind {
+        let (cx, cy) = canvas_xy;
+        if dissolve_threshold(cx, cy) < k {
+            *px = [target[0], target[1], target[2], px[3]];
+        }
+        return;
+    }
+    crate::blend::mix_adjusted_rgb(px, target, k);
+}
+
+/// Each covered pixel's [`adjusted_target`] over the backdrop `below` (a
+/// `w` x `h` top-level accumulator, origin (0, 0)): the scrub cache's
+/// adjusted plane (`doc_scrub`). The guide is built from `below` as
+/// [`composite_adjustment_into`] builds it from its accumulator, and the walk
+/// runs at opacity 1, which visits exactly the pixels any opacity above 0
+/// visits. A pixel the walk skips, or whose backdrop is transparent, holds
+/// `[0.0; 3]` and is never read.
+pub(crate) fn adjustment_targets(
+    below: &[[f32; 4]],
+    w: u32,
+    h: u32,
+    layer: &Layer,
+    adjustment: &Adjustment,
+    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
+    job: JobContext<'_>,
+) -> Result<Vec<[f32; 3]>, String> {
+    let kind = blend_kind_byte(layer.blend, transfer.is_none());
+    let guide = adjustment.guide_with_job(
+        w,
+        h,
+        &|i| crate::doc_evaluation::encoded_view(below[i], transfer),
+        job.checkpoints_only(),
+    )?;
+    let mut targets = vec![[0.0f32; 3]; w as usize * h as usize];
+    walk_adjustment_coverage(
+        w,
+        h,
+        (0, 0),
+        layer,
+        1.0,
+        job,
+        |ai, _, (ax, ay), canvas_xy| {
+            let bg = below[ai];
+            if bg[3] <= 0.0 {
+                return;
+            }
+            let g = guide.as_ref().map_or(0.0, |plane| plane.at(ax, ay));
+            targets[ai] = adjusted_target(
+                [bg[0], bg[1], bg[2]],
+                adjustment,
+                g,
+                kind,
+                transfer,
+                canvas_xy,
+            );
+        },
+    )?;
+    Ok(targets)
+}
+
+/// [`composite_adjustment_into`] at the top level from a cached
+/// [`adjustment_targets`] plane: the same walk at `opacity` and the same mix,
+/// so `acc` (which must hold the backdrop the targets were built over) ends
+/// exactly as the ordinary composite leaves it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn composite_adjustment_targets_into(
+    acc: &mut [[f32; 4]],
+    w: u32,
+    h: u32,
+    layer: &Layer,
+    targets: &[[f32; 3]],
+    opacity: f32,
+    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    let kind = blend_kind_byte(layer.blend, transfer.is_none());
+    walk_adjustment_coverage(w, h, (0, 0), layer, opacity, job, |ai, k, _, canvas_xy| {
+        if acc[ai][3] <= 0.0 {
+            return; // nothing to adjust; alpha (and color) stay exact
+        }
+        mix_adjusted_target(&mut acc[ai], targets[ai], k, kind, canvas_xy);
+    })
 }
 
 /// Composites a CLIP GROUP — `base` plus `group`, the consecutive run of

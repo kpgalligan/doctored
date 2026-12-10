@@ -1066,9 +1066,7 @@ final class RasterDocument {
     /// A reduced budget supports qualification with small fixtures.
     func render(groupBufferPixels: UInt64? = nil, control: RasterJobControl? = nil) throws -> RasterImage {
         guard !isHighDepth else { throw DoctoredCoreError(message: "High-depth pixels require an authoritative typed projection.") }
-        // argv-style defaults keep qualification limits local to a test instance.
-        let budget = groupBufferPixels ?? UInt64(max(0,
-            UserDefaults.standard.integer(forKey: "RenderGroupPixelBudget")))
+        let budget = groupBufferPixels ?? RasterDocument.renderGroupPixelBudget
         var err: UnsafeMutablePointer<CChar>?
         guard let handle = dr_doc_flattened(ptr, budget, control?.ptr, &err) else {
             throw DoctoredCoreError(message: takeErrorMessage(err, fallback: "Could not render document."))

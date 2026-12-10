@@ -41,6 +41,7 @@ Detail belongs in the source file's own header comment.
 - `DoctoredCore+StylePresets.swift` — `RasterStylePresets`: the preset canonicalizer, the twelve built-ins, `.asl` decode and encode.
 - `DoctoredCore+Jobs.swift` — content-aware fill, heal jobs, resource reports and cache eviction.
 - `DoctoredCore+IndependentMasks.swift` — independent masks, colour range, quick selection, the edge map and its trace (`RasterEdgeMap`), refinement, the foreground estimate and typed cutouts.
+- `DoctoredCore+ScrubCache.swift` — `RasterScrubCache`, the Layers panel's 8-bit Opacity/Fill drag cache (`ImageDocument.liveScrub`); `renderGroupPixelBudget`.
 - `DoctoredCore+AssistedAnnotation.swift` — assisted annotation replays and trimap strokes (internal Phase 9I experiment).
 - `DoctoredCore+PrecisionConversion.swift` — deliberate precision promotion/downconversion plans and authoritative statistics.
 - `DoctoredCore+PrecisionInfo.swift` — `infoMeasured()`: the typed inspection tree with its JSON length, the base of the facade metadata's retained lease.

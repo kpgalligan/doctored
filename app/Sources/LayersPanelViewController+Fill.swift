@@ -55,7 +55,12 @@ extension LayersPanelViewController {
         // A no-move click reproduces the slider's value exactly: no phantom undo step.
         if !fillDragActive, ended, doc.layerFillOpacity(idx) == value { return }
         if !fillDragActive {
-            document.beginLiveEdit()
+            // `scrubOpacity`'s rule: a drag's ticks go through a scrub cache, a one-tick commit not.
+            if ended {
+                document.beginLiveEdit()
+            } else {
+                document.beginLiveScrub(at: indices.min() ?? idx)
+            }
             fillDragActive = true
         }
         var updated = document.doc

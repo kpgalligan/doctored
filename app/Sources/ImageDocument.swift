@@ -200,6 +200,11 @@ final class ImageDocument: NSDocument {
 
     /// Snapshot taken by beginLiveEdit, consumed by endLiveEdit.
     private var liveEditBase: RasterDocument?
+    /// The Layers panel's 8-bit Opacity/Fill drag cache (`beginLiveScrub(at:)`): while set, the
+    /// byte projection renders through it. Released when the live edit ends or is abandoned.
+    private(set) var liveScrub: RasterScrubCache?
+    /// How many times `beginLiveScrub(at:)` has made a cache (the probe's observable).
+    private(set) var liveScrubsOpened = 0
     /// What the edit about to commit tells Edit ▸ Fade when its record cannot:
     /// an agent call (`AgentServer.execute`), a job (`DocumentJobs.finish`)
     /// or a stroke (set before `endLiveEdit`). Consumed and cleared by the
@@ -1514,7 +1519,7 @@ final class ImageDocument: NSDocument {
         }
         precisionProjection = nil
         do {
-            let rendered = try doc.render()
+            let rendered = try liveScrub?.render(doc) ?? doc.render()
             projection = rendered
             projectionDocument = doc
             previewImage = rendered.makeCGImage(in: doc.colorSpace)
@@ -1595,6 +1600,18 @@ final class ImageDocument: NSDocument {
         liveEditingState = captureEditingState()
     }
 
+    /// `beginLiveEdit()` for a Layers panel Opacity or Fill drag on entry `index` (the lowest
+    /// selected): when this call opened the live edit on an 8-bit document, the ticks render
+    /// through a scrub cache that keeps the composite below the entry (`RasterScrubCache`).
+    func beginLiveScrub(at index: Int) {
+        let opening = liveEditBase == nil
+        beginLiveEdit()
+        guard opening, isLiveEditing, let doc, !doc.isHighDepth,
+              let cache = RasterScrubCache(doc, index: index) else { return }
+        liveScrub = cache
+        liveScrubsOpened += 1
+    }
+
     /// Swaps in `new` and refreshes the UI with NO undo registration. The
     /// change notification carries ["isLive": true].
     func updateLiveEdit(_ new: RasterDocument) {
@@ -1617,6 +1634,7 @@ final class ImageDocument: NSDocument {
         guard liveEditBase === base else { return }
         liveEditBase = nil
         liveEditingState = nil
+        liveScrub = nil
         NotificationCenter.default.post(
             name: .imageDocumentImageDidChange, object: self, userInfo: ["isLive": false])
     }
@@ -1649,6 +1667,7 @@ final class ImageDocument: NSDocument {
         defer { fadeHint = nil }
         guard let base = liveEditBase else { return }
         liveEditBase = nil
+        liveScrub = nil
         let before = liveEditingState
         liveEditingState = nil
         if base !== doc {

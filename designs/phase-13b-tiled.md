@@ -249,7 +249,8 @@ one spot channel (`phase13b_transient_copies`): 8-bit 530,365,614 / none before,
 ## 13B-6 contract
 
 `cache_registry.rs`: one process-wide registry holds every resident cache payload that holds bytes (the byte and
-typed style planes, a byte mask's derived and aligned planes, the LUT memo's parsed tables); the cache keeps a
+typed style planes, a byte mask's derived and aligned planes, the LUT memo's parsed tables, and the Layers panel's
+8-bit scrub planes, `doc_scrub`, admitted up to half the bound and released once evicted); the cache keeps a
 `Ticket` (a `Weak` plus a shared token). **Bound:** `cache_limit::registry_bound`, the working limit / 8, held at
 every insert. **Order:** least recently used first, across classes, one clock. An evicted entry is a miss and is
 rebuilt; readers keep the planes they upgraded; an entry above the bound is not kept; the last ticket's drop

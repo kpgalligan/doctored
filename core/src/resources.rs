@@ -307,7 +307,7 @@ fn unique_styles<'a>(documents: &[&'a DrDocument]) -> Vec<&'a LayerStyle> {
 
 /// The disposable caches reachable from `documents` and `typed` (whose
 /// styles hold the typed plane entries, `precision_style_cache`), plus the
-/// process-wide LUT memo.
+/// process-wide LUT memo and scrub planes (`doc_scrub`).
 pub(crate) fn cache_inventory(
     documents: &[&DrDocument],
     typed: &[&crate::precision_document::PrecisionDocument],
@@ -334,6 +334,7 @@ pub(crate) fn cache_inventory(
         mask.record_cache_resources(inventory);
     }
     crate::adjust_lut::record_cached_resources(inventory);
+    crate::doc_scrub::record_cached_resources(inventory);
 }
 
 /// Cross-depth retained originals can be shared by byte and typed documents.
@@ -427,7 +428,8 @@ fn cache_registry_section() -> Value {
 
 /// Removes only disposable caches, never pixels, document state or history:
 /// `documents`' and `typed`'s style planes (byte and typed entries alike),
-/// the byte masks' derived planes and the process-wide memos and views.
+/// the byte masks' derived planes and the process-wide memos, scrub planes
+/// and views.
 pub(crate) fn evict_caches(
     documents: &[&DrDocument],
     typed: &[&crate::precision_document::PrecisionDocument],
@@ -452,6 +454,7 @@ pub(crate) fn evict_caches(
         layer.mask_properties.clear_cache();
     }
     crate::adjust_lut::evict_cached_resources();
+    crate::doc_scrub::evict_cached_resources();
     crate::doc_group_query::evict_content_box_cache();
     crate::precision_content_box::evict_precision_content_box_cache();
     crate::contiguous_views::evict_contiguous_views();
@@ -463,7 +466,7 @@ pub(crate) fn evict_caches(
         "cache_bytes_before":before.cache_bytes(),
         "cache_bytes_after":after.cache_bytes(),
         "removed_cache_bytes":before.cache_bytes().saturating_sub(after.cache_bytes()),
-        "scope":"supplied document mask/style caches, process-wide LUT/content-box memos and every contiguous layer view (removed_cache_bytes counts only the supplied documents' views)",
+        "scope":"supplied document mask/style caches, process-wide LUT/content-box memos, every scrub cache's planes and every contiguous layer view (removed_cache_bytes counts only the supplied documents' views)",
         "release":"evicted planes remain alive until concurrent readers finish; cache refill is permitted"
     })
 }

@@ -998,7 +998,13 @@ final class LayersPanelViewController: NSViewController {
             return
         }
         if !opacityDragActive {
-            document.beginLiveEdit()
+            // A drag renders its ticks through a scrub cache over the lowest selected entry; a
+            // one-tick commit (a keyboard step, a typed value) renders once and keeps nothing.
+            if stillDragging {
+                document.beginLiveScrub(at: indices.min() ?? idx)
+            } else {
+                document.beginLiveEdit()
+            }
             opacityDragActive = true
         }
         // Every selected entry follows the slider, chained onto one handle

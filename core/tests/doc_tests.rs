@@ -3655,6 +3655,40 @@ fn null_safety_sweep() {
     let dir = TempDir::new().unwrap();
     let doc = doc_from(&dir, "n.png", &solid(2, 2, [1, 2, 3, 255]));
     unsafe {
+        use doctored_core::ffi_scrub::*;
+        // The scrub cache: a NULL doc or an index past the stack makes none,
+        // a NULL cache or doc renders nothing with an error, a NULL cache or
+        // output reads no counts, and a NULL free is a no-op.
+        assert!(dr_scrub_cache_create(null_doc, 0).is_null());
+        assert!(dr_scrub_cache_create(doc, 1).is_null());
+        let mut err: *mut c_char = ptr::null_mut();
+        assert!(dr_scrub_cache_render(ptr::null_mut(), doc, 0, ptr::null(), &mut err).is_null());
+        assert!(!take_err_string(err).is_empty());
+        let cache = dr_scrub_cache_create(doc, 0);
+        assert!(!cache.is_null());
+        let mut err: *mut c_char = ptr::null_mut();
+        assert!(dr_scrub_cache_render(cache, null_doc, 0, ptr::null(), &mut err).is_null());
+        assert!(!take_err_string(err).is_empty());
+        let (mut below, mut adjusted, mut reused) = (7u64, 7u64, 7u64);
+        assert!(!dr_scrub_cache_counts(
+            ptr::null(),
+            &mut below,
+            &mut adjusted,
+            &mut reused
+        ));
+        assert!(!dr_scrub_cache_counts(
+            cache,
+            ptr::null_mut(),
+            &mut adjusted,
+            &mut reused
+        ));
+        assert_eq!(
+            (below, adjusted, reused),
+            (7, 7, 7),
+            "a refused read writes nothing"
+        );
+        dr_scrub_cache_free(cache);
+        dr_scrub_cache_free(ptr::null_mut());
         assert!(dr_doc_with_layer_name(doc, 0, ptr::null()).is_null());
         assert!(dr_doc_adding_image_layer(doc, 0, null_img, name.as_ptr()).is_null());
         assert!(dr_doc_adding_image_layer(doc, 0, ptr::null(), ptr::null()).is_null());
