@@ -540,6 +540,7 @@ Detail belongs in the source file's own header comment.
 - `LayerComps.swift` — named recordings of per-layer visibility, position and appearance; `RasterDocument.editingLayerComps(_:)` is the ONE writer of UI and MCP.
 - `NewDocument.swift` / `NewDocumentSheetController.swift` / `AgentServer+NewDocument.swift` — File ▸ New… (⌘N; New from Clipboard is ⌥⌘N, `designs/v1-shortcuts-fade.md`) and its preset library.
 - `ImageSizeSheetController.swift` — Image ▸ Image Size…: the pixel dimensions, with the print resolution and print size beside them.
+- `CanvasSizeSheetController.swift` — Image ▸ Canvas Size…: the sheet and its private anchor grid; the probes' identifier contract heads the file.
 - `CanvasSizeSheetControls.swift` — Canvas Size's anchor cells as labelled radio buttons, and its Width/Height entry with Relative mode and the New size line.
 - `ImageSizeDimensions.swift` — checked dimension conversion for one Image Size edit; the sheet keeps the resolved result in `PrintSize`.
 - `PrintSize.swift` — a physical unit for the Image Size sheet's Resolution and Print size rows.

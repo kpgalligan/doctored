@@ -13,7 +13,7 @@ change of canvas size refits the view (EditorViewController.imageDidChange, `zoo
 the quarter-size photo fills the canvas as the full one did, and the status bar's dimensions
 (`status-dims`) are what show the change.
 
-Image > Canvas Size... (showCanvasSize, CanvasSizeSheetController in Sheets.swift) has Width
+Image > Canvas Size... (showCanvasSize, CanvasSizeSheetController.swift) has Width
 (`canvas-size-width`), Height (`canvas-size-height`), the 3 x 3 Anchor grid and Apply
 (`canvas-size-apply`). The grid's cells show glyphs that move with the anchor (AnchorGridView:
 the anchor is "●", the cells around it arrows pointing away from it), so a step aims at a cell by

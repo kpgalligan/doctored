@@ -1,7 +1,7 @@
 import AppKit
 
-// Image ▸ Canvas Size…'s controls beyond the sheet's wiring (`CanvasSizeSheetController` in the
-// frozen `Sheets.swift`): the anchor cells as accessibility radio buttons named for their anchor,
+// Image ▸ Canvas Size…'s controls beyond the sheet's wiring (`CanvasSizeSheetController` in
+// `CanvasSizeSheetController.swift`): the anchor cells as accessibility radio buttons named for their anchor,
 // and the Width/Height entry with its Relative mode and New size line.
 
 extension CanvasAnchor {

@@ -67,6 +67,52 @@ extension AgentServer {
         return try exactDocumentGeometry(try target(a), op)
     }
 
+    // **12F-1b** made a `canvas_size` that would change NOTHING the house no-op at every depth:
+    // `AgentServer.canvasSize` returns `structureNoOp` after the arguments are parsed and
+    // validated and BEFORE `requireChannelBudget`/`performGroupedEdit` (six lines), mirroring the
+    // sheet's own early return in `CanvasSizeSheetController.swift` — which needed no change — so
+    // there is no history step and no dirtying at 8, 16 or float, and a recorded step or a
+    // default-policy batch no longer halts on a document that is already the target size.
+    // Registered in `AgentServer.coreHandlers` (AgentServer.swift).
+    func canvasSize(_ a: [String: Any]) throws -> String {
+        let document = try target(a)
+        guard let doc = document.doc else { throw ToolError(message: "Document has no image") }
+        guard let w = intArg(a, "width"), let h = intArg(a, "height") else {
+            throw ToolError(message: "canvas_size requires width and height")
+        }
+        let anchors: [String: (col: Int, row: Int)] = [
+            "top-left": (0, 0), "top": (1, 0), "top-right": (2, 0),
+            "left": (0, 1), "center": (1, 1), "right": (2, 1),
+            "bottom-left": (0, 2), "bottom": (1, 2), "bottom-right": (2, 2),
+        ]
+        let anchorName = stringArg(a, "anchor") ?? "center"
+        guard let anchor = anchors[anchorName] else {
+            throw ToolError(message: "anchor must be one of \(anchors.keys.sorted())")
+        }
+        // A call that would change NOTHING is the house no-op, never an error
+        // (12F-1b). It mirrors the Canvas Size sheet's own early return
+        // (`CanvasSizeSheetController.swift`: dismiss, then `guard w !=
+        // originalWidth || h != originalHeight`), which already makes no step and shows no alert at
+        // every depth, and follows the precedents `move_layers` (dx = dy = 0),
+        // `set_layer_properties`, the guide, channel, group and label tools
+        // set. The anchor cannot matter: the origin is necessarily (0, 0).
+        if w == doc.width && h == doc.height {
+            return try structureNoOp(["document": summary(document)],
+                why: "the canvas is already \(w) × \(h), so the anchor moves nothing.")
+        }
+        // The same channel-budget question the Canvas Size sheet asks first.
+        try requireChannelBudget(document, width: w, height: h)
+        // Matches the Canvas Size sheet: the anchor's column/row chooses how
+        // much of the size delta lands left/above the old canvas origin.
+        let (originX, originY) = RasterDocument.canvasSizeOrigin(oldWidth: doc.width,
+            oldHeight: doc.height, newWidth: w, newHeight: h, anchor: anchor)
+        try performGroupedEdit(document, "Canvas Size", resultingSelection: document.selectionCarried(
+            canvasWidth: w, height: h, originX: originX, originY: originY)) {
+            try $0.canvasResized(w: w, h: h, originX: originX, originY: originY)
+        }
+        return try jsonResult(["ok": true, "document": summary(document)])
+    }
+
     /// True only for the successful changed:false result shape of the
     /// canvas geometry tools (`rotate`, `flip`, `crop`, `canvas_size`): a
     /// no-op records no step. It is intentionally stateless so suppression

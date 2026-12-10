@@ -38,7 +38,7 @@ private func presentedCanvasSheet(_ editor: EditorViewController, after count: I
 }
 
 /// The sheet's control carrying `identifier` — the probe's whole contract
-/// with `Sheets.swift`'s three `CanvasSizeSheetController` identifiers.
+/// with `CanvasSizeSheetController.swift`'s three `CanvasSizeSheetController` identifiers.
 private func canvasControl<T: NSView>(_ sheet: CanvasSizeSheetController,
                                       _ name: String, _ what: String) throws -> T {
     let identifier = NSUserInterfaceItemIdentifier(name)
@@ -50,7 +50,7 @@ private func canvasControl<T: NSView>(_ sheet: CanvasSizeSheetController,
 }
 
 /// The anchor grid's nine cells, found through the grid view that owns them
-/// (`AnchorGridView` is private to `Sheets.swift`, so the probe matches its
+/// (`AnchorGridView` is private to `CanvasSizeSheetController.swift`, so the probe matches its
 /// runtime name rather than its type). Their tags are `row * 3 + col`.
 private func clickAnchor(_ sheet: CanvasSizeSheetController, _ tag: Int) throws {
     guard let grid = descendants(sheet.view)
@@ -229,7 +229,7 @@ private func plainCanvasSize(_ depth: String) throws -> [String: Any] {
 // ------------------------------------ the UNCHANGED-SIZE Apply sub-check --
 
 /// Phase 12F-1b: applying the sheet at the size the canvas ALREADY IS.
-/// `Sheets.swift`'s `applyClicked` dismisses and then returns early
+/// `CanvasSizeSheetController.swift`'s `applyClicked` dismisses and then returns early
 /// (`guard w != originalWidth || h != originalHeight`), so there is no code
 /// change behind this — it is the MEASUREMENT that the sheet already answers
 /// the house no-op at every depth, beside the MCP tool's new successful
