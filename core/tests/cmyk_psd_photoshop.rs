@@ -368,6 +368,18 @@ fn has(list: &Value, text: &str) -> bool {
         .any(|v| v.as_str().unwrap().contains(text))
 }
 
+/// The item of `list` about the layer named `name`, or "" when it has none:
+/// a record has one bullet per list, opening with its name.
+fn bullet<'a>(list: &'a Value, name: &str) -> &'a str {
+    let opening = format!("“{name}” ");
+    list.as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|v| v.starts_with(&opening))
+        .unwrap_or("")
+}
+
 fn approx(a: f64, b: f64, what: &str) {
     assert!((a - b).abs() < 1e-9, "{what}: {a} vs {b}");
 }
@@ -537,36 +549,47 @@ fn photoshops_layered_cmyk_files_import_exactly() {
         match file {
             "adjust16.psd" => {
                 assert_adjustments(entry, document);
-                assert!(has(&r["observations"], "(“Bright/Contrast”) is a Photoshop Brightness/Contrast adjustment layer; layered import carries it as a Doctored adjustment layer"));
+                assert!(has(&r["observations"], "“Bright/Contrast” is a Photoshop Brightness/Contrast adjustment layer; layered import carries it as a Doctored adjustment layer"));
                 let code = crate::common::psd_photoshop::layer_code(&r, "Bright/Contrast");
                 assert_eq!(code["key"], "brit", "{code}");
                 assert_eq!(code["op"], "bcs", "{code}");
             }
             "unsupported8.psd" => {
                 let losses = &r["verified_losses"];
-                for line in [
-                    "(“Type”) has text/type metadata; layered import discards these records and does not retain editable text.",
-                    "(“Shape”) has vector stroke/origination metadata",
-                    "(“Smart”) has placed/smart-object or linked-layer metadata; layered import discards these records",
-                    "2 colour samplers are not imported into a CMYK document.",
+                // Each record's losses are its one bullet.
+                for (name, line) in [
+                    ("Type", "has text/type metadata; layered import discards these records and does not retain editable text."),
+                    ("Shape", "has vector stroke/origination metadata"),
+                    ("Smart", "has placed/smart-object or linked-layer metadata; layered import discards these records"),
                 ] {
-                    assert!(has(losses, line), "{file}: no “{line}” in {losses}");
+                    assert!(
+                        bullet(losses, name).contains(line),
+                        "{file}: no “{name}” {line} in {losses}"
+                    );
                 }
+                assert!(
+                    has(
+                        losses,
+                        "2 colour samplers are not imported into a CMYK document."
+                    ),
+                    "{file}: {losses}"
+                );
                 // The Shape's `vmsk` is carried as its vector mask, so no
                 // mask is dropped.
                 assert!(
-                    !has(losses, "(“Shape”) has a raster mask channel"),
+                    !bullet(losses, "Shape").contains("a raster mask channel"),
                     "{file}: {losses}"
                 );
                 // The drop shadow's CMYK colour CARRIES since the styles
                 // batch (#1), the gray Blend If since the Blend If batch.
                 let observations = &r["observations"];
+                let shadow = bullet(observations, "Shadow");
                 for line in [
-                    "(“Shadow”) has Photoshop layer effects (Drop Shadow",
+                    "has Photoshop layer effects (Drop Shadow",
                     "and Blend If ranges on gray); layered import carries them",
                 ] {
                     assert!(
-                        has(observations, line),
+                        shadow.contains(line),
                         "{file}: no “{line}” in {observations}"
                     );
                 }

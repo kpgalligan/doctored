@@ -71,7 +71,7 @@ use crate::psd_import16::{
 };
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, plane_bytes, LayerPixels, PeakInputs};
-use crate::psd_record_notes::{word, Note, Subject};
+use crate::psd_record_notes::{label, word, Note, Record, ReportLines};
 
 /// Why this profile cannot be a float document's, or `None` (an untagged
 /// file is sRGB): the `float_io` rule — an RGB matrix/TRC model whose curves
@@ -172,13 +172,13 @@ pub(crate) fn composite32(container: &Container<'_>) -> Result<Vec<[f32; 4]>, St
 /// or Pattern fill layer, whose 32-bit record Photoshop has not shown (a
 /// Solid Color fill is carried).
 pub(crate) fn layered_refusal(psd: &psd::Psd, records: &GroupRecords<'_>) -> Option<String> {
-    psd.layers().iter().enumerate().find_map(|(index, layer)| {
+    (0..psd.layers().len()).find_map(|index| {
         let fill = records
             .fill(index)
             .filter(|fill| !matches!(fill.kind, crate::psd_fill_layer::FillKind::Solid { .. }))?;
         Some(format!(
-            "Layer {index} (“{}”) is a Photoshop {} fill layer, which Doctored does not read at 32 bits; open the stored composite.",
-            layer.name(),
+            "{} is a Photoshop {} fill layer, which Doctored does not read at 32 bits; open the stored composite.",
+            label(psd, Record::Layer(index)),
             fill.kind_name().trim_end_matches(" Fill")
         ))
     })
@@ -297,80 +297,76 @@ pub(crate) fn adjustment_refusal(
     }
 }
 
-/// The losses and observation a 32-bit import adds to the shared report
-/// (module doc's float rules), in record order then group order. A record
-/// the open does not build ([`builds`]) has no line here: the walk words an
-/// omitted record, and a carried adjustment the float rules refuse
-/// (`psd_import::report`).
+/// The lines a 32-bit import adds to the shared report (module doc's float
+/// rules), in record order then group order: each built record's style,
+/// carried or (when the float rules refuse it) discarded, and a blend key
+/// they do not admit. A record the open does not build ([`builds`]) has no
+/// line here: the walk words an omitted record, and a carried adjustment the
+/// float rules refuse (`psd_import::report`).
 pub(crate) fn float_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
     profile: &Arc<IccProfile>,
     canvas: (u32, u32),
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
+    lines: &mut ReportLines,
 ) {
     const DOCUMENT: &str = "a 32-bit float document";
     let file = profile;
     let profile = &document_profile(Arc::clone(file));
+    let style = |body: &StyleBody, record: Record, plane: (u32, u32), lines: &mut ReportLines| {
+        match style_refusal(body, plane) {
+            Some(reason) => word(
+                record,
+                &[Note::StyleRefused {
+                    document: DOCUMENT,
+                    reason: &reason,
+                }],
+                lines,
+            ),
+            None => word(record, &[Note::Style(body)], lines),
+        }
+    };
     for (index, layer) in psd.layers().iter().enumerate() {
         if !builds(psd, records, index, profile) {
             continue;
         }
-        let subject = Subject::Layer {
-            index,
-            name: layer.name(),
-        };
-        if let Some(reason) = style_refusal(
+        let record = Record::Layer(index);
+        style(
             &records.layer_styles[index],
+            record,
             record_plane(records, index, canvas),
-        ) {
-            word(
-                subject,
-                &[Note::StyleRefused {
-                    document: DOCUMENT,
-                    reason: &reason,
-                }],
-                losses,
-                observations,
-            );
-        }
+            lines,
+        );
         let (blend, kept) = float_blend(layer);
         if kept != blend {
-            losses.push(format!(
-                "{} has the blend key {blend:?}, which {DOCUMENT} cannot represent; it is imported as Normal.",
-                subject.label()
-            ));
+            lines.loss(
+                record,
+                format!(
+                    "has the blend key {blend:?}, which {DOCUMENT} cannot represent; it is imported as Normal."
+                ),
+            );
         }
     }
     for (index, group) in records.groups.iter().enumerate() {
-        let id = index as u32 + 1;
-        let name = psd.groups()[&id].name();
-        if let Some(reason) = style_refusal(&records.group_styles[index], canvas) {
-            word(
-                Subject::Group { id, name },
-                &[Note::StyleRefused {
-                    document: DOCUMENT,
-                    reason: &reason,
-                }],
-                losses,
-                observations,
-            );
-        }
+        let record = Record::Group(index as u32 + 1);
+        style(&records.group_styles[index], record, canvas, lines);
         let typed = typed_blend(group.blend, true);
         if !typed.is_some_and(|mode| mode == BlendMode::PassThrough || admitted_blend(mode)) {
-            losses.push(format!(
-                "Group {id} (“{name}”) has the blend key {:?}, which a 32-bit float document cannot represent; it is imported as Normal.",
-                group.blend
-            ));
+            lines.loss(
+                record,
+                format!(
+                    "has the blend key {:?}, which {DOCUMENT} cannot represent; it is imported as Normal.",
+                    group.blend
+                ),
+            );
         }
     }
-    observations.push(
+    lines.file_observation(
         "This file opens as a 32-bit float document, including through Import Layers.".into(),
     );
     if !Arc::ptr_eq(file, profile) {
         let (file, builtin) = (file.name(), profile.name());
-        observations.push(format!(
+        lines.file_observation(format!(
             "The embedded profile “{file}” is the linear (gamma 1.0) twin of {builtin} that a 32-bit PSD carries; the document takes {builtin}, and its float samples are unchanged."
         ));
     }

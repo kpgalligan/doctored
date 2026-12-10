@@ -397,9 +397,9 @@ fn duplicate_names_still_correlate_marker_losses_to_verified_rasters_and_folders
     let losses = notice["verified_losses"].as_array().unwrap();
     assert_eq!(losses.len(), 4, "{notice}");
     for text in [
-        "Layer 0 (“Duplicate”) has text/type",
-        "Layer 1 (“Duplicate”) has layer-style",
-        "Group 1 (“Duplicate”) has placed/smart-object",
+        "“Duplicate” (1 of 2 from the top) has text/type",
+        "“Duplicate” (2 of 2 from the top) has layer-style",
+        "The group “Duplicate” has placed/smart-object",
         "PSD bounding-divider metadata has nonzero or unrecognized knockout",
     ] {
         assert!(

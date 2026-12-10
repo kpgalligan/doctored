@@ -980,7 +980,7 @@ fn shape_layer(mut record: fixture::Record, key: &[u8; 4], body: &[u8]) -> fixtu
 fn assert_kept_as_pixels(path: &Path, what: &str) {
     let losses = strings(&import_report(path), "verified_losses");
     assert!(
-        losses.iter().any(|l| l.ends_with(DROPPED)),
+        losses.iter().any(|l| l.starts_with(DROPPED)),
         "{what}: {losses:?}"
     );
     let doc = open(path);

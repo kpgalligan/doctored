@@ -248,7 +248,7 @@ fn every_kind_the_file_carries_has_its_measured_meta_and_sentence() {
             );
             assert!(
                 observations.iter().any(|o| o.contains(&format!(
-                    "(“{}”) is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer",
+                    "“{}” is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer",
                     kind.key, kind.name))),
                 "the {} carry sentence: {observations:?}",
                 kind.key
@@ -260,10 +260,8 @@ fn every_kind_the_file_carries_has_its_measured_meta_and_sentence() {
             let reason = kind.decline_reason.expect("a decline names its reason");
             assert_eq!(layer.meta, None, "{} is declined", kind.key);
             assert!(
-                losses
-                    .iter()
-                    .any(|l| l.contains(&format!("(“{}”)", kind.key))
-                        && l.contains(&format!("with no pixels whose {reason};"))),
+                losses.iter().any(|l| l.contains(&format!("“{}”", kind.key))
+                    && l.contains(&format!("with no pixels whose {reason};"))),
                 "the {} decline sentence: {losses:?}",
                 kind.key
             );

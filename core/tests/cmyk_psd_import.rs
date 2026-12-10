@@ -421,6 +421,18 @@ fn has(list: &Value, text: &str) -> bool {
         .any(|v| v.as_str().unwrap().contains(text))
 }
 
+/// The item of `list` about the layer named `name`, or "" when it has none:
+/// a record has one bullet per list, opening with its name.
+fn bullet<'a>(list: &'a Value, name: &str) -> &'a str {
+    let opening = format!("“{name}” ");
+    list.as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|v| v.starts_with(&opening))
+        .unwrap_or("")
+}
+
 fn assert_report(r: &Value, depth: u16) {
     assert_eq!(r["import_precision"], "cmyk", "{depth}-bit");
     assert_eq!(r["color_mode"], "CMYK");
@@ -439,14 +451,14 @@ fn assert_report(r: &Value, depth: u16) {
         .all(|g| !g.as_str().unwrap().contains("Embedded RGB ICC")));
     let (losses, observations) = (&r["verified_losses"], &r["observations"]);
     assert!(has(observations, "This file opens as a CMYK document, keeping its own ink and embedded CMYK profile, with either choice."));
-    assert!(has(observations, "(“Selective”) is a Photoshop Selective Color adjustment layer; layered import carries it as a Doctored adjustment layer"));
-    assert!(has(losses, "(“MapCurve”) is a Photoshop Curves adjustment layer with no pixels whose curve is drawn (mapped), which has no CMYK form in Doctored"));
-    assert!(has(observations, "(“Knock”) has Photoshop layer effects (knockout (shallow) and Blend If ranges on gray); layered import carries them as a Doctored layer style."));
+    assert!(has(observations, "“Selective” is a Photoshop Selective Color adjustment layer; layered import carries it as a Doctored adjustment layer"));
+    assert!(has(losses, "“MapCurve” is a Photoshop Curves adjustment layer with no pixels whose curve is drawn (mapped), which has no CMYK form in Doctored"));
+    assert!(has(observations, "“Knock” has Photoshop layer effects (knockout (shallow) and Blend If ranges on gray); layered import carries them as a Doctored layer style."));
     assert!(!has(losses, "Blend If"), "{losses}");
     // A CMYK adjustment record carries its style.
-    assert!(has(observations, "(“Curves”) has Photoshop layer effects (fill opacity 40 %, knockout (shallow)); layered import carries them as a Doctored layer style."));
-    assert!(!has(losses, "(“Curves”)"), "{losses}");
-    assert!(has(observations, "(“Levels”) is a Photoshop Levels adjustment layer; layered import carries it as a Doctored adjustment layer"));
+    assert!(bullet(observations, "Curves").contains("has Photoshop layer effects (fill opacity 40 %, knockout (shallow)); layered import carries them as a Doctored layer style."));
+    assert!(bullet(losses, "Curves").is_empty(), "{losses}");
+    assert!(has(observations, "“Levels” is a Photoshop Levels adjustment layer; layered import carries it as a Doctored adjustment layer"));
     // The record codes are the report's fields, not the sentences' words.
     let codes = r["record_codes"].as_array().expect("record_codes");
     let code = |name: &str| {

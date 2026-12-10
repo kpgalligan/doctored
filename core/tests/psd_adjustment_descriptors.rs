@@ -376,7 +376,7 @@ fn eight_bit_records_import_as_adjustment_layers_with_their_expected_metas() {
     for kind in kinds() {
         let key = String::from_utf8_lossy(&kind.key).to_string();
         assert!(
-            observations.iter().any(|o| o.contains(&format!("(“{}”) is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.", kind.name, kind.kind))),
+            observations.iter().any(|o| o.contains(&format!("“{}” is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.", kind.name, kind.kind))),
             "the {key} carried observation: {observations:?}"
         );
         let code = common::psd_photoshop::layer_code(&report, kind.name);
@@ -500,7 +500,7 @@ fn unread_descriptor_item_types_before_the_keys_are_skipped() {
     assert_eq!(report["layered_available"], Value::Bool(true), "{report}");
     assert!(
         strings(&report, "observations").iter().any(|o| o.contains(
-            "(“Vibrance”) is a Photoshop Vibrance adjustment layer; layered import carries it"
+            "“Vibrance” is a Photoshop Vibrance adjustment layer; layered import carries it"
         )),
         "{report}"
     );
@@ -616,7 +616,7 @@ fn declined_bodies_are_omitted_with_their_exact_reason() {
     for (name, key, _, reason) in declined_records() {
         let key = String::from_utf8_lossy(&key).to_string();
         assert!(
-            losses.iter().any(|l| l.contains(&format!("(“{name}”) is a Photoshop"))
+            losses.iter().any(|l| l.contains(&format!("“{name}” is a Photoshop"))
                 && l.contains(&format!("adjustment layer with no pixels whose {reason}; layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance."))),
             "the {name} reason: {losses:?}"
         );
@@ -626,26 +626,25 @@ fn declined_bodies_are_omitted_with_their_exact_reason() {
             "{name}"
         );
         assert!(
-            losses
-                .iter()
-                .any(|l| l.contains(&format!("(“{name}”) has adjustment/fill metadata"))),
+            losses.iter().any(|l| l.starts_with(&format!("“{name}” "))
+                && l.contains(" It has adjustment/fill metadata")),
             "a declined record keeps its marker loss: {losses:?}"
         );
     }
     assert!(
-        !losses.iter().any(|l| l.contains("(“Fill”)")),
+        !losses.iter().any(|l| l.starts_with("“Fill” ")),
         "the carried SoCo costs no loss: {losses:?}"
     );
     let observations = strings(&report, "observations");
     assert!(
-        observations.iter().any(|o| o.contains("(“Fill”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer")),
+        observations.iter().any(|o| o.contains("“Fill” is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer")),
         "the SoCo is carried: {observations:?}"
     );
     for (name, _, _, _) in declined_records() {
         assert!(
             !observations
                 .iter()
-                .any(|o| o.contains(&format!("(“{name}”)"))
+                .any(|o| o.starts_with(&format!("“{name}” "))
                     && o.contains("layered import carries it")),
             "{name} is not carried"
         );

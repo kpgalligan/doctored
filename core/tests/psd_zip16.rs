@@ -368,13 +368,15 @@ fn a_photoshop_shaped_lr16_file_imports_layered_and_opens_sample_exact() {
         "the zero-rectangle mask body of the fill record is not a loss: {losses:?}"
     );
     assert!(
-        !losses.iter().any(|loss| loss.contains("(“Fill”)")),
+        !losses.iter().any(|loss| loss.starts_with("“Fill” ")),
         "the carried SoCo costs no loss: {losses:?}"
     );
     assert!(
-        strings(&notice, "observations").iter().any(|o| o.contains(
-            "(“Fill”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it"
-        )),
+        strings(&notice, "observations").iter().any(|o| {
+            o.contains(
+            "“Fill” is a Photoshop Solid Color Fill layer with no pixels; layered import carries it"
+        )
+        }),
         "{notice}"
     );
     assert_eq!(

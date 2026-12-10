@@ -477,26 +477,26 @@ fn lab_psd_records_planes_and_report_open_as_a_lab_document() {
             "{observations}"
         );
         assert!(
-            losses.contains("(\u{201c}Dark\u{201d}) has the blend key Darken")
+            losses.contains("\u{201c}Dark\u{201d} has the blend key Darken")
                 && losses.contains("it is imported as Normal."),
             "{losses}"
         );
         assert!(
-            observations.contains("(\u{201c}Overlay\u{201d}) has Photoshop layer effects (")
+            observations.contains("\u{201c}Overlay\u{201d} has Photoshop layer effects (")
                 && observations.contains("Color Overlay")
                 && !observations.contains("color_overlay"),
             "{observations}"
         );
         assert!(
-            losses.contains("(\u{201c}Differ\u{201d}) has Photoshop layer effects that a Lab Color document cannot carry (Blend If on the"),
+            losses.contains("\u{201c}Differ\u{201d} has Photoshop layer effects that a Lab Color document cannot carry (Blend If on the"),
             "{losses}"
         );
         assert!(
-            losses.contains("(\u{201c}Exposure\u{201d}) is a Photoshop Exposure adjustment layer that a Lab Color document cannot hold ("),
+            losses.contains("\u{201c}Exposure\u{201d} is a Photoshop Exposure adjustment layer that a Lab Color document cannot hold ("),
             "{losses}"
         );
         assert!(
-            losses.contains("(\u{201c}Fill\u{201d}) is a Photoshop ")
+            losses.contains("\u{201c}Fill\u{201d} is a Photoshop ")
                 && losses.contains("a Lab Color document's layered import omits fill layers"),
             "{losses}"
         );

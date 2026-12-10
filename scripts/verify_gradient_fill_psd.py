@@ -260,7 +260,7 @@ def open_case(drive, key):
     report, doc = drive.open(path)
     observed = [o for o in report['observations'] if 'Gradient Fill layer' in o]
     assert observed, ('observation', key, report['observations'])
-    assert not [loss for loss in report.get('verified_losses', []) if '(“GF”)' in loss], \
+    assert not [loss for loss in report.get('verified_losses', []) if loss.startswith('“GF” ')], \
         ('no loss', key, report.get('verified_losses'))
     check_fill(drive.fill(doc), style, stops, cmyk, f'OPEN {key}', align)
     again = drive.folder / f'{key}-again.psd'

@@ -70,6 +70,9 @@
 //! opens here too: `Container::duotone_gray` is the Gray file it stores, and
 //! its inks (`duotone_files::container_inks`, carrying the file block) go on
 //! the policy as the document is finished, so it opens as a Duotone document.
+//! Its report's first limitation is [`DUOTONE_FIRST_LIMITATION`], and every
+//! Gray sentence that names the document or its layer is reworded by
+//! [`duotone_worded`].
 
 use std::sync::Arc;
 
@@ -88,7 +91,7 @@ use crate::psd_import16::{
     style_plane, typed_blend, typed_style_refusal,
 };
 use crate::psd_layer_effects::{Carried, StyleBody};
-use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
+use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
 /// The saved-composite choice of a gray file, as the report notes it.
@@ -103,6 +106,19 @@ pub(crate) const GRAY_GENERAL_LIMITATIONS: &[&str] = &[
     "Layer effects (their colours as gray), knockout and Blend Interior Effects as Group are carried as a Doctored layer style on rasters, adjustment layers and every group, and Blend If ranges on Gray; a style a Grayscale document cannot hold (an effect mode outside the Grayscale list, a range on another channel) is discarded, reported per record. Type, shape and smart-object layers import as their pixels only.",
     "Saved alpha and spot channels, guides and the ruler origin are not imported; colour samplers and the global light are. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility, and a vector mask (vmsk) with no raster mask beside it, on any layer but a shape layer, as the layer's vector mask.",
 ];
+
+/// A Duotone file's first general limitation, in place of
+/// [`GRAY_GENERAL_LIMITATIONS`]' first (`psd_import::report`); the rest are
+/// Gray's, through [`duotone_worded`].
+pub(crate) const DUOTONE_FIRST_LIMITATION: &str = "A Duotone file opens as a Duotone document whichever choice is made: its inks (their type, names, colours, curves and overprint colours) are kept, and its gray channel keeps its own gray values, declared depth (8 or 16 bits) and embedded Gray profile (an untagged file takes the working Gray).";
+
+/// `text` as a Duotone file's report says it: the document and its layer
+/// named by their own mode, nothing else changed. The host's twin for errors
+/// and refusals is `DuotoneDocument.reworded`.
+pub(crate) fn duotone_worded(text: &str) -> String {
+    text.replace("Grayscale document", "Duotone document")
+        .replace("Grayscale layer", "Duotone layer")
+}
 
 /// The gray depth of a container's declared depth.
 fn depth_of(container: &Container<'_>) -> GrayDepth {
@@ -354,8 +370,7 @@ pub(crate) fn gray_report_lines(
     records: &GroupRecords<'_>,
     c: &Container<'_>,
     float: Option<&Arc<IccProfile>>,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
+    lines: &mut ReportLines,
 ) {
     let canvas = (c.width, c.height);
     let thirty_two = float.is_some();
@@ -364,46 +379,37 @@ pub(crate) fn gray_report_lines(
     } else {
         "a Grayscale document"
     };
-    let mut style = |body: &StyleBody, subject: Subject<'_>, plane: (u32, u32)| match style_refusal(
+    let mut style = |body: &StyleBody, record: Record, plane: (u32, u32)| match style_refusal(
         body, plane, thirty_two,
     ) {
         Some(reason) => word(
-            subject,
+            record,
             &[Note::StyleRefused {
                 document,
                 reason: &reason,
             }],
-            losses,
-            observations,
+            lines,
         ),
         None => word(
-            subject,
+            record,
             &[Note::Style(&gray_body(body, plane, thirty_two))],
-            losses,
-            observations,
+            lines,
         ),
     };
-    for (index, layer) in psd.layers().iter().enumerate() {
+    for index in 0..psd.layers().len() {
         if dropped(psd, records, index, float) {
             continue;
         }
         style(
             &records.layer_styles[index],
-            Subject::Layer {
-                index,
-                name: layer.name(),
-            },
+            Record::Layer(index),
             record_plane(records, index, canvas),
         );
     }
     for index in 0..records.groups.len() {
-        let id = index as u32 + 1;
         style(
             &records.group_styles[index],
-            Subject::Group {
-                id,
-                name: psd.groups()[&id].name(),
-            },
+            Record::Group(index as u32 + 1),
             canvas,
         );
     }
@@ -414,34 +420,39 @@ pub(crate) fn gray_report_lines(
         let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
             .unwrap_or(BlendMode::Normal);
         if blend_refusal(blend, thirty_two).is_some() {
-            losses.push(format!(
-                "Layer {index} (\u{201c}{}\u{201d}) has the blend key {blend:?}, which {document} does not offer; it is imported as Normal.",
-                layer.name()
-            ));
+            lines.loss(
+                Record::Layer(index),
+                format!(
+                    "has the blend key {blend:?}, which {document} does not offer; it is imported as Normal."
+                ),
+            );
         }
     }
     for (index, group) in records.groups.iter().enumerate() {
         let blend = typed_blend(group.blend, true).unwrap_or(BlendMode::Normal);
         if blend_refusal(blend, thirty_two).is_some() {
-            let id = index as u32 + 1;
-            losses.push(format!(
-                "Group {id} (\u{201c}{}\u{201d}) has the blend key {blend:?}, which {document} does not offer; it is imported as Normal.",
-                psd.groups()[&id].name()
-            ));
+            lines.loss(
+                Record::Group(index as u32 + 1),
+                format!(
+                    "has the blend key {blend:?}, which {document} does not offer; it is imported as Normal."
+                ),
+            );
         }
     }
 }
 
 /// The file-level gray lines (`psd_import::report`): the gray open's own
 /// observation (at 32 bits, for a linear twin [`gray_policy`] relabels, the
-/// relabel in its place), an untagged file's working-Gray observation (the
-/// report takes no working Gray, so it names none), the merged transparency
-/// when the saved composite opens and its merged alpha holds a sample below
-/// full (`translucent_composite`), the saved channels and the colour
-/// samplers.
+/// relabel in its place; none for a Duotone file, `duotone`, whose report
+/// says what it opens as itself), an untagged file's working-Gray
+/// observation (the report takes no working Gray, so it names none), the
+/// merged transparency when the saved composite opens and its merged alpha
+/// holds a sample below full (`translucent_composite`), the saved channels
+/// and the colour samplers.
 pub(crate) fn gray_file_lines(
     c: &Container<'_>,
     policy: Option<&(GrayPolicy, Option<String>)>,
+    duotone: bool,
     translucent_composite: bool,
     losses: &mut Vec<String>,
     observations: &mut Vec<String>,
@@ -455,11 +466,14 @@ pub(crate) fn gray_file_lines(
     };
     match relabelled {
         Some((file, builtin)) => {
-            observations.push("This file opens as a Grayscale document, keeping its own gray values and declared depth, with either choice.".into());
+            if !duotone {
+                observations.push("This file opens as a Grayscale document, keeping its own gray values and declared depth, with either choice.".into());
+            }
             observations.push(format!(
                 "The embedded profile \u{201c}{file}\u{201d} is the linear (gamma 1.0) twin of {builtin} that a 32-bit PSD carries; the document takes {builtin}, and its float samples are unchanged."
             ));
         }
+        None if duotone => {}
         None => observations.push("This file opens as a Grayscale document, keeping its own gray values, declared depth and embedded Gray profile, with either choice.".into()),
     }
     if let Some((_, Some(_))) = policy {

@@ -569,7 +569,9 @@ fn the_overlay_blend_if_and_levels_hypotheses_as_measured() {
         .unwrap()
         .iter()
         .filter_map(Value::as_str)
-        .find(|o| o.contains("(\u{201c}Overlay\u{201d}) has Photoshop layer effects ("))
+        .find(|o| {
+            o.starts_with("\u{201c}Overlay\u{201d} ") && o.contains("has Photoshop layer effects (")
+        })
         .unwrap_or_else(|| panic!("{notice}"))
         .to_string();
     assert!(carried.contains("Color Overlay"), "{carried}");

@@ -806,7 +806,7 @@ fn a_files_mix_of_operation_words_imports_as_operations() {
 // ------------------------------------------- a `vmsk` that is not carried --
 
 /// The report's sentence for a record whose mask the layered import drops.
-pub const DROPPED: &str = "(“Duplicate”) has a raster mask channel or advanced mask metadata; layered import drops it: vector, real-user (-3), or advanced mask behavior is unsupported.";
+pub const DROPPED: &str = "“Duplicate” has a raster mask channel or advanced mask metadata; layered import drops it: vector, real-user (-3), or advanced mask behavior is unsupported.";
 
 /// One 26-byte path record: the selector, then `body`, zero-padded.
 fn path_record(selector: u16, body: &[u8]) -> Vec<u8> {

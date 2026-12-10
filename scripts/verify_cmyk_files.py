@@ -365,13 +365,20 @@ def main():
         assert is_cmyk(call, ps)
         assert len(call('get_document', document_id=ps)['layers']) == 6
         losses = '\n'.join(report['verified_losses'])
-        for line in ['(“Type”) has text/type metadata', '(“Smart”) has placed/smart-object',
-                     '(“Shape”) has vector stroke/origination metadata',
-                     '2 colour samplers are not imported into a CMYK document.']:
-            assert line in losses, (line, losses)
+
+        def bullet(items, name):
+            """The item about the layer `name`: a record has one bullet per list."""
+            return next((item for item in items if item.startswith(f'“{name}” ')), '')
+
+        for name, line in [('Type', 'has text/type metadata'),
+                           ('Smart', 'has placed/smart-object'),
+                           ('Shape', 'has vector stroke/origination metadata')]:
+            assert line in bullet(report['verified_losses'], name), (name, line, losses)
+        assert '2 colour samplers are not imported into a CMYK document.' in losses, losses
         observations = '\n'.join(report['observations'])
-        assert '(“Shadow”) has Photoshop layer effects (Drop Shadow' in observations, observations
-        assert 'and Blend If ranges on gray); layered import carries them' in observations, \
+        shadow = bullet(report['observations'], 'Shadow')
+        assert 'has Photoshop layer effects (Drop Shadow' in shadow, observations
+        assert 'and Blend If ranges on gray); layered import carries them' in shadow, \
             observations
         assert 'Blend If' not in losses, losses
         carried = next(l for l in call('get_document', document_id=ps)['layers']

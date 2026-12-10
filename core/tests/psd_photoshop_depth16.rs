@@ -151,12 +151,12 @@ fn the_sixteen_bit_file_reports_the_layered_facts_the_runner_gated() {
 
     let observations = strings(&report, "observations");
     for wanted in [
-        "(\u{201c}Curves\u{201d}) is a Photoshop Curves adjustment layer; layered import carries it",
-        "(\u{201c}Brightness\u{201d}) is a Photoshop Brightness/Contrast adjustment layer; layered import carries it",
-        "(\u{201c}Masked\u{201d}) keeps its mask, with its position",
-        "(\u{201c}Shadowed\u{201d}) has Photoshop layer effects (Drop Shadow",
-        "(\u{201c}Empty\u{201d}) has no pixels; layered import creates it as an empty canvas-sized layer.",
-        "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer",
+        "\u{201c}Curves\u{201d} is a Photoshop Curves adjustment layer; layered import carries it",
+        "\u{201c}Brightness\u{201d} is a Photoshop Brightness/Contrast adjustment layer; layered import carries it",
+        "\u{201c}Masked\u{201d} keeps its mask, with its position",
+        "\u{201c}Shadowed\u{201d} has Photoshop layer effects (Drop Shadow",
+        "\u{201c}Empty\u{201d} has no pixels; layered import creates it as an empty canvas-sized layer.",
+        "\u{201c}Fill\u{201d} is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer",
     ] {
         assert!(
             observations.iter().any(|o| o.contains(wanted)),
@@ -370,7 +370,7 @@ fn the_eight_bit_twin_holds_the_same_stack_in_photoshops_other_forms() {
     let observations = strings(&report, "observations");
     assert!(
         observations.iter().any(|o| o.contains(
-            "(\u{201c}Fill\u{201d}) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
+            "\u{201c}Fill\u{201d} is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
         )),
         "{observations:?}"
     );

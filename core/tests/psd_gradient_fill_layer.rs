@@ -584,7 +584,7 @@ fn an_8_and_16_bit_gradient_fill_layer_round_trips_in_photoshops_gdfl_form() {
     let byte_stop = |i: usize| STOPS[i].1.map(f64::from).to_vec();
     let carried = |report: &Value, form: &str| {
         let observed = report["observations"].to_string();
-        let want = format!("(“Grad”) is a Photoshop Gradient Fill layer {form}");
+        let want = format!("“Grad” is a Photoshop Gradient Fill layer {form}");
         assert!(observed.contains(&want), "{observed}");
         assert_eq!(layer_code(report, "Grad")["key"], "GdFl", "{report}");
         assert!(
@@ -788,7 +788,7 @@ fn a_display_p3_green_band_crosses_as_wide_stops_at_both_depths() {
     std::fs::write(&path, file).unwrap();
     let observed = import_report(&path)["observations"].to_string();
     assert!(
-        observed.contains("(“Band”) is a Photoshop Gradient Fill layer with no pixels; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping. Its stop colours are kept as wide colours."),
+        observed.contains("“Band” is a Photoshop Gradient Fill layer with no pixels; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping. Its stop colours are kept as wide colours."),
         "{observed}"
     );
     let doc = open16(&path);
@@ -941,7 +941,7 @@ fn a_cmyk_gradient_fill_layer_round_trips_its_inks_in_cmyc() {
         let report = import_report(&path);
         let observed = report["observations"].to_string();
         assert!(
-            observed.contains("(“Grad”) is a Photoshop Gradient Fill layer"),
+            observed.contains("“Grad” is a Photoshop Gradient Fill layer"),
             "{observed}"
         );
         assert_eq!(layer_code(&report, "Grad")["key"], "GdFl", "{report}");
@@ -1047,19 +1047,16 @@ fn every_setting_a_gradient_fill_cannot_hold_is_named_as_a_loss() {
         .map(|v| v.as_str().unwrap())
         .collect();
     let observed = report["observations"].to_string();
-    // The report counts layers top first.
-    for (index, (name, _, _, fragment)) in cases.iter().enumerate() {
-        let layer = format!(
-            "Layer {} (“{name}”) is a Photoshop Gradient Fill layer",
-            cases.len() - 1 - index
-        );
+    // The report names each layer alone, as the Layers panel does.
+    for (name, _, _, fragment) in &cases {
+        let layer = format!("“{name}” is a Photoshop Gradient Fill layer");
         assert!(
             observed.contains(&format!("{layer} with no pixels;")),
             "{name}: {observed}"
         );
         let mine: Vec<String> = losses
             .iter()
-            .filter(|l| l.contains(&format!("(“{name}”)")))
+            .filter(|l| l.starts_with(&format!("“{name}” ")))
             .map(|l| l.to_string())
             .collect();
         let want: Vec<String> = fragment
@@ -1136,15 +1133,12 @@ fn a_gdfl_that_does_not_decode_is_omitted_or_stays_a_raster() {
     let losses = import_report(&path)["verified_losses"].to_string();
     for (name, _, reason) in &cases {
         let want =
-            format!("(“{name}”) is a Photoshop Gradient Fill layer with no pixels whose {reason}");
+            format!("“{name}” is a Photoshop Gradient Fill layer with no pixels whose {reason}");
         assert!(losses.contains(&want), "{name}: {losses}");
     }
-    for fragment in [
-        "(“Raster”) has adjustment/fill metadata",
-        "(“Raster”) declares its raster pixels irrelevant",
-    ] {
-        assert!(losses.contains(fragment), "{fragment}: {losses}");
-    }
+    // The raster's two marker losses are its one bullet.
+    let fragment = "“Raster” has adjustment/fill metadata; layered import discards these records without interpreting their settings. It declares its raster pixels irrelevant";
+    assert!(losses.contains(fragment), "{fragment}: {losses}");
     let doc = open8(&path);
     let names: Vec<&str> = doc.layers.iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, ["Base", "Raster"]);
@@ -1179,11 +1173,11 @@ fn a_gdfl_that_does_not_decode_is_omitted_or_stays_a_raster() {
     std::fs::write(&path, cmyk_psd::psd(&spec, &records)).unwrap();
     let losses = import_report(&path)["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Rgb”) is a Photoshop Gradient Fill layer with no pixels whose gradient stop colour is not a CMYK colour; layered import omits it and its mask."),
+        losses.contains("“Rgb” is a Photoshop Gradient Fill layer with no pixels whose gradient stop colour is not a CMYK colour; layered import omits it and its mask."),
         "{losses}"
     );
     assert!(
-        losses.contains("(“Raster”) has adjustment/fill metadata"),
+        losses.contains("“Raster” has adjustment/fill metadata"),
         "{losses}"
     );
     let back = open(&path);
@@ -1227,7 +1221,7 @@ fn a_profile_that_cannot_be_rendered_into_declines_its_gradient_like_its_solid()
         ("Grad", "Gradient Fill layer"),
         ("Solid", "Solid Color Fill layer"),
     ] {
-        let want = format!("(“{name}”) is a Photoshop {kind} with no pixels whose colour cannot be rendered in the file's profile (");
+        let want = format!("“{name}” is a Photoshop {kind} with no pixels whose colour cannot be rendered in the file's profile (");
         assert!(losses.contains(&want), "{name}: {losses}");
     }
     assert_eq!(open8(&path).layers.len(), 1, "both are omitted");
@@ -1428,7 +1422,7 @@ fn photoshops_own_gradient_fill_layers_read_as_their_gradient_within_the_bound()
         } else {
             "with its own pixels marked as a preview"
         };
-        let layer = "(“GF”) is a Photoshop Gradient Fill layer";
+        let layer = "“GF” is a Photoshop Gradient Fill layer";
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!("{layer} {form}")),
@@ -1436,7 +1430,14 @@ fn photoshops_own_gradient_fill_layers_read_as_their_gradient_within_the_bound()
         );
         // Align with Layer is carried: no file names a loss.
         let losses = report["verified_losses"].to_string();
-        assert_eq!(losses.matches("(“GF”)").count(), 0, "{key}: {losses}");
+        assert!(
+            !report["verified_losses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l.as_str().unwrap().starts_with("“GF” ")),
+            "{key}: {losses}"
+        );
         // The file's `Algn` (absent = true) and the box an aligned fill
         // spans: GM8's 40 × 30 mask at (8, 6), else the 64 × 48 canvas.
         let align = theirs.get("Algn").is_none_or(|v| v.1 != 0.0);

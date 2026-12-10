@@ -513,7 +513,7 @@ fn the_levels_overlay_and_blend_if_hypotheses_as_measured() {
         .unwrap()
         .iter()
         .filter_map(Value::as_str)
-        .find(|o| o.contains("(“Overlay”) has Photoshop layer effects ("))
+        .find(|o| o.contains("“Overlay” has Photoshop layer effects ("))
         .unwrap_or_else(|| panic!("{notice}"))
         .to_string();
     assert!(

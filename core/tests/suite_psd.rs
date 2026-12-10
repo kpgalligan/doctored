@@ -139,6 +139,8 @@ mod psd_photoshop_float32_679;
 mod psd_psb;
 #[path = "psd_raster_masks.rs"]
 mod psd_raster_masks;
+#[path = "psd_report_bullets.rs"]
+mod psd_report_bullets;
 #[path = "psd_smart_object_pixels.rs"]
 mod psd_smart_object_pixels;
 #[path = "psd_solid_fill_layer.rs"]

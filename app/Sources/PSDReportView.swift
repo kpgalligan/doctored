@@ -96,6 +96,12 @@ final class PSDReportView: NSView {
         case "cmyk":
             lines.append("This file opens as a CMYK document, keeping its own ink and embedded CMYK "
                 + "profile, with either choice.")
+        case "gray" where report["color_mode"] as? String == "Duotone":
+            // A specification the core cannot read (no `duotone` key) refuses both choices.
+            if report["duotone"] != nil {
+                lines.append("This file opens as a Duotone document, keeping its inks and its own "
+                    + "gray values, with either choice.")
+            }
         case "gray":
             lines.append("This file opens as a Grayscale document, keeping its own gray values, "
                 + "with either choice.")

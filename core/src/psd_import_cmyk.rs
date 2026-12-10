@@ -73,7 +73,7 @@ use crate::psd_group_records::GroupRecords;
 use crate::psd_import16::{emit_typed_tree, layered_counts, typed_blend};
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
-use crate::psd_record_notes::{word, Note, Subject};
+use crate::psd_record_notes::{word, Note, Record, ReportLines};
 
 /// The canvas term of the layered open's plan: the host's display
 /// preparation of the opened document (its view render and display bytes,
@@ -387,34 +387,24 @@ pub(crate) fn cmyk_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
     _container: &Container<'_>,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
+    lines: &mut ReportLines,
 ) {
-    for (index, layer) in psd.layers().iter().enumerate() {
+    for index in 0..psd.layers().len() {
         // An omitted record is not imported at all.
         if records.omitted(index) {
             continue;
         }
         word(
-            Subject::Layer {
-                index,
-                name: layer.name(),
-            },
+            Record::Layer(index),
             &[Note::Style(&records.layer_styles[index])],
-            losses,
-            observations,
+            lines,
         );
     }
     for index in 0..records.groups.len() {
-        let id = index as u32 + 1;
         word(
-            Subject::Group {
-                id,
-                name: psd.groups()[&id].name(),
-            },
+            Record::Group(index as u32 + 1),
             &[Note::Style(&records.group_styles[index])],
-            losses,
-            observations,
+            lines,
         );
     }
 }

@@ -109,7 +109,7 @@ Detail belongs in the source file's own header comment.
 - `psd_patterns.rs` / `psd_pattern_fill.rs` — Pattern Overlay in PSD: the `Patt`/`Pat2` table both ways (CMYK too), `PtFl`'s tiles; `patternFill` with `Angl`; every `fxrp`.
 - `psd_fill_layer.rs` — Pattern, Solid Color, Gradient fill layers `PtFl`/`SoCo`/`GdFl` in PSD both ways, RGB and CMYK: every form read and re-rendered; written in Photoshop's form.
 - `psd_gradient_fill.rs` — every `GdFl` body: decode, named losses, description, render components, export parse, encoded body.
-- `psd_record_notes.rs` — the ONE wording of the PSD import report's per-record sentences in plain words, every importer's; `record_codes`; the merged-transparency note.
+- `psd_record_notes.rs` — the ONE wording and naming of the PSD import report's per-record lines, one bullet per record (`ReportLines`); `record_codes`; the merged-transparency note.
 - `asl.rs` — Photoshop style libraries (`.asl`): the reader (patterns, Lefx via `read_effect_list` leniently, blendOptions, multichannel Blnd as Blend If); `dr_asl_decode`.
 - `asl_write.rs` — the `.asl` writer: Photoshop's record form (uuid `Idnt`, padded lengths), `Lefx` via `effect_items`, full six-key blendOptions, multichannel `Blnd`; `dr_asl_encode`.
 - `psd_contour.rs` — the `ShpC` contour in PSD: presets by Photoshop's `$$$` name, custom `Crv`, and `AntA`/`Inpr`/`useShape`/`antialiasGloss` both ways.

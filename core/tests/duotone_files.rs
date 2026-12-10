@@ -188,6 +188,18 @@ fn length(out: &mut Vec<u8>, value: usize, large: bool) {
 /// A colour-mode-8 PSD (or PSB when `large`) of one opaque gray layer and a
 /// Raw composite, with `mode_data` and `resources` (id, body).
 fn duotone_psd(large: bool, mode_data: &[u8], resources: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    gray_mode_psd(large, mode_data, resources, *b"norm", 8)
+}
+
+/// [`duotone_psd`] with the layer's blend key `blend` and the header's
+/// colour mode `mode` (8 Duotone, 1 Grayscale).
+fn gray_mode_psd(
+    large: bool,
+    mode_data: &[u8],
+    resources: &[(u16, Vec<u8>)],
+    blend: [u8; 4],
+    mode: u16,
+) -> Vec<u8> {
     let pixels = (W * H) as usize;
     let mut out = b"8BPS".to_vec();
     out.extend((if large { 2u16 } else { 1 }).to_be_bytes());
@@ -196,7 +208,7 @@ fn duotone_psd(large: bool, mode_data: &[u8], resources: &[(u16, Vec<u8>)]) -> V
     out.extend(H.to_be_bytes());
     out.extend(W.to_be_bytes());
     out.extend(8u16.to_be_bytes());
-    out.extend(8u16.to_be_bytes());
+    out.extend(mode.to_be_bytes());
     out.extend((mode_data.len() as u32).to_be_bytes());
     out.extend(mode_data);
     let body: Vec<u8> = resources
@@ -220,7 +232,8 @@ fn duotone_psd(large: bool, mode_data: &[u8], resources: &[(u16, Vec<u8>)]) -> V
         info.extend(id.to_be_bytes());
         length(&mut info, data.len(), large);
     }
-    info.extend(b"8BIMnorm");
+    info.extend(b"8BIM");
+    info.extend(blend);
     info.extend([255, 0, 0, 0]);
     let mut extra = 0u32.to_be_bytes().to_vec();
     extra.extend(0u32.to_be_bytes());
@@ -853,6 +866,117 @@ fn photoshops_save_of_a_rasterize_duotone_reads_back() {
             assert_eq!(a, b, "colour-mode byte {i}");
         }
     }
+}
+
+/// The first general limitation of a Duotone file's report.
+const DUOTONE_FIRST_LIMITATION: &str = "A Duotone file opens as a Duotone document whichever choice is made: its inks (their type, names, colours, curves and overprint colours) are kept, and its gray channel keeps its own gray values, declared depth (8 or 16 bits) and embedded Gray profile (an untagged file takes the working Gray).";
+
+/// No string anywhere in `report` names a Grayscale document or layer.
+fn names_no_grayscale_document(what: &str, report: &Value) {
+    let text = report.to_string();
+    for wrong in ["Grayscale document", "Grayscale layer"] {
+        assert!(!text.contains(wrong), "{what} names a {wrong}: {report}");
+    }
+}
+
+fn strings_of(report: &Value, key: &str) -> Vec<String> {
+    report[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{key}: {report}"))
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_duotone_psd_report_names_no_grayscale_document() {
+    let dir = TempDir::new().unwrap();
+    let block = spec(&[warm_black(), rust(rust_curve())], &[]);
+    let hue = write(
+        &dir,
+        "hue.psd",
+        &gray_mode_psd(false, &block, &[], *b"hue ", 8),
+    );
+    let mut readable: Vec<PathBuf> = [
+        "duotone2-blank.psd",
+        "duotone2-overprint.psd",
+        "duotone3-curves.psd",
+    ]
+    .iter()
+    .map(|name| fixtures().join(name))
+    .collect();
+    readable.push(hue.clone());
+    for path in &readable {
+        let what = path.display().to_string();
+        let report = report_of(path);
+        names_no_grayscale_document(&what, &report);
+        assert_eq!(report["color_mode"], "Duotone", "{what}");
+        assert_eq!(
+            report["general_limitations"][0], DUOTONE_FIRST_LIMITATION,
+            "{what}"
+        );
+        let observations = strings_of(&report, "observations");
+        assert!(
+            observations[0].starts_with("This file opens as a Duotone document"),
+            "{what}: {report}"
+        );
+        assert_eq!(
+            observations
+                .iter()
+                .filter(|o| o.starts_with("This file opens as a"))
+                .count(),
+            1,
+            "{what}: {report}"
+        );
+    }
+    let losses = strings_of(&report_of(&hue), "verified_losses");
+    assert!(
+        losses
+            .iter()
+            .any(|l| l.contains("which a Duotone document does not offer")),
+        "{losses:?}"
+    );
+
+    // A specification the core cannot read refuses both choices, and the
+    // report still names the Duotone file it is.
+    let unreadable = write(&dir, "unreadable.psd", &duotone_psd(false, &[1, 2, 3], &[]));
+    let report = report_of(&unreadable);
+    names_no_grayscale_document("unreadable", &report);
+    assert_eq!(report["color_mode"], "Duotone", "{report}");
+    assert_eq!(report["general_limitations"][0], DUOTONE_FIRST_LIMITATION);
+    assert!(report.get("duotone").is_none(), "{report}");
+    assert_eq!(report["layered_available"], false, "{report}");
+    assert!(
+        !strings_of(&report, "observations")
+            .iter()
+            .any(|o| o.starts_with("This file opens as a")),
+        "{report}"
+    );
+
+    // Its Grayscale twin keeps every Grayscale sentence.
+    let gray = write(
+        &dir,
+        "gray.psd",
+        &gray_mode_psd(false, &[], &[], *b"hue ", 1),
+    );
+    let report = report_of(&gray);
+    assert_eq!(report["color_mode"], "Grayscale", "{report}");
+    assert!(report["general_limitations"][0]
+        .as_str()
+        .unwrap()
+        .starts_with("A Grayscale file opens as a Grayscale document"));
+    assert!(
+        strings_of(&report, "observations")
+            .iter()
+            .any(|o| o.starts_with("This file opens as a Grayscale document")),
+        "{report}"
+    );
+    assert!(
+        strings_of(&report, "verified_losses")
+            .iter()
+            .any(|l| l.contains("which a Grayscale document does not offer")),
+        "{report}"
+    );
 }
 
 #[test]

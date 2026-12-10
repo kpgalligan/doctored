@@ -16,7 +16,8 @@ The notice that opening a PSD file puts up, here for a file named rooftops.psd. 
 the title reads Open Photoshop document “rooftops.psd”, and a sentence says Stored Composite keeps the
 file's saved appearance as one raster layer while Import Layers keeps the supported editable layers
 and may change the appearance. A scrolling compatibility report follows: 8-bit RGB · 2048 × 1366
-pixels; Verified losses in this file, with none detected; then Observed in this file, with notes on
-the rectangle layer's Drop Shadow, the Curves layer's mask and the Curves adjustment itself. Below the
+pixels; Verified losses in this file, with none detected; then Observed in this file, one note per
+layer, each layer called by its name as the Layers panel shows it: the rectangle layer's Drop Shadow,
+and the Curves adjustment with its mask in one note. Below the
 report, a closed disclosure triangle labelled General importer limitations holds the importer's
 general limits. The buttons are Open Stored Composite, Import Layers and Cancel.

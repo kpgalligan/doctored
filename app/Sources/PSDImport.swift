@@ -136,8 +136,12 @@ extension ImageDocument {
     }
 
     /// The title of the progress panel a typed PSD open shows, from the report's
-    /// `import_precision`.
+    /// `import_precision`; a Duotone file (`color_mode` "Duotone", stored as gray) is named as
+    /// the Duotone document it opens as.
     static func psdOpeningTitle(_ report: [String: Any]) -> String {
+        if report["color_mode"] as? String == "Duotone" {
+            return "Opening Duotone Photoshop Document"
+        }
         switch report["import_precision"] as? String ?? "rgba8" {
         case "cmyk": return "Opening CMYK Photoshop Document"
         case "rgba32": return "Opening 32-bit Photoshop Document"

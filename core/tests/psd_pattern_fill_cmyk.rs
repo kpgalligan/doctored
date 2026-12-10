@@ -420,7 +420,7 @@ fn a_cmyk_pattern_fill_layer_round_trips_in_photoshops_ptfl_form() {
         let observations = reopened_report["observations"].to_string();
         for name in ["Fill 0", "Fill 1"] {
             assert!(
-                observations.contains(&format!("(“{name}”) is a Photoshop Pattern Fill layer")),
+                observations.contains(&format!("“{name}” is a Photoshop Pattern Fill layer")),
                 "{what}: {observations}"
             );
             assert_eq!(
@@ -483,12 +483,9 @@ fn a_cmyk_ptfl_whose_tile_is_missing_stays_a_raster_with_its_marker_losses() {
         let crafted = dir.path().join(format!("missing{depth}.psd"));
         std::fs::write(&crafted, &bytes).unwrap();
         let losses = import_report(&crafted)["verified_losses"].to_string();
-        for fragment in [
-            "(“Fill 0”) has adjustment/fill metadata",
-            "(“Fill 0”) declares its raster pixels irrelevant",
-        ] {
-            assert!(losses.contains(fragment), "{depth}: {fragment}: {losses}");
-        }
+        // The fill's two marker losses are its one bullet.
+        let fragment = "“Fill 0” has adjustment/fill metadata; layered import discards these records without interpreting their settings. It declares its raster pixels irrelevant";
+        assert!(losses.contains(fragment), "{depth}: {fragment}: {losses}");
         let back = open(&crafted);
         let reopened = unsafe { &*back };
         assert_eq!(
@@ -525,7 +522,7 @@ fn a_pixel_less_cmyk_ptfl_is_carried_or_omitted_with_its_reason() {
         assert!(
             report["observations"]
                 .to_string()
-                .contains("(“Fill 0”) is a Photoshop Pattern Fill layer with no pixels;"),
+                .contains("“Fill 0” is a Photoshop Pattern Fill layer with no pixels;"),
             "{depth}: {}",
             report["observations"]
         );
@@ -559,7 +556,7 @@ fn a_pixel_less_cmyk_ptfl_is_carried_or_omitted_with_its_reason() {
         std::fs::write(&crafted, &bytes).unwrap();
         let losses = import_report(&crafted)["verified_losses"].to_string();
         assert!(
-            losses.contains("(“Fill 0”) is a Photoshop Pattern Fill layer whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
+            losses.contains("“Fill 0” is a Photoshop Pattern Fill layer whose pattern fill names a pattern the file does not carry; layered import omits it and its mask."),
             "{depth}: {losses}"
         );
         let back = open(&crafted);

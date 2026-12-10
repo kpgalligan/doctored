@@ -644,7 +644,7 @@ fn a_32_bit_gradient_fill_record_refuses_the_layered_open_by_name() {
         spliced[word..word + 4].copy_from_slice(&moved.to_be_bytes());
     }
     let path = write(&directory, "gradient32.psd", &spliced);
-    let sentence = "Layer 1 (“Fill”) is a Photoshop Gradient fill layer, which Doctored does not read at 32 bits; open the stored composite.";
+    let sentence = "“Fill” is a Photoshop Gradient fill layer, which Doctored does not read at 32 bits; open the stored composite.";
     let report = import_report(&path);
     assert_eq!(report["layered_available"], false, "{report}");
     assert!(
@@ -701,7 +701,7 @@ fn a_32_bit_invert_adjustment_is_reported_only_as_omitted() {
         .filter_map(Value::as_str)
         .filter(|loss| {
             loss.contains(
-                "Layer 1 (“Fill”) is a Photoshop Invert adjustment layer that a 32-bit float document cannot hold",
+                "“Fill” is a Photoshop Invert adjustment layer that a 32-bit float document cannot hold",
             )
         })
         .collect();
@@ -712,7 +712,58 @@ fn a_32_bit_invert_adjustment_is_reported_only_as_omitted() {
             .unwrap()
             .iter()
             .filter_map(Value::as_str)
-            .any(|o| o.contains("Layer 1 (“Fill”)") && o.contains("layered import carries it")),
+            .any(|o| o.starts_with("“Fill” ") && o.contains("layered import carries it")),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_32_bit_style_the_float_document_refuses_is_reported_only_as_discarded() {
+    // Doctored's own 32-bit PSD with its drop shadow's `BlnM` `Mltp` spliced
+    // to `Scrn` (same length, so no enclosing length moves): Screen is a mode
+    // a float document does not admit, so the open discards the style.
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("rz32.psd");
+    save(&scene(), &path, PSD, LAYERS).unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at: Vec<usize> = (0..bytes.len().saturating_sub(12))
+        .filter(|&i| &bytes[i..i + 4] == b"BlnM" && &bytes[i + 8..i + 12] == b"Mltp")
+        .collect();
+    assert_eq!(at.len(), 1, "one Multiply effect blend");
+    bytes[at[0] + 8..at[0] + 12].copy_from_slice(b"Scrn");
+    let path = write(&directory, "screen32.psd", &bytes);
+    let report = import_report(&path);
+    assert_eq!(report["layered_available"], true, "{report}");
+    let shadowed = report["record_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|code| code.get("effects").is_some())
+        .and_then(|code| code["name"].as_str())
+        .unwrap_or_else(|| panic!("no styled record: {report}"));
+    assert_eq!(shadowed, "L1", "{report}");
+    let name = "\u{201c}L1\u{201d}";
+    let list = |key: &str| -> Vec<String> {
+        report[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
+    assert!(
+        !list("observations")
+            .iter()
+            .any(|o| o.contains(name) && o.contains("carries them as a Doctored layer style")),
+        "{report}"
+    );
+    assert_eq!(
+        list("verified_losses")
+            .iter()
+            .filter(|l| l.contains(name) && l.contains("a 32-bit float document cannot carry"))
+            .count(),
+        1,
         "{report}"
     );
 }

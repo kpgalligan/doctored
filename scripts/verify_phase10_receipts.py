@@ -285,7 +285,7 @@ def adjustment_carry(ctx, ops):
         assert report['import_precision'] == ('rgba8' if depth == 8 else 'rgba16'), report
         for op in ops:
             carried = [line for line in report['observations']
-                       if f'(“{op}”)' in line
+                       if f'“{op}”' in line
                        and 'layered import carries it as a Doctored ' in line
                        and ' adjustment layer' in line]
             assert len(carried) == 1, (op, report['observations'])

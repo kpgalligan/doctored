@@ -417,7 +417,7 @@ fn an_8_and_16_bit_solid_fill_layer_round_trips_in_photoshops_soco_form() {
     for name in ["Fill 0", "Fill 1"] {
         assert!(
             observed.contains(&format!(
-                "(“{name}”) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
+                "“{name}” is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
             )),
             "{observed}"
         );
@@ -616,7 +616,7 @@ fn a_display_p3_green_crosses_as_a_wide_colour_at_both_depths() {
     assert!(
         report["observations"]
             .to_string()
-            .contains("(“Green”) is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping. Its colour lies outside sRGB and is kept as a wide colour."),
+            .contains("“Green” is a Photoshop Solid Color Fill layer with no pixels; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping. Its colour lies outside sRGB and is kept as a wide colour."),
         "{}",
         report["observations"]
     );
@@ -819,7 +819,7 @@ fn a_cmyk_solid_fill_layer_round_trips_its_ink_in_cmyc() {
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(
-                "(“Fill 0”) is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
+                "“Fill 0” is a Photoshop Solid Color Fill layer with its own pixels marked as a preview"
             ),
             "{what}: {observed}"
         );
@@ -896,7 +896,7 @@ fn every_soco_form_is_read_and_named_in_the_report() {
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!(
-                "(“{name}”) is a Photoshop Solid Color Fill layer {clause}"
+                "“{name}” is a Photoshop Solid Color Fill layer {clause}"
             )),
             "{name} {clause}: {observed}"
         );
@@ -967,14 +967,15 @@ fn a_soco_that_does_not_decode_is_omitted_or_stays_a_raster() {
         ("Version", "descriptor version is not 16"),
     ] {
         assert!(
-            losses.contains(&format!("(“{name}”) is a Photoshop Solid Color Fill layer with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.")),
+            losses.contains(&format!("“{name}” is a Photoshop Solid Color Fill layer with no pixels whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.")),
             "{name}: {losses}"
         );
     }
+    // Each record's losses are its one bullet: the raster's two marker
+    // losses, and the shape's dropped mask before its marker.
     for fragment in [
-        "(“Raster”) has adjustment/fill metadata",
-        "(“Raster”) declares its raster pixels irrelevant",
-        "(“Shape”) has adjustment/fill metadata",
+        "“Raster” has adjustment/fill metadata; layered import discards these records without interpreting their settings. It declares its raster pixels irrelevant",
+        "“Shape” has a raster mask channel or advanced mask metadata; layered import drops it: vector, real-user (-3), or advanced mask behavior is unsupported. It has adjustment/fill metadata",
     ] {
         assert!(losses.contains(fragment), "{fragment}: {losses}");
     }
@@ -1029,11 +1030,11 @@ fn a_soco_that_does_not_decode_is_omitted_or_stays_a_raster() {
     std::fs::write(&path, bytes).unwrap();
     let losses = import_report(&path)["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Rgb”) is a Photoshop Solid Color Fill layer with no pixels whose colour is not a CMYK colour; layered import omits it and its mask."),
+        losses.contains("“Rgb” is a Photoshop Solid Color Fill layer with no pixels whose colour is not a CMYK colour; layered import omits it and its mask."),
         "{losses}"
     );
     assert!(
-        losses.contains("(“Raster”) has adjustment/fill metadata"),
+        losses.contains("“Raster” has adjustment/fill metadata"),
         "{losses}"
     );
     let back = open(&path);
@@ -1160,18 +1161,15 @@ fn a_profile_that_cannot_be_rendered_into_declines_its_solids_and_keeps_its_patt
     assert_eq!(report["layered_available"], Value::Bool(true), "{report}");
     let losses = report["verified_losses"].to_string();
     assert!(
-        losses.contains("(“Less”) is a Photoshop Solid Color Fill layer with no pixels whose colour cannot be rendered in the file's profile ("),
+        losses.contains("“Less” is a Photoshop Solid Color Fill layer with no pixels whose colour cannot be rendered in the file's profile ("),
         "{losses}"
     );
-    for fragment in [
-        "(“Raster”) has adjustment/fill metadata",
-        "(“Raster”) declares its raster pixels irrelevant",
-    ] {
-        assert!(losses.contains(fragment), "{fragment}: {losses}");
-    }
+    // The raster's two marker losses are its one bullet.
+    let fragment = "“Raster” has adjustment/fill metadata; layered import discards these records without interpreting their settings. It declares its raster pixels irrelevant";
+    assert!(losses.contains(fragment), "{fragment}: {losses}");
     assert!(
         report["observations"].to_string().contains(
-            "(“Pattern”) is a Photoshop Pattern Fill layer with its own pixels marked as a preview"
+            "“Pattern” is a Photoshop Pattern Fill layer with its own pixels marked as a preview"
         ),
         "{}",
         report["observations"]
@@ -1308,7 +1306,7 @@ fn photoshops_own_solid_fill_layers_read_as_their_colour_within_the_bound() {
         let observed = report["observations"].to_string();
         assert!(
             observed.contains(&format!(
-                "(“SF”) is a Photoshop Solid Color Fill layer {form}"
+                "“SF” is a Photoshop Solid Color Fill layer {form}"
             )),
             "{key}: {observed}"
         );

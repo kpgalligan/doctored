@@ -88,7 +88,7 @@ def check_report(name, expected, report):
     assert len(losses) == len(expected['loss_fragments']), (name, losses)
     for fragment in expected['loss_fragments']:
         assert any(fragment in text for text in losses), (name, losses, fragment)
-    assert all(text.startswith('Layer 0 (“Duplicate”) ') for text in losses), (name, losses)
+    assert all(text.startswith('“Duplicate” ') for text in losses), (name, losses)
     for fragment in expected['observation_fragments']:
         assert any(fragment in text for text in observations), (name, observations, fragment)
     if name in QUIET:

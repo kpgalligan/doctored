@@ -82,7 +82,7 @@ use crate::psd_import16::{
 use crate::psd_import_gray::record_plane;
 use crate::psd_layer_effects::{Carried, StyleBody};
 use crate::psd_layer_pixels::LayerPixels;
-use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
+use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
 /// The saved-composite choice of a Lab file, as the report notes it.
@@ -350,50 +350,35 @@ pub(crate) fn lab_report_lines(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
     c: &Container<'_>,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
+    lines: &mut ReportLines,
 ) {
     let canvas = (c.width, c.height);
-    let mut style = |body: &StyleBody, subject: Subject<'_>, plane: (u32, u32)| match style_refusal(
-        body, plane,
-    ) {
-        Some(reason) => word(
-            subject,
-            &[Note::StyleRefused {
-                document: "a Lab Color document",
-                reason: &reason,
-            }],
-            losses,
-            observations,
-        ),
-        None => word(
-            subject,
-            &[Note::Style(&lab_body(body, plane))],
-            losses,
-            observations,
-        ),
-    };
-    for (index, layer) in psd.layers().iter().enumerate() {
+    let mut style =
+        |body: &StyleBody, record: Record, plane: (u32, u32)| match style_refusal(body, plane) {
+            Some(reason) => word(
+                record,
+                &[Note::StyleRefused {
+                    document: "a Lab Color document",
+                    reason: &reason,
+                }],
+                lines,
+            ),
+            None => word(record, &[Note::Style(&lab_body(body, plane))], lines),
+        };
+    for index in 0..psd.layers().len() {
         if dropped(psd, records, index) {
             continue;
         }
         style(
             &records.layer_styles[index],
-            Subject::Layer {
-                index,
-                name: layer.name(),
-            },
+            Record::Layer(index),
             record_plane(records, index, canvas),
         );
     }
     for index in 0..records.groups.len() {
-        let id = index as u32 + 1;
         style(
             &records.group_styles[index],
-            Subject::Group {
-                id,
-                name: psd.groups()[&id].name(),
-            },
+            Record::Group(index as u32 + 1),
             canvas,
         );
     }
@@ -404,20 +389,19 @@ pub(crate) fn lab_report_lines(
         let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
             .unwrap_or(BlendMode::Normal);
         if let Some(reason) = blend_refusal(blend) {
-            losses.push(format!(
-                "Layer {index} (\u{201c}{}\u{201d}) has the blend key {blend:?} ({reason}); it is imported as Normal.",
-                layer.name()
-            ));
+            lines.loss(
+                Record::Layer(index),
+                format!("has the blend key {blend:?} ({reason}); it is imported as Normal."),
+            );
         }
     }
     for (index, group) in records.groups.iter().enumerate() {
         let blend = typed_blend(group.blend, true).unwrap_or(BlendMode::Normal);
         if let Some(reason) = blend_refusal(blend) {
-            let id = index as u32 + 1;
-            losses.push(format!(
-                "Group {id} (\u{201c}{}\u{201d}) has the blend key {blend:?} ({reason}); it is imported as Normal.",
-                psd.groups()[&id].name()
-            ));
+            lines.loss(
+                Record::Group(index as u32 + 1),
+                format!("has the blend key {blend:?} ({reason}); it is imported as Normal."),
+            );
         }
     }
 }

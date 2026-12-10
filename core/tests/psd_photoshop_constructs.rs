@@ -158,7 +158,7 @@ fn the_photoshop_blend_if_file_imports_with_every_authored_ramp() {
         );
         assert!(
             observations.iter().any(|o| o.contains(&format!(
-                "(“{}”) has Photoshop layer effects (Drop Shadow, Outer Glow, Stroke, Gradient Overlay, Color Overlay, Satin, Inner Glow, Inner Shadow, Bevel & Emboss and Blend If ranges on {}); layered import carries them as a Doctored layer style.",
+                "“{}” has Photoshop layer effects (Drop Shadow, Outer Glow, Stroke, Gradient Overlay, Color Overlay, Satin, Inner Glow, Inner Shadow, Bevel & Emboss and Blend If ranges on {}); layered import carries them as a Doctored layer style.",
                 wanted.name, wanted.channel
             ))),
             "the {} carry sentence: {observations:?}",
@@ -252,7 +252,7 @@ fn the_photoshop_mask_file_imports_with_every_authored_placement() {
         assert!(!layer.mask_properties.linked, "{}", wanted.name);
         assert!(
             observations.iter().any(|o| o.contains(&format!(
-                "(“{}”) keeps its mask, with its position, enabled state and the value outside its edges.",
+                "“{}” keeps its mask, with its position, enabled state and the value outside its edges.",
                 wanted.name
             ))),
             "the {} placement sentence: {observations:?}",

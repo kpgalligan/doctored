@@ -68,7 +68,10 @@ refused in Duotone, from the UI, over MCP and in Actions. No refusal or catalog 
   byte. The block lives in memory only: `.doctored` keeps the inks. A layered TIFF refuses. Since spot channels
   1b-2 ([spot-channels.md](spot-channels.md)), a 16-bit document's PSD/PSB is written at 8 bits from its Image ▸ Mode ▸ 8 Bits/Channel copy (the inks
   kept, the document unchanged; one loss line, the report's depth 8), because Photoshop, the compatibility target, opened no 16-bit Duotone
-  file.
+  file. The import report (`inspect_psd`, the open notice) names the Duotone document the file opens as, whether or not its
+  specification reads: `color_mode` "Duotone", its own first general limitation (`psd_import_gray::DUOTONE_FIRST_LIMITATION`) and every
+  Gray sentence that names a Grayscale document or layer reworded (`duotone_worded`, the core twin of `DuotoneDocument.reworded`); a readable
+  one adds the inks line and `duotone`, and the notice's line and progress title say Duotone.
 - **`.ado`.** A Duotone Options file is the same specification (the sheet's Load…/Save…, `set_duotone path`,
   `get_duotone path overwrite`). No Pantone or licensed library ships.
 - **`.doctored`** (legacy `.rz` still read). Word 109 in the CMYK slot; `GRAY` then `DUOT` where the CMYK table goes (`duotone_native`). Float

@@ -24,7 +24,7 @@ use crate::psd_group_records::GroupRecords;
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
 use crate::psd_raster_masks::MaskBudget;
-use crate::psd_record_notes::{word, Note, Subject};
+use crate::psd_record_notes::{word, Note, Record, ReportLines};
 use crate::style::LayerStyle;
 use crate::style_cache::RenderCache;
 
@@ -98,34 +98,35 @@ pub(crate) fn with_carried_style(
     built.with_layer_style(Some(&style), canvas)
 }
 
-/// The losses a 16-bit layered import adds to the shared report: an
-/// unrepresentable blend key, and a carried layer style the typed model
-/// cannot hold. Clipping is retained on rasters and folders at both depths.
+/// The lines a 16-bit layered import adds to the shared report: each kept
+/// record's layer style, carried or (when the typed model cannot hold it)
+/// discarded, and an unrepresentable blend key. Clipping is retained on
+/// rasters and folders at both depths.
 pub(crate) fn typed_losses(
     psd: &psd::Psd,
     records: &GroupRecords<'_>,
     container: &Container<'_>,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
+    lines: &mut ReportLines,
 ) {
     let canvas = (container.width, container.height);
-    let mut check = |body: &StyleBody, subject: Subject<'_>, plane: (u32, u32)| {
-        let StyleBody::Carried(carried) = body else {
-            return;
+    let mut style = |body: &StyleBody, record: Record, plane: (u32, u32)| {
+        let refusal = match body {
+            StyleBody::Carried(carried) => typed_style_refusal(&carried.style, plane),
+            _ => None,
         };
-        if let Some(reason) = typed_style_refusal(&carried.style, plane) {
-            word(
-                subject,
+        match refusal {
+            Some(reason) => word(
+                record,
                 &[Note::StyleRefused {
                     document: "a 16-bit document",
                     reason: &reason,
                 }],
-                losses,
-                observations,
-            );
+                lines,
+            ),
+            None => word(record, &[Note::Style(body)], lines),
         }
     };
-    for (index, layer) in psd.layers().iter().enumerate() {
+    for index in 0..psd.layers().len() {
         if records.omitted(index) {
             continue;
         }
@@ -136,30 +137,18 @@ pub(crate) fn typed_losses(
         } else {
             style_plane(Some(&records.layers[index]), canvas)
         };
-        check(
-            &records.layer_styles[index],
-            Subject::Layer {
-                index,
-                name: layer.name(),
-            },
-            plane,
-        );
+        style(&records.layer_styles[index], Record::Layer(index), plane);
     }
     // A group of either kind carries one (a Pass Through one composited
     // isolated).
     for index in 0..records.groups.len() {
-        let id = index as u32 + 1;
-        check(
+        style(
             &records.group_styles[index],
-            Subject::Group {
-                id,
-                name: psd.groups()[&id].name(),
-            },
+            Record::Group(index as u32 + 1),
             canvas,
         );
     }
     for (index, layer) in psd.layers().iter().enumerate() {
-        let name = layer.name();
         // An omitted adjustment/fill record is not imported at all, so it has
         // no clipping or blend key left to lose.
         if records.omitted(index) {
@@ -167,23 +156,28 @@ pub(crate) fn typed_losses(
         }
         let blend = crate::psd::map_psd_blend(layer.blend_mode() as i32);
         if typed_blend(blend, false).is_none() {
-            losses.push(format!(
-                "Layer {index} (“{name}”) has the blend key {blend:?}, which a 16-bit document cannot represent; it is imported as Normal."
-            ));
+            lines.loss(
+                Record::Layer(index),
+                format!(
+                    "has the blend key {blend:?}, which a 16-bit document cannot represent; it is imported as Normal."
+                ),
+            );
         }
     }
     for (index, group) in records.groups.iter().enumerate() {
-        let id = index as u32 + 1;
-        let name = psd.groups()[&id].name();
         if typed_blend(group.blend, true).is_none() {
-            losses.push(format!(
-                "Group {id} (“{name}”) has the blend key {:?}, which a 16-bit document cannot represent; it is imported as Normal.",
-                group.blend
-            ));
+            lines.loss(
+                Record::Group(index as u32 + 1),
+                format!(
+                    "has the blend key {:?}, which a 16-bit document cannot represent; it is imported as Normal.",
+                    group.blend
+                ),
+            );
         }
     }
-    observations
-        .push("This file opens as a 16-bit document, including through Import Layers.".into());
+    lines.file_observation(
+        "This file opens as a 16-bit document, including through Import Layers.".into(),
+    );
 }
 
 /// What a typed layered import of these records retains and decodes, counted

@@ -856,6 +856,8 @@ do {
         ("view wash items validate", verifyViewWashItemsValidate),
         // The PSD open notice's per-file lines and its general-limits disclosure (psd_notice_disclosure.swift).
         ("psd notice disclosure", verifyPSDNoticeDisclosure),
+        // A Duotone PSD's notice and title name a Duotone document (duotone_psd_notice.swift).
+        ("duotone psd notice", verifyDuotonePSDNotice),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

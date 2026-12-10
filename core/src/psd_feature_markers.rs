@@ -243,7 +243,12 @@ impl FeatureMarkers {
         }
     }
 
-    pub fn report(self, target: &str, losses: &mut Vec<String>, observations: &mut Vec<String>) {
+    /// The record's `(losses, observations)` as predicates, each the words
+    /// after the record's name in the report (`psd_record_notes::ReportLines`)
+    /// with its full stop.
+    pub(crate) fn predicates(self) -> (Vec<String>, Vec<String>) {
+        let mut losses = Vec::new();
+        let mut observations = Vec::new();
         for (marker, text) in [
             (EFFECTS, "has layer-style metadata; layered import discards these records without interpreting whether effects are active"),
             (ADJUSTMENT, "has adjustment/fill metadata; layered import discards these records without interpreting their settings"),
@@ -256,7 +261,7 @@ impl FeatureMarkers {
             (IRRELEVANT_PIXELS, "declares its raster pixels irrelevant to document appearance; layered import retains the available pixels without interpreting the alternative appearance semantics"),
         ] {
             if self.losses & marker != 0 {
-                losses.push(format!("{target} {text}."));
+                losses.push(format!("{text}."));
             }
         }
         for (marker, text) in [
@@ -271,7 +276,7 @@ impl FeatureMarkers {
             // Conflicting duplicate simple fields must not produce a benign
             // default observation alongside a discarded-setting disclosure.
             if self.observations & marker != 0 && self.losses & marker == 0 {
-                observations.push(format!("{target} {text}."));
+                observations.push(format!("{text}."));
             }
         }
         // E9: a carried `infx` withdrew the shared sentence above, so a
@@ -279,7 +284,8 @@ impl FeatureMarkers {
         // While the shared sentence stands it already covers this key, and
         // the two must never claim the same block twice.
         if self.observations & CLBL != 0 && self.observations & BLEND_OPTIONS == 0 {
-            observations.push(format!("{target} has additional clipping blending metadata (clbl); its payload is not interpreted or retained, and its presence alone does not establish an active effect."));
+            observations.push("has additional clipping blending metadata (clbl); its payload is not interpreted or retained, and its presence alone does not establish an active effect.".into());
         }
+        (losses, observations)
     }
 }

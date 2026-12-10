@@ -9,7 +9,10 @@
 //! Reports separate parser-observed losses from general importer limitations;
 //! the bounded folder-record walk adds verified group properties and losses.
 //! Each record's sentences are worded by `psd_record_notes` in plain words,
-//! and the record codes they no longer name are the report's `record_codes`.
+//! every line of the walk and the importers goes into one
+//! `psd_record_notes::ReportLines`, which names each record as the Layers
+//! panel does and gives it one bullet per list, and the record codes the
+//! sentences no longer name are the report's `record_codes`.
 //! The saved-composite transparency note is added only when the decoded
 //! merged alpha holds a sample below full.
 //!
@@ -54,9 +57,13 @@
 //!
 //! A Duotone file (colour mode 8) at 8 or 16 bits (#1 Duotone phase 1b)
 //! reports as the Gray file it stores (`Container::duotone_gray`,
-//! `import_precision` `"gray"`) with `"color_mode"` `"Duotone"`, a first
-//! observation naming the inks and `"duotone"` the normalized options; a
-//! specification `duotone_ado` cannot read refuses both choices.
+//! `import_precision` `"gray"`) under its own name: `"color_mode"`
+//! `"Duotone"`, `psd_import_gray::DUOTONE_FIRST_LIMITATION` first among the
+//! general limitations, and every sentence that names a Grayscale document or
+//! layer reworded (`psd_import_gray::duotone_worded`), whether or not its
+//! specification reads. A readable one adds a first observation naming the
+//! inks and `"duotone"` the normalized options; a specification
+//! `duotone_ado` cannot read refuses both choices.
 
 use std::hash::{Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -70,7 +77,7 @@ use crate::job_control::JobContext;
 use crate::psd_adjustment::AdjustmentBody;
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
-use crate::psd_record_notes::{word, Note, Subject, MERGED_TRANSPARENCY};
+use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 
 const GENERAL_LIMITATIONS: &[&str] = &[
     "Layer styles arrive as Photoshop layer effects (lfx2, lfxs on a group, or lmfx for stacked instances: up to 10 each of Drop Shadow, Inner Shadow, Stroke, Color Overlay and Gradient Overlay), fill opacity (iOpa) and Blend If blending ranges, and are carried as one Doctored layer style whose parameters are mapped onto Doctored's own renderer; a Pattern Overlay (patternFill) and a Stroke filled with a pattern (FrFX PntT Ptrn) arrive with their pattern from the file's Patt table (8- or 16-bit RGB or Gray tiles up to 512 px); contours with their Anti-aliased (TrnS, MpgS), the glows' Range and the bevel's Contour sub-panel are carried too, and so is the shadows' and glows' Noise (Nose), the glows' gradient fill and Jitter (Grad, ShdN) and the bevel's Texture (useTexture, with its pattern from the same table); legacy effects (lrFX) and the glows' technique are not imported, and an effect Doctored cannot render is discarded with its reason. Text/shape descriptions, smart objects and other live Photoshop constructs are not imported as editable state. Photoshop Invert, Threshold, Posterize, Levels, Curves, Color Balance, Hue/Saturation, Photo Filter, Exposure, Vibrance, Black & White, Channel Mixer, Selective Color and Brightness/Contrast adjustment layers are carried as Doctored adjustment layers with their parameters mapped onto Doctored's own arithmetic, so their appearance can differ from Photoshop's; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted from Import Layers, reported per record; the stored composite keeps their appearance. Knockout (knko: shallow or deep) and Blend Interior Effects as Group (infx) are carried on that same layer style at both depths; clbl is not interpreted.",
@@ -383,10 +390,15 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     if let Some(Ok((psd, records))) = parsed.as_ref() {
         layer_count = Some(psd.layers().len());
         group_count = Some(psd.groups().len());
-        // The RGB report words each record's style here; a CMYK, gray or Lab
-        // file's styles are worded by its own lines (`cmyk_report_lines`,
-        // `gray_report_lines`, `lab_report_lines`).
-        let styled = !cmyk && !gray && !lab;
+        // Every line of the walk and the importers' lines, named and joined
+        // per record by `finish` (`psd_record_notes`).
+        let mut lines = ReportLines::default();
+        // The 8-bit RGB report words each record's style here; a 16- or
+        // 32-bit RGB file's styles are worded by its typed lines
+        // (`typed_losses`, `float_report_lines`, which know which the typed
+        // document refuses), and a CMYK, gray or Lab file's by its own lines
+        // (`cmyk_report_lines`, `gray_report_lines`, `lab_report_lines`).
+        let styled = container.color == 3 && container.depth == 8;
         // A 32-bit file's document profile, for the float rules' adjustment
         // refusal: the file's profile (or sRGB) as the open relabels it, the
         // same fallback `float_report_lines` takes below.
@@ -401,11 +413,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         });
         for (index, layer) in psd.layers().iter().enumerate() {
             let raw = &records.layers[index];
-            let subject = Subject::Layer {
-                index,
-                name: layer.name(),
-            };
-            records.layer_features[index].report(&subject.label(), &mut losses, &mut observations);
+            let record = Record::Layer(index);
             if let Some(carried) = records.carried(index) {
                 // An adjustment the document's table refuses is omitted by its
                 // open: a gray file's the Gray table refuses (#1 phase 3a), a
@@ -427,14 +435,13 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 };
                 if let Some((document, reason)) = refusal {
                     word(
-                        subject,
+                        record,
                         &[Note::AdjustmentRefused {
                             kind: carried.kind,
                             document,
                             reason: &reason,
                         }],
-                        &mut losses,
-                        &mut observations,
+                        &mut lines,
                     );
                     continue;
                 }
@@ -442,11 +449,12 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 // so the outside-canvas observation cannot apply to it. Its
                 // effects, Fill and Blend If ride along as the adjustment
                 // layer's style, reported as a raster's are.
-                let mut notes = vec![Note::Mask(records.masks[index]), Note::Adjustment(carried)];
+                let mut notes = vec![Note::Adjustment(carried)];
                 if styled {
                     notes.push(Note::Style(&records.layer_styles[index]));
                 }
-                word(subject, &notes, &mut losses, &mut observations);
+                notes.push(Note::Mask(records.masks[index]));
+                word(record, &notes, &mut lines);
                 continue;
             }
             if let Some(fill) = records.fill(index) {
@@ -461,24 +469,24 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 };
                 if let Some(document) = refused {
                     word(
-                        subject,
+                        record,
                         &[Note::FillRefused {
                             kind: fill.kind_name(),
                             document,
                         }],
-                        &mut losses,
-                        &mut observations,
+                        &mut lines,
                     );
                     continue;
                 }
                 // Carried at the origin as a canvas-sized pattern, solid color
                 // or gradient fill layer (`psd_fill_layer`), as
                 // an adjustment is, in whichever form the record took.
-                let mut notes = vec![Note::Mask(records.masks[index]), Note::Fill(fill)];
+                let mut notes = vec![Note::Fill(fill)];
                 if styled {
                     notes.push(Note::Style(&records.layer_styles[index]));
                 }
-                word(subject, &notes, &mut losses, &mut observations);
+                notes.push(Note::Mask(records.masks[index]));
+                word(record, &notes, &mut lines);
                 continue;
             }
             if records.omitted(index) {
@@ -495,7 +503,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                     }
                     _ => Note::UnknownRecord,
                 };
-                word(subject, &[note], &mut losses, &mut observations);
+                word(record, &[note], &mut lines);
                 continue;
             }
             let mut notes = Vec::new();
@@ -503,11 +511,15 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 notes.push(Note::Style(&records.layer_styles[index]));
             }
             notes.push(Note::Mask(records.masks[index]));
-            word(subject, &notes, &mut losses, &mut observations);
+            word(record, &notes, &mut lines);
             if raw.is_empty() {
                 // Created at the origin, so the outside-canvas observation
                 // below cannot apply to it either.
-                observations.push(format!("Layer {index} (“{}”) has no pixels; layered import creates it as an empty canvas-sized layer.", layer.name()));
+                lines.observation(
+                    record,
+                    "has no pixels; layered import creates it as an empty canvas-sized layer."
+                        .into(),
+                );
                 continue;
             }
             let [top, left, bottom, right] = raw.bounds;
@@ -516,26 +528,25 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 || i64::from(right) > i64::from(container.width)
                 || i64::from(bottom) > i64::from(container.height)
             {
-                observations.push(format!("Layer {index} (“{}”) extends outside the canvas; layered import retains its complete raster rectangle and signed offset.", layer.name()));
+                lines.observation(record, "extends outside the canvas; layered import retains its complete raster rectangle and signed offset.".into());
             }
         }
         if !psd.groups().is_empty() {
-            observations.push(format!("{} layer groups detected. Folder opacity, visibility, open/closed state and recognized blend keys are retained within the supported nesting limit; unsupported group options can still change appearance.", psd.groups().len()));
+            lines.file_observation(format!("{} layer groups detected. Folder opacity, visibility, open/closed state and recognized blend keys are retained within the supported nesting limit; unsupported group options can still change appearance.", psd.groups().len()));
             for (index, group) in records.groups.iter().enumerate() {
-                let id = index as u32 + 1;
-                let name = psd.groups()[&id].name();
-                let subject = Subject::Group { id, name };
-                group
-                    .features
-                    .report(&subject.label(), &mut losses, &mut observations);
+                let record = Record::Group(index as u32 + 1);
                 let mut notes = Vec::new();
                 if styled {
                     notes.push(Note::Style(&records.group_styles[index]));
                 }
                 notes.push(Note::Mask(group.mask));
-                word(subject, &notes, &mut losses, &mut observations);
+                word(record, &notes, &mut lines);
                 if group.scene {
-                    losses.push(format!("Group {id} (“{name}”) has a nonstandard scene subtype; layered import retains only the ordinary folder."));
+                    lines.loss(
+                        record,
+                        "has a nonstandard scene subtype; layered import retains only the ordinary folder."
+                            .into(),
+                    );
                 }
             }
         }
@@ -547,49 +558,26 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
             records.retains_nothing()
         };
         if nothing && !psd.layers().is_empty() {
-            observations.push("Every layer record is an adjustment or fill layer with no pixels; Import Layers opens the stored composite as a single layer.".into());
+            lines.file_observation("Every layer record is an adjustment or fill layer with no pixels; Import Layers opens the stored composite as a single layer.".into());
         }
         if cmyk {
-            crate::psd_import_cmyk::cmyk_report_lines(
-                psd,
-                records,
-                &container,
-                &mut losses,
-                &mut observations,
-            );
+            crate::psd_import_cmyk::cmyk_report_lines(psd, records, &container, &mut lines);
             layered_plan_bytes =
                 crate::psd_import_cmyk::layered_plan(&container, records, bytes.len())
                     .ok()
                     .map(|(retained, scratch)| retained.saturating_add(scratch));
         } else if gray {
             crate::psd_import_gray::gray_report_lines(
-                psd,
-                records,
-                &container,
-                gray_float,
-                &mut losses,
-                &mut observations,
+                psd, records, &container, gray_float, &mut lines,
             );
         } else if lab {
-            crate::psd_import_lab::lab_report_lines(
-                psd,
-                records,
-                &container,
-                &mut losses,
-                &mut observations,
-            );
+            crate::psd_import_lab::lab_report_lines(psd, records, &container, &mut lines);
             layered_plan_bytes =
                 crate::psd_import_lab::layered_plan(&container, records, bytes.len())
                     .ok()
                     .map(|(retained, scratch)| retained.saturating_add(scratch));
         } else if container.depth == 16 {
-            crate::psd_import16::typed_losses(
-                psd,
-                records,
-                &container,
-                &mut losses,
-                &mut observations,
-            );
+            crate::psd_import16::typed_losses(psd, records, &container, &mut lines);
         } else if float {
             let profile = profile
                 .as_ref()
@@ -601,19 +589,43 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 records,
                 &profile,
                 (container.width, container.height),
-                &mut losses,
-                &mut observations,
+                &mut lines,
             );
             float_refusal = crate::psd_import_float::layered_refusal(psd, records);
         }
+        // Each record's metadata markers, after everything else the record's
+        // bullet says, every layer's then every group's.
+        for index in 0..psd.layers().len() {
+            let (marker_losses, marker_observations) = records.layer_features[index].predicates();
+            for predicate in marker_losses {
+                lines.loss(Record::Layer(index), predicate);
+            }
+            for predicate in marker_observations {
+                lines.observation(Record::Layer(index), predicate);
+            }
+        }
+        for (index, group) in records.groups.iter().enumerate() {
+            let record = Record::Group(index as u32 + 1);
+            let (marker_losses, marker_observations) = group.features.predicates();
+            for predicate in marker_losses {
+                lines.loss(record, predicate);
+            }
+            for predicate in marker_observations {
+                lines.observation(record, predicate);
+            }
+        }
         // Layer comps (resource 1065 and each record's `cmls`), which every
         // layered open imports (`psd_comps`).
-        losses.extend(crate::psd_comps::report_losses(&container, records));
-        records.divider_features.report(
-            "PSD bounding-divider metadata",
-            &mut losses,
-            &mut observations,
-        );
+        for loss in crate::psd_comps::report_losses(&container, records) {
+            lines.file_loss(loss);
+        }
+        let (divider_losses, divider_observations) = records.divider_features.predicates();
+        for predicate in divider_losses {
+            lines.file_loss(format!("PSD bounding-divider metadata {predicate}"));
+        }
+        for predicate in divider_observations {
+            lines.file_observation(format!("PSD bounding-divider metadata {predicate}"));
+        }
         // Every group is visited (in id order, so the report is stable): the
         // "deeper than 10" loss once, then one loss per dissolved folder that
         // holds locks, which `PsdTree::emit` adds to each layer it held.
@@ -635,13 +647,13 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
             }
             if !dissolved_any {
                 dissolved_any = true;
-                losses.push("Groups deeper than 10 levels are present; those extra folder rows are dissolved.".into());
+                lines.file_loss("Groups deeper than 10 levels are present; those extra folder rows are dissolved.".into());
             }
             if records.groups[id as usize - 1].features.locks() != 0 {
-                let name = psd.groups()[&id].name();
-                losses.push(format!("Group {id} (“{name}”) is locked and lies beyond the 10-level nesting limit; its folder row is dissolved and its locks are added to each layer it held."));
+                lines.loss(Record::Group(id), "is locked and lies beyond the 10-level nesting limit; its folder row is dissolved and its locks are added to each layer it held.".into());
             }
         }
+        (losses, observations) = lines.finish(psd);
     }
     if cmyk {
         crate::psd_import_cmyk::cmyk_file_lines(
@@ -655,6 +667,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         crate::psd_import_gray::gray_file_lines(
             &container,
             gray_policy.as_ref().and_then(|p| p.as_ref().ok()),
+            duotone.is_some(),
             translucent_composite,
             &mut losses,
             &mut observations,
@@ -754,14 +767,47 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         // Layers against.
         out["layered_plan_bytes"] = json!(layered_plan_bytes);
     }
-    if let Some(Ok(inks)) = &duotone {
+    if let Some(inks) = &duotone {
+        // A Duotone file's report names the Duotone document it opens as,
+        // whether or not its specification reads: its own first limitation,
+        // and every Gray sentence reworded (`duotone_worded`).
         out["color_mode"] = json!("Duotone");
-        out["duotone"] = inks.to_json();
-        if let Some(observations) = out["observations"].as_array_mut() {
-            observations.insert(0, json!(format!(
-                "This file opens as a Duotone document: its {} inks are kept, and its gray channel opens as a Grayscale file's does.",
-                inks.type_name()
-            )));
+        let worded = crate::psd_import_gray::duotone_worded;
+        let mut limits = vec![crate::psd_import_gray::DUOTONE_FIRST_LIMITATION.to_string()];
+        limits.extend(
+            crate::psd_import_gray::GRAY_GENERAL_LIMITATIONS[1..]
+                .iter()
+                .map(|text| worded(text)),
+        );
+        out["general_limitations"] = json!(limits);
+        for key in ["verified_losses", "observations"] {
+            if let Some(items) = out[key].as_array_mut() {
+                for item in items.iter_mut() {
+                    if let Some(text) = item.as_str().map(worded) {
+                        *item = json!(text);
+                    }
+                }
+            }
+        }
+        for key in [
+            "stored_composite_note",
+            "layered_refusal",
+            "stored_composite_refusal",
+        ] {
+            if let Some(text) = out[key].as_str().map(worded) {
+                out[key] = json!(text);
+            }
+        }
+        // Only a readable specification names its inks; an unreadable one
+        // refuses both choices.
+        if let Ok(inks) = inks {
+            out["duotone"] = inks.to_json();
+            if let Some(observations) = out["observations"].as_array_mut() {
+                observations.insert(0, json!(format!(
+                    "This file opens as a Duotone document: its {} inks are kept, and its gray channel opens as a Grayscale file's does.",
+                    inks.type_name()
+                )));
+            }
         }
     }
     Ok(out)

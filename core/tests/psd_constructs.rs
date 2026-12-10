@@ -233,7 +233,7 @@ fn pixel_less_records_are_omitted_created_empty_and_the_clipped_folder_survives(
         assert!(
             losses
                 .iter()
-                .any(|l| l.contains(&format!("(“{name}”) is a Photoshop"))
+                .any(|l| l.contains(&format!("“{name}” is a Photoshop"))
                     && l.contains("with no pixels")
                     && l.contains("layered import omits it and its mask")),
             "the {key} omission: {losses:?}"
@@ -367,7 +367,7 @@ fn the_typed_import_applies_the_same_per_record_rules() {
         assert!(
             losses
                 .iter()
-                .any(|l| l.contains(&format!("(“{name}”) is a Photoshop"))
+                .any(|l| l.contains(&format!("“{name}” is a Photoshop"))
                     && l.contains("with no pixels")),
             "the {key} omission: {losses:?}"
         );
@@ -440,7 +440,7 @@ fn a_file_of_nothing_but_adjustment_records_opens_its_stored_composite() {
     assert_eq!(report["layered_available"], Value::Bool(true));
     assert!(strings(&report, "verified_losses")
         .iter()
-        .any(|l| l.contains("(“Fill”) is a Photoshop") && l.contains("with no pixels")));
+        .any(|l| l.contains("“Fill” is a Photoshop") && l.contains("with no pixels")));
     assert_eq!(
         common::psd_photoshop::layer_code(&report, "Fill")["key"],
         "SoCo"
@@ -479,7 +479,7 @@ fn a_file_of_nothing_but_adjustment_records_opens_its_stored_composite() {
     assert_eq!(report["layered_available"], Value::Bool(true));
     assert!(strings(&report, "verified_losses")
         .iter()
-        .any(|l| l.contains("(“Fill”) is a Photoshop") && l.contains("with no pixels")));
+        .any(|l| l.contains("“Fill” is a Photoshop") && l.contains("with no pixels")));
     assert_eq!(
         common::psd_photoshop::layer_code(&report, "Fill")["key"],
         "SoCo"

@@ -2145,7 +2145,7 @@ def main():
             entry = {'layers': count}
             if name == 'styled8.psd':
                 carried = [o for o in report['observations']
-                           if '(“Overlay”) has Photoshop layer effects (' in o]
+                           if o.startswith('“Overlay” ') and 'has Photoshop layer effects (' in o]
                 assert carried and 'Color Overlay' in carried[0], report['observations']
                 entry['carried'] = carried[0]
             if not name.endswith('.tif'):
@@ -2239,8 +2239,8 @@ def main():
             report, back = reopen(path, 'layers')
             if container == 'psd':
                 assert report['import_precision'] == 'gray', report
-                carried = [o for o in report['observations'] if '(“Styled”) has Photoshop layer '
-                           'effects (' in o]
+                carried = [o for o in report['observations'] if o.startswith('“Styled” ')
+                           and 'has Photoshop layer effects (' in o]
                 assert carried and 'Color Overlay' in carried[0] \
                     and 'Blend If ranges on gray' in carried[0], report['observations']
             assert mode(back) == 'gray' and bits_of(back) == 16, (container, mode(back))
