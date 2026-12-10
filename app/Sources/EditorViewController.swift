@@ -206,7 +206,7 @@ final class EditorViewController: NSViewController {
     var shapeEditSession: ShapeEditSession?
     /// The stacked render of a shape in flight (EditorViewController+Shapes.swift).
     var shapeStack: ArtworkStackPreview?
-    /// The stacked render of a reopened text layer (EditorViewController+TextStack.swift).
+    /// The stacked render of a text session (EditorViewController+TextStack.swift).
     var textStack: ArtworkStackPreview?
 
     // What brush/eraser edit (see PaintTarget), plus the layer it was chosen

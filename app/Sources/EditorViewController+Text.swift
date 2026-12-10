@@ -33,6 +33,11 @@ extension EditorViewController {
         canvas.textSessionDisplayInk = textSessionDisplayInk()
         guard let doc = document?.doc, let idx = topmostTextLayer(at: point, in: doc) else {
             canvas.beginTextSession(at: point, pointText: true)
+            // The new layer previews in its slot above the active one while it is typed
+            // (EditorViewController+TextStack.swift).
+            if let document, let doc = document.doc {
+                beginTextStack(.insert(above: document.activeLayerIndex), in: doc)
+            }
             return
         }
         // A click puts the caret where it landed, so nothing is preselected.
@@ -46,10 +51,13 @@ extension EditorViewController {
         guard !refuseChannelTargetEdit() else { return }
         canvas.textSessionDisplayInk = textSessionDisplayInk()
         canvas.beginTextSession(at: origin, width: width)
+        if let document, let doc = document.doc {
+            beginTextStack(.insert(above: document.activeLayerIndex), in: doc)
+        }
     }
 
     /// A text session closed, committed or cancelled: drops the stacked
-    /// preview a re-edit session put up (its stack and its picture) and the
+    /// preview the session put up (its stack and its picture) and the
     /// bar's baseline (`textStyleAfterOptionsEdit`), and types the next
     /// session with the bar's style rather than the closed layer's.
     func textSessionEnded() {
@@ -146,7 +154,7 @@ extension EditorViewController {
         }
         // The layer previews in its own slot of the stack while it is edited, or the old glyphs
         // ghost behind every edit to the string (EditorViewController+TextStack.swift).
-        beginTextStack(layer: idx, in: doc)
+        beginTextStack(.replace(idx), in: doc)
     }
 
     /// The Text session's preview ink (#1 phase 6b): on a Grayscale document each run is shown
@@ -272,10 +280,10 @@ extension EditorViewController {
             return true
         }
 
-        // The session's numbers in the document's ink.
-        let payload = payload.inInk(doc.artworkInk)
+        // The session's numbers in the document's ink, at the whole-pixel anchor.
+        let built = newTextPayload(payload, origin: origin, in: doc)
+        let (payload, anchor) = (built.payload, built.anchor)
         let name = TextLayer.layerName(for: payload.string)
-        let anchor = DescribedLayer.placementAnchor(origin, transform: .identity)
         let below = document.activeLayerIndex
         let before = document.doc
         // Where the new entry lands is the CORE's answer, the SAME at both
@@ -286,16 +294,37 @@ extension EditorViewController {
         guard let committed = inkedText(payload, in: doc, replacing: nil) else {
             return false
         }
+        // The preview's render in flight leaves before the commit admits, and the stack leaves
+        // the session so the commit's own publication does not rebuild it.
+        let stack = textStack
+        textStack = nil
+        stack?.releaseForCommit()
         document.applyEdit(
             "Add Text Layer", record: .addTextLayer(committed, at: anchor)
         ) {
             try $0.addingArtworkLayer(above: below, .text(committed), anchor: anchor, name: name)
         }
-        guard document.doc !== before else { return false }
+        guard document.doc !== before else {
+            // The session stays open: its stack comes back and asks again for what the release
+            // dropped.
+            textStack = stack
+            pushTextStack()
+            return false
+        }
+        stack?.end()
         // The active layer moves to the new text layer; any mask paint target
         // goes with it.
         setActiveLayer(min(landing, document.doc.layerCount - 1))
         return true
+    }
+
+    /// What a new session's `payload` at `origin` commits: the payload in `doc`'s ink
+    /// (`inInk(doc.artworkInk)`) and its anchor (`DescribedLayer.placementAnchor(origin,
+    /// transform: .identity)`). The commit's builder, and the stacked preview's
+    /// (EditorViewController+TextStack.swift).
+    func newTextPayload(_ payload: TextLayerPayload, origin: CGPoint, in doc: RasterDocument)
+        -> (payload: TextLayerPayload, anchor: CGPoint) {
+        (payload.inInk(doc.artworkInk), DescribedLayer.placementAnchor(origin, transform: .identity))
     }
 
     /// What a re-edit of text layer `idx` commits from the session's `payload` at `origin`: the

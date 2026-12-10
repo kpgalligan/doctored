@@ -21,7 +21,7 @@ import AppKit
 /// The open session's own glyph ink: its layout manager's `drawGlyphs` over the whole glyph range
 /// into a clear RGBA8 bitmap of the text view's size, the pixels with alpha above 0; -1 without a
 /// session.
-private func tspInk(_ canvas: ImageCanvasView) -> Int {
+func tspInk(_ canvas: ImageCanvasView) -> Int {
     guard let view = canvas.activeTextView, let manager = view.layoutManager,
           let container = view.textContainer,
           let space = CGColorSpace(name: CGColorSpace.sRGB) else { return -1 }
@@ -80,7 +80,7 @@ private func tspLayerHidden(_ document: ImageDocument, _ index: Int) -> CGImage?
 }
 
 /// Types `text` at the end of the open session's string.
-private func tspTypeAtEnd(_ canvas: ImageCanvasView, _ text: String) throws {
+func tspTypeAtEnd(_ canvas: ImageCanvasView, _ text: String) throws {
     guard let view = canvas.activeTextView else {
         throw ProbeFailure(description: "no session to type into")
     }
@@ -98,7 +98,7 @@ private func tspMainText(_ document: ImageDocument) throws -> Int {
 
 /// Runs until the open session's editor draws no glyphs (a stacked render landed); the canvas's
 /// picture then.
-private func tspLanded(_ canvas: ImageCanvasView, _ step: String) throws -> CGImage {
+func tspLanded(_ canvas: ImageCanvasView, _ step: String) throws -> CGImage {
     do {
         try pumpUntil({ tspInk(canvas) == 0 }, seconds: 30)
     } catch {

@@ -445,8 +445,9 @@ func verifyTextOneOutline() throws {
 
 /// On a 400 × 300 document at Size 48: (a) a click makes point text that never wraps; (b) a
 /// 3-point slip and (c) a drag under one em are clicks; (d) a drag makes a box of the dragged
-/// width at the press; (e) a double-click on empty canvas keeps its session, and a later click
-/// closes it; (f) reopened point text never wraps; (g) a legacy layer reopens at the legacy width.
+/// width at the press's whole-pixel placement; (e) a double-click on empty canvas keeps its
+/// session, and a later click closes it; (f) reopened point text never wraps; (g) a legacy layer
+/// reopens at the legacy width.
 func verifyTextClickAndDrag() throws {
     let tag = "[text click and drag]"
     var failures: [String] = []
@@ -535,6 +536,7 @@ func verifyTextClickAndDrag() throws {
                 document.close()
             }
             let from = CGPoint(x: 40.5, y: 40.5)
+            let placed = DescribedLayer.placementAnchor(from, transform: .identity)
             try ttbDrag(canvas, from: from, to: CGPoint(x: 240.5, y: 90.5))
             guard let origin = canvas.textSessionOrigin else {
                 throw ProbeFailure(description: "the drag opened no session")
@@ -542,8 +544,9 @@ func verifyTextClickAndDrag() throws {
             let box = try commitTyped(document, canvas, "Hi")
             var width = -1.0
             if case let .width(stored) = box { width = stored }
-            try require(hypot(origin.x - from.x, origin.y - from.y) <= 0.01 && abs(width - 200) <= 0.01,
-                        "the drag opened at \(origin) and committed \(box); want \(from) and a "
+            try require(hypot(origin.x - placed.x, origin.y - placed.y) <= 0.01
+                            && abs(width - 200) <= 0.01,
+                        "the drag opened at \(origin) and committed \(box); want \(placed) and a "
                         + "200 px box")
         }
         check("e") {

@@ -3,12 +3,13 @@ import AppKit
 // `TextSessionHostView` is a flipped canvas subview at the session origin holding the NSTextView at
 // (0, 0), its frame `scale ×` the view's size, its bounds the view's size and its `frameRotation`
 // the angle; `textSessionPresentation` is the ONE placement rule (a transformed layer whose quad
-// overlaps the canvas opens exactly at its anchor, everything else at the upright clamp),
+// overlaps the canvas opens exactly at its anchor, everything else at the upright clamp, a new
+// session's at the whole-pixel anchor its commit takes),
 // point text never wraps (`fitUnwrappedTextSession`), and the commit reads
 // `textSessionOrigin`, never the text view's frame, and `textSessionBox`. A reopening click's
 // caret lands where it was clicked (`placeTextSessionCaret`), a Text-tool drag previews its box
 // (`drawTextBoxDrag`), and an open session is the only outline (`activeLayerBoundsGuide`). While
-// the canvas shows a reopened layer's own render of the session (EditorViewController+TextStack),
+// the canvas shows the session's own render (EditorViewController+TextStack),
 // the editor draws its caret and a faint selection but no glyphs (`textSessionGlyphsHidden`);
 // `textSessionPayload()` is the one payload the commit and that render both read.
 
@@ -46,7 +47,10 @@ extension ImageCanvasView {
     /// untransformed or mirrored layer, a transformed one entirely off the
     /// canvas — opens upright at the original clamp: shifted left so the box
     /// does not overhang the right edge, and for a re-edit (`editing`) also
-    /// clamped vertically.
+    /// clamped vertically. A new session's clamp is then placed at whole
+    /// pixels (`DescribedLayer.placementAnchor`, the anchor its commit takes),
+    /// so its editor sits on the stacked render of that commit
+    /// (EditorViewController+TextStack.swift); a re-edit keeps its exact origin.
     func textSessionPresentation(
         at point: CGPoint, size: CGSize, placement: TextSessionPlacement, editing: Bool
     ) -> (origin: CGPoint, placement: TextSessionPlacement) {
@@ -56,7 +60,11 @@ extension ImageCanvasView {
             return (point, placement)
         }
         let x = max(0, min(point.x, bounds.width - size.width))
-        let y = editing ? max(0, min(point.y, bounds.height - size.height)) : point.y
+        guard editing else {
+            let clamp = CGPoint(x: x, y: point.y)
+            return (DescribedLayer.placementAnchor(clamp, transform: .identity), .identity)
+        }
+        let y = max(0, min(point.y, bounds.height - size.height))
         return (CGPoint(x: x, y: y), .identity)
     }
 

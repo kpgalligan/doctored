@@ -8,7 +8,7 @@ import Foundation
 // `MaskSheetPreview`, `PrecisionProfileEditing`'s preview, the typed Evaluation sheet preview,
 // `PrecisionOpacityDrag`, the Convert to Profile sheet's retained-state preview,
 // `PrecisionAdjustmentSession`'s preview and every stage of a `DocumentPreviewChain` (the
-// `ArtworkStackPreview` of a shape in flight or a reopened text layer, and the fill-layer and
+// `ArtworkStackPreview` of a shape in flight or a text session, and the fill-layer and
 // Edit ▸ Fill… previews, `FillLayerPreview` and `FillPreview`). Use it only when every byte of the
 // reservation is charged by the worker's own stages: bytes held in Swift across stages go in a
 // `PrecisionEditPayload` lease instead (the
@@ -25,9 +25,9 @@ import Foundation
 // A commit releases its own cancelled preview's `SelectionWorkBudget` reservation before admission:
 // byte Free Transform, ⌘T and Move Selected via
 // `TransformMaskPreview.cancelReleasingReservations`, the 16-bit gestures in
-// `PrecisionGeometryGesture.finish`, a shape in flight and a reopened text layer via
-// `ArtworkStackPreview.releaseForCommit` and `end` (the text commit detaches its stack first, so
-// its own publication rebuilds none), and the fill previews' Apply via
+// `PrecisionGeometryGesture.finish`, a shape in flight and a text session via
+// `ArtworkStackPreview.releaseForCommit` and `end` (the text commit, a new layer or a re-edit,
+// detaches its stack first, so its own publication rebuilds none), and the fill previews' Apply via
 // `DocumentPreviewChain.release` — `PreviewRenderer.cancel()` drops a not-yet-run debounced
 // request's closure at once.
 

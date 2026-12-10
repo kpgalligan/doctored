@@ -1824,6 +1824,28 @@ at 0.65; (l) marked text keeps the ink and the layer-hidden picture with no rese
 lands once unmarked; (m) the layer inside a hidden group keeps the ink with no reservation for
 2 s. It restores the text options and shared colours. No window on screen.
 
+"text stacked preview new session" (`text_stack_new_session.swift`) checks a new text session
+previewed in its slot above the active layer (EditorViewController+TextStack.swift), in the same
+four rows, each collecting its failure. On the Text tool at size 40 in opaque red, with an opaque
+rect over the canvas below y 40 and the Background active ("ink" as above; "the document's
+picture" is the probe's own render of the current document): (a) a click at (16.4, 8.6) opens a
+session at (16, 9) with a stack `.insert(above: 0)`, no picture and ink 0; (b) a typed "Wo" shows
+ink over no picture at once and, within 30 s, a landed render with ink 0 that differs from the
+document's picture (c) only inside the editor's glyph bounds outset 4 px and (d) nowhere inside
+the rect inset 2 px; (e) the commit is the new layer 1 under the rect, "Wo" at (16, 9), with no
+stack, equal to the landed picture. (f) A box drag at (16.4, 8.6), 120.5 px wide, opens at
+(16, 9), and "Wo Wo" does as (b)–(e) did, committing a 120.5 px box. Each commit is undone. At
+8 bits only: (g) `commitTextLayer` called with the open session's payload and origin adds one
+layer and leaves no stack; (h) a landed session whose rect is then activated lands, after a typed
+"r", a render above the rect equal to the commit at 2; (i) under Proof Colors a new session shows
+no picture and ink 0, and its typed render equals the commit's proof once it lands; (j) two
+`updateLiveEdit` rect-opacity ticks draw ink over no picture with no reservation, and
+`endLiveEdit` lands a render equal to the commit; (k) marked text keeps ink over no picture with no
+reservation for 2 s and lands once unmarked; (l) a new raster layer grouped alone, the group at
+0.5 and Multiply, the child active: a new session lands a render equal to the commit inside the
+group, and with the group hidden keeps ink with no reservation for 2 s; (m) a cancel leaves no
+stack and no picture. It restores the text options and shared colours. No window on screen.
+
 "fill layer preview" (`fill_layer_preview.swift`) checks the fill-layer dialog's canvas preview
 (FillLayerPreview.swift) at 8 and 16 bits, at 32-bit float and in CMYK 8, each row collecting its
 failure. Layer ▸ New Fill Layer ▸ Gradient… must land a `canvas.previewImage` unlike the
@@ -1947,11 +1969,11 @@ with no `retyped` never writes the value it shows, typed or picked from its quic
 the left of the "n" of "Into the mist" puts the caret at 1, upright, turned 30° at 1.5× and in a
 clamped 120 px box. An open session hides the layer's bounds guide.
 A click makes point text, a 3-point slip or a drag under one em stays a click, a drag makes a box
-of its width at the press, a double-click on empty canvas keeps its session, reopened point text
-never wraps and a legacy layer reopens at `legacyBoxWidth`. Numeric option fields show their
-widest value with its unit (INFO: each tool's hidden option ids at 1280 pt). At 8 and 16 bits the
-options bar's swatch opens the Color Picker sheet, keeps a swatch's alpha (0 commits opaque) and
-hands System Colors… to the swatch's panel.
+of its width at the press's whole-pixel placement, a double-click on empty canvas keeps its
+session, reopened point text never wraps and a legacy layer reopens at `legacyBoxWidth`. Numeric
+option fields show their widest value with its unit (INFO: each tool's hidden option ids at
+1280 pt). At 8 and 16 bits the options bar's swatch opens the Color Picker sheet, keeps a swatch's
+alpha (0 commits opaque) and hands System Colors… to the swatch's panel.
 
 "options bar accessibility", "options bar keyboard", "popup titles fit", "selection bar commands"
 and "options bar at 1280" (`option_access.swift`) build standalone controls over local values,

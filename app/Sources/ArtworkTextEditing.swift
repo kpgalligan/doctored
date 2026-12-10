@@ -13,7 +13,7 @@ final class ArtworkEditingLayoutManager: NSLayoutManager {
     /// The colour a run is SHOWN in (#1 phase 6b: a Grayscale document's gray of it); the
     /// storage, and so the payload, keep the authored colour. Colour glyphs keep their own.
     var displayInk: ((NSColor) -> NSColor)?
-    /// The canvas shows the reopened layer's own render under the editor
+    /// The canvas shows the session's own render under the editor
     /// (EditorViewController+TextStack.swift): the editor draws none of its glyphs (colour runs,
     /// underlines, strikethroughs and attachments with them) and its selection highlight at 35 % of
     /// its alpha, so the rendered glyphs show through it. The caret is the text view's and stays.

@@ -342,9 +342,10 @@ func rotatedTextEditorUI() throws -> [String: Any] {
             // (9) a NEW entry, opened by a text-tool click clear of every text
             // layer (a click makes point text, a 1 px box that grows as it is
             // typed, so the upright clamp does not shift it): its session opens
-            // at the click, and the commit adds one text layer at the
-            // whole-pixel placement of it.
+            // at the click's whole-pixel placement, and the commit adds one text
+            // layer there.
             let fresh = CGPoint(x: 20.25, y: 150.25)
+            let freshPlaced = DescribedLayer.placementAnchor(fresh, transform: .identity)
             guard let beforeFresh = document.doc else {
                 throw DoctoredCoreError(message: "\(label): document missing before the new entry")
             }
@@ -357,9 +358,9 @@ func rotatedTextEditorUI() throws -> [String: Any] {
                 throw DoctoredCoreError(message: "\(label): the click opened no new entry")
             }
             try require(freshView.string.isEmpty && canvas.textSessionHost?.placement == .identity
-                && hypot(freshOrigin.x - fresh.x, freshOrigin.y - fresh.y) <= 0.01,
+                && hypot(freshOrigin.x - freshPlaced.x, freshOrigin.y - freshPlaced.y) <= 0.01,
                 "\(label): the new entry opened at \(freshOrigin) holding "
-                    + "\(freshView.string.debugDescription), want an empty entry at \(fresh)")
+                    + "\(freshView.string.debugDescription), want an empty entry at \(freshPlaced)")
             freshView.insertText("New", replacementRange: NSRange(location: NSNotFound, length: 0))
             pump()
             try require(canvas.commitTextSession(), "\(label): new entry refused")
@@ -369,7 +370,7 @@ func rotatedTextEditorUI() throws -> [String: Any] {
                 throw DoctoredCoreError(message: "\(label): document missing after the new entry")
             }
             let newIdx = document.activeLayerIndex
-            let wantAnchor = DescribedLayer.placementAnchor(fresh, transform: .identity)
+            let wantAnchor = freshPlaced
             try require(entered.layerCount == freshCount + 1
                 && document.history.entries.count == freshSteps + 1
                 && document.history.entries.last?.name == "Add Text Layer"

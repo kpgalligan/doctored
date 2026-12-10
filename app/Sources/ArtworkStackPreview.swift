@@ -1,19 +1,19 @@
 import AppKit
 
-// A described layer in flight — a new shape's drag, a shape layer reopened for editing, or a text
-// layer reopened for editing — previewed as the document its commit would publish: the artwork
-// rendered in its slot of the stack (above the active layer, or in place of the reopened one) with
-// the slot's opacity, blend mode, mask and style, under the layers above it. The render is the
-// commit's own: `nativeArtworkPlan` on main (a text plan's layout and capture with it), its run on
-// the preview worker, then `PreparedDocumentEdit`'s display — the byte render at 8 bits, the typed
-// projection's display at 16 and 32 and in every colour mode that offers the artwork, the ink arm
-// in a CMYK document — drawn in the view the canvas draws (`CanvasDisplayView`, carried in the
-// key): the soft proof under Proof Colors, a float window's exposure or extended range, else the
-// plain display. A caller stands down only while a channel replaces the composite
-// (`ImageCanvasView.stackedRenderStandsDown`); when the view changes, `refreshProofImage` asks
-// each open stack again in the new one (`artworkStacksFollowView`). A picture drawn in a view is
-// not the document's numbers, so the Color Samplers' after column and the clipping overlay stand
-// down for it (`artworkPictureInView`).
+// A described layer in flight — a new shape's drag, a shape layer reopened for editing, a new text
+// session, or a text layer reopened for editing — previewed as the document its commit would
+// publish: the artwork rendered in its slot of the stack (above the active layer, or in place of
+// the reopened one) with the slot's opacity, blend mode, mask and style, under the layers above it.
+// The render is the commit's own: `nativeArtworkPlan` on main (a text plan's layout and capture
+// with it), its run on the preview worker, then `PreparedDocumentEdit`'s display — the byte render
+// at 8 bits, the typed projection's display at 16 and 32 and in every colour mode that offers the
+// artwork, the ink arm in a CMYK document — drawn in the view the canvas draws
+// (`CanvasDisplayView`, carried in the key): the soft proof under Proof Colors, a float window's
+// exposure or extended range, else the plain display. A caller stands down only while a channel
+// replaces the composite (`ImageCanvasView.stackedRenderStandsDown`); when the view changes,
+// `refreshProofImage` asks each open stack again in the new one (`artworkStacksFollowView`). A
+// picture drawn in a view is not the document's numbers, so the Color Samplers' after column and
+// the clipping overlay stand down for it (`artworkPictureInView`).
 //
 // One artwork stage on a `DocumentPreviewChain` (DocumentPreviewChain.swift, which holds the
 // stages' reservation arithmetic), then its display preparation. A landing keeps only its key and
@@ -171,8 +171,8 @@ final class ArtworkStackPreview {
 extension ImageCanvasView {
     /// Whether a stacked render stands down: a channel in place of the composite, which no render
     /// of the stack shows. A proofed, exposed or HDR picture does not: the render is drawn in that
-    /// view (`CanvasDisplayView`). The one test the shape drag (`shapePreviewChanged`) and the
-    /// reopened text layer (`pushTextStack`) read.
+    /// view (`CanvasDisplayView`). The one test the shape drag (`shapePreviewChanged`) and a text
+    /// session, new or reopened (`pushTextStack`), read.
     var stackedRenderStandsDown: Bool {
         channelDisplay?.replacesComposite == true
     }
