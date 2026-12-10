@@ -44,7 +44,8 @@ struct ScopedAnalysisRead {
          preview: Bool = false, coverage: [UInt8]? = nil,
          projection: RasterPrecisionImage? = nil,
          byteProjection: RasterImage? = nil, auto: [String: Any]? = nil,
-         floatBins: FloatHistogramBins = .stops) throws {
+         floatBins: FloatHistogramBins = .stops,
+         file: StaticString = #fileID, line: UInt = #line) throws {
         self.source = source
         self.projection = scope == .composite && source.precision != nil ? projection : nil
         self.byteProjection = scope == .composite && source.precision == nil
@@ -79,7 +80,9 @@ struct ScopedAnalysisRead {
         let coverageBytes = selection == nil && coverage == nil ? 0 : UInt64(source.width * source.height) * 3
         lease = try PrecisionEditPayload.admitted(bytes: coverageBytes + UInt64(data.count) * 2 + 4096)
         if preview {
-            let reserved = try SelectionWorkBudget.reservePreview(bytes: scratchEstimate, outputBytes: 0)
+            // The caller's site, so a leftover reservation names which reader made it.
+            let reserved = try SelectionWorkBudget.reservePreview(
+                bytes: scratchEstimate, outputBytes: 0, file: file, line: line)
             reservation = reserved
             control = reserved.control
         } else {

@@ -330,6 +330,11 @@ final class HistogramLoader {
     private var generation: UInt64 = 0
     private var pendingGeneration: UInt64 = 0
     private var debounce: DispatchWorkItem?
+    /// The request `debounce` will start, held here rather than captured by
+    /// the work item: an executed work item stays in `debounce` until the next
+    /// request, and must not keep a read's closure (and the preview
+    /// reservation it owns) alive past the read (`PreviewRenderer.request`).
+    private var debounced: (() -> HistogramLoadResult)?
 
     private enum HistogramLoadResult {
         case bins(HistogramBins?)
@@ -376,9 +381,12 @@ final class HistogramLoader {
         generation &+= 1
         let requestedGeneration = generation
         debounce?.cancel()
+        debounced = compute
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            self.pending = compute
+            self.debounce = nil
+            self.pending = self.debounced
+            self.debounced = nil
             self.pendingGeneration = requestedGeneration
             self.drain()
         }
@@ -393,6 +401,7 @@ final class HistogramLoader {
         generation &+= 1
         debounce?.cancel()
         debounce = nil
+        debounced = nil
         pending = nil
     }
 
@@ -400,6 +409,7 @@ final class HistogramLoader {
         generation &+= 1
         debounce?.cancel()
         debounce = nil
+        debounced = nil
         pending = nil
         onBins = nil
         onReport = nil

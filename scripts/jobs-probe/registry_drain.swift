@@ -8,7 +8,8 @@ import AppKit
 /// 120 s ceiling only catches reservations that are never released (a slow
 /// drain on a busy machine is not a failure), and the time is printed, not
 /// asserted. Always prints the INFO line; a leftover writes one FAIL line to
-/// stderr and answers false.
+/// stderr, one INFO line per reservation still registered naming the call
+/// site that made it (`SelectionWorkBudget.registeredSites`), and answers false.
 func previewRegistryDrained(after name: String, entry: UInt64) -> Bool {
     let start = Date()
     let deadline = start.addingTimeInterval(120)
@@ -21,5 +22,8 @@ func previewRegistryDrained(after name: String, entry: UInt64) -> Bool {
     guard now > entry else { return true }
     fputs("FAIL [\(name)]: left \(now - entry) B of preview reservations registered in "
           + "SelectionWorkBudget\n", stderr)
+    for (site, bytes) in SelectionWorkBudget.registeredSites {
+        print("INFO: still registered after [\(name)]: \(site) (\(bytes) B)")
+    }
     return false
 }

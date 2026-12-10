@@ -220,7 +220,7 @@ Detail belongs in the source file's own header comment.
 - `TextSessionPlacement.swift` / `ImageCanvasView+TextSession.swift` — the in-place text editor (ONE placement rule), the click's caret, the box drag's preview, one outline while editing.
 - `TextBoxSession.swift` — the Text tool's press: a click is point text (`TextPress.click`), a drag of at least 6 screen points and one em a box of its width.
 - `SubjectSelection.swift` — Vision segmentation behind Select > Select Subject and the Subject tool: `SubjectSelection.mask`, the `SubjectAnalysis` cache and the `SubjectSession` gesture.
-- `SelectionEssentials.swift` / `SelectionStrokeSession.swift` / `SelectionWorkBudget.swift` — captured selection commands, freehand/Quick Selection gestures, worker-held preview reservations.
+- `SelectionEssentials.swift` / `SelectionStrokeSession.swift` / `SelectionWorkBudget.swift` — captured selection commands, freehand/Quick Selection gestures, preview reservations with call sites.
 - `ColorRangeGamut.swift` — Color Range ▸ Out Of Gamut: the proof-setup choice, the captured per-depth input over the gamut warning's codes, `outOfGamutShape`.
 - `Selection.swift` — the shared selection model: `CanvasSelection` (an exact path for geometric shapes, retained byte or u16 coverage otherwise) and `SelectionCombineMode`.
 - `ImageDocument+SelectionHistory.swift` — the selection command boundary menus, gestures and MCP share; transient coverage (Quick Mask too) belongs to the document, never saved to `.doctored`.

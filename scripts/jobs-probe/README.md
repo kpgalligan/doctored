@@ -32,7 +32,12 @@ The ceiling is 120 s and only catches reservations that are never released: how 
 a registry drains depends on the machine's load, so the time is reported, never
 asserted (`core/CLAUDE.md`'s load-robustness rule). A case that
 leaves preview reservations registered fails with `FAIL [<case>]: left <n> B of
-preview reservations registered in SelectionWorkBudget`. The check is
+preview reservations registered in SelectionWorkBudget`, then prints
+`INFO: still registered after [<case>]: <site> (<bytes> B)` for every reservation still
+registered, largest first (`SelectionWorkBudget.registeredSites`). The site is the
+`<fileID>:<line>` of the `reservePreview` call that made it; a preview `ScopedAnalysisRead`
+passes its own caller's, so the Info histogram, the Info cursor read and the adjustment
+sheet's histogram each name their own line. The check is
 relative to the case's entry, so only the retaining case fails and later cases do
 not cascade. It stays as the regression guard; a passing run reads `0 B (0 B at
 entry)` for every case. Every case runs inside its own autoreleasepool, because
@@ -2495,6 +2500,16 @@ fixture and opens Channel Options on it as the Channels panel does. It types "Ty
 presses Apply with `uiSend`, Opacity still editing; then, reopened, "40" into Opacity and "Last"
 into Name, Name still editing. Each Apply must add one History entry and leave the typed name and
 the opacity 0.30, then 0.40, within 1e-6 (the core stores it as a 32-bit float; the default is 0.5).
+
+"histogram loader releases reads" (`reservation_lifetime.swift`) checks that a `HistogramLoader`
+read's preview reservation leaves the registry once the read has returned, while the loader
+itself is still alive. (a) A bare loader's one `requestReport`, whose closure alone owns a
+4097 B reservation: once the report is delivered, `SelectionWorkBudget.contains` must turn false.
+(b) The Info panel's Active Layer cursor read on `fixture()`, chosen through the source pop-up as
+a click does: it must register a reservation, and with the window closed and the panel held by a
+strong reference (as a closing window holds its editor), the registry must come back to the
+case's entry value. Each wait pumps the main run loop with a 20 s bound that only ends a wait for
+a release that never comes; the times are printed, never asserted.
 
 `picker_wells.swift`: "picker wells" runs thirteen parts, each on its own fixture, and names every
 part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a

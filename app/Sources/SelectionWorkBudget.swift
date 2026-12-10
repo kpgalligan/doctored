@@ -37,7 +37,8 @@ import Foundation
 /// existing reservation and do not enter this registry a second time.
 enum SelectionWorkBudget {
     private static let lock = NSLock()
-    private static var reservations: [UUID: UInt64] = [:]
+    /// Each reservation's bytes and the `<fileID>:<line>` it was made at.
+    private static var reservations: [UUID: (bytes: UInt64, site: String)] = [:]
 
     /// Every registered preview's bytes, except — read on a thread inside
     /// `Reservation.runAsOwnLease` — that thread's own leases.
@@ -45,7 +46,17 @@ enum SelectionWorkBudget {
         let own = ownLeases
         lock.lock()
         defer { lock.unlock() }
-        return reservations.reduce(0) { own.contains($1.key) ? $0 : $0 + $1.value }
+        return reservations.reduce(0) { own.contains($1.key) ? $0 : $0 + $1.value.bytes }
+    }
+
+    /// Every registered reservation as the `<fileID>:<line>` of the call that made it and its
+    /// bytes, largest first; own leases included. A preview `ScopedAnalysisRead` names its own
+    /// caller. The jobs probe's registry check lists these when a case leaves any behind.
+    static var registeredSites: [(site: String, bytes: UInt64)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return reservations.values.map { (site: $0.site, bytes: $0.bytes) }
+            .sorted { $0.bytes > $1.bytes }
     }
 
     private static let ownLeaseKey = "SelectionWorkBudget.ownLeases"
@@ -63,7 +74,8 @@ enum SelectionWorkBudget {
         return reservations[id] != nil
     }
 
-    static func reservePreview(bytes: UInt64, outputBytes: UInt64) throws -> Reservation {
+    static func reservePreview(bytes: UInt64, outputBytes: UInt64,
+                               file: StaticString = #fileID, line: UInt = #line) throws -> Reservation {
         assert(Thread.isMainThread)
         guard !BackgroundWork.occupied else {
             throw DoctoredCoreError(message: "Wait for the current background operation before requesting a selection preview.")
@@ -78,7 +90,7 @@ enum SelectionWorkBudget {
         }
         let id = UUID()
         lock.lock()
-        reservations[id] = bytes
+        reservations[id] = (bytes, "\(file):\(line)")
         lock.unlock()
         return Reservation(id: id, control: token)
     }

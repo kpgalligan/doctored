@@ -873,6 +873,9 @@ do {
         ("sheet text case", verifySheetTextCase),
         // Channel Options' Apply takes a Name and an Opacity still being edited (channel_options_commit.swift).
         ("channel options typed values", verifyChannelOptionsTypedValues),
+        // A HistogramLoader read's preview reservation leaves the registry once the read
+        // returns, while the loader lives on (reservation_lifetime.swift).
+        ("histogram loader releases reads", verifyHistogramLoaderReleasesReads),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [
