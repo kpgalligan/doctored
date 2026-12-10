@@ -321,6 +321,36 @@ fn a_straighten_takes_its_own_background() {
     free(doc);
 }
 
+#[test]
+fn a_canvas_size_takes_its_own_background() {
+    let grow = |background: Value| {
+        json!({"op":"canvas_size","width":14,"height":9,"x":1,"y":0,
+               "background":background,
+               "indexed_background":{"color":[1.0,1.0,1.0],"color_space":"document"}})
+    };
+    // No transparent index: the new area takes the key's entry, not white's.
+    let doc = scene(false);
+    let (palette, _) = palette_of(doc);
+    let bg = key_entry(&palette);
+    let before = indices(doc);
+    let out = edited(doc, &grow(key()), &[]);
+    assert_eq!(indices(out), moved(&before, (14, 9), |x, y| (x - 1, y), bg));
+    free(out);
+    free(doc);
+    // A pixel already uses the transparent index: the new area keeps it.
+    let doc = scene(true);
+    let (_, t) = palette_of(doc);
+    let t = t.expect("a transparent index");
+    let before = indices(doc);
+    let out = edited(doc, &grow(key()), &[]);
+    assert_eq!(
+        indices(out),
+        moved(&before, (14, 9), |x, y| (x - 1, y), i32::from(t))
+    );
+    free(out);
+    free(doc);
+}
+
 /// The selected pixels' hole and landing for a whole-pixel move of `coverage`
 /// by (2, 1), the hole taking `bg`.
 fn moved_selection(before: &[i32], coverage: &[u16], bg: i32) -> Vec<i32> {

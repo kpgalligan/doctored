@@ -131,9 +131,11 @@ extension Array where Element == ActionStep {
     /// Row 0 is the TOP row — the sheet's `row / 2` fraction puts none of a
     /// height increase above the old origin there, which is what "top"
     /// means — and the mapping lives here rather than in the sheet so the
-    /// catalog's vocabulary stays in the vocabulary file.
+    /// catalog's vocabulary stays in the vocabulary file. `backgroundColor`, the
+    /// Extension color, is recorded only when it is not Transparent, so a step
+    /// recorded without one keeps its shape.
     static func canvasSize(
-        width: Int, height: Int, anchor: (col: Int, row: Int)
+        width: Int, height: Int, anchor: (col: Int, row: Int), backgroundColor: NSColor? = nil
     ) -> [ActionStep] {
         let rows = ["top", "", "bottom"]
         let cols = ["left", "", "right"]
@@ -146,9 +148,9 @@ extension Array where Element == ActionStep {
         case (false, true): name = row
         case (false, false): name = "\(row)-\(col)"
         }
-        return step(
-            "canvas_size", ["width": width, "height": height, "anchor": name],
-            note: "Image ▸ Canvas Size…")
+        var arguments: [String: Any] = ["width": width, "height": height, "anchor": name]
+        if let backgroundColor { arguments["background_color"] = ActionArgs.hex(backgroundColor) }
+        return step("canvas_size", arguments, note: "Image ▸ Canvas Size…")
     }
 
     /// Layer ▸ Flatten Image.

@@ -18,6 +18,9 @@
 //!   copy of the old one at the origin and 0 elsewhere — `doc_channel::
 //!   padded_plane`'s rule, expressed through the existing Nearest plane walk
 //!   with `outside = 0`, which is the same map;
+//! * a `background` first pads a qualifying opaque Background to the union of
+//!   its extent and the new canvas (`doc_crop_extend`'s Canvas Size clauses),
+//!   then the op runs over the padded document as above;
 //! * the chrome is `doc_guide::padded_guides` / `padded_origin`
 //!   (`precision_guide::geometry_chrome`'s `CanvasSize` arm — those two
 //!   helpers' FIRST typed caller);

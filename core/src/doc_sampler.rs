@@ -238,6 +238,7 @@ pub(crate) fn edited_samplers(
             height,
             x,
             y,
+            ..
         } => padded_samplers(s, *width, *height, (*x, *y)),
         GeometryEdit::Straighten {
             matrix,

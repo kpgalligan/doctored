@@ -24,14 +24,31 @@
 //! moves record 0's origin, so the comps follow it through
 //! `comps_after_growth`, as every origin-moving growth does. The
 //! op then runs over the padded document and Delete Cropped Pixels trims
-//! after it.
+//! after it. The first three clauses, record 0's own, are
+//! [`DrDocument::pads_background`] and [`PrecisionDocument::pads_background`]
+//! (`dr_doc_pads_background`, the host's question before it offers a colour).
+//!
+//! # Canvas Size
+//!
+//! A [`GeometryEdit::CanvasSize`] carrying `background` (Image ▸ Canvas
+//! Size…'s Extension color, MCP `canvas_size`'s `background_color`) pads
+//! record 0 under the first three clauses alone: Canvas Size deletes nothing,
+//! so it has no Delete Cropped clause. Its window is the new canvas in the old
+//! canvas's space, `(−x, −y, width, height)`, under the identity, so the pad is
+//! the union of record 0's extent and the new canvas: a grown side takes the
+//! colour, a trimmed side keeps its pixels outside the canvas, and a pure trim
+//! pads nothing. A pad too large answers [`CANVAS_PAD_TOO_LARGE`]. The byte
+//! plan charges a coloured Canvas Size the identity Straighten's measured turn
+//! terms (`doc_source_geometry`): the pad then `canvas_resize` is that edit's
+//! work, so its plan is at most crop's for the same window.
 //!
 //! The colour: byte `round(v · 255)` of `color` in `document` space only; at
 //! 16 bits `precision_paint::prepare_colors` then `store`, at float
 //! `float_paint_ink::linear_ink` (`linear` admitted only there, as paint
 //! admits it); on CMYK `ink` as `cmyk_paint` reads it, stored as ink codes.
 //!
-//! Before any allocation the pad is refused by name ([`CROP_PAD_TOO_LARGE`])
+//! Before any allocation the pad is refused by name ([`CROP_PAD_TOO_LARGE`],
+//! Canvas Size's [`CANVAS_PAD_TOO_LARGE`])
 //! when `pad_rect` refuses it or when the padded record would break the
 //! native save cap (byte `native_layers_fit_dimensions`, typed
 //! `native_fits_geometry`). The plan is the op's plan over the padded
@@ -50,7 +67,7 @@ use crate::doc_transform::Affine;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_geometry::{
-    CropBackground, GeometryEdit, CROP_BACKGROUND_SHAPE, CROP_PAD_TOO_LARGE,
+    CropBackground, GeometryEdit, CANVAS_PAD_TOO_LARGE, CROP_BACKGROUND_SHAPE, CROP_PAD_TOO_LARGE,
 };
 use crate::precision_image::{PrecisionImage, PrecisionStorage};
 use crate::precision_paint::PaintColorSpace;
@@ -62,35 +79,73 @@ use crate::tile_store::TilePlane;
 const BYTE_COLOR_SPACE: &str = "an 8-bit crop background takes color_space document";
 
 type Rect = (i64, i64, u32, u32);
-/// A fill request: the matrix, the window and the colour.
-type Request<'a> = ([f64; 6], Rect, &'a CropBackground);
+/// A fill request: the matrix, the window, the colour and the sentence a pad
+/// too large answers.
+type Request<'a> = ([f64; 6], Rect, &'a CropBackground, &'static str);
 
-/// The straighten's matrix, window and background when it asks for a fill
-/// AND deletes its cropped pixels; the window is checked first, so a window
-/// out of range is refused by its own sentence and never reaches `pad_rect`.
+/// Canvas Size moves nothing: its window is padded under the identity.
+const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// The fill request of `edit` (module doc). A Straighten's matrix, window and
+/// background when it asks for a fill AND deletes its cropped pixels; the
+/// window is checked first, so a window out of range is refused by its own
+/// sentence and never reaches `pad_rect`. A Canvas Size's new canvas in the old
+/// canvas's space under the identity when it asks for a fill; a size the op
+/// itself refuses (the pixel limit by its own sentence, the channel budget as
+/// `None`, so the op answers it) pads nothing.
 fn request(edit: &GeometryEdit, channels: usize) -> Result<Option<Request<'_>>, String> {
-    let GeometryEdit::Straighten {
-        matrix,
-        x,
-        y,
-        width,
-        height,
-        delete_cropped,
-        background: Some(background),
-        ..
-    } = edit
-    else {
-        return Ok(None);
-    };
-    window_fits(*x, *y, *width, *height, channels)?;
-    if !delete_cropped {
-        return Ok(None);
+    match edit {
+        GeometryEdit::Straighten {
+            matrix,
+            x,
+            y,
+            width,
+            height,
+            delete_cropped,
+            background: Some(background),
+            ..
+        } => {
+            window_fits(*x, *y, *width, *height, channels)?;
+            if !delete_cropped {
+                return Ok(None);
+            }
+            Ok(Some((
+                *matrix,
+                (i64::from(*x), i64::from(*y), *width, *height),
+                background,
+                CROP_PAD_TOO_LARGE,
+            )))
+        }
+        GeometryEdit::CanvasSize {
+            width,
+            height,
+            x,
+            y,
+            background: Some(background),
+        } => {
+            crate::precision_image::pixel_count(*width, *height)?;
+            if !crate::doc_channel::channels_fit_at(*width, *height, channels) {
+                return Ok(None);
+            }
+            Ok(Some((
+                IDENTITY,
+                (-i64::from(*x), -i64::from(*y), *width, *height),
+                background,
+                CANVAS_PAD_TOO_LARGE,
+            )))
+        }
+        _ => Ok(None),
     }
-    Ok(Some((
-        *matrix,
-        (i64::from(*x), i64::from(*y), *width, *height),
-        background,
-    )))
+}
+
+/// `pad_rect`'s refusal in the request's own words: crop's sentence becomes
+/// `too_large`; any other passes through.
+fn too_large_as(error: String, too_large: &str) -> String {
+    if error == CROP_PAD_TOO_LARGE {
+        too_large.into()
+    } else {
+        error
+    }
 }
 
 /// The RGB `color` and its space, or the shape refusal.
@@ -121,10 +176,32 @@ fn area(rect: Rect) -> u64 {
 }
 
 impl DrDocument {
+    /// Whether a geometry edit's Background fill would pad record 0: the
+    /// module doc's record-0 clauses (D5's Background, a raster Delete Cropped
+    /// Pixels trims, every pixel opaque). It scans record 0's tiles once.
+    pub fn pads_background(&self) -> bool {
+        let canvas = (self.width, self.height);
+        if crate::style_knockout::background_entry(&self.layers, canvas, Cut::NONE, self.background)
+            != Some(0)
+        {
+            return false;
+        }
+        let layer = &self.layers[0];
+        if layer.kind != LayerKind::Raster || !crate::doc_delete_cropped::eligible(layer) {
+            return false;
+        }
+        // The tiles' own runs: a plan query binds no view (no allocation).
+        layer
+            .pixels
+            .runs()
+            .all(|run| run.iter().all(|p| p[3] == 255))
+    }
+
     /// The pad rectangle and colour when record 0 qualifies (module doc),
     /// with every refusal named before anything is allocated.
     fn background_pad(&self, edit: &GeometryEdit) -> Result<Option<(Rect, [u8; 4])>, String> {
-        let Some((matrix, window, background)) = request(edit, self.channels.len())? else {
+        let Some((matrix, window, background, too_large)) = request(edit, self.channels.len())?
+        else {
             return Ok(None);
         };
         let (color, space) = rgb(background)?;
@@ -137,27 +214,15 @@ impl DrDocument {
             (unit(color[2]) * 255.0).round() as u8,
             255,
         ];
-        let canvas = (self.width, self.height);
-        if crate::style_knockout::background_entry(&self.layers, canvas, Cut::NONE, self.background)
-            != Some(0)
-        {
+        if !self.pads_background() {
             return Ok(None);
         }
         let layer = &self.layers[0];
-        if layer.kind != LayerKind::Raster || !crate::doc_delete_cropped::eligible(layer) {
-            return Ok(None);
-        }
-        // The tiles' own runs: a plan query binds no view (no allocation).
-        if !layer
-            .pixels
-            .runs()
-            .all(|run| run.iter().all(|p| p[3] == 255))
-        {
-            return Ok(None);
-        }
         let (w, h) = layer.pixels.dimensions();
         let extent = (i64::from(layer.offset.0), i64::from(layer.offset.1), w, h);
-        let Some(rect) = pad_rect(extent, matrix, window)? else {
+        let Some(rect) =
+            pad_rect(extent, matrix, window).map_err(|e| too_large_as(e, too_large))?
+        else {
             return Ok(None);
         };
         let dims = self.layers.iter().enumerate().map(|(i, l)| {
@@ -168,7 +233,7 @@ impl DrDocument {
             }
         });
         if !self.native_layers_fit_dimensions(dims) {
-            return Err(CROP_PAD_TOO_LARGE.into());
+            return Err(too_large.into());
         }
         Ok(Some((rect, fill)))
     }
@@ -332,9 +397,47 @@ enum Fill {
 }
 
 impl PrecisionDocument {
+    /// The typed twin of [`DrDocument::pads_background`]: D5's Background
+    /// (`background_record`), a raster `trims`, and record 0 either a raster
+    /// in the document's own storage (float, else 16-bit) with every alpha at
+    /// its maximum, or a CMYK document's ink raster with every alpha code at
+    /// 65535.
+    pub fn pads_background(&self) -> bool {
+        if !crate::precision_style_knockout::background_record(
+            &self.layers,
+            self.dimensions(),
+            Cut::NONE,
+            self.float.is_some(),
+            self.background,
+        ) {
+            return false;
+        }
+        let Some(record) = self.layers.first() else {
+            return false;
+        };
+        if !crate::precision_geometry::trims(record) {
+            return false;
+        }
+        match &record.content {
+            // A raster whose storage is not the document's depth is not a
+            // Background a pad can grow.
+            Content::Raster { image, .. } if !self.is_cmyk() => {
+                let storage = if self.is_float() {
+                    PrecisionStorage::Rgba32Float
+                } else {
+                    PrecisionStorage::Rgba16Unorm
+                };
+                image.storage() == storage && opaque(image)
+            }
+            Content::CmykRaster { image, .. } if self.is_cmyk() => opaque_cmyk(image),
+            _ => false,
+        }
+    }
+
     /// The typed twin of the byte `background_pad`.
     fn background_pad(&self, edit: &GeometryEdit) -> Result<Option<(Rect, Fill)>, String> {
-        let Some((matrix, window, background)) = request(edit, self.channels.len())? else {
+        let Some((matrix, window, background, too_large)) = request(edit, self.channels.len())?
+        else {
             return Ok(None);
         };
         let fill = if self.is_cmyk() {
@@ -361,47 +464,26 @@ impl PrecisionDocument {
                 Fill::Rgba16(crate::precision_paint::store(prepared[0]))
             }
         };
-        if !crate::precision_style_knockout::background_record(
-            &self.layers,
-            self.dimensions(),
-            Cut::NONE,
-            self.float.is_some(),
-            self.background,
-        ) {
+        if !self.pads_background() {
             return Ok(None);
         }
         let Some(record) = self.layers.first() else {
             return Ok(None);
         };
-        if !crate::precision_geometry::trims(record) {
-            return Ok(None);
-        }
-        let (dimensions, offset, opaque, fill) = match (&record.content, fill) {
-            (Content::Raster { image, offset }, Fill::Rgba16(_) | Fill::Rgba32(_)) => {
-                let fill = match (image.storage(), fill) {
-                    (PrecisionStorage::Rgba16Unorm, Fill::Rgba16(_))
-                    | (PrecisionStorage::Rgba32Float, Fill::Rgba32(_)) => fill,
-                    // A raster whose storage is not the document's depth is
-                    // not a Background this pad can grow.
-                    _ => return Ok(None),
-                };
-                (image.dimensions(), *offset, opaque(image), fill)
-            }
-            (Content::CmykRaster { image, offset }, Fill::Cmyk(_)) => {
-                (image.dimensions(), *offset, opaque_cmyk(image), fill)
-            }
+        let (dimensions, offset) = match &record.content {
+            Content::Raster { image, offset } => (image.dimensions(), *offset),
+            Content::CmykRaster { image, offset } => (image.dimensions(), *offset),
             _ => return Ok(None),
         };
-        if !opaque {
-            return Ok(None);
-        }
         let extent = (
             i64::from(offset.0),
             i64::from(offset.1),
             dimensions.0,
             dimensions.1,
         );
-        let Some(rect) = pad_rect(extent, matrix, window)? else {
+        let Some(rect) =
+            pad_rect(extent, matrix, window).map_err(|e| too_large_as(e, too_large))?
+        else {
             return Ok(None);
         };
         let (mut rasters, masks) = self.native_dimensions();
@@ -409,7 +491,7 @@ impl PrecisionDocument {
             *first = (rect.2, rect.3);
         }
         self.native_fits_geometry(self.dimensions(), &rasters, &masks, self.channels.len())
-            .map_err(|_| CROP_PAD_TOO_LARGE.to_string())?;
+            .map_err(|_| too_large.to_string())?;
         Ok(Some((rect, fill)))
     }
 

@@ -127,10 +127,17 @@ extension PrecisionPixelCommand {
 
     /// Canvas Size (Phase 12F-1): `(x, y)` is where the OLD canvas's top-left
     /// corner lands in the new one — the byte `dr_doc_canvas_resize` origin.
-    /// The core reads no sample: every raster and mask keeps its allocation
-    /// and moves its offset, every channel is padded with 0.
-    static func canvasSize(width: Int, height: Int, x: Int, y: Int) throws -> Self {
-        try Self(["op": "canvas_size", "width": width, "height": height, "x": x, "y": y])
+    /// Without `background` the core reads no sample: every raster and mask
+    /// keeps its allocation and moves its offset, every channel is padded
+    /// with 0. `background` (`CropBackground.fields`, added only when given)
+    /// first pads a qualifying opaque Background with the colour
+    /// (`doc_crop_extend`'s Canvas Size clauses).
+    static func canvasSize(width: Int, height: Int, x: Int, y: Int,
+                           background: [String: Any]? = nil) throws -> Self {
+        var fields: [String: Any] = ["op": "canvas_size", "width": width, "height": height,
+                                     "x": x, "y": y]
+        if let background { fields["background"] = background }
+        return try Self(fields)
     }
 
     static func rotateCanvas(degrees: Double, filter: PrecisionGeometryFilter) throws -> Self {

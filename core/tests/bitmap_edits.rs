@@ -422,6 +422,31 @@ fn the_exact_geometry_moves_the_plane() {
 }
 
 #[test]
+fn a_canvas_size_takes_its_own_background() {
+    let doc = scene();
+    let before = bits(doc);
+    let white_key = json!({"color":[1.0,1.0,1.0]});
+    for (own, key, fill) in [
+        (black_key(), white_key.clone(), 0),
+        (white_key, black_key(), 1),
+    ] {
+        let mut request = json!({"op":"canvas_size","width":16,"height":10,"x":2,"y":1});
+        request["background"] = own;
+        request["indexed_background"] = key;
+        let out = paint(doc, &request, &[])
+            .unwrap_or_else(|e| panic!("{request}: {e}"))
+            .unwrap_or_else(|| panic!("{request}: nothing moved"));
+        assert_eq!(
+            bits(out),
+            moved(&before, (W, H), (16, 10), |x, y| (x - 2, y - 1), fill),
+            "{request}"
+        );
+        free(out);
+    }
+    free(doc);
+}
+
+#[test]
 fn the_refusals_name_their_tier() {
     let doc = scene();
     let blend = json!({"op":"paint_blend","layer":0,"color":light(),"color_space":"document",

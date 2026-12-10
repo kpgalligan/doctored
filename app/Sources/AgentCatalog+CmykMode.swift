@@ -336,6 +336,8 @@ extension AgentServer {
                 note = " Works on a CMYK document: the ink's five planes resample "
                     + "premultiplied by alpha as RGB does, and groups, clipping, modes, Fill and masks "
                     + "are kept."
+                    + (name == "canvas_size"
+                        ? " background_color converts to ink through the document's profile." : "")
             case "copy", "cut", "copy_merged":
                 note = " Works on a CMYK document: the copy is the layer's (or the "
                     + "composite's) INK, a CMYK typed payload (RZCB v4) in the document's CMYK "

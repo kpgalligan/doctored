@@ -215,8 +215,15 @@ extension AgentServer {
                     + "GROWING the canvas grows every channel with it, so the same total "
                     + "channel-pixel budget image_size names can refuse it — delete channels "
                     + "and retry. Available at 8 bits, at 16 bits and in a 32-bit float "
-                    + "document: the operation reads no sample, so every layer, mask and "
-                    + "guide simply moves by the anchor's offset. A RAW layer "
+                    + "document: without background_color the operation reads no sample, so "
+                    + "every layer, mask and guide simply moves by the anchor's offset. "
+                    + "background_color (#RRGGBB) fills the new area of an opaque Background (the "
+                    + "bottom layer: visible, Normal, 100 %, unmasked, unstyled, plain pixels "
+                    + "covering the canvas, none transparent), which grows to the new canvas; a "
+                    + "trimmed side keeps its pixels outside the canvas and every other layer's "
+                    + "new area stays transparent. Omitted, the new area is transparent. The "
+                    + "reply then adds background_filled, false when no new area takes the "
+                    + "colour (no side grows, or the bottom layer does not qualify). A RAW layer "
                     + "rides the canvas and keeps its source — no rasterize needed. "
                     + "A call that would change NOTHING — "
                     + "the same width and height, whatever the anchor — SUCCEEDS with "
@@ -234,6 +241,11 @@ extension AgentServer {
                             "bottom-left", "bottom", "bottom-right",
                         ],
                         "description": "Where the existing content is pinned; default center.",
+                    ],
+                    "background_color": [
+                        "type": "string",
+                        "description": "#RRGGBB: the new area's colour on an opaque Background; "
+                            + "omitted, transparent.",
                     ],
                     "document_id": docID,
                 ], required: ["width", "height"]),

@@ -56,6 +56,8 @@ mod byte_merge_extent;
 mod canvas_geometry_admission;
 #[path = "canvas_rotation.rs"]
 mod canvas_rotation;
+#[path = "canvas_size_background.rs"]
+mod canvas_size_background;
 #[path = "channel_scale_offset.rs"]
 mod channel_scale_offset;
 #[path = "channel_tests.rs"]

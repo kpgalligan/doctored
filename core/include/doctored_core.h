@@ -11653,6 +11653,18 @@ bool dr_zip_unpack(const char *zip_path, const char *dest_dir, char **err_out);
 DrPrecisionImage *dr_precision_image_develop_pick(const DrPrecisionImage *image, uint32_t divisor,
     uint64_t limit, uint64_t other_retained_bytes, const DrJobControl *control, char **err_out);
 
+/*
+ * The Background pad query (doc_crop_extend): whether a geometry edit's
+ * Background fill (a crop past the canvas, a coloured Canvas Size) would pad
+ * record 0 — D5's Background (visible, Normal, 100 %, unmasked, unstyled, at
+ * (0, 0) covering the canvas, no clipped record above), a plain raster
+ * (typed: in the document's own storage, or a CMYK document's ink raster),
+ * every pixel opaque. Canvas Size's Extension color asks it before offering a
+ * colour. False on NULL.
+ */
+bool dr_doc_pads_background(const DrDocument *doc);
+bool dr_precision_doc_pads_background(const DrPrecisionDocument *doc);
+
 #ifdef __cplusplus
 }
 #endif

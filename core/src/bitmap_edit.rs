@@ -41,10 +41,11 @@
 //!   background at its alpha reaches 50% Threshold's 128. A soft edge is
 //!   thresholded, not turned off: it lands where its coverage reaches about
 //!   half.
-//! - **The background** is a Straighten's own `background` first (an MCP
-//!   past-canvas `crop` with Delete Cropped off pads nothing on the Gray
-//!   storage, so its new area comes back clear for this colour to fill),
-//!   else the request's `indexed_paint::BACKGROUND_KEY` (the host's
+//! - **The background** is a Straighten's or a Canvas Size's own
+//!   `background` first (an MCP past-canvas `crop` with Delete Cropped off,
+//!   or a Canvas Size over a bottom layer that is no opaque Background, pads
+//!   nothing on the Gray storage, so its new area comes back clear for this
+//!   colour to fill), else the request's `indexed_paint::BACKGROUND_KEY` (the host's
 //!   background swatch), else white (`indexed_geometry`'s order), each read
 //!   on the Gray storage by `indexed_paint::background_codes` and snapped by
 //!   the same rule at full alpha.
@@ -259,12 +260,15 @@ impl BitmapEdit {
         Ok(value)
     }
 
-    /// The background colour's bit (module doc): a Straighten's own
-    /// `background`, else the request's key, else white, read on the Gray
+    /// The background colour's bit (module doc): a Straighten's or a Canvas
+    /// Size's own `background`, else the request's key, else white, read on the Gray
     /// storage by `background_codes` and snapped at full alpha.
     fn background_white(&self, gray: &PrecisionDocument) -> Result<bool, String> {
         let own = match &self.op {
-            BitmapOp::Geometry(GeometryEdit::Straighten { background, .. }) => background.as_ref(),
+            BitmapOp::Geometry(
+                GeometryEdit::Straighten { background, .. }
+                | GeometryEdit::CanvasSize { background, .. },
+            ) => background.as_ref(),
             _ => None,
         };
         let [gray_code, ..] = background_codes(gray, own.or(self.background.as_ref()))?;

@@ -259,7 +259,8 @@ enum IndexedDocument {
 
     /// The current background colour (the rail's swatch, `ToolOptionsStore.sharedState`): the
     /// colour a pixel a UI edit leaves clear takes the nearest entry of on a document with no
-    /// transparent index (phase 3b). MCP sends none, so its edits take white.
+    /// transparent index (phase 3b). MCP sends none, so its edits take white (crop's and
+    /// canvas_size's `background_color` excepted).
     static var swatch: NSColor {
         TextLayer.color(fromHex: ToolOptionsStore.shared.sharedState.background) ?? .white
     }

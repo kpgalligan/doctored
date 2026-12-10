@@ -137,6 +137,9 @@ pub enum GeometryEdit {
         height: u32,
         x: i32,
         y: i32,
+        /// Canvas Size's new-area colour (`doc_crop_extend`). Absent: nothing is padded.
+        #[serde(default)]
+        background: Option<CropBackground>,
     },
     /// STRAIGHTEN (12F-1b2, G6): the Crop tool's straighten and the agent
     /// `crop` tool's, as ONE typed op equal to the byte composition
@@ -210,6 +213,9 @@ pub(crate) const CROP_WINDOW_OUT_OF_RANGE: &str =
 /// A Background pad (`crop_background::pad_rect`) past the pixel limit, the
 /// `i32` range or the native save cap.
 pub(crate) const CROP_PAD_TOO_LARGE: &str = "the crop reaches too far past the canvas for the Background to grow: choose a window nearer the canvas";
+/// Canvas Size's twin of [`CROP_PAD_TOO_LARGE`]: its Background pad past the
+/// pixel limit, the `i32` range or the native save cap.
+pub(crate) const CANVAS_PAD_TOO_LARGE: &str = "the new canvas reaches too far past the Background for it to be filled: choose a smaller canvas or no colour";
 /// An affine set follows links unless the request says otherwise.
 fn follows_links() -> bool {
     true

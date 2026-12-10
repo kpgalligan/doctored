@@ -131,8 +131,10 @@ extension AgentServer {
                     + "bits); a layered TIFF refuses."
             case "inspect_psd", "open_document":
                 catalog[index]["description"] = existing + " A Duotone PSD or PSB (colour mode 8, 8 or "
-                    + "16 bits) answers import_precision \"gray\", color_mode Duotone and duotone "
-                    + "(its options), and opens as a Duotone document."
+                    + "16 bits) answers import_precision \"gray\" and color_mode Duotone. When its "
+                    + "ink specification reads it also answers duotone (its options) and opens as a "
+                    + "Duotone document; when it does not, duotone is absent and neither psd_mode "
+                    + "opens it (layered_available false, the refusals naming why)."
             case "export_image", "export_preview", "quick_export", "export_layers", "export_pdf",
                  "contact_sheet":
                 catalog[index]["description"] = existing + renders

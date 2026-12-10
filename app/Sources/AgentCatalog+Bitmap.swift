@@ -172,11 +172,16 @@ extension AgentServer {
             case "inspect_psd":
                 catalog[index]["description"] = existing + " A Bitmap (colour mode 0) PSD or PSB "
                     + "answers import_precision \"bitmap\": no layers "
-                    + "(layered_available false), its stored composite opens as a Bitmap document."
+                    + "(layered_available false); when stored_composite_available is true its "
+                    + "stored composite opens as a Bitmap document, and when false "
+                    + "stored_composite_refusal names why."
             case "brush_stroke", "eraser_stroke", "fill", "fill_selection", "stroke_selection",
                  "erase_selection":
                 catalog[index]["description"] = existing + paintNote
-            case "canvas_size", "flip":
+            case "canvas_size":
+                catalog[index]["description"] = existing + geometryNote + " New canvas area is "
+                    + "background_color thresholded to black or white (white by default)."
+            case "flip":
                 catalog[index]["description"] = existing + geometryNote + newAreaNote
             case "rotate":
                 catalog[index]["description"] = existing + rotateExactNote + rotateRefusalNote

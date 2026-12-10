@@ -26,4 +26,11 @@ extension RasterDocument {
             ?? dr_doc_background_role(ptr)
         return BackgroundRole(rawValue: code)
     }
+
+    /// Whether a geometry edit's Background fill (a crop past the canvas, a coloured Canvas
+    /// Size) would pad entry 0: the core's record-0 clauses (`doc_crop_extend`), which also ask
+    /// that every pixel be opaque, so the host never re-derives them. It scans entry 0 once.
+    var padsBackground: Bool {
+        precision.map { dr_precision_doc_pads_background($0.ptr) } ?? dr_doc_pads_background(ptr)
+    }
 }

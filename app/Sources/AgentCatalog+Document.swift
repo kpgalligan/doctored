@@ -42,6 +42,12 @@ extension AgentServer {
                     + "ZIP-compressed channels are read at both depths. A layered TIFF reports "
                     + "stored_composite_available false: its flat image is the ordinary TIFF open "
                     + "(open_document without psd_mode). "
+                    + "record_codes lists the codes the plain-words notice leaves out, one object "
+                    + "per layer or group that has one, layers in walk order then groups by id: "
+                    + "{layer (its walk index), name, key (the adjustment or fill key), op (a "
+                    + "carried adjustment's Doctored op), effects (a carried style's effect names)} "
+                    + "or {group (its id), name, effects}, absent fields omitted; empty for a "
+                    + "Bitmap or Indexed Color file. "
                     + "Creates no document. Pass source_fingerprint to open_document as psd_fingerprint.",
                 ["path": ["type": "string",
                           "description": "Absolute or ~ path to a PSD, PSB or layered TIFF file."]],

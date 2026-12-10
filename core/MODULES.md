@@ -378,7 +378,7 @@ Detail belongs in the source file's own header comment.
 - `style.rs` — layer styles: `LayerStyle`, `scaled_style`/`quad_mean_scale`, the `impl DrDocument` block; its module doc IS the style JSON schema table. `style::` is the one public path.
 - `style_model.rs` / `style_effects.rs` — the model's value types (global light, Blend If, gradient fill, the enums, `Strictness`) and the nine effect structs with `EffectKind`/`Effect`.
 - `style_knockout.rs` — KNOCKOUT and "Blend Interior Effects as Group" at 8 bits (12E-3): its module doc IS the design; `style_composite` / `doc_group` / `doc.rs` only WIRE IT UP.
-- `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role query.
+- `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role and pad queries.
 - `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes Photoshop's Background record.
 - `psd_comp_limits.rs` — What PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing counts, the import's payload weights.
 - `psd_comp_records.rs` (KERNEL) — PSD layer comps as bytes: resource 1065 and a record's `cmls` settings read as a chain, written with every key.
@@ -686,7 +686,7 @@ Detail belongs in the source file's own header comment.
 - `generated_native.rs` — the native `GVAR` table shared by both depths: word 92 at every depth, CMYK too (after the rung), entry checks.
 - `cmyk_gen_fill.rs` — Generative Fill on 8-bit CMYK: plate ink→sRGB input, sRGB→ink apply/select, the CMYK plan.
 - `crop_background.rs` — KERNEL: crop past the canvas: `window_fits` (signed window), the Background `pad_rect` (+`PAD_REACH`) and `padded`.
-- `doc_crop_extend.rs` — the adapters: byte/typed D5 Background pad (opaque, Delete Cropped on), its plan bytes and filled plan stand-in, the byte `extended_crop` and `extended_straighten`.
+- `doc_crop_extend.rs` — byte/typed D5 Background pad of a crop past the canvas or a coloured Canvas Size, `pads_background`, plan bytes, filled stand-in, `extended_crop`/`extended_straighten`.
 - `neural_colorize.rs` — KERNEL: Colorize: the model's gray L* input, the adjusted a*b* plane (blur, saturation, balance), bilinear chroma onto the source L*, gamut map.
 - `neural_colorize_run.rs` — Colorize adapter at 8/16 bits: document profile → model/encoder, plan, admission, input and apply.
 - `neural_tiling.rs` — KERNEL: the Neural Filters tile grid (8-aligned pad/core), a tile's model input, the clamped Catmull-Rom sample, the k×k-mean stitch.

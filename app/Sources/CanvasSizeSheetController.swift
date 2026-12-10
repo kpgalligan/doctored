@@ -4,7 +4,9 @@ import AppKit
 // `canvas-size-height` and `canvas-size-apply`, with the anchor cells' tags (row * 3 + col) under
 // `AnchorGridView`, are the 9H probe case `canvas-size-sheet-ui`'s; the jobs-probe case "canvas
 // size sheet" also reads `canvas-size-anchor-<name>`, `canvas-size-relative` and
-// `canvas-size-new-size` (`CanvasSizeSheetControls.swift`).
+// `canvas-size-new-size` (`CanvasSizeSheetControls.swift`), and the jobs-probe case "canvas size
+// color" the Extension color row's `canvas-size-color`, `canvas-size-color-well` and
+// `canvas-size-color-note` (`CanvasSizeColor.swift`).
 
 /// The Canvas Size dialog's 3x3 anchor grid: the selected
 /// cell marks where the existing content is pinned in the new canvas, and
@@ -110,6 +112,8 @@ final class CanvasSizeSheetController: NSViewController {
     private lazy var entry = CanvasSizeEntry(
         widthField: widthField, heightField: heightField,
         currentWidth: originalWidth, currentHeight: originalHeight)
+    /// The Extension color row, asked of the document once at open.
+    private lazy var extensionColor = document.doc.map { CanvasExtensionColorControl(document: $0) }
 
     init(document: ImageDocument) {
         self.document = document
@@ -135,14 +139,19 @@ final class CanvasSizeSheetController: NSViewController {
         currentLabel.font = DS.mono(13)
         currentLabel.textColor = DS.textMuted
 
-        let grid = NSGridView(views: [
+        var rows: [[NSView]] = [
             [fieldLabel("Current size:"), currentLabel],
             [fieldLabel("Width:"), widthField],
             [fieldLabel("Height:"), heightField],
             [NSGridCell.emptyContentView, entry.newSizeLabel],
             [NSGridCell.emptyContentView, entry.relativeCheckbox],
             [fieldLabel("Anchor:"), anchorGrid],
-        ])
+        ]
+        if let extensionColor {
+            rows.append([fieldLabel("Extension color:"), extensionColor.row])
+            rows.append([NSGridCell.emptyContentView, extensionColor.note])
+        }
+        let grid = NSGridView(views: rows)
         grid.rowSpacing = 10
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .trailing
@@ -189,16 +198,27 @@ final class CanvasSizeSheetController: NSViewController {
         // much of the size delta lands left/above the old canvas origin.
         let (originX, originY) = RasterDocument.canvasSizeOrigin(oldWidth: originalWidth,
             oldHeight: originalHeight, newWidth: w, newHeight: h, anchor: anchorGrid.anchor)
+        // The Extension color, resolved before the sheet closes: a colour the document cannot
+        // take is reported and the sheet stays.
+        let resolved: (color: NSColor, background: CropBackground)?
+        do {
+            resolved = try document.doc.flatMap { try extensionColor?.resolved(in: $0) }
+        } catch {
+            document.presentError(error)
+            return
+        }
         dismiss(self)
         guard w != originalWidth || h != originalHeight else { return }
         document.applyEdit(
             "Canvas Size",
-            record: .canvasSize(width: w, height: h, anchor: anchorGrid.anchor),
+            record: .canvasSize(width: w, height: h, anchor: anchorGrid.anchor,
+                                backgroundColor: resolved?.color),
             resultingSelection: document.selectionCarried(
                 canvasWidth: w, height: h, originX: originX, originY: originY)
         ) {
             try $0.canvasResized(w: w, h: h, originX: originX, originY: originY,
-                                 indexedBackground: IndexedDocument.swatch)
+                                 indexedBackground: IndexedDocument.swatch,
+                                 background: resolved?.background)
         }
     }
 

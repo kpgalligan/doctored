@@ -9,5 +9,6 @@ keep their pixels and can be revealed again later. Current size reads 2048 × 13
 Height hold the same numbers. Below them, a line reads New size: 2048 × 1366 px, and a Relative
 checkbox, unchecked, would make Width and Height amounts added to the current size. Below that,
 Anchor is a 3 × 3 grid of buttons: the centre one is chosen, and arrows on the other eight point
-the way the canvas grows away from it. "max 100 MP" sits at the bottom left, beside Cancel and
-Apply.
+the way the canvas grows away from it. Extension color is a pop-up showing Transparent, and the
+note below it reads "Fills the Background layer only." "max 100 MP" sits at the bottom left,
+beside Cancel and Apply.

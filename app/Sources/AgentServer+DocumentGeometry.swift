@@ -89,6 +89,18 @@ extension AgentServer {
         guard let anchor = anchors[anchorName] else {
             throw ToolError(message: "anchor must be one of \(anchors.keys.sorted())")
         }
+        // Mirrors the sheet's Extension color: `background_color` is parsed as `crop`'s is
+        // (`commitCrop`; a Lab document takes the authored sRGB colour unquantized), before any
+        // edit. Absent, the new area stays transparent (an Indexed or Bitmap one white, as before).
+        let background: CropBackground?
+        if a["background_color"] != nil {
+            let color = doc.isLab
+                ? try parseColor(a, "background_color", fallback: .white)
+                : try qualifiedColor(a, "background_color", in: document, fallback: .white)
+            background = try CropBackground.make(color, cmykInk: nil, in: doc)
+        } else {
+            background = nil
+        }
         // A call that would change NOTHING is the house no-op, never an error
         // (12F-1b). It mirrors the Canvas Size sheet's own early return
         // (`CanvasSizeSheetController.swift`: dismiss, then `guard w !=
@@ -106,11 +118,17 @@ extension AgentServer {
         // much of the size delta lands left/above the old canvas origin.
         let (originX, originY) = RasterDocument.canvasSizeOrigin(oldWidth: doc.width,
             oldHeight: doc.height, newWidth: w, newHeight: h, anchor: anchor)
+        // Read before the edit, only for a colour: whether it reaches any new area.
+        let filled = background != nil && (w > doc.width || h > doc.height)
+            && doc.canvasExtensionFills
         try performGroupedEdit(document, "Canvas Size", resultingSelection: document.selectionCarried(
             canvasWidth: w, height: h, originX: originX, originY: originY)) {
-            try $0.canvasResized(w: w, h: h, originX: originX, originY: originY)
+            try $0.canvasResized(w: w, h: h, originX: originX, originY: originY,
+                                 background: background)
         }
-        return try jsonResult(["ok": true, "document": summary(document)])
+        var reply: [String: Any] = ["ok": true, "document": summary(document)]
+        if background != nil { reply["background_filled"] = filled }
+        return try jsonResult(reply)
     }
 
     /// True only for the successful changed:false result shape of the

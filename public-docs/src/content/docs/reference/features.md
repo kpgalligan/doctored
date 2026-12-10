@@ -1169,7 +1169,7 @@ The design record behind each area is in the repository's
   not measured against Photoshop, whose own edge in Indexed Color differs
   between two identical strokes. The Eraser, Clear and Cut leave the transparent index, or with
   none the entry nearest the background swatch (white over MCP, except crop's
-  `background_color`), and so does
+  and canvas_size's `background_color`), and so does
   new area from Canvas Size, a rotation, a move or a transform. Copy and Copy
   Merged copy the palette's colours, and Paste and Paste Special land in the
   one layer, a colour equal to an entry taking that entry. Image Size, Canvas
@@ -1762,8 +1762,11 @@ The design record behind each area is in the repository's
   a border matching the top-left or bottom-right pixel, edge by edge, and
   Image > Reveal All grows the canvas until it holds every layer's pixels;
   neither resamples anything (`trim`, `reveal_canvas`). Canvas Size works on an 8-bit, a 16-bit and a 32-bit
-  float document alike: it reads no sample, so every layer, mask,
-  saved channel and guide simply moves by the anchor's offset. Applying it at
+  float document alike. With the Transparent extension colour it reads no
+  sample, so every layer, mask, saved channel and guide simply moves by the
+  anchor's offset; with a colour, an opaque Background also grows to the new
+  canvas in that colour, and every other layer's new area stays transparent.
+  Applying it at
   the size the canvas already is changes NOTHING and says so: the
   sheet simply closes, the `canvas_size` tool answers `changed: false` with a
   note, and neither adds an undo step, dirties the document or records an

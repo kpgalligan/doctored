@@ -151,8 +151,12 @@ extension RasterDocument {
     /// the old canvas's top-left lands in the new canvas. On an Indexed
     /// document the new area takes the entry nearest `indexedBackground` when
     /// there is no transparent index (#1 Indexed phase 3b); nil is white.
+    /// `background` is the new area's colour (Canvas Size's Extension color): the core pads a
+    /// qualifying opaque Background with it and leaves every other layer's new area
+    /// transparent; nil pads nothing.
     func canvasResized(w: Int, h: Int, originX: Int, originY: Int,
-                       indexedBackground: NSColor? = nil) throws -> RasterDocument? {
+                       indexedBackground: NSColor? = nil,
+                       background: CropBackground? = nil) throws -> RasterDocument? {
         guard w > 0, h > 0 else {
             throw DoctoredCoreError(message: "The canvas width and height must each be at least "
                 + "1 pixel. Nothing was changed.")
@@ -169,12 +173,21 @@ extension RasterDocument {
         if isHighDepth {
             let descriptions = try artworkDescriptionsBeforeGeometry("Canvas Size")
             let command = try IndexedDocument.backgrounded(
-                .canvasSize(width: w, height: h, x: originX, y: originY), indexedBackground, in: self)
+                .canvasSize(width: w, height: h, x: originX, y: originY,
+                            background: background?.fields),
+                indexedBackground, in: self)
             guard var result = try performingPrecisionPixelEdit(command) else { return nil }
             for (index, description) in descriptions {
                 result = try result.restoringArtworkDescription(description, layer: index)
             }
             return try result.refittingFillLayers()
+        }
+        // With a colour the byte op is the planned geometry request (the pad, then
+        // `canvas_resize`), admitted under crop's measured terms (`doc_source_geometry`).
+        if let background {
+            let command = try PrecisionPixelCommand.canvasSize(
+                width: w, height: h, x: originX, y: originY, background: background.fields)
+            return try editingGeometry(request: command.request)?.refittingFillLayers()
         }
         // A fill layer covers the new canvas, at both depths.
         return try wrap(dr_doc_canvas_resize(ptr, UInt32(w), UInt32(h), Int32(originX), Int32(originY)))?

@@ -179,6 +179,7 @@ impl PrecisionDocument {
                 height,
                 x,
                 y,
+                ..
             } => (
                 doc_guide::padded_guides(&self.guides, *width, *height, (*x, *y)),
                 doc_guide::padded_origin(self.ruler_origin, *width, *height, (*x, *y)),

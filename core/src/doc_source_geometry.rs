@@ -232,9 +232,20 @@ impl DrDocument {
         // A turn charges its measured terms. Saved channels take
         // their own 5/4: each is resampled on the full canvas, then cropped
         // or copied out, so both planes are live (measured, rotate too).
+        // A Canvas Size with a colour takes the same terms: it runs the pad
+        // and then `canvas_resize`, the very work of the identity Straighten
+        // past the canvas (`extended_crop(.., None)` is `canvas_resize`), and
+        // lacks that edit's `whole_filtered_map` term, so its plan is at most
+        // crop's measured plan for the same window. A Canvas Size with no
+        // colour keeps the generic branch below.
         let scratch = if matches!(
             edit,
-            GeometryEdit::Straighten { .. } | GeometryEdit::RotateCanvas { .. }
+            GeometryEdit::Straighten { .. }
+                | GeometryEdit::RotateCanvas { .. }
+                | GeometryEdit::CanvasSize {
+                    background: Some(_),
+                    ..
+                }
         ) {
             let input = canvas.saturating_mul(self.channels.len() as u64);
             pixels
@@ -677,6 +688,7 @@ impl DrDocument {
                 height,
                 x,
                 y,
+                ..
             } => self.canvas_resize(*width, *height, (*x, *y)),
             GeometryEdit::Straighten {
                 matrix,

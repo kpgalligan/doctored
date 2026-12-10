@@ -31,7 +31,11 @@
 //!   above 0) its new area takes E, the entry nearest the background colour
 //!   as `doc_crop_extend` prepares it (never t, so t stays opaque on that
 //!   carrier). A Nearest `straighten` with `background` is exact only at the
-//!   identity matrix, the zero-angle crop.
+//!   identity matrix, the zero-angle crop. A `canvas_size` carrying
+//!   `background` (Canvas Size's Extension color, MCP `canvas_size`'s
+//!   `background_color`) runs on the carrier without it the same way, its new
+//!   area E where the RGB route would pad (`doc_crop_extend`'s Canvas Size
+//!   clauses), else `clear_index` of its own colour.
 //! - **Resample** (any other filter): the request runs on the RGB storage,
 //!   then `indexed_paint::republish` re-indexes the canvas window with each
 //!   pixel's own colour (`EdgeInk::Own`): alpha below 128 takes
@@ -43,8 +47,9 @@
 //! A layer transform of the mask target refuses for good with
 //! `transform_mask`'s sentence (phase 3a): the Index layer holds no mask.
 //!
-//! Since phase 3b the background colour is the request's: a Straighten's own
-//! `background`, else `indexed_paint::BACKGROUND_KEY` (the host's swatch),
+//! Since phase 3b the background colour is the request's: a Straighten's or a
+//! Canvas Size's own `background`, else `indexed_paint::BACKGROUND_KEY` (the
+//! host's swatch),
 //! else white, each prepared by `indexed_paint::background_codes`; the new
 //! area and a resample's clear pixels take its entry when there is no t (a
 //! Straighten's own colour with no pad included), and the padded crop's new
@@ -156,13 +161,14 @@ impl IndexedGeometryEdit {
         Ok(Self { op, background })
     }
 
-    /// The background colour at 8-bit codes (module doc): a Straighten's own
-    /// `background`, else the request's key, else white.
+    /// The background colour at 8-bit codes (module doc): a Straighten's or a
+    /// Canvas Size's own `background`, else the request's key, else white.
     fn background_color(&self, rgb: &PrecisionDocument) -> Result<Rgb, String> {
         let own = match &self.op {
-            IndexedGeometryOp::Canvas(GeometryEdit::Straighten { background, .. }) => {
-                background.as_ref()
-            }
+            IndexedGeometryOp::Canvas(
+                GeometryEdit::Straighten { background, .. }
+                | GeometryEdit::CanvasSize { background, .. },
+            ) => background.as_ref(),
             _ => None,
         };
         background_codes(rgb, own.or(self.background.as_ref()))
@@ -290,10 +296,14 @@ impl IndexedGeometryEdit {
         // background colour).
         let new_area = match &self.op {
             IndexedGeometryOp::Canvas(
-                edit @ GeometryEdit::Straighten {
+                edit @ (GeometryEdit::Straighten {
                     background: Some(_),
                     ..
-                },
+                }
+                | GeometryEdit::CanvasSize {
+                    background: Some(_),
+                    ..
+                }),
             ) if rgb.background_pad_bytes(edit)? > 0 => nearest_entry(
                 policy.palette(),
                 policy.transparent().map(usize::from),
@@ -307,7 +317,8 @@ impl IndexedGeometryEdit {
             IndexedGeometryOp::Canvas(edit) => {
                 let mut edit = edit.clone();
                 match &mut edit {
-                    GeometryEdit::Straighten { background, .. } => *background = None,
+                    GeometryEdit::Straighten { background, .. }
+                    | GeometryEdit::CanvasSize { background, .. } => *background = None,
                     GeometryEdit::Affine { filter, .. }
                     | GeometryEdit::AffineSet { filter, .. }
                     | GeometryEdit::Perspective { filter, .. }

@@ -358,7 +358,7 @@ Detail belongs in the source file's own header comment.
 - `AgentServer+DocumentReply.swift` — `get_document`'s ONE document-level block: `documentFields`, `selectionFields` and `typedDocumentReply`.
 - `PrecisionModeConversion.swift` / `ConvertPrecisionSheetController.swift` — 12H: Image ▸ Mode ▸ Convert Precision… and 32 Bits/Channel… are ONE sheet; MCP `convert_precision`.
 - `CanvasRotation.swift` / `RotateCanvasSheetController.swift` / `EditorViewController+RotateCanvas.swift` — ARBITRARY CANVAS ROTATION at 8 bits (12F-1b3) and 16 bits (12F-1b4).
-- `AgentServer+RotateCanvas.swift` / `AgentServer+DocumentGeometry.swift` — its MCP side, plus checked exact rotate/flip publication.
+- `AgentServer+RotateCanvas.swift` / `AgentServer+DocumentGeometry.swift` — its MCP side, plus checked exact rotate/flip publication and `canvas_size`'s handler (registered in `coreHandlers`).
 - `NativeLayerBlending.swift` — the native mode set the Layers popup, `set_layer_properties` and Actions share; `floatModes`, `cmykModes`; group-only Pass Through.
 - `LayerStyle.swift` — the typed Swift view of the layer style, mirroring the core's JSON key for key; `StyleSlotColor` (hex + wide `linear`).
 - `NativeLayerStyle.swift` — the 16-bit document's whole layer style (fill opacity, the effects, Blend If).
@@ -540,7 +540,8 @@ Detail belongs in the source file's own header comment.
 - `LayerComps.swift` — named recordings of per-layer visibility, position and appearance; `RasterDocument.editingLayerComps(_:)` is the ONE writer of UI and MCP.
 - `NewDocument.swift` / `NewDocumentSheetController.swift` / `AgentServer+NewDocument.swift` — File ▸ New… (⌘N; New from Clipboard is ⌥⌘N, `designs/v1-shortcuts-fade.md`) and its preset library.
 - `ImageSizeSheetController.swift` — Image ▸ Image Size…: the pixel dimensions, with the print resolution and print size beside them.
-- `CanvasSizeSheetController.swift` — Image ▸ Canvas Size…: the sheet and its private anchor grid; the probes' identifier contract heads the file.
+- `CanvasSizeSheetController.swift` — Image ▸ Canvas Size…: the sheet, its private anchor grid and the Extension color row; the probes' identifier contract heads the file.
+- `CanvasSizeColor.swift` — Canvas Size's Extension color: the choices, the pop-up/well/note control and the document facts (`padsBackground`, always-fills modes).
 - `CanvasSizeSheetControls.swift` — Canvas Size's anchor cells as labelled radio buttons, and its Width/Height entry with Relative mode and the New size line.
 - `ImageSizeDimensions.swift` — checked dimension conversion for one Image Size edit; the sheet keeps the resolved result in `PrintSize`.
 - `PrintSize.swift` — a physical unit for the Image Size sheet's Resolution and Print size rows.

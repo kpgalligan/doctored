@@ -838,6 +838,7 @@ do {
         ("navigator view box", verifyNavigatorViewBox),
         // Canvas Size's labelled anchor cells, footnote and Relative mode (canvas_size_sheet.swift).
         ("canvas size sheet", verifyCanvasSizeSheet),
+        ("canvas size color", verifyCanvasSizeColor),
         // Duotone Options' column headings (duotone_sheet.swift) and Image Size's refusal line
         // (image_size_sheet.swift).
         ("duotone ink columns", verifyDuotoneInkColumns),

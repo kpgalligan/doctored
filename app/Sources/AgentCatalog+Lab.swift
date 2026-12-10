@@ -277,12 +277,18 @@ extension AgentServer {
                  "transform_layers", "transform_again", "transform_mask", "transform_selection":
                 let geometry = " In a Lab Color document the resample runs the RGB "
                     + "kernel on the L*a*b* codes."
-                note = name == "crop"
-                    ? geometry + " A crop past the canvas pads the Background with "
+                switch name {
+                case "crop":
+                    note = geometry + " A crop past the canvas pads the Background with "
                         + "background_color converted by Image ▸ Mode ▸ Lab Color's rule; "
                         + "Generative Expand fills the new area (fill generative_expand), its "
                         + "pictures landing as L*a*b* codes by the same rule."
-                    : geometry
+                case "canvas_size":
+                    note = geometry + " background_color converts by Image ▸ Mode ▸ Lab Color's "
+                        + "rule."
+                default:
+                    note = geometry
+                }
             case "warp_layer", "get_warp", "puppet_warp", "perspective_warp", "liquify",
                  "align_layers", "distribute_layers", "move_layers":
                 let kernel = " In a Lab Color document it runs the RGB kernel on "

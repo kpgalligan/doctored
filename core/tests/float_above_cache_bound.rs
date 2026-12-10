@@ -148,6 +148,7 @@ fn grown_to(width: u32, height: u32) -> PrecisionDocument {
         height,
         x: 0,
         y: 0,
+        background: None,
     };
     doc.geometry(&edit, LIMIT, 0, None)
         .expect("canvas size is admitted")
@@ -243,6 +244,7 @@ fn a_grown_float_fill_holds_no_adoption_copy() {
         height: 1030,
         x: 4,
         y: 3,
+        background: None,
     };
     let doc = opaque_doc(1024)
         .geometry(&resize, LIMIT, 0, None)

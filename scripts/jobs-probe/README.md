@@ -2332,6 +2332,18 @@ the ruler origin still at 0, 0, undone in one step; 20000 × 5001 and, with ten 
 5000 to record their refusals and change nothing. On a 20100 × 10 fixture the line is valid at
 open, Relative reads "0" and "+5", "+1" names the 20,100 bound, and Apply makes 20100 × 15.
 
+`canvas_size_color.swift`: "canvas size color" covers Canvas Size's Extension color row on a 160 ×
+120 fixture. It requires the pop-up `canvas-size-color` to list Transparent, Foreground Color,
+Background Color, White, Black and Other…, enabled at Transparent with the note
+`canvas-size-color-note` reading "Fills the Background layer only.", the well
+`canvas-size-color-well` shown only for Other…, and the sheet within the fit height. A Black,
+Relative +20 / +10 Apply must make 180 × 130 with layer 0 at (0, 0) and 180 × 130, `sample_pixel`
+(0, 0) black and opaque, and one recorded `canvas_size` step with `background_color` "#000000"; a
+Transparent Apply must leave layer 0 160 × 120 at (10, 5) and record no colour. With one pixel of
+layer 0 erased the pop-up is disabled at Transparent reading "Only an opaque Background can be
+filled."; on Indexed Color (uniform palette, no transparent index) Transparent is disabled,
+Background Color chosen and the note reads "The new area cannot be transparent here."
+
 `duotone_sheet.swift`: "duotone ink columns" presents a Monotone `DuotoneSheetController` with no
 preview on a 64 × 48 fixture's editor and requires the headings `duotone-header-name`, `-l`, `-a`
 and `-b` to match ink 1's fields' alignment rects in x and width within 0.5 pt, below Type and above
