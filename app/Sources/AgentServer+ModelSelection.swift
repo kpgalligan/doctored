@@ -53,7 +53,6 @@ extension AgentServer {
     /// select_sky — mirrors Select ▸ Sky.
     func selectSky(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "mode", "feather", "refine"], in: "select_sky")
         let refine = try refineArgument(a)
         try refuseNullOrBooleanNumbers(a, ["feather"], in: "select_sky")
         let mode = try selectionMode(a), feather = try subjectFeather(a)
@@ -68,8 +67,6 @@ extension AgentServer {
     /// select_person_parts — mirrors Select ▸ Person Parts…'s Apply.
     func selectPersonParts(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "parts", "people", "mode", "feather", "refine"],
-                          in: "select_person_parts")
         let refine = try refineArgument(a)
         try refuseNullOrBooleanNumbers(a, ["feather"], in: "select_person_parts")
         let mode = try selectionMode(a), feather = try subjectFeather(a)
@@ -113,8 +110,6 @@ extension AgentServer {
     /// (one include point), a dragged box, and Shift-/⌥-clicks that continue the prompt.
     func objectFinderSelect(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "points", "box", "mode", "feather", "continue", "refine"],
-                          in: "object_finder_select")
         let refine = try refineArgument(a)
         try refuseNullOrBooleanNumbers(a, ["feather"], in: "object_finder_select")
         if a["continue"] != nil, boolArg(a, "continue") == nil {

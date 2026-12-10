@@ -230,7 +230,7 @@ def photo_workflow(folder, source):
         assert call("refine_selection", feather=1, output="mask", layer=0)["changed"] is False
         assert call("list_history")["current_state_id"] == history
         refused = call("refine_selection", edge_strength=1, fail=True)
-        assert "unknown" in refused.lower(), refused
+        assert "has no argument" in refused.lower(), refused
         assert call("list_history")["current_state_id"] == history
         call("load_selection", **{"from": "layer_mask"}, layer=0)
         call("save_selection", name="Reusable Refined Subject")

@@ -368,7 +368,7 @@ def refusals(app, depth, folder):
                                strokes=[dict(good, tool='smear')])
     seen['stroke key'] = app.refused('liquify', each, 'Unknown stroke key: wobble.',
                                      document_id=document, strokes=[dict(good, wobble=1)])
-    seen['top-level key'] = app.refused('liquify', 'Unknown liquify parameter: radius.',
+    seen['top-level key'] = app.refused('liquify', 'liquify has no argument "radius"',
                                         document_id=document, strokes=[good], radius=4)
     seen['empty'] = app.refused('liquify',
                                 'liquify needs strokes: an array of 1 to 2048 strokes.',

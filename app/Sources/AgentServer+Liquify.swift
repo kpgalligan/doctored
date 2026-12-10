@@ -29,10 +29,6 @@ extension AgentServer {
     func liquify(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         try refuseNullOrBooleanNumbers(a, ["layer"], in: "liquify")
-        let allowed: Set<String> = ["strokes", "layer", "document_id"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown liquify parameter: \(unexpected).")
-        }
         let strokes: [LiquifyStroke]
         do { strokes = try LiquifyStroke.parse(a["strokes"]) }
         catch { throw ToolError(message: error.localizedDescription) }

@@ -25,7 +25,9 @@ This build exposes **370 tools**. The reference is generated from the app's
 which is authoritative. Tool results are MCP
 content blocks; most calls return a JSON object in a text block, while `render` and
 some inspection calls can also return image blocks. Tool failures set `isError: true`
-and include a readable message.
+and include a readable message. An argument a tool's schema does not declare is
+refused that way, naming it and the arguments the tool takes; every tool accepts
+`document_id`.
 
 Regenerate this page from a running instance's socket, or from a built bundle's
 catalog with no app running:
@@ -535,6 +537,7 @@ CONVERTS the document to another colour profile: every layer's pixels are transf
 | `adjustments` | `string` | no | one of `keep`, `preserve_appearance` | What happens to adjustment LAYERS. keep (the default) leaves every parameter as authored. preserve_appearance keeps exposure and white_balance at evaluation document_v2 — both are light-linear through the document's own profile — and BAKES every other adjustment into one disclosed raster layer "<name> (baked)" in its place, leaving the rest of the stack where it is. It refuses, naming the layer, when a to-be-baked adjustment is inside a group, is clipped, or sits over transparent pixels. Into a profile with no matrix/TRC model, document_v2 exposure/white_balance cannot be kept: keep refuses naming the layer, preserve_appearance bakes it (visible, top-level, unclipped, opaque beneath), and a linear_light document refuses the profile. |
 | `black_point_compensation` | `boolean` | no | — | ISO 18619 black point compensation; default false. |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
+| `flatten` | `boolean` | no | — | CMYK and Lab documents: true flattens onto paper first to keep the appearance exactly (default false); other documents ignore it. |
 | `intent` | `string` | no | one of `perceptual`, `relative`, `saturation`, `absolute` | Rendering intent; default relative, which is the conversion this tool has always done. |
 | `name` | `string` | no | — | With profile:"installed", the profile's display name. |
 | `path` | `string` | no | — | Path to an .icc/.icm profile; required when profile is "file". |
@@ -2089,6 +2092,7 @@ Applies one canonical Quick Mask coverage stroke to the transient selection. Sup
 | :--- | :--- | :---: | :--- | :--- |
 | `airbrush` | `boolean` | no | — | Generate 20 Hz held deposits using the declared sample times/duration. |
 | `aliased` | `boolean` | no | — | The Pencil: a hard tip that paints each pixel fully or not at all (a pixel at least half inside a dab is painted), at every depth and on every target this tool takes. Generates stroke_version=1 dabs (stroke_version may be omitted): dabs snapped to whole-pixel diameters on the pixel grid, 5% spacing. Takes size, opacity and the pressures (and brush_stroke's colour and blend_mode); hardness and flow other than 100, spacing, angle, roundness and airbrush refuse by name, as does aliased on any other stroke tool. |
+| `angle` | `number` | no | -180–180 | Tip rotation in degrees, counter-clockwise (default 0). Visible only when roundness is below 100. |
 | `coverage_rle` | `string` | no | — | — |
 | `coverage_rle16` | `string` | no | — | — |
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
@@ -2143,7 +2147,9 @@ Applies one canonical Quick Mask coverage stroke to the transient selection. Sup
 | `pressure_size` | `boolean` | no | — | Scale dab size by pressure, with a one-pixel floor. |
 | `pressures` | `array<number>` | no | items: 0–1 | With stroke_version=1, one tablet pressure per point; default 1. |
 | `rotations` | `array<number>` | no | items: -360–360 | With dynamics, one pen barrel rotation per point in degrees (counter-clockwise), interpolated per dab on the shortest arc; read by dynamics.angle's rotation control. |
+| `roundness` | `number` | no | 1–100 | Tip roundness in percent (default 100). Below 100 the dab squashes into an ellipse — with angle, a calligraphy nib. |
 | `size` | `number` | no | 1–5000 | — |
+| `spacing` | `number` | no | 1–200 | Dab spacing as a percent of the brush diameter (default 25). Above 25 the stroke stamps visibly; 150+ reads as a dotted line. |
 | `stroke_version` | `integer` | no | one of `1` | Generate canonical resolved dabs from points and optional pressures/times. Byte and 16-bit stroke tools accept this form, including byte mask/plane/channel, pixel and Quick Mask coverage. At 8 bits, omit for the historical point footprint; at 16 bits unversioned points generate the same native dabs (unit pressure, no timing) and refuse by name at the 50,000-dab and 2-billion-work-unit limits; smudge_stroke and background_eraser_stroke have their own 256-million-work-unit bound at every depth and refuse a longer stroke by name. A versioned call refuses a size outside its tool's range by name (1–5000 px; 3–200 for heal_stroke and spot_heal_stroke; 1–200 for blur_stroke, sharpen_stroke, smudge_stroke, sponge_stroke and history_brush_stroke; 1–200 for art_history_brush_stroke; 1–1000 for background_eraser_stroke); an unversioned call clamps it. Maximum 50,000 dabs; oversized strokes refuse by name; no partial stroke. |
 | `tilts` | `array<array<number>>` | no | — | With dynamics, one pen tilt [x, y] per point (0, 0 upright), interpolated per dab as pressures are. |
 | `times` | `array<number>` | no | items: 0–∞ | Elapsed seconds per point, starting at 0 and nondecreasing; used for 20 Hz airbrush deposits. |
@@ -4215,7 +4221,7 @@ Window > Workspaces > Delete Workspace > <name>: remove ONE library file. Pass e
 
 ## `open_second_view`
 
-Window > New View for “<document>”: a second window on the SAME document. One picture, one history, one undo stack; each window keeps its own zoom, scroll, view rotation and — on a 32-bit float document — view exposure. A 100 % detail beside a fit overview is what this is for — pass zoom/center/rotation/fit/exposure to set the new view up in the same call. Writes NO document, so it is not recorded as an Action step.
+Window > New View for “<document>”: a second window on the SAME document. One picture, one history, one undo stack; each window keeps its own zoom, scroll, view rotation and — on a 32-bit float document — view exposure. A 100 % detail beside a fit overview is what this is for — pass zoom/center/rotation/fit/exposure/hdr_preview to set the new view up in the same call. Writes NO document, so it is not recorded as an Action step.
 
 | Argument | Type | Required | Constraints | Description |
 | :--- | :--- | :---: | :--- | :--- |
@@ -4223,6 +4229,7 @@ Window > New View for “<document>”: a second window on the SAME document. On
 | `document_id` | `integer` | no | — | Target document id from list_documents; omit for the frontmost document. |
 | `exposure` | `number` | no | — | 32-bit float documents only: the new view's exposure in stops, -20 to 20 (set_view describes it). |
 | `fit` | `boolean` | no | — | — |
+| `hdr_preview` | `boolean` | no | — | View > HDR Preview for the new view (set_view describes it). |
 | `rotation` | `number` | no | — | — |
 | `sync_pan_zoom` | `boolean` | no | — | — |
 | `zoom` | `number` | no | — | — |

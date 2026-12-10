@@ -590,7 +590,7 @@ def pin(app, depth, made):
     app.refused('move_layers', 'is a fill layer', document_id=document, layers=[group],
                 dx=3, dy=2)
     app.refused('transform_layer', 'is a fill layer', document_id=document, layer=group,
-                matrix=[1, 0, 0, 1, 5, 5])
+                translate_x=5, translate_y=5)
     assert cursor(app, document) == grouped, 'a refused move leaves no step'
     app.call('undo', document_id=document)
     assert [rect_of(row) for row in layers(app, document)] == before, 'nothing moved'

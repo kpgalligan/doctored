@@ -132,8 +132,6 @@ extension AgentServer {
         }
     }
     private func fillInput(_ a: [String: Any]) throws -> (ImageDocument, Int, [UInt8], ContentAwareFillSettings) {
-        try fillKeys(a, allowed: ["document_id", "layer", "index", "target", "ring", "seed", "sample", "sample_all_layers",
-            "ignore_adjustments", "output", "source_mask", "background"])
         let document = try target(a)
         guard document.planeEditTarget == .layer, !document.quickMaskActive,
               a["target"] == nil || a["target"] as? String == "layer" else {

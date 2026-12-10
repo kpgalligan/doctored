@@ -30,8 +30,6 @@ extension AgentServer {
     /// reply's `hdr_preview` mirrors the window's HDR Fit preview.
     /// `visualize_hdr` mirrors the preview's Visualize HDR checkbox.
     func inspectRawDevelopment(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "raw", "region", "clipping",
-                                                 "visualize_hdr"])
         let visualizeHDR: Bool
         if arguments["visualize_hdr"] == nil { visualizeHDR = false }
         else if let value = boolArg(arguments, "visualize_hdr") { visualizeHDR = value }
@@ -92,7 +90,6 @@ extension AgentServer {
     /// Mirrors Layer > Migrate RAW Decoder's review. One ticket lasts five
     /// minutes; a new preview replaces it and releases the prior candidate.
     func previewRawDecoderMigration(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "region", "clipping", "geometry"])
         let document = try target(arguments)
         let layer = try rawWorkflowLayer(arguments, document: document)
         RawMigrationReview.clear()
@@ -132,7 +129,6 @@ extension AgentServer {
     }
 
     func migrateRawDecoder(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "preview_id", "migration"])
         let document = try target(arguments)
         let candidate: RawDecoderMigration
         if let replay = arguments["migration"] {
@@ -285,11 +281,6 @@ extension AgentServer {
             ["type": "text", "text": text]], isError: false)
     }
 
-    func rawWorkflowKeys(_ arguments: [String: Any], allowed: Set<String>) throws {
-        if let key = arguments.keys.filter({ !allowed.contains($0) }).sorted().first {
-            throw ToolError(message: "Unknown RAW workflow argument: \(key).")
-        }
-    }
     func rawWorkflowLayer(_ arguments: [String: Any], document: ImageDocument) throws -> Int {
         if let value = arguments["layer"] { return try rawWorkflowInteger(value, name: "layer") }
         return document.activeLayerIndex

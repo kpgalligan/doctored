@@ -270,7 +270,7 @@ def seeded(app, depth, folder, tag, *, guides=True, channel=True, mask=True):
         app.call('save_selection', document_id=document, name='Cover')
         app.call('deselect', document_id=document)
     if mask:
-        app.call('add_layer_mask', document_id=document, layer=0, mode='reveal_all')
+        app.call('add_layer_mask', document_id=document, layer=0, kind='reveal_all')
     return document
 
 
@@ -722,7 +722,7 @@ def window_points():
 
 
 def channel_samples(app, document, key):
-    app.call('load_selection', document_id=document, source='channel', channel='Cover')
+    app.call('load_selection', document_id=document, channel='Cover')
     reply = app.call('get_selection', document_id=document, points=window_points())
     samples = reply.get('samples') or []
     assert len(samples) == len(window_points()), (document, len(samples))

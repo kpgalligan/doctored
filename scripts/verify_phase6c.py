@@ -3,7 +3,7 @@
 
 Copies/signs the app under a private temporary root and changes only that copy's
 bundle identifier. Uses the existing Phase6 mask suite, then checks that
-refine_selection names each field it does not take as unknown (trimap,
+refine_selection refuses each field it does not take by name (trimap,
 trimap_strokes, foreground, color_space, a typo) and exact basic refinement
 Undo/Redo. No build is started;
 only owned Popen children are signalled by the shared verification harness.
@@ -54,7 +54,7 @@ def refinement_gate(folder):
         for key, value in [("trimap", {}), ("trimap_strokes", []),
                            ("foreground", True), ("color_space", "linear"), ("typo", 1)]:
             error = call("refine_selection", **{key: value}, fail=True)
-            expected = "unknown"
+            expected = "has no argument"
             assert expected in error.lower(), error
             errors[key] = error
             after = call("list_history")

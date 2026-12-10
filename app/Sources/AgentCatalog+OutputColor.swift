@@ -209,6 +209,11 @@ extension AgentServer {
                     "type": "boolean",
                     "description": "ISO 18619 black point compensation; default false.",
                 ]
+                properties["flatten"] = [
+                    "type": "boolean",
+                    "description": "CMYK and Lab documents: true flattens onto paper first to "
+                        + "keep the appearance exactly (default false); other documents ignore it.",
+                ]
                 properties["adjustments"] = [
                     "type": "string", "enum": ["keep", "preserve_appearance"],
                     "description": "What happens to adjustment LAYERS. keep (the default) "

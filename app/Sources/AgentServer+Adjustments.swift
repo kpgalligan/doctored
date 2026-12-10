@@ -112,34 +112,17 @@ extension AgentServer {
         "filter", "layer", "index", "target", "params", "document_id",
     ]
 
-    /// `add_adjustment_layer`'s and `edit_adjustment_layer`'s own arguments:
-    /// an adjustment's values go inside `params`, so any other key is refused
-    /// rather than dropped (a flat `hue` used to add an identity layer).
-    /// `index` is `layer`'s older spelling (`structuralLayerIndex`); `auto`
-    /// is resolved into `params` before the handler runs.
-    static let adjustmentLayerArguments: [String: Set<String>] = [
-        "add_adjustment_layer": [
-            "document_id", "op", "params", "name", "position", "layer", "index", "auto",
-        ],
-        "edit_adjustment_layer": ["document_id", "layer", "index", "op", "params", "auto"],
-    ]
-
-    /// The adjustment-layer tools' strict-keys check, their handlers' first
-    /// line: a key outside the tool's envelope is refused by name, saying
-    /// that an adjustment's values go inside `params`, and nothing changes.
-    func refuseStrayAdjustmentLayerArguments(_ a: [String: Any], tool: String) throws {
-        guard let envelope = Self.adjustmentLayerArguments[tool] else { return }
-        let stray = a.keys.filter { !envelope.contains($0) }.sorted()
-        guard !stray.isEmpty else { return }
-        let adding = tool == "add_adjustment_layer"
-        let takes = adding
-            ? ["op", "params", "name", "position", "layer", "auto"]
-            : ["layer", "op", "params", "auto"]
+    /// The adjustment-layer tools' sentence for an undeclared key
+    /// (`undeclaredArgumentHint`): an adjustment's values go inside `params`,
+    /// so a flat `hue` is refused saying so rather than dropped (it used to
+    /// add an identity layer). nil for any other tool.
+    func adjustmentLayerParamsHint(_ a: [String: Any], tool: String, stray: [String]) -> String? {
+        guard tool == "add_adjustment_layer" || tool == "edit_adjustment_layer",
+              !stray.isEmpty else { return nil }
         let values = stray.map { "\"\($0)\": …" }.joined(separator: ", ")
         let op = stringArg(a, "op").map { "\"op\": \"\($0)\", " } ?? ""
-        let hint = "An adjustment's own values go inside params: {\(op)\"params\": {\(values)}}. "
-            + (adding ? "Nothing was added." : "Nothing was changed.")
-        throw undeclaredArgumentError(tool: tool, unknown: stray, takes: takes, hint: hint)
+        return "An adjustment's own values go inside params: {\(op)\"params\": {\(values)}}. "
+            + (tool == "add_adjustment_layer" ? "Nothing was added." : "Nothing was changed.")
     }
 
     /// The flat filter arguments that are NOT numbers — a boolean, a

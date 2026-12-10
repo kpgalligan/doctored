@@ -24,10 +24,6 @@ extension AgentServer {
     /// continue to use whole_target on both storage depths.
     func scopedToneArguments(tool: String, arguments: [String: Any]) throws -> [String: Any] {
         guard ["auto_tone", "auto_contrast", "auto_color"].contains(tool) else { return arguments }
-        let allowed: Set<String> = ["layer", "target", "clip", "analysis_scope", "document_id"]
-        guard Set(arguments.keys).isSubset(of: allowed) else {
-            throw ToolError(message: "Unknown Auto adjustment argument. Use layer, target, clip or analysis_scope.")
-        }
         var resolved = arguments
         resolved["analysis_scope"] = try ToneAnalysisScope.parse(arguments["analysis_scope"]).rawValue
         return resolved

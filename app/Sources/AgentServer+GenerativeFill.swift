@@ -42,13 +42,6 @@ extension AgentServer {
     static let variationsPlaneRefusal = "Generative Variations re-render a Generative Layer; target "
         + "the layer, not a mask, colour plane or channel."
 
-    /// Refuses a key outside `allowed`, in `tool`'s name.
-    private func refuseUnknown(_ a: [String: Any], _ allowed: Set<String>, _ tool: String) throws {
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown \(tool) parameter: \(unexpected).")
-        }
-    }
-
     /// The document's own refusal: no image, Quick Mask, a non-layer plane, the depth rule.
     func generativeDocument(_ document: ImageDocument, _ planeRefusal: String,
                                     feature: GenerativeFeature = .fill) throws -> RasterDocument {
@@ -90,7 +83,6 @@ extension AgentServer {
     /// generative_fill — mirrors Edit ▸ Generative Fill… and its Generate.
     func generativeFill(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "layer", "prompt", "provider", "variations"], "generative_fill")
         try refuseNullOrBooleanNumbers(a, ["layer", "variations"], in: "generative_fill")
         let index = try structuralLayerIndex(a, document)
         _ = try generativeDocument(
@@ -120,8 +112,6 @@ extension AgentServer {
     /// selection is neither required nor changed.
     func generativeExpand(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "layer", "prompt", "provider", "variations"],
-                          "generative_expand")
         try refuseNullOrBooleanNumbers(a, ["layer", "variations"], in: "generative_expand")
         let index = try structuralLayerIndex(a, document)
         _ = try generativeDocument(
@@ -158,7 +148,6 @@ extension AgentServer {
     /// generative_variations — mirrors Layer ▸ Generative Variations…'s "Variation k of N".
     func generativeVariations(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "layer"], "generative_variations")
         try refuseNullOrBooleanNumbers(a, ["layer"], in: "generative_variations")
         let index = try structuralLayerIndex(a, document)
         let doc = try generativeDocument(document, Self.variationsPlaneRefusal)
@@ -173,7 +162,6 @@ extension AgentServer {
     /// select_generative_variation — mirrors Layer ▸ Generative Variations… ▸ Previous / Next.
     func selectGenerativeVariation(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "layer", "index"], "select_generative_variation")
         try refuseNullOrBooleanNumbers(a, ["layer", "index"], in: "select_generative_variation")
         // `index` is the variation here, never the layer (`structuralLayerIndex` reads either).
         var layerArguments = a
@@ -210,8 +198,6 @@ extension AgentServer {
     /// generate_variations — mirrors Layer ▸ Generative Variations… ▸ Generate.
     func generateVariations(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        try refuseUnknown(a, ["document_id", "layer", "prompt", "provider", "variations"],
-                          "generate_variations")
         try refuseNullOrBooleanNumbers(a, ["layer", "variations"], in: "generate_variations")
         let index = try structuralLayerIndex(a, document)
         let doc = try generativeDocument(document, Self.variationsPlaneRefusal)

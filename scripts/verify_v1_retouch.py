@@ -681,7 +681,7 @@ def move(app, depth, folder):
                 offset_x=60, offset_y=0)
     app.refused('content_aware_move', 'falls outside the picture',
                 offset_x=5000, offset_y=0, **region)
-    app.refused('content_aware_move', 'no new-layer form',
+    app.refused('content_aware_move', 'content_aware_move has no argument "output"',
                 offset_x=60, offset_y=0, output='new_layer', **region)
     app.refused('content_aware_move', 'offset_x and offset_y', offset_x=60, **region)
     assert cursor(app, document) == start, 'a refused move leaves no step'

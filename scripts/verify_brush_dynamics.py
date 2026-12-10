@@ -863,10 +863,10 @@ def colour_dynamics(folder, receipts):
             call('convert_mode', document_id=bitmap, mode='bitmap', method='threshold')
             colour_only = colour()
             refusals = {
-                'eraser': (refused('eraser_stroke', dynamics=colour_only),
+                'eraser': (refused('eraser_stroke', dynamics=colour_only, color=None),
                            "dynamics.color is the Brush's colour dynamics: brush_stroke takes it"),
                 'quick_mask': (refused('quick_mask_stroke', dynamics=colour_only, width=W,
-                                       height=H, opacity=1),
+                                       height=H, opacity=1, color=None),
                                "dynamics.color is the Brush's colour dynamics"),
                 'inks_tool': (refused('eraser_stroke', native_stroke=inked_native, color=None),
                               "native_stroke inks is the Brush's colour dynamics"),

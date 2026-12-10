@@ -327,7 +327,7 @@ extension AgentServer {
     static func enforceCatalogParity(_ catalog: String) {
         let failures = [
             catalogParityFailure(catalog), toolFactsFailure(),
-            AgentPathGuard.catalogFailure(catalog),
+            AgentPathGuard.catalogFailure(catalog), argumentCheckFailure(catalog),
         ].compactMap { $0 }
         guard !failures.isEmpty else { return }
         FileHandle.standardError.write(

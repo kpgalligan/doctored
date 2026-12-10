@@ -31,13 +31,6 @@ extension AgentServer {
     /// sky_replacement — mirrors Edit ▸ Sky Replacement… and its OK.
     func skyReplacement(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        let allowed: Set<String> = Set(SkyReplacementSettings.sliders.map(\.key)).union([
-            "document_id", "layer", "sky", "sky_path", "offset_x", "offset_y", "lighting_mode", "flip",
-            "output", "decontaminate",
-        ])
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown sky_replacement parameter: \(unexpected).")
-        }
         try refuseNullOrBooleanNumbers(
             a, ["layer", "offset_x", "offset_y"] + SkyReplacementSettings.sliders.map(\.key),
             in: "sky_replacement")
@@ -102,9 +95,6 @@ extension AgentServer {
 
     /// list_skies — mirrors the sheet's sky popup: the library's state, its skies and the user's.
     func listSkies(_ a: [String: Any]) throws -> String {
-        if let unexpected = a.keys.sorted().first(where: { $0 != "document_id" }) {
-            throw ToolError(message: "Unknown list_skies parameter: \(unexpected).")
-        }
         let entry = SkyLibrary.entry
         let library: [String: Any] = [
             "state": entry.map { ModelStore.shared.state($0.id).name } ?? "not_downloaded",

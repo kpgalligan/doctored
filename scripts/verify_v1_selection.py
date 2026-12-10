@@ -446,7 +446,7 @@ def brush(app, depth, folder):
     app.refused('refine_selection', 'brush', document_id=document, brush=True)
     app.refused('refine_selection', 'radius', document_id=document,
                 brush=[dict(mode='add', radius=0, points=[[1, 1]])])
-    app.refused('refine_selection', 'Unknown refinement parameter: edge_strength',
+    app.refused('refine_selection', 'refine_selection has no argument "edge_strength"',
                 document_id=document, edge_strength=1)
     return dict(under=under, elsewhere=elsewhere, added=inside)
 

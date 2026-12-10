@@ -29,6 +29,19 @@ difference only for a step that carries canvas coordinates. Runs against the Deb
   nothing; an Action file whose step says `clear_selection` lists as `erase_selection` and
   replays; no catalog entry says `Filter ▸` or `Filter >`, and the four neural filters say
   `Filters ▸ Neural Filters ▸`.
+- **G, every tool's undeclared argument**: on an 8-bit two-layer document `add_layer_mask
+  {layer, mode}`, `brush_stroke {colr}`, `add_fill_layer {__appearance}`, `migrate_raw_decoder
+  {migration}`, `set_layer_properties {opacty}`, `add_channel {index}` and `dodge_burn
+  {dynamics}` (which keeps "dodge_burn has none"), and `add_layer_mask {mode}` on a Grayscale
+  one, are refused naming the key, with the layer count, the channel count and History
+  unchanged. The other spelling of the layer still acts: `delete_layer {layer}`,
+  `duplicate_layer {layer}`, `add_layer_mask {index}` at 8 and 16 bits and `get_mask_properties
+  {index}` each name the layer they were given, not the active one. `add_fill_layer {ink}` on
+  CMYK 8, `content_aware_fill` with no `layer`, `convert_profile {flatten}` on CMYK,
+  `open_second_view {hdr_preview}` and `quick_mask_stroke {spacing, angle, roundness}` in Quick
+  Mask still answer. An Action step holding an undeclared key replays while the same call live
+  is refused, and a recorded `migrate_raw_decoder {migration}` step fails at its source, not at
+  the check or the playback guard.
 
 The app is this script's own child (`phase5_support.App`). Prints one PASS or FAIL line per
 check; exits non-zero unless every line is PASS.
@@ -407,6 +420,161 @@ def run(app, folder):
         assert not problems, problems
     check('F: no catalog entry says Filter ▸ or Filter >; the neural filters say '
           'Filters ▸ Neural Filters ▸', filters_paths)
+
+    # G: every tool refuses an argument its schema does not declare; the other spelling of the
+    # layer still acts, the declared keys still answer, and a saved step replays as before.
+    def two_layers(depth=8, **extra):
+        doc = app.call('new_document', width=60, height=40, background='#808080', depth=depth,
+                       **extra)['document']['id']
+        app.call('new_layer', document_id=doc)
+        return doc
+
+    def channel_count(doc):
+        return len(app.call('list_channels', document_id=doc)['channels'])
+
+    def masks(doc):
+        return [bool(layer.get('has_mask')) for layer in layers(app, doc)]
+
+    line = [[5, 5], [50, 30]]
+    migration = {'before': '{}', 'after': '{}'}
+
+    def undeclared_refused():
+        cases = [
+            ('add_layer_mask', 'mode', dict(layer=1, mode='hide_all')),
+            ('brush_stroke', 'colr', dict(points=line, size=5, colr='#ff0000')),
+            ('add_fill_layer', '__appearance',
+             dict(kind='solid', color='#ff0000', __appearance=[1, 0, 0, 1])),
+            ('migrate_raw_decoder', 'migration', dict(layer=0, migration=migration)),
+            ('set_layer_properties', 'opacty', dict(index=1, opacty=0.25)),
+            ('add_channel', 'index', dict(index=0)),
+            ('dodge_burn', 'dynamics', dict(points=line, size=5, dynamics={'size': {}})),
+        ]
+        problems = []
+        docs = [('8-bit', two_layers(8), cases),
+                ('gray', two_layers(8, color_mode='gray'), cases[:1])]
+        for label, doc, group in docs:
+            for tool, key, arguments in group:
+                count, channels, before = len(layers(app, doc)), channel_count(doc), history(app, doc)
+                refused, text = raw(app, tool, document_id=doc, **arguments)
+                if not refused or f'{tool} has no argument "{key}"' not in text:
+                    problems.append((label, tool, refused, text[:80]))
+                elif tool == 'dodge_burn' and 'dodge_burn has none' not in text:
+                    problems.append((label, tool, 'no dynamics hint', text[:400]))
+                if (len(layers(app, doc)), channel_count(doc), history(app, doc)) != \
+                        (count, channels, before):
+                    problems.append((label, tool, 'changed'))
+            close(app, doc)
+        assert not problems, problems
+    check('G: an undeclared argument is refused by name on any tool, 8-bit and Grayscale, and '
+          'changes nothing', undeclared_refused)
+
+    def other_spelling_acts():
+        problems = []
+        doc = two_layers(8)
+        names = [layer['name'] for layer in layers(app, doc)]
+        app.call('set_active_layer', document_id=doc, index=0)
+        app.call('delete_layer', document_id=doc, layer=1)
+        if [layer['name'] for layer in layers(app, doc)] != names[:1]:
+            problems.append(('delete_layer', [layer['name'] for layer in layers(app, doc)]))
+        close(app, doc)
+        doc = two_layers(8)
+        app.call('duplicate_layer', document_id=doc, layer=0)
+        after = [layer['name'] for layer in layers(app, doc)]
+        if len(after) != 3 or not after[1].startswith(names[0]) or after[1] == names[0]:
+            problems.append(('duplicate_layer', after))
+        close(app, doc)
+        for depth in (8, 16):
+            doc = two_layers(depth)
+            app.call('set_active_layer', document_id=doc, index=0)
+            app.call('add_layer_mask', document_id=doc, index=1, kind='hide_all')
+            if masks(doc) != [False, True]:
+                problems.append(('add_layer_mask', depth, masks(doc)))
+            close(app, doc)
+        doc = two_layers(8)
+        app.call('add_layer_mask', document_id=doc, layer=0, kind='reveal_all')
+        app.call('set_active_layer', document_id=doc, index=1)
+        refused, text = raw(app, 'get_mask_properties', document_id=doc, index=0)
+        if refused or json.loads(text).get('layer') != 0:
+            problems.append(('get_mask_properties', refused, text[:300]))
+        close(app, doc)
+        assert not problems, problems
+    check('G: delete_layer and duplicate_layer by layer, add_layer_mask by index at 8 and 16 '
+          'bits and get_mask_properties by index act on the layer named', other_spelling_acts)
+
+    def declared_answer():
+        problems = []
+
+        def answers(label, tool, doc, **arguments):
+            """The reply's text, or None (and a problem) when the call is refused."""
+            refused, text = raw(app, tool, document_id=doc, **arguments)
+            if refused:
+                problems.append((label, text[:300]))
+                return None
+            return text
+        cmyk = app.call('new_document', width=60, height=40, background='#ffffff',
+                        color_mode='cmyk')['document']['id']
+        count = len(layers(app, cmyk))
+        answers('add_fill_layer ink', 'add_fill_layer', cmyk, kind='solid', ink=[0, 100, 100, 0])
+        if len(layers(app, cmyk)) != count + 1:
+            problems.append(('add_fill_layer ink', 'no layer added'))
+        answers('convert_profile flatten', 'convert_profile', cmyk, profile='working_cmyk',
+                flatten=True)
+        close(app, cmyk)
+        doc = picture(app, 8)
+        app.call('select_rect', document_id=doc, x=40, y=30, width=20, height=15)
+        answers('content_aware_fill', 'content_aware_fill', doc)
+        opened = answers('open_second_view hdr_preview', 'open_second_view', doc,
+                         hdr_preview=False)
+        if opened is not None:
+            view = json.loads(opened)['view']['view']
+            answers('close_second_view', 'close_second_view', doc, view=view)
+        close(app, doc)
+        doc = app.call('new_document', width=60, height=40, background='#808080')['document']['id']
+        app.call('set_quick_mask', document_id=doc, active=True)
+        answers('quick_mask_stroke tip', 'quick_mask_stroke', doc, width=60, height=40,
+                points=line, size=8, stroke_version=1, spacing=10, angle=30, roundness=40)
+        close(app, doc)
+        assert not problems, problems
+    check('G: add_fill_layer ink on CMYK, content_aware_fill with no layer, convert_profile '
+          'flatten, open_second_view hdr_preview and quick_mask_stroke tip keys answer',
+          declared_answer)
+
+    def saved_steps_replay():
+        actions = app.folder / 'actions'
+        actions.mkdir(parents=True, exist_ok=True)
+        step = {'layer': 0, 'kind': 'hide_all', 'mode': 'reveal_all'}
+        (actions / 'undeclared-step.json').write_text(json.dumps({
+            'doctored_action': 1, 'name': 'Undeclared Step',
+            'steps': [{'tool': 'add_layer_mask', 'arguments': step}]}))
+        (actions / 'recorded-migration.json').write_text(json.dumps({
+            'doctored_action': 1, 'name': 'Recorded Migration',
+            'steps': [{'tool': 'migrate_raw_decoder',
+                       'arguments': {'layer': 0, 'migration': migration}}]}))
+        problems = []
+        doc = two_layers(8)
+        refused, text = raw(app, 'run_action', document_id=doc, name='Undeclared Step')
+        report = {} if refused else json.loads(text)
+        if refused or not report.get('ok') or masks(doc)[0] is not True:
+            problems.append(('replay', refused, text[:300], masks(doc)))
+        close(app, doc)
+        doc = two_layers(8)
+        refused, text = raw(app, 'add_layer_mask', document_id=doc, **step)
+        if not refused or 'add_layer_mask has no argument "mode"' not in text \
+                or masks(doc) != [False, False]:
+            problems.append(('live', refused, text[:300], masks(doc)))
+        refused, text = raw(app, 'run_action', document_id=doc, name='Recorded Migration')
+        report = {} if refused else json.loads(text)
+        failures = report.get('failures', [])
+        reason = failures[0].get('reason', '') if failures else ''
+        if refused or report.get('ok') is not False or not failures \
+                or failures[0].get('tool') != 'migrate_raw_decoder' \
+                or 'has no argument' in reason \
+                or 'accepted only during Actions playback' in reason:
+            problems.append(('migration replay', refused, text[:400]))
+        close(app, doc)
+        assert not problems, problems
+    check('G: a saved step with an undeclared key replays while the live call is refused; a '
+          'recorded migrate_raw_decoder step fails at its source', saved_steps_replay)
 
 
 def main():

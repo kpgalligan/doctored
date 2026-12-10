@@ -274,9 +274,9 @@ def fill_and_stroke(s, depth):
     message = s.call('stroke_path', fail=True, path='Logo', tool='eraser', color='#fff')
     assert 'takes no color' in message, message
     message = s.call('stroke_path', fail=True, path='Logo', pressures=[1, 1])
-    assert 'Versioned strokes' in message, message
+    assert 'stroke_path has no argument "pressures"' in message, message
     message = s.call('stroke_path', fail=True, path='Logo', points=[[1, 1]])
-    assert 'takes no points' in message, message
+    assert 'stroke_path has no argument "points"' in message, message
     message = s.call('stroke_path', fail=True, path='Logo', tool='pencil')
     assert 'brush' in message, message
     zigzag = [[(i % 120) + 4, 10 + (i % 2) * 60] for i in range(10001)]

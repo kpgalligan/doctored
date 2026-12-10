@@ -532,7 +532,7 @@ def gate_p8(app, folder, red, blue, receipts):
                  locks=['position'])
         steps = history_count(app, document)
         position_refusal = app.call('transform_layer', fail=True, document_id=document,
-                                    layer=placed, dx=3, dy=2)
+                                    layer=placed, translate_x=3, translate_y=2)
         want_position = ('Layer \u201cPlaced\u201d has its position locked. Clear it with '
                          'set_layer_lock {"layer": %d, "locks": []} first.' % placed)
         assert position_refusal == want_position, (depth, position_refusal, want_position)

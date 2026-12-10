@@ -90,7 +90,7 @@ Detail belongs in the source file's own header comment.
 - `EditorViewController+ToolOptions.swift` / `ToolOptions.swift` — the per-tool descriptor lists; the persisted values (`ToolOptionsStore`).
 - `AgentServer+Registry.swift` — `ToolHandler`, `ToolFacts`, `handlerTables` and `factTables` (one each per file), the merged `handlers` / `toolFacts`, and the start check: on a failure, exit 1.
 - `AgentPathGuard.swift` — every MCP/Assistant file argument (`toolPaths`) is resolved and refused in sensitive folders before `execute` runs it; the start check fails an undeclared one.
-- `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool` for a name with no handler (naming a renamed tool's new name), and a `list_*`/`find_*` argument not in its schema.
+- `AgentServer+ArgumentChecks.swift` — `execute`'s first answers: `Unknown tool`, and every tool's undeclared argument; `layer`/`index` spellings renamed; replay and `apply_filter` exempt.
 - `AgentJSON.swift` — `AgentJSON.string`, the tool result's JSON text (`jsonResult` and the image replies): keys sorted, shortest round-trip decimals; throws on NaN and ±∞.
 - `AgentServer+CoreToolFacts.swift` — `coreToolFacts`, the facts table for `coreHandlers`' tools (AgentServer.swift is frozen).
 - `AgentCatalog.swift` — `catalogJSON` (the MCP tool catalog in tool order), the shared `CatalogSchema`, `tool`, `layerList` and `adjustmentOps`; area builders in `AgentCatalog+<Area>.swift`.

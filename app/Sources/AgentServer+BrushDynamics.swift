@@ -10,6 +10,12 @@ extension AgentServer {
     /// The stroke tools that take `dynamics`, `tilts` and `rotations`.
     static let dynamicsStrokeTools: Set<String> = ["brush_stroke", "eraser_stroke", "quick_mask_stroke"]
 
+    /// The sentence for `dynamics`, `tilts` or `rotations` (`key`) on a tool outside the three.
+    static func foreignDynamicsRefusal(key: String, tool: String) -> String {
+        "\(key) is the Brush's, Pencil's and Eraser's: brush_stroke, eraser_stroke and "
+            + "quick_mask_stroke take it; \(tool) has none."
+    }
+
     /// Refuses `dynamics`, `tilts` or `rotations` by name on every other tool
     /// (`stroke_path` among them: a path is stroked at one pressure, with no dynamics),
     /// and `tilts` or `rotations` without `dynamics`.
@@ -17,8 +23,7 @@ extension AgentServer {
         guard let key = ["dynamics", "tilts", "rotations"].first(where: { arguments[$0] != nil })
         else { return }
         guard dynamicsStrokeTools.contains(tool) else {
-            throw ToolError(message: "\(key) is the Brush's, Pencil's and Eraser's: brush_stroke, "
-                + "eraser_stroke and quick_mask_stroke take it; \(tool) has none.")
+            throw ToolError(message: foreignDynamicsRefusal(key: key, tool: tool))
         }
         guard arguments["dynamics"] != nil else {
             throw ToolError(message: key == "tilts"

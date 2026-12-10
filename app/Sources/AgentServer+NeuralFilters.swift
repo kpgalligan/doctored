@@ -25,11 +25,6 @@ extension AgentServer {
     /// super_zoom — mirrors Filters ▸ Neural Filters ▸ Super Zoom… and its OK.
     func superZoom(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        let allowed: Set<String> = ["document_id", "layer", "zoom", "enhance_details", "remove_jpeg_artifacts",
-                                    "noise_reduction", "sharpen"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown super_zoom parameter: \(unexpected).")
-        }
         try refuseNullOrBooleanNumbers(a, ["layer", "zoom", "noise_reduction", "sharpen"], in: "super_zoom")
         let settings: SuperZoomSettings
         do { settings = try SuperZoomSettings.parse(a) } catch { throw ToolError(message: error.localizedDescription) }
@@ -58,10 +53,6 @@ extension AgentServer {
     /// jpeg_artifacts_removal — mirrors Filters ▸ Neural Filters ▸ JPEG Artifacts Removal… and its OK.
     func jpegArtifactsRemoval(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        let allowed: Set<String> = ["document_id", "layer", "strength", "output"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown jpeg_artifacts_removal parameter: \(unexpected).")
-        }
         try refuseNullOrBooleanNumbers(a, ["layer"], in: "jpeg_artifacts_removal")
         let settings: JpegArtifactsSettings
         do { settings = try JpegArtifactsSettings.parse(a) } catch { throw ToolError(message: error.localizedDescription) }
@@ -104,11 +95,6 @@ extension AgentServer {
     /// neural_colorize — mirrors Filters ▸ Neural Filters ▸ Colorize… and its OK.
     func neuralColorize(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        let allowed: Set<String> = ["document_id", "layer", "saturation", "cyan_red", "magenta_green",
-                                    "yellow_blue", "color_artifact_reduction", "output"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown neural_colorize parameter: \(unexpected).")
-        }
         try refuseNullOrBooleanNumbers(a, ["layer"] + ColorizeSettings.sliders.map(\.key), in: "neural_colorize")
         let settings: ColorizeSettings
         do { settings = try ColorizeSettings.parse(a) } catch { throw ToolError(message: error.localizedDescription) }

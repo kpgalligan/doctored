@@ -27,10 +27,6 @@ extension AgentServer {
         let document = try target(a)
         try commitPendingCanvasSessions(document)
         try refuseNullOrBooleanNumbers(a, ["layer"], in: "perspective_warp")
-        let allowed: Set<String> = ["document_id", "layer", "quads", "straighten"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown perspective_warp parameter: \(unexpected).")
-        }
         guard let doc = document.doc else { throw ToolError(message: "No image loaded.") }
         let layer = try paintLayerIndex(a, document)
         if let reason = scopeRefusal(.pixelOnly, target: .layer, doc: doc, layer: layer) {

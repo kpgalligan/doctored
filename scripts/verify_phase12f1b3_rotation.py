@@ -355,7 +355,7 @@ def resolution_of(app, document):
 
 
 def channel_of(app, document, name, width, height):
-    app.call('load_selection', document_id=document, source='channel', channel=name)
+    app.call('load_selection', document_id=document, channel=name)
     points = [{'x': i, 'y': j} for j in range(height) for i in range(width)]
     reply = app.call('get_selection', document_id=document, points=points)
     samples = reply.get('samples') or []

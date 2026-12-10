@@ -140,7 +140,9 @@ extension AgentServer {
                  + "Runs cover the entire canvas in top-first row order; gray ≤ alpha. Output is gray + round(old × (255-alpha)/255). "
                  + "Recorded UI strokes include actual pressure, opacity and airbrush output. Works with either marquee or Quick Mask display; dimensions must match exactly.", [
                 "width": ["type": "integer"], "height": ["type": "integer"],
-                "coverage_rle": ["type": "string"], "coverage_rle16": ["type": "string"], "document_id": docID],
+                "coverage_rle": ["type": "string"], "coverage_rle16": ["type": "string"], "document_id": docID,
+                "spacing": schema.spacingProperty, "angle": schema.angleProperty,
+                "roundness": schema.roundnessProperty],
                  required: ["width", "height"]),
             tool(
                 "modify_selection",

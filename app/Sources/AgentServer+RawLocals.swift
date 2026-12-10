@@ -19,7 +19,6 @@ extension AgentServer {
 
     /// Mirrors retained Develop > Apply: one prepared global/local source edit.
     func editRawDevelopment(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "raw", "operations", "before_recipe", "before_masks"])
         let document = try target(arguments)
         let capture = try ImageSourceCapture(document)
         let layer = try rawWorkflowLayer(arguments, document: document)
@@ -53,7 +52,6 @@ extension AgentServer {
 
     /// Mirrors the local list/coverage overlay; no camera development occurs.
     func getRawLocals(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer"])
         let document = try target(arguments)
         let capture = try ImageSourceCapture(document)
         let layer = try rawWorkflowLayer(arguments, document: document)
@@ -75,7 +73,6 @@ extension AgentServer {
     /// The local mask inspector's native data counterpart. An explicit path
     /// exports the exact versioned u16 coverage resource, never its byte overlay.
     func getRawLocalMask(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "id", "path", "space", "channel"])
         let document = try target(arguments)
         let capture = try ImageSourceCapture(document)
         let layer = try rawWorkflowLayer(arguments, document: document)
@@ -135,7 +132,6 @@ extension AgentServer {
     /// Mirrors local Copy Settings / Paste Settings. Coverage and target mask
     /// properties remain local; only exposure, explicit WB intent and the tone transfer.
     func copyRawLocalSettings(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "id", "source_document_id", "source_layer", "source_id"])
         let targetDocument = try target(arguments)
         let targetCapture = try ImageSourceCapture(targetDocument)
         let layer = try rawWorkflowLayer(arguments, document: targetDocument)

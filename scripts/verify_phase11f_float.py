@@ -524,8 +524,8 @@ tolerance is widened after the fact.
   painted export; after `undo`, `opacity: 50` reads the mean of the two
   within T_REL. (e) the refusals, each by name, the export bit-exact
   afterwards (`sponge_stroke` is admitted, see F46): `blur_stroke target: mask`
-  (layer RGB only); `smudge_stroke` in Quick Mask; `sharpen_stroke
-  blend_mode: Multiply` ("has no blend_mode"); and `blur_stroke` on an
+  (it has no argument "target"); `smudge_stroke` in Quick Mask; `sharpen_stroke
+  blend_mode: Multiply` (it has no argument "blend_mode"); and `blur_stroke` on an
   Exposure adjustment layer. (f) `blur_stroke background: true` returns a
   `job_id` that `job_status` sees `completed` with `storage: rgba32_float`;
   the synchronous replies of (a), (b), (c) and (d) carry `storage:
@@ -5147,7 +5147,7 @@ F40_MOVE_RECT = (90, 100, 25, 21)
 F40_MOVE = (0, -50)
 F40_PATH = ((40.0, 120.0), (200.0, 120.0))
 F40_INK = [4.0, 0.5, 0.25, 1.0]
-F40_SCALAR = 'clone_stamp requires layer RGB; this operation does not edit scalar targets.'
+F40_SCALAR = 'clone_stamp has no argument "target"'
 F40_FOREIGN = {
     'eraser_ink': 'eraser_stroke takes no rgba32. It has no colour.',
     'brush_ramp_ink': 'brush_stroke takes no start_rgba32. Its linear ink is rgba32.',
@@ -5498,9 +5498,9 @@ F42_SHARPEN_LINE = ((104.5, 80.5), (136.5, 80.5))
 F42_SMUDGE_LINE = ((150.5, 80.5), (110.5, 80.5))
 F42_PAINT_LINE = ((60.5, 40.5), (100.5, 40.5))
 F42_HISTORY_LINE = ((70.5, 40.5), (120.5, 40.5))
-F42_SCALAR = 'blur_stroke requires layer RGB; this operation does not edit scalar targets.'
+F42_SCALAR = 'blur_stroke has no argument "target"'
 F42_QUICK_MASK = 'Exit Quick Mask before editing layer pixels, masks or channels.'
-F42_BLEND = 'sharpen_stroke has no blend_mode'
+F42_BLEND = 'sharpen_stroke has no argument "blend_mode"'
 
 
 def f42_edge_scene():

@@ -383,7 +383,7 @@ def compatibility(app, fixture_folder, folder, depth):
                                   points=[[BLEMISH[0], BLEMISH[1]], [BLEMISH[2], BLEMISH[1]],
                                           [BLEMISH[2], BLEMISH[3]], [BLEMISH[0], BLEMISH[3]]])),):
         message = refuse(call, tool, dict(output='new_layer', **arguments))
-        assert 'new-layer form' in message, (tool, message)
+        assert f'{tool} has no argument "output"' in message, (tool, message)
         refusals += 1
 
     # A blend mode has nothing to blend with on an empty layer.

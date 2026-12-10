@@ -44,8 +44,8 @@ CMYK TIFF in macOS's Generic CMYK Profile.
   with `sample_all_layers` on the empty layer, replayed after undoing both,
   gives the same probes exactly.
 - **R1 refusals by name.** `blur_stroke` with `sample_all_layers` and a
-  `mask` target refuses "sample_all_layers samples the picture into a layer's
-  pixels; it does not apply to a mask or channel target"; `blur_stroke` with
+  `mask` target refuses 'blur_stroke has no argument "target"' (it takes no
+  target); `blur_stroke` with
   `vibrance` refuses "vibrance applies to the sponge only"; `sponge_stroke`
   with `sample_all_layers` refuses "sample_all_layers applies to blur,
   sharpen and smudge". Each at every depth.
@@ -70,8 +70,7 @@ STROKE = [[30, 45], [90, 45]]
 STROKE_SIZE = 16
 INSIDE = [(40, 45), (60, 45), (80, 45)]
 FAR = [(60, 5), (60, 85), (110, 10), (5, 80)]
-TARGET_REFUSAL = ("sample_all_layers samples the picture into a layer's pixels; it does not "
-                  "apply to a mask or channel target")
+TARGET_REFUSAL = 'blur_stroke has no argument "target"'
 VIBRANCE_REFUSAL = 'vibrance applies to the sponge only'
 SAMPLE_REFUSAL = 'sample_all_layers applies to blur, sharpen and smudge'
 # S2: the fill of layer "Above" as `reading` reports it, and its full scale.

@@ -81,7 +81,7 @@ INDEXED_FADE = 'fade is unavailable in an Indexed Color document'
 NAMED = {
     'bitmap': 'magic_eraser is not available in Bitmap mode.',
     'mask': 'The Magic Eraser erases a layer\'s own pixels',
-    'blend': 'The Magic Eraser has no blend mode',
+    'blend': 'magic_eraser has no argument "blend_mode"',
     'quick_mask': 'Exit Quick Mask before editing layer pixels',
     'pixels': 'has its pixels locked',
     'transparency': 'has its transparency locked. The Magic Eraser changes transparency',

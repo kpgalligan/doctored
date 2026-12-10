@@ -46,12 +46,6 @@ extension AgentServer {
     func refineSelection(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         try refuseNullOrBooleanNumbers(a, ["layer"], in: "refine_selection")
-        let allowed: Set<String> = ["document_id", "smooth", "feather", "shift", "contrast",
-                                    "edge_radius", "smart_radius", "brush", "decontaminate",
-                                    "decontaminate_amount", "output", "layer"]
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown refinement parameter: \(unexpected).")
-        }
         func number(_ key: String, default fallback: Double = 0) throws -> Double {
             guard let raw = a[key] else { return fallback }
             guard !Self.isJSONBoolean(raw), let value = doubleArg(a, key), value.isFinite else {

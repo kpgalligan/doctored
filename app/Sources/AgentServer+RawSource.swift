@@ -18,7 +18,6 @@ extension AgentServer {
     /// float document: `linear_float` keeps a 32-bit float (linear)
     /// master, `sdr16` the 16-bit SDR one.
     func redevelopRaw(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer", "raw"])
         let document = try target(arguments)
         let layer = try rawWorkflowLayer(arguments, document: document)
         let settings = try rawOpenSettings(arguments) ?? RawDevelopSettings()
@@ -30,7 +29,6 @@ extension AgentServer {
 
     /// Mirrors Layer > RAW Source. Inspection never invokes a RAW decoder.
     func getRawSource(_ arguments: [String: Any]) throws -> String {
-        try rawWorkflowKeys(arguments, allowed: ["document_id", "layer"])
         let document = try target(arguments)
         let layer = try rawWorkflowLayer(arguments, document: document)
         guard let source = document.doc else { throw ToolError(message: "Document has no image.") }

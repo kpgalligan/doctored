@@ -389,14 +389,14 @@ def gate_b2(app, folder, receipts):
     # Lock POSITION refuses a transform.
     app.call('set_layer_lock', document_id=document, layer=0, locks=['position'])
     findings['position_transform'] = refuse(
-        'transform_layer', LOCK_REFUSALS['position'], layer=0, translate=[4, 4])
+        'transform_layer', LOCK_REFUSALS['position'], layer=0, translate_x=4, translate_y=4)
 
     # Lock ALL refuses a mask edit, which is the one extra meaning that
     # spelling carries.
     app.call('set_layer_lock', document_id=document, layer=0,
              locks=['transparency', 'pixels', 'position'])
     findings['all_add_mask'] = refuse(
-        'add_layer_mask', LOCK_REFUSALS['all'], layer=0, fill='white')
+        'add_layer_mask', LOCK_REFUSALS['all'], layer=0)
 
     # The locks are READ BACK from the document, so the setter is not merely
     # believed.

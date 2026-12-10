@@ -22,12 +22,6 @@ extension AgentServer {
     /// depth_blur — mirrors Filters ▸ Neural Filters ▸ Depth Blur… and its Apply.
     func depthBlur(_ a: [String: Any]) throws -> String {
         let document = try target(a)
-        let allowed: Set<String> = Set(DepthBlurSettings.sliders.map(\.key)).union([
-            "document_id", "layer", "focus_subject", "focal_x", "focal_y", "depth_map_only", "output",
-        ])
-        if let unexpected = a.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw ToolError(message: "Unknown depth_blur parameter: \(unexpected).")
-        }
         try refuseNullOrBooleanNumbers(
             a, ["layer", "focal_x", "focal_y"] + DepthBlurSettings.sliders.map(\.key), in: "depth_blur")
         let settings: DepthBlurSettings

@@ -18,8 +18,6 @@ extension AgentServer {
 
     /// Mirrors Layer > Place Live Photo….
     func addLivePhotoLayer(_ arguments: [String: Any]) throws -> String {
-        try hostKeys(arguments, allowed: ["document_id", "layer", "path", "name", "time", "kind",
-            "time_value", "time_scale", "source_fingerprints", "decoder_version", "position"])
         let document = try target(arguments)
         let url = URL(fileURLWithPath: (try requiredString(arguments, "path") as NSString).expandingTildeInPath)
         let input = try HostSourceInput(url: url)

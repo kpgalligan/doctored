@@ -273,8 +273,9 @@ extension AgentServer {
                  + "document. One picture, one history, one undo stack; each window keeps its own "
                  + "zoom, scroll, view rotation and — on a 32-bit float document — view "
                  + "exposure. A 100 % detail beside a fit overview is what "
-                 + "this is for — pass zoom/center/rotation/fit/exposure to set the new view up "
-                 + "in the same call. Writes NO document, so it is not recorded as an Action step.",
+                 + "this is for — pass zoom/center/rotation/fit/exposure/hdr_preview to set the new "
+                 + "view up in the same call. Writes NO document, so it is not recorded as an "
+                 + "Action step.",
                  // No `view`: the new window's ordinal is MINTED by this
                  // call and answered in the reply, never chosen by the caller.
                  ["document_id": Self.docIDProperty,
@@ -284,6 +285,10 @@ extension AgentServer {
                     "type": "number",
                     "description": "32-bit float documents only: the new view's exposure in "
                         + "stops, -20 to 20 (set_view describes it).",
+                  ],
+                  "hdr_preview": [
+                    "type": "boolean",
+                    "description": "View > HDR Preview for the new view (set_view describes it).",
                   ],
                   "sync_pan_zoom": ["type": "boolean"]]),
             tool("close_second_view",
