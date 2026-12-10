@@ -15,7 +15,7 @@
     "title": "Posterize previewing on the canvas",
     "alt": "The Posterize dialog: one Levels slider set to 4, and the note one undo step beside Cancel and Apply.",
     "width": 420,
-    "height": 240
+    "height": 149
   },
   "adjustment-live-preview-posterize.window": {
     "title": "Posterize previewing on the canvas",
@@ -25,15 +25,15 @@
   },
   "apply-image.sheet": {
     "title": "The Apply Image dialog",
-    "alt": "The Apply image dialog. The hint says it blends one source onto the current target: the active layer, one of its colour planes, or an alpha channel. Source is Merged, Channel is RGB, Invert is unchecked, Blending is set to Multiply and Opacity is 100%, a slider beside its field. The footnote reads Target: Background, the layer the result lands on, beside Cancel and Apply.",
+    "alt": "The Apply Image dialog. The hint says it blends one source onto the current target: the active layer, one of its colour planes, or an alpha channel. Source is Merged, Channel is RGB, Invert is unchecked, Blending is set to Multiply and Opacity is 100%, a slider beside its field. Scale 1 and Offset 0 are greyed, as they belong to the Add and Subtract blends only. The footnote reads Target: Background, the layer the result lands on, beside Cancel and Apply.",
     "width": 420,
-    "height": 325
+    "height": 405
   },
   "artwork-colors.sheet": {
     "title": "Layer ▸ Artwork Colors…",
     "alt": "The Artwork Colors dialog for a text layer, set to colour part of its text. A hint says the values are continuous sRGB components from 0 to 1 and that character ranges preserve complete characters, including emoji. The target menu reads Character Range, and the fields read Red 0.91, Green 0.64, Blue 0.24, Alpha 1.0, First character (1-based) 1 and Character count 4. A note says the values stay precise in the editable layer, above Cancel and Apply.",
     "width": 420,
-    "height": 439
+    "height": 458
   },
   "assistant-panel.panel": {
     "title": "The Assistant tab",
@@ -49,33 +49,33 @@
   },
   "auto-align-sheet.sheet": {
     "title": "The Auto-Align Layers dialog",
-    "alt": "The Auto-Align Layers dialog. A hint says the bottom selected layer, or the one position-locked layer, stays put while the canvas grows to hold the rest, and explains how Cylindrical and Spherical, Vignette Removal and Geometric Distortion treat the layers. Projection offers six radio buttons, Auto (chosen), Perspective, Collage, Cylindrical, Spherical and Reposition, and Lens Correction two checkboxes, Vignette Removal and Geometric Distortion, both off, above Cancel and Apply.",
+    "alt": "The Auto-Align Layers dialog. A one-line hint says the bottom selected layer, or the one position-locked layer, stays put while the others move onto it and the canvas grows to hold them; each choice explains itself in a tooltip. Projection offers six radio buttons, Auto (chosen), Perspective, Collage, Cylindrical, Spherical and Reposition, and Lens Correction two checkboxes, Vignette Removal and Geometric Distortion, both off, above Cancel and Apply.",
     "width": 420,
-    "height": 416
+    "height": 363
   },
   "batch.card": {
     "title": "The Batch window",
-    "alt": "The Batch window. A hint says it runs the action on every image in the input folder, its top level only, not sub-folders, and writes each result into the output folder. Action is Web Export Prep, and RAW develop shows a collapsed File defaults row. Input folder and Output folder each have a Choose… button and read None chosen. Format is PNG, with a greyed Quality slider at 90, Embed colour profile checked and Strip metadata off, above a note that every file is written flattened in one of those formats. Deliver with reads Flat copy (format belo…, cut short, and the Metadata policy menu is greyed at Preset's own, above a note on what an export preset supplies. Name as holds {name}, with a note on the {name} and {n} tokens. Overwrite existing files is off and Stop the whole run is on, above a note on what a failed step does. Cancel and Run close the window.",
+    "alt": "The Batch window. A hint says it runs the action on every image in the input folder, its top level only, not sub-folders, and writes each result into the output folder. Action is Web Export Prep, and RAW develop shows a collapsed File defaults row. Input folder and Output folder each have a Choose… button and read None chosen. Format is PNG, with a greyed Quality slider at 90, Embed colour profile checked and Strip metadata off. Deliver with reads Flat copy, so the Metadata policy row, which only an export preset uses, is hidden. Name as holds {name}, with Tokens: {name} {n} beside it. Existing files has Overwrite existing files off and On error has Stop the whole run on. Cancel and Run close the window.",
     "width": 480,
-    "height": 809
+    "height": 581
   },
   "bitmap-mode.sheet": {
     "title": "The Bitmap dialog",
-    "alt": "The Bitmap dialog on an 8-bit Grayscale document. A hint says it converts the image to one layer of black and white pixels, and that the 1-bit plane is kept in the document. Input reads 72 Pixels/Inch, and Output is 72 with a Pixels/Inch menu. Method is Diffusion Dither, so the Frequency (53 Lines/Inch), Angle (45°), Shape (Round) and Pattern (Checkerboard) rows are greyed. A note below describes each method and says a different Output resolution resamples the gray first, above a one undo step footnote, Cancel and Apply.",
+    "alt": "The Bitmap dialog on an 8-bit Grayscale document. A hint says it converts the 8-bit Grayscale image to one layer of pure black and white pixels. Input reads 72 Pixels/Inch, and Output is 72 with a Pixels/Inch menu. Method is Diffusion Dither, so the Frequency (53 Lines/Inch), Cell size (1.4 px), Angle (45°), Shape (Round) and Pattern (Checkerboard) rows are greyed. A note below describes each method and says a different Output resolution resamples the gray first, above a one undo step footnote, Cancel and Apply.",
     "width": 420,
-    "height": 508
+    "height": 564
   },
   "black-and-white.sheet": {
     "title": "The Black & White dialog",
-    "alt": "The Black & White dialog. Under a Preset menu reading Default are six colour sliders at their starting weights: Reds 40%, Yellows 60%, Greens 40%, Cyans 60%, Blues 20% and Magentas 80%. Below them are a Tint checkbox, off, and a Tint color swatch, then a paragraph explaining that each weight sets how much of its hue reaches the grey and that Tint is what colours a neutral pixel. The note greys stay grey · one undo step sits beside Cancel and Apply.",
+    "alt": "The Black & White dialog. Under a Preset menu reading Default are six colour sliders at their starting weights: Reds 40%, Yellows 60%, Greens 40%, Cyans 60%, Blues 20% and Magentas 80%. Below them are a Tint checkbox, off, and a Tint color swatch, then a note saying that each weight sets how light that color turns, lower being darker, and that Tint colors the result with the swatch. The note lower weight darkens · 1 undo sits beside Cancel and Apply.",
     "width": 420,
-    "height": 441
+    "height": 429
   },
   "brush-options.more": {
     "title": "The Brush tip, its options and the More panel",
-    "alt": "The Brush's More panel: Spacing 15 (selected for editing), Angle -45°, Roundness 30%, Smoothing 40%, Pressure size (checked), and Airbrush and Pressure opacity, both unchecked.",
+    "alt": "The Brush's More panel: Spacing 15 (selected for editing), Angle -45°, Roundness 30%, Smoothing 40%, Pressure size (checked), Airbrush and Pressure opacity, both unchecked, and a Dynamics… button on the last row.",
     "width": 268,
-    "height": 250
+    "height": 281
   },
   "brush-options.window": {
     "title": "The Brush tip, its options and the More panel",
@@ -85,19 +85,19 @@
   },
   "canvas-size.sheet": {
     "title": "The Canvas Size dialog",
-    "alt": "The Canvas size dialog. A hint says it grows or trims the canvas without scaling, and that layers keep their pixels and can be revealed again later. Current size reads 2048 × 1366 px, and Width and Height hold the same numbers. Below them, Anchor is a 3 × 3 grid of buttons: the centre one is chosen, and arrows on the other eight point the way the canvas grows away from it. The ⌥⌘C shortcut sits at the bottom left, beside Cancel and Apply.",
+    "alt": "The Canvas Size dialog. A hint says it grows or trims the canvas without scaling, and that layers keep their pixels and can be revealed again later. Current size reads 2048 × 1366 px, and Width and Height hold the same numbers. Below them, a line reads New size: 2048 × 1366 px, and a Relative checkbox, unchecked, would make Width and Height amounts added to the current size. Below that, Anchor is a 3 × 3 grid of buttons: the centre one is chosen, and arrows on the other eight point the way the canvas grows away from it. Extension color is a pop-up showing Transparent, and the note below it reads \"Fills the Background layer only.\" \"max 100 MP\" sits at the bottom left, beside Cancel and Apply.",
     "width": 420,
-    "height": 358
+    "height": 475
   },
   "channel-mixer.sheet": {
     "title": "The Channel Mixer dialog",
-    "alt": "The Channel Mixer dialog, editing the Red output. Preset reads Default, Output reads Red and Monochrome is unchecked. The Red slider is at 100% and Green and Blue are at 0%, a Total readout shows +100%, and Constant is at 0%. A paragraph explains that each output channel is a weighted sum of the source channels plus a constant, and that a total above 100% can clip the output. The note total is advisory · one undo step sits beside Cancel and Apply.",
+    "alt": "The Channel Mixer dialog, editing the Red output. Preset reads Default, Output reads Red and Monochrome is unchecked. The Red slider is at 100% and Green and Blue are at 0%, a Total readout shows +100%, and Constant is at 0%. A paragraph says the Total turns orange above 100%, where bright areas can clip to white, and that a negative weight can clip to black, and the Constant to black or white, at any Total. The note total is advisory · one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 417
+    "height": 420
   },
   "channels-panel.panel": {
     "title": "The Channels panel with alpha channels and a rubylith",
-    "alt": "The Channels tab, top to bottom: RGB, the composite, then Red, Green and Blue, each with its eye on; Retouch Mask, the active layer's mask, with its eye off; then the saved alpha channels Rooftops and Sky, each marked 50% masked. Rooftops is the edit target: its row is selected, its name is blue and bold, a blue ring surrounds its thumbnail of a black sky over white rooftops, and its eye is on. Sky's thumbnail is the reverse, and its eye is off. Along the bottom are buttons to load a channel as a selection, save the selection as a channel (dimmed), add a channel and delete one, and the count reads 2 channels.",
+    "alt": "The Channels tab, top to bottom: RGB, the composite, then Red, Green and Blue, each with its eye on; Retouch Mask, the active layer's mask, with its eye off; then the saved alpha channels Rooftops and Sky, each marked 50% masked. Rooftops is the edit target: its row is selected, its name is blue and bold, a blue ring surrounds its thumbnail of a black sky over white rooftops, and its eye is on. Sky's thumbnail is the reverse, and its eye is off. Along the bottom are buttons to load a channel as a selection, save the selection as a channel (dimmed), add a channel and delete one, and the count reads 2 alpha channels.",
     "width": 304,
     "height": 738
   },
@@ -109,9 +109,9 @@
   },
   "clone-stamp.more": {
     "title": "Clone Stamp with its source, overlay and options",
-    "alt": "The Clone Stamp's More panel: Sample Current & Below, Ignore adjustment layers, Retouch to This Layer, Expand destination, Source overlay (checked), Source scale 100.0 (selected for editing), Source rotation 0.0°, Flip source horizontally and Flip source vertically, then Flow 100%, Blend Normal, Spacing 25%, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and Pressure opacity.",
+    "alt": "The Clone Stamp's More panel: Sample Current & Below, Ignore adjustment layers, Output This Layer, Expand destination, Source overlay (checked), Overlay opacity 50 (selected for editing), Source scale 100.0%, Source rotation 0.0°, Flip source horizontally and Flip source vertically, then Flow 100%, Blend Normal, Spacing 25%, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and Pressure opacity.",
     "width": 268,
-    "height": 591
+    "height": 622
   },
   "clone-stamp.window": {
     "title": "Clone Stamp with its source, overlay and options",
@@ -123,25 +123,25 @@
     "title": "The cloud consent card",
     "alt": "The Send to OpenAI? card. It says Generative Fill sends the area around your selection, the selection itself and your prompt to OpenAI (gpt-image-2.5-sunburst) with your own API key, and puts the picture it answers on a new layer. Three lines follow. Training: OpenAI does not train its models on API inputs or outputs. Retention: OpenAI keeps API requests in its abuse-monitoring logs for up to 30 days. Billing: Each Generative Fill is billed by OpenAI to your own API key. A link to developers.openai.com/api/docs/guides/your-data comes next, then a line saying that accepting records your consent for these terms and that Settings ▸ Cloud revokes it. The buttons are Cancel and Accept and Send.",
     "width": 420,
-    "height": 384
+    "height": 357
   },
   "cmyk-channels.panel": {
     "title": "The Channels panel of a CMYK document",
-    "alt": "The Channels tab of a CMYK document converted from the rooftops photo, under the tab row (Layers, Channels, Assistant, Info, Navigator, Paths). The CMYK composite row is selected, its thumbnail in colour. Cyan, Magenta, Yellow and Black follow, each marked active layer's ink, with a grey thumbnail of that plate: the more ink, the darker, so the rooftops are dark on every plate and the sun is white. Every row has its eye on. The bar at the bottom holds the channel buttons and reads 0 channels.",
+    "alt": "The Channels tab of a CMYK document converted from the rooftops photo, under the tab row (Layers, Channels, Assistant, Info, Navigator, Paths). The CMYK composite row is selected, its thumbnail in colour. Cyan, Magenta, Yellow and Black follow, each marked active layer's ink, with a grey thumbnail of that plate: the more ink, the darker, so the rooftops are dark on every plate and the sun is white. Every row has its eye on. The bar at the bottom holds the channel buttons and shows no count, as the document has no alpha or spot channel.",
     "width": 304,
     "height": 738
   },
   "color-balance.sheet": {
     "title": "The Color Balance dialog",
-    "alt": "The Color Balance dialog. Preset reads Default and Tone reads Midtones, above three sliders at 0%: Cyan / Red, Magenta / Green and Yellow / Blue. Preserve Luminosity is checked. A note that begins Preserve renormalises each tone's sits beside Cancel and Apply.",
+    "alt": "The Color Balance dialog. Preset reads Default and Tone reads Midtones, above three sliders at 0%: Cyan / Red, Magenta / Green and Yellow / Blue, each with its two colours named under the ends of its track. Preserve luminosity is checked, and a note under it says what it changes and that, with it off, opposite pushes in Shadows and Highlights can cancel out. The note one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 293
+    "height": 429
   },
   "color-range.sheet": {
     "title": "The Color Range dialog with a sampled sky colour",
-    "alt": "The Color Range dialog after one click on a blue gap between the clouds. The captured photo is on the left and the coverage preview on the right, where white is selected: the darker blue sky at the left and top and many of the gaps between the clouds are white, while the bright clouds around the sun and the rooftops stay black. The readout says 1 color(s) and gives the sampled RGB values 73, 83, 95, beside Clear Samples. Below are Select set to Sampled Colors and Combine set to Replace, Tolerance ΔE 20 and Softness 10, Lower and Upper L* (dimmed), the Invert and Localized Color Clusters checkboxes, Range % and Fuzziness (dimmed), a note that white selects fully and gray partly, and Cancel and Apply. A long hint at the top explains sampling, the presets and how Tolerance is measured.",
-    "width": 556,
-    "height": 686
+    "alt": "The Color Range dialog after one click on a blue gap between the clouds. The captured photo is on the left and the coverage preview on the right, where white is selected: the darker blue sky at the left and top and many of the gaps between the clouds are white, while the bright clouds around the sun and the rooftops stay black. The readout says 1 color and gives the sampled RGB values 73, 83, 95, with Clear Samples at the right edge. Below are Select set to Sampled Colors and Combine set to Replace, Tolerance ΔE 20 and Softness 10, the Invert and Localized color clusters checkboxes and Range %, a note that white selects fully and gray partly, and Cancel and Apply; the rows Sampled Colors does not use (the L* bounds and Fuzziness) are hidden. A one-line hint at the top says to click the image to sample a color and Option-click to remove the nearest sample; the controls' tooltips explain the presets and how Tolerance is measured.",
+    "width": 916,
+    "height": 682
   },
   "color-samplers.window": {
     "title": "Color samplers on the canvas and in Info",
@@ -151,45 +151,45 @@
   },
   "color-settings.card": {
     "title": "Color Settings",
-    "alt": "The Color Settings window. A hint says it holds the working spaces new documents and conversions use, what opening a file does with its profile, and every conversion's default intent and black point compensation, and that changes affect future opens and conversions, never an open document's pixels. Under Working Spaces, RGB is sRGB, CMYK is Automatic — U.S. Web Coated (SWOP) v2 and Gray is Dot Gain 20%. Under Color Management, the RGB policy is Convert to Working and the CMYK policy is Preserve Embedded Profiles, with Ask When Pasting off. Under Conversion Options, Engine reads Doctored ICC, Intent is Relative Colorimetric and Use Black Point Compensation is checked. Cancel and OK close the window.",
+    "alt": "The Color Settings window. A hint says it holds the working spaces new documents and conversions use, what opening a file does with its profile, and every conversion's default intent and black point compensation, and that changes affect future opens and conversions, never an open document's pixels. Under Working Spaces, RGB is sRGB, CMYK is Automatic — U.S. Web Coated (SWOP) v2 and Gray is Dot Gain 20%. Under Color Management Policies, the RGB policy is Convert to Working and the CMYK policy is Preserve Embedded Profiles, with Ask When Pasting off. Under Conversion Options, Engine reads Doctored ICC, Intent is Relative Colorimetric and Black point compensation is checked. Cancel and OK close the window.",
     "width": 480,
-    "height": 603
+    "height": 607
   },
   "color-table.sheet": {
     "title": "The Color Table dialog",
-    "alt": "The Color Table dialog of an Indexed Color document converted with a 32-colour Adaptive palette. A hint says it edits the document's palette: every pixel keeps its index and takes its entry's new colour, and Load and Save read and write Adobe Color Table (.act) files. Two rows of sixteen swatches in black, dark slate blues, greys and near whites, the first one, black, selected. Below are a Color well showing that black entry, Transparent set to None, Load… and Save…, a line reading 32 colours, a one undo step footnote, Cancel and OK.",
+    "alt": "The Color Table dialog of an Indexed Color document converted with a 32-colour Adaptive palette. A hint says it edits the document's palette: every pixel keeps its index and takes its entry's new colour, and Load and Save read and write Adobe Color Table (.act) files. Two rows of sixteen swatches in black, dark slate blues, greys and near whites, the first one, black, selected. Below are a Color well showing that black entry beside its index and codes (\"Entry 0\" over its red, green and blue codes and hex), Transparent set to None, Load… and Save…, a line reading 32 colours, a one undo step footnote, Cancel and OK.",
     "width": 420,
-    "height": 361
+    "height": 380
   },
   "command-palette.palette": {
     "title": "The Command Palette",
-    "alt": "The Command Palette, a floating card with levels typed in its search field. It lists four commands, each with its name above its menu path: Levels… under Image ▸ Adjustments, highlighted with a blue ring and showing its shortcut, ⌘L, at the right; Levels… again, under Layer ▸ New Adjustment Layer; and two looser matches, Bevel & Emboss… under Layer ▸ Layer Style and Vertical Centers under Layer ▸ Align. A hint at the bottom of the card says that only commands that can run right now are listed.",
+    "alt": "The Command Palette, a floating card with levels typed in its search field. It lists two commands, each with its name above its menu path: Levels… — Adjustments, under Image ▸ Adjustments, highlighted with a blue ring and showing its shortcut, ⌘L, at the right; and Levels… — New Adjustment Layer, under Layer ▸ New Adjustment Layer. A hint at the bottom of the card says that only commands that can run right now are listed.",
     "width": 540,
-    "height": 237
+    "height": 161
   },
   "contact-sheet.sheet": {
     "title": "The Contact Sheet dialog",
-    "alt": "The Contact Sheet dialog for a document with six layers. A hint says cells are 8-bit sRGB and are never upscaled, that a transparent item shows the background colour, and that the sources are not changed. Items is All layers; Columns 4, Cell width 256 and Cell height 256; Gutter 16, Caption strip 24 and Background #ffffff; Caption each cell with its layer name is on; Output is New document, with the Preset menu greyed. The summary reads 6 cells · 2 rows · 1104×608 px, above Cancel and Build Sheet.",
+    "alt": "The Contact Sheet dialog for a document with six layers. A hint says cells are 8-bit sRGB and are never upscaled, that a transparent item shows the background colour, and that the sources are not changed. Items is All layers (the menu also offers Open documents and Files…), and Order is Panel order; Columns 4, Cell width 256 and Cell height 256; Gutter 16, Caption strip 24 and Background #ffffff; Caption each cell with its name is on; Output is New document, with the Preset menu greyed and reading No export presets saved yet. The summary reads 6 cells · 2 rows · 1104×608 px, above Cancel and Build Sheet.",
     "width": 540,
-    "height": 409
+    "height": 453
   },
   "content-aware-fill.sheet": {
     "title": "The Content-Aware Fill workspace",
-    "alt": "The Content-aware fill dialog for a selection around the tall chimney on the right of the photo. Under a hint on including and excluding source areas and on the size limits are Sample All Layers, an Ignore adjustment layers checkbox and Output This Layer; Ring (px) 48, Seed 0 and Prepare Final Result; then the source tool menu reading Exclude Brush, Radius (px) 20, Include All and Exclude All, and the Source Area, Before and After and the Fit and 100% switches. The large preview tints the whole photo green, the area the fill may sample, with the selection outlined around the chimney. The status line reads Ready, Apply uses this exact result, above Cancel and Apply.",
+    "alt": "The Content-Aware Fill dialog for a selection around the tall chimney on the right of the photo. Under a one-line hint on painting or dragging to include and exclude source areas, panning at 100% and the Prepare, compare, Apply order are Sample All Layers, an Ignore adjustment layers checkbox and Output This Layer; Ring (px) 48, Seed 0 and Prepare Final Result; then the source tool menu reading Exclude Brush, Radius (px) 20, Include All and Exclude All, and the Source Area, Before and After and the Fit and 100% switches. The large preview tints the whole photo green, the area the fill may sample, with the selection outlined around the chimney. The status line reads Ready, Apply uses this exact result, above Cancel and Apply.",
     "width": 970,
-    "height": 762
+    "height": 659
   },
   "convert-precision.sheet": {
     "title": "The Convert Precision dialog",
-    "alt": "The Convert Precision dialog on an 8-bit document with two layers. A hint says Flatten renders the canvas into one raster, Preserve Layers carries every layer to the target precision, and the previews are displayed at 8 bits. Mode is To 16-bit, Structure is set to Preserve Layers rather than Flatten, and Ordered RGB dithering is greyed. A scrolling text lists what the conversion carries, every layer, group, adjustment, text and shape description, mask, saved channel and style among them, and says that widening to 16 bits multiplies each 8-bit value by 257. Below it, a Before thumbnail of the photo sits beside an empty Converted area. Prepare Preview and Cancel sit beside a greyed Apply Conversion.",
+    "alt": "The Convert Precision dialog on an 8-bit document with two layers. A hint says Flatten renders the canvas into one raster, Preserve Layers carries every layer to the target precision, and the previews are displayed at 8 bits. Mode is To 16-bit, Structure is set to Preserve Layers rather than Flatten, and Ordered RGB dithering is greyed. A scrolling text opens on this document's lines: what blocks the conversion and what renders differently, then what is preserved and what is not carried. Below them it lists what the conversion carries, every layer, group, adjustment, text and shape description, mask, saved channel and style among them, and says that widening to 16 bits multiplies each 8-bit value by 257. Below the text, a Before thumbnail of the photo sits beside an empty Converted area. Prepare Preview and Cancel sit beside Apply Conversion, which converts without a preview.",
     "width": 420,
-    "height": 634
+    "height": 635
   },
   "convert-to-profile.sheet": {
     "title": "The Convert to Profile dialog",
-    "alt": "The Convert to profile dialog on an sRGB photo. A hint says Convert transforms every layer's pixels into another space, so each layer keeps its appearance while its numbers change, and that layer masks, alpha channels and layer descriptions are coverage, not colour, and are left exactly as they are. Destination reads sRGB, Intent is Relative Colorimetric, Black point compensation is off, and Adjustment layers is set to Keep parameters. A note says the document is already in sRGB IEC61966-2.1, so there is nothing to convert, and Apply is greyed beside Cancel, with a one undo step footnote.",
+    "alt": "The Convert to Profile dialog on an sRGB photo. A hint says Convert transforms every layer's pixels into another space, so each layer keeps its appearance while its numbers change, and that layer masks, alpha channels and layer descriptions are coverage, not colour, and are left exactly as they are. Destination reads sRGB, Intent is Relative Colorimetric, Black point compensation is checked, and Adjustments is set to Keep parameters. A note says the document is already in sRGB IEC61966-2.1, so there is nothing to convert, and Apply is greyed beside Cancel, with a one undo step footnote.",
     "width": 420,
-    "height": 387
+    "height": 428
   },
   "crop-past-edge.window": {
     "title": "A crop box past the image edge",
@@ -199,7 +199,7 @@
   },
   "crop-straighten.options": {
     "title": "Straightening with the Crop tool",
-    "alt": "The Crop tool's options bar: Ratio Original, the box's W 1852 and H 1234, Straighten 4.0°, Draw line with its Auto button, Delete cropped pixels unchecked, Fill Background (Default) and More.",
+    "alt": "The Crop tool's options bar: Ratio Original, the Orientation pair with Landscape chosen, the box's W 1852 and H 1234, Straighten 4.0°, Draw line with its Auto button, Delete cropped pixels unchecked, Fill Background (Default) and More.",
     "width": 1280,
     "height": 36
   },
@@ -217,9 +217,9 @@
   },
   "curves.sheet": {
     "title": "The Curves dialog with an S-curve",
-    "alt": "The Curves dialog with an S-curve. Under a hint on adding, removing and drawing points, the Preset menu reads Custom, Channel reads RGB and Edit is set to Points rather than Pencil. The curve bends through two added points, darkening the shadows and lifting the highlights, over the photo's histogram, with the straight diagonal behind it. An After histogram follows, then a Point 1 menu with Fine entry Input and Output fields, Reset, a Targeted Adjustment checkbox, a note that the dialog makes one undo step, and Cancel and Apply.",
+    "alt": "The Curves dialog with an S-curve. Under a hint on adding, removing and drawing points, the Preset menu reads Custom, Channel reads RGB and Edit is set to Points rather than Pencil. The curve bends through two added points, darkening the shadows and lifting the highlights, over the photo's histogram, with the straight diagonal behind it. An After histogram follows, then a Point 1 menu with Fine entry Input and Output fields, Reset, a Targeted adjustment checkbox, a note that the dialog makes one undo step, and Cancel and Apply.",
     "width": 420,
-    "height": 843
+    "height": 835
   },
   "depth-blur.sheet": {
     "title": "The Depth Blur dialog",
@@ -259,9 +259,9 @@
   },
   "duotone.sheet": {
     "title": "The Duotone Options dialog",
-    "alt": "The Duotone Options dialog reopened on a Duotone document. A hint says it prints the gray channel through one to four inks, each ink's curve mapping the gray to its coverage and the inks overprinting on paper, while the pixels stay the Grayscale document's. Type is Duotone. Under a caption reading Name, then L*, a*, b* (D50), Ink 1 is Black at 16, 0, 0 and Ink 2 is Warm Brown at 48, 22, 38, each row ending in a swatch of the ink and a Curve… button. Overprint Colors…, Load…, Save… and a checked Preview sit above a one undo step footnote, Cancel and Apply.",
+    "alt": "The Duotone Options dialog reopened on a Duotone document. A hint says it prints the gray channel through one to four inks, each ink's curve mapping the gray to its coverage and the inks overprinting on paper, while the pixels stay the Grayscale document's. Type is Duotone. Under column headings Name, L*, a*, b* and (D50), each over its field and (D50) over the swatches, Ink 1 is Black at 16, 0, 0 and Ink 2 is Warm Brown at 48, 22, 38, each row ending in a swatch of the ink and a Curve… button. Overprint Colors…, Load…, Save… and a checked Preview sit above a one undo step footnote, Cancel and Apply.",
     "width": 520,
-    "height": 419
+    "height": 334
   },
   "editor-32.window": {
     "title": "The editor on a 32-bit float document",
@@ -277,27 +277,27 @@
   },
   "export-16-bit-sharpening.sheet": {
     "title": "Export at 16 bits with output sharpening",
-    "alt": "The Export as PNG sheet on a 16-bit document, opened from File ▸ Export As ▸ PNG…. The status line under the preview reads 2048×1366 px · 16-bit · 22.4 MB encoded. A Bit depth row appears that an 8-bit document does not have, set to 16-bit; the Dither row applies only at 8 bits, so it is hidden. PNG takes no quality, so there is no Quality row. Output sharpening is on, so its Method, Unsharp Mask, and its Radius 1, Amount 0.8 and Threshold 0.02 fields are shown.",
-    "width": 640,
-    "height": 565
+    "alt": "The Export as PNG sheet on a 16-bit document, opened from File ▸ Export As ▸ PNG…. Under the preview the encoded size, 22.4 MB, is in bold, above 2048×1366 px · 16-bit. A Bit depth row appears that an 8-bit document does not have, set to 16-bit; the Dither row applies only at 8 bits, so it is hidden. PNG takes no quality, so there is no Quality row. Output sharpening is on, so its Method, Unsharp Mask, and its Radius 1, Amount 0.8 and Threshold 0.02 fields are shown.",
+    "width": 680,
+    "height": 640
   },
   "export-jpeg.sheet": {
     "title": "The Export sheet with JPEG",
-    "alt": "The Export as JPEG sheet, opened from File ▸ Export As ▸ JPEG…. A hint says the preview is decoded from the bytes that will be written, so the file is exactly what you see, and that the document is not changed. On the left is the preview of the photo with a status line under it: 2048×1366 px · 8-bit · 269 KB encoded. On the right, in order: Quality 90; Size Original size; Profile Document profile; Output sharpening off; Embed colour profile on; Strip capture metadata off; Metadata policy Custom; Preset Custom; then Save Preset… and Manage…, above Cancel and Export…. There is no Format row, and the rows that do not apply are hidden: the Value and Resample rows until a size is chosen, Intent and Black point compensation while the Document profile is chosen, and the sharpening fields while Output sharpening is off.",
-    "width": 640,
-    "height": 453
+    "alt": "The Export as JPEG sheet, opened from File ▸ Export As ▸ JPEG…. A hint says the preview is decoded from the bytes that will be written, so the file is exactly what you see, and that the document is not changed. On the left is the preview of the photo with the encoded size, 269 KB, in bold under it and 2048×1366 px · 8-bit below that. On the right, in order: Quality 90; Size Original size; Profile Document profile; Output sharpening off; Embed colour profile on; Strip capture metadata off; Metadata policy None; Preset None. Save Preset… and Manage… sit at the bottom left, and Cancel and Export… at the bottom right. There is no Format row, and the rows that do not apply are hidden: the Value and Resample rows until a size is chosen, Intent and Black point compensation while the Document profile is chosen, and the sharpening fields while Output sharpening is off.",
+    "width": 680,
+    "height": 640
   },
   "fill-command.sheet": {
     "title": "Edit ▸ Fill…",
-    "alt": "The Fill dialog. A hint explains that it fills the selection, or the whole target when nothing is selected, with one colour through the blend mode at the opacity, and that Preserve Transparency keeps the layer's alpha as it is. Below are Contents Foreground Color, Mode Normal, Opacity 100% and an unchecked Preserve Transparency, then the note one undo step beside Cancel and Apply.",
+    "alt": "The Fill dialog. A hint explains that it fills the selection, or the whole target when nothing is selected, with one colour or a pattern through the blend mode at the opacity, and that Preserve transparency keeps the layer's alpha as it is. Below are Contents Foreground Color, Mode Normal, Opacity 100% and an unchecked Preserve transparency, then the note one undo step beside Cancel and Apply.",
     "width": 420,
-    "height": 331
+    "height": 343
   },
   "filter-in-selection-radial-blur.sheet": {
     "title": "Radial Blur confined to an elliptical selection",
     "alt": "The Radial Blur dialog: Amount 10, Blur Method Spin and Quality Good. The Blur Center box shows only the selected part of the photo, dark sky and clouds, with a cross at its centre marking the point the blur turns around. The note one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 364
+    "height": 368
   },
   "filter-in-selection-radial-blur.window": {
     "title": "Radial Blur confined to an elliptical selection",
@@ -327,55 +327,55 @@
     "title": "The Generative Fill dialog",
     "alt": "The Generative Fill dialog, opened on a selection. A hint says it sends the area around the selection to the provider with your own API key, billed to you, and puts the answer on a new layer masked by the selection, keeping three variations to switch between in Layer ▸ Generative Variations…, and that pixels outside the selection do not change. The empty Prompt field shows its placeholder, \"Describe what to add, or leave em\", cut off mid-word at the field's edge, and Provider is OpenAI. Cancel and Generate close it.",
     "width": 420,
-    "height": 276
+    "height": 271
   },
   "gradient-fill-dialog.sheet": {
     "title": "The Gradient Fill dialog",
-    "alt": "The Gradient Fill dialog, reopened on a gradient fill layer. A hint says the gradient spans the whole canvas, or with Align with Layer the bounds of the layer's mask, and that painting on the mask chooses where it shows. Below it, the stop editor shows the ramp from navy through rose to amber, with three colour stops under it, the first one selected, and midpoint diamonds between them. The selected stop's Position (0%), Opacity (100%) and Color follow, with the Midpoint field empty because no diamond is selected. Then Style is Linear, Angle 90°, Scale 100% and Smoothness 80%, with Reverse and Align with Layer unchecked, above Cancel and Apply.",
+    "alt": "The Gradient Fill dialog, reopened on a gradient fill layer. A hint says the gradient spans the whole canvas, or with Align with Layer the bounds of the layer's mask, that a Radial reaches the edge along Angle (Angle's tooltip adds half the width at 0°, half the height at 90°), and that painting on the mask chooses where it shows. Below it, the stop editor shows the ramp from navy through rose to amber, with three colour stops under it, the first one selected, and midpoint diamonds between them. Next comes the Preset pull-down, with the built-in gradients, your saved gradients and Save Preset…, and beside it an empty name label, which names a preset once one is chosen and adds \"(edited)\" after a change. The selected stop's Position (0%), Opacity (100%) and Color follow, with the Midpoint field empty because no diamond is selected. Then Style is Linear, Angle 90°, Scale 100% and Smoothness 80%, with Reverse and Align with Layer unchecked, above Cancel and Apply.",
     "width": 420,
-    "height": 627
+    "height": 626
   },
   "gradient-map.sheet": {
     "title": "The Gradient Map dialog",
-    "alt": "The Gradient Map dialog. Under a Preset menu reading Default is a bar that runs from black to white. Below the bar is the stop track, with a black stop at its left end, the chosen one, and a white stop at its right; small diamonds above the bar and in the track mark the midpoint. Method reads Classic and the ramp's own Preset reads Black → White. Under Selected stop are Position 0%, Opacity 100%, a black Color swatch, an empty Midpoint field and Smoothness 0%, then Reverse, unchecked, and Dither, checked. The note document-space colours · 1 undo sits beside Cancel and Apply.",
+    "alt": "The Gradient Map dialog. Under a Preset menu reading Default is a bar that runs from black to white. Below the bar is the stop track, with a black stop at its left end, the chosen one, and a white stop at its right; small diamonds above the bar and in the track mark the midpoint. Below the track, Gradient reads Black → White, Method reads Classic and Smoothness 0%, then Reverse, unchecked, and Dither, checked. Under Selected stop are Position 0%, Opacity 100% and a black Color swatch; under Selected diamond is an empty Midpoint field beside the hint select a diamond. The note document-space colors · 1 undo sits beside Cancel and Apply.",
     "width": 420,
-    "height": 558
+    "height": 585
   },
   "gradient-stops.sheet": {
     "title": "The Gradient Stops dialog",
-    "alt": "The Gradient Stops dialog. Under a hint on adding, moving and removing stops and moving midpoints, the ramp runs from orange through a translucent white, where a checkerboard shows through, to dark blue, with opacity midpoint diamonds above it. The stop bar below holds three stops, the orange one selected, with colour midpoint diamonds between them; the second sits closer to the white stop. The selected stop's Position 0%, Opacity 100% and Color, an orange well, follow, with the Midpoint field empty until a diamond is chosen, then Smoothness 80%, and Use Foreground → Background, Cancel and Apply.",
+    "alt": "The Gradient Stops dialog. Under a hint on adding, moving and removing stops and moving midpoints, the ramp runs from orange through a translucent white, where a checkerboard shows through, to dark blue, with opacity midpoint diamonds above it. The stop bar below holds three stops, the orange one selected, with colour midpoint diamonds between them; the second sits closer to the white stop. Next comes the Preset pull-down, which lists the built-in gradients (Foreground → Background, Foreground → Transparent, Black → White, Spectrum and Copper), your saved gradients and Save Preset…; the muted label beside it names the last preset chosen or saved, with \"(edited)\" after a change, and is empty here because none was chosen. The selected stop's Position 0%, Opacity 100% and Color, an orange well, follow, with the Midpoint field empty until a diamond is chosen, then Smoothness 80%, and Use Foreground → Background, Cancel and Apply. Use Foreground → Background puts the two swatches back in the editor and leaves the dialog open, and choosing the Foreground → Background preset does the same; Apply then keeps the tool following the swatches unless a stop is changed first.",
     "width": 420,
-    "height": 434
+    "height": 474
   },
   "hdr-toning.sheet": {
     "title": "The HDR Toning dialog on a 32-bit document",
-    "alt": "The HDR Toning dialog for a 32-bit document. A paragraph at the top says that it tone maps the document into an 8- or 16-bit image and flattens it, and what each method does. Preset reads Default and Method reads Local Adaptation. Under Edge Glow are Radius 16 px, Strength 0.52 and Smooth Edges, unchecked; under Tone and Detail, Gamma 1.00, Exposure +0.00 and Detail +30%; under Advanced, Shadow, Highlight and Vibrance at +0% and Saturation at +20%. Toning Curve and Histogram shows a straight diagonal curve over the image's histogram. Mode reads 16 Bits/Channel, above the line The 32-bit document becomes 16 bits per channel, and the note flattens · one undo step sits beside Cancel and OK.",
-    "width": 420,
-    "height": 962
+    "alt": "The HDR Toning dialog for a 32-bit document, in two columns. A one-line hint at the top says that it tone maps the document's composite into an 8- or 16-bit image and flattens it. Preset reads Default, with the line Local Adaptation at its defaults under it, and Method reads Local Adaptation. Under Edge Glow are Radius 16 px, Strength 0.52 and Smooth edges, unchecked; under Tone and Detail, Gamma 1.00, Exposure +0.00 and Detail +30%; then Mode reads 16 Bits/Channel, above the line The 32-bit document becomes 16 bits per channel. The right column holds Advanced, with Shadow, Highlight and Vibrance at +0% and Saturation at +20%, and Toning Curve and Histogram, a straight diagonal curve over the image's histogram. The note flattens · one undo step sits at the bottom left, and Cancel and OK at the bottom right.",
+    "width": 812,
+    "height": 586
   },
   "history-window.history": {
     "title": "The History panel",
-    "alt": "The History panel for an untitled document. A hint says that choosing a state undoes or redoes to it. The list starts with Initial State, marked Saved and with a pencil mark for the History Brush's source, then New Curves Layer, New Vibrance Layer and New Layer, highlighted with a dot as the current state; Selection, the step just undone, waits below it. Under the list, a memory line reads 3 KB additional / 2 GB · 0 older states removed, above the History budget menu set to 2 GiB.",
+    "alt": "The History panel for an untitled document. A hint says that choosing a state undoes or redoes to it, that dimmed states are undone and a new edit replaces them, and that the pencil mark shows the History Brush's source, set by right-clicking a state. The list starts with Initial State, marked Saved and with the pencil mark, then New Curves Layer, New Vibrance Layer and New Layer, highlighted with a dot as the current state; Selection, the step just undone, waits dimmed below it. Under the list, a memory line gives the history's extra memory in KiB against its 2 GiB budget, with 0 older states removed, above the History budget menu set to 2 GiB.",
     "width": 420,
     "height": 442
   },
   "hue-saturation.sheet": {
     "title": "The Hue/Saturation dialog",
-    "alt": "The Hue/Saturation dialog. Preset reads Default and Range reads Master, above Hue at 0°, Saturation at 0% and Lightness at 0%, each a slider with its value. Under them are the Colorize and Targeted Adjustment checkboxes, both off, and the note Colorize replaces, not shifts sits beside Cancel and Apply.",
+    "alt": "The Hue/Saturation dialog. Preset reads Default and Range reads Master, above the hue strip: the spectrum, and under it the same spectrum after the adjustment. Below are Hue at 0°, Saturation at 0% and Lightness at 0%, each a slider with its value, then the Colorize checkbox, Center, Inner and Falloff shown greyed with \"—\" (Master has no band to place), and the Targeted adjustment checkbox; both checkboxes are off. The note one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 319
+    "height": 453
   },
   "image-size.sheet": {
     "title": "The Image Size dialog",
-    "alt": "The Image size dialog for the 2048 × 1366 pixel photo, set to 300 pixels per inch. A hint says that with Resample off the pixels stay unchanged and only the print resolution and size change. Current size reads 2048 × 1366 px; Dimensions is Pixels, with Width 2,048 and Height 1,366, a Result size of 2048 × 1366 px and Lock aspect ratio on. Resolution is 300 pixels/inch, which gives a Print size of 6.827 × 4.553 inches, and Resample is on with the Lanczos3 filter. A max 100 MP note sits at the bottom left, beside Cancel and Apply.",
+    "alt": "The Image Size dialog for the 2048 × 1366 pixel photo, set to 300 pixels per inch. A hint says that with Resample off the pixels stay unchanged and only the print resolution and size change. Current size reads 2048 × 1366 px; Dimensions is Pixels, with Width 2,048 and Height 1,366, a Result size of 2048 × 1366 px and Lock aspect ratio on. Resolution is 300 pixels/inch, which gives a Print size of 6.827 × 4.553 inches, and Resample is on with the Lanczos3 filter. A max 100 MP note sits at the bottom left, beside Cancel and Apply.",
     "width": 420,
-    "height": 492
+    "height": 484
   },
   "indexed-color.sheet": {
     "title": "The Indexed Color dialog",
-    "alt": "The Indexed Color dialog on an 8-bit RGB photo. A hint says it converts the image to one layer of at most 256 palette colours, and that the palette, its transparent index and every pixel's index are kept in the document. Palette is Uniform, with Table… greyed beside it; Colors is 256; Forced is None, with Forced Table… greyed; Transparency is checked; Matte is None; Dither is Diffusion at an Amount of 75 %; Preserve Exact Colors is off. A long note below describes each palette and dither method, above a one undo step footnote, Cancel and Apply.",
+    "alt": "The Indexed Color dialog on an 8-bit RGB photo. A hint says it converts the image to one layer of at most 256 palette colours, and that the palette, its transparent index and every pixel's index are kept in the document. Palette is Uniform, with Table… greyed beside it; Colors is 256; Forced is None, with Forced Table… greyed; Transparency is checked; Matte is None; Dither is Diffusion at an Amount of 75 %; Preserve exact colors is off; Preview is checked. A long note below describes each palette and dither method, above a one undo step footnote, Cancel and Apply.",
     "width": 420,
-    "height": 579
+    "height": 590
   },
   "info-panel.panel": {
     "title": "The Info tab",
@@ -385,43 +385,43 @@
   },
   "layer-comps-window.comps": {
     "title": "The Layer Comps window",
-    "alt": "The Layer Comps window for an untitled document. A hint says a comp records each layer's visibility, position and appearance, never pixels, the selection or the history, and that V P A shows what each comp captures. Three comps are listed: Title card and Clean plate, each followed by V P A, and Soft badge, followed by V – A because it leaves positions out. A status line reads 3 comps · 0 stale entries · 0 locked, above the New…, Apply, ◀, ▶, Update, Options… and Delete buttons.",
+    "alt": "The Layer Comps window for an untitled document. A two-line hint says a comp records each layer's visibility, position and appearance, not its pixels, and that a Snapshot keeps the whole image. Three comps are listed: Title card and Clean plate, each followed by V P A, and Soft badge, followed by V – A because it leaves positions out. A status line reads 3 comps · 0 stale entries · 0 locked, above the New…, Apply, ◀, ▶, Update, Options… and Delete buttons; Apply, Update, Options… and Delete are dimmed until a comp is chosen.",
     "width": 500,
     "height": 452
   },
   "layer-style-bevel-emboss.sheet": {
     "title": "Layer Style: Bevel & Emboss with Contour and Texture",
-    "alt": "The Layer Style dialog on Bevel & Emboss, checked and selected in the list down the left. The pane runs from Style Inner Bevel, Technique Smooth, Depth 150%, Direction Up, Size 40 px, Soften 6 px, Angle 120° and Altitude 30° with Use Global Light checked, through Gloss Contour Linear, Highlight Mode Screen with a white colour at 75% opacity, and Shadow Mode Multiply with a black colour at 75%. Below those, the Contour section is checked, with Contour Half Round and Range 50%, and the Texture section is checked, with the Dots pattern, Scale 100%, Link with Layer checked, a Snap to Origin button, Texture Depth +50% and Invert unchecked. Each of the two contour menus has an anti-aliasing checkbox beside it. Reset, Cancel and Apply run along the bottom.",
+    "alt": "The Layer Style dialog on Bevel & Emboss, checked and selected in the list down the left. The pane runs from Style Inner Bevel, Technique Smooth, Depth 150%, Direction Up, Size 40 px, Soften 6 px, Angle 120° and Altitude 30° with Use Global Light checked, through Gloss Contour Linear, Highlight Mode Screen with a white colour well beside it and Highlight Opacity 75%, and Shadow Mode Multiply with a black well and Shadow Opacity 75%. Below those, the Contour section is checked, with Contour Half Round and Range 50%, and the Texture section is checked, with the Dots pattern. With both sections on, the pane is taller than the sheet's room in the window, so it scrolls there: Texture's Scale row is cut off at the pane's foot, and Link with Layer, Snap to Origin, Texture Depth and Invert are below it, reached by scrolling. Each of the two contour menus has an anti-aliasing checkbox beside it. Reset, Cancel and Apply run along the bottom.",
     "width": 640,
-    "height": 945
+    "height": 748
   },
   "layer-style-blending-options.sheet": {
     "title": "Layer Style: Blending Options with Blend If",
     "alt": "The Layer Style dialog open on Blending Options, selected at the top of the list down the left. Below it the ten effects are listed, all unchecked, and the five that can be added more than once carry a + button. A hint says effects render from the layer's shape every time the canvas composites, and that fill opacity scales the pixels but not the effects. On the right, Fill Opacity is at 80%, Knockout is None and Blend Interior Effects as Group is unchecked. Under Blend If, Channel is Gray. This Layer's ramp keeps its handles at the ends, 0 / 0 and 255 / 255, while Underlying's black handle is split in two, reading 90 / 160: the layer is hidden over darker underlying tones and fades in between those two levels. A note explains the ranges and that Option-dragging a joined handle splits it. Reset sits at the bottom left beside the words one undo step, with Cancel and Apply at the right.",
     "width": 640,
-    "height": 548
+    "height": 570
   },
   "layer-style-drop-shadow.sheet": {
     "title": "Layer Style: two stacked Drop Shadows",
     "alt": "The Layer Style dialog on a shape layer with two drop shadows. In the list down the left, two checked Drop Shadow rows sit at the bottom, and the upper one, the top shadow of the two, is selected. Above the pane, the Instance bar holds up and down arrows and a trash button for moving or removing the selected shadow. The pane shows Blend Mode Multiply, a black Color, Opacity 30%, Angle 120° with Use Global Light checked, Distance 28 px, Spread 5%, Size 60 px, Contour Gaussian with an anti-aliasing checkbox beside it, Noise 0% and Layer Knocks Out Drop Shadow checked. Reset, Cancel and Apply run along the bottom.",
     "width": 640,
-    "height": 541
+    "height": 547
   },
   "layers-panel-filtered.panel": {
     "title": "The Layers panel filtered by a colour label",
-    "alt": "The Layers panel with its label filter set to Red: the filter bar under the Opacity slider reads All Kinds and Red. Only the two red-labelled layers are listed, ROOFTOPS, the selected text layer, and Badge, a shape layer, each with a red tint behind its eye. The group, the adjustment and the photo layers are left out of the list, and the count at the bottom reads Filtered 2 of 6 instead of a layer count.",
+    "alt": "The Layers panel with its label filter set to Red: the filter bar under the Fill slider reads All Kinds and Red. Only the two red-labelled layers are listed, ROOFTOPS, the selected text layer, and Badge, a shape layer, each with a red tint behind its eye. The group, the adjustment and the photo layers are left out of the list, and the count at the bottom reads Filtered 2 of 5 (the group is not a layer, so it is not counted) instead of a layer count.",
     "width": 304,
     "height": 738
   },
   "layers-panel-structure.panel": {
     "title": "The Layers panel with a group, a clipped adjustment, labels, locks and links",
-    "alt": "The Layers panel with six entries. At the top, ROOFTOPS is a text layer with a layer style: its thumbnail carries fx and T marks and its row reads text · fx. Badge, below it, is a shape layer. Both have a red label tint behind their eye and a link badge at the right end of the row, and Badge also shows an open padlock for its position lock. Next comes the group Sky treatment, open and selected: its eye sits on a blue label tint, its row reads group · 2 items, and the blend mode menu at the top of the panel reads Pass Through. Inside the group, set in under a guide line, Sky contrast is an adjustment layer clipped to the layer below it, shown by a bent arrow before its thumbnail, and its mask thumbnail is struck through because the mask is turned off. Sky, under it, shows the photo beside its mask, white over black. Background is at the bottom, and the count reads 5 layers.",
+    "alt": "The Layers panel with six entries. At the top, ROOFTOPS is a text layer with a layer style: its thumbnail carries fx and T marks and its row reads text · fx. Badge, below it, is a shape layer. Both have a red label tint behind their eye and a link badge at the right end of the row, and Badge also shows a closed outline padlock for its position lock. Next comes the group Sky treatment, open and selected: its eye sits on a blue label tint, its row reads group · 2 items, and the Blend menu at the top of the panel reads Pass Through. Inside the group, set in under a guide line, Sky contrast is an adjustment layer clipped to the layer below it, shown by a bent arrow before its thumbnail, and its mask thumbnail is struck through because the mask is turned off. Sky, under it, shows the photo beside its mask, white over black. Background is at the bottom, and the count reads 5 layers.",
     "width": 304,
     "height": 738
   },
   "layers-panel.panel": {
     "title": "The Layers panel",
-    "alt": "The Layers panel, with its tab row (Layers, Channels, Assistant, Info, Navigator, Paths) above a Normal blend mode menu, an Opacity slider at 100% and the layer filters. It lists two layers: Retouch, which is empty, above Background, which shows the photo's thumbnail and is selected. Buttons for adding, grouping, adjusting, duplicating and deleting layers sit at the bottom beside the count, 2 layers.",
+    "alt": "The Layers panel, with its tab row (Layers, Channels, Assistant, Info, Navigator, Paths) above a Normal blend mode menu labelled Blend, an Opacity slider at 100%, a Fill slider at 100% and the layer filters. It lists two layers: Retouch, which is empty, above Background, which shows the photo's thumbnail and is selected. Buttons for adding, grouping, adjusting, duplicating and deleting layers sit at the bottom beside the count, 2 layers.",
     "width": 304,
     "height": 738
   },
@@ -439,33 +439,33 @@
   },
   "lens-correction.sheet": {
     "title": "Lens Correction with its alignment grid",
-    "alt": "The Lens Correction dialog: Distortion, Red/Cyan, Blue/Yellow and Vignette at +0, Midpoint at 50, Vertical and Horizontal at +0, Angle 0° and Scale 100%, each a slider with its value. Lens Profile reads None, with the line No lens profile. under it, and Show Grid is checked. The note one undo step sits beside Cancel and Apply.",
+    "alt": "The Lens Correction dialog, its sliders under five headings: Distortion (Distortion at +0, its ends marked Fix Pincushion and Fix Barrel), Chromatic Aberration (Red/Cyan and Blue/Yellow at +0), Vignette (Vignette at +0 between Darken and Lighten, Midpoint at 50), Perspective (Vertical at +0 between Widen Top and Widen Bottom, Horizontal at +0 between Widen Left and Widen Right) and Transform (Angle 0.0° between Clockwise and Counterclockwise, Scale 100%). Each slider's value is an editable field beside it. Auto scale is unchecked, Lens Profile reads None, with the line No lens profile. under it, and Show grid is checked. The note one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 429
+    "height": 616
   },
   "lens-correction.window": {
     "title": "Lens Correction with its alignment grid",
-    "alt": "The Lens Correction dialog open over the editor, which is dimmed behind it. A grid of thin lines in square cells is drawn across the photo, plainest over the sky: the alignment grid Show Grid draws on the canvas while the dialog is open.",
+    "alt": "The Lens Correction dialog open over the editor, which is dimmed behind it. A grid of thin lines in square cells is drawn across the photo, plainest over the sky: the alignment grid Show grid draws on the canvas while the dialog is open.",
     "width": 1280,
     "height": 832
   },
   "levels.sheet": {
     "title": "The Levels dialog",
-    "alt": "The Levels dialog. Preset and Channel menus sit above two histograms of the image, the second labelled After, each with markers at its black and white ends. Below them are sliders for Black, White, Gamma, Output black and Output white, a Fine entry section with the same five values as numbers, and Reset, Cancel and Apply buttons.",
+    "alt": "The Levels dialog. Under a one-line hint that Option-dragging Black or White shows clipping, Preset and Channel menus sit above two histograms of the image, the second labelled After, each with markers at its black and white ends. Below them are sliders for Black, White, Gamma, Output black and Output white, a closed Fine entry disclosure that holds the same five values as numbers, and Reset, Cancel and Apply buttons beside the note gamma > 1 brightens · one undo.",
     "width": 420,
-    "height": 726
+    "height": 564
   },
   "liquify.sheet": {
     "title": "The Liquify workspace after a Forward Warp stroke",
-    "alt": "The Liquify workspace after one Forward Warp stroke, its preview at 100%. In the preview a roof and its chimney have been pushed up into the clouds as a rounded hump, and the green mesh over the picture bends upward with it, its lines straight again away from the stroke. Beside the preview are Tool Forward Warp, Size 205 px, Pressure 50% and Density 50%, each a field above a slider, Show Mesh and Show Mask, both checked, and the Undo Stroke and Restore All buttons. Under the preview are Fit and 100% and the zoom, 100%; Cancel and Apply are at the bottom right.",
-    "width": 856,
-    "height": 600
+    "alt": "The Liquify workspace after one Forward Warp stroke, its preview at 100%. In the preview a roof and its chimney have been pushed up into the clouds as a rounded hump, and the green mesh over the picture bends upward with it, its lines straight again away from the stroke. Beside the preview are the Tool pop-up reading Forward Warp and, lower down, Size 205 px, Pressure 50% and Density 50%, each a label, a slider and a field on one row, then Show mesh and Show mask, both checked, and the Undo Stroke and Restore All buttons. Under the preview are Fit and 100%, with the zoom, 100%, at its right end; Cancel and Apply are at the bottom right.",
+    "width": 1216,
+    "height": 748
   },
   "load-selection.sheet": {
     "title": "The Load Selection dialog",
-    "alt": "The Load selection dialog. Source is set to Rooftops, a selection saved earlier as a channel; below it are an unchecked Invert box and Operation set to Replace. The hint says a channel, a layer's transparency or mask, or a colour plane can be loaded, and that an empty source simply deselects. A note reads selection undo, beside Cancel and Load.",
+    "alt": "The Load Selection dialog. Source is set to Rooftops, a selection saved earlier as a channel; below it are an unchecked Invert box and Operation set to Replace. The hint says a channel, a layer's transparency or mask, or a colour plane can be loaded, and that an empty source simply deselects. A note reads selection undo, beside Cancel and Load.",
     "width": 420,
-    "height": 255
+    "height": 263
   },
   "magic-wand.bar": {
     "title": "The Magic Wand and its options bar",
@@ -481,9 +481,9 @@
   },
   "make-selection-from-path.sheet": {
     "title": "The Make Selection dialog for a path",
-    "alt": "The Make selection dialog for the current path. The hint says the path's fill becomes the selection and that an open subpath is closed by a straight line. Feather Radius is 0 px, Anti-aliased is checked, and Operation reads New Selection, the only choice while nothing is selected. A note gives the feather range, 0 to 250 px, beside Cancel and Apply.",
+    "alt": "The Make Selection dialog for the current path. The hint says the path's fill becomes the selection and that an open subpath is closed by a straight line. Feather Radius is 0 px, Anti-aliased is checked, and Operation reads New Selection, the only choice while nothing is selected. A note gives the feather range, 0 to 250 px, beside Cancel and Apply.",
     "width": 420,
-    "height": 257
+    "height": 265
   },
   "mask-edit-overlay.panel": {
     "title": "Painting a layer mask",
@@ -493,13 +493,13 @@
   },
   "mask-edit-overlay.status": {
     "title": "Painting a layer mask",
-    "alt": "The status bar along the bottom of the window: 2048 × 1366 px · 72 ppi, RGB · 8-bit · sRGB IEC61966-2.1 and Selection: none at the left, and Brush · B · Mask at the right end, naming the tool, its key and the edit target.",
+    "alt": "The status bar along the bottom of the window: 2048 × 1366 px · 72 ppi, RGB · 8-bit · sRGB IEC61966-2.1 and Selection: none at the left, and Brush (B) · Mask at the right end, naming the tool, its key and the edit target.",
     "width": 1280,
     "height": 26
   },
   "mask-edit-overlay.window": {
     "title": "Painting a layer mask",
-    "alt": "The editor with two layers: a black-and-white copy of the photo above the original, with a layer mask that hides the copy inside a large circle in the middle. The mask is the edit target and is shown, so a translucent red wash covers the circle, the area the mask hides. The Brush is chosen, its options bar showing Hard Round, a Size of 24 px, Hardness, Opacity and Flow at 100% and the Normal mode, and the status bar ends with Brush · B · Mask.",
+    "alt": "The editor with two layers: a black-and-white copy of the photo above the original, with a layer mask that hides the copy inside a large circle in the middle. The mask is the edit target and is shown, so a translucent red wash covers the circle, the area the mask hides. The Brush is chosen, its options bar showing Hard Round, a Size of 24 px, Hardness, Opacity and Flow at 100% and the Normal mode, and the status bar ends with Brush (B) · Mask.",
     "width": 1280,
     "height": 832
   },
@@ -507,7 +507,7 @@
     "title": "The Mask Properties dialog",
     "alt": "The Mask Properties dialog. A hint says the original mask stays editable, that a lower density reveals more of the layer and that Feather softens the edge. Density is at 90.0%, Feather at 60.00 px, and Move mask with layer content is checked, above Cancel and Apply.",
     "width": 420,
-    "height": 297
+    "height": 304
   },
   "mask-properties.window": {
     "title": "The Mask Properties dialog",
@@ -517,7 +517,7 @@
   },
   "navigator-zoom.navigator": {
     "title": "Zoomed in, with the Navigator and the Zoom tool",
-    "alt": "The Navigator tab: a thumbnail of the whole photo, dark rooftops against a cloudy sky with the sun near the middle, and a red-orange rectangle around the sun and the roof below it marking the part shown in the window. Under the thumbnail are a zoom slider, a field reading 200% and a Fit button, then the document's size, 2048 × 1366 px.",
+    "alt": "The Navigator tab: a thumbnail of the whole photo, dark rooftops against a cloudy sky with the sun near the middle, and a red-orange rectangle around the sun and the roof below it marking the part shown in the window, the thumbnail outside it dimmed. Right under the thumbnail are a zoom slider, a field reading 200% and a Fit button, then the document's size, 2048 × 1366 px; the panel is empty below them.",
     "width": 304,
     "height": 738
   },
@@ -529,15 +529,15 @@
   },
   "navigator-zoom.window": {
     "title": "Zoomed in, with the Navigator and the Zoom tool",
-    "alt": "The editor zoomed to 200% with the Zoom tool chosen. The canvas shows the glow of the sun in the clouds, with a chimney and the dark slope of a roof at the bottom, and the zoom pill at the lower left reads 200%. The options bar holds Fit, 100% and Fill buttons, a Zoom field at 200%, Scrubby zoom, off, Rulers and Guides, both on, and the pixel grid pop-up set to Auto. On the right, the Navigator tab is open, with a red-orange rectangle on its thumbnail marking the part of the photo in view.",
+    "alt": "The editor zoomed to 200% with the Zoom tool chosen. The canvas shows the glow of the sun in the clouds, with a chimney and the dark slope of a roof at the bottom, and the zoom pill at the lower left reads 200%. The options bar holds Fit, 100% and Fill buttons, a Zoom field at 200%, Scrubby zoom, off, Rulers and Guides, both on, and the pixel grid pop-up set to Auto. On the right, the Navigator tab is open, with a red-orange rectangle on its thumbnail marking the part of the photo in view and the rest of the thumbnail dimmed.",
     "width": 1280,
     "height": 832
   },
   "new-document-card.card": {
     "title": "New Document with a saved preset",
-    "alt": "The New Document dialog with a saved preset, Letter 300 ppi CMYK, chosen. Under a hint about resolution and about 32-bit and CMYK documents, the Preset menu sits above Save Preset… and Delete Preset, then an empty Name field, Width 8.5 and Height 11 in Inches, Resolution 300 ppi, Color Mode CMYK Color, Profile Working CMYK — U.S. Web Coated (SWOP) v2, Depth 8 bits/channel and Background White. The size in pixels, 2550 × 3300 px, sits below, with Cancel and Create at the bottom.",
+    "alt": "The New Document dialog with a saved preset, Letter 300 ppi CMYK, chosen. Under a one-line hint that pixels never change with the resolution, only the print size, the Preset menu (which also holds Save Preset… and Delete Preset) sits above an empty Name field, Width 8.5 and Height 11 in Inches, Resolution 300 ppi, Color Mode CMYK Color, Profile U.S. Web Coated (SWOP) v2 (working), Depth 8 bits/channel and Background White. The size in pixels, 2550 × 3300 px, sits below, with Cancel and Create at the bottom.",
     "width": 460,
-    "height": 605
+    "height": 506
   },
   "options-bar.bar": {
     "title": "The options bar",
@@ -553,25 +553,25 @@
   },
   "paths-panel.window": {
     "title": "The Paths panel and a path under the Pen",
-    "alt": "The editor zoomed to 91% on the sun, with the Pen chosen and its options bar showing Rubber Band checked. The path Sun circles the sun: four square anchors at its top, bottom, left and right, each with a straight handle line running out to a small round handle on both sides, the mark of a smooth anchor. The Paths tab is open on the right, and the status bar ends with Pen · P.",
+    "alt": "The editor zoomed to 91% on the sun, with the Pen chosen and its options bar showing Rubber Band checked. The path Sun circles the sun: four square anchors at its top, bottom, left and right, each with a straight handle line running out to a small round handle on both sides, the mark of a smooth anchor. The Paths tab is open on the right, and the status bar ends with Pen (P).",
     "width": 1280,
     "height": 832
   },
   "proof-setup.sheet": {
     "title": "The Proof Setup dialog",
-    "alt": "The Proof setup dialog. A hint says a proof shows what the document would look like on another medium and changes nothing: the master, every render and every export are untouched, and there is no undo step. Preset reads Custom, beside Save… and a greyed Delete, above a greyed Default for new windows. Simulate is U.S. Web Coated (SWOP) v2 and Intent is Relative Colorimetric. Below them, Black point compensation is checked, and Preserve CMYK Numbers, Simulate paper white and Simulate black ink are off. Under Show, Proof Colors is checked and Gamut Warning is off, and the Warning colour well holds a mid grey. A note says the canvas is drawn through U.S. Web Coated (SWOP) v2 at Relative Colorimetric, which keeps in-gamut colours exactly and clips the rest, white mapping to white. A view only footnote sits beside Cancel and Apply.",
+    "alt": "The Proof Setup dialog. A hint says a proof shows what the document would look like on another medium and changes nothing: the master, every render and every export are untouched, and there is no undo step. Preset reads Custom, beside Save… and a greyed Delete, above a greyed Default for new windows. Simulate is U.S. Web Coated (SWOP) v2 and Intent is Relative Colorimetric. Below them, Black point compensation is checked, and Simulate paper white and Simulate black ink are off. Under Show, Proof Colors is checked and Gamut Warning is off, and the Warning colour well holds a mid grey. A note says the canvas is drawn through U.S. Web Coated (SWOP) v2 at Relative Colorimetric, which keeps in-gamut colours exactly and clips the rest, white mapping to white. A view only footnote sits beside Cancel and Apply.",
     "width": 420,
-    "height": 533
+    "height": 603
   },
   "psd-open-report.notice": {
     "title": "Opening a PSD: the compatibility notice",
-    "alt": "The notice that opening a PSD file puts up, here for a file named rooftops.psd. Under the app icon, the title reads Open Photoshop document “rooftops.psd”, and a sentence says Stored Composite keeps the file's saved appearance as one raster layer while Import Layers keeps the supported editable layers and may change the appearance. A scrolling compatibility report follows: 8-bit RGB · 2048 × 1366 pixels; Verified losses in this file, with none detected; then Observed in this file, with notes on the rectangle layer's drop shadow, the Curves layer's mask and the Curves adjustment itself, and more below. The buttons are Open Stored Composite, Import Layers and Cancel.",
+    "alt": "The notice that opening a PSD file puts up, here for a file named rooftops.psd. Under the app icon, the title reads Open Photoshop document “rooftops.psd”, and a sentence says Stored Composite keeps the file's saved appearance as one raster layer while Import Layers keeps the supported editable layers and may change the appearance. A scrolling compatibility report follows: 8-bit RGB · 2048 × 1366 pixels; Verified losses in this file, with none detected; then Observed in this file, one note per layer, each layer called by its name as the Layers panel shows it: the rectangle layer's Drop Shadow, and the Curves adjustment with its mask in one note. Below the report, a closed disclosure triangle labelled General importer limitations holds the importer's general limits. The buttons are Open Stored Composite, Import Layers and Cancel.",
     "width": 572,
-    "height": 598
+    "height": 622
   },
   "puppet-warp.bar": {
     "title": "Puppet Warp with pins and the mesh",
-    "alt": "The Puppet Warp options bar: Mode Normal, Density Normal, Expansion 2 px, Show Mesh checked, the two Pin Depth buttons, Rotate set to Auto at 0.0°, and More at the right end.",
+    "alt": "The Puppet Warp options bar: Mode Normal, Density Normal, Expansion 2 px, Show Mesh checked, Remove All Pins, Cancel and Commit, the two Pin Depth buttons, and More at the right end, which holds Rotate and Angle.",
     "width": 1280,
     "height": 36
   },
@@ -601,7 +601,7 @@
   },
   "recover-unsaved-work.recovery": {
     "title": "Recover Unsaved Work",
-    "alt": "The Recover Unsaved Work window. A line says recovery copies keep unsaved editing state, that Recover opens a new copy, and that original files stay unchanged. One copy is listed and chosen: Rooftops, with the date and time it was taken. Refresh and Save Recovery Now sit at the bottom left, Discard… and Recover Copy at the right.",
+    "alt": "The Recover Unsaved Work window. A line says recovery copies keep unsaved edits, layers and session snapshots and are written about every 30 seconds, that Recover Copy opens the chosen copy as a new, unsaved document and leaves the original file unchanged, and that undo history is not kept. One copy is listed and chosen: Rooftops, with the date and time it was taken. Refresh and Save Recovery Now sit at the bottom left, Discard All…, Discard… and Recover Copy, the default button, at the right.",
     "width": 640,
     "height": 392
   },
@@ -619,13 +619,13 @@
   },
   "remove-tool.window": {
     "title": "The Remove tool with a held stroke",
-    "alt": "The Remove tool zoomed to 168% on the tall chimney, with one stroke held over it as a translucent blue band from above its top down to the roof. The options bar reads Mode Content-Aware, Size 80 px, an unchecked Sample all layers, To Current Layer and an unchecked Remove after each stroke, then a check mark and a cross that apply or drop the held stroke.",
+    "alt": "The Remove tool zoomed to 168% on the tall chimney, with one stroke held over it as a translucent blue band from above its top down to the roof. The options bar reads Mode Content-Aware, Size 80 px, an unchecked Sample all layers, Output Current Layer and an unchecked Remove after each stroke, then a check mark and a cross that apply or drop the held stroke.",
     "width": 1280,
     "height": 832
   },
   "ruler-tool.options": {
     "title": "The Ruler tool measuring a roof line",
-    "alt": "The Ruler tool's options bar: X 573.0 and Y 906.0 for the start point, W 415.0 and H -23.0 for the run to the end point, A 3.2° for the angle and L 415.6 for the length, then the Straighten Layer and Clear buttons, with More at the right end.",
+    "alt": "The Ruler tool's options bar: X 573.0 and Y 906.0 for the start point, W 415.0 and H -23.0 for the run to the end point, A 3.2° for the angle and L 415.6 for the length, then the Straighten Layer button, an unchecked Crop box that would crop to the straightened picture, and the Clear button, with More at the right end.",
     "width": 1280,
     "height": 36
   },
@@ -643,15 +643,15 @@
   },
   "select-and-mask.sheet": {
     "title": "The Select and Mask workspace",
-    "alt": "The Select and Mask dialog with the sky selected. A large preview on the left shows the cloudy sky over a checkerboard where the rooftops were left out, with the hard roofline along the bottom of the sky. Under the preview are a Checkerboard background menu, a Before checkbox, Fit and 100% buttons and the zoom, 26%. The column on the right holds Edge Radius at 8 px with Smart Radius checked, then Smooth, Feather, Shift and Contrast, each a field and a slider at zero; the Refine Edge Brush menu set to Off, Brush Size 30 px and the Undo Stroke and Clear buttons; Decontaminate Colors unchecked with Amount 100%; and Output set to New Layer Mask, naming Background as the layer it masks. A note under the preview suggests 100% for checking single edges, above Cancel and Apply.",
-    "width": 856,
-    "height": 690
+    "alt": "The Select and Mask dialog with the sky selected. A large preview on the left shows the cloudy sky over a checkerboard where the rooftops were left out, with the hard roofline along the bottom of the sky. Under the preview are a Checkerboard background menu, a Before checkbox, Fit and 100% buttons and the zoom, 38%, and right under them a note suggests 100% for checking single edges. The column on the right holds Edge Radius at 8 px with Smart Radius checked, then Smooth, Feather, Shift and Contrast, each a field and a slider at zero; the Refine Edge Brush menu set to Off, Brush Size 30 px and the Undo Stroke and Clear buttons; Decontaminate Colors unchecked with Amount 100%; and Output set to New Layer Mask, naming Background as the layer it masks. Cancel and Apply sit at the bottom right.",
+    "width": 1216,
+    "height": 748
   },
   "selective-color.sheet": {
     "title": "The Selective Color dialog",
     "alt": "The Selective Color dialog. Preset reads Default and Colors reads Reds, above Cyan, Magenta, Yellow and Black sliders, all at 0%. Method is set to Relative, with Absolute beside it, and a paragraph explains the difference between the two and that the colour ranges overlap. The note ±100 % ink per range · 1 undo sits beside Cancel and Apply.",
     "width": 420,
-    "height": 376
+    "height": 392
   },
   "settings-models.card": {
     "title": "Settings ▸ Models",
@@ -661,19 +661,19 @@
   },
   "settings.card": {
     "title": "Settings",
-    "alt": "The Settings window on its Shortcuts tab, beside the Models, MCP and Cloud tabs. A hint says to select a command, click the recorder and press the chord, that a shortcut must include ⌘ or be a function key, that a chord another command already holds is refused naming it, and that edits apply immediately. Below a Search commands field, a table lists each command by its menu path with its shortcut: File ▸ New… ⌘N, File ▸ New from Clipboard ⌥⌘N, File ▸ Open… ⌘O, File ▸ Automate ▸ Actions… ⌥F9, and a dash for commands with none. Under the table are the shortcut recorder, None and Reset All, and Close and Done close the window.",
+    "alt": "The Settings window on its Shortcuts tab, beside the Models, MCP and Cloud tabs. A hint says to select a command, click the recorder and press the chord, that a shortcut must include ⌘ or be a function key, that a chord another command already holds is refused naming it, that a tool takes one bare letter or digit, and that edits apply immediately. Below a Search commands field and the shortcut set menu, which reads Shortcuts, a table lists each command by its menu path with its shortcut: File ▸ New… ⌘N, File ▸ New from Clipboard ⌥⌘N, File ▸ Open… ⌘O, File ▸ Automate ▸ Actions… ⌥F9, and a dash for commands with none. Under the table are the shortcut recorder, None and Reset All, and Close and Done close the window.",
     "width": 520,
-    "height": 696
+    "height": 692
   },
   "shape-edit.bar": {
     "title": "Re-editing a shape layer",
-    "alt": "The shape options bar for the reopened rectangle: an orange Fill well, a white Stroke well, a stroke weight of 10 px, Radius 36 px, and three pop-ups reading Miter, None and Center for the corner style, the dash pattern and the stroke's alignment, with More at the right end.",
+    "alt": "The shape options bar for the reopened rectangle: an orange Fill well, a white Stroke well, a stroke weight of 10 px, Radius 36 px, and three pop-ups labelled Corners, Dash and Align reading Miter, Solid and Center for the corner style, the dash pattern and the stroke's alignment, with More at the right end.",
     "width": 1280,
     "height": 36
   },
   "shape-edit.panel": {
     "title": "Re-editing a shape layer",
-    "alt": "The Layers panel with two shape layers above Background: Ellipse, with a round blue thumbnail, and the selected Rectangle, with an orange bar for a thumbnail, each reading shape. The count reads 3 layers.",
+    "alt": "The Layers panel with two shape layers above Background: Ellipse, with a round blue thumbnail, and the selected Rectangle, with an orange bar for a thumbnail, each reading shape and each thumbnail carrying a □ mark. The count reads 3 layers.",
     "width": 304,
     "height": 738
   },
@@ -697,13 +697,13 @@
   },
   "snapshots-window.snapshots": {
     "title": "The Snapshots panel",
-    "alt": "The Snapshots panel for an untitled document. A hint says snapshots hold the full image, selection and edit target, that saving a .drsnapshot file keeps one after closing, and that ordinary .doctored saves do not include the list. Two session snapshots are listed, Sharpened and Contrast curve, each 2048 × 1366. A line under the list reads 0 MiB additional / 2048 MiB budget, above the New…, Restore, Rename…, Remove, Save… and Load… buttons.",
+    "alt": "The Snapshots panel for an untitled document. A hint says snapshots hold the full image, selection and edit target, that saving a .drsnapshot file keeps one after closing, and that ordinary .doctored saves do not include the list. Two session snapshots are listed, Sharpened and Contrast curve, each 2048 × 1366. A line under the list gives the memory the snapshots add, in KiB, against a 2 GiB budget, above the New…, Restore, Rename…, Remove, Save… and Load… buttons; Restore, Rename…, Remove and Save… are dimmed until a snapshot is chosen.",
     "width": 500,
     "height": 452
   },
   "spot-healing-brush.more": {
     "title": "Spot Healing Brush and its options",
-    "alt": "The Spot Healing Brush's More panel: Type Content-Aware, Sample Current Layer, Ignore adjustment layers (greyed out), Retouch to New Layer and Expand destination, Flow and Blend greyed out, then Spacing 25, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and Pressure opacity.",
+    "alt": "The Spot Healing Brush's More panel: Type Content-Aware, Sample Current Layer, Ignore adjustment layers (greyed out), Output New Layer and Expand destination, Flow and Blend greyed out, then Spacing 25, Angle 0°, Roundness 100%, Smoothing 20%, Pressure size (checked), Airbrush and Pressure opacity.",
     "width": 268,
     "height": 467
   },
@@ -727,7 +727,7 @@
   },
   "text-editing.bar": {
     "title": "Re-editing a text layer on the canvas",
-    "alt": "The Type tool's options bar for the reopened layer: font Avenir Next, weight Regular, Italic, Underline and Strikethrough buttons, Size 120 pt, Tracking 10, left alignment chosen among left, centre and right, a white colour well, Leading 0 pt and Baseline 0, with More at the right end.",
+    "alt": "The Type tool's options bar for the reopened layer: font Avenir Next, weight Regular, Italic, Underline and Strikethrough buttons, Size 120 px, Tracking 10, left alignment chosen among left, centre and right, a white colour well, Leading 0 px and Baseline 0, with More at the right end.",
     "width": 1280,
     "height": 36
   },
@@ -739,9 +739,9 @@
   },
   "tilt-shift.sheet": {
     "title": "Tilt-Shift with its live preview",
-    "alt": "The Tilt-Shift dialog: Blur 40 px, Angle 0°, Focus 15% and Transition 25%, each a slider with its value. The Blur Center box shows the whole photo with a cross at its centre, where the sharp band runs. The note one undo step sits beside Cancel and Apply.",
+    "alt": "The Tilt-Shift dialog: Blur 40 px, Angle 0°, Focus 15% and Transition 25%, each a slider with its value. A muted note under the sliders says Focus and Transition are percentages of the layer's height, at any Angle. The Blur Center box shows the whole photo with a cross at its centre and the sharp band drawn over it: the focus line through the cross, a solid line on either side where Focus ends, and a dashed line beyond each where Transition reaches the full blur. The note one undo step sits beside Cancel and Apply.",
     "width": 420,
-    "height": 351
+    "height": 399
   },
   "tilt-shift.window": {
     "title": "Tilt-Shift with its live preview",
@@ -751,7 +751,7 @@
   },
   "tool-rail.rail": {
     "title": "The tool rail",
-    "alt": "The tool rail, a narrow column of thirteen tool slots with the colour swatches at its foot. From the top: the selection slot, which shows the lasso of the Polygonal Lasso because that was the member last used, then Crop, Move, Brush, the healing slot, the toning slot, Fill, Gradient, the shapes, the Pen, Text, the Eyedropper slot and Zoom. A small triangle in the lower right corner marks each slot that holds more than one tool. The Brush slot is the chosen one, with a tinted fill and a blue ring. Below an empty stretch, the black foreground swatch overlaps the white background swatch, with the swap arrows at its upper right and the small default-colours squares at its lower left.",
+    "alt": "The tool rail, a narrow column of thirteen tool slots with the colour swatches at its foot. From the top: the selection slot, which shows the dotted polygon of the Polygonal Lasso because that was the member last used, then Crop, Move, Brush, the healing slot, the toning slot, Fill, Gradient, the shapes, the Pen, Text, the Eyedropper slot and Zoom. A small triangle in the lower right corner marks each slot that holds more than one tool. The Brush slot is the chosen one, with a tinted fill and a blue ring. Below an empty stretch, the black foreground swatch overlaps the white background swatch, with the swap arrows at its upper right and the small default-colours squares at its lower left.",
     "width": 48,
     "height": 738
   },
@@ -759,13 +759,13 @@
     "title": "The Transform Selection dialog",
     "alt": "The Transform Selection dialog for an elliptical selection over the sun. The captured photo sits on the left and the coverage preview on the right, where the ellipse, white on black, is now wider and turned 20° clockwise. The fields read Horizontal move and Vertical move 0, Horizontal scale 130%, Vertical scale 100% and Clockwise angle 20°, with Interpolation set to Bilinear. A note gives the pivot, 1024, 440 px, and says a negative scale flips the coverage, above Cancel and Apply. The hint at the top says the layer pixels stay in place.",
     "width": 556,
-    "height": 617
+    "height": 626
   },
   "warp-dialog.sheet": {
     "title": "The Warp dialog reopened on a stored warp",
-    "alt": "The Warp dialog reopened on a warp stored with the layer. The hint says it edits a displacement field that can be reopened, on the entire layer or its mask. Target is Pixels, Columns 3 and Rows 3, and Node is set to Row 2, Column 2, the centre of the grid, whose dx reads 0.0 and dy -160.0; Sampler is Bicubic. Under them are Reset Field, Remove Warp and Bake Warp, a note that node displacements are in original canvas pixels and that changing the dimensions resets the local field, and Cancel and Apply.",
+    "alt": "The Warp dialog reopened on a warp stored with the layer. The hint says that it bends the layer or its mask by moving the nodes of a grid, and that the warp stays with the layer and can be reopened to change or remove it. Target is Pixels, Columns 3 and Rows 3, and Node is set to Row 2, Column 2 (moved), the centre of the grid, whose Move X reads 0.0 and Move Y -160.0; Sampler is Bicubic. Under them are Reset Nodes, Remove Warp and Bake Warp, a note that Move X and Move Y shift the chosen node in canvas pixels and that changing Columns or Rows clears the moved nodes, and Cancel and Apply.",
     "width": 420,
-    "height": 448
+    "height": 471
   },
   "welcome-window.window": {
     "title": "The welcome window",

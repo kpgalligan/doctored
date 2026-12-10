@@ -17,5 +17,6 @@ measurements.
 ## options
 
 The Ruler tool's options bar: X 573.0 and Y 906.0 for the start point, W 415.0 and H -23.0 for the
-run to the end point, A 3.2° for the angle and L 415.6 for the length, then the Straighten Layer and
-Clear buttons, with More at the right end.
+run to the end point, A 3.2° for the angle and L 415.6 for the length, then the Straighten Layer
+button, an unchecked Crop box that would crop to the straightened picture, and the Clear button,
+with More at the right end.

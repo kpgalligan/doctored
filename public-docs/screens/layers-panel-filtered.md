@@ -26,5 +26,5 @@
 The Layers panel with its label filter set to Red: the filter bar under the Fill slider reads
 All Kinds and Red. Only the two red-labelled layers are listed, ROOFTOPS, the selected text layer,
 and Badge, a shape layer, each with a red tint behind its eye. The group, the adjustment and the
-photo layers are left out of the list, and the count at the bottom reads Filtered 2 of 6 instead
-of a layer count.
+photo layers are left out of the list, and the count at the bottom reads Filtered 2 of 5 (the
+group is not a layer, so it is not counted) instead of a layer count.

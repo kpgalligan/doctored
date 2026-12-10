@@ -6,11 +6,12 @@
  "captures": [{"name": "sheet", "of": "sheet"}]}
 ```
 
-The HDR Toning dialog for a 32-bit document. A paragraph at the top says that it tone maps the
-document into an 8- or 16-bit image and flattens it, and what each method does. Preset reads
-Default and Method reads Local Adaptation. Under Edge Glow are Radius 16 px, Strength 0.52 and
-Smooth edges, unchecked; under Tone and Detail, Gamma 1.00, Exposure +0.00 and Detail +30%; under
-Advanced, Shadow, Highlight and Vibrance at +0% and Saturation at +20%. Toning Curve and Histogram
-shows a straight diagonal curve over the image's histogram. Mode reads 16 Bits/Channel, above the
-line The 32-bit document becomes 16 bits per channel, and the note flattens · one undo step sits
-beside Cancel and OK.
+The HDR Toning dialog for a 32-bit document, in two columns. A one-line hint at the top says that
+it tone maps the document's composite into an 8- or 16-bit image and flattens it. Preset reads
+Default, with the line Local Adaptation at its defaults under it, and Method reads Local
+Adaptation. Under Edge Glow are Radius 16 px, Strength 0.52 and Smooth edges, unchecked; under
+Tone and Detail, Gamma 1.00, Exposure +0.00 and Detail +30%; then Mode reads 16 Bits/Channel, above
+the line The 32-bit document becomes 16 bits per channel. The right column holds Advanced, with
+Shadow, Highlight and Vibrance at +0% and Saturation at +20%, and Toning Curve and Histogram, a
+straight diagonal curve over the image's histogram. The note flattens · one undo step sits at the
+bottom left, and Cancel and OK at the bottom right.

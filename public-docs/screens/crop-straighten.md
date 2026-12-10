@@ -15,5 +15,6 @@ the canvas.
 
 ## options
 
-The Crop tool's options bar: Ratio Original, the box's W 1852 and H 1234, Straighten 4.0°, Draw line
-with its Auto button, Delete cropped pixels unchecked, Fill Background (Default) and More.
+The Crop tool's options bar: Ratio Original, the Orientation pair with Landscape chosen, the box's W
+1852 and H 1234, Straighten 4.0°, Draw line with its Auto button, Delete cropped pixels unchecked,
+Fill Background (Default) and More.

@@ -15,8 +15,10 @@
 The Layer Style dialog on Bevel & Emboss, checked and selected in the list down the left. The
 pane runs from Style Inner Bevel, Technique Smooth, Depth 150%, Direction Up, Size 40 px, Soften
 6 px, Angle 120° and Altitude 30° with Use Global Light checked, through Gloss Contour Linear,
-Highlight Mode Screen with a white colour at 75% opacity, and Shadow Mode Multiply with a black
-colour at 75%. Below those, the Contour section is checked, with Contour Half Round and Range 50%,
-and the Texture section is checked, with the Dots pattern, Scale 100%, Link with Layer checked, a
-Snap to Origin button, Texture Depth +50% and Invert unchecked. Each of the two contour menus has
-an anti-aliasing checkbox beside it. Reset, Cancel and Apply run along the bottom.
+Highlight Mode Screen with a white colour well beside it and Highlight Opacity 75%, and Shadow
+Mode Multiply with a black well and Shadow Opacity 75%. Below those, the Contour section is
+checked, with Contour Half Round and Range 50%, and the Texture section is checked, with the Dots
+pattern. With both sections on, the pane is taller than the sheet's room in the window, so it
+scrolls there: Texture's Scale row is cut off at the pane's foot, and Link with Layer, Snap to
+Origin, Texture Depth and Invert are below it, reached by scrolling. Each of the two contour menus
+has an anti-aliasing checkbox beside it. Reset, Cancel and Apply run along the bottom.

@@ -6,6 +6,7 @@
 ```
 
 The Fill dialog. A hint explains that it fills the selection, or the whole target when nothing is
-selected, with one colour through the blend mode at the opacity, and that Preserve transparency
-keeps the layer's alpha as it is. Below are Contents Foreground Color, Mode Normal, Opacity 100%
-and an unchecked Preserve transparency, then the note one undo step beside Cancel and Apply.
+selected, with one colour or a pattern through the blend mode at the opacity, and that Preserve
+transparency keeps the layer's alpha as it is. Below are Contents Foreground Color, Mode Normal,
+Opacity 100% and an unchecked Preserve transparency, then the note one undo step beside Cancel and
+Apply.

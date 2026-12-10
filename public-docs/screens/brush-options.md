@@ -24,4 +24,5 @@ the foot of the tool rail are orange over dark blue.
 ## more
 
 The Brush's More panel: Spacing 15 (selected for editing), Angle -45°, Roundness 30%, Smoothing
-40%, Pressure size (checked), and Airbrush and Pressure opacity, both unchecked.
+40%, Pressure size (checked), Airbrush and Pressure opacity, both unchecked, and a Dynamics…
+button on the last row.
