@@ -1,6 +1,6 @@
 import AppKit
 
-/// Filter ▸ Neural Filters ▸ Depth Blur…: the depth model runs once when the sheet opens
+/// Filters ▸ Neural Filters ▸ Depth Blur…: the depth model runs once when the sheet opens
 /// (`DepthBlurRun.capture`), then every control previews through the core kernel — the 8-bit
 /// `ByteFilterPreview` or the 16/32-bit `PrecisionAdjustmentSession`, as `SliderSheetController`
 /// drives them — with one proxy map (`DepthBlurRun.params(…, scale:)`) dividing the frame and the
@@ -280,7 +280,7 @@ final class DepthBlurSheetController: NSViewController {
 }
 
 extension EditorViewController {
-    /// Filter ▸ Neural Filters ▸ Depth Blur…: offers Settings ▸ Models when the model is not
+    /// Filters ▸ Neural Filters ▸ Depth Blur…: offers Settings ▸ Models when the model is not
     /// installed, else runs the model once and presents the sheet.
     @objc func showDepthBlur(_ sender: Any?) {
         guard !refuseOperationScope(.filter) else { return }

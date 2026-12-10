@@ -366,7 +366,8 @@ final class PrecisionAdjustmentSession {
     private func proxyFilter(_ steps: [ActionStep]) -> (String, [String: Any])? {
         guard let (filter, params) = filter(steps) else { return nil }
         guard filter == "lens_correction" else { return (filter, params) }
-        return (try? capture.facade.lensResolvedParameters(params, layer: capture.layer)).map { (filter, $0) }
+        return (try? capture.facade.lensResolvedParameters(params, layer: capture.layer, target: capture.target))
+            .map { (filter, $0) }
     }
 
     /// `name` is the sheet's own action name, so the History step reads as it does at 8 bits

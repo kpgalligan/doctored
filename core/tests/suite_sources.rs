@@ -171,5 +171,7 @@ mod source_conversion_policy;
 mod source_locks;
 #[path = "source_profile_refusal.rs"]
 mod source_profile_refusal;
+#[path = "source_symmetric_geometry.rs"]
+mod source_symmetric_geometry;
 #[path = "spatial_filters.rs"]
 mod spatial_filters;

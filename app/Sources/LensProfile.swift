@@ -5,7 +5,7 @@ import ImageIO
 /// names, the choice between the automatic match, none and one lens, and the
 /// bundled Lensfun database's answer (`RasterLensCore`, over `lens_db.rs`).
 /// The answer's `profile` object is `lens_correction`'s `profile` parameter:
-/// Filter ▸ Lens Correction's popup, `apply_filter`'s `profile` and the RAW
+/// Filters ▸ Lens Correction's popup, `apply_filter`'s `profile` and the RAW
 /// development's Lensfun stage all apply the same object.
 
 /// The camera, lens, exposure and frame size Lensfun matching reads.
@@ -169,13 +169,23 @@ extension RasterDocument {
     /// The lens identity the document's EXIF packet names (empty without one).
     var lensIdentity: LensIdentity { LensIdentity(exifPacket: metadata(DR_METADATA_EXIF)) }
 
+    /// Lens Correction's plane: a saved channel's is the canvas; otherwise layer `layer`'s own
+    /// size, the canvas for a sizeless layer. The Lens Profile's Auto match and Auto Scale's Scale
+    /// are computed for it, by the sheet, its Apply and `apply_filter` alike.
+    func lensPlaneSize(target: PaintTarget, layer: Int) -> (width: Int, height: Int) {
+        if case .channel = target { return (width, height) }
+        if let info = layerInfo(layer), info.width > 0, info.height > 0 { return (info.width, info.height) }
+        return (width, height)
+    }
+
     /// `lens_correction` parameters with a recorded `profile` string resolved to the core's
     /// object, as `apply_filter`'s `lensProfileArguments` resolves it: "none" removes it, "auto"
-    /// is this document's EXIF match for layer `layer`'s pixel size (the canvas's for a sizeless
-    /// layer), any other string a lens id. A profile object passes through for the core to
-    /// validate. The 16/32-bit Lens Correction sheet records the string, so a replayed Action
-    /// matches each photo again rather than reusing the first one's coefficients.
-    func lensResolvedParameters(_ params: [String: Any], layer: Int) throws -> [String: Any] {
+    /// is this document's EXIF match for the target plane's pixel size (`lensPlaneSize`), any
+    /// other string a lens id. A profile object passes through for the core to validate. The
+    /// 16/32-bit Lens Correction sheet records the string, so a replayed Action matches each photo
+    /// again rather than reusing the first one's coefficients.
+    func lensResolvedParameters(_ params: [String: Any], layer: Int, target: PaintTarget) throws
+        -> [String: Any] {
         guard let raw = params["profile"], !(raw is [String: Any]) else { return params }
         var result = params
         let choice = try LensProfileChoice(argument: raw)
@@ -183,8 +193,7 @@ extension RasterDocument {
             result.removeValue(forKey: "profile")
             return result
         }
-        var size: (width: Int, height: Int) = (width, height)
-        if let info = layerInfo(layer), info.width > 0, info.height > 0 { size = (info.width, info.height) }
+        let size = lensPlaneSize(target: target, layer: layer)
         let match = try LensProfileMatch.resolve(lensIdentity, choice, dimensions: size)
         guard let profile = match.profile else {
             throw DoctoredCoreError(message: "No Lensfun profile applies to this layer (\(match.reason ?? "no calibration applies")); nothing was applied.")

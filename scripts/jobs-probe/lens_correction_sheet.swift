@@ -166,7 +166,9 @@ func verifyLensAutoScale() throws {
 /// "lens typed values": Angle takes "0.5", steps up a tenth and ten tenths through the field
 /// editor; Vertical takes "−50", refuses "abc" and clamps "500"; a focused field nobody typed in
 /// follows its slider and writes nothing back; a row typed in keeps its text while another row
-/// moves; Apply ends an open edit and records what was typed.
+/// moves; Apply ends an open edit and records what was typed. Then, on a fresh sheet, Scale's
+/// field stepped to 115 while edited, Auto Scale's 115 at Vertical −50 (⌈100 + 0.4 · 50 ·
+/// 239 / 320⌉), shows "115%" once Auto Scale abandons the edit.
 func verifyLensTypedValues() throws {
     let tag = "[lens typed values]"
     let document = try fixture(width: 320, height: 240)
@@ -236,11 +238,31 @@ func verifyLensTypedValues() throws {
                 && (steps[0].arguments["vertical_perspective"] as? NSNumber)?.intValue == 100,
                 "\(tag) Apply records angle 2.5, distortion 40 and vertical 100: "
                 + "\(steps.map { "\($0.tool) \($0.arguments)" })")
+
+    // An edit Auto Scale abandons shows the pinned value, here the value the edit stepped to.
+    let sheet = try lcSheet(controller, tag)
+    try lcSet(sheet, "Vertical:", -50, tag)
+    let scale = try lcSlider(sheet, "Scale:"), scaleField = try lcField(sheet, "Scale:")
+    let editor = try lcEdit(scaleField, "\(tag) Scale")
+    editor.doCommand(by: #selector(NSResponder.moveUpAndModifySelection(_:)))
+    for _ in 0..<5 { editor.doCommand(by: #selector(NSResponder.moveUp(_:))) }
+    try require(scale.doubleValue == 115 && editor.string == "115%",
+                "\(tag) Shift-Up and five Ups step Scale to 115: \(scale.doubleValue) \"\(editor.string)\"")
+    let box = try uiControl(sheet.view, id: "lens-correction.auto-scale", as: NSButton.self)
+    box.state = .on
+    try uiSend(box, "\(tag) ticking Auto Scale while Scale is edited")
+    try require(scaleField.currentEditor() == nil && !scale.isEnabled && !scaleField.isEnabled
+                && scale.doubleValue == 115 && scaleField.stringValue == "115%",
+                "\(tag) Auto Scale ends the edit and shows its 115 as \"115%\", disabled: "
+                + "\(scale.doubleValue) enabled \(scale.isEnabled), field \"\(scaleField.stringValue)\" "
+                + "enabled \(scaleField.isEnabled) editing \(scaleField.currentEditor() != nil)")
+    try lcCancel(sheet, tag)
     print("PASS: lens typed values — Angle takes \"0.5\" (0.5°), Up makes it 0.6° and Shift-Up 1.6° "
         + "through the field editor; Vertical takes \"−50\", refuses \"abc\" and clamps \"500\" to "
         + "+100; a focused, untyped Distortion field follows its slider to +40 and keeps it when "
         + "editing ends; a typed \"2.5\" in Angle survives Distortion moving, and Apply ends that "
-        + "edit and records angle 2.5, distortion 40, vertical 100")
+        + "edit and records angle 2.5, distortion 40, vertical 100; Scale stepped to 115 in its "
+        + "field reads \"115%\", disabled, once Auto Scale pins it there")
 }
 
 /// `value` unwrapped, or a failure saying `message`.

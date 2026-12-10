@@ -71,7 +71,8 @@ enum SelectedAdjustment {
         }
         // A recorded Lens Correction step names its profile ("auto" or a lens id); the kernel
         // takes the object, matched here to this document (v1-lensfun).
-        let named = filter == "lens_correction" ? try capture.facade.lensResolvedParameters(params, layer: layer) : params
+        let named = filter == "lens_correction"
+            ? try capture.facade.lensResolvedParameters(params, layer: layer, target: target ?? capture.target) : params
         var params = try FilterFrame.kernelParameters(filter, named, target: target ?? capture.target,
                                                       lab: capture.facade.isLab)
         // #1: a CMYK document's Clouds take ink — the swatches' stored ink, else their colours

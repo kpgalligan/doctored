@@ -44,16 +44,18 @@
 //!   `composite_styled_adjustment_into` composites its
 //!   `style_adjustment::shape_layer` — the canvas, or its rect under an
 //!   enabled mask — through `composite_styled_into`. So beside its planes it
-//!   is charged 8 B/px of that shape for the interior pixels a routed unit
-//!   pass holds (`Adjusted::interior_layer`'s samples and their tiled copy)
-//!   and `doc_regional_budget::styled_adjustment_bytes` over the shape: the
-//!   Blend If snapshot, band stores, package strips and routed unit pass the
-//!   walk gives a raster carrying that style, alone or as a clip base.
+//!   is charged `doc_regional_budget::styled_adjustment_bytes`: 8 B/px of
+//!   that shape for the interior pixels a routed unit pass holds
+//!   (`Adjusted::interior_layer`'s samples and their tiled copy) and, over
+//!   the shape, the Blend If snapshot, band stores, package strips and routed
+//!   unit pass the walk gives a raster carrying that style, alone or as a
+//!   clip base. The group walk above is asked without them
+//!   (`styled_adjustments` false), so a styled adjustment inside a group is
+//!   charged once, here.
 
 use crate::doc::{DrDocument, LayerKind, MAX_PIXELS};
 use crate::doc_group::{self, RenderBudget};
 use crate::doc_regional_budget::{level_charges, styled_adjustment_bytes};
-use crate::style_adjustment::shape_layer;
 
 /// Conservative peak full-projection scratch, including the returned RGBA8
 /// (the module doc's terms). Style construction is reserved separately over
@@ -106,9 +108,7 @@ pub(crate) fn projection_scratch_bytes(doc: &DrDocument) -> u64 {
             layer.pixels.dimensions()
         };
         if adjustment {
-            bytes = bytes
-                .saturating_add((u64::from(w) * u64::from(h)).saturating_mul(8))
-                .saturating_add(styled_adjustment_bytes(&shape_layer(layer, env), rect));
+            bytes = bytes.saturating_add(styled_adjustment_bytes(layer, env, rect));
         }
         let pad = u64::from(style.pad()) * 2;
         let pixels = (u64::from(w) + pad).saturating_mul(u64::from(h) + pad);
@@ -150,6 +150,7 @@ fn group_bytes(doc: &DrDocument) -> Option<u64> {
         0,
         crate::style_knockout::document_wants_background(&doc.layers),
         &RenderBudget::default(),
+        false,
     ))?;
     for (g, layer) in doc.layers.iter().enumerate() {
         if layer.kind != LayerKind::Group {
@@ -169,6 +170,7 @@ fn group_bytes(doc: &DrDocument) -> Option<u64> {
             depth,
             false,
             &RenderBudget::default(),
+            false,
         ))?);
     }
     Some(peak)

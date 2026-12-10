@@ -858,6 +858,10 @@ do {
         ("psd notice disclosure", verifyPSDNoticeDisclosure),
         // A Duotone PSD's notice and title name a Duotone document (duotone_psd_notice.swift).
         ("duotone psd notice", verifyDuotonePSDNotice),
+        // Lens Correction's Auto match on a saved channel at the canvas, sheet and MCP alike (lens_channel_frame.swift).
+        ("lens channel frame", verifyLensChannelFrame),
+        // A Remove stroke joins the strokes a refused job gives back, never past 64 (remove_given_back.swift).
+        ("remove given back", verifyRemoveGivenBack),
     ]
     // Opt-in measurements: run only when named in DR_JOBS_PROBE_CASES.
     let measurements: [(String, () throws -> Void)] = [

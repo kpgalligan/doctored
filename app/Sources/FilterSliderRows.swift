@@ -272,11 +272,13 @@ final class SliderValueField: NSTextField, NSTextFieldDelegate {
         write(text)
     }
 
-    /// Ends an edit without committing it: the field editor is put back to what was shown first.
+    /// Ends an edit without committing it: the field editor is put back to what was shown first,
+    /// and so is the cell, which kept the text it held when editing began.
     func abandonEditing() {
         guard let editor = currentEditor() else { return }
         editor.string = displayed
         abortEditing()
+        stringValue = displayed
     }
 
     /// Commits typed text: a number (spaces, a trailing ° or %, a leading + and a − sign

@@ -748,7 +748,7 @@ pub(crate) fn composite_clip_group_into(
 }
 
 /// The five exact (lossless, axis-aligned) whole-document transforms. Naming
-/// one lets `geometry` apply the SAME transform to a layer's pixels and to its
+/// one lets `exact_geometry_result` apply the SAME transform to a layer's pixels and to its
 /// mask, which is what keeps the two the same size. `doc_transform` reuses
 /// them as the exact fast paths of the arbitrary-affine layer transform.
 #[derive(Clone, Copy)]
@@ -775,6 +775,29 @@ impl Geometry {
             Geometry::Rotate270 => imageops::rotate270(img),
             Geometry::FlipH => imageops::flip_horizontal(img),
             Geometry::FlipV => imageops::flip_vertical(img),
+        }
+    }
+
+    /// A raster's new offset on a `canvas`-sized canvas, from an `offset` and
+    /// the raster's own `size` — the layer's own, and each layer comp's
+    /// recorded one (`comps_geometry`).
+    pub(crate) fn layer_offset(
+        self,
+        canvas: (u32, u32),
+        offset: (i32, i32),
+        size: (i64, i64),
+    ) -> (i32, i32) {
+        let (cw, ch) = (i64::from(canvas.0), i64::from(canvas.1));
+        let (lw, lh) = size;
+        match self {
+            Geometry::Rotate90 => (saturating_i32(ch - i64::from(offset.1) - lh), offset.0),
+            Geometry::Rotate180 => (
+                saturating_i32(cw - i64::from(offset.0) - lw),
+                saturating_i32(ch - i64::from(offset.1) - lh),
+            ),
+            Geometry::Rotate270 => (offset.1, saturating_i32(cw - i64::from(offset.0) - lw)),
+            Geometry::FlipH => (saturating_i32(cw - i64::from(offset.0) - lw), offset.1),
+            Geometry::FlipV => (offset.0, saturating_i32(ch - i64::from(offset.1) - lh)),
         }
     }
 
@@ -1556,78 +1579,55 @@ impl DrDocument {
 
     /// Rotates the whole document 90 degrees clockwise.
     pub fn rotate90(&self) -> Option<Self> {
-        let ch = i64::from(self.height);
-        self.geometry(self.height, self.width, Geometry::Rotate90, |o, _lw, lh| {
-            (saturating_i32(ch - i64::from(o.1) - lh), o.0)
-        })
+        self.exact_geometry(Geometry::Rotate90)
     }
 
     /// Rotates the whole document 180 degrees.
     pub fn rotate180(&self) -> Option<Self> {
-        let (cw, ch) = (i64::from(self.width), i64::from(self.height));
-        self.geometry(self.width, self.height, Geometry::Rotate180, |o, lw, lh| {
-            (
-                saturating_i32(cw - i64::from(o.0) - lw),
-                saturating_i32(ch - i64::from(o.1) - lh),
-            )
-        })
+        self.exact_geometry(Geometry::Rotate180)
     }
 
     /// Rotates the whole document 90 degrees counter-clockwise.
     pub fn rotate270(&self) -> Option<Self> {
-        let cw = i64::from(self.width);
-        self.geometry(
-            self.height,
-            self.width,
-            Geometry::Rotate270,
-            |o, lw, _lh| (o.1, saturating_i32(cw - i64::from(o.0) - lw)),
-        )
+        self.exact_geometry(Geometry::Rotate270)
     }
 
     /// Mirrors the whole document left-right.
     pub fn flip_horizontal(&self) -> Option<Self> {
-        let cw = i64::from(self.width);
-        self.geometry(self.width, self.height, Geometry::FlipH, |o, lw, _lh| {
-            (saturating_i32(cw - i64::from(o.0) - lw), o.1)
-        })
+        self.exact_geometry(Geometry::FlipH)
     }
 
     /// Mirrors the whole document top-bottom.
     pub fn flip_vertical(&self) -> Option<Self> {
-        let ch = i64::from(self.height);
-        self.geometry(self.width, self.height, Geometry::FlipV, |o, _lw, lh| {
-            (o.0, saturating_i32(ch - i64::from(o.1) - lh))
-        })
+        self.exact_geometry(Geometry::FlipV)
     }
 
     /// Applies one exact geometric transform to every layer's pixels AND its
-    /// independently placed mask, regardless of the content-link flag. `f`
-    /// supplies a raster's new offset from an offset and its own dimensions —
-    /// the layer's own, and each layer comp's recorded one (`comps_geometry`).
-    fn geometry(
-        &self,
-        new_w: u32,
-        new_h: u32,
-        geom: Geometry,
-        f: impl Fn((i32, i32), i64, i64) -> (i32, i32),
-    ) -> Option<Self> {
-        // The follow hook (`doc_vector_mask`): a raster-less vector mask is
-        // rebuilt from its shape through the canvas's own point map, the one
-        // `doc_path::geometry_paths` gives the path list.
-        let (fw, fh) = (f64::from(self.width), f64::from(self.height));
-        let following = |out: Self| {
-            let out = self.following_vector_masks(out, |x, y| match geom {
-                Geometry::Rotate90 => (fh - y, x),
-                Geometry::Rotate180 => (fw - x, fh - y),
-                Geometry::Rotate270 => (y, fw - x),
-                Geometry::FlipH => (fw - x, y),
-                Geometry::FlipV => (x, fh - y),
-            });
-            self.following_geometry(out, geom)
-        };
+    /// independently placed mask, regardless of the content-link flag. A
+    /// document with a placed layer turns its bindings too
+    /// (`exact_source_geometry`, which answers whether anything changed);
+    /// any other answers `None` when nothing changed
+    /// (`doc_rotate::exact_geometry_changed`).
+    fn exact_geometry(&self, geom: Geometry) -> Option<Self> {
         if self.has_any_effective_source() {
-            return self.exact_source_geometry(geom).map(following);
+            return self
+                .exact_source_geometry(geom)
+                .map(|out| self.followed_geometry(out, geom));
         }
+        let result = self.exact_geometry_result(geom)?;
+        crate::doc_rotate::exact_geometry_changed(self, &result).then_some(result)
+    }
+
+    /// `exact_geometry`'s result, built and followed, with no change test:
+    /// `None` only when a raster, a mask or a channel refuses. Followed
+    /// first, so a style the follow replaces counts as a change.
+    pub(crate) fn exact_geometry_result(&self, geom: Geometry) -> Option<Self> {
+        let canvas = (self.width, self.height);
+        let (new_w, new_h) = if geom.swaps_axes() {
+            (self.height, self.width)
+        } else {
+            canvas
+        };
         let layers = self
             .layers
             .iter()
@@ -1638,8 +1638,9 @@ impl DrDocument {
                     let image = l.pixels.to_contiguous().ok()?;
                     LayerRaster::unseeded(geom.apply(&image))
                 };
-                out.offset =
-                    group_offset(l).unwrap_or_else(|| f(l.offset, i64::from(lw), i64::from(lh)));
+                out.offset = group_offset(l).unwrap_or_else(|| {
+                    geom.layer_offset(canvas, l.offset, (i64::from(lw), i64::from(lh)))
+                });
                 out.geometry_mask(geom, self.width, self.height)?;
                 Some(out)
             })
@@ -1676,16 +1677,30 @@ impl DrDocument {
             comps: self.remapped_comps(
                 |l, rec| {
                     let (lw, lh) = l.pixels.dimensions();
-                    Some(f(rec, lw.into(), lh.into()))
+                    Some(geom.layer_offset(canvas, rec, (lw.into(), lh.into())))
                 },
                 None,
                 |_| 1.0,
             ),
             background: self.background,
         };
-        // Followed first, so a style the follow replaces counts as a change.
-        let result = following(result);
-        crate::doc_rotate::exact_geometry_changed(self, &result).then_some(result)
+        Some(self.followed_geometry(result, geom))
+    }
+
+    /// The follow hook (`doc_vector_mask`): a raster-less vector mask is
+    /// rebuilt from its shape through the canvas's own point map, the one
+    /// `doc_path::geometry_paths` gives the path list; then the references
+    /// follow (`following_geometry`).
+    fn followed_geometry(&self, out: Self, geom: Geometry) -> Self {
+        let (fw, fh) = (f64::from(self.width), f64::from(self.height));
+        let out = self.following_vector_masks(out, |x, y| match geom {
+            Geometry::Rotate90 => (fh - y, x),
+            Geometry::Rotate180 => (fw - x, fh - y),
+            Geometry::Rotate270 => (y, fw - x),
+            Geometry::FlipH => (fw - x, y),
+            Geometry::FlipV => (x, fh - y),
+        });
+        self.following_geometry(out, geom)
     }
 
     /// Moves the canvas window: canvas becomes `w` x `h`, offsets shift by

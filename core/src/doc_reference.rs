@@ -213,7 +213,7 @@ impl DrDocument {
 }
 
 /// An exact turn or flip of a `w × h` canvas as its family and canvas map:
-/// the byte `geometry`'s own point maps (R90 (h − y, x), R180 (w − x, h − y),
+/// the byte `followed_geometry`'s own point maps (R90 (h − y, x), R180 (w − x, h − y),
 /// R270 (y, w − x), FlipH (w − x, y), FlipV (x, h − y)).
 pub(crate) fn geometry_map(geom: Geometry, w: u32, h: u32) -> (ReferenceOp, [f64; 6]) {
     let (w, h) = (f64::from(w), f64::from(h));

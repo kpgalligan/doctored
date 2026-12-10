@@ -162,6 +162,7 @@ Shipped: sampling plates with groups and styles through the byte regional tree g
 ## 13A-5c-3 contract deltas
 
 Shipped: resource accounting: the parse scratch under every profile and the reference's uncharged per-unit buffers in each materialization's plan term. Home: `regional.rs` (STATED DIFFERENCES). Only `scratch_heap_bytes` moved.
+Since 2026-12-09 a styled adjustment inside a materialized nest is charged at its unit (its style buffers and 8 B/px interior over its shape, `doc_regional_budget::styled_adjustment_bytes`) and its shape's effect planes in the walk's `style_scratch`; the full-frame and plate estimates are unchanged (`core/tests/projection_estimate_memory.rs` (15)).
 
 ## 13A-6a contract deltas
 

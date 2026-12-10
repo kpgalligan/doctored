@@ -117,16 +117,10 @@ extension SliderSheetController {
 }
 
 extension ImageDocument {
-    /// The pixel size Lens Correction's kernel runs at for this document's target: a saved
-    /// channel's, the canvas; otherwise the active layer's own size, or the canvas for a sizeless
-    /// layer. The Lens Profile's Auto match and Auto Scale's Scale are computed for it.
+    /// The pixel size Lens Correction's kernel runs at for this document's target and active
+    /// layer (`RasterDocument.lensPlaneSize(target:layer:)`).
     fileprivate var lensPlaneSize: (width: Int, height: Int)? {
-        guard let doc else { return nil }
-        if case .channel = planeEditTarget { return (doc.width, doc.height) }
-        if let layer = doc.layerInfo(activeLayerIndex), layer.width > 0, layer.height > 0 {
-            return (layer.width, layer.height)
-        }
-        return (doc.width, doc.height)
+        doc?.lensPlaneSize(target: planeEditTarget, layer: activeLayerIndex)
     }
 }
 

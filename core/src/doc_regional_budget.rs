@@ -10,16 +10,19 @@
 //! buffers of `composite_clip_group_into` / `composite_styled_into` /
 //! `composite_package_into` / `composite_interior_unit_into` and a masked
 //! pass-through's owned mask crop (`unit_buffers`) — which the plan adds to
-//! the nest's scratch; the `RenderBudget` charges are untouched. The
-//! contract is `regional`'s module doc.
+//! the nest's scratch; the `RenderBudget` charges are untouched. Asked with
+//! `styled_adjustments` (the regional plan alone), it adds each styled
+//! adjustment's own buffers inside the nest ([`styled_adjustment_bytes`]),
+//! which `unit_buffers` cannot see. The contract is `regional`'s module doc.
 //!
-//! Two other readers walk the same mirror rather than a second one:
-//! `render_scratch::projection_scratch_bytes` charges the full frame's group
-//! machinery through [`level_charges`] (the root level and each group's raw
-//! projection) and a styled adjustment's style buffers through
-//! [`styled_adjustment_bytes`]; `doc_regional_plate`'s
-//! `plate_materialization_bytes` sums [`materialization_bytes`] over every
-//! effect-styled group.
+//! Two other readers walk the same mirror rather than a second one, both
+//! without `styled_adjustments`: `render_scratch::projection_scratch_bytes`
+//! charges the full frame's group machinery through [`level_charges`] (the
+//! root level and each group's raw projection) and every styled adjustment's
+//! style buffers per layer through [`styled_adjustment_bytes`];
+//! `doc_regional_plate`'s `plate_materialization_bytes` sums
+//! [`materialization_bytes`] over every effect-styled group (the plate's
+//! bound takes a styled adjustment's from the projection estimate).
 
 use crate::adjust::Adjustment;
 use crate::doc::{Layer, LayerKind};
@@ -50,7 +53,8 @@ use crate::style_knockout::{has_grouped_interior_effect, level_wants_shallow};
 /// regional render, the sampling plate's cut for `regional_cut_plate`).
 /// Raising only the reference's own sentences, it refuses exactly when the
 /// reference would inside this nest; the budget dry run is byte-identical to
-/// 13A-5c-2b's.
+/// 13A-5c-2b's. `styled_adjustments`: the uncharged figure also carries each
+/// styled adjustment's buffers (module doc).
 pub(crate) fn materialization_charges(
     layers: &[Layer],
     at: doc_group::Unit,
@@ -58,6 +62,7 @@ pub(crate) fn materialization_charges(
     clip: Rect,
     depth: u16,
     budget: &RenderBudget,
+    styled_adjustments: bool,
 ) -> Result<Option<(Rect, u64, u64)>, String> {
     // `rendered_group`.
     let Some(entry) = layers.get(at.idx) else {
@@ -87,7 +92,16 @@ pub(crate) fn materialization_charges(
     let _charge = budget.charge(pixels)?;
     let children = doc_group::units(layers, at.start..at.idx, entry.depth.saturating_add(1));
     // A nest root is `KnockoutBackdrop::NONE` (`rendered_group`'s D4).
-    let (inner, uncharged) = level_charges(layers, &children, env, rect, depth + 1, false, budget)?;
+    let (inner, uncharged) = level_charges(
+        layers,
+        &children,
+        env,
+        rect,
+        depth + 1,
+        false,
+        budget,
+        styled_adjustments,
+    )?;
     Ok(Some((rect, pixels + inner, uncharged)))
 }
 
@@ -105,9 +119,10 @@ pub(crate) fn materialization_bytes(
     clip: Rect,
     depth: u16,
     budget: &RenderBudget,
+    styled_adjustments: bool,
 ) -> Result<u64, String> {
     let Some((rect, peak, uncharged)) =
-        materialization_charges(layers, at, env, clip, depth, budget)?
+        materialization_charges(layers, at, env, clip, depth, budget, styled_adjustments)?
     else {
         return Ok(0);
     };
@@ -132,20 +147,28 @@ pub(crate) fn materialization_bytes(
 /// A STYLED adjustment's style buffers, which the walk cannot see (`style_of`
 /// answers `None` for an adjustment, yet `composite_styled_adjustment_into`
 /// composites its `style_adjustment::shape_layer` through
-/// `composite_styled_into`): the larger of what [`lone`] gives a raster with
-/// that style — the Blend If snapshot, band stores, package strips and routed
-/// unit pass, `kplanes` 2 covering a member of a snapshotting run — and what
+/// `composite_styled_into`): 0 unless `layer.renders_adjustment_style()`;
+/// else 8 B/px of the shape for the interior a routed unit pass holds
+/// (`Adjusted::interior_layer`'s samples and their tiled copy), plus the
+/// larger of what [`lone`] gives a raster with that style over the shape —
+/// the Blend If snapshot, band stores, package strips and routed unit pass,
+/// `kplanes` 2 covering a member of a snapshotting run — and what
 /// [`unit_buffers`] gives it as a clip base (its style extras beside the unit
 /// buffer), over accumulator `acc`. The real entry's guide, a base's members
-/// and a pass-through level's snapshot are the walk's. `u64::MAX` when either
-/// refuses.
-pub(crate) fn styled_adjustment_bytes(shape: &Layer, acc: Rect) -> u64 {
+/// and a pass-through level's snapshot are the walk's; the effect planes are
+/// the full frame's per-layer term and, inside a materialized nest, the
+/// regional walk's `style_scratch`. `u64::MAX` when either refuses.
+pub(crate) fn styled_adjustment_bytes(layer: &Layer, env: CompositeEnv<'_>, acc: Rect) -> u64 {
+    if layer.renders_adjustment_style().is_none() {
+        return 0;
+    }
+    let shape = crate::style_adjustment::shape_layer(layer, env);
     let dims = shape.pixels.dimensions();
     match (
-        lone(shape, dims, acc, 2),
-        unit_buffers(shape, dims, false, &[], acc, true),
+        lone(&shape, dims, acc, 2),
+        unit_buffers(&shape, dims, false, &[], acc, true),
     ) {
-        (Ok(alone), Ok(base)) => alone.max(base),
+        (Ok(alone), Ok(base)) => area(dims).saturating_mul(8).saturating_add(alone.max(base)),
         _ => u64::MAX,
     }
 }
@@ -158,6 +181,7 @@ pub(crate) fn styled_adjustment_bytes(shape: &Layer, acc: Rect) -> u64 {
 /// inside such a level); `false` at a nest root. It also answers the full
 /// frame's root level and a group's raw projection
 /// (`render_scratch::projection_scratch_bytes`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn level_charges(
     layers: &[Layer],
     level: &[doc_group::Unit],
@@ -166,6 +190,7 @@ pub(crate) fn level_charges(
     depth: u16,
     shallow: bool,
     budget: &RenderBudget,
+    styled_adjustments: bool,
 ) -> Result<(u64, u64), String> {
     if depth > MAX_GROUP_DEPTH {
         return Err("rendering exceeds the group nesting limit".into());
@@ -178,8 +203,18 @@ pub(crate) fn level_charges(
         let entry = &layers[unit.idx];
         if entry.clipped {
             if entry.visible && !env.cut.excludes(unit.idx) {
-                let (p, u) =
-                    unit_charges(layers, unit, &[], true, env, acc, depth, shallow, budget)?;
+                let (p, u) = unit_charges(
+                    layers,
+                    unit,
+                    &[],
+                    true,
+                    env,
+                    acc,
+                    depth,
+                    shallow,
+                    budget,
+                    styled_adjustments,
+                )?;
                 peak = peak.max(p);
                 uncharged = uncharged.max(u);
             }
@@ -201,6 +236,7 @@ pub(crate) fn level_charges(
                 depth,
                 shallow,
                 budget,
+                styled_adjustments,
             )?;
             peak = peak.max(p);
             uncharged = uncharged.max(u);
@@ -215,7 +251,9 @@ pub(crate) fn level_charges(
 /// and the peak uncharged bytes — every materialized node's `synth` (alive
 /// through the unit) plus the larger of its nests' own uncharged peaks and
 /// the unit's `unit_buffers`; a pass-through unit's owned mask crop beside
-/// its children's figure.
+/// its children's figure. With `styled_adjustments`, plus a styled
+/// adjustment base's own buffers and the largest of its drawn members'
+/// ([`styled_adjustment_bytes`]).
 #[allow(clippy::too_many_arguments)]
 fn unit_charges(
     layers: &[Layer],
@@ -227,6 +265,7 @@ fn unit_charges(
     depth: u16,
     shallow: bool,
     budget: &RenderBudget,
+    styled_adjustments: bool,
 ) -> Result<(u64, u64), String> {
     let entry = &layers[unit.idx];
     let visible_members = members.iter().any(|m| layers[m.idx].visible);
@@ -253,6 +292,7 @@ fn unit_charges(
                     depth + 1,
                     child_shallow,
                     budget,
+                    styled_adjustments,
                 )?;
                 return Ok((acc_pixels + inner, u));
             }
@@ -264,6 +304,7 @@ fn unit_charges(
                 depth + 1,
                 child_shallow,
                 budget,
+                styled_adjustments,
             );
         }
         if opacity > 0.0 {
@@ -277,6 +318,7 @@ fn unit_charges(
                 depth + 1,
                 child_shallow,
                 budget,
+                styled_adjustments,
             )?;
             return Ok((acc_pixels + inner, crop.saturating_add(u)));
         }
@@ -286,7 +328,7 @@ fn unit_charges(
     let mut synth = 0u64;
     let mut nests = 0u64;
     let base_dims = if entry.kind == LayerKind::Group {
-        match materialization_charges(layers, unit, env, acc, depth, budget)? {
+        match materialization_charges(layers, unit, env, acc, depth, budget, styled_adjustments)? {
             Some((rect, base, inner)) => {
                 peak = base;
                 synth = synth.saturating_add(synthetic_bytes(entry, rect)?);
@@ -307,9 +349,15 @@ fn unit_charges(
             continue;
         }
         if layer.kind == LayerKind::Group {
-            if let Some((rect, p, inner)) =
-                materialization_charges(layers, member, env, acc, depth, budget)?
-            {
+            if let Some((rect, p, inner)) = materialization_charges(
+                layers,
+                member,
+                env,
+                acc,
+                depth,
+                budget,
+                styled_adjustments,
+            )? {
                 peak = peak.max(p);
                 synth = synth.saturating_add(synthetic_bytes(layer, rect)?);
                 nests = nests.max(inner);
@@ -320,7 +368,29 @@ fn unit_charges(
         }
     }
     let buffers = unit_buffers(entry, base_dims, members.is_empty(), &drawn, acc, shallow)?;
-    Ok((peak, synth.saturating_add(nests.max(buffers))))
+    // A styled adjustment's own buffers, which `unit_buffers` cannot see
+    // (`styled_adjustment_bytes`): the base's, and the largest member's.
+    let styled = if styled_adjustments {
+        let base = if entry.kind == LayerKind::Group {
+            0
+        } else {
+            styled_adjustment_bytes(entry, env, acc)
+        };
+        let members = drawn
+            .iter()
+            .map(|&(m, _)| styled_adjustment_bytes(m, env, acc))
+            .max()
+            .unwrap_or(0);
+        base.saturating_add(members)
+    } else {
+        0
+    };
+    Ok((
+        peak,
+        synth
+            .saturating_add(nests.max(buffers))
+            .saturating_add(styled),
+    ))
 }
 
 fn dims(rect: Rect) -> (u32, u32) {

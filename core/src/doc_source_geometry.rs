@@ -834,15 +834,18 @@ impl DrDocument {
             .any(|layer| layer.effective_source(&self.profile).is_some())
     }
 
+    /// An exact whole-canvas op on a document with placed layers: the plain
+    /// op on the layers without their bindings, then each binding composed
+    /// with the canvas map. The plain result is built without its change
+    /// test, because a placed layer whose render is symmetric leaves every
+    /// stored pixel where it was while its binding still turns; a turned
+    /// binding is a change, as the typed path counts it. `None` when a
+    /// raster, mask or channel refuses, nothing changed, or the result would
+    /// not save.
     pub(crate) fn exact_source_geometry(&self, geometry: Geometry) -> Option<Self> {
         let plain = self.without_source_bindings();
-        let mut result = match geometry {
-            Geometry::Rotate90 => plain.rotate90()?,
-            Geometry::Rotate180 => plain.rotate180()?,
-            Geometry::Rotate270 => plain.rotate270()?,
-            Geometry::FlipH => plain.flip_horizontal()?,
-            Geometry::FlipV => plain.flip_vertical()?,
-        };
+        let mut result = plain.exact_geometry_result(geometry)?;
+        let mut changed = crate::doc_rotate::exact_geometry_changed(&plain, &result);
         let (w, h) = (f64::from(self.width), f64::from(self.height));
         let matrix = match geometry {
             Geometry::Rotate90 => [0., 1., -1., 0., h, 0.],
@@ -855,15 +858,17 @@ impl DrDocument {
             let Some(mut source) = old.effective_source(&self.profile) else {
                 continue;
             };
+            let before = source.transform;
             source.transform =
                 source_transform::compose(SourceTransform::Affine(matrix), source.transform)
                     .ok()?;
+            changed |= source.transform != before;
             source.rendered = result.layers[index].pixels.clone();
             source.rendered_offset = result.layers[index].offset;
             result.layers[index].retained_source = Some(source);
         }
         result.native_save_preflight().ok()?;
-        Some(result)
+        changed.then_some(result)
     }
 
     pub(crate) fn resize_source_geometry(

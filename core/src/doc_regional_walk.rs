@@ -460,7 +460,9 @@ impl<'a> Walk<'a> {
         // the loop, and a non-empty materialized group runs `rendered_group`
         // over its WHOLE extent before the loop: each a `Global` row, which
         // contributes no halo (its mask's feather is subsumed by the
-        // whole-canvas input).
+        // whole-canvas input). A styled adjustment's planes (below) take no
+        // row of their own: it is reached only inside a materialized nest,
+        // whose group's `Global` row covers it.
         let planes = style
             .filter(|style| layer.kind == LayerKind::Raster && renders_planes(layer, style, None));
         let materialized = matches!(contribution, Contribution::Materialized)
@@ -499,6 +501,19 @@ impl<'a> Walk<'a> {
             };
             if !self.global.contains(&STYLE_PLANES_ANALYSIS) {
                 self.global.push(STYLE_PLANES_ANALYSIS);
+            }
+        }
+        // A styled adjustment (reached only inside a materialized nest; it
+        // refused `STYLED_ADJUSTMENT` above anywhere else) composites its
+        // shape through `composite_styled_into`, which renders the effects'
+        // planes over the shape as over a styled raster's pixels: the same
+        // scratch and work.
+        if let Some(style) = layer.renders_adjustment_style() {
+            let shape = crate::style_adjustment::shape_layer(layer, self.env);
+            if renders_planes(&shape, style, None) {
+                let (scratch, work) = style_scratch(style, shape.pixels.dimensions(), false, None)?;
+                self.style_scratch = self.style_scratch.saturating_add(scratch);
+                style_w = style_w.saturating_add(work);
             }
         }
         let mut mat_w = 0u64;

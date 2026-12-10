@@ -248,7 +248,7 @@
 //! the running byte `rendered_group`. The BUDGET COUNTERPART: the 8-bit plan
 //! dry-runs, for every materialized group the reference renders, the
 //! reference's own charge and nesting points inside it
-//! (`doc_regional_style::materialization_charges`) against the render's
+//! (`doc_regional_budget::materialization_charges`) against the render's
 //! group budget, after the walk (structure refusals first), so plan and
 //! render refuse with the reference's sentences ("rendering exceeds the
 //! group buffer budget (N pixels); …", "rendering exceeds the group nesting
@@ -391,7 +391,10 @@
 //! knockout windows, the run base's guide, a pass-through's mask crop, and
 //! each nested synthetic's RGBA8, mask crop and planes
 //! (`doc_regional_budget::materialization_charges`' third figure, a stated
-//! conservative upper bound).
+//! conservative upper bound). A styled adjustment inside a nest is charged
+//! at its unit (its style buffers and an 8 B/px interior over its shape,
+//! `styled_adjustment_bytes`) and its shape's effect planes in the walk's
+//! `style_scratch`.
 //!
 //! EVALUATION NEEDS: the plan declares one [`EvaluationNeed`] per contributing
 //! layer, groups included (`group` names each row's enclosing group). A layer

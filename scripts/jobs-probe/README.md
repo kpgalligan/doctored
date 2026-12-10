@@ -2168,6 +2168,14 @@ folder is empty must fail and give its stroke back; and no stroke may be held be
 "remove kept model" copies the fixture store's MI-GAN (SKIP without it) and requires two canvas jobs
 and one `remove_stroke` to load the model once in all, and deleting it in the store to drop it.
 
+"remove given back" (`remove_given_back.swift`) warps layer 0 with `warp_layer` (`heal_jobs.swift`'s
+arguments), so every Content-Aware fill into it ends `refused`, holds strokes with Remove after each
+stroke off and applies them, waits for the job's compute with `BackgroundWork.queue.sync {}` (no
+run-loop pump, so nothing settles it), turns the option on and commits one more stroke. With 64
+held, right then the first job must have ended `refused`, no job may run and exactly the 64 must be
+held, in order; with two held, one job must run on the two and the new stroke with nothing held, and
+end `refused` giving all three back.
+
 "output option labels", "clone source hint" and "source overlay opacity" (`retouch_feedback.swift`)
 require the output pop-up of Remove, the Clone Stamp and the healing brushes to read OUTPUT in the
 bar and Output in More, with Remove's ✓ and ✕ in the bar at 1280 pt; the status bar to read "Clone
@@ -2358,13 +2366,26 @@ change) and "500" (100, "+100") into Vertical; makes Distortion's field first re
 nothing typed, moves its slider to 40 by its action and requires the editor to read "+40" and the
 slider to keep 40 when editing ends; then types "2.5" into Angle, moves Distortion by its action
 and requires Angle's editor to keep "2.5", and Apply, with that edit still open, to record angle
-2.5, distortion 40 and vertical_perspective 100. "lens sheet groups" opens the sheet on an 8-bit
+2.5, distortion 40 and vertical_perspective 100. Then on a fresh sheet it sets Vertical −50,
+steps Scale's field with `moveUpAndModifySelection:` and five `moveUp:` to 115 (the editor
+reading "115%") and ticks Auto Scale, whose own 115 (⌈100 + 0.4 · 50 · 239 / 320⌉) must end the
+edit and leave the disabled field reading "115%". "lens sheet groups" opens the sheet on an 8-bit
 and a 16-bit 320 × 240 picture with no EXIF and requires the five headings (DISTORTION, CHROMATIC
 ABERRATION, VIGNETTE, PERSPECTIVE, TRANSFORM) in order, each above its group's first label; the
 ten end words under their sliders' ends; every row's label and readout within 3 pt of its
 slider's centre line; `view.fittingSize.height` at most 668 pt (printed as `INFO: lens correction
 sheet <depth> <w> × <h> pt`); and `DemoDriverTargets.slide(.slider(label), …)` resolving all nine
 labels with Auto Scale off.
+
+"lens channel frame" (`lens_channel_frame.swift`) writes a 600 × 400 JPEG with ImageIO whose TIFF
+and Exif name the core test's Z 6 and NIKKOR Z 24-70mm f/4 S at 30 mm f/4 (no fixture needed),
+adds a 200 × 200 layer at (50, 50), saves a rect selection as the channel "Edge", deselects, and
+makes the channel the paint target with the square active. At 8 bits and, after
+`convert_precision` rgba16 with structure preserved, at 16, the Lens Profile popup must open on
+"Auto — NIKKOR Z 24-70mm f/4 S", Apply must be one "Lens Correction" step recording `profile`
+"auto" and `target` "channel:Edge" that changes the channel, and after undo `apply_filter` with
+those arguments must give the same channel samples, with no alert: the canvas is the frame the
+Auto match compares with the EXIF, not the square's.
 
 `picker_wells.swift`: "picker wells" runs thirteen parts, each on its own fixture, and names every
 part that fails. Each part first requires its well (by identifier) to be a `PickerColorWell`, or a

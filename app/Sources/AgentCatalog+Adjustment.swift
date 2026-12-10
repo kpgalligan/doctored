@@ -127,7 +127,7 @@ extension AgentServer {
     /// `apply_filter`'s account of Smart Sharpen, joined after
     /// `developFilterText` for the same type-checker reason.
     static let smartSharpenText: String = [
-        "smart_sharpen (Filter > Sharpen > Smart Sharpen\u{2026}: amount 1-500 percent default ",
+        "smart_sharpen (Filters > Sharpen > Smart Sharpen\u{2026}: amount 1-500 percent default ",
         "200; radius 0.1-64 px default 1; noise 0-100 percent default 10, Reduce Noise's ",
         "luminance smoothing (radius 0.5, luminance noise/1000) before the sharpen; remove ",
         "\"gaussian\", \"lens\" (default) or \"motion\", the blur the sharpen undoes: each ",

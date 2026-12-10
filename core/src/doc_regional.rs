@@ -366,6 +366,7 @@ impl DrDocument {
                         clip,
                         depth,
                         &budget,
+                        true,
                     )?);
         }
         let output = request.output_dims((self.width, self.height))?;
@@ -414,7 +415,8 @@ impl DrDocument {
             output_bytes,
             // The f32 accumulator, the RGBA8 output it quantizes into, every
             // contributing feathered mask's derived plane (groups included),
-            // every styled raster's planes (`style_scratch`) and every
+            // every styled raster's planes, and a styled adjustment's inside
+            // a nest (`style_scratch`), and every
             // materialized group's nest, synthetic, mask crop, planes and
             // uncharged per-unit buffers (13A-5c-3), and every staged plane
             // and guide (13A-4a; nested levels' held planes, 13A-4b-i), and

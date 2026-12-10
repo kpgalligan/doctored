@@ -1,6 +1,6 @@
 import Foundation
 
-/// Mirrors Filter ▸ Lens Correction's Lens Profile popup (v1-lensfun): `list_lens_profiles` is
+/// Mirrors Filters ▸ Lens Correction's Lens Profile popup (v1-lensfun): `list_lens_profiles` is
 /// its list and summary for the document's EXIF camera and lens, and `lensProfileArguments` is
 /// `apply_filter`'s `profile` argument ("auto", "none" or a lens id), resolved here to the
 /// `profile` object the core's `lens_correction` takes, at every depth.
@@ -38,7 +38,7 @@ extension AgentServer {
 
     /// `apply_filter`'s arguments with a `lens_correction` `profile` resolved to the core's object
     /// (every other call is returned as it is): "none" removes it, "auto" is the document's EXIF
-    /// match for the target layer's pixel size, any other string a lens id. A profile object passes
+    /// match for the target plane's pixel size, any other string a lens id. A profile object passes
     /// through for the core to validate. An unknown
     /// id, or a choice that resolves to no profile, is an in-band error, never a silent no-op.
     /// `RasterDocument.lensResolvedParameters` (LensProfile.swift) is the same resolution for a
@@ -73,14 +73,12 @@ extension AgentServer {
         return result
     }
 
-    /// The target layer's pixel size (the frame Auto compares with the EXIF), or the canvas's.
+    /// The target plane's pixel size (the frame Auto compares with the EXIF): a saved channel's
+    /// is the canvas, a layer's its own (`RasterDocument.lensPlaneSize(target:layer:)`).
     private func lensTargetSize(_ a: [String: Any], _ document: ImageDocument) throws
         -> (width: Int, height: Int)? {
         guard let doc = document.doc else { return nil }
-        let index = try structuralLayerIndex(a, document)
-        if let layer = doc.layerInfo(index), layer.width > 0, layer.height > 0 {
-            return (layer.width, layer.height)
-        }
-        return (doc.width, doc.height)
+        return doc.lensPlaneSize(target: try paintTarget(a, document),
+                                 layer: try structuralLayerIndex(a, document))
     }
 }

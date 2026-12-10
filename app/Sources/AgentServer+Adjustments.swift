@@ -100,7 +100,7 @@ extension AgentServer {
         "develop_filter": ["temperature", "tint", "exposure", "contrast", "highlights", "shadows",
                            "whites", "blacks", "texture", "clarity", "dehaze", "vibrance",
                            "saturation", "masks", "range_profile"],
-        // Filter ▸ Sharpen ▸ Smart Sharpen… (`SmartSharpenSheet.swift`).
+        // Filters ▸ Sharpen ▸ Smart Sharpen… (`SmartSharpenSheet.swift`).
         "smart_sharpen": SmartSharpenSettings.keys,
     ]
 

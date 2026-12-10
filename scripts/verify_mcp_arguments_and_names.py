@@ -27,7 +27,7 @@ difference only for a step that carries canvas coordinates. Runs against the Deb
   leaves (45, 35) and the colour mode alone on RGB 8, RGB 16, Grayscale 16, Lab 8, Indexed and
   Bitmap; `clear_selection` and `photomerge` answer `Unknown tool` naming the new name, changing
   nothing; an Action file whose step says `clear_selection` lists as `erase_selection` and
-  replays; no catalog entry says `Filter ▸`, and the four neural filters say
+  replays; no catalog entry says `Filter ▸` or `Filter >`, and the four neural filters say
   `Filters ▸ Neural Filters ▸`.
 
 The app is this script's own child (`phase5_support.App`). Prints one PASS or FAIL line per
@@ -37,6 +37,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -395,7 +396,8 @@ def run(app, folder):
 
     def filters_paths():
         tools = catalog()
-        singular = [t['name'] for t in tools if 'Filter ▸' in json.dumps(t, ensure_ascii=False)]
+        singular = [t['name'] for t in tools
+                    if re.search(r'Filter (▸|>)', json.dumps(t, ensure_ascii=False))]
         assert not singular, singular
         problems = []
         for name in ('depth_blur', 'super_zoom', 'jpeg_artifacts_removal', 'neural_colorize'):
@@ -403,8 +405,8 @@ def run(app, folder):
             if 'Filters ▸ Neural Filters ▸' not in description:
                 problems.append((name, description[:160]))
         assert not problems, problems
-    check('F: no catalog entry says Filter ▸; the neural filters say Filters ▸ Neural Filters ▸',
-          filters_paths)
+    check('F: no catalog entry says Filter ▸ or Filter >; the neural filters say '
+          'Filters ▸ Neural Filters ▸', filters_paths)
 
 
 def main():

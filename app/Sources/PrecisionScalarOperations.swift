@@ -92,7 +92,8 @@ enum PrecisionScalarOperations {
                        filter: String, params: [String: Any]) throws -> PrecisionScalarWork {
         // A recorded Lens Correction step names its profile (v1-lensfun), as in `SelectedAdjustment.edit`.
         let named = filter == "lens_correction"
-            ? try capture.facade.lensResolvedParameters(params, layer: layer ?? capture.layer) : params
+            ? try capture.facade.lensResolvedParameters(params, layer: layer ?? capture.layer,
+                                                        target: target ?? capture.target) : params
         let params = try FilterFrame.kernelParameters(filter, named, target: target ?? capture.target,
                                                       lab: capture.facade.isLab)
         let request = try SelectedAdjustment.request(layer: 0, filter: filter, params: params)

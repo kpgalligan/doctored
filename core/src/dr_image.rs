@@ -269,7 +269,7 @@ impl DrImage {
         // pixels above are the picture as DISPLAYED, so a quarter turn
         // swaps the two axes — a 300 x 150 ppi frame stored sideways is
         // 150 x 300 once it is upright. This is the same rule
-        // `DrDocument::geometry` applies to `rotate90`, through the same
+        // `DrDocument::exact_geometry_result` applies to `rotate90`, through the same
         // `Resolution::transposed_if`; the two would otherwise disagree
         // about one operation.
         let resolution = scan

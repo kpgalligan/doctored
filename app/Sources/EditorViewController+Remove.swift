@@ -11,7 +11,8 @@ extension EditorViewController {
     /// Mouse-up of a Remove drag. With "Remove after each stroke" off the stroke is held
     /// (no guards, no job) and the bar's ✓ / ✕ refreshed; a stroke made with it on while
     /// strokes are held is held too and all of them apply together; otherwise the stroke
-    /// commits alone. The 65th held stroke, a running job's counted, beeps and is not held.
+    /// commits alone, or joins the strokes a settled job gives back (`commitRemove`). The
+    /// 65th held stroke, a running job's counted, beeps and is not held.
     func removeStrokeCommitted(_ result: RemoveSession.Result) {
         let eachStroke = ToolOptionsStore.shared.removeTool.removeAfterEachStroke
         guard !eachStroke || canvas.removeSession.hasPending else {
@@ -54,8 +55,12 @@ extension EditorViewController {
     /// order: a busy worker beeps and leaves nothing behind; a channel, an
     /// adjustment layer, a group and a lock each refuse in their own words;
     /// and a described layer is asked about only when the fill writes into it
-    /// (a new-layer fill leaves the description alone). True only when
-    /// `RemoveStroke.start` returned a job.
+    /// (a new-layer fill leaves the description alone). A `single` stroke that
+    /// finds strokes held once the busy guard has settled an ended job (which
+    /// gives its strokes back) joins them, as `removeStrokeCommitted` holds a
+    /// stroke made while strokes are held: they all run as one job, and at the
+    /// cap it beeps and is not held. True only when `RemoveStroke.start`
+    /// returned a job.
     @discardableResult
     private func commitRemove(_ single: RemoveSession.Result?) -> Bool {
         if let document, DocumentJobs.refusesGesture(on: document, workerBound: true) {
@@ -63,6 +68,17 @@ extension EditorViewController {
             return false
         }
         // Read after that guard: it settles an ended job, which may give its strokes back.
+        var single = single
+        let joined = single != nil && canvas.removeSession.hasPending
+        defer { if joined { optionsBar.refreshValues() } }
+        if joined, let stroke = single {
+            guard canvas.removeSession.hold(stroke) else {
+                NSSound.beep()
+                return false
+            }
+            single = nil
+            canvas.needsDisplay = true
+        }
         let strokes = single.map { [$0] } ?? canvas.removeSession.pending
         guard !strokes.isEmpty else { return false }
         guard !refuseChannelTargetEdit(), !refuseAdjustmentPixelEdit(), !refuseGroupPixelEdit(),

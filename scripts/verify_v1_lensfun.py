@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP drive for Lensfun lens profiles (v1-lensfun): Filter > Lens Correction's
+"""MCP drive for Lensfun lens profiles (v1-lensfun): Filters ▸ Lens Correction's
 `profile` (`apply_filter` lens_correction, `list_lens_profiles`) on a JPEG, and
 Develop RAW's Enable Profile Corrections with a Lensfun profile when the decoder
 carries none.

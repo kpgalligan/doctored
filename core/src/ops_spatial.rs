@@ -285,7 +285,7 @@ pub(crate) enum SpatialKernel {
     /// Filters ▸ Develop Filter: the Develop panel's global
     /// controls in one fixed order (`sampling_develop_filter`).
     DevelopFilter(DevelopFilter),
-    /// Filter ▸ Sharpen ▸ Smart Sharpen: `sampling_smart_sharpen`.
+    /// Filters ▸ Sharpen ▸ Smart Sharpen: `sampling_smart_sharpen`.
     SmartSharpen(SmartSharpen),
 }
 

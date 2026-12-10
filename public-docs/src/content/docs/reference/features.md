@@ -2648,7 +2648,7 @@ The design record behind each area is in the repository's
   (the curve keeps values above white), and Grain applies on the display
   encoding (a pixel at or above white keeps its value; Doctored's own rule,
   not measured against Adobe Camera Raw), and so do Texture, Clarity and
-  Dehaze (Filter > Presence's float rule: a positive Dehaze leaves a value
+  Dehaze (Filters ▸ Presence's float rule: a positive Dehaze leaves a value
   above white as it is), and so do a local's tone controls (each in the
   domain its filter or adjustment uses at 32 bits, nothing clamped), while the
   local tone map is disabled there; on a

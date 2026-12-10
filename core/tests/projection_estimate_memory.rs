@@ -24,6 +24,18 @@
 //!
 //! (12), estimate only: the same document at 3264×2448 is charged its 20 B/px
 //! base and one description parse, where the former formula charged 164 B/px.
+//!
+//! (15), the 8-bit REGIONAL plan (`dr_doc_render_region_plan`'s
+//! `scratch_heap_bytes`) bounds what `dr_doc_render_region` allocates at
+//! divisor 1 over the whole canvas, measured the same way and against the
+//! same [`ALLOWANCE`], for a styled Curves inside a materialized group: a
+//! 64×64 raster and a Curves whose own rect is 64×64 grouped, the group
+//! drop-shadowed, so the group's buffers cover that corner and its shadow
+//! while the unmasked Curves' shape — and what it composites with — is the
+//! whole canvas. (15a) the Curves carrying a Shallow knockout, Blend If and
+//! an outer glow of size 5; (15b) the Curves carrying only an outer glow of
+//! size 40, whose planes dominate its charge. Declared before measuring, as
+//! above.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ptr;
@@ -34,9 +46,12 @@ use doctored_core::doc::{BlendMode, DrDocument, GrayRaster};
 use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi::dr_image_free;
 use doctored_core::ffi_doc::{dr_doc_flattened, dr_doc_free, dr_doc_layer_canvas_image};
+use doctored_core::ffi_regional::dr_doc_render_region;
 use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 mod common;
+#[path = "common/region_plan.rs"]
+mod region_plan;
 #[path = "common/resource_report.rs"]
 mod resource_report;
 
@@ -468,6 +483,74 @@ fn the_estimate_bounds_the_full_frame_peak() {
             misses.push(format!(
                 "{what}: peak {peak} > estimate {estimate} + {ALLOWANCE}"
             ));
+        }
+    }
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+/// (15)'s documents (module doc): a 64×64 raster and a Curves styled
+/// `curves` whose own rect is 64×64, grouped (Normal), the group
+/// drop-shadowed.
+fn styled_curves_in_a_shadowed_group(curves: &str) -> DrDocument {
+    let doc = with_raster(
+        &background(W, H),
+        holed(64, 64, 18),
+        (0, 0),
+        BlendMode::Normal,
+        1.0,
+    );
+    let mut doc = doc
+        .adding_image_layer(top(&doc), RgbaImage::new(64, 64), "curves")
+        .expect("add layer");
+    doc.layers[2].meta = Some(adjust_meta("curves", CURVES).into());
+    let doc = styled(&doc, 2, curves);
+    let (doc, g) = grouped(&doc, &[1, 2], BlendMode::Normal);
+    styled(
+        &doc,
+        g,
+        "{\"effects\":[{\"type\":\"drop_shadow\",\"distance\":6,\"size\":8}]}",
+    )
+}
+
+#[test]
+fn the_regional_plan_bounds_a_styled_adjustment_in_a_materialized_group() {
+    let _serial = serial();
+    let fixtures = [
+        (
+            "(15a) a Shallow Blend-If Curves with an outer glow in a shadowed group",
+            format!(
+                "{{\"knockout\":\"shallow\",{BLEND_IF},\
+                 \"effects\":[{{\"type\":\"outer_glow\",\"size\":5}}]}}"
+            ),
+        ),
+        (
+            "(15b) a Curves with an outer glow of size 40 in a shadowed group",
+            "{\"effects\":[{\"type\":\"outer_glow\",\"size\":40}]}".to_string(),
+        ),
+    ];
+    let mut misses = Vec::new();
+    for (what, curves) in fixtures {
+        let doc = styled_curves_in_a_shadowed_group(&curves);
+        let plan = region_plan::byte(&doc, (0, 0, W, H), 1, u64::MAX)
+            .unwrap_or_else(|e| panic!("{what}: the plan refused: {e}"))["scratch_heap_bytes"]
+            .as_u64()
+            .unwrap();
+        let handle = Box::into_raw(Box::new(doc));
+        resource_report::evict(&[handle as *const DrDocument]).expect("an eviction report");
+        let baseline = LIVE.load(Ordering::Relaxed);
+        PEAK.store(baseline, Ordering::Relaxed);
+        let mut err = ptr::null_mut();
+        let image =
+            unsafe { dr_doc_render_region(handle, 0, 0, W, H, 1, u64::MAX, ptr::null(), &mut err) };
+        let peak = (PEAK.load(Ordering::Relaxed) - baseline) as u64;
+        assert!(!image.is_null(), "{what}: {}", take_err_string(err));
+        unsafe {
+            dr_image_free(image);
+            dr_doc_free(handle);
+        }
+        eprintln!("{what}: peak {peak} bytes, plan {plan} bytes");
+        if peak > plan + ALLOWANCE {
+            misses.push(format!("{what}: peak {peak} > plan {plan} + {ALLOWANCE}"));
         }
     }
     assert!(misses.is_empty(), "{misses:#?}");

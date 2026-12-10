@@ -82,7 +82,9 @@ impl DrDocument {
     /// removes is still covered, and so is the Tree arm holding every
     /// effect-styled group's materialization at once — which the projection
     /// estimate, a full frame's peak with one group rendered at a time, does
-    /// not cover.
+    /// not cover. A styled adjustment's own buffers inside a nest are not
+    /// charged here: the projection estimate's per-layer term is the plate
+    /// bound's (`inpaint_source::plate_scratch_bound`).
     pub(crate) fn plate_materialization_bytes(&self) -> u64 {
         let env = self.composite_env(None, None);
         let canvas = (0, 0, i64::from(self.width), i64::from(self.height));
@@ -104,6 +106,7 @@ impl DrDocument {
                 canvas,
                 entry.depth,
                 &RenderBudget::default(),
+                false,
             ) {
                 Ok(term) => bytes = bytes.saturating_add(term),
                 Err(_) => return u64::MAX,
