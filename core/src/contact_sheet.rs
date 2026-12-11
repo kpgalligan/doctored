@@ -45,6 +45,12 @@
 //! stands on it (bottom-aligned), else centred down it; a transparent source shows the background.
 //! Cells and sheet are 8-bit sRGB (a proof has nothing for the extra depth to protect) and a source
 //! that `describes_srgb` is passed through unconverted.
+//!
+//! # One cell alone
+//!
+//! `cell` is the compose's per-cell step (`thumbnail`) run on one source and returned as a one-layer
+//! sRGB document, so a host can reduce a file to its cell as it opens and hold only the cell: the
+//! compose places a reduced cell unconverted and unresampled, so the sheet is the same bytes.
 
 use image::imageops::FilterType;
 use image::RgbaImage;
@@ -273,23 +279,10 @@ pub(crate) fn compose(
     let (width, height, _) = request.dimensions(sources.len())?;
     job.check()?;
     let mut sheet = RgbaImage::from_pixel(width, height, image::Rgba(request.background));
-    let srgb = IccProfile::srgb();
 
     for (k, document) in sources.iter().enumerate() {
-        job.check()?;
-        let flat = std::sync::Arc::new(document.flattened()?);
-        let converted = if document.profile.describes_srgb() {
-            flat
-        } else {
-            crate::retained_source_render::color8_image(&flat, &document.profile, &srgb, job)?
-        };
-        let fitted = request.fitted(converted.dimensions());
-        let thumbnail = if converted.dimensions() == fitted {
-            (*converted).clone()
-        } else {
-            crate::ops::resize(&converted, fitted.0, fitted.1, request.filter)
-                .ok_or("contact sheet thumbnail resampling produced invalid dimensions")?
-        };
+        let thumbnail = thumbnail(request, document, job)?;
+        let fitted = thumbnail.dimensions();
         let (cx, cy) = request.cell_origin(k);
         // Centred across the cell, so a portrait and a landscape thumbnail
         // in neighbouring cells share a vertical axis. Down the cell it
@@ -316,6 +309,53 @@ pub(crate) fn compose(
     }
     job.report(1.0, 1)?;
     Ok(DrImage { pixels: sheet })
+}
+
+/// One source's picture as the compose places it: flattened, converted to
+/// sRGB unless it already describes sRGB, and fitted to the cell with the
+/// request's filter, never upscaled. The ONE per-cell step, shared by
+/// [`compose`] and [`cell`].
+fn thumbnail(
+    request: &ContactSheetRequest,
+    document: &DrDocument,
+    job: JobContext<'_>,
+) -> Result<RgbaImage, String> {
+    job.check()?;
+    let srgb = IccProfile::srgb();
+    let flat = std::sync::Arc::new(document.flattened()?);
+    let converted = if document.profile.describes_srgb() {
+        flat
+    } else {
+        crate::retained_source_render::color8_image(&flat, &document.profile, &srgb, job)?
+    };
+    let fitted = request.fitted(converted.dimensions());
+    let thumbnail = if converted.dimensions() == fitted {
+        (*converted).clone()
+    } else {
+        crate::ops::resize(&converted, fitted.0, fitted.1, request.filter)
+            .ok_or("contact sheet thumbnail resampling produced invalid dimensions")?
+    };
+    Ok(thumbnail)
+}
+
+/// One cell reduced exactly as [`compose`] reduces it, as a one-layer 8-bit
+/// sRGB document. The compose places such a cell unconverted (it describes
+/// sRGB) and unresampled (it already fits), so a sheet of reduced cells is
+/// byte for byte the sheet of their sources: a host may reduce each source as
+/// it opens and keep only the cell.
+///
+/// Always a NEW document, even for a source that is already its own cell: it
+/// is a derived picture, never an edit of `document`, so the "`None` for no
+/// change" rule (which keeps an undo stack free of phantom steps) does not
+/// apply.
+pub(crate) fn cell(
+    request: &ContactSheetRequest,
+    document: &DrDocument,
+    job: JobContext<'_>,
+) -> Result<DrDocument, String> {
+    let reduced = DrDocument::from_pixels(thumbnail(request, document, job)?);
+    job.report(1.0, 1)?;
+    Ok(reduced)
 }
 
 /// Source-over placement of `patch` at `(x, y)`, clipped to the sheet — the

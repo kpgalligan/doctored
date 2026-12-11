@@ -10057,7 +10057,7 @@ DrExportResult *dr_precision_doc_export_layer_encode(const DrPrecisionDocument *
                                                      const DrJobControl *control,
                                                      char **err_out);
 
-/* The contact-sheet layout request, shared by both calls below:
+/* The contact-sheet layout request, shared by the three calls below:
  *
  *   {"columns":1..32,                 (default 4)
  *    "cell_width":16..2048,           (default 256)
@@ -10085,6 +10085,15 @@ char *dr_contact_sheet_size(const char *request_json, size_t count, char **err_o
 DrImage *dr_contact_sheet_compose(const char *request_json,
                                   const DrDocument *const *sources,
                                   const DrImage *const *captions, size_t count,
+                                  const DrJobControl *control, char **err_out);
+
+/* One contact-sheet cell reduced exactly as dr_contact_sheet_compose reduces it, as a NEW one-layer
+ * 8-bit sRGB document (free with dr_doc_free): `source` flattened, converted to sRGB unless it already
+ * describes sRGB, and fitted to the request's cell with its filter, never upscaled. The compose places
+ * such a cell unconverted and unresampled, so a sheet of reduced cells equals the sheet of their sources.
+ * Always a new document, even for a source already its cell: a derived picture, never an edit.
+ * `control` is optional and single-use. NULL request or source sets err_out. */
+DrDocument *dr_contact_sheet_cell(const char *request_json, const DrDocument *source,
                                   const DrJobControl *control, char **err_out);
 
 /* Owned canonical JSON echo of a metadata policy — every rule spelled out and

@@ -437,8 +437,8 @@ Detail belongs in the source file's own header comment.
 - `ProofPreset.swift` / `EditorViewController+ProofPresets.swift` / `ProofSetupSheetController+Presets.swift` / `AppDelegate+ProofPresets.swift` / `AgentServer+ProofPresets.swift` — proof presets.
 - `MetadataPolicy.swift` / `MetadataPolicySheets.swift` — Phase 11B production outputs, all of them through 11A's `ExportCapture` / `ExportSettings` / preset / naming path.
 - `LayerExport.swift` / `LayerExportSheetController.swift` / `ContactSheet.swift` / `ContactSheetSheetController.swift` / `AgentServer+ProductionOutputs.swift` — layer export, contact sheet, MCP.
-- `ContactSheetAdmission.swift` — the contact sheet compose's measured working-memory plan, admitted before the compose job.
-- `ContactSheetFileCell.swift` — a contact sheet's file cell: the core flat open, a host still's 8-bit decode or a camera RAW's default development, each charged as File ▸ Open charges it.
+- `ContactSheetAdmission.swift` — the contact sheet compose's measured working-memory plan, admitted before the compose job, and a file cell's reduction plan (`cellScratch`).
+- `ContactSheetFileCell.swift` — a contact sheet file cell: File ▸ Open's core, host-still or camera RAW decode at that open's charge, then reduced to its cell (`dr_contact_sheet_cell`).
 - `PrecisionExport.swift` / `AgentServer+PrecisionExport.swift` — paired document/u16 projection captures for PNG/TIFF16, or deliberate 8-bit export with dithering and loss reports.
 - `PrecisionAdjustment.swift` — internal typed descriptions and captured tone/color edits.
 - `Action.swift` / `ActionIdentity.swift` / `ActionGeometry.swift` / `ActionParameters.swift` / `ActionAssets.swift` / `ActionPlayer.swift` — the Actions feature and its 12B reusability.

@@ -1211,6 +1211,20 @@ fn every_production_export_tolerates_null() {
     assert!(!take_err_string(err).is_empty());
 
     let mut err: *mut c_char = ptr::null_mut();
+    assert!(
+        unsafe { dr_contact_sheet_cell(ptr::null(), ptr::null(), ptr::null(), &mut err) }.is_null()
+    );
+    assert!(!take_err_string(err).is_empty());
+
+    let request = CString::new("{}").unwrap();
+    let mut err: *mut c_char = ptr::null_mut();
+    assert!(
+        unsafe { dr_contact_sheet_cell(request.as_ptr(), ptr::null(), ptr::null(), &mut err) }
+            .is_null()
+    );
+    assert!(!take_err_string(err).is_empty());
+
+    let mut err: *mut c_char = ptr::null_mut();
     assert!(unsafe { dr_metadata_policy_validate(ptr::null(), &mut err) }.is_null());
     assert!(!take_err_string(err).is_empty());
 
@@ -1224,6 +1238,10 @@ fn every_production_export_tolerates_null() {
             ptr::null(),
             ptr::null_mut(),
         )
+    }
+    .is_null());
+    assert!(unsafe {
+        dr_contact_sheet_cell(ptr::null(), ptr::null(), ptr::null(), ptr::null_mut())
     }
     .is_null());
     assert!(unsafe { dr_metadata_policy_validate(ptr::null(), ptr::null_mut()) }.is_null());

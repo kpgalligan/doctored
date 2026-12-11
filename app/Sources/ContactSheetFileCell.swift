@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 /// what that open is charged, as a stage of `ContactSheet.build`. The route follows
 /// `ImageDocument.openDocument(at:)`'s order — a native file, then a camera RAW, then a host
 /// still, then the core — and every cell is 8-bit: the sheet is composed at 8 bits, so no cell
-/// pays for a 16-bit master it would only reduce.
+/// pays for a 16-bit master it would only reduce. Every opened file is then reduced to its cell
+/// (`dr_contact_sheet_cell`, the compose's own per-cell step) before the next file opens, so the
+/// built cells hold reduced pictures and a folder is charged by its largest file.
 enum ContactSheetFileCell {
     /// The containers the core's flat open (`RasterDocument.open`) reads.
     static let coreTypes: [UTType] = [.png, .jpeg, .tiff, .bmp, .gif, .webP]
@@ -46,27 +48,36 @@ enum ContactSheetFileCell {
         return .core
     }
 
-    /// Main thread. Charges, admits and opens one file cell as `span` of `control`'s compound
-    /// operation, with the cells already built as its `own` bytes. Each route is charged the
-    /// figure its File ▸ Open admits: a core JPEG/PNG open `FlatOpenAdmission.charge(for:)`
-    /// (other core containers are not charged before decoding, there as here), an 8-bit host
-    /// still the larger of `HostStillDecoder.openScratch` and its capture's `scratch` (a deeper
-    /// one the capture's), and a camera RAW `RawSourceWork.scratch`. A host still's and a camera
-    /// RAW's own inner waits join the action's one panel; their failures name the file
-    /// (`cellRefusal`).
-    static func open(_ url: URL, built: UInt64, control: RasterJobControl,
-                     span: (Double, Double)) throws -> ContactSheetCell {
+    /// Main thread. Charges, admits and opens one file cell, then reduces it to `layout`'s cell
+    /// (`reduce`), as `span` of `control`'s compound operation, with the cells already built as
+    /// its `own` bytes: the open takes the first half of the span (the core's open reports into
+    /// it) and the reduction the second. Each route is charged the figure its File ▸ Open
+    /// admits: a core JPEG/PNG open `FlatOpenAdmission.charge(for:)` (other core containers are
+    /// not charged before decoding, there as here), an 8-bit host still the larger of
+    /// `HostStillDecoder.openScratch` and its capture's `scratch` (a deeper one the capture's),
+    /// and a camera RAW `RawSourceWork.scratch`. Every route's document is then reduced, so the
+    /// cell keeps only its reduced picture and the full-size document ends with this call. A host
+    /// still's and a camera RAW's own inner waits and the reduction join the action's one panel;
+    /// their failures name the file (`cellRefusal`).
+    static func open(_ url: URL, layout: ContactSheetLayout, built: UInt64,
+                     control: RasterJobControl, span: (Double, Double)) throws -> ContactSheetCell {
         let label = (url.lastPathComponent as NSString).deletingPathExtension
+        let mid = (span.0 + span.1) / 2
+        let source: RasterDocument
+        var profileRefusal: String?
         switch route(url) {
         case .core:
-            return try openCore(url, label: label, built: built, control: control, span: span)
+            (source, profileRefusal) = try openCore(url, built: built, control: control,
+                                                    span: (span.0, mid))
         case .hostStill:
-            let source = try openHostStill(url, built: built, control: control)
-            return ContactSheetCell(source: source, label: label, file: url)
+            source = try openHostStill(url, built: built, control: control)
         case .cameraRaw(let probe):
-            let source = try openCameraRaw(probe, built: built, control: control)
-            return ContactSheetCell(source: source, label: label, file: url)
+            source = try openCameraRaw(probe, built: built, control: control)
         }
+        let reduced = try reduce(source, url: url, layout: layout, built: built, control: control,
+                                 span: (mid, span.1))
+        return ContactSheetCell(source: reduced, label: label, profileRefusal: profileRefusal,
+                                file: url)
     }
 
     /// A failure opening `url` as a cell, naming the file; a cancel passes through unchanged.
@@ -82,10 +93,10 @@ enum ContactSheetFileCell {
         do { return try body() } catch { throw cellRefusal(url, error) }
     }
 
-    /// The core's flat open, its errors and profile refusal as they are.
-    private static func openCore(_ url: URL, label: String, built: UInt64,
-                                 control: RasterJobControl,
-                                 span: (Double, Double)) throws -> ContactSheetCell {
+    /// The core's flat open and its profile refusal, its errors as they are.
+    private static func openCore(_ url: URL, built: UInt64, control: RasterJobControl,
+                                 span: (Double, Double)) throws
+        -> (RasterDocument, String?) {
         let charge = try FlatOpenAdmission.charge(for: url)
         if let charge {
             _ = try RasterResources.shared.admit(scratch: charge, own: built,
@@ -98,9 +109,33 @@ enum ContactSheetFileCell {
                 }
             }
         }
-        return ContactSheetCell(source: opened, label: label,
-                                profileRefusal: RasterDocument.flatOpenProfileRefusal(at: url),
-                                file: url)
+        return (opened, RasterDocument.flatOpenProfileRefusal(at: url))
+    }
+
+    /// `source` reduced to `layout`'s cell exactly as the compose reduces it
+    /// (`RasterExport.contactSheetCell`), as `span` of `control`'s compound operation. Admitted
+    /// at `ContactSheetAdmission.cellScratch` with the full-size source and the cells already
+    /// built as its `own` bytes, before the next file opens; its failure names the file.
+    private static func reduce(_ source: RasterDocument, url: URL, layout: ContactSheetLayout,
+                               built: UInt64, control: RasterJobControl,
+                               span: (Double, Double)) throws -> RasterDocument {
+        let request = layout.requestJSON
+        let plan = try ContactSheetAdmission.cellScratch(
+            cellWidth: layout.cellWidth, cellHeight: layout.cellHeight,
+            sourcePixels: UInt64(source.width) * UInt64(source.height))
+        _ = try RasterResources.shared.admit(
+            scratch: plan, own: PrecisionDocumentDescriptor.sum(built, source.ownRetainedBytes()),
+            remedy: ContactSheetAdmission.remedy)
+        return try refusing(url) { () throws -> RasterDocument in
+            try BackgroundWork.wait(title: ContactSheet.title, control: control) {
+                try WorkerTask(scratchEstimate: plan) {
+                    try control.withChildOperation(from: span.0, to: span.1) { child in
+                        try RasterExport.contactSheetCell(request: request, source: source,
+                                                          control: child)
+                    }
+                }
+            }
+        }
     }
 
     /// `ImageDocument.openHostSource`'s 8-bit still, without its metadata, PPI and mattes pass

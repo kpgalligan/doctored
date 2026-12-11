@@ -245,6 +245,8 @@ mod encode_refusals;
 mod encode_refusals_falling;
 #[path = "export_codec_cancel.rs"]
 mod export_codec_cancel;
+#[path = "export_contact_sheet_cell.rs"]
+mod export_contact_sheet_cell;
 #[path = "export_hdr_photo.rs"]
 mod export_hdr_photo;
 #[path = "export_host_formats.rs"]

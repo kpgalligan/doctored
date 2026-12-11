@@ -333,6 +333,22 @@ enum RasterExport {
         return RasterImage(owning: result)
     }
 
+    /// One contact sheet cell reduced exactly as `contactSheetCompose` reduces it: a new
+    /// one-layer 8-bit sRGB document the compose then places unconverted and unresampled, so a
+    /// sheet of reduced cells equals the sheet of their sources. `source` must outlive the call,
+    /// which is what `withExtendedLifetime` guarantees.
+    static func contactSheetCell(request: String, source: RasterDocument,
+                                 control: RasterJobControl? = nil) throws -> RasterDocument {
+        var error: UnsafeMutablePointer<CChar>?
+        let result = withExtendedLifetime(source) {
+            dr_contact_sheet_cell(request, source.ptr, control?.ptr, &error)
+        }
+        guard let result else {
+            throw DoctoredCoreError(message: takeErrorMessage(error, fallback: "Could not reduce the contact sheet cell."))
+        }
+        return RasterDocument(owning: result)
+    }
+
     /// The canonical echo of a metadata policy. The core owns every rule, so
     /// this side never restates one.
     static func validateMetadataPolicy(_ policy: [String: Any]) throws -> [String: Any] {

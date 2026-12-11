@@ -13,10 +13,10 @@ delivery on the existing Actions/Batch infrastructure. Everything had to ride [1
 
 ## Decisions
 - **Code map.** `core/src/doc_export_layers.rs` (`top_level_items`, `isolated_root`, `alpha_bounds8/16`,
-  `export_layer_encoded`, `export_layer_plan`), `core/src/contact_sheet.rs` (`ContactSheetRequest`, `compose`),
-  `core/src/export_metadata.rs` (`MetadataPolicy` / `MetadataOutcome`) with `doc_color.rs` / `metadata_xmp.rs`.
-  FFI: `dr_doc_export_layer_encode`, `dr_precision_doc_export_layer_plan/_encode`, `dr_contact_sheet_size`,
-  `dr_contact_sheet_compose`, `dr_metadata_policy_validate`. Swift: `MetadataPolicy.swift`, `LayerExport.swift`,
+  `export_layer_encoded`, `export_layer_plan`), `core/src/contact_sheet.rs` (`ContactSheetRequest`, `compose`,
+  `cell`), `core/src/export_metadata.rs` (`MetadataPolicy` / `MetadataOutcome`) with `doc_color.rs` /
+  `metadata_xmp.rs`. FFI: `dr_doc_export_layer_encode`, `dr_precision_doc_export_layer_plan/_encode`,
+  `dr_contact_sheet_size`, `dr_contact_sheet_compose`, `dr_contact_sheet_cell`, `dr_metadata_policy_validate`. Swift: `MetadataPolicy.swift`, `LayerExport.swift`,
   `ContactSheet.swift`, `AgentServer+ProductionOutputs.swift`.
 - **One new request key, `metadata`**: per-packet `exif` / `xmp` / `iptc` / `density` ∈ `default|keep|drop`, plus
   `stamp {author, copyright}`. `default` defers to `strip_metadata`; `density` ignores `strip_metadata`. Omitting
@@ -114,4 +114,8 @@ New export features must keep default-policy byte identity and the `metadata` re
 - `DONE` (2026-12-10) — a host-still file cell is File ▸ Open's 8-bit decode (`HostSourceWork`) and a camera RAW
   cell its default development, rasterized (`openRetainedRaw`, `StackLoad.plainRaster`), each admitted at its
   open's own figure with the built cells as `own` (`ContactSheetFileCell`); a failure names the file, and the
-  RAW develop's own wait has no Cancel. File cells stay full size until the compose ([#390](https://github.com/kpgalligan/doctored/issues/390)).
+  RAW develop's own wait has no Cancel.
+- `DONE` (2026-12-10) — a file cell is reduced to its cell as it opens (`dr_contact_sheet_cell`, the compose's
+  own per-cell step), admitted at `ContactSheetAdmission.cellScratch` with the full-size source and the built
+  cells as `own`, before the next file opens; the sheet is byte-identical and a folder is charged by its
+  largest file.

@@ -1124,7 +1124,7 @@ jp2-8, gainmap and heic10, the Develop cases' `develop.dng` and a one-byte
 i.svg expands to the eight files a…h in name order with i.svg left out;
 `ContactSheet.build` makes eight cells under exactly one "Contact Sheet" panel,
 not shown at once, with the worker free after: a…g 64×48 and the camera file
-384×512 (upright), each 8-bit, one layer, no retained source; the lossless
+192×256 (upright, reduced to its cell), each 8-bit, one layer, no retained source; the lossless
 HEIC, JPEG XL, AVIF and JPEG 2000 cells match the PNG's within 1 per RGB sample
 with equal alpha, and the 10-bit HEIC's matches source16.png's core cell within
 2 (each measured maximum is printed). The dialog's `useFiles` shows "8 cells …
@@ -1135,6 +1135,22 @@ of one HEIC, and for a folder of only an SVG returns false with
 `files` naming the folder (`cells` 8, `skipped` i.svg). A one-byte bad.heic is
 refused with "“bad.heic” could not be opened as a contact sheet cell: …",
 nothing opened and the worker free. No step is recorded.
+
+"contact sheet file cells" (`contact_sheet_file_cells.swift`): each file cell
+is reduced to its cell as it opens (`ContactSheetFileCell`). Three sub-checks,
+each collecting its own failure: (1) under the runner's 2 GiB working limit,
+`contact_sheet_from_sources` over five white 8000×6000 PNGs (one written, four
+copies) builds 5 cells on a 1104×608 sheet whose `working_memory_plan_bytes`
+is `ContactSheetAdmission.composeScratch` over a 256×192 largest cell, and no
+8000×6000 document is alive afterwards (before the reduction the fourth open
+was refused "on its own"); (2) `ContactSheet.build` over a 600×400 sRGB PNG, a
+400×700 PNG tagged Display P3, a 300×300 PNG with an alpha ramp and a 100×80
+PNG, captions off, makes 256×171, 146×256, 256×256 and 100×80 cells, each
+8-bit with one layer, whose sheet equals byte for byte
+`RasterExport.contactSheetCompose` over the four full-size opens, with the
+worker free and no step recorded; (3) `core/tests/fixtures/host_stills_opaque`'s
+heic8.heic, routed as a host still, in a 32×32 cell is one 32×24 cell (its own
+64×48 before the reduction), 8-bit, one layer, no retained source.
 
 "float lens correction sheet", "float liquify sheet" and "paths panel stroke
 float" (`ui_float_sheets.swift`) on a float layer: Lens Correction's

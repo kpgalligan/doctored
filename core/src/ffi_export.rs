@@ -8,7 +8,7 @@ use std::ptr;
 
 use serde_json::Value;
 
-use crate::contact_sheet::{compose, ContactSheetRequest};
+use crate::contact_sheet::{cell, compose, ContactSheetRequest};
 use crate::doc::DrDocument;
 use crate::doc_export::{
     expand_name_pattern, output_dimensions, ExportRequest, ExportResult, NameTokens,
@@ -620,6 +620,44 @@ pub unsafe extern "C" fn dr_contact_sheet_compose(
                 let _run = control.as_ref().map(DrJobControl::begin).transpose()?;
                 let job = control.as_ref().map_or(JobContext::NONE, JobContext::new);
                 compose(&request, &documents, &labels, job)
+            },
+            boxed,
+        )
+    }
+}
+
+/// One contact-sheet cell reduced exactly as `dr_contact_sheet_compose`
+/// reduces it, as a NEW one-layer 8-bit sRGB document (free with
+/// dr_doc_free): `source` flattened, converted to sRGB unless it already
+/// describes sRGB, and fitted to the request's cell with its filter, never
+/// upscaled. The compose places such a cell unconverted and unresampled, so a
+/// sheet of reduced cells equals the sheet of their sources. Always a new
+/// document, even for a source already its cell: a derived picture, never an
+/// edit. `control` is optional and single-use. NULL request or source sets
+/// err_out.
+///
+/// # Safety
+/// `source` is NULL or a live DrDocument kept alive for the call; `control`
+/// is NULL or a live job control; `request_json` is NULL or a bounded
+/// NUL-terminated UTF-8 string; `err_out` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn dr_contact_sheet_cell(
+    request_json: *const c_char,
+    source: *const DrDocument,
+    control: *const DrJobControl,
+    err_out: *mut *mut c_char,
+) -> *mut DrDocument {
+    unsafe {
+        fallible_op(
+            err_out,
+            "reducing a contact sheet cell",
+            ptr::null_mut(),
+            || {
+                let request = sheet_request_of(request_json)?;
+                let document = required_handle(source)?;
+                let _run = control.as_ref().map(DrJobControl::begin).transpose()?;
+                let job = control.as_ref().map_or(JobContext::NONE, JobContext::new);
+                cell(&request, document, job)
             },
             boxed,
         )

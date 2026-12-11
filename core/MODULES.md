@@ -581,7 +581,7 @@ Detail belongs in the source file's own header comment.
 - `doc_export.rs` / `ffi_export.rs` — the Phase 11A export workspace: ONE pure render → resample → sharpen → convert → reduce → encode chain producing a deliverable's ENCODED BYTES, at both depths.
 - `doc_export_layers.rs` — per-item deliverables (Phase 11B): one top-level layer or group exported on its own through the SAME `doc_export` chain.
 - `fade.rs` / `doc_fade.rs` / `precision_fade.rs` / `ffi_fade.rs` — Edit ▸ Fade (v1): the per-pixel kernel over `blend.rs`, the byte, u16 and f32 adapters, and their FFI.
-- `contact_sheet.rs` — pure grid composition (Phase 11B): geometry only, no pixel math. The core rasterizes NO text — a caption is a host-rendered bitmap it places and clips.
+- `contact_sheet.rs` — grid composition (Phase 11B) and `cell`, one cell reduced as the compose reduces it: geometry only, no pixel math. The core rasterizes NO text; a caption is a host bitmap.
 - `export_metadata.rs` — the named metadata policy (Phase 11B) carried as the export request's `metadata` key, plus the `MetadataOutcome` report.
 - `export_sharpen.rs` — the export output-sharpening stage: Unsharp Mask or Smart Sharpen, its request parse, plan term and the 8/16-bit runs.
 - `precision_projection_export.rs` / `ffi_precision_export.rs` — export an already captured authoritative u16 projection through the shared atomic codec without rendering another copy.

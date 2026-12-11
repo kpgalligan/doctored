@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 // `ImageDocument.contactSheet` is the recordable form; `ContactSheet.build` encodes layer cells
 // CANVAS-FRAMED (`trimmed: false`), which is why an empty item is a background-coloured cell rather
 // than a refusal, and a 16-bit document's cell is its display projection re-tagged with the
-// document profile. `build` is ONE action (`BackgroundWork.oneAction`): every layer or file cell
-// and the compose are stages of one compound control under one panel, so Cancel/Esc stops it
-// wherever it is, except during a camera RAW cell's develop, whose wait has no Cancel
+// document profile. A file cell is reduced to its cell as it opens (`ContactSheetFileCell`,
+// admitted at `ContactSheetAdmission.cellScratch`), before the next file opens. `build` is ONE
+// action (`BackgroundWork.oneAction`): every layer or file cell and the compose are stages of one
+// compound control under one panel, so Cancel/Esc stops it wherever it is, except during a camera
+// RAW cell's develop, whose wait has no Cancel
 // (`ContactSheetFileCell`). `ContactSheet.bitDepthRefusal` is checked in `deliver` and in both
 // `contact_sheet*` handlers BEFORE any cell is built. Captions are the ONE place this feature draws
 // type: `Bitmap.renderStraightRGBA(appKit: true, space: sRGB)` with `DS.sans(11)`, black on a light
@@ -281,7 +283,9 @@ enum ContactSheet {
     /// stage runs, with the cells already built as its `own` bytes: a layer
     /// cell charges `ExportCapture.scratchEstimate` as Export Layers does, a
     /// file cell what File ▸ Open charges its route (`ContactSheetFileCell.open`
-    /// names each route's charge).
+    /// names each route's charge). A file cell is then reduced to its cell
+    /// (`ContactSheetFileCell`, admitted at `ContactSheetAdmission.cellScratch`)
+    /// before the next file opens, so the built cells' bytes are reduced ones.
     /// A document cell is built on main (its projection is already held).
     static func build(_ source: ContactSheetSource, layout: ContactSheetLayout) throws
         -> ContactSheetBuild {
@@ -358,7 +362,8 @@ enum ContactSheet {
                 var built: UInt64 = 0
                 for (k, url) in urls.enumerated() {
                     control.hostStage = cellStageLine(k + 1, of: urls.count)
-                    let cell = try ContactSheetFileCell.open(url, built: built, control: control,
+                    let cell = try ContactSheetFileCell.open(url, layout: layout, built: built,
+                                                             control: control,
                                                              span: stageSpan(k, of: urls.count))
                     try control.checkCancelled()
                     built = try PrecisionDocumentDescriptor.sum(built, cell.source.ownRetainedBytes())

@@ -24,7 +24,7 @@ image = { version = "0.25", default-features = false, features = ["rayon", "bmp"
 # for a little-endian 32-bit layered TIFF's word-3 channels (#679).
 # Pure Rust, and already in the lock file through `png`/`tiff`.
 miniz_oxide = "0.8"
-# The banded native RGBA16 PNG writer (`precision_png::put_native_png`, #390):
+# The banded native RGBA16 PNG writer (`precision_png::put_native_png`):
 # the stored-block zlib stream and the chunk CRCs png's own writer uses.
 # Pure Rust, and already in the lock file through `png` (the same versions).
 fdeflate = "0.3.7"

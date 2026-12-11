@@ -3,12 +3,13 @@ import AppKit
 // "contact sheet host files": a contact sheet's file cells open HEIC, JPEG XL, AVIF, JPEG 2000 and
 // camera RAW files through File ▸ Open's decodes (`ContactSheetFileCell`). A folder of a PNG, five
 // host stills, a camera RAW and an SVG expands to eight files with the SVG left out; `build` makes
-// eight 8-bit one-layer cells with no retained source under ONE delayed "Contact Sheet" panel, the
-// lossless encodes matching the PNG's cell; the dialog's Files… and `contact_sheet_from_sources`
-// agree; a folder holding only an SVG is refused with `ContactSheet.noFilesRefusal`; an unreadable
-// HEIC is refused by name. The stills are the repository's `core/tests/fixtures/host_stills_opaque`
-// and the camera file is `develop.dng` (`raw_fixtures.py`). Every verdict is a count, a state or a
-// pixel, never a time; the Files… open panel itself is never shown (`useFiles` is its completion).
+// eight 8-bit one-layer cells with no retained source under ONE delayed "Contact Sheet" panel (the
+// camera cell reduced to its cell), the lossless encodes matching the PNG's cell; the dialog's
+// Files… and `contact_sheet_from_sources` agree; a folder holding only an SVG is refused with
+// `ContactSheet.noFilesRefusal`; an unreadable HEIC is refused by name. The stills are the
+// repository's `core/tests/fixtures/host_stills_opaque` and the camera file is `develop.dng`
+// (`raw_fixtures.py`). Every verdict is a count, a state or a pixel, never a time; the Files… open
+// panel itself is never shown (`useFiles` is its completion).
 
 /// Straight RGBA8 of a cell's layer 0.
 private func cshfPixels(_ source: RasterDocument, _ what: String) throws -> [UInt8] {
@@ -124,8 +125,9 @@ func verifyContactSheetHostFiles() throws {
     try require(!BackgroundWork.occupied && BackgroundWork.scratchEstimate == 0,
                 "\(tag) the build released the worker slot and its scratch")
     let sizes = cells.map { "\($0.source.width)×\($0.source.height)" }
-    try require(sizes == Array(repeating: "64×48", count: 7) + ["384×512"],
-                "\(tag) cells a…g are 64×48 and the upright camera file 384×512: \(sizes)")
+    try require(sizes == Array(repeating: "64×48", count: 7) + ["192×256"],
+                "\(tag) cells a…g are 64×48 and the upright camera file 192×256, reduced to its "
+                + "cell: \(sizes)")
     for (cell, name) in zip(cells, listed) {
         try require(cell.source.precision == nil && cell.source.layerCount == 1
                         && !cell.source.hasRetainedSource(0),
@@ -248,7 +250,7 @@ func verifyContactSheetHostFiles() throws {
 
     let steps = buildSteps + dialogSteps + badSteps
     try require(steps.isEmpty, "\(tag) no build records a step: \(steps.map(\.tool))")
-    print("PASS: \(tag) a…h build 8 cells under one delayed panel (64×48 ×7, 384×512); "
+    print("PASS: \(tag) a…h build 8 cells under one delayed panel (64×48 ×7, 192×256); "
         + "\(maxima.joined(separator: ", ")); Files… \"\(hostSummary)\" ≡ folder (skipped i.svg); "
         + "one HEIC \"\(onlySummary)\"; SVG only refused; \"\(text)\"; no step")
 }

@@ -52,4 +52,21 @@ enum ContactSheetAdmission {
         return try PrecisionDocumentDescriptor.sum(
             PrecisionDocumentDescriptor.sum(composeFixed, sheetTerm), cellTerm)
     }
+
+    /// A file cell's reduction (`dr_contact_sheet_cell`), admitted by `ContactSheetFileCell`
+    /// right after the file opens, with the full-size source and the cells already built as its
+    /// `own` bytes: `composeScratch` of a one-cell sheet the size of the cell.
+    ///
+    /// The reduction is `contact_sheet::thumbnail`, the code the compose runs per cell, run
+    /// alone. Its working memory is the record's b term, measured above on one-S48, one-S96,
+    /// one-P48 and one-L48 (≈ 20 B per source pixel: the f32 flatten and its quantized copy;
+    /// P48's conversion and L48's second layer measured the same E). Admitting it as the compose
+    /// of a one-cell sheet the size of the cell uses only the record's F, a and b, for a subset
+    /// of the measured one-cell compose, so it needs no new figure. After the reduction the
+    /// compose's largest cell is at most the cell.
+    static func cellScratch(cellWidth: Int, cellHeight: Int, sourcePixels: UInt64) throws
+        -> UInt64 {
+        try composeScratch(sheetWidth: cellWidth, sheetHeight: cellHeight,
+                           largestCellPixels: sourcePixels)
+    }
 }
