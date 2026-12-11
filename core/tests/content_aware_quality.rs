@@ -13,7 +13,10 @@
 //!   a band of stems, and periodic stripes, which never failed and are the
 //!   guard beside it;
 //! * a source mask's excluded strip, which a level seeded from a coarser one
-//!   must not be able to see.
+//!   must not be able to see;
+//! * a line that crosses the hole, met on both sides: a straight edge and a
+//!   plank seam, which came back broken while the coarsest level started
+//!   from the onion peel (`inpaint_exemplar`).
 //!
 //! # The oracles
 //!
@@ -34,6 +37,11 @@
 //!   seam raises `G`.
 //! * **The stripes.** The lag at which each hole row's autocovariance peaks,
 //!   and the rows' mean standard deviation against the hidden picture's.
+//! * **Lines.** In each row across the hole, where the line is found over a
+//!   fixed `x` range (an edge at the largest step between 3 px means, a seam
+//!   at the darkest 3 px mean) against where the hidden picture puts it; and
+//!   for the planks `H`, the hole's mean |L − its 3 × 3 box mean| 4 px or more
+//!   inside the hole over the same measure 4 to 20 px outside its box.
 //!
 //! # Bounds (declared before the first run)
 //!
@@ -45,6 +53,10 @@
 //! * The stripes: the peak at lag 8 in at least 90 % of the hole's rows, over
 //!   lags 4 to 12, and a deviation of at least half the truth's.
 //! * The excluded strip: the same samples whatever its colour.
+//! * Lines: the line within 3 px of the hidden one in at least 90 % of the
+//!   rows, after the locator has found the hidden picture's own line in every
+//!   row (the edge within 1 px of where it is drawn, the seam inside its
+//!   4 px); for the planks also `0.6 ≤ H ≤ 1.4`.
 
 use std::ffi::CString;
 use std::ops::RangeInclusive;
@@ -719,4 +731,211 @@ fn excluded_pixels_never_steer_a_seeded_level() {
         steered.is_empty(),
         "the excluded strip steered the fill: {steered:?}"
     );
+}
+
+// --------------------------------------------------- lines across a hole --
+
+/// How a line is found in one row.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// An edge: the largest |mean of the 3 px from `x` − mean of the 3 px
+    /// before it|.
+    Step,
+    /// A dark seam: the darkest mean of the 3 px centred on `x`.
+    Dark,
+}
+
+/// A line that runs top to bottom through a hole: the rows it is measured
+/// in, the `x` range it is looked for in, and how far from the hidden
+/// picture's own position it may be found.
+struct Line {
+    kind: Kind,
+    rows: RangeInclusive<usize>,
+    search: RangeInclusive<usize>,
+    tolerance: usize,
+}
+
+/// Where `kind` finds the line in row `y` of a `w`-wide plane over `search`,
+/// the first of equals. A position whose window leaves the plane is passed.
+fn locate(lum: &[f64], w: usize, kind: Kind, y: usize, search: &RangeInclusive<usize>) -> usize {
+    let mean = |from: i64| -> Option<f64> {
+        let mut sum = 0.0;
+        for x in from..from + 3 {
+            if x < 0 || x >= w as i64 {
+                return None;
+            }
+            sum += lum[y * w + x as usize];
+        }
+        Some(sum / 3.0)
+    };
+    let mut best = (f64::NEG_INFINITY, *search.start());
+    for x in search.clone() {
+        let at = x as i64;
+        let score = match kind {
+            Kind::Step => match (mean(at), mean(at - 3)) {
+                (Some(after), Some(before)) => (after - before).abs(),
+                _ => continue,
+            },
+            Kind::Dark => match mean(at - 1) {
+                Some(m) => -m,
+                None => continue,
+            },
+        };
+        if score > best.0 {
+            best = (score, x);
+        }
+    }
+    best.1
+}
+
+/// The share of `line`'s rows in which `filled` places the line within its
+/// tolerance of where `truth` does.
+fn line_share(filled: &[f64], truth: &[f64], w: usize, line: &Line) -> f64 {
+    let hits = line
+        .rows
+        .clone()
+        .filter(|&y| {
+            let found = locate(filled, w, line.kind, y, &line.search);
+            found.abs_diff(locate(truth, w, line.kind, y, &line.search)) <= line.tolerance
+        })
+        .count();
+    hits as f64 / line.rows.clone().count() as f64
+}
+
+/// A straight edge between two flat greys, 14° off vertical, through a
+/// 90 px square hole: a line met on both sides of the hole. The coarsest
+/// level's onion peel used to place it within a coarse pixel at best, and
+/// the finer levels kept that, so it came back broken.
+#[test]
+fn a_straight_edge_continues_across_a_hole() {
+    let scene = Scene {
+        name: "edge",
+        dims: (240, 240),
+        truth: |x, y| {
+            let edge = 120.0 + (f64::from(y) - 120.0) / 4.0;
+            let base = if f64::from(x) < edge { 60 } else { 200 };
+            [(base + grain(x, y, 13)) as u8; 3]
+        },
+        hole: |x, y| (75..165).contains(&x) && (75..165).contains(&y),
+    };
+    let line = Line {
+        kind: Kind::Step,
+        rows: 81..=158,
+        search: 78..=162,
+        tolerance: 3,
+    };
+    let truth = scene.truth_luminance();
+    for y in line.rows.clone() {
+        let edge = (120.0 + (y as f64 - 120.0) / 4.0).ceil() as usize;
+        let found = locate(&truth, 240, line.kind, y, &line.search);
+        assert!(
+            found.abs_diff(edge) <= 1,
+            "the locator finds the hidden edge of row {y} at {found}, not {edge}"
+        );
+    }
+    scene.hold(|lum| {
+        let share = line_share(lum, &truth, 240, &line);
+        (
+            format!(
+                "{:.1} % of rows within 3 px of the hidden edge",
+                share * 100.0
+            ),
+            share >= 0.9,
+        )
+    });
+}
+
+/// Value noise on a lattice 3 px across and 40 px down, bilinear: a plank's
+/// grain.
+fn plank_noise(x: u32, y: u32) -> f64 {
+    let (fx, fy) = (f64::from(x) / 3.0, f64::from(y) / 40.0);
+    let (ix, iy) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - ix, fy - iy);
+    let lattice =
+        |i: f64, j: f64| f64::from(hash2(i as u32 + 1000, j as u32 + 2000) & 0xffff) / 65535.0;
+    let top = lattice(ix, iy) * (1.0 - tx) + lattice(ix + 1.0, iy) * tx;
+    let bottom = lattice(ix, iy + 1.0) * (1.0 - tx) + lattice(ix + 1.0, iy + 1.0) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+/// `H`'s term: the mean |L − its 3 × 3 box mean| over the pixels `keep`
+/// selects, at least a pixel inside a `w × h` plane.
+fn detail(lum: &[f64], (w, h): (usize, usize), keep: impl Fn(usize, usize) -> bool) -> f64 {
+    let (mut total, mut n) = (0.0, 0.0);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            if !keep(x, y) {
+                continue;
+            }
+            let mut sum = 0.0;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    sum += lum[(y + dy - 1) * w + x + dx - 1];
+                }
+            }
+            total += (lum[y * w + x] - sum / 9.0).abs();
+            n += 1.0;
+        }
+    }
+    total / n
+}
+
+/// A dark seam 4 px wide between two planks of grain, through a 120 px
+/// square hole: the line must continue, and the hole must keep the grain
+/// (`H`, its detail over the ring's, within 0.6 to 1.4) rather than smear it.
+#[test]
+fn a_plank_seam_continues_across_a_hole() {
+    let scene = Scene {
+        name: "plank seam",
+        dims: (360, 300),
+        truth: |x, y| {
+            if (178..182).contains(&x) {
+                [(40 + grain(x, y, 13)) as u8; 3]
+            } else {
+                let v = 150.0 + 70.0 * (plank_noise(x, y) - 0.5) + f64::from(grain(x, y, 13));
+                [v.round().clamp(0.0, 255.0) as u8; 3]
+            }
+        },
+        hole: |x, y| (120..240).contains(&x) && (90..210).contains(&y),
+    };
+    let line = Line {
+        kind: Kind::Dark,
+        rows: 96..=203,
+        search: 121..=238,
+        tolerance: 3,
+    };
+    let size = (360, 300);
+    let inside = |x: usize, y: usize| (124..236).contains(&x) && (94..206).contains(&y);
+    let ring = |x: usize, y: usize| {
+        let dx = if x < 120 {
+            120 - x
+        } else {
+            x.saturating_sub(239)
+        };
+        let dy = if y < 90 {
+            90 - y
+        } else {
+            y.saturating_sub(209)
+        };
+        (4..=20).contains(&dx.max(dy))
+    };
+    let truth = scene.truth_luminance();
+    for y in line.rows.clone() {
+        let found = locate(&truth, 360, line.kind, y, &line.search);
+        assert!(
+            (178..=181).contains(&found),
+            "the locator finds the hidden seam of row {y} at {found}"
+        );
+    }
+    scene.hold(|lum| {
+        let share = line_share(lum, &truth, 360, &line);
+        let ratio = detail(lum, size, inside) / detail(lum, size, ring);
+        (
+            format!(
+                "seam in {:.1} % of rows within 3 px of the hidden one, H {ratio:.3}",
+                share * 100.0
+            ),
+            share >= 0.9 && (0.6..=1.4).contains(&ratio),
+        )
+    });
 }

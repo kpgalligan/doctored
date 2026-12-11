@@ -240,6 +240,7 @@ Detail belongs in the source file's own header comment.
 - `heal_writeback.rs` — the healing family's ONE membrane source/destination writeback at byte and u16 depth; alpha and off-canvas storage stay exact.
 - `doc_inpaint.rs` — inpainting on the document: spot healing (any Type) and Content-Aware Fill, one pipeline per connected component; owns the inpaint caps and their refusal sentences.
 - `inpaint_em.rs` — KERNEL: the pyramid and EM loop one component's fill runs: levels, the coarse-to-fine solve, the inpainted window and the membrane solve's region.
+- `inpaint_exemplar.rs` — KERNEL: the coarsest level's start in a pyramid deeper than one level: a priority-ordered exemplar fill, its repeat guard and its work bound.
 - `inpaint_plan.rs` — a content-aware call's cost decided before it runs: each component's window and sampling ring, the `MAX_INPAINT_TARGET_PIXELS` fit, the lift.
 - `spot_heal_type.rs` — KERNEL of the Spot Healing Brush's Type: Content-Aware dispatch, Proximity Match's patch search, Create Texture's tiling that leaves the blemish out, refusals.
 - `doc_content_aware.rs` / `ffi_content_aware.rs` / `inpaint_source_mask.rs` — exact Content-Aware Fill requests (byte/native), source permission, layer output, opt-in `fill_transparent` pad.

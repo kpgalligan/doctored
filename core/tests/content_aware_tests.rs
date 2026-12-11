@@ -1341,9 +1341,11 @@ fn a_scatter_of_specks_narrows_uniformly_instead_of_being_refused() {
 /// hole in a structured non-periodic field. Measured 6.85 with the dead
 /// iterations and 4.99 with them alive, so the bound below was set between the
 /// two with a fifth of the distance in hand on either side — and it is
-/// deterministic, since the seeds are fixed. It is 5.18 since a level with a
-/// coarser field makes its first match in that level's blur
-/// (`inpaint_em::enter_level`), and 6.17 if that match is not searched.
+/// deterministic, since the seeds are fixed. It was 5.18 once a level with a
+/// coarser field made its first match in that level's blur
+/// (`inpaint_em::enter_level`), and 6.17 if that match was not searched; it is
+/// 4.82 since the coarsest level starts from exemplar copies
+/// (`inpaint_exemplar`).
 #[test]
 fn every_em_iteration_searches_afresh() {
     let side = 800u32;

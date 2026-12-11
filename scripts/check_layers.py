@@ -107,6 +107,7 @@ KERNEL_MODULES: tuple[str, ...] = (
     "indexed_palette.rs",
     "indexed_psd_records.rs",
     "inpaint_em.rs",
+    "inpaint_exemplar.rs",
     "inpaint_sample.rs",
     "jxl_encode.rs",
     "lab_blend.rs",

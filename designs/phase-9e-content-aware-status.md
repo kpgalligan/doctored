@@ -90,6 +90,12 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
   searching only at the finest level, was measured and rejected: each took `every_em_iteration_searches_afresh` past
   its bound. An excluded pixel does not enter a permitted pixel's blur, so it still cannot steer a match. Lifted
   levels are unchanged.
+- **Lines across a hole (December 2026).** The coarsest level of a pyramid deeper than one level starts from a
+  priority-ordered exemplar fill (`inpaint_exemplar`), which carries a line met at the rim into the hole; a copy is
+  refused where it repeats pixels the picture does not repeat over that displacement, reading only pixels the fill may
+  sample. Edge and plank seam 100 / 100 % at 8 / 16 bits (52.6 / 51.3 and 39.8 / 75.9 before); photo seam, horizon and
+  coping 99.1 / 100 / 100 %. Single-level fills and starts over a work bound (a border or canvas-wide scratch at photo
+  size) keep the onion peel; under it the start's counted work is 0.32 % of the search's (worst 5.3 %, a heal 7.7 %).
 - **Remove and Content-Aware Move**, at 8 and 16 bits. Remove (`remove_stroke`) makes the painted
   stroke the hole of one Content-Aware Fill at the automatic ring. Content-Aware Move
   (`content_aware_move`) fills the whole outlined region, then heals its original pixels in at the offset
@@ -109,12 +115,9 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
 - `DONE` — P7-12's other half: edge brushing and colour decontamination shipped 2026-10-11 in Select and Mask; the
   9I cutout gate is no longer a ship condition and its assisted session is dropped.
 - `DONE` — Scalar targets and native selection creation (9G) — `f457cdb`.
-- `OPEN` (2026-12-09) — lines that cross a hole ([#183](https://github.com/kpgalligan/doctored/issues/183)). The
-  onion-peel start of the coarsest level places a plank seam or an edge at best within one coarse pixel (4 to 16
-  px), and a horizon or a coping edge not even that; the first finer levels lock that misplacement in and lose the
-  line. Started from the hidden picture reduced, the same pyramid carries each line to the finest level, so the
-  defect is the coarsest level's start. Measured as remedies: a gradient term in the patch distance and guidance by
-  the coarser fill met no line bound; a priority-ordered exemplar start at the coarsest level (Criminisi, Pérez &
-  Toyama 2004) met every line bound and kept the hole's texture at least half the hidden picture's, at about 0.3 %
-  more search work, and also copies whole structure where no line should continue (a fence corner repeated down a
-  sign's hole). Which to build waits on a decision on the issue.
+- `OPEN` (2026-12-11) — lines that cross a hole ([#183](https://github.com/kpgalligan/doctored/issues/183)). The
+  exemplar start shipped (Later changes) with its work counted and not timed: a timing on a quiet machine is owed,
+  the 4000 × 3000 border fill (over the work bound) included. The start carries in any edge that meets the front, so
+  an object's edge that ends at the hole's rim is continued, and repeated where the object is self-similar along its
+  length (the ferry's hull under the 1820 px strokes of [#109](https://github.com/kpgalligan/doctored/issues/109)).
+  Only a line met on both sides of the hole should continue.

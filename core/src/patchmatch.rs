@@ -63,19 +63,25 @@
 //! CHANGES RESULTS: it moves the random initialization, not the search, which
 //! may still reach any admissible origin.
 //!
-//! # The coarsest level's initialization is the onion peel
+//! # The coarsest level's start
 //!
 //! The masked reduction ([`reduce`]) erodes the hole by one coarse pixel a
 //! level and the pyramid stops while the hole is still 7–14 px across or
 //! wider, so the hole is never erased and something has to put a first colour
-//! in it.
-//! [`onion_peel`] does: unknown pixels are filled in increasing order of the
+//! in it. The coarsest level decides the structure of the whole fill, so the
+//! start's determinism is the whole result's.
+//!
+//! In a pyramid deeper than one level, `inpaint_exemplar::exemplar_start`
+//! does: source patches copied into the hole in priority order, so a line that
+//! crosses the hole is placed before the search begins (the onion peel left
+//! each one to a blur, and the finer levels kept where that blur put it). A
+//! single-level fill, a start over that module's work bound, and the pixels
+//! its copies do not reach take [`onion_peel`] (by way of
+//! [`onion_peel_from`]): unknown pixels are filled in increasing order of the
 //! signed distance field — outermost first — each taking the mean of its
 //! already-known 8-neighbours, and a component that reaches no known pixel at
-//! all takes the ring's mean colour. The order is a total order on
-//! `(distance, y, x)`, so this is deterministic, and since the coarsest level
-//! decides the structure of the whole fill, that determinism is the whole
-//! result's.
+//! all takes the ring's mean colour. Its order is a total order on
+//! `(distance, y, x)`, so it is deterministic.
 //!
 //! # Determinism
 //!
@@ -89,9 +95,11 @@
 //! Fixing it measurably improved the fill: over six seeds on a 200 px hole in
 //! a structured field, the mean reconstruction error fell from 6.57 to 4.90
 //! code values in the middle of the frame and 8.12 to 7.19 at its edge.
-//! Distance ties are broken by the lowest `dy`, then `dx`. The same seed
-//! therefore gives byte-identical output, which `content_aware_tests`
-//! asserts.
+//! Distance ties are broken by the lowest `dy`, then `dx`. The coarsest
+//! level's start draws nothing random: its order is a total order on the
+//! priority and the window index, and its scan keeps the first of equal
+//! distances. The same seed therefore gives byte-identical output, which
+//! `content_aware_tests` asserts.
 //!
 //! # Measured cost
 //!
@@ -103,7 +111,9 @@
 //! Poisson solve that follows, are in `doc_inpaint`'s module doc, which is
 //! where the caps that bound them live. Those times predate
 //! `inpaint_em`'s `enter_level`, which adds five sweeps to the 9 of the finest
-//! level and the 13 of each middle one, and were not taken again.
+//! level and the 13 of each middle one, and the coarsest level's exemplar
+//! start (`inpaint_exemplar`, whose work was counted against the search), and
+//! were not taken again.
 
 use crate::inpaint_sample::Sample;
 /// Patch side in pixels. Odd, so a patch has a centre.
@@ -584,8 +594,9 @@ pub(crate) fn coarse_band<S: Sample, const C: usize>(
 /// Fills every hole pixel that carries no colour yet, outermost first: each
 /// takes the mean of its already-known 8-neighbours, and a pixel that reaches
 /// none at all takes `fallback` (the sampling ring's mean colour). See the
-/// module doc — this is the coarsest level's initialization, not a fallback
-/// path, and its determinism is the whole fill's.
+/// module doc — this is the coarsest level's start where the exemplar start
+/// does not run, not a fallback path, and its determinism is the whole
+/// fill's. It is [`onion_peel_from`] over the plane's data.
 ///
 /// `sdf` is the signed distance to the hole's contour, positive INSIDE
 /// (`doc_select::signed_distance_field`'s convention), so ascending order
@@ -596,15 +607,40 @@ pub(crate) fn onion_peel<S: Sample, const C: usize>(
     fallback: [S; C],
     control: JobContext<'_>,
 ) -> Result<(), String> {
+    // `data` and `hole` never share a pixel at any level (`reduce` keeps a
+    // coarse pixel hole only when no child carries data), so every hole pixel
+    // is filled here, as before `onion_peel_from` existed.
+    let known = plane.data.clone();
+    onion_peel_from(plane, sdf, fallback, known, control)
+}
+
+/// [`onion_peel`] over a plane some of whose hole pixels already carry
+/// colour: fills every `plane.hole` pixel that `known` does not mark, in
+/// ascending `(sdf, index)` order, each the mean of its `known` 8-neighbours
+/// (and then marks it known), or `fallback` when it has none. The exemplar
+/// start (`inpaint_exemplar`) hands it what its copies left, and a start over
+/// its work bound the whole hole.
+pub(crate) fn onion_peel_from<S: Sample, const C: usize>(
+    plane: &mut Plane<S, C>,
+    sdf: &[f32],
+    fallback: [S; C],
+    mut known: Vec<bool>,
+    control: JobContext<'_>,
+) -> Result<(), String> {
     control.check()?;
-    let mut order = Plane::<S, C>::indices(&plane.hole);
+    let mut order: Vec<u32> = plane
+        .hole
+        .iter()
+        .zip(&known)
+        .enumerate()
+        .filter_map(|(i, (hole, known))| (*hole && !*known).then_some(i as u32))
+        .collect();
     order.sort_unstable_by(|a, b| {
         let (sa, sb) = (sdf[*a as usize], sdf[*b as usize]);
         sa.partial_cmp(&sb)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.cmp(b))
     });
-    let mut known = plane.data.clone();
     for (index, p) in order.into_iter().enumerate() {
         control.every(index)?;
         let i = p as usize;

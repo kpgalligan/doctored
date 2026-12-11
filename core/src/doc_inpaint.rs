@@ -211,16 +211,19 @@
 //! resolution. No photograph was qualified above a megapixel. The tests are
 //! synthetic (`content_aware_large`): a flat field comes back byte for byte;
 //! a column ramp with a 1200 x 1000 hole comes back to a mean absolute error
-//! of 0.13 codes (largest 4); a corner-to-corner band of 1.14 MP in the
-//! same ramp, 0.092 (largest 4); a 1200 x 1100 hole in a random two-colour
-//! 3 px texture keeps the picture's mean to 0.4 code and 0.99 of its mean
+//! of 0.000 codes (largest 0); a corner-to-corner band of 1.14 MP in the
+//! same ramp, 0.000 (largest 1); a 1200 x 1100 hole in a random two-colour
+//! 3 px texture keeps the picture's mean to 0.3 code and 0.99 of its mean
 //! squared horizontal step; and the same seed gives the same bytes. The
 //! typed kernel on the same ramp ×257 with narrower margins (1600 x 1300, a
-//! 1200 x 1000 hole) measures 1.00 byte codes against the 4 that batch
-//! declared, and a 1 MP hole at lift 0 in the same picture 0.002
-//! (`precision_inpaint`); the byte fill of that lift-0 hole is exact. Before
-//! the per-axis rule and the sized coarsest count those three were 5.15,
-//! 22.5 and 22.4.
+//! 1200 x 1000 hole) measures 0.000 byte codes against the 4 that batch
+//! declared, and a 1 MP hole at lift 0 in the same picture 0.000
+//! (`precision_inpaint`); the byte fill of that lift-0 hole is exact. Those
+//! are with the coarsest level's exemplar start (`inpaint_exemplar`); on the
+//! onion-peel start before it the ramp, the band and the two typed holes
+//! measured 0.13, 0.092, 1.00 and 0.002, and before the per-axis rule and the
+//! sized coarsest count the two typed holes and the byte lift-0 hole were
+//! 5.15, 22.5 and 22.4.
 //!
 //! **Cost.** Measured once on this machine with no other build running
 //! (`content_aware_cost_tests`' `mod bench` twins, `--release`, bounds
@@ -234,7 +237,9 @@
 //! (the band's here, the 17 px scratches' under "Measured cost") predate
 //! `inpaint_em`'s `framing_level` and were not taken again. The band's
 //! pyramid was then its forced two levels, so its searched level ran the
-//! coarsest schedule; it is now as deep as its sources allow.
+//! coarsest schedule; it is now as deep as its sources allow. Every time here
+//! also predates the coarsest level's exemplar start (`inpaint_exemplar`),
+//! whose work was counted and not timed.
 //!
 //! **Memory.** The admission formulas did not change, and one lifted case per
 //! depth was measured against them (`examples/inpaint_lift_admission.rs`):

@@ -460,6 +460,7 @@ mod indexed_table;
 mod indexed_tiff;
 mod indexed_transform;
 mod inpaint_em;
+mod inpaint_exemplar;
 mod inpaint_plan;
 mod inpaint_source;
 pub mod job_control;

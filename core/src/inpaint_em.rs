@@ -14,6 +14,7 @@ use crate::doc_inpaint::{
     INPAINT_SEARCH_PIXELS,
 };
 use crate::doc_select::signed_distance_field_with_context;
+use crate::inpaint_exemplar::exemplar_start;
 use crate::inpaint_plan::RING_MIN;
 use crate::inpaint_sample::Sample;
 use crate::job_control::JobContext;
@@ -37,6 +38,14 @@ use crate::poisson::COVERED_THRESHOLD;
 /// hole whose box is the window. A searched level with a coarser field makes
 /// its first match in that level's blur ([`enter_level`]) and votes it before
 /// its EM iterations begin.
+///
+/// The coarsest level of a pyramid deeper than one level starts from
+/// `inpaint_exemplar::exemplar_start`: patches copied into the hole in
+/// priority order, so a line that crosses the hole is placed in the start
+/// instead of left to a blur, under a work bound measured against the
+/// target-iterations the searched levels are scheduled for
+/// ([`scheduled_search_targets`]). A single-level fill, and a start over that
+/// bound, begins from `patchmatch::onion_peel`.
 ///
 /// `lift` is the call's `doc_inpaint::inpaint_lift`; 0 is the schedule above
 /// and nothing else. With `lift > 0` (the call covers over a megapixel):
@@ -99,6 +108,13 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
     // one vote per target against the searched level's dozen sweeps over a
     // quarter as many, which is the same order, not a multiple of it.
     let searched_share = if first == 0 { 1.0 } else { 0.8 };
+    // What the exemplar start's work bound is measured against, before any
+    // level's colours move (the holes, and so the counts, never do).
+    let search_targets = if depth > 1 {
+        scheduled_search_targets(&levels, first)
+    } else {
+        0
+    };
     let mut coarser: Option<Nnf<S, C>> = None;
     let mut voted: Vec<[S; C]> = Vec::new();
     for level in (0..depth).rev() {
@@ -121,7 +137,11 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
         let (sources, valid) = build_sources(plane, &sdf, level_ring, control)?;
         if level + 1 == depth {
             let fallback = mean_colour(plane, &valid);
-            patchmatch::onion_peel(plane, &sdf, fallback, control)?;
+            if depth > 1 {
+                exemplar_start(plane, &sources, &sdf, fallback, search_targets, control)?;
+            } else {
+                patchmatch::onion_peel(plane, &sdf, fallback, control)?;
+            }
         } else {
             patchmatch::prolongate(&rest[0], plane, control)?;
         }
@@ -150,8 +170,8 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
             // Nothing to do at this level: either the reduction erased the
             // hole, or the hole leaves no room for a complete source patch at
             // this scale. Either way its estimate — the masked mean, or the
-            // onion peel — is what the next finer level starts from, and a
-            // COARSE level is an accelerator, never a requirement.
+            // coarsest level's start — is what the next finer level starts
+            // from, and a COARSE level is an accelerator, never a requirement.
             coarser = None;
             continue;
         };
@@ -174,15 +194,7 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
             coarser = Some(nnf);
             continue;
         }
-        // The coarsest level's count follows the hole it was left with: a
-        // pyramid stopped by its margins leaves one wider than 10 iterations
-        // settle (`patchmatch::coarsest_iterations`). `depth − first` levels
-        // search, which is what bounds that count.
-        let iterations = if level + 1 == depth {
-            patchmatch::coarsest_iterations(plane, depth - first)
-        } else {
-            patchmatch::em_iterations(depth - 1 - level, depth)
-        };
+        let iterations = level_iterations(plane, level, depth, first);
         for iteration in 0..iterations {
             // Geometric pixel work: finer levels receive proportionally more progress.
             let done = searched_share
@@ -219,6 +231,41 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
     Ok((source, region))
 }
 
+/// The EM iterations searched level `level` of a pyramid `depth` deep runs,
+/// `first` being the finest level that searches. The coarsest level's count
+/// follows the hole it was left with: a pyramid stopped by its margins leaves
+/// one wider than 10 iterations settle (`patchmatch::coarsest_iterations`).
+/// `depth − first` levels search, which is what bounds that count.
+fn level_iterations<S: Sample, const C: usize>(
+    plane: &Plane<S, C>,
+    level: usize,
+    depth: usize,
+    first: usize,
+) -> u32 {
+    if level + 1 == depth {
+        patchmatch::coarsest_iterations(plane, depth - first)
+    } else {
+        patchmatch::em_iterations(depth - 1 - level, depth)
+    }
+}
+
+/// The target-iterations a pyramid's searched levels (`first` and coarser)
+/// are scheduled for: each level's hole pixels × [`level_iterations`]. The
+/// exemplar start's work bound is a multiple of it.
+fn scheduled_search_targets<S: Sample, const C: usize>(
+    levels: &[Plane<S, C>],
+    first: usize,
+) -> u64 {
+    let depth = levels.len();
+    (first..depth)
+        .map(|level| {
+            let plane = &levels[level];
+            let hole = plane.hole.iter().filter(|h| **h).count() as u64;
+            hole * u64::from(level_iterations(plane, level, depth, first))
+        })
+        .sum()
+}
+
 /// The field a searched level starts from when it has a coarser one: `field`
 /// doubled, measured and searched once in `patchmatch::coarse_band`, the
 /// level's colours at the resolution of the level above it. The caller votes
@@ -235,15 +282,18 @@ pub(crate) fn inpaint_plane<S: Sample, const C: usize>(
 /// content; the first estimate the EM loop sees is then made of real pixels.
 ///
 /// On stems 2 px wide under a sign-shaped hole (`content_aware_quality`) the
-/// hole's mean 5 × 5 variance is 0.84 of the hidden picture's at 8 bits and
-/// 0.86 at 16, against 0.26 and 0.21 without this step.
+/// hole's mean 5 × 5 variance is 0.99 of the hidden picture's at 8 bits and
+/// 0.95 at 16. Measured when the coarsest level started from the onion peel
+/// (before `inpaint_exemplar`), it was 0.84 and 0.86, against 0.26 and 0.21
+/// without this step.
 ///
 /// The search is not optional, at the finest level or above it. A doubled
 /// offset is even, so voting the doubled field as it stands places every
 /// source to two pixels. On a smooth, structured field (a 200 px hole,
-/// `content_aware_tests`) the mean reconstruction error was then 6.17 codes,
-/// and 6.16 with the search at the finest level only, against 5.18 with it at
-/// every level, 4.99 without this step, and a bound of 6.
+/// `content_aware_tests`) the mean reconstruction error is 4.82 codes against
+/// a bound of 6. Measured on the onion-peel start, it was 6.17 codes voting the
+/// doubled field, and 6.16 with the search at the finest level only, against
+/// 5.18 with it at every level and 4.99 without this step.
 ///
 /// The step is taken once per level and not per iteration: after the vote the
 /// estimate is as sharp as the sources, and the full-resolution distance is
