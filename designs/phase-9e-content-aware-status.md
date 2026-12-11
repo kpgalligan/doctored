@@ -95,7 +95,7 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
   refused where it repeats pixels the picture does not repeat over that displacement, reading only pixels the fill may
   sample. Edge and plank seam 100 / 100 % at 8 / 16 bits (52.6 / 51.3 and 39.8 / 75.9 before); photo seam, horizon and
   coping 99.1 / 100 / 100 %. Single-level fills and starts over a work bound (a border or canvas-wide scratch at photo
-  size) keep the onion peel; under it the start's counted work is 0.32 % of the search's (worst 5.3 %, a heal 7.7 %).
+  size) keep the onion peel; under it the start's counted work is 0.29 % of the search's (worst 5.4 %, a heal 7.6 %).
 - **Remove and Content-Aware Move**, at 8 and 16 bits. Remove (`remove_stroke`) makes the painted
   stroke the hole of one Content-Aware Fill at the automatic ring. Content-Aware Move
   (`content_aware_move`) fills the whole outlined region, then heals its original pixels in at the offset
@@ -117,7 +117,12 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
 - `DONE` — Scalar targets and native selection creation (9G) — `f457cdb`.
 - `OPEN` (2026-12-11) — lines that cross a hole ([#183](https://github.com/kpgalligan/doctored/issues/183)). The
   exemplar start shipped (Later changes) with its work counted and not timed: a timing on a quiet machine is owed,
-  the 4000 × 3000 border fill (over the work bound) included. The start carries in any edge that meets the front, so
-  an object's edge that ends at the hole's rim is continued, and repeated where the object is self-similar along its
-  length (the ferry's hull under the 1820 px strokes of [#109](https://github.com/kpgalligan/doctored/issues/109)).
-  Only a line met on both sides of the hole should continue.
+  the 4000 × 3000 border fill (over the work bound) included. The start carries in any edge that meets the front,
+  and copies one source patch again along it: under the 1820 px strokes of
+  [#109](https://github.com/kpgalligan/doctored/issues/109) a faint dark strip at the hole's left rim becomes a
+  white-topped block, three copies of one wake patch from right of the hole. Only a line met on both sides of the
+  hole should continue. A per-pixel test at the coarsest level (an isophote ray must meet a like gradient past the
+  hole), with copies kept off the one-sided edges it finds, ends a synthetic bar at the rim and keeps every line
+  bound, but does not find that strip one-sided: at that level its rim is three known columns with a soft edge,
+  and the ray meets wave edges across the hole. Classifying it needs the full-resolution rim, with edge segments
+  paired across the hole by position, orientation, contrast and length.

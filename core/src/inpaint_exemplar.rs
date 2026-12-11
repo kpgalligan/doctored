@@ -64,9 +64,9 @@
 //!
 //! Counted, not timed: candidate distance terms, guard terms and the front's
 //! priority terms against the same fill's search terms. Over the content-aware
-//! test files, 106 of whose 1,316 fills took the start, it came to 0.32 % in
-//! aggregate and 5.3 % at worst (an 82 × 72 window at depth 2), and 7.7 % on a
-//! spot heal across a horizon at 2508 px. Those fills are all under the bound;
+//! test files, 154 of whose 1,405 fills took the start, it came to 0.29 % in
+//! aggregate and 5.4 % at worst (an 82 × 72 window at depth 2), and 7.6 % on a
+//! spot heal across a horizon at 1820 px. Those fills are all under the bound;
 //! a fill over it costs what it did before the start.
 //!
 //! # Determinism
@@ -105,7 +105,7 @@ const DATA_EPSILON: f32 = 1e-3;
 /// The work bound: the start runs only while its hole × candidates is at most
 /// this many times the target-iterations the fill's searched levels are
 /// scheduled for. Every start measured on the content-aware tests and the
-/// photographs came to 54.3 or less (a spot heal across a horizon at 2508 px),
+/// photographs came to 54.3 or less (a spot heal across a horizon at 1820 px),
 /// and a 10 px transparent border around a 4000 × 3000 picture to 29,709: let
 /// through, that start ran 1.88 billion candidate distances, 2,447 for each
 /// target-iteration of the fill's search. 200 is far from both.
