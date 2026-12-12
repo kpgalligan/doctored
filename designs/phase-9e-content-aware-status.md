@@ -115,14 +115,16 @@ PatchMatch/membrane path qualified in [phase-9d-synthesis-qualification.md](phas
 - `DONE` — P7-12's other half: edge brushing and colour decontamination shipped 2026-10-11 in Select and Mask; the
   9I cutout gate is no longer a ship condition and its assisted session is dropped.
 - `DONE` — Scalar targets and native selection creation (9G) — `f457cdb`.
-- `OPEN` (2026-12-11) — lines that cross a hole ([#183](https://github.com/kpgalligan/doctored/issues/183)). The
-  exemplar start shipped (Later changes) with its work counted and not timed: a timing on a quiet machine is owed,
-  the 4000 × 3000 border fill (over the work bound) included. The start carries in any edge that meets the front,
-  and copies one source patch again along it: under the 1820 px strokes of
+- `OPEN` (2026-12-12) — an edge met on one side of the hole only is carried in
+  ([#411](https://github.com/kpgalligan/doctored/issues/411)). The exemplar start (Later changes) continues any edge
+  that meets the front and copies one source patch again along it: under the 1820 px strokes of
   [#109](https://github.com/kpgalligan/doctored/issues/109) a faint dark strip at the hole's left rim becomes a
-  white-topped block, three copies of one wake patch from right of the hole. Only a line met on both sides of the
-  hole should continue. A per-pixel test at the coarsest level (an isophote ray must meet a like gradient past the
-  hole), with copies kept off the one-sided edges it finds, ends a synthetic bar at the rim and keeps every line
-  bound, but does not find that strip one-sided: at that level its rim is three known columns with a soft edge,
-  and the ray meets wave edges across the hole. Classifying it needs the full-resolution rim, with edge segments
-  paired across the hole by position, orientation, contrast and length.
+  white-topped block, three copies of one wake patch from right of the hole. Two spikes tried to continue only a
+  line met on both sides: a per-pixel isophote test at the coarsest level, and edge segments paired across the
+  hole at full resolution by position, orientation, contrast and length. The pairing finds that strip one-sided
+  and the horizon two-sided, but no form held for that reason: a small change in one pairing tolerance unpairs a
+  two-sided horizon whose sides differ in contrast, which is then kept out and fills wrong, and a one-sided fence
+  is still copied from its unmasked part. No further attempt is scheduled.
+- `OPEN` (2026-12-12) — the exemplar start's time ([#412](https://github.com/kpgalligan/doctored/issues/412)). Its
+  work is counted, not timed; a timing on a quiet machine is owed, the 4000 × 3000 border fill (over the work
+  bound) included.
