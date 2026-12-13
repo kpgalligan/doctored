@@ -11,21 +11,26 @@ float, as the beats then show in the app. The take opens the photo and
 adds the two layers over MCP before it records (`setup`: add_adjustment_layer exposure -7 and +7,
 the MCP side of Layer > New Adjustment Layer > Exposure..., each named and hidden with
 set_layer_properties), so the beats show the depths rather than two Exposure sheets, and the two
-rows carry names the eye and row targets can tell apart (both would be "Exposure").
+rows carry names that say what each does (left alone they are "Exposure" and "Exposure 2").
 
 What the beats lean on:
 - Image > Mode > 16 Bits/Channel... on an 8-bit RGB document opens the Convert Precision sheet on
   To 16-bit (EditorViewController+CmykProfile.swift `convertToBits`;
   ConvertPrecisionSheetController), and 32 Bits/Channel... opens it on To 32-bit float
   (PrecisionModeConversion.swift `convertToFloatPrecision`). Structure opens on Preserve Layers
-  when the core's plan allows it, which keeps the adjustment layers; the plan text lists them as
-  rendering differently ("adjustment evaluates typed f32 math instead of the byte LUT"). Apply
-  Conversion is enabled from the start; the beat clicks Prepare Preview first so the Converted
-  thumbnail shows. Prepare runs `compute` + `previewDelta` (`PrecisionModeConversion.prepare`),
+  when the core's plan allows it, which keeps the adjustment layers (into float Preserve is
+  forced). The plan text opens on this document's lines: Blocked: nothing, then Renders
+  differently, both layers ("adjustment evaluates typed f32 math instead of the byte LUT" into
+  16 bits; "applies its 32-bit float form in linear light" into float, with a document line on
+  compositing in linear light). Apply Conversion is enabled from the start, and with nothing
+  prepared it computes the conversion itself (`ConvertPrecisionSheetController.applyClicked`), so
+  Prepare Preview is optional: the 16-bit beat clicks it so the Converted thumbnail and its
+  measured difference show, and the 32-bit beat goes straight to Apply. Prepare runs `compute` +
+  `previewDelta` (`PrecisionModeConversion.prepare`), Apply alone `compute`, each one action
   behind one modal "Converting to 16 Bits/Channel" (or 32) panel revealed past
-  DocumentJobs.panelDelay (0.75 s): 1.1-2.1 s for this 2400 x 1600 photo with its two layers in
-  take 1 (2.2 s into 16 bits and 1.9 s into 32 over MCP), so a `wait {until: "idle"}` follows
-  the click.
+  DocumentJobs.panelDelay (0.75 s). Over MCP (2026-12-12) convert_precision took 2.4 s into 16
+  bits and 1.3 s into 32 for this 2400 x 1600 photo with its two layers (take 1's Prepare:
+  1.1-2.1 s), so a `wait {until: "idle"}` follows each click.
 - At 8 bits each adjustment layer's result is rounded to 256 levels before the next one runs:
   after -7 and +7 the histogram holds every ninth level only, and the pixels at 0 grow from
   1,227 / 4,394 / 13,187 (R, G, B) to 264,104 / 326,828 / 354,083. At 16 bits the same pair
@@ -50,15 +55,18 @@ The photo is chicago-sunset.jpg (Kevin Young on Unsplash, picsum 1067), 2400 x 1
 a tower at sunset, the horizon at about y 790, the sun's glow at about (1100, 640) and the
 sky's warm-to-teal gradient above it, where the 8-bit bands show as rings (strongest at about
 x 600-1800, y 100-700), and the towers below. Checked over MCP in a background instance of a
-renamed copy of the Release app, 2026-12-06: each add_adjustment_layer 0.35-0.7 s,
-convert_precision 2.2 s (16) and 1.9 s (32), arrange_layer 0.6 s, a visibility change 0.4-0.6 s.
-A 4522 x 3015 photo (rock-island.jpg) took 7.8 s to convert, and its JPEG grain dithered the
-bands into blotches; this sunset's bands are clean rings. Every beat's runs parsed in that
-instance (each with a bogus last step, so none started), and `wait {until}` resolved both eyes,
-both rows, `status-mode` and the canvas; the menus, the sheet's buttons and the eye clicks need
-a take. Show Clipping's menu step takes a `state` (DV-23: leave the item checked; when it
-already is, draw the step and perform nothing). The sheet is 420 x 635 pt (take 1's dialog
-log), inside the default 720 pt of content.
+renamed copy of the Release app, 2026-12-12: each add_adjustment_layer 0.4-0.5 s,
+convert_precision 2.4 s (16) and 1.3 s (32), arrange_layer 0.7 s, a visibility change 0.4-0.7 s
+(under the 0.75 s panel delay, so an eye click shows no panel), and the renders at each step
+matched the beats (rings at 8 bits, a smooth sky at 16, dark grey, white, the float composite
+whole at -7 EV view exposure, the original back). A 4522 x 3015 photo (rock-island.jpg) took
+7.8 s to convert, and its JPEG grain dithered the bands into blotches; this sunset's bands are
+clean rings. Every beat's runs parsed in that instance (each with a bogus last step, so none
+started), and `wait {until}` resolved both eyes, both rows, `status-mode` and the canvas at 8,
+16 and 32 bits; the menus, the sheet's buttons and the eye clicks need a take. Show Clipping's
+menu step takes a `state` (DV-23: leave the item checked; when it already is, draw the step and
+perform nothing). The sheet was 420 x 635 pt in take 1's dialog log, inside the default 720 pt
+of content.
 
 Canvas points are designed in the 2400 x 1600 photo's pixels and scaled to the photo given.
 """
@@ -76,8 +84,9 @@ CITY = (1450, 1250)    # the towers
 STATUS = {"id": "status-mode", "at": [1.0, 1.0]}
 # Beside the Convert Precision sheet (420 x 634 pt, centred over the window: about x 642-1278 and
 # y 64-1015 of the 1920 x 1080 frame), whose button row sits where the Caption preset does
-# (0, 410): a 440 px box centred at x 300, over the towers left of the sheet.
-SHEET_CAPTION = {"x": -660, "y": 300, "width": 440}
+# (0, 410): a 500 px box centred at x 300, over the towers left of the sheet (440 broke
+# "Image, Mode, 32 Bits/Channel." at its slash, 2026-12-12).
+SHEET_CAPTION = {"x": -660, "y": 300, "width": 500}
 
 
 def setup():
@@ -113,29 +122,35 @@ def card(stage, title, footer, words):
 SLOT = {"action": "wait", "until": "idle", "timeout": 15, "settle": 0}
 
 
-def convert(path, inside=()):
+def convert(path, inside=(), preview=True):
     """Image > Mode > <path>: the Convert Precision sheet (`inside`: steps once it is up),
-    Prepare Preview (its compute runs on the main thread, about 2 s here), then Apply
-    Conversion once Prepare's work is idle. The cues are the beat's words for the menu and
-    buttons."""
-    return [
-        {"cue": "Image, Mode", "lead": 0.3},
-        # The chip 40 px left of its default: take 1's "Image ▸ Mode ▸ 32 Bits/Channel…" chip
-        # reached the sheet's left edge and hid the first letter of its second line.
-        {"action": "menu", "path": ["Image", "Mode", path], "settle": 0.3, "chip": {"x": 56}},
-        {"action": "wait", "until": {"button": "Prepare Preview"}, "timeout": 10,
-         "expect": 0.5, "settle": 0.3},
-        *inside,
+    then, with `preview`, Prepare Preview (compute and the measured difference, about 2 s
+    here, behind one "Converting to N Bits/Channel" panel past 0.75 s), and Apply Conversion
+    once Prepare's work is idle. Without `preview` Apply Conversion computes the conversion
+    itself, behind the same one panel, so its idle wait expects the compute. The cues are the
+    beat's words for the menu and buttons."""
+    looked = [
         {"cue": "Prepare Preview", "lead": 0.3},
         SLOT,
         {"action": "click", "target": {"button": "Prepare Preview"}, "glide": 0.9,
          "settle": 0.2},
         {"action": "wait", "until": "idle", "timeout": 30, "expect": 2.5, "settle": 0.3},
+    ] if preview else []
+    return [
+        {"cue": "Image, Mode", "lead": 0.3},
+        # The chip 40 px left of its default: take 1's "Image ▸ Mode ▸ 32 Bits/Channel…" chip
+        # reached the sheet's left edge and hid the first letter of its second line.
+        {"action": "menu", "path": ["Image", "Mode", path], "settle": 0.3, "chip": {"x": 56}},
+        {"action": "wait", "until": {"button": "Apply Conversion"}, "timeout": 10,
+         "expect": 0.5, "settle": 0.3},
+        *inside,
+        *looked,
         {"cue": "Apply Conversion", "lead": 0.3},
         SLOT,
         {"action": "click", "target": {"button": "Apply Conversion"}, "glide": 0.8,
          "settle": 0.2},
-        {"action": "wait", "until": "idle", "timeout": 30, "expect": 1.0, "settle": 0.3},
+        {"action": "wait", "until": "idle", "timeout": 30, "expect": 1.0 if preview else 2.5,
+         "settle": 0.3},
     ]
 
 
@@ -186,9 +201,11 @@ def beats(width, height):
             "name": "16 Bits/Channel",
             "zoom": False,  # the sheet opens in this beat
             "caption": SHEET_CAPTION,
-            # Prepare Preview's compute takes about 2.2 s, so the line waits for it.
-            "say": "Image, Mode, 16 Bits/Channel. Preserve Layers keeps both. Prepare Preview, "
-                   "and when it's ready, Apply Conversion.",
+            # Apply Conversion works without a preview; Prepare Preview fills the Converted
+            # thumbnail first. Its compute takes about 2 s, which the words between the two
+            # buttons cover.
+            "say": "Image, Mode, 16 Bits/Channel. Preserve Layers keeps both. Prepare Preview is "
+                   "optional: it shows the result first. Then Apply Conversion.",
             "steps": convert("16 Bits/Channel…", inside=[
                 {"cue": "Preserve Layers", "lead": 0.3},
                 {"action": "move", "target": {"button": "Preserve Layers"}, "glide": 0.9,
@@ -261,14 +278,23 @@ def beats(width, height):
             "name": "32 Bits/Channel",
             "zoom": False,  # the sheet opens in this beat
             "caption": SHEET_CAPTION,
+            # No Prepare Preview this time: Apply Conversion computes the conversion itself.
+            # The line after the sheet closes is the next beat's, so its caption sits in the
+            # usual bar rather than in this beat's box beside the sheet (2026-12-12 retake).
+            "say": "Image, Mode, 32 Bits/Channel. This time, straight to Apply Conversion.",
+            "steps": convert("32 Bits/Channel…", preview=False),
+            "tail": 0.3,  # the next beat holds the result
+        },
+        {
+            "name": "Past white",
+            "zoom": False,
             # The canvas shows the float composite past white as white (the display's limit) and
             # Show Clipping's red stays, marking what is at or past 1.0, until the next beat turns
-            # it off, so the line says what that beat proves rather than "nothing clips" (take 3),
-            # in no more time.
-            "say": "Image, Mode, 32 Bits/Channel. Prepare Preview, and Apply Conversion. Float "
-                   "keeps everything past white.",
-            "steps": convert("32 Bits/Channel…") + [
-                {"action": "move", "target": STATUS, "glide": 1.1, "settle": 0.3},
+            # it off, so the line says what that beat proves rather than "nothing clips" (take 3).
+            # "Float" lands on the status bar, which now reads 32-bit float.
+            "say": "Float keeps everything past white.",
+            "steps": [
+                {"action": "move", "target": STATUS, "glide": 1.0, "settle": 0.2},
                 {"cue": "everything past white", "lead": 0.2},
                 {"action": "move", "target": {"canvas": at(GLOW)}, "glide": 1.2, "settle": 0.3},
             ],

@@ -21,10 +21,14 @@ default), Node (`warp-node`, "Row r, Column c", with " (moved)" once either valu
 X and Move Y (`warp-dx`, `warp-dy`, canvas pixels), Sampler, Reset Nodes, Remove Warp
 (`warp-clear`), Bake Warp, Cancel and Apply (`warp-apply`). The displaced lattice draws on the
 canvas while the sheet is up; the bend itself shows after Apply, one "Warp Layer" step. The field
-stays with the layer (`get_warp`), so the reopened sheet opens on its first moved node, and Remove
-Warp clears it. The core refuses a cell past its non-folding bound: on this layer (1025 x 1107 px
-after the fit) a centre Move Y of -150 keeps the sheet open with the range (-133.0 to 133.0), so
-the story types -100.
+stays with the layer (`get_warp`), so the reopened sheet opens on its first moved node ("Row 2,
+Column 2 (moved)", Move Y -100.0) with no pick, and Remove Warp clears it. Tab ends the field's
+edit, which saves the node, retitles it " (moved)" and redraws the lattice. The core refuses a
+cell past its non-folding bound: on this layer (1025 x 1107 px after the fit) a centre Move Y of
+-150 keeps the sheet open with the range (-133.0 to 133.0), so the story types -100. The sheet is
+centred over the window, which it dims, and covers the print's middle: of the grid only the top
+row and the right column show beside it, so no line names the grid (the presenter question is
+#135).
 
 The photo is typewriter-desk.jpg (Dustin Lee on Unsplash), 4000 x 2667: a top-down wooden desk
 with a typewriter, and an open notebook at the top right whose left page is a 587 x 957 px
@@ -39,9 +43,11 @@ bottom-right handle to 0.52 of the size (the top-left corner pinned), turn 25 de
 units outside the top-right corner, move the centre to the page's centre, then Command-drag each
 corner 50-62 units onto the page's (about 21-26 points on screen at the fitted zoom, near
 0.236). Checked over the MCP mirror in a background instance of a copy of the Release app,
-2026-12-06: `distort_layer` of the Pug layer to the page's corners (0.14 s) lands the photo on
-the page with a thin paper margin, and `warp_layer` with the centre node at dy -100 or -120
-(0.5 s) lifts the middle of the photo, the pug and the blanket's stripes curving up.
+2026-12-12: `distort_layer` of the Pug layer to the page's corners (0.16 s) lands the photo on
+the page with a thin paper margin (the layer then 1025 x 1107 at (2742, 55)); `warp_layer` with
+the centre node at dy -150 is refused ("its dy must be from -133.052 to 133.052"), and at -100
+(0.55 s) lifts the middle of the photo, the pug and the blanket's stripes curving up; `get_warp`
+reads the -100 back, and a clear leaves it null.
 """
 
 SIZE = 1000
@@ -54,7 +60,7 @@ MOVE_FROM, MOVE_TO = (799, 507), (1955, 366)   # the scaled box's centre to the 
 CORNERS = [(1920, 66), (2208, 200), (1990, 666), (1702, 532)]         # after the move
 AWAY = (2000, 1000)           # empty planks below the notebook: the pointer rests off the print
 # Just left of the page, on the planks: the warp beats' resting place, near enough the print
-# that the Apply beat's focus (centred on it) holds the whole print at 2.2x.
+# that the before-and-after beat's focus (centred on it) holds the whole print at 2.2x.
 BESIDE = (1640, 380)
 # Captions beside the Warp sheet (420 pt wide, centred: 645-1275 of the video's 1920 columns),
 # over the dimmed canvas on its left, as Sky Replacement's sheet beats do.
@@ -176,7 +182,7 @@ def beats(width, height):
             "name": "Warp a node",
             "zoom": False,  # the sheet opens over the window
             "caption": SHEET_CAPTION,
-            "say": "Now choose Layer, Warp. Pick the centre node, and type minus 100 in D Y, "
+            "say": "Now choose Layer, Warp. Pick the centre node, and type minus 100 in Move Y, "
                    "to move it up.",
             "steps": [
                 {"cue": "Layer, Warp", "lead": 0.3},
@@ -191,26 +197,41 @@ def beats(width, height):
                 {"action": "click", "target": {"id": "warp-dy"}, "glide": 0.6, "settle": 0.1},
                 {"action": "key", "keys": "cmd+a", "settle": 0.1},
                 {"action": "type", "text": "-100", "rate": 10, "settle": 0.2},
-                # Tab ends the edit (the sheet saves the node then); Return would press Apply.
+                # Tab ends the edit (the sheet saves the node and the pop-up reads "Row 2,
+                # Column 2 (moved)"); Return would press Apply.
                 {"action": "key", "keys": "tab", "settle": 0.8},
             ],
             "tail": 0.8,
         },
         {
             "name": "Apply the warp",
+            # The whole window: a focus zooms from its beat's start, so here it zoomed in on
+            # the print while the sheet was still up and left the Apply click out of frame
+            # (the 2026-12-12 re-take); the next beat's focus holds the bend instead.
+            "zoom": False,
+            "caption": SHEET_CAPTION,
+            "say": "Apply, and the photo bends around that node.",
+            "steps": [
+                {"cue": "Apply", "lead": 0.3},
+                {"action": "click", "target": {"id": "warp-apply"}, "glide": 0.6, "settle": 0.1},
+                {"action": "wait", "until": "idle", "timeout": 20, "expect": 0.6, "settle": 0.1},
+                {"action": "move", "target": {"canvas": at(*AWAY)}, "glide": 0.8,
+                 "settle": 1.2},
+            ],
+            "tail": 1.0,
+        },
+        {
+            "name": "Before and after",
             "zoom": False,  # the focus below holds the photo instead
             "focus": {"scale": 2.2, "beats": 1, "on": "moves"},
             "caption": SHEET_CAPTION,
             # A 100 px lift on a 1107 px layer is plain only side by side, so Undo and Redo
             # flip between the two (take 1 showed the bend once, after the sheet's dimming).
-            "say": "Apply, and the photo bends around that node. Undo and Redo show before "
-                   "and after.",
+            "say": "Undo and Redo show before and after.",
             "steps": [
-                {"cue": "Apply", "lead": 0.3},
-                {"action": "click", "target": {"id": "warp-apply"}, "glide": 0.6, "settle": 0.1},
-                {"action": "wait", "until": "idle", "timeout": 20, "expect": 0.6, "settle": 0.1},
+                # The focus centres on this move's rest, and the keys wait for its zoom.
                 {"action": "move", "target": {"canvas": at(*BESIDE)}, "glide": 0.8,
-                 "settle": 1.2},
+                 "settle": 0.4},
                 {"cue": "Undo and Redo", "lead": 0.2},
                 {"action": "key", "keys": "cmd+z", "settle": 1.8,
                  "chip": {"text": "⌘Z  ·  before the warp"}},
@@ -223,16 +244,20 @@ def beats(width, height):
             "name": "Still editable",
             "zoom": False,  # the sheet opens again
             "caption": SHEET_CAPTION,
-            "say": "The warp stays editable. Reopen it, and the node still reads minus 100. "
-                   "Remove Warp takes it off.",
+            "say": "The warp stays editable. Reopen it, and the sheet opens on the moved node, "
+                   "still at minus 100. Remove Warp takes it off.",
             "steps": [
                 {"cue": "Reopen it", "lead": 0.3},
                 {"action": "menu", "path": ["Layer", "Warp…"], "settle": 0.2},
                 {"action": "wait", "until": {"button": "Apply"}, "timeout": 10, "expect": 0.4,
                  "settle": 0.1},
-                {"action": "choose", "target": {"id": "warp-node"},
-                 "item": "Row 2, Column 2 (moved)", "glide": 0.7, "settle": 0.2},
+                # The sheet opens on "Row 2, Column 2 (moved)" by itself: point at the pop-up's
+                # arrows, clear of its title, with no pick.
+                {"cue": "the moved node", "lead": 0.3},
+                {"action": "move", "target": {"id": "warp-node", "at": [0.97, 0.5]},
+                 "glide": 0.6, "settle": 0.2},
                 # The field is right-aligned: rest on its empty left part, clear of -100.0.
+                {"cue": "still at minus 100", "lead": 0.3},
                 {"action": "move", "target": {"id": "warp-dy", "at": [0.12, 0.5]}, "glide": 0.5,
                  "settle": 0.4},
                 {"cue": "Remove Warp", "lead": 0.4},
@@ -282,7 +307,8 @@ STORY = {
         {
             "name": "A grid that bends",
             "say": "Warp bends a layer through a grid of nodes, and stays editable.",
-            "overlays": [card("warp", "LAYER ▸ WARP…", "NODES MOVE BY DX AND DY, IN CANVAS PIXELS",
+            "overlays": [card("warp", "LAYER ▸ WARP…",
+                              "MOVE X AND MOVE Y SHIFT A NODE, IN CANVAS PIXELS",
                               ["grid of nodes", "stays editable"])],
             "tail": 1.2,  # the bent grid and the kept field hold for a moment
         },

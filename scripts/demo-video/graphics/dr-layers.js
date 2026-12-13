@@ -4,9 +4,11 @@
 //            takes the three circles; a group row wraps them, and its chevron folds them away.
 //   align  — with the three circle rows selected, Align Vertical Centers puts the circles on
 //            one line, then Distribute Horizontal Spacing makes the gaps equal.
-//   filter — the kind pop-up turns to Shape and the circles' rows are listed from inside the
-//            folded group; "red" typed in the name field leaves one row; the poster never
-//            changes.
+//   filter — the filter bar's two rows (the name field over the Kind and Label pop-ups); the
+//            kind pop-up turns to Shape and the circles' rows are listed from inside the
+//            folded group; "red" typed in the name field leaves one row; the count says how
+//            many layers are listed and, on its second line, names the selected title the
+//            filter hides ("editing MATCH DAY"); the poster never changes.
 // `marks` (the builder's `mark_words`) gives the clip fractions where each step starts: stack
 // three (the rows, the selection, the group), align two, filter three (kind, name, unchanged).
 export const meta = { name: "Doctored Layers Panel", durationInFrames: 270 };
@@ -187,15 +189,18 @@ function filterStage(T, ease, frame) {
     const typed = Math.floor(interpolate(frame, [mName * T, (mName + 0.08) * T], [0, 3], { clamp: true }));
     const spots = {};
     CIRCLES.forEach(([name, , x]) => { spots[name] = [name === "Yellow" ? YELLOW_X : x, ALIGNED_Y, 1]; });
+    // The title is the selected (active) layer, as in the app beats: once a filter hides its
+    // row, the count's second line names it.
     const rows = [
-      mk(ROW.title, { slot: 0, opacity: 1 - k }),
-      mk(ROW.group, { slot: 1, opacity: 1 - k, chevron: 1, selected: 1 }),
+      mk(ROW.title, { slot: 0, opacity: 1 - k, selected: 1 }),
+      mk(ROW.group, { slot: 1, opacity: 1 - k, chevron: 1 }),
       mk(ROW.back, { slot: 2, opacity: 1 - k }),
       mk(ROW.Teal, { slot: 0, depth: 1, opacity: k * (1 - n) }),
       mk(ROW.Yellow, { slot: 1, depth: 1, opacity: k * (1 - n) }),
       mk(ROW.Red, { slot: lerp(2, 0, n), depth: 1, opacity: k }),
     ];
-    const count = n > 0.5 ? "Filtered 1 of 5" : k > 0.5 ? "Filtered 3 of 5" : "5 layers";
+    const count = n > 0.5 ? "Filtered 1 of 5\nediting MATCH DAY"
+      : k > 0.5 ? "Filtered 3 of 5\nediting MATCH DAY" : "5 layers";
     return { spots, title: 1, rows, count, header: "filter", kind: k > 0.5 ? "Shape" : "All Kinds",
              kindLit: ease(mKind - 0.02, mKind) * (1 - ease(mKind + 0.12, mKind + 0.16)),
              query: "red".slice(0, typed), same: ease(mSame, mSame + 0.05) };
@@ -217,7 +222,12 @@ export function render(frame, props, ctx) {
   const pw = 0.58 * w, ph = pw * 0.75, px = gx, py = gy + (h - ph) / 2;
   const s = pw / POSTER[0];
   const qx = gx + pw + 0.04 * w, qw = w - pw - 0.04 * w;
-  const barH = 0.09 * h, rowH = 0.13 * h, top = gy + 0.02 * h + barH + 0.03 * h;
+  // The filter bar is two rows (the name field, then the two pop-ups), so its rows start lower.
+  const barH = 0.09 * h, rowH = 0.13 * h, barGap = 8 * u, bars = st.header === "filter" ? 2 : 1;
+  const top = gy + 0.02 * h + bars * barH + (bars - 1) * barGap + 0.03 * h;
+  // The count is one line, or two while a filter hides the selected layer's row.
+  const countLines = String(st.count).split("\n");
+  const rowsEnd = gy + h - (countLines.length > 1 ? 56 : 34) * u;
 
   let bar = "";
   if (st.header === "tabs") {
@@ -228,19 +238,25 @@ export function render(frame, props, ctx) {
     bar = chip(qx, gy + 0.02 * h, cw, barH, u, "ALIGN", st.lit[0])
       + chip(qx + cw + 12 * u, gy + 0.02 * h, cw, barH, u, "DISTRIBUTE", st.lit[1]);
   } else {
-    const fw = qw * 0.56, kw = qw - fw - 10 * u, fy = gy + 0.02 * h;
+    const fy = gy + 0.02 * h, py2 = fy + barH + barGap, cw = (qw - barGap) / 2;
     const text = st.query || "Filter by name";
-    bar = `<rect x="${qx}" y="${fy}" width="${fw}" height="${barH}" rx="${barH / 2}" fill="#26302C"
+    bar = `<rect x="${qx}" y="${fy}" width="${qw}" height="${barH}" rx="${barH / 2}" fill="#26302C"
         stroke="${PAPER}" stroke-opacity="${st.query ? 0.6 : 0.25}" stroke-width="${1.2 * u}"/>
       ${sans(qx + barH * 0.5, fy + barH * 0.68, text, barH * 0.48, PAPER, st.query ? 1 : 0.45, 500)}
-      ${chip(qx + fw + 10 * u, fy, kw, barH, u, st.kind, st.kindLit)}`;
+      ${chip(qx, py2, cw, barH, u, st.kind, st.kindLit)}
+      ${chip(qx + cw + barGap, py2, cw, barH, u, "All Labels", 0)}`;
   }
   let rows = "";
   st.rows.forEach((r) => { rows += row(qx, top, qw, rowH, u, r); });
+  let count = "";
+  countLines.forEach((line, i) => {
+    const y = gy + h - (14 + 22 * (countLines.length - 1 - i)) * u;
+    count += mono(qx + qw - 6 * u, y, line, 15 * u, PAPER, 0.6, "end");
+  });
   const panel = `<rect x="${qx - 6 * u}" y="${gy}" width="${qw + 12 * u}" height="${h}" rx="${10 * u}" fill="#18221E"/>
     ${bar}
     <g clip-path="url(#dr-ly-rows)">${rows}</g>
-    ${mono(qx + qw - 6 * u, gy + h - 14 * u, st.count, 15 * u, PAPER, 0.6, "end")}`;
+    ${count}`;
 
   let over = "";
   const cy = py + (ALIGNED_Y + D / 2) * s;
@@ -272,7 +288,7 @@ export function render(frame, props, ctx) {
   return svg(ctx, `
     <g opacity="${fadeIn * fadeOut}">
       <defs><clipPath id="dr-ly-rows"><rect x="${qx - 6 * u}" y="${top}" width="${qw + 12 * u}"
-        height="${gy + h - 34 * u - top}"/></clipPath></defs>
+        height="${rowsEnd - top}"/></clipPath></defs>
       <rect x="${x0}" y="${y0}" width="${boxW}" height="${boxH}" rx="${18 * u}" fill="${INK}" opacity="0.94"/>
       <rect x="${x0}" y="${y0}" width="${boxW}" height="${boxH}" rx="${18 * u}" fill="none" stroke="${PAPER}"
             stroke-opacity="0.16" stroke-width="${1.5 * u}"/>

@@ -8,8 +8,10 @@
 //             commits: the handles go and the session becomes one undo step. `marks` gives the
 //             clip fractions of the first pull and of Return.
 //   warp    — Layer ▸ Warp's three by three grid of nodes over the print: the centre node moves
-//             up and the plaid bends around it, the edges staying put; then the field is kept
-//             with the layer. `marks` gives the clip fractions of the node and of the keeping.
+//             up and the plaid bends around it, the edges staying put, while the sheet's words
+//             beside it count its Move Y down to -100 and mark it (MOVED); then the field is
+//             kept with the layer. `marks` gives the clip fractions of the node and of the
+//             keeping.
 // The print is drawn through each stage's own map (affine, four corners, displacement), so the
 // plaid's lines bend exactly as the box or the grid says.
 export const meta = { name: "Doctored transform", durationInFrames: 270 };
@@ -236,9 +238,9 @@ function warpStage(frame, ctx, u, gx, gy, w, h, props) {
             opacity="${pick}"/>
     <g opacity="${pick}">
       ${mono(tx, gy + 0.2 * h, "NODE", 16 * u, BRASS)}
-      ${mono(tx, gy + 0.2 * h + 34 * u, "ROW 2, COLUMN 2", 22 * u, PAPER)}
-      ${mono(tx, gy + 0.2 * h + 92 * u, "dx   0", 22 * u, PAPER, 0.7)}
-      ${mono(tx, gy + 0.2 * h + 126 * u, `dy   ${lift > 0 ? "-" + Math.round(100 * lift) : "0"}`, 22 * u, BRASS)}
+      ${mono(tx, gy + 0.2 * h + 34 * u, `ROW 2, COLUMN 2${lift > 0 ? " (MOVED)" : ""}`, 22 * u, PAPER)}
+      ${mono(tx, gy + 0.2 * h + 92 * u, "MOVE X   0", 22 * u, PAPER, 0.7)}
+      ${mono(tx, gy + 0.2 * h + 126 * u, `MOVE Y   ${lift > 0 ? "-" + Math.round(100 * lift) : "0"}`, 22 * u, BRASS)}
     </g>
     <g opacity="${kept}">
       ${mono(tx, gy + 0.68 * h, "KEPT WITH THE LAYER", 16 * u, BRASS)}

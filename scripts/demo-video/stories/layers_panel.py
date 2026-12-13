@@ -34,8 +34,13 @@ EditorViewController+Groups.swift, +Arrange.swift, +Locks.swift, +ToolOptions.sw
 - The filter bar under Fill: a name field ("Filter by name") over a kind pop-up (All Kinds,
   Raster, Adjustment, Text, Shape, Fill, Group, Embedded) and a label pop-up. A filter never
   changes the document: while one is active the panel lists every match, a closed group's
-  children included, and the count reads "Filtered N of M" (layers; matching group rows and
-  the active layer, when the filter hides its row, on a second line).
+  children included, and the count at the footer's right reads "Filtered N of M" (layers;
+  matching group rows and the active layer, when the filter hides its row, on a second line).
+  The title stays the active layer through both filter beats, so the count reads "Filtered 3
+  of 5" then "Filtered 1 of 5", each over "editing MATCH DAY" (`updateLayerCount`): the blend
+  mode, Opacity and the Layer menu still act on the hidden title. The count has no identifier,
+  so the last beat rests the pointer on the top edge of the status bar's tool segment under
+  it (`{"id": "status-tool", "at": [0.6, 0]}`), which takes no click and has no tooltip.
 
 Four targets this story names came with it (DV-22): `{"disclosure": name}`, the chevron of
 the group row with that name, and the ids `layers.group` (the footer's New Group button),
@@ -44,11 +49,17 @@ the group row with that name, and the ids `layers.group` (the footer's New Group
 The photo is foggy-goal.jpg (Glen Carrie on Unsplash, picsum 886), 3264 x 2448: a football goal
 at x 1360-1910, y 1510-1845 on a yellow-brown pitch, under thick grey fog that fills the picture
 above y 1450, where the circles and the title sit. Checked over MCP in a background instance of
-a renamed copy of the Release app (2026-12-06): the setup takes about 1 s (the title 0.45 s; it
-lands at x 896-2296, y 238-418); align_layers vertical_center puts the three circles at y
-730-1170 (0.13 s), distribute_layers horizontal moves Yellow from x 1020 to 1400 (0.07 s),
-group_layers groups the circles (0.07 s), each opacity write on the group re-composites in
-0.09-0.14 s, and move_layers on the position-locked title is refused by name.
+a renamed copy of the Release app (2026-12-12): the setup takes about 1 s (the title lands at
+x 896-2296, y 238-418); align_layers vertical_center puts the three circles at y 730-1170,
+distribute_layers horizontal moves Yellow from x 1020 to 1400, and group_layers names the
+group Group 1 (the three 0.35 s together); an opacity write on the group re-composites in
+0.11 s, move_layers on the position-locked title is refused by name, and find_layers lists
+the three circles for kind shape and Red alone for "red". Every run parses (each with a bogus
+last step), and wait {until} resolved every Layers target, `{"disclosure": "Group 1"}` and
+`status-tool`. In that background window the panel's controls are 304 pt wide: the Opacity
+and Fill sliders 177 pt, the name field 280 pt over two 138 pt pop-ups. In a 1280 x 720 content
+the name field sits about 172-194 pt from the top, the first row's kind line at 259, the
+footer and its count at 663-689 and the status bar's top edge at 701.
 """
 
 PHOTO_SIZE = (3264, 2448)
@@ -184,8 +195,8 @@ def beats(width, height):
                 {"action": "move", "target": {"slider": "OPACITY"}, "glide": 1.0,
                  "settle": 0.1},
                 {"cue": "fades", "lead": 0.3},
-                # 1.0 -> 0.45: about 80 pt of the slider; each tick re-composites the
-                # 3264 x 2448 poster in about 0.1 s (an MCP opacity write measured 0.09-0.14 s).
+                # 1.0 -> 0.45: about 90 pt of the 177 pt slider; each tick re-composites the
+                # 3264 x 2448 poster in about 0.1 s (an MCP opacity write measured 0.11 s).
                 {"action": "slide", "target": {"slider": "OPACITY"}, "value": 0.45,
                  "seconds": 1.2, "settle": 0.3},
                 {"action": "move", "target": {"canvas": rest}, "glide": 1.0, "settle": 0.3},
@@ -235,8 +246,16 @@ def beats(width, height):
         {
             "name": "Filter by kind",
             "zoom": False,  # the focus below holds the panel instead
-            # The panel's 11 pt pop-ups and 10 pt count line are small at 1080p.
-            "focus": {"scale": 1.6, "beats": 2, "on": "moves"},
+            # The panel's 11 pt pop-ups and 10 pt count line are small at 1080p. One focus
+            # holds both filter beats: its rests run from the name field (about 172 pt from
+            # the content's top) to the status bar under the count (701), so 1.3 (554 pt of
+            # the 720) keeps the filter bar, the rows and the count's two lines in frame.
+            "focus": {"scale": 1.3, "beats": 2, "on": "moves"},
+            # Inside that focus the footer's count sits at about y 975-1025 of the frame, and
+            # the default bar (910-990, out to x 1740) hid its first letters (the take of
+            # 2026-12-12): both filter beats lift the captions over the empty panel below the
+            # rows and the canvas's pitch.
+            "caption": {"y": 340},
             "say": "In the filter bar, choose Shape: only the circles are listed, even from "
                    "the folded group.",
             "steps": [
@@ -254,7 +273,12 @@ def beats(width, height):
         {
             "name": "Filter by name",
             "zoom": False,
-            "say": "Type a name to narrow it further. The document itself doesn't change.",
+            "caption": {"y": 340},  # above the count, as in "Filter by kind"
+            # The explainer's filter card says a filter never changes the document; this line
+            # names what the count's second line says instead (the take of 2026-12-07 kept
+            # the count out of its focus and said "The document itself doesn't change.").
+            "say": "Type a name to narrow it further. The count below still names the layer "
+                   "you're editing.",
             "steps": [
                 {"cue": "Type a name", "lead": 0.3},
                 {"action": "move", "target": {"id": "layers.filter.name"}, "glide": 0.8,
@@ -263,8 +287,12 @@ def beats(width, height):
                 {"action": "type", "text": "red", "rate": 6, "settle": 0.3},
                 # Rest on the one row left, inside the panel the focus holds: a rest on the
                 # canvas would pull the focus's centre off the panel ("on": "moves").
-                {"cue": "doesn't change", "lead": 0.3},
                 {"action": "move", "target": {"row": "Red"}, "glide": 0.8, "settle": 0.3},
+                # Then just under "Filtered 1 of 5 / editing MATCH DAY": the top edge of the
+                # status bar's tool segment, below the count's right-aligned lines.
+                {"cue": "The count below", "lead": 0.3},
+                {"action": "move", "target": {"id": "status-tool", "at": [0.6, 0]},
+                 "glide": 0.9, "settle": 0.3},
             ],
             "tail": 1.8,
         },
@@ -278,9 +306,9 @@ STORY = {
               "layers-select-and-align"],
     "photo": "foggy-goal.jpg",
     "captions": True,
-    # A 16 GB Mac's automatic working limit. At the 2 GiB test pin take 1's crash recovery
-    # refused this document after New Group (it estimated 2.28 GB to reopen) and put the
-    # Recovery window over the canvas mid-beat.
+    # A 16 GB Mac's automatic working limit. The 2 GiB test pin would do now: crash recovery
+    # estimates this grouped poster at about 160 MB to reopen and keeps it protected, and a
+    # failed checkpoint no longer opens the Recovery window (take 1 of 2026-12-07 met both).
     "working_limit_gib": 8,
     # The lock beat's refusal is an NSAlert the run answers itself (DV-21).
     "alerts": "show",
@@ -323,7 +351,8 @@ STORY = {
                        "vertical centers and evens out their spacing. New Group wraps them in "
                        "a group that folds to one row and fades with one Opacity slider. "
                        "Layer ▸ Lock ▸ Position keeps the title in place, and the filter bar "
-                       "narrows the list by kind or by name without changing the document."
+                       "narrows the list by kind or by name without changing the document, "
+                       "while the count still names the layer being edited."
                        "\n\nPhoto: Glen Carrie on Unsplash.",
         "tags": ["Doctored", "photo editing", "layers panel", "layer groups", "align layers",
                  "distribute", "layer lock", "layer filter", "macOS"],

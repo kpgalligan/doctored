@@ -19,17 +19,21 @@ blend); the app beats then do each in Doctored through the demo driver, over thr
    canvas to hold them, one undo step ("Auto-Align Layers"). Layer > Merge Layers to HDR...
    (EditorViewController+MergeHDR.swift, MergeHDRSheetController) is a modal card, centred over
    the recorded window by the driver (DV-18): a row per frame with its EV field
-   (merge-hdr-ev-<n>) and "EV, estimated from the pixels", then "Align the frames to the middle
-   exposure" (merge-hdr-align, on) and "Remove ghosts ..." (merge-hdr-deghost, off), Cancel and
-   Merge (merge-hdr-merge). The merge opens a NEW 32-bit float document (`openMergedHDR`) and
-   leaves the source untouched: no history step there.
+   (merge-hdr-ev-<n>), each EV less the middle exposure's (-2.00, 0.00 and +2.00 here), and
+   "EV, estimated from the pixels", then "Align the frames to the middle exposure"
+   (merge-hdr-align, on), the muted "With Align on, the EVs are estimated again on the aligned
+   frames." (merge-hdr-estimate-note), "Remove ghosts ..." (merge-hdr-deghost, off), Cancel and
+   Merge (merge-hdr-merge). The merge opens a NEW 32-bit float document titled "<source> HDR"
+   ("brackets-courtyard HDR", one layer "Merged HDR"; `openMergedHDR`) and leaves the source
+   untouched: no history step there.
 2. The merge (`"document": "new"`, DV-22): View > 32-bit Exposure...
    (ViewExposureSheetController, a modal card): an Exposure field (view-exposure-stops, -20...20
    stops), a slider (view-exposure-slider, -8...8 stops on 260 pt, 16.25 pt a stop), Reset,
-   Cancel and Done (view-exposure-done). It previews live and changes only how the window draws
-   the samples. During a take the card sits inside the window's content at its top-right corner
-   (DV-18), and a canvas point under a modal card is refused (take 1), so each beat presses Done
-   (which keeps the exposure) before it points at the picture, and the second reopens the card.
+   Cancel and Done (view-exposure-done). It changes only how the window draws the samples, and
+   the canvas follows a slider drag. During a take the card sits inside the window's content at
+   its top-right corner (DV-18), clear of the floodlit wall and the garden, so both exposure
+   beats run on one opening of the card: a canvas point is refused only where the card covers
+   it. Done (which keeps the exposure) closes it before the panorama beat prepares its window.
 3. The panorama (`"document": "panorama-fjord.doctored"`, the story's `open`; made by
    `make_panorama`): Load Files into Stack of photos/panorama-fjord/ "Fjord left.jpg" and "Fjord
    right.jpg", 1860 x 1880 crops of fjord-cliff.jpg (resized to 3000 x 2000) at (0, 40) and
@@ -40,22 +44,27 @@ blend); the app beats then do each in Doctored through the demo driver, over thr
    (auto-blend-seamless, on), Align first (auto-blend-align, off), Content-Aware Fill Transparent
    Areas (auto-blend-fill, off), Cancel and Apply (auto-blend-apply). Apply aligns, grows the
    canvas, gives each layer a mask, matches their tones across the seam and adds the filled
-   picture as a third layer, one undo step ("Auto-Blend Layers").
+   picture as a third layer on top, "Panorama", which becomes the active layer, one undo step
+   ("Auto-Blend Layers").
 
-Checked over MCP in a background instance of a renamed copy of the Release app (2026-12-06):
-each RAW development of the 48 MP DNG took 3.1-5.7 s (8 GiB limit); auto_align_layers on the
-brackets 2.6 s (two homographies: the 0 EV frame (28, -20) px, the +2 EV frame (71, -54) px and
-0.6 degrees), canvas 2300 x 1725 -> 2371 x 1779, the double image gone; merge_layers_to_hdr on the
-aligned stack 1.1 s with Align off, EVs estimated 0, 2.00 and 4.00, a 2371 x 1779 rgba32_float
-document titled "Image"; rendered at exposure -2 the floodlit bricks keep their texture. The
-same merge of the UNALIGNED stack with Align on took 3.5 s and estimated 0, 1.59 and 3.24 (the
-estimate runs before the alignment), which is why the story aligns first. auto_blend_layers
-panorama with Align first: 1.8 s (seamless) and 4.5 s with the fill; the canvas 1860 x 1880 ->
-3000 x 1921, the seam's brightness step gone (gains 1.09 left, 0.90 right), and the 40 px
-transparent strips at the top right and bottom left filled.
+Checked over MCP in a background instance of a renamed copy of the Release app (2026-12-06,
+again 2026-12-12): each RAW development of the 48 MP DNG took 3.1-5.7 s (8 GiB limit);
+auto_align_layers on the brackets 2.8 s (two homographies: the 0 EV frame (28, -20) px, the
++2 EV frame (71, -54) px and 0.6 degrees), canvas 2300 x 1725 -> 2371 x 1779, the double image
+gone; merge_layers_to_hdr on the aligned stack 1.1 s with Align off, EVs estimated 0, 2.00 and
+4.00 from the first frame, which the card shows as -2.00, 0.00 and +2.00 around the middle one,
+a 2371 x 1779 rgba32_float document titled "brackets-courtyard HDR"; rendered at exposure -2
+the floodlit bricks keep their texture, and at +2 the garden is lit. With Align on, the merge
+estimates the EVs again on the aligned frames; the story aligns first to show Auto-Align, and
+then turns Align off because the frames already line up. auto_blend_layers panorama with Align
+first and the fill: 5.7 s; the canvas 1860 x 1880 -> 3000 x 1921, the seam's brightness step
+gone (gains 1.09 left, 0.90 right), the 40 px transparent strips at the top right and bottom
+left filled with rock and sky texture (the 2026-12-06 take's bottom strip was vertical
+streaks), and "Panorama" the active layer.
 
 Every beat's runs parse in a background demo-driver instance (each with a bogus last step), and
-`wait until` resolved the Layers rows, the eye and, after the blend, the mask thumbnail. A
+`wait until` resolved the Layers rows, the canvas points and, after the blend, the mask
+thumbnail and the Panorama row (2026-12-12). A
 beat's `document` (DV-22): "new" runs it and the later beats on the document the previous beat
 opened (the merge), and a name from the story's `open` on that prepared document, opened behind
 the first before the recording (its `make` makes it when missing); each gets its view and
@@ -77,7 +86,7 @@ FRAMES = ["Fjord left", "Fjord right"]
 
 GHOST = (820, 690)        # the inflatable figure's face, doubled before the align
 ALIGNED = (820, 744)      # the same face once the canvas has grown 54 px upward
-WALL = (1250, 470)        # the floodlit bricks under the lamp, in the merged document
+WALL = (1250, 470)        # the floodlit bricks under the lamp, left of the exposure card
 GARDEN = (400, 1260)      # the garden in the shadows, left, clear of the caption bar
 SEAM = (1520, 640)        # the sky and the far shore across the panorama's overlap
 
@@ -185,11 +194,17 @@ def beats(width, height):
         {
             "name": "The exposures",
             "zoom": False,  # inside the card
+            # The fields read each EV less the middle exposure's, -2.00, 0.00 and +2.00, and
+            # the pointer runs down them. Spoken, the three numbers took the beat past 9 s and
+            # the video past 110 s.
             "say": "Each EV is estimated from the pixels. They're aligned, so turn Align off, "
                    "and merge.",
             "steps": [
                 {"cue": "Each EV", "lead": 0.3},
-                {"action": "move", "target": {"id": "merge-hdr-ev-2"}, "glide": 0.8,
+                {"action": "move", "target": {"id": "merge-hdr-ev-0"}, "glide": 0.7,
+                 "settle": 0.1},
+                {"cue": "from the pixels", "lead": 0.3},
+                {"action": "move", "target": {"id": "merge-hdr-ev-2"}, "glide": 0.7,
                  "settle": 0.2},
                 {"cue": "turn Align off", "lead": 0.3},
                 {"action": "click", "target": {"id": "merge-hdr-align"}, "state": False,
@@ -211,7 +226,7 @@ def beats(width, height):
         {
             "name": "Exposure down",
             "document": "new",  # the merge's own window (DV-22)
-            "zoom": False,  # the card over the window
+            "zoom": False,  # the card in the window's top-right corner
             "say": "A new 32-bit document. In View, 32-bit Exposure, two stops down, the wall "
                    "keeps its bricks.",
             "steps": [
@@ -221,16 +236,12 @@ def beats(width, height):
                 {"action": "wait", "until": {"id": "view-exposure-slider"}, "timeout": 10,
                  "expect": 0.4, "settle": 0.2},
                 {"cue": "two stops", "lead": 0.3},
-                # -2.5 from 0 is about 41 pt of knob travel at 16.25 pt a stop.
-                # The preview lands only once the drag ends (take 3: about 0.4 s after), so the
-                # settle shows it around the card before Done.
-                {"action": "slide", "target": {"id": "view-exposure-slider"}, "value": -2.5,
-                 "seconds": 1.0, "glide": 0.7, "settle": 0.8},
-                # The card sits in the window's top-right corner, and a canvas point under a
-                # modal card is refused (DV-22): Done keeps the exposure and shows the whole
-                # picture.
-                {"action": "click", "target": {"id": "view-exposure-done"}, "glide": 0.6,
-                 "settle": 0.3},
+                # -2 from 0 is about 33 pt of knob travel at 16.25 pt a stop, and the canvas
+                # follows the drag.
+                {"action": "slide", "target": {"id": "view-exposure-slider"}, "value": -2.0,
+                 "seconds": 1.0, "glide": 0.7, "settle": 0.5},
+                # The card sits in the window's top-right corner (DV-18), and the wall is left
+                # of it: a canvas point is refused only under the card, so the card stays up.
                 {"cue": "the wall", "lead": 0.2},
                 {"action": "move", "target": {"canvas": list(WALL)}, "glide": 0.8,
                  "settle": 0.3},
@@ -239,24 +250,22 @@ def beats(width, height):
         },
         {
             "name": "Exposure up",
-            "zoom": False,
-            "say": "Open it again: two stops up, the garden comes out of the dark.",
+            "zoom": False,  # the same card, then the whole picture
+            "say": "At plus two, the garden comes out of the dark.",
             "steps": [
-                {"cue": "Open it again", "lead": 0.3},
-                {"action": "menu", "path": ["View", "32-bit Exposure…"], "settle": 0.2},
-                {"action": "wait", "until": {"id": "view-exposure-slider"}, "timeout": 10,
-                 "expect": 0.4, "settle": 0.2},
-                {"cue": "two stops up", "lead": 0.3},
-                # From -2.5 to +2: about 73 pt. The garden is left of the card.
+                {"cue": "At plus two", "lead": 0.3},
+                # From -2 to +2: about 65 pt. The garden is at the window's lower left.
                 {"action": "slide", "target": {"id": "view-exposure-slider"}, "value": 2.0,
-                 "seconds": 1.0, "glide": 0.7, "settle": 0.8},
-                {"action": "click", "target": {"id": "view-exposure-done"}, "glide": 0.6,
-                 "settle": 0.3},
+                 "seconds": 1.0, "glide": 0.7, "settle": 0.4},
                 {"cue": "the garden", "lead": 0.2},
                 {"action": "move", "target": {"canvas": list(GARDEN)}, "glide": 0.8,
                  "settle": 0.4},
+                # Done keeps the exposure; the card must close before the panorama beat
+                # prepares its own window.
+                {"action": "click", "target": {"id": "view-exposure-done"}, "glide": 0.7,
+                 "settle": 0.3},
             ],
-            "tail": 1.4,
+            "tail": 1.0,
         },
         {
             "name": "Auto-Blend Layers",
@@ -291,8 +300,8 @@ def beats(width, height):
                 {"cue": "Apply", "lead": 0.2},
                 {"action": "click", "target": {"id": "auto-blend-apply"}, "glide": 0.6,
                  "settle": 0.2},
-                # About 4.5 s for the align, the seams and the fill (MCP, 3000 x 1921).
-                {"action": "wait", "until": "idle", "timeout": 60, "expect": 5.0, "settle": 0.2,
+                # About 5.7 s for the align, the seams and the fill (MCP, 3000 x 1921).
+                {"action": "wait", "until": "idle", "timeout": 60, "expect": 6.0, "settle": 0.2,
                  "cut": {"keep": 1.5, "chip": ["SHORTENED", "Blending took {seconds:.0f} s"]}},
                 # The canvas grew from 1860 x 1880 to 3000 x 1921: fit it to the window.
                 # The beat is longer than its line, so its end is this settle's: hold the
@@ -306,6 +315,9 @@ def beats(width, height):
             "zoom": False,  # keep the whole panorama in the picture
             "say": "One panorama: each frame has a mask, and the seam is gone.",
             "steps": [
+                # The filled picture is the new layer on top, "Panorama", and it is active.
+                {"cue": "One panorama", "lead": 0.3},
+                {"action": "move", "target": {"row": "Panorama"}, "glide": 0.8, "settle": 0.1},
                 {"cue": "each frame has a mask", "lead": 0.3},
                 {"action": "move", "target": {"mask": FRAMES[1]}, "glide": 0.9, "settle": 0.3},
                 {"cue": "the seam", "lead": 0.3},

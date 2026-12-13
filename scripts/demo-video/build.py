@@ -664,12 +664,15 @@ def record(story, beats, photo, work, idle, attempts):
         result = None
         for attempt in range(1, attempts + 1):
             # A story whose sheet remembers its last options in a session static (Duotone's
-            # lastOptions) retakes on a fresh launch: `"relaunch": True`.
+            # lastOptions) retakes on a fresh launch: `"relaunch": True`. The copy's preferences
+            # domain is cleared too, as before the first attempt, so a tool option the last
+            # attempt changed through the UI (Remove after each stroke) starts at its default.
             if attempt > 1 and story.get("relaunch"):
                 if term is not None:
                     term.stop()
                 stop_app(app, socket)
                 app = None
+                subprocess.run(["defaults", "delete", take.DEMO_BUNDLE_ID], capture_output=True)
                 app, client, socket = launch()
             # A story's terminal (DV-25): Claude Code starts and is pre-rolled now, out of
             # sight, and its window shows once the Mac is idle, before the take's own window
@@ -693,6 +696,10 @@ def record(story, beats, photo, work, idle, attempts):
                 log(f"unsaved session left its recovery copy: {seeded.get('recovery_id', '?')}")
             wait_for_idle(idle, watch)
             exports = take.exports_folder(folder)
+            # The driver's posted events do not count as input, so a take that ends 30 minutes
+            # after the person's last touch had the display sleep (and the screen lock) under
+            # it (the develop-local retake, 2026-12-12): keep the display awake while it records.
+            awake = subprocess.Popen(["caffeinate", "-d", "-w", str(os.getpid())])
             try:
                 if term is not None:
                     term.show()
@@ -702,6 +709,7 @@ def record(story, beats, photo, work, idle, attempts):
                                      folders=panel_folders(beats, folder, exports), term=term,
                                      own_pids={app.pid})
             finally:
+                awake.terminate()
                 # Claude Code goes before the app can: a tool call to a quit instance would
                 # make the helper open the copy again.
                 if term is not None:

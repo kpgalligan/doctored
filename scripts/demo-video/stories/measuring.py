@@ -1,12 +1,14 @@
 """Rulers, Guides and Measuring: the rulers, a guide dragged out of the top ruler onto a tilted
-horizon, the Ruler tool measuring that horizon and Straighten Layer levelling it on the guide,
-then the Info tab's pointer readout and three Color Samplers. A short quick tip (issue #90).
+horizon, the Ruler tool measuring that horizon and Straighten Layer, with Crop ticked, levelling
+it on the guide and cropping the picture, then the Info tab's pointer readout and three Color
+Samplers. A short quick tip (issue #90).
 
 No explainer graphic: every reading is on screen, in the options bar or the Info tab.
 
 The rulers are on by default (`ViewToolOptions.rulers`), so the take opens with them; View ▸
 Rulers (⌘R, EditorViewController.toggleRulers) hides and shows them, an app-wide view
-preference with no undo step. A press in the top strip (RulerView.mouseDown, `onDragOut`)
+preference with no undo step, and the picture stays where it is on screen while the strips
+come and go (`keepingCanvasInPlace`). A press in the top strip (RulerView.mouseDown, `onDragOut`)
 starts a horizontal guide that follows the pointer onto the canvas (GuideDragSession, snapping
 8 screen points to the canvas edges and centre) and lands at the release: one "New Guide" step.
 The strips carry `rulers.horizontal`, `rulers.vertical` and `rulers.corner` (DV-23), so the
@@ -16,53 +18,67 @@ Tools ▸ Ruler Tool (the Eyedropper's I slot; Tools menu items are "<name> Tool
 with a drag on the canvas (ImageCanvasView+Ruler.swift): view state, no undo step. The options
 bar (EditorViewController+Ruler.rulerClusters) reads X and Y of its start, W and H the signed run,
 A the angle (counter-clockwise, y up, so a line falling to the right reads negative) and L the
-length, ids `ruler.<x|y|w|h|a|l>`; then Straighten Layer and Clear (`ruler.straighten`,
-`ruler.clear`: OptionButtonControls, not NSButtons, so a `{"button"}` target misses them).
-Straighten Layer turns the selected layers about the canvas centre by the smallest angle that
-lays the line along an axis, as one "Straighten Layer" step, and clears the line; the canvas
-keeps its size, so the corners it uncovers are transparent.
+length, ids `ruler.<x|y|w|h|a|l>`; then Straighten Layer, its Crop option and Clear
+(`ruler.straighten`, `ruler.crop`, `ruler.clear`: OptionButtonControls and an
+OptionCheckboxControl, not NSButtons, so a `{"button"}` target misses them). Straighten Layer
+turns by the smallest angle that lays the line along an axis, as one "Straighten Layer" step,
+and clears the line. Without Crop it turns the selected layers about the canvas centre and the
+canvas keeps its size, so the corners it uncovers are transparent. With Crop
+(`ToolOptionsStore.ruler.crop`, off by default and remembered; `straightenCropWithRuler`) it
+straightens the whole picture and crops it to the Crop tool's fit for the line's angle
+(`RulerMeasurement.straightenCropWindow`, CropFit), so no corner is left empty, and the view
+fits the new canvas (`zoomToFit`). The take's copy starts with fresh preferences, so the click
+turns Crop on; its `state` makes a retake in the same launch, which finds it on, draw the
+click and post nothing.
 
 The Info tab (`{"tab": "Info"}`) reads the pixel under the pointer: Position, RGB, hex, HSB,
-Lab and CMYK. Tools ▸ Color Sampler Tool pins a reading per click (at most ten; a click shows
-the Info tab, EditorViewController+ColorSamplers.addColorSampler): a numbered marker on the
-canvas and a row "#1 1×1  217, 161, 112" in Info's Color Samplers section, ids
-`info.colorSamplers.row<n>`; saved with the document, no undo step.
+Lab and CMYK; while the pointer is off the image those rows dim to the faint text colour and
+keep the last reading (`setPointerOnImage`), so the last frame, with the pointer on the sampler
+rows, shows them dimmed. Tools ▸ Color Sampler Tool pins a reading per click (at most ten; a
+click shows the Info tab, EditorViewController+ColorSamplers.addColorSampler): a numbered
+marker on the canvas and a row "#1 1×1  217, 161, 112" in Info's Color Samplers section, under
+the footnote, ids `info.colorSamplers.row<n>`; saved with the document, no undo step.
 
 The photo is lifeguard-tilted.jpg, 1500 x 1000: Fré Sonneveld's lifeguard tower on a beach at
 dusk (picsum 641), turned 3.5 degrees for the Crop video, so its horizon runs downhill to the
-right, y = 484 + 0.0707 x. Checked over MCP on a background copy of the Release app,
-2026-12-06: straighten_layers on the story's line (80, 490)-(1420, 585) turned the layer
-4.055 degrees in 0.13 s, and the levelled horizon lies at y 537-539 at every column, so the
-guide at 538 crosses the tilted horizon near the middle (x 764), 24 pt above it at the left
-and 24 pt below at the right at zoom 0.5, and lies on it once straightened (the guide stays
-at 538: a layer transform moves no guide). The samplers read #D9A170 for the orange sky,
-#A08E6A for the sunlit sea and #3A394B for the sand. In a 1280 x 720 pt window with the Info
-tab shown (a saved workspace with the Ruler tool, restored in the background instance), the
-Color Samplers rows sit at the panel's foot, on screen with no scroll, and the Ruler's readouts
-and both buttons fit the options bar; a demo_run parse of every segment passed.
+right, y = 484 + 0.0707 x. The guide at 538 crosses the tilted horizon near the middle (x 764),
+24 pt above it at the left and 24 pt below at the right at zoom 0.5. Checked over MCP on a
+tagged background copy of the Release app, 2026-12-12: straighten_layers with crop on the
+story's line (80, 490)-(1420, 585) turned the picture 4.055 degrees and cropped it to the box
+(74, 49) 1352 x 902 (CROP_BOX); the guide rode with the crop to 489, and the levelled horizon
+lies at y 488 at columns 30 to 1320, so it lies on the guide. The samplers, at the same photo
+points in the cropped canvas, read #D9A170 for the orange sky, #A08E6A for the sunlit sea and
+#3A394B for the sand. In a 1280 x 720 pt window (saved workspaces with the Ruler tool, and with
+the Color Sampler tool and the Info tab, restored in the background instance) the six
+readouts, Straighten Layer, Crop and Clear all fit the options bar, the cropped canvas fits at
+zoom 0.59 (797 x 532 pt, its foot about 640 pt down, clear of a one-line caption), and the
+three Color Samplers rows sit on screen with no scroll, about 100 pt above the window's foot;
+every target resolved with `wait {until}`.
 
 Timing: the rulers stay hidden about 2 s between the two ⌘R presses; the guide shows from about
-7.6 s into the first beat; the Ruler's line and readouts hold about 6 s, zoomed; the levelled
-horizon about 6 s; the three markers and their rows about 2.2 s before the outro card.
+7.6 s into the first beat; the Ruler's line and readouts hold about 6 s, zoomed; the levelled,
+cropped photo about 6 s; the three markers and their rows about 2.2 s before the outro card.
 
-Layout: the default 1280 x 720 pt content and zoom 0.5 (750 x 500 pt), because Straighten
-Layer uncovers transparent corners, and the take was recorded at a zoom that avoided the seams a
-fractional zoom then drew in the checkerboard.
-No sheet opens. Every beat takes "zoom": False to keep the photo, the rulers, the options bar
-and the panel in the picture; the Ruler beat's focus zooms on the options bar's readouts, a
-region that also holds the whole measured line.
+Layout: the default 1280 x 720 pt content. The take opens at zoom 0.5 (750 x 500 pt), where the
+guide's and the line's moves were designed; Straighten Layer's crop refits the view to 0.59,
+and with Crop no transparent corner shows. No sheet opens. Every beat takes "zoom": False to
+keep the photo, the rulers, the options bar and the panel in the picture; the Ruler beat's
+focus zooms on the options bar's readouts, a region that also holds the whole measured line.
+Each of the Straighten beat's sentences is one caption line, so the bar stays below the
+cropped photo's foot as the result lands (a two-line bar would cover its bottom-right corner).
 
-Take 1 (2026-12-07) ended at the guide's drag: every guide drag, out of a ruler or of a guide
-on the canvas, trapped on a Swift exclusivity conflict (`canvas.guideDrag?.snap =
-guideSnapEngine()` held the property while the engine read it); EditorViewController+Guides
-now builds the engine before the write.
-
-Canvas points are designed in the 1500 x 1000 photo's pixels and scaled to the photo given.
+Canvas points are designed in the 1500 x 1000 photo's pixels and scaled to the photo given;
+`cropped` moves a point into the canvas Straighten Layer's crop leaves.
 """
 
 GUIDE_Y = 538                        # px: where the straightened horizon lies
 LINE_FROM, LINE_TO = (80, 490), (1420, 585)  # along the tilted horizon, left to right
-SKY, SEA, SAND = (1300, 330), (1150, 640), (1100, 880)  # the three samplers, after straightening
+# Straighten Layer's crop for that line: CropFit's box at 4.055 degrees, (x, y, width, height).
+CROP_BOX = (74, 49, 1352, 902)
+# The three samplers, in the straightened photo's pixels (cropped() moves them into the
+# cropped canvas).
+SKY, SEA, SAND = (1300, 330), (1150, 640), (1100, 880)
+CORNER = (1404, 71)  # just inside the cropped photo's top-right corner: (1330, 22) once cropped
 # Lower and narrower than the Caption preset, as Crop's (same photo, zoom and window): clear of
 # the photo's foot, the Layers panel's buttons, the zoom control and Info's sampler rows.
 CAPTION = {"x": -40, "y": 462, "width": 1060}
@@ -73,6 +89,12 @@ def beats(width, height):
     1500 x 1000)."""
     def at(x, y):
         return [round(x * width / 1500), round(y * height / 1000)]
+
+    def cropped(x, y):
+        """A point of the straightened photo, in the canvas Straighten Layer's crop leaves.
+        The crop turns the picture about its box's centre, which is the canvas centre, so the
+        cropped canvas is the straightened one moved by the box's origin."""
+        return at(x - CROP_BOX[0], y - CROP_BOX[1])
 
     return [
         {
@@ -141,19 +163,28 @@ def beats(width, height):
             "name": "Straighten Layer",
             "zoom": False,  # the whole photo turns
             "caption": CAPTION,
-            # The corners the turn uncovers show the checkerboard; the line leaves them be.
-            "say": "Straighten Layer turns the photo by that angle, and the horizon lies on the "
-                   "guide.",
+            # Crop first: the turn and the crop land as one step, and the view fits the
+            # cropped canvas. Each sentence is one caption line (see the docstring's Layout).
+            "say": "Tick Crop, and Straighten Layer turns the photo by that angle. It crops off "
+                   "the corners the turn leaves empty. The horizon lies on the guide.",
             "steps": [
-                # The click glides from L first, so it leads the button's words.
-                {"cue": "Straighten Layer", "lead": 0.7},
-                {"action": "click", "target": {"id": "ruler.straighten"}, "glide": 0.6,
+                # The click glides from L past Straighten Layer first, so it leads its words.
+                {"cue": "Tick Crop", "lead": 0.6},
+                {"action": "click", "target": {"id": "ruler.crop"}, "state": True, "glide": 0.6,
+                 "settle": 0.3},
+                {"cue": "Straighten Layer", "lead": 0.5},
+                {"action": "click", "target": {"id": "ruler.straighten"}, "glide": 0.5,
+                 "settle": 0.3},
+                # To the cropped photo's top-right corner, where the turn would have left a
+                # transparent wedge.
+                {"cue": "the corners", "lead": 0.5},
+                {"action": "move", "target": {"canvas": cropped(*CORNER)}, "glide": 0.9,
                  "settle": 0.3},
                 # Along the guide, left to right, over the levelled horizon.
                 {"cue": "lies on the", "lead": 0.6},
-                {"action": "move", "target": {"canvas": at(180, GUIDE_Y)}, "glide": 0.8,
+                {"action": "move", "target": {"canvas": cropped(180, GUIDE_Y)}, "glide": 0.8,
                  "settle": 0.1},
-                {"action": "move", "target": {"canvas": at(1320, GUIDE_Y)}, "glide": 1.4,
+                {"action": "move", "target": {"canvas": cropped(1320, GUIDE_Y)}, "glide": 1.4,
                  "settle": 0.3},
             ],
             "tail": 1.2,  # the level horizon on its guide
@@ -169,18 +200,19 @@ def beats(width, height):
                 {"cue": "Info tab", "lead": 0.7},
                 {"action": "click", "target": {"tab": "Info"}, "glide": 0.7, "settle": 0.2},
                 {"cue": "under the pointer", "lead": 0.5},
-                {"action": "move", "target": {"canvas": at(*SKY)}, "glide": 0.9, "settle": 0.2},
+                {"action": "move", "target": {"canvas": cropped(*SKY)}, "glide": 0.9,
+                 "settle": 0.2},
                 {"cue": "Color Sampler tool", "lead": 0.3},
                 {"action": "menu", "path": ["Tools", "Color Sampler Tool"], "settle": 0.2,
                  "chip": {"text": "Tools ▸ Color Sampler Tool  ·  I"}},
                 {"cue": "the sky", "lead": 0.3},
-                {"action": "click", "target": {"canvas": at(*SKY)}, "glide": 0.2,
+                {"action": "click", "target": {"canvas": cropped(*SKY)}, "glide": 0.2,
                  "settle": 0.1},
                 {"cue": "the sea", "lead": 0.5},
-                {"action": "click", "target": {"canvas": at(*SEA)}, "glide": 0.4,
+                {"action": "click", "target": {"canvas": cropped(*SEA)}, "glide": 0.4,
                  "settle": 0.1},
                 {"cue": "the sand", "lead": 0.5},
-                {"action": "click", "target": {"canvas": at(*SAND)}, "glide": 0.4,
+                {"action": "click", "target": {"canvas": cropped(*SAND)}, "glide": 0.4,
                  "settle": 0.2},
                 # To Info's rows: one per marker, numbered as the markers are. The arrow rests
                 # at the end of row 2, clear of the readings (on its middle it hid them, take 2).
@@ -200,7 +232,7 @@ STORY = {
     "pages": ["rulers-guides", "ruler-tool", "info-panel", "color-samplers"],
     "photo": "lifeguard-tilted.jpg",
     "captions": True,
-    "view": {"zoom": 0.5},  # Straighten Layer uncovers transparent corners
+    "view": {"zoom": 0.5},  # the guide's and the line's moves were designed here
     "title": {
         "kicker": "VIEW",
         "title": "Rulers, Guides and Measuring",
@@ -215,10 +247,11 @@ STORY = {
         "description": "A quick tip: the rulers run along the canvas (View > Rulers, "
                        "Command-R), and a drag out of the top ruler makes a guide. The Ruler "
                        "tool measures a tilted horizon, its angle and length in the options "
-                       "bar, and Straighten Layer levels it on the guide. The Info tab reads "
+                       "bar, and Straighten Layer, with Crop ticked, levels it on the guide and "
+                       "crops off the corners the turn leaves empty. The Info tab reads "
                        "the pixel under the pointer, and the Color Sampler tool pins readings "
                        "of the sky, the sea and the sand.\n\nPhoto: Fré Sonneveld on Unsplash.",
         "tags": ["Doctored", "photo editing", "rulers", "guides", "ruler tool", "straighten",
-                 "info panel", "color sampler", "macOS"],
+                 "crop", "info panel", "color sampler", "macOS"],
     },
 }

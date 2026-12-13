@@ -4,30 +4,43 @@ The explainer draws the three ideas (graphics/dr-remove.js); the app beats then 
 Doctored through the demo driver. Tools > Remove Tool selects it (EditorViewController+Remove).
 The options bar (EditorViewController+ToolOptions.removeClusters) holds Mode (`remove.mode`:
 Model, the default, or Content-Aware), Size (`remove.size`), Sample all layers, Output
-(`remove.output`), Remove after each stroke (`remove.aftereachstroke`, on by default) and the
-check mark and cross (`remove.apply`, `remove.cancel`), enabled only while strokes are held.
-Mode and Output are OptionPopupControl views, which a `choose` sets by their ids (DV-19); the story
-only points at Mode. Each Remove job is waited for with `wait {until: "idle"}` (DV-19).
+(`remove.output`: Current Layer or New Layer, labelled OUTPUT in the bar), Remove after each
+stroke (`remove.aftereachstroke`, on by default) and the check mark and cross (`remove.apply`,
+`remove.cancel`), enabled only while strokes are held. Mode and Output are OptionPopupControl
+views, which a `choose` sets by their ids (DV-19); the story only points at them. A New Layer
+output holds the fill alone (core remove_model.rs `composite`, over a transparent layer). Each
+Remove job is waited for with `wait {until: "idle"}` (DV-19).
 
-The stroke is not paint: RemoveSession draws it as a translucent blue line and at mouse-up it
-becomes the hole of one job (RemoveStroke.start). In Model mode RemoveModelRun runs MI-GAN 512
-Places2 from the models store (`models`) on a square crop around the stroke, at least 512 px and
-twice the stroke's longer side (core remove_model.rs `crop`), resampled to 512 x 512, and the
-core composites the fill back by the stroke's coverage only. With Remove after each stroke off
-each stroke is held until the check mark (or Return) applies them all as one job and one undo
-step.
+The stroke is not paint: RemoveSession draws it as a translucent blue line (half alpha) and at
+mouse-up it becomes the hole of one job (RemoveStroke.start). The job's strokes stay on the canvas
+as RemoveSession's running set, a paler blue (quarter alpha), until the completion that publishes
+the fill clears them in the same turn, so the object never shows untouched between the mark and
+the fill; a job that cannot finish gives them back as held strokes. In Model mode RemoveModelRun
+runs MI-GAN 512 Places2 from the models store (`models`) on a square crop around the stroke, at
+least 512 px and twice the stroke's longer side (core remove_model.rs `crop`), resampled to
+512 x 512, and the core composites the fill back by the stroke's coverage only. The loaded model
+is kept for the next job, but a launch's first Model job still loads it. With Remove after each
+stroke off each stroke is held until the check mark (or Return) applies them all as one job and
+one undo step.
 
-Designed on road-turbines.jpg, 2896 x 1944 (Andrea Boldizsar on Unsplash, picsum 182), and
-checked over MCP in a background instance on the Release app (2026-12-06): the small turbine's
-stroke (40 px) and the big turbine's three held strokes (40-44 px) left clean sky; each job took
-0.22-0.33 s, and the first in a launch 1.4 s while Core ML loads the model, so the first stroke's
-progress panel (DocumentJobs.panelDelay, 0.75 s) shows for under a second. The road sign was left
-alone: removing it means rebuilding the bush behind it, and both modes smeared it.
+Designed on road-turbines.jpg, 2896 x 1944 (Andrea Boldizsar on Unsplash, picsum 182). Checked
+again over MCP in a background instance of a tagged copy of the Release app (2026-12-12, at
+ad4cc1668): the small turbine's stroke (40 px) and the big turbine's three held strokes left clean
+sky (renders looked at). The first job of the launch took 2.67 s on the copy's cold Core ML cache
+(1.4 s measured warm on 2026-12-06), the next ones 0.12-0.16 s on the kept model. So the take's
+first stroke shows its pale mark for 0.3-2.7 s, depending on whether an earlier take of the same
+bundle id warmed Core ML's cache, and past DocumentJobs.panelDelay (0.75 s) the "Remove" panel
+("Running the model…") shows over it until the fill lands; the wait follows it with `until`. The
+road sign was left alone: removing it means rebuilding the bush behind it, and both modes smeared
+it (#100).
 
-Take 1 (2026-12-06): the first job ran about 2 s under a panel that read "Reading pixels…" (it
-now reads "Running the model…", RemoveModelRun.start), and "Let go, and it's gone" was spoken
-over the untouched turbine, so the result became a beat of its own inside the same focus. Take 2
-ran clean; its first job took about 0.3 s, Core ML's cache warm from take 1.
+Take 1 (2026-12-06): "Let go, and it's gone" was spoken over the untouched turbine, so the result
+became a beat of its own inside the same focus. The 2026-12-06 takes showed each stroke vanish at
+mouse-up and the turbine flash back until the fill landed, and the bar read "Sample all layers TO
+Current Layer"; both are fixed (the running mark above, the OUTPUT label), and this retake points
+at Output. Fit now leaves room for the zoom pill (27 % at 1280 x 720, 30 % before), so the focus
+is 2.2 where it was 1.8 (2 kept the small turbine its old size, but reached past the photo's right
+edge). The 2026-12-12 retake showed the running mark and fill land within 0.25 s, no progress panel.
 """
 
 SIZE = 1000
@@ -74,32 +87,39 @@ def beats(width, height):
             "name": "The Remove tool",
             # 40 px is the tool's default size (ToolOptions "remove"), so the beat points at the
             # field rather than typing the value it already holds (take 1 retyped 40 over 40).
+            # Output is the pop-up the bar labels OUTPUT, after Sample all layers.
             "say": "Choose Tools, Remove Tool. Mode is Model, the default. Its size, 40 pixels, "
-                   "is a little wider than a blade.",
+                   "is a little wider than a blade. Output puts the fill on the current layer, "
+                   "or on a new one.",
             "steps": [
                 {"cue": "Remove Tool."},
                 {"action": "menu", "path": ["Tools", "Remove Tool"], "settle": 0.4},
                 {"cue": "Mode is Model", "lead": 0.4},
                 {"action": "move", "target": {"id": "remove.mode"}, "glide": 0.9, "settle": 0.3},
                 {"cue": "Its size", "lead": 0.3},
-                {"action": "move", "target": {"id": "remove.size"}, "glide": 0.7, "settle": 1.2},
+                {"action": "move", "target": {"id": "remove.size"}, "glide": 0.7, "settle": 0.3},
+                {"cue": "Output", "lead": 0.3},
+                {"action": "move", "target": {"id": "remove.output"}, "glide": 0.8, "settle": 1.6},
                 {"action": "move", "target": {"canvas": small[0]}, "glide": 1.0, "settle": 0.3},
             ],
         },
         {
             "name": "Brush over it",
             "zoom": False,  # the focus below holds the small turbine instead
-            # At the window's fit the small turbine is about 70 x 115 pt: zoom on the stroke,
-            # held through the next beat, which shows the result.
-            "focus": {"scale": 1.8, "beats": 2},
+            # At the window's fit (27 %) the small turbine is about 63 x 104 pt: zoom on the
+            # stroke, held through the next beat, which shows the result. 2.2, not 2: at 2 the
+            # zoom centred on the stroke reached 14 pt past the photo's right edge, a dark
+            # band down the frame's right side (2026-12-12 retake).
+            "focus": {"scale": 2.2, "beats": 2},
             "say": "Brush over the small turbine, blades and tower, and let go.",
             "steps": [
                 {"cue": "Brush over", "lead": 0.2},
                 {"action": "stroke", "points": small, "seconds": 2.6, "settle": 0.2},
-                # The first job of a launch loads the model: 1.4 s measured over MCP, about 2 s
-                # in take 1, with the progress panel up; 0.3 s after that. The next beat's line
-                # starts once it lands.
-                {"action": "wait", "until": "idle", "timeout": 20, "expect": 2.0, "settle": 0.3},
+                # The first job of a launch loads the model: 2.67 s over MCP on a cold Core ML
+                # cache, 0.3 s on a warm one, the stroke's pale mark up until the fill lands and
+                # the progress panel past 0.75 s; later jobs use the kept model (0.12-0.16 s).
+                # The next beat's line starts once it lands.
+                {"action": "wait", "until": "idle", "timeout": 20, "expect": 2.5, "settle": 0.3},
             ],
         },
         {
@@ -135,7 +155,8 @@ def beats(width, height):
             "steps": [
                 {"cue": "check mark", "lead": 0.4},
                 {"action": "click", "target": {"id": "remove.apply"}, "settle": 0.2},
-                {"action": "wait", "until": "idle", "timeout": 20, "expect": 0.4, "settle": 0.6},
+                # 0.13 s over MCP on the kept model; the three marks stay, paler, until then.
+                {"action": "wait", "until": "idle", "timeout": 20, "expect": 0.3, "settle": 0.6},
                 {"action": "move", "target": {"canvas": between}, "glide": 1.0, "settle": 0.6},
             ],
             "tail": 1.2,
@@ -163,6 +184,10 @@ STORY = {
     "format": "long",
     "pages": ["remove-tool"],  # the public-docs/screens pages it belongs on
     "models": True,            # MI-GAN, from the read-only models store
+    # Each attempt launches afresh on a cleared preferences domain: the 2026-12-12 retake's
+    # second attempt kept the first one's Remove after each stroke off, so the small turbine's
+    # stroke was held in blue under "It's gone" and only the check mark removed it.
+    "relaunch": True,
     "captions": True,
     "title": {
         "kicker": "RETOUCH",
@@ -202,7 +227,8 @@ STORY = {
         "description": "Brush over a distraction and the Remove tool fills it from the picture "
                        "around it. In Model mode a small inpainting model (MI-GAN) runs on your "
                        "Mac on a square around the stroke, and only the painted area changes; "
-                       "Content-Aware mode fills from patches of the photo instead. With Remove "
+                       "Content-Aware mode fills from patches of the photo instead, and Output "
+                       "puts the fill on the current layer or on a new one. With Remove "
                        "after each stroke off, several strokes wait in blue and apply together "
                        "as one undo step.\n\nPhoto: Andrea Boldizsar on Unsplash.",
         "tags": ["Doctored", "photo editing", "remove tool", "object removal", "inpainting",

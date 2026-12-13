@@ -19,10 +19,11 @@ RawLocalControls' stack, one hidden at a time. RawLocalControls.swift: the local
 name, Enabled, Density, Feather px, Camera EV, White balance, Temperature, Tint, then
 RawLocalToneControls' rows (Exposure EV -4...4, Contrast, Highlights 0...100, Shadows 0...100,
 ...), the range rows, Mask tool (`raw-local-tool`: Pan, Brush Add, Brush Subtract, Replace
-Radial, Replace Linear, Sample Colour), Radius px (0.5...1024, a fiftieth of the source's long
-side by default, 161 here), Hardness, Flow
-and the local's actions. The Mask overlay checkbox (`raw-local-overlay`) sits in the preview's
-toolbar on this tab. At the top of the column everything from New Radial to Shadows shows
+Radial, Replace Linear, Sample Colour), Radius px (0.5...1024 on the card's 180 pt slider, a
+fiftieth of the source's long side by default, 161 here), Hardness (with a note that it also
+sets each radial's edge), Flow and the local's actions. The "Mask overlay" checkbox
+(`raw-local-overlay`, on by default) sits at the end of the preview's toolbar, after Clipping,
+on this tab only. At the top of the column everything from New Radial to Shadows shows
 without a scroll (the public-docs screen of this tab), so only the brush beat scrolls.
 
 New Radial and New Linear start a new local on the next drag in the preview
@@ -30,21 +31,33 @@ New Radial and New Linear start a new local on the next drag in the preview
 a smoothstep from 70 % of the radius out), a linear's coverage is 0 where the drag starts and
 full where it ends (raw_local_coverage.rs). The drag creates "Local 1" / "Local 2", selects it
 and leaves Mask tool on Replace Radial / Replace Linear, so the brush beat chooses Brush Add to
-paint into the linear local. The selected local shows as a 40 % red overlay; a new local's
-button clears the selection, so the radial's result shows without its overlay once New Linear
-is clicked. The tone rows adjust the global development inside the mask without developing the
-camera data again; a camera local (Camera EV, white balance) would, and a 48-megapixel source
-allows few of them, so the story uses tone only.
+paint into the linear local. The selected local shows as a 40 % red overlay while Mask overlay
+is on; a new local's button clears the selection, so the radial's result shows without its
+overlay once New Linear is clicked. The brush beat keeps the overlay on, so the stroke's red
+column shows what it added to the linear's red gradient. Turning Mask overlay off only redraws
+the kept result (a redisplay, "Updating the view…", which develops nothing): the "Judge it" beat
+turns it off to show the finished picture without red, and Before and After then run on the
+Local Masks tab. That tab's After is the development before explicit lens geometry, Presence
+and grain (RawLocalEvaluation.developStages' `editing`); this recipe has none of them, so it is
+the finished picture, and the story skips the Global tab. The tone rows adjust the global
+development inside the mask without developing the camera data again; a camera local (Camera
+EV, white balance) would, and a 48-megapixel source allows few of them, so the story uses tone
+only.
 
-Every change dims the preview until the local session has evaluated the whole file again
-(RawDevelopPreviewPanel.setStatus), and Apply and the New buttons stay disabled until then; a
-drag in the preview does nothing meanwhile (the canvas takes no gesture until it is ready). So
-each change is followed by `ready()`, a wait for Apply, which the builder shortens (`cut`).
-This source has no manual lens geometry, so Apply is enabled on the Local Masks tab too
-(RawLocalDevelopSession.canApply). Measured over MCP on the Release app (2026-12-06,
-`edit_raw_development`, which evaluates and publishes): the radial with its tone 6.6-6.7 s, a
-feather update 9.2 s, the linear as a second local 15.0-16.7 s, the 22-dab brush on it 15.5 s.
-The card's preview runs the same evaluation (RawLocalDevelopSession), so `expect` follows these.
+While a tone slider moves at Fit, the card develops each tick on a Fit-size proxy of the last
+exact base and shows it undimmed and without the overlay ("Preview while the control moves",
+RawDevelopProxy.swift), so the wall and the garden change under the drag. On release the exact
+development runs: the last frame stays up dimmed (RawDevelopPreviewPanel.setStatus) with Apply
+and the New buttons disabled, and a drag in the preview does nothing meanwhile (the canvas takes
+no gesture until it is ready). So each change is followed by `ready()`, a wait for Apply, which
+the builder shortens (`cut`). This source has no manual lens geometry, so Apply is enabled on
+the Local Masks tab too (RawLocalDevelopSession.canApply). Measured over MCP on a tagged copy of
+the Release app (2026-12-12, `edit_raw_development`, which evaluates and publishes, with other
+agents' instances running): the radial's shape 1.8 s, its tone 9.5 s, the linear as a second
+local 11.5 s, its tone 18.4 s, the 22-dab brush on it 23.0 s (2026-12-06, on a quiet machine:
+6.6, 15.0-16.7 and 15.5 s; the card measured 6.7, 6.5, 13.6 and 13.7 s in that take). The
+card's preview runs the same evaluation (RawLocalDevelopSession), so `expect` follows these,
+rounded up.
 
 The drags and the brush stroke land through `{"canvas": [x, y]}` in oriented source pixels,
 which while the card is up maps through the Local Masks preview's gesture view (DV-22;
@@ -58,8 +71,15 @@ radial centred (4300, 1900) with radii 1150 over the upper floodlight's glare, E
 and Highlights 80, calms the wall and leaves the inflatable's hat (1300 px from its centre)
 untouched; a linear from (4032, 4300) to (4032, 5800), Exposure +0.7 and Shadows 50, lifts the
 dark garden along the bottom; 22 brush dabs of radius 320 down the green figure at x 6560 lift
-it with the garden: the constants below. A local's Highlights is 0...100, and a negative value is
-refused.
+it with the garden: the constants below (checked again 2026-12-12 at 1200 px: the same looks; the
+brush lifts the figure's red body and sack, which reads at the card's size mainly through the
+overlay's red column, hence the brush beat's overlay). A local's Highlights is 0...100, and a
+negative value is refused.
+
+Length. `--plan` counts each cue as a second and each pointer step 0.9 s past its own, so the
+2026-12-06 cut (about 100 s) planned near 116 s; this version trims settles and pointer moves
+that only paced the old take, and the overlay beat replaces the Global tab's, to plan inside
+the long format.
 """
 
 SIZE = 1000
@@ -73,6 +93,8 @@ STROKE = ((6560, 2950), (6560, 4650))     # down the green figure on the right, 
 WALL = {"exposure": -1.2, "highlights": 80}
 GARDEN = {"exposure": 0.7, "shadows": 50}
 RADIUS = 320                   # px, from the default 161: about 25 pt of the slider's travel
+# The footprint ring at the Fit preview's scale (about 0.073 pt a source pixel in the 586 pt
+# preview): 161 px draws about 23 pt across, 320 px about 47 pt, the figure's width.
 # The menu chip's bottom-left corner in 1080-line units: over the card's controls column, clear
 # of its title and file name (Develop RAW's take).
 MENU_CHIP = {"x": 1084, "y": 760}
@@ -126,6 +148,11 @@ def comparison(fraction):
     return {"id": "raw-develop-comparison", "at": [fraction, 0.5]}
 
 
+# The preview toolbar's "Mask overlay" checkbox. Its click carries a `state`, so a retake in
+# the same launch ends as the first attempt did (DV-19).
+OVERLAY = {"id": "raw-local-overlay"}
+
+
 def beats(width, height):
     """The app beats, for a photo of this size in pixels (holiday-courtyard.dng is
     8064 x 6048)."""
@@ -149,8 +176,6 @@ def beats(width, height):
                 ready(expect=5, settle=0.2, cut=False),
                 {"action": "click", "target": tab(0.65), "settle": 0.4},
                 ready(expect=3),
-                {"action": "move", "target": {"button": "New Radial"}, "glide": 0.9,
-                 "settle": 0.3},
             ],
         },
         {
@@ -158,10 +183,11 @@ def beats(width, height):
             "zoom": False,
             "say": "Click New Radial, and drag an oval over the glare on the wall.",
             "steps": [
-                {"cue": "New Radial", "lead": 0.2},
-                {"action": "click", "target": {"button": "New Radial"}, "settle": 1.0},
-                # The click asks for a preview with no local selected; the drag needs it shown.
-                ready(expect=1, settle=0.2, cut=False),
+                {"cue": "New Radial", "lead": 0.4},
+                {"action": "click", "target": {"button": "New Radial"}, "settle": 0.3},
+                # The click asks for a preview with no local selected (a redisplay, which
+                # develops nothing); the drag needs it shown.
+                ready(expect=0.5, settle=0.2, cut=False),
                 {"cue": "drag an oval", "lead": 0.3},
                 {"action": "drag", "from": preview(*RADIAL[0]), "to": preview(*RADIAL[1]),
                  "seconds": 1.3, "settle": 0.2},
@@ -171,18 +197,19 @@ def beats(width, height):
         {
             "name": "Darken it",
             "zoom": False,
+            # Each slide shows its proxy under the drag, without the overlay; the release's
+            # exact development brings the red oval back over the calmer wall. The pointer
+            # rests at the drag's end, by the oval, while the first sentence names it.
             "say": "The red overlay shows the mask. Lower Exposure inside it, and raise "
                    "Highlights to calm the glare.",
             "steps": [
-                {"action": "move", "target": {"slider": "Exposure EV:"}, "glide": 0.9,
-                 "settle": 0.2},
                 {"cue": "Lower Exposure", "lead": 0.3},
                 {"action": "slide", "target": {"slider": "Exposure EV:"},
-                 "value": WALL["exposure"], "seconds": 0.8, "settle": 0.2},
+                 "value": WALL["exposure"], "seconds": 0.8, "glide": 0.8, "settle": 0.2},
                 {"cue": "raise Highlights", "lead": 0.3},
                 {"action": "slide", "target": {"slider": "Highlights:"},
                  "value": WALL["highlights"], "seconds": 1.0, "settle": 0.2},
-                ready(expect=8, settle=1.5),
+                ready(expect=10, settle=1.5),
             ],
             "tail": 0.6,
         },
@@ -192,9 +219,10 @@ def beats(width, height):
             "say": "New Linear clears the overlay: the wall is calmer. Now drag from the lawn "
                    "down to the path.",
             "steps": [
-                {"cue": "New Linear", "lead": 0.2},
-                {"action": "click", "target": {"button": "New Linear"}, "settle": 1.0},
-                ready(expect=1, settle=1.6, cut=False),
+                {"cue": "New Linear", "lead": 0.4},
+                {"action": "click", "target": {"button": "New Linear"}, "settle": 0.3},
+                # The calmer wall, without its overlay, held while the line names it.
+                ready(expect=0.5, settle=2.0, cut=False),
                 {"cue": "drag from", "lead": 0.3},
                 {"action": "drag", "from": preview(*LINEAR[0]), "to": preview(*LINEAR[1]),
                  "seconds": 1.3, "settle": 0.2},
@@ -204,8 +232,8 @@ def beats(width, height):
         {
             "name": "Brighten it",
             "zoom": False,
-            # The result is named at the start of the next beat, once it shows: every change
-            # dims the preview for the whole evaluation, which runs past this line.
+            # The garden lifts under the drags (the proxy); the release's exact development
+            # brings the red gradient back, and the "Judge it" beat names the result.
             "say": "Now raise Exposure and Shadows.",
             "steps": [
                 {"cue": "raise Exposure", "lead": 0.3},
@@ -214,49 +242,54 @@ def beats(width, height):
                 {"cue": "Shadows", "lead": 0.3},
                 {"action": "slide", "target": {"slider": "Shadows:"},
                  "value": GARDEN["shadows"], "seconds": 1.0, "settle": 0.2},
-                ready(expect=14, settle=1.6),
+                ready(expect=18, settle=1.2),
             ],
-            "tail": 0.6,
+            "tail": 0.4,
         },
         {
             "name": "The brush",
             "zoom": False,
-            "say": "The dark garden opens up. Choose Brush Add as the Mask tool, make it bigger, "
-                   "and paint the figure on the right into this mask.",
+            "say": "Choose Brush Add as the Mask tool, make it bigger, and paint the figure on "
+                   "the right into this mask.",
             "steps": [
-                # Down to Mask tool and its brush rows, below the range rows, once the line has
-                # named the garden the last beat brightened.
+                # Down to Mask tool and its brush rows, below the range rows; the choice
+                # follows the scroll.
                 {"cue": "Choose Brush Add", "lead": 0.3},
                 {"action": "scroll", "target": {"id": "raw-local-tool"}, "seconds": 0.9,
                  "settle": 0.3},
-                {"cue": "the Mask tool", "lead": 0.4},
                 {"action": "choose", "target": {"id": "raw-local-tool"}, "item": "Brush Add",
                  "settle": 0.4},
                 {"cue": "bigger", "lead": 0.3},
                 {"action": "slide", "target": {"slider": "Radius px:"}, "value": RADIUS,
-                 "seconds": 0.9, "settle": 0.3},
-                {"cue": "paint the figure", "lead": 0.3},
+                 "seconds": 0.9, "settle": 0.2},
+                # The glide crosses the preview to the figure's hat with the footprint ring
+                # under the pointer (the driver hands its moves to the gesture view's tracking
+                # area), and the ring follows the stroke down to the feet. The overlay is on, so
+                # the result is the stroke's red column joining the linear's red gradient.
+                {"cue": "paint the figure", "lead": 0.6},
                 {"action": "stroke", "points": brush_path(*STROKE), "seconds": 1.4,
-                 "settle": 0.2},
-                ready(expect=16, settle=1.4),
+                 "glide": 1.0, "settle": 0.2},
+                ready(expect=22, settle=1.6),
             ],
         },
         {
-            "name": "The final picture",
+            "name": "Judge it",
             "zoom": False,
-            "say": "Back on Global, the final picture.",
+            # Mask overlay off redraws the kept result (a redisplay, nothing developed again).
+            "say": "Turn off Mask overlay: the dark garden opens up.",
             "steps": [
-                # Up to the sidebar's switch, which the brush beat scrolled away.
-                {"action": "scroll", "target": {"id": "raw-develop-section"}, "seconds": 0.6,
+                {"cue": "Turn off Mask overlay", "lead": 0.3},
+                {"action": "click", "target": OVERLAY, "state": False, "glide": 0.8,
                  "settle": 0.2},
-                {"cue": "Global", "lead": 0.3},
-                {"action": "click", "target": tab(0.15), "settle": 0.4},
-                ready(expect=4, settle=1.2),
+                ready(expect=0.5, settle=2.4, cut=False),
             ],
+            "tail": 0.6,
         },
         {
             "name": "Before and after",
             "zoom": False,
+            # On the Local Masks tab: its After is the finished picture for this recipe (the
+            # docstring), and the brush beat's scroll leaves the Global switch out of view.
             "say": "Before is the camera's development. After has both masks.",
             "steps": [
                 {"cue": "Before", "lead": 0.2},
@@ -323,7 +356,9 @@ STORY = {
                        "Redevelop RAW, the Local Masks tab draws masks as a radial oval, a "
                        "linear fade or with a brush, and adjusts exposure, highlights and "
                        "shadows inside them: here a floodlit wall is darkened and a dark "
-                       "garden brightened in an iPhone RAW at night. The masks stay with the RAW "
+                       "garden brightened in an iPhone RAW at night. Mask overlay shows the "
+                       "selected mask in red and turns off to judge the result, and the preview "
+                       "follows the tone sliders as they move. The masks stay with the RAW "
                        "layer's recipe, so Redevelop RAW can change them again at any time."
                        "\n\nPhoto: an iPhone RAW (DNG).",
         "tags": ["Doctored", "photo editing", "camera RAW", "DNG", "local adjustments",

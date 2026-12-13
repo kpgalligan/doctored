@@ -1,7 +1,7 @@
 // A Text tool diagram on dr-mask's card: a drawn misty valley with a title typed into its sky,
 // in one of three stages.
-//   type     — a click puts a caret in the sky, "Into the mist" is typed into a dashed box and
-//              its last word wraps to a second line; ⌘↩ commits, the box goes, and a text layer
+//   type     — a drag draws a dashed box in the sky, "Into the mist" is typed into it and its
+//              last word wraps to a second line; ⌘↩ commits, the box goes, and a text layer
 //              joins the Layers list above Background.
 //   describe — the layer's description (words, font, weight, size, colour, box) is listed on
 //              the left, and its pixels are drawn from it on the right.
@@ -17,7 +17,7 @@ export const schema = {
   y:        { type: "number", default: 175 },
   size:     { type: "number", default: 1000, min: 320, max: 1400 },
   // Clip fractions where the narration names each step (the builder's `mark_words`): type
-  // takes three (the click, the wrap, the commit), describe two (the list, the pixels), edit
+  // takes three (the drag, the wrap, the commit), describe two (the list, the pixels), edit
   // three (the colour, the size, drawn again).
   marks:    { type: "string", default: "" },
   fade_in:  { type: "boolean", default: true },
@@ -72,32 +72,39 @@ function title(x, y, size, first, second, secondFill = INK) {
 
 function typeStage(frame, props, ctx, u, gx, gy, w, h) {
   const T = ctx.durationInFrames;
-  const [mClick, mWrap, mCommit] = marksOf(props, [0.06, 0.4, 0.62]);
+  const [mDrag, mWrap, mCommit] = marksOf(props, [0.06, 0.4, 0.62]);
   const pw = w * 0.7, ph = h, bx = gx + 0.08 * pw, by = gy + 0.1 * ph, size = 0.1 * pw;
-  // The characters arrive from the click to the wrap; "mist" is the second line.
+  // The drag draws the box from its corner; the characters arrive from the drag's end to the
+  // wrap, and "mist" is the second line.
+  const dragEnd = mDrag + 0.08;
   const full = `${LINE1} ${LINE2}`;
-  const typed = Math.floor(interpolate(frame, [(mClick + 0.04) * T, (mWrap + 0.06) * T], [0, full.length], { clamp: true }));
+  const typed = Math.floor(interpolate(frame, [(dragEnd + 0.02) * T, (mWrap + 0.06) * T], [0, full.length], { clamp: true }));
   const shown = full.slice(0, typed);
   const first = shown.slice(0, LINE1.length), second = shown.length > LINE1.length + 1 ? shown.slice(LINE1.length + 1) : "";
-  const clicked = frame >= mClick * T;
+  const dragging = frame >= mDrag * T;
   const committed = frame >= (mCommit + 0.04) * T;
-  const box = clicked && !committed;
-  const ripple = interpolate(frame, [mClick * T, (mClick + 0.08) * T], [0, 1], { clamp: true });
+  const box = dragging && !committed;
+  const grow = interpolate(frame, [mDrag * T, dragEnd * T], [0, 1], { easing: Easing.inOutCubic, clamp: true });
   const blink = Math.floor(frame / 12) % 2 === 0;
   // The caret sits after the last character typed (an estimate of the bold sans's advance).
   const advance = size * 0.5;
   const caretLine = second ? 1 : 0, caretChars = second ? second.length : first.length;
   const cx = bx + caretChars * advance + 4 * u, cy = by + caretLine * size * 1.25;
-  const boxW = pw * 0.6, boxH = size * 2.6;
+  // The box is about 1.25 times "Into the" (3.4 em wide), as the app's 600 px box is at 130 px,
+  // so "mist" (1.9 em) plainly has no room after it; at 6 em the whole title fit on one line.
+  const boxW = pw * 0.42, boxH = size * 2.6;
+  // The dragged rect follows the pointer; the pointer's ring fades once the drag ends.
+  const dragW = Math.max(boxW * grow, 2 * u), dragH = Math.max(boxH * grow, 2 * u);
+  const handle = 1 - interpolate(frame, [dragEnd * T, (dragEnd + 0.04) * T], [0, 1], { clamp: true });
   const press = interpolate(frame, [mCommit * T, (mCommit + 0.03) * T, (mCommit + 0.07) * T], [0, 1, 0], { clamp: true });
   const keyOn = interpolate(frame, [(mCommit - 0.04) * T, mCommit * T], [0, 1], { clamp: true });
   const rowIn = interpolate(frame, [(mCommit + 0.06) * T, (mCommit + 0.16) * T], [0, 1], { easing: Easing.outCubic, clamp: true });
-  const body = `${box ? `<rect x="${bx}" y="${by}" width="${boxW}" height="${boxH}" fill="none" stroke="${INK}"
+  const body = `${box ? `<rect x="${bx}" y="${by}" width="${dragW}" height="${dragH}" fill="none" stroke="${INK}"
         stroke-opacity="0.6" stroke-width="${1.5 * u}" stroke-dasharray="${6 * u} ${5 * u}"/>` : ""}
     ${title(bx, by, size, first, second)}
-    ${box && blink ? `<rect x="${cx}" y="${cy + size * 0.12}" width="${2.5 * u}" height="${size * 1.0}" fill="${INK}"/>` : ""}
-    ${clicked && ripple < 1 ? `<circle cx="${bx}" cy="${by}" r="${10 * u + 30 * u * ripple}" fill="none" stroke="${TEAL}"
-        stroke-width="${3 * u}" opacity="${1 - ripple}"/>` : ""}`;
+    ${box && blink && frame >= dragEnd * T ? `<rect x="${cx}" y="${cy + size * 0.12}" width="${2.5 * u}" height="${size * 1.0}" fill="${INK}"/>` : ""}
+    ${dragging && handle > 0 ? `<circle cx="${bx + dragW}" cy="${by + dragH}" r="${12 * u}" fill="none" stroke="${TEAL}"
+        stroke-width="${3 * u}" opacity="${handle}"/>` : ""}`;
   // The keycaps under the picture (spelled, not ⌘ and ↩, so no font needs those glyphs), and
   // the Layers list on the right.
   const ky = gy + ph - 66 * u, kh = 46 * u, dy = 4 * u * press;
@@ -127,8 +134,8 @@ function typeStage(frame, props, ctx, u, gx, gy, w, h) {
     + row(top + rowH * 1.2 * rowIn, false, "Background", !committed, 1)
     + (committed ? row(top - 10 * u * (1 - rowIn), true, `${LINE1} ${LINE2}`, true, rowIn) : "");
   return photo(gx, gy, pw, ph, "t", body) + keycap + layers
-    + `<g opacity="${clicked ? 1 - interpolate(frame, [(mClick + 0.1) * T, (mClick + 0.16) * T], [0, 1], { clamp: true }) : 0}">
-        ${mono(bx + 46 * u, by - 18 * u, "CLICK", 15 * u, TEAL)}</g>`;
+    + `<g opacity="${dragging ? 1 - interpolate(frame, [(dragEnd + 0.06) * T, (dragEnd + 0.12) * T], [0, 1], { clamp: true }) : 0}">
+        ${mono(bx + 46 * u, by - 18 * u, "DRAG", 15 * u, TEAL)}</g>`;
 }
 
 function card(x, y, w, h, u, rows, shown, highlight) {

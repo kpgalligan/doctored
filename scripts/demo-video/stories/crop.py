@@ -8,24 +8,30 @@ checkbox) turns the next press on the canvas into a line; a line at least 4 scre
 sets the Straighten angle that levels it, unchecks itself, and the box re-fits inside the
 turned photo (`cropMouseUp`, `CropFit`), so no transparent corner shows. Ratio (`crop.ratio`,
 an options-bar pop-up) keeps the box's centre and width (`CropSession.reshaped`), so the 16 : 9
-box from the fitted 3 : 2 one is 1352 x 760 from y 120 (its centre, y 500, kept: computed, not
-measured). Return commits the straighten and the crop as one Crop step (`commitCropSession`);
-the canvas then fits the new size and no box reopens, so Undo and Redo follow at once.
+box from the fitted 3 : 2 one is 1352 x 760 from y 120 (its centre, y 500, kept), with no drag;
+Orientation (`crop.orientation`, beside it) stays Landscape. Return commits the straighten and
+the crop as one Crop step (`commitCropSession`); the canvas then fits the new size and no box
+reopens, so Undo and Redo follow at once. Tool options persist, so a retake in the same launch
+opens on Ratio 16 : 9; the box still opens over the whole photo, and choosing 16 : 9 again still
+re-shapes it (an options-bar pop-up writes its choice even when unchanged).
 
 The photo is lifeguard-tilted.jpg, 1500 x 1000: Fré Sonneveld's lifeguard tower on a beach at
 dusk (picsum 641), turned 3.5 degrees clockwise with the corners cropped away, which with the
 original's own lean puts the horizon about 4 degrees downhill to the right: y = 484 + 0.0707 x,
-measured from the sea/sky edge at seven columns. Checked over MCP on a background copy of the
-Release app, 2026-12-06: fit_crop with the story's line [80, 490, 1420, 585] answers 4.055
-degrees and the box (74, 49) 1352 x 902; the straightened crop commits in 0.14 s. detect_horizon
-(the Auto button) answers 3.875 degrees in 0.04-0.1 s.
+measured from the sea/sky edge at seven columns. Checked over MCP on a tagged background copy of
+the Release app, 2026-12-12: fit_crop with the story's line [80, 490, 1420, 585] answers 4.055
+degrees and the box (74, 49) 1352 x 902; fit_crop at that angle keeps the centred 16 : 9 box
+(74, 120) 1352 x 760 as it is, and its straightened crop (0.12 s) holds the whole tower, roof to
+feet, with sand below and the horizon level. detect_horizon (the Auto button) answers 3.875
+degrees in 0.07 s.
 
-The straighten preview turns the photo under the level box, and the canvas's checkerboard shows
-in the corner wedges it uncovers. At a fractional zoom that checkerboard drew a hairline at
-every tile when the take was recorded, so it was recorded at zoom 0.5 (`view`), a zoom that
-avoided the seams, and the photo is 1500 x 1000 so that
-0.5 shows all of it (750 x 500 pt) in the canvas of a 1280 x 720 window. After the commit the
-canvas fits the cropped photo, which covers the whole canvas, so no checkerboard shows there.
+The straighten preview turns the photo under the level box, clipped to the canvas and the box,
+so the canvas's dimmed checkerboard shows in the corner wedges the turn uncovers and nothing
+draws past the canvas. The checkerboard no longer draws seams at a fractional zoom; the take
+stays at zoom 0.5 (`view`) because CAPTION was placed for it: the photo is 1500 x 1000 so that
+0.5 shows all of it (750 x 500 pt) in the canvas of a 1280 x 720 window, with its bottom edge
+above the caption bar. After the commit, and after the Undo and Redo, the canvas fits the new
+size (Fit keeps clear of the zoom pill) and shows the result with no box.
 
 Canvas points are designed in the 1500 x 1000 photo's pixels and scaled to the photo given.
 """
@@ -101,6 +107,11 @@ def beats(width, height):
                 {"cue": "Set Ratio", "lead": 0.4},
                 {"action": "choose", "target": {"id": "crop.ratio"}, "item": "16 : 9",
                  "glide": 1.0, "settle": 0.9},
+                # Down from the options bar to the tower's deck inside the 16 : 9 box
+                # ((74, 120) 1352 x 760), so the eye follows the box that kept its centre.
+                {"cue": "the tower stays framed", "lead": 0.3},
+                {"action": "move", "target": {"canvas": at(460, 495)}, "glide": 1.0,
+                 "settle": 0.5},
             ],
             "tail": 1.2,
             "caption": CAPTION,
@@ -133,8 +144,8 @@ STORY = {
     "pages": ["crop", "crop-straighten"],
     "photo": "lifeguard-tilted.jpg",
     "captions": True,
-    # Zoom 0.5, not fit: the straighten preview uncovers the checkerboard in the canvas's
-    # corners, and the take was recorded at a zoom that avoided the seams it then drew.
+    # Zoom 0.5, not fit: CAPTION sits below the photo's bottom edge at this zoom, so the bar
+    # never covers the box's bottom edge and handles.
     "view": {"zoom": 0.5},
     "title": {
         "kicker": "CROP",

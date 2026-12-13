@@ -104,7 +104,7 @@ would cover the stroke.
 - A save panel is answered with `panel {answer: "save"}` (its own Save; give the step a `chip`,
   since the screen shows only the panel closing). A take's save panel starts in its own
   Exports folder, never the person's.
-- A folder chooser (Batch's Choose…) is answered AHEAD: `panel {answer: "choose", folder,
+- A folder chooser (Batch's Choose…, Contact Sheet's Items ▸ Files…) is answered AHEAD: `panel {answer: "choose", folder,
   ahead: true}` before the click that opens it, which then shows no panel; put a `chip` on the
   click naming the folder. The system open panel's sidebar shows the person's home folder, Mac
   and recent files, and on macOS 26 a sent `ok:` brought up "The open file operation failed to
@@ -151,12 +151,14 @@ would cover the stroke.
 - A slider drag under 10 pt is nudged 10 pt and back, and still lands short: aim past a value
   close to the start.
 - Transparency at a fractional canvas zoom showed checkerboard seams when the earlier takes were
-  recorded, so the stories that show transparency were recorded at a zoom that avoided the seams
-  (`"view": {"zoom": 0.5}`).
+  recorded, so the stories that show transparency were recorded at `"view": {"zoom": 0.5}`. The
+  seams are fixed (0820cb54a); a story keeps that zoom only where its captions or moves were laid
+  out for it.
 - Strokes on a mask ignore the colour well: the Eraser hides, the Brush shows (#93).
 - Tool options survive a retake in the same launch: type absolute sizes rather than pressing `]`.
   A sheet that reopens on its last Apply's options (Duotone's) needs `"relaunch": True`: each
-  attempt then launches its own Doctored.
+  attempt then launches its own Doctored on a cleared preferences domain, which also puts back a
+  toggle the last attempt turned off (Remove's Remove after each stroke).
 - Recovering unsaved work needs a copy an earlier launch left: `"unsaved_session": {"setup":
   [...], "checkpoint": "auto" | "now", "timeout": 75}` runs, before each attempt, a background
   instance of the take's copy that makes the setup calls, waits for its recovery copy (about
@@ -198,8 +200,8 @@ never executed.
   owner's saved one and the Assistant spends real money (DV-24): report.json's
   `assistant_usage` prices every request, failed attempts included. Wait for a turn with
   `{"button": "Stop"}`, then `{"button": "Send"}` with a `cut`; History's last state is
-  `{"row": -1}`, since the model names its own steps. Never type Return in the message field
-  while a turn runs: it stops the turn.
+  `{"row": -1}`, since the model names its own steps. Return in the message field while a turn
+  runs beeps and keeps the text; only Stop ends the turn.
 - A 48-megapixel RAW needs `"working_limit_gib": 8`; a card larger than the window needs
   `"content"` (16:9 points, 1280 x 720 by default). The built-in display's widest 16:9 window is
   1728 x 972; a sheet taller than that takes a taller `content` (up to 1728 x 1052, the window's

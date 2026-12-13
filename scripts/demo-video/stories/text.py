@@ -11,16 +11,19 @@ the foreground colour; a click opens Doctored's Color Picker sheet at every dept
 and Baseline under More.
 
 A click on the canvas (EditorViewController+Text.textClicked) opens an on-canvas NSTextView at
-the click as point text, a box that grows as it is typed; a drag draws a box of the dragged
-width (TextBoxSession), and a word that passes that box's right edge wraps to the next line.
-The "Click and type" beat below still narrates the old 600 px wrap and needs a drag beat at the
-next take ([#95](https://github.com/kpgalligan/doctored/issues/95)). Return types a new line,
-Command-Return commits (CanvasTextView.keyDown), a click elsewhere on the canvas commits too,
-and Esc cancels. The commit is one undo step, Add Text Layer: a new layer above the active one,
-named after its words (TextLayer.layerName), whose pixels are rendered from a description kept
-in the layer (font, weight, size, colour runs, box). A Text-tool click on a text layer opens it
-again (openTextSession) with its settings back in the options bar; the commit re-renders it from
-its own anchor as one Edit Text Layer step. While a session is open, a typography change
+the click as point text, a box that grows as it is typed and breaks only at Return; a drag
+(TextBoxSession, the Text tool's press: a click until it travels 6 screen points and one em of
+the Size) draws a paragraph box of the dragged width, previewed while dragging, and a word that
+passes that box's right edge wraps to the next line. So the "Drag and type" beat drags a BOX px
+box from the corner, and "mist" wraps. Return types a new line, Command-Return commits
+(CanvasTextView.keyDown), a click elsewhere on the canvas commits too, and Esc cancels. The
+commit is one undo step, Add Text Layer: a new layer above the active one, named after its words
+(TextLayer.layerName), whose pixels are rendered from a description kept in the layer (font,
+weight, size, colour runs, box). A Text-tool click on a text layer opens it again
+(openTextSession) with its settings back in the options bar and the caret at the clicked
+character (placeTextSessionCaret); while it is open the canvas draws only the session's outline.
+The commit re-renders it from its own anchor as one Edit Text Layer step; an options-bar edit
+changes only the fields it touched (textBarBaseline). While a session is open, a typography change
 (font, weight, size) restyles every character, but a colour applies only to the selected
 characters (ArtworkTextEditing.restyle), kept as a colour run. The text colour IS the
 foreground colour (setPaintColor), so the rail's foreground swatch, which opens Doctored's own
@@ -28,23 +31,26 @@ Color Picker sheet at every depth, colours a selected word.
 
 The beats are designed on misty-hills.jpg (1400 x 990, Andrew Ridley on Unsplash): a pale grey
 sky fills the top third, down to about y 480 on the left, above green ridges. Checked over MCP
-in a background instance of a renamed copy of the Release app, 2026-12-06 (add_text_layer and
-edit_text_layer, the same description and renderer the tool commits; save_copy renders): Avenir
-Next Bold at 130 px with its corner at (90, 70) and the tool's 600 px box sets "Into the" on one
-line (x 98-578, caps y 105-200) and wraps "mist" to the second (x 98-358, y 285-380); at 150 px
-"Into the" still fits (bounds 660 x 470 from (60, 40)). Black reads on the sky, white does not;
-an amber #D9822B "mist" reads against both the sky and the green. The add took 0.46 s, each edit
-0.03 s.
+in a background instance of a renamed copy of the Release app, 2026-12-06 and again 2026-12-12
+(add_text_layer and edit_text_layer with wrap_width, the same description and renderer the tool
+commits; save_copy renders): Avenir Next Bold at 130 px with its corner at (90, 70) in a 600 px
+box sets "Into the" on one line (x 98-578, caps y 105-200; bounds 575 x 408 from (64, 44)) and
+wraps "mist" to the second (x 98-358, y 285-380); at 150 px "Into the" still fits (ink to about
+x 650; bounds 660 x 470 from (60, 40)), and a box of 598 or 602 px sets the same two lines, so a
+drag that lands a pixel off changes nothing. Black reads on the sky, white does not; an amber
+#D9822B "mist" reads against both the sky and the green. Each edit took 0.03 s.
 
 The colour beats use `{"rail": "foreground"}`, the rail's foreground swatch (ToolRailView draws
 it, so no view carries an id), and the id `picker-hex` on the Color Picker sheet's hex field
-(DV-20). With RAIL_COLOUR False the story drops the two colour beats and still tells the rest
-truthfully.
+(DV-20). With RAIL_COLOUR False the story drops its three colour beats and still tells the rest
+truthfully. A colour pick with no characters selected changes only the typing colour
+([#157](https://github.com/kpgalligan/doctored/issues/157)), so the word is double-clicked first.
 """
 
 RAIL_COLOUR = True   # the per-word colour beats need {"rail": "foreground"} and `picker-hex`
 SIZE = 1000
 FONT = "Avenir Next"
+BOX = 600            # px: the dragged box's width, where the lines wrap
 FIRST_SIZE = "130"   # px: "Into the" fits a 600 px box, "mist" wraps
 BIGGER = "150"       # px: "Into the" still fits a 600 px box at this size
 AMBER = "D9822B"
@@ -71,7 +77,10 @@ def beats(width, height):
         return [round(x * width / 1400), round(y * height / 990)]
 
     sky = at(980, 130)      # open sky right of the title, above the ridge
-    corner = at(90, 70)     # the click: the text block's top-left corner
+    corner = at(90, 70)     # the drag's press: the text block's top-left corner
+    # The drag's release: BOX px right of the press, so the box wraps at BOX px; the height only
+    # frames the two lines while the drag is drawn (the box then takes the text's own height).
+    box_end = at(90 + BOX, 410)
     into = at(170, 150)     # on "Into" once it is committed at 130 px
     mist = at(225, 335)     # on "mist", the second line
     line_end = at(640, 150)  # inside the box, right of "the": the caret goes to the line's end
@@ -81,12 +90,13 @@ def beats(width, height):
             {
                 "name": "One word's colour",
                 "zoom": False,  # the rail swatch and then a sheet: keep the whole window
-                "say": "Double-click a word to select it. Text takes the foreground colour, so "
-                       "the swatch in the tool rail picks one.",
+                # "Set the type" already says text takes the foreground colour.
+                "say": "Double-click a word to select it. The foreground swatch in the tool rail "
+                       "picks its colour.",
                 "steps": [
                     {"cue": "Double-click", "lead": 0.3},
                     {"action": "click", "target": {"canvas": mist}, "count": 2, "settle": 0.8},
-                    {"cue": "the swatch", "lead": 0.4},
+                    {"cue": "foreground swatch", "lead": 0.4},
                     {"action": "click", "target": {"rail": "foreground"}, "settle": 0.2},
                     {"action": "wait", "until": {"id": "picker-hex"}, "timeout": 5,
                      "settle": 0.6},
@@ -164,15 +174,19 @@ def beats(width, height):
             "tail": 1.7,
         },
         {
-            "name": "Click and type",
-            # Typed keys are not in the cursor file, so auto zoom would centre on the click, the
-            # block's top-left corner, and crop the words typed right of it and below.
+            "name": "Drag and type",
+            # Typed keys are not in the cursor file, so auto zoom would centre on the drag and
+            # crop the words typed below it.
             "zoom": False,
-            "say": "Click in the sky, and type. At the edge of its box, the last word wraps to "
+            # A click makes point text, which breaks only at Return, so the wrap needs a box:
+            # the drag sets its width (TextBoxSession).
+            "say": "Drag a box in the sky, and type. At its right edge, the last word wraps to "
                    "a new line.",
             "steps": [
-                {"cue": "Click in the sky", "lead": 0.3},
-                {"action": "click", "target": {"canvas": corner}, "settle": 0.4},
+                {"cue": "Drag a box", "lead": 0.3},
+                {"action": "drag", "from": {"canvas": corner}, "to": {"canvas": box_end},
+                 "seconds": 1.0, "settle": 0.3},
+                {"cue": "and type", "lead": 0.2},
                 {"action": "type", "text": TEXT, "rate": 8, "settle": 0.4},
             ],
             "tail": 1.4,
@@ -180,8 +194,10 @@ def beats(width, height):
         {
             "name": "A text layer",
             "zoom": False,  # the Layers row and the title at once
+            # The click opens the layer with the caret at the clicked character
+            # (placeTextSessionCaret), between letters of "Into".
             "say": "Command-Return makes it a layer, named after its words. It is still text: "
-                   "click it, and it opens again.",
+                   "click it, and it opens again, with the caret where you clicked.",
             "steps": [
                 {"cue": "Command-Return", "lead": 0.3},
                 {"action": "key", "keys": "cmd+return", "settle": 0.4},
@@ -247,14 +263,14 @@ STORY = {
         "title": "The Text Tool",
         "subtitle": "Type on a photo, and keep every word editable.",
     },
-    "intro": "The Text tool writes on a photo, and the words stay editable. Here is how.",
+    "intro": "The Text tool writes on a photo, and the words stay editable.",
     "explain": [
         {
             "name": "Type on the canvas",
-            "say": "Click with the Text tool and type. Lines wrap inside the box, and "
+            "say": "Drag a box with the Text tool and type. Lines wrap inside it, and "
                    "Command-Return makes the text a layer.",
-            "overlays": [card("type", "THE TEXT TOOL", "CLICK  ·  TYPE  ·  COMMAND-RETURN",
-                              ["Click", "Lines wrap", "Command-Return"])],
+            "overlays": [card("type", "THE TEXT TOOL", "DRAG  ·  TYPE  ·  COMMAND-RETURN",
+                              ["Drag", "Lines wrap", "Command-Return"])],
         },
         {
             "name": "A layer that remembers",
@@ -276,9 +292,11 @@ STORY = {
     "outro": {"say": "That's the Text tool, in Doctored."},
     "youtube": {
         "title": "The Text tool in Doctored: type, style and edit text layers",
-        "description": "Click with the Text tool and type on a photo: the options bar sets the "
-                       "font, weight and size, the text takes the foreground colour, and a word "
-                       "that reaches the edge of its box wraps to a new line. Command-Return "
+        "description": "Drag a box with the Text tool and type on a photo: the options bar sets "
+                       "the font, weight and size in pixels, the text takes the foreground "
+                       "colour, and a word that reaches the edge of the box wraps to a new line "
+                       "(a click instead starts point text, which breaks only at Return). "
+                       "Command-Return "
                        "makes it a text layer that keeps its words, font, size and colours. "
                        "Click it again to edit it: colour one word, change the size, and it is "
                        "drawn again from its description as one undo step.\n\nPhoto: Andrew "
