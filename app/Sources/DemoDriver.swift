@@ -97,8 +97,9 @@ enum DemoDriver {
 
     static func chooseAhead(_ folder: URL) { choiceAhead = folder }
 
-    /// The folder a run chose ahead for this folder chooser (Batch's Choose…), removed as it is
-    /// read; nil outside a driver run, when the chooser runs its open panel.
+    /// The folder a run chose ahead for this folder chooser (Batch's Choose…, Contact Sheet's
+    /// Items ▸ Files…), removed as it is read; nil outside a driver run, when the chooser runs
+    /// its open panel.
     static func takeChoiceAhead() -> URL? {
         guard isEnabled else { return nil }
         defer { choiceAhead = nil }
@@ -852,7 +853,7 @@ final class DemoRun {
 
         /// A choose answered before its panel opens (`panel {answer: choose, ahead: true}`):
         /// `folder` becomes the next folder chooser's answer (`DemoDriver.takeChoiceAhead`,
-        /// Batch's Choose…), which then runs no panel. The system open panel shows the
+        /// Batch's Choose…, Contact Sheet's Files…), which then runs no panel. The system open panel shows the
         /// person's own sidebar (their home folder's and Mac's names, recent files), which a
         /// public video must not, and on macOS 26 a sent `ok:` brought up "The open file
         /// operation failed to connect to the open and save panel service" (the batch-actions

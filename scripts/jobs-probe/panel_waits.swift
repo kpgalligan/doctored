@@ -221,7 +221,8 @@ func verifyOnePanelPerAction() throws {
 }
 
 /// "warp panel forward": Layer ▸ Warp's job checks out one delayed panel whose last frame is the
-/// whole bar under the `finishingLine` stage line.
+/// whole bar under the `finishingLine` stage line, its title shown once (the card's heading; the
+/// window hides its title text).
 func verifyWarpPanelForward() throws {
     let tag = "[warp panel forward]"
     let title = "Warp Layer"
@@ -246,6 +247,8 @@ func verifyWarpPanelForward() throws {
             throw ProbeFailure(description: "\(tag) the panel has no bar")
         }
         let lines = uiViews(content, as: NSTextField.self).map(\.stringValue)
+        try require(panel.titleVisibility == .hidden,
+                    "\(tag) the panel shows its title text above the card's \"\(title)\" heading")
         try require(bar.doubleValue == 1 && !bar.isIndeterminate,
                     "\(tag) the last frame's bar reads \(bar.doubleValue)")
         try require(lines.contains(JobProgressController.finishingLine),

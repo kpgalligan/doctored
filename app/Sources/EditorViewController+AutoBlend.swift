@@ -30,6 +30,10 @@ extension EditorViewController {
     /// adds (merged or filled) becomes the one selected layer; Undo restores
     /// the selection.
     func commitAutoBlend(method: AutoBlend.Method, seamless: Bool, align: Bool, fill: Bool) {
+        // An anonymous occupant (recovery autosave writing another document)
+        // can hold the worker slot at the moment of Apply: wait for it, bounded,
+        // before the document is read, instead of refusing with the busy alert.
+        BackgroundWork.waitForAnonymousOccupant()
         guard let document, document.doc != nil, commitPendingSessions(),
               let source = document.doc else {
             NSSound.beep()

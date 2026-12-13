@@ -221,6 +221,12 @@ final class ContactSheetSheetController: NSViewController {
             controlChanged(nil)
             return
         }
+        // A demo run may have chosen ahead (`panel {ahead}`): no panel, whose sidebar would
+        // show the person's own folders in a public video.
+        if let folder = DemoDriver.takeChoiceAhead() {
+            if !useFiles([folder]) { itemsPopup.selectItem(withTag: sourceTag) }
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = ContactSheet.title
         panel.prompt = "Choose"
@@ -269,15 +275,17 @@ final class ContactSheetSheetController: NSViewController {
         default: count = layerItems.map { LayerExport.items(document, $0).count } ?? 0
         }
         let tail = sourceTag == Self.filesTag && leftOut > 0 ? " · \(leftOut) left out" : ""
+        let cells = "\(count) cell\(count == 1 ? "" : "s")"
         // The CORE owns the geometry; ask it so the readout and the sheet
         // cannot disagree, and show its refusal when the layout is impossible.
         do {
             let (w, h, rows) = try RasterExport.contactSheetSize(request: layout.requestJSON,
                                                                  count: count)
-            summary.stringValue = "\(count) cells · \(rows) rows · \(w)×\(h) px" + tail
+            summary.stringValue = "\(cells) · \(rows) row\(rows == 1 ? "" : "s") · \(w)×\(h) px"
+                + tail
             message.stringValue = ""
         } catch {
-            summary.stringValue = "\(count) cells" + tail
+            summary.stringValue = cells + tail
             message.stringValue = error.localizedDescription
         }
     }
@@ -324,8 +332,9 @@ final class ContactSheetSheetController: NSViewController {
             }
             dismiss(self)
             if let url = outcome.url {
+                let cells = "\(outcome.cells) cell\(outcome.cells == 1 ? "" : "s")"
                 document.presentExportNotice(
-                    "Wrote \(url.path)\n\(outcome.cells) cells · \(outcome.width)×\(outcome.height) px")
+                    "Wrote \(url.path)\n\(cells) · \(outcome.width)×\(outcome.height) px")
             }
         } catch is JobCancelled {
             // Cancel in the progress panel: the dialog stays up as it was.

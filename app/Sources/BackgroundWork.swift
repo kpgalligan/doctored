@@ -364,7 +364,11 @@ final class JobProgressController: NSObject {
         let card = makeSheetView(title: title,
             hint: cancellable ? "You can cancel before the result is applied." : "This step cannot be cancelled.",
             content: content, buttonRow: buttons, width: 360)
+        // The card's heading names the job, so the panel shows its title once:
+        // `window.title` stays for the Window menu, the probes and the demo
+        // driver, and the title bar hides its text (`ModalCardWindowController`'s rule).
         window.title = title
+        window.titleVisibility = .hidden
         window.contentView = card
         window.setContentSize(card.fittingSize)
         cardKey = (title, cancellable)

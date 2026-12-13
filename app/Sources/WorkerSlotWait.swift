@@ -7,7 +7,8 @@ import AppKit
 // and the three 16-bit commits `PrecisionAdjustmentSession.commit(filter:)`, `commit(op:)` and
 // `PrecisionScalarAdjustmentSession.commit` also use, and so does every 16/32-bit edit through
 // `ImageDocument.applyEdit` or `applyGroupExpanded` made at rest (`awaitWorkerSlotForEdit`: the
-// Layers panel's eye, lock, link, rename, label, style and disclosure among them); a cancellable
+// Layers panel's eye, lock, link, rename, label, style and disclosure among them), and Auto-Blend's
+// Apply (`commitAutoBlend`, before it reads the document); a cancellable
 // occupant (a `DocumentJobs` job, a fill review) or a replay/⌃F/batch context gets no wait, so
 // those callers refuse at once.
 

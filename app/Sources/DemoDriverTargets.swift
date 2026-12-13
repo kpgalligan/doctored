@@ -53,7 +53,10 @@ enum DemoDriverTargets {
         case .target(let target):
             return resolve(target, in: window)?.detail
         case .idle:
-            guard DocumentJobs.active == nil, !BackgroundWork.occupied else { return nil }
+            // `slotRequested`: a commit waiting for an anonymous occupant (recovery autosave)
+            // is about to start its own job the moment the slot frees.
+            guard DocumentJobs.active == nil, !BackgroundWork.occupied,
+                  !BackgroundWork.slotRequested else { return nil }
             return "no job running"
         }
     }

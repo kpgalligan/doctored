@@ -405,7 +405,8 @@ struct DemoStep {
         /// window) is held `seconds`, then answered with its own Save/Open/Choose or Cancel,
         /// as Return or Escape there does: the panel may be served out of process, out of
         /// reach of posted events (DV-18). A choose first shows `folder` (an absolute path)
-        /// and chooses it: Batch's Choose… opens an open panel for a folder. A choose `ahead`
+        /// and chooses it: Batch's Choose… and Contact Sheet's Items ▸ Files… open an open
+        /// panel for a folder. A choose `ahead`
         /// finds no panel: it notes `folder` as the next folder chooser's answer before the
         /// click that opens it, and that chooser shows no panel (`DemoDriver.chooseAhead`).
         /// An open (always `ahead`) notes `path`, a file, as File ▸ Open…'s next answer: the
