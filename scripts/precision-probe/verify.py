@@ -228,7 +228,7 @@ def main():
     parser.add_argument('--large-color', action='store_true', help='Add separate native24MP tone/profile qualification.')
     parser.add_argument('--large-pixels', action='store_true', help='Add separate native24MP geometry/scalar/paint qualification.')
     parser.add_argument('--large-public', action='store_true', help='Add separate native24MP public window/history/save/export qualification.')
-    parser.add_argument('--library', type=Path, default=ROOT / 'core/target/release/libdoctored_core.a',
+    parser.add_argument('--library', type=Path, default=probe_build.core_library_dir() / 'libdoctored_core.a',
                         help='Coordinated release archive to copy privately before linking.')
     args = parser.parse_args()
     if platform.system() != 'Darwin':

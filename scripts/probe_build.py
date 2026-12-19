@@ -43,6 +43,12 @@ a runner's build is checked without launching anything it would run next. A
 runner that removes its scratch folder takes the variable first
 (`take_build_only`) and stops after the build on its own.
 
+`cargo build --release` replaces `core/target/release/libdoctored_core.a` and its `.rlib` each time
+it runs, changed or not: it unlinks each and copies it back, so for an instant the file is missing.
+`make app` runs it twice. A build that may run beside one therefore links a copy: `make gate` makes
+one (`copy_core_libraries`) and names it in `DR_CORE_LIBRARY_DIR`, and a runner takes its library
+from `core_library_dir()`. A copy is keyed as the original, so both share a cached build.
+
 Standard library only; imports nothing from `scripts/`.
 """
 
@@ -84,6 +90,10 @@ KEY_ENVIRONMENT = ("MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "TOOLCHAINS", "DEVELOP
 QUOTED_INCLUDE = re.compile(rb'^[ \t]*#[ \t]*(?:include|import)[ \t]+"([^"\n]+)"', re.MULTILINE)
 QUERY_TIMEOUT_S = 30
 BUILD_ONLY_ENV = "DR_PROBE_BUILD_ONLY"
+# The release core's folder, what `cargo build --release` replaces in it, and the variable that names a copy's.
+CORE_RELEASE = ROOT / "core/target/release"
+CORE_LIBRARIES = ("libdoctored_core.a", "libdoctored_core.rlib")
+CORE_LIBRARY_ENV = "DR_CORE_LIBRARY_DIR"
 APP_MODULE = "Doctored"
 PROBE_MODULE = "DoctoredProbe"
 APP_ARCHIVE = "libDoctoredApp.a"
@@ -181,8 +191,24 @@ def probe_sources(name: str, root: Path = ROOT) -> list[Path]:
     return [*own, *(scripts / relative for relative in probe_set.support)]
 
 
+def core_library_dir() -> Path:
+    """The folder a runner takes `CORE_LIBRARIES` from: the copy `DR_CORE_LIBRARY_DIR` names, or `CORE_RELEASE`."""
+    return Path(os.environ.get(CORE_LIBRARY_ENV) or CORE_RELEASE)
+
+
+def copy_core_libraries(folder: Path) -> None:
+    """Copy `CORE_LIBRARIES` into `folder`, made anew, for builds that run beside a `cargo build --release`. Call
+    it while none runs."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for name in CORE_LIBRARIES:
+        shutil.copy2(CORE_RELEASE / name, folder / name)
+
+
 def _label(path: Path) -> str:
     resolved = Path(path).resolve()
+    if resolved.name in CORE_LIBRARIES and resolved.parent == core_library_dir().resolve():
+        resolved = CORE_RELEASE.resolve() / resolved.name
     root = ROOT.resolve()
     if resolved.is_relative_to(root):
         return "root:" + resolved.relative_to(root).as_posix()

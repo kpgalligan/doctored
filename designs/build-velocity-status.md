@@ -129,6 +129,8 @@ cases); the sets that are not verifiers (`screens-probe`, `reach-probe`, `raw-lo
 `raw-decode-probe`, `model-fixtures`); and the eight run only from a `scripts/*_ui.py` drive, which takes the focus. Joining found two stale oracles, fixed: Crop to Selection and a half turn carry the selection now,
 and the PSD evidence's native reader peels the Background mark word 113. At most `PROBE_BUILD_JOBS = 2` builds run at once, and
 the cache keeps 16 linked probes so all nine survive to their runs (the gate refuses more runs than that).
+They link a copy of the core library (`build/gate-core`, `DR_CORE_LIBRARY_DIR`): every `cargo build --release` unlinks
+the original and copies it back, 0.01 to 0.1 ms without a file, and the app step runs two beside them.
 
 Since 2026-11-13 a probe build is two compiles (`scripts/probe_build.py`'s docstring): the app sources once per key as the testable
 module `Doctored` with a static archive (the app part), and each probe's own files as the module `DoctoredProbe` against it

@@ -55,7 +55,7 @@ def run_logged(command, log_path, environment, timeout):
 
 
 def verify(scratch, photos_dir=None, checks=None, people_dir=None, synthetic=False):
-    library = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "core/target")) / "release"
+    library = probe_build.core_library_dir()
     info = ROOT / "app/Info.plist"
     for required in [library / "libdoctored_core.a", info]:
         if not required.is_file():

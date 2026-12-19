@@ -55,7 +55,7 @@ def source_folder_names():
 
 
 def verify(scratch):
-    library = ROOT / "core/target/release"
+    library = probe_build.core_library_dir()
     info = ROOT / "app/Info.plist"
     for required in [library / "libdoctored_core.a", info]:
         if not required.is_file():

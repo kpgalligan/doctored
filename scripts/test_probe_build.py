@@ -84,7 +84,9 @@ def jsonable(inputs: dict) -> str:
                        for name, value in inputs.items() if name != "env"})
 
 
-class ProbeBuildTests(unittest.TestCase):
+class ProbeBuildCase(unittest.TestCase):
+    """The synthetic module and the caches of one test; no tests of its own."""
+
     def setUp(self):
         self.scratch = Path(tempfile.mkdtemp(prefix="rz-probe-build-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.scratch, ignore_errors=True)
@@ -134,6 +136,8 @@ class ProbeBuildTests(unittest.TestCase):
     def write_probe(self, text, folder=None):
         ((folder or self.module) / "main.swift").write_text(text)
 
+
+class ProbeBuildTests(ProbeBuildCase):
     def test_first_build_is_stored_and_the_next_ones_reuse_it(self):
         first, printed = self.build("first")
         self.assertFalse(first.reused)
@@ -545,6 +549,54 @@ class TakeBuildOnlyTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {probe_build.BUILD_ONLY_ENV: value}):
                 self.assertFalse(probe_build.take_build_only({}))
                 self.assertNotIn(probe_build.BUILD_ONLY_ENV, os.environ)
+
+
+class CoreLibraryTests(ProbeBuildCase):
+    """`DR_CORE_LIBRARY_DIR`: a copy of the core library links and keys as the original."""
+
+    def setUp(self):
+        super().setUp()
+        self.release = self.module / "lib"
+        (self.release / "libdoctored_core.rlib").write_bytes(b"rlib")
+        patcher = mock.patch.object(probe_build, "CORE_RELEASE", self.release)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.copy = self.scratch / "copy"
+
+    def test_the_variable_names_the_folder_and_an_empty_one_does_not(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop(probe_build.CORE_LIBRARY_ENV, None)
+            self.assertEqual(probe_build.core_library_dir(), self.release)
+            os.environ[probe_build.CORE_LIBRARY_ENV] = ""
+            self.assertEqual(probe_build.core_library_dir(), self.release)
+            os.environ[probe_build.CORE_LIBRARY_ENV] = str(self.copy)
+            self.assertEqual(probe_build.core_library_dir(), self.copy)
+
+    def test_a_copy_replaces_what_its_folder_held(self):
+        self.copy.mkdir()
+        (self.copy / "stale").write_text("old")
+        probe_build.copy_core_libraries(self.copy)
+        self.assertEqual(sorted(path.name for path in self.copy.iterdir()), sorted(probe_build.CORE_LIBRARIES))
+        for name in probe_build.CORE_LIBRARIES:
+            self.assertEqual((self.copy / name).read_bytes(), (self.release / name).read_bytes())
+
+    def test_a_build_on_the_copy_needs_no_original_and_shares_its_entry(self):
+        probe_build.copy_core_libraries(self.copy)
+        original = probe_build.cache_key(**self.inputs)
+        # As while cargo replaces them.
+        for name in probe_build.CORE_LIBRARIES:
+            (self.release / name).rename(self.scratch / name)
+        with mock.patch.dict(os.environ, {probe_build.CORE_LIBRARY_ENV: str(self.copy)}):
+            built, _ = self.build("probe", library=probe_build.core_library_dir() / "libdoctored_core.a")
+        self.assertEqual(built.key, original)
+        self.assertEqual(self.run_probe("probe"), "value 41 note one\n")
+
+    def test_every_gate_probe_run_takes_its_library_from_core_library_dir(self):
+        import gate
+        for probe in gate.PROBE_RUNS:
+            runner = (HERE.parent / probe.argv[2]).read_text()
+            self.assertIn("probe_build.core_library_dir()", runner, probe.step)
+            self.assertNotIn("core/target", runner, probe.step)
 
 
 class SupportFilesTests(unittest.TestCase):

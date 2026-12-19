@@ -47,7 +47,10 @@ which compiles the probe into `build/probe-cache` and launches nothing, then
 once every leg has ended, which reuses that build, runs the probe and checks
 its oracles. The build phases share one compile of the app sources (the app
 part, `probe_build.py`): the first to need it compiles it, the others wait on its
-lock, and each then compiles only its own probe against it. At most
+lock, and each then compiles only its own probe against it. Both phases take the core
+library from a copy, `build/gate-core`, made after `core-build` and removed once the
+last run has ended (`probe_build.copy_core_libraries`), because the `app` step's cargo
+replaces the original, which is missing for an instant. At most
 `PROBE_BUILD_JOBS` build phases run at once; the others wait for a slot before
 their runner starts, so a runner's own compile timeout never counts that wait. The
 runs wait for the legs because the probes' verdicts include wall-clock bounds
@@ -90,6 +93,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,6 +118,8 @@ LOGS = BUILD / "gate-logs"
 TIMES = BUILD / "gate-times.tsv"
 TESTS_SUMMARY = LOGS / "tests.json"
 LIBRARY = CORE / "target/release/libdoctored_core.a"
+# The probe runs' copy of the core library (`probe_build.copy_core_libraries`).
+CORE_COPY = BUILD / "gate-core"
 
 RUST_INPUTS = ("core/", "mcp-proxy/", "scripts/run_tests.py", "scripts/gate.py", "Makefile",
                "scripts/check_layers.py")
@@ -590,7 +596,8 @@ def probe_build_phase(probe: ProbeRun, outcome: dict) -> None:
     compiles the probe into `build/probe-cache` (or finds it there) and launches nothing. It starts the step's
     log, waits for one of the `PROBE_BUILD_JOBS` build slots before the runner starts, and puts the phase's
     `code` and `seconds` (the wait left out) in `outcome`."""
-    environment = dict(os.environ, DR_BACKGROUND="1", **{probe_build.BUILD_ONLY_ENV: "1"})
+    environment = dict(os.environ, DR_BACKGROUND="1",
+                       **{probe_build.BUILD_ONLY_ENV: "1", probe_build.CORE_LIBRARY_ENV: str(CORE_COPY)})
     with log_path(probe.step).open("wb") as log:
         waiting = time.monotonic()
         with probe_build_slots:
@@ -604,7 +611,7 @@ def probe_run_finish(probe: ProbeRun, wanted: str, outcome: dict) -> None:
     with the failing phase's exit and both phases' seconds, and stores `wanted` only on a pass."""
     code, seconds = outcome.get("code", 1), outcome.get("seconds", 0.0)
     if code == 0:
-        environment = dict(os.environ, DR_BACKGROUND="1")
+        environment = dict(os.environ, DR_BACKGROUND="1", **{probe_build.CORE_LIBRARY_ENV: str(CORE_COPY)})
         environment.pop(probe_build.BUILD_ONLY_ENV, None)
         with log_path(probe.step).open("ab") as log:
             code, ran = probe_run_phase(probe, "run", environment, log)
@@ -801,6 +808,9 @@ def gate() -> int:
             outcome: dict = {}
             probe_runs.append((probe, probe_wanted, outcome))
             legs.append(threading.Thread(target=probe_build_phase, args=(probe, outcome)))
+        if probe_runs:
+            # Before the `app` step's cargo starts replacing the original.
+            probe_build.copy_core_libraries(CORE_COPY)
         for leg in legs:
             leg.start()
         for leg in legs:
@@ -813,6 +823,7 @@ def gate() -> int:
         except Exception:
             traceback.print_exc()
             sys.stderr.flush()
+    shutil.rmtree(CORE_COPY, ignore_errors=True)
     try:
         probe_leg(args.force)
     except Exception:

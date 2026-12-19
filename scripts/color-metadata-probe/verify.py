@@ -178,7 +178,7 @@ def verify(scratch, archive, checks):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true", help="Keep scratch outputs after success too.")
-    parser.add_argument("--archive", type=Path, default=ROOT / "core/target/release/libdoctored_core.a",
+    parser.add_argument("--archive", type=Path, default=probe_build.core_library_dir() / "libdoctored_core.a",
                         help="Exact already-built core archive to capture and link.")
     parser.add_argument("--checks", default=",".join(sorted(CHECKS)),
                         help="Comma-separated check names; use 'PSD imports' for the PSD-only probe.")

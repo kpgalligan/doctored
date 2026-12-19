@@ -54,7 +54,7 @@ def run_logged(command, log_path, environment, timeout):
 
 
 def verify(scratch):
-    library = ROOT / "core/target/release"
+    library = probe_build.core_library_dir()
     info = ROOT / "app/Info.plist"
     for required in [library / "libdoctored_core.a", library / "libdoctored_core.rlib", info]:
         if not required.is_file():
@@ -89,7 +89,7 @@ def verify(scratch):
     fixture_object = scratch / "oversized.o"
     run_logged([
         "rustc", HERE / "oversized.rs", "--edition", "2021", "--crate-type", "lib",
-        "--emit=obj", "-O", "-L", f"dependency={library / 'deps'}",
+        "--emit=obj", "-O", "-L", f"dependency={probe_build.CORE_RELEASE / 'deps'}",
         "--extern", f"doctored_core={library / 'libdoctored_core.rlib'}",
         "-o", fixture_object,
     ], build_log, environment, 120)
