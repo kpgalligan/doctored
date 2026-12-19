@@ -89,7 +89,7 @@ enum RawLocalWork {
     /// term), MCP `edit_raw_development` and copy-local, and enhanced
     /// `redevelop_raw`, all through `request`, which charges
     /// max(`measuredScratch`, `replaceScratch`). k = the captured camera
-    /// locals + creates + camera updates (≤ 4); e = authored lens geometry,
+    /// locals, creates and camera updates, each local once (≤ 4); e = authored lens geometry,
     /// grain or a vignette; the tone terms are below the constants.
     /// Decoder migration keeps `scratch`, the unmeasured envelope.
     ///
@@ -268,8 +268,8 @@ enum RawLocalWork {
     /// the captured locals + creates, ≤ 16), camera ones included; `localToneStagePixel` once
     /// when any local's tone reads a neighbourhood (`RawLocalTone.readsPlane`: Highlights,
     /// Shadows, Clarity, Texture, Sharpness or Noise Reduction; the core builds one guide, one
-    /// Presence plane and one detail plane at a time). k, the camera count, takes
-    /// every create and every update carrying a camera control (`chargeShape`).
+    /// Presence plane and one detail plane at a time). k, the camera count, takes every create
+    /// and every captured local with a camera change, each local once (`chargeShape`).
     ///
     /// Record (`measure.py --phase2 --only LT…`, the method above; 3 runs + a twin per
     /// case, every twin E 0, no STOP): LT1 one pointwise tone radial (exposure 0.5, contrast 40,
@@ -405,21 +405,23 @@ enum RawLocalWork {
             UInt64(width * height) * (float ? 16 : 8) * UInt64(locals + 2))
     }
 
-    /// The charge's shape for one request, counting over the operations, never under. Creates
-    /// raise both counts; an update carrying a camera control (`exposure_offset`, `white_balance`,
-    /// `temperature`, `tint`) may turn a local into a camera local, so it raises the camera
-    /// count; remove and reorder never lower either. A captured local below recipe version 3 is
-    /// always a camera local. `toneStage`: some captured or requested tone reads a neighbourhood.
+    /// The charge's shape for one request, counting over the operations, never under. The camera
+    /// count takes each local once, by id, however many operations name it: every create, every
+    /// captured camera local (always one below recipe version 3) and every captured local an
+    /// update gives a camera change (`changesCamera`). A create raises the tone count too;
+    /// remove and reorder never lower either. `toneStage`: some captured or requested tone reads
+    /// a neighbourhood.
     static func chargeShape(captured: RawLocalState, desired: RawDevelopmentRecipe,
                             operations: [[String: Any]])
         -> (locals: Int, toneLocals: Int, toneStage: Bool, effects: Bool) {
         let creates = operations.filter { $0["op"] as? String == "create" }.count
-        let cameraKeys: Set<String> = ["exposure_offset", "white_balance", "temperature", "tint"]
-        let cameraUpdates = operations.filter {
-            $0["op"] as? String == "update" && !cameraKeys.isDisjoint(with: $0.keys)
-        }.count
         let version = captured.descriptor.recipe.enhancements?.version ?? 1
-        let capturedCameras = captured.nodes.filter { $0.developsCameraVariant(version: version) }.count
+        var cameras = Set(captured.nodes.filter { $0.developsCameraVariant(version: version) }.map(\.id))
+        for operation in operations {
+            guard let id = operation["id"] as? String else { continue }
+            let op = operation["op"] as? String
+            if op == "create" || op == "update" && changesCamera(operation) { cameras.insert(id) }
+        }
         let requested = operations.contains { operation in
             guard let object = operation["tone"] as? [String: Any],
                   let tone = try? RawLocalTone(json: object) else { return false }
@@ -429,8 +431,18 @@ enum RawLocalWork {
         let effects = desired.sourceGeometry != nil || desired.enhancements?.grain != nil
             || desired.enhancements?.presence != nil || desired.lensfunApplies
             || (desired.enhancements?.vignette.edgeExposure ?? 0) != 0
-        return (min(RawEnhancementRecipe.maximumCameraLocals, capturedCameras + creates + cameraUpdates),
+        return (min(RawEnhancementRecipe.maximumCameraLocals, cameras.count),
                 min(RawEnhancementRecipe.maximumLocals, captured.nodes.count + creates), toneStage, effects)
+    }
+
+    /// Whether an update can make its local develop a camera variant: a Camera EV other than 0, a
+    /// white balance other than Inherit Global, or a temperature or tint. The card's every update
+    /// carries all of a local's controls, so the neutral values count for nothing.
+    private static func changesCamera(_ update: [String: Any]) -> Bool {
+        if let exposure = update["exposure_offset"], (exposure as? NSNumber)?.doubleValue != 0 { return true }
+        if let white = update["white_balance"],
+           white as? String != RawLocalWhiteBalance.inherit.rawValue { return true }
+        return update["temperature"] != nil || update["tint"] != nil
     }
 
     /// The tone path's share of a development the measured charge does not cover (decoder

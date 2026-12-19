@@ -123,9 +123,33 @@ struct RawDevelopViewport: Equatable {
     }
 }
 
+/// What a shown frame keeps of one side: its size and whole-image readout, never its native
+/// image. A frame stays on screen, dimmed, while the next one develops, and an image it held
+/// would be a whole extra master (8 bytes a pixel, 16 for a 32-bit float one) beside that job's
+/// admission: only the sessions own the masters.
+struct RawDevelopFrameSide {
+    let width: Int
+    let height: Int
+    /// The side is a 32-bit float development.
+    let float: Bool
+    let histogram: [String: Any]
+    let bins: HistogramBins
+    /// `RawDevelopInspectionSource.proxyDivisor`.
+    let proxyDivisor: Int
+
+    init(_ source: RawDevelopInspectionSource) {
+        width = source.image.width
+        height = source.image.height
+        float = source.extendedMaster != nil
+        histogram = source.histogram
+        bins = source.bins
+        proxyDivisor = source.proxyDivisor
+    }
+}
+
 struct RawDevelopPreviewFrame {
-    let before: RawDevelopInspectionSource
-    let after: RawDevelopInspectionSource
+    let before: RawDevelopFrameSide
+    let after: RawDevelopFrameSide
     let beforeDisplay: CGImage
     let afterDisplay: CGImage
     let viewport: RawDevelopViewport
@@ -186,8 +210,8 @@ struct RawDevelopPreviewFrame {
             }
             return (cgImage, nil, nil)
         }
-        self.before = before
-        self.after = after
+        self.before = RawDevelopFrameSide(before)
+        self.after = RawDevelopFrameSide(after)
         self.viewport = viewport
         detailRegion = sharedDetail
         let beforeShown: (CGImage, Float?, UInt64?), afterShown: (CGImage, Float?, UInt64?)
@@ -277,8 +301,8 @@ final class RawDevelopPreviewSession {
     private let camera: Camera?
     private let initialBefore: RasterPrecisionImage?
     private let fixedAfter: RasterPrecisionImage?
-    private var before: RawDevelopInspectionSource?
-    private var after: RawDevelopInspectionSource?
+    private(set) var before: RawDevelopInspectionSource?
+    private(set) var after: RawDevelopInspectionSource?
     private var afterDescriptor: RawSourceDescriptor?
     private var pending: Request?
     private var active: Request?

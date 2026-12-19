@@ -109,9 +109,9 @@ private func importSession(_ develop: RawDevelopWindowController, _ tag: String)
 private func importRestChecks(_ develop: RawDevelopWindowController, _ card: NSView,
                               _ frame: RawDevelopPreviewFrame, whole: (width: Int, height: Int),
                               _ tag: String) throws {
-    try require(frame.after.image.width == whole.width && frame.after.image.height == whole.height,
+    try require(frame.after.width == whole.width && frame.after.height == whole.height,
                 "\(tag) the exact frame is the whole \(whole.width) x \(whole.height): "
-                + "\(frame.after.image.width) x \(frame.after.image.height)")
+                + "\(frame.after.width) x \(frame.after.height)")
     try require(develop.workflowPanel?.canvas.alphaValue == 1, "\(tag) the exact frame is undimmed")
     try require(develop.applyButton?.isEnabled == true, "\(tag) Open is on at rest")
     let session = try importSession(develop, tag)
@@ -136,9 +136,9 @@ private func importProxyChecks(_ develop: RawDevelopWindowController, _ card: NS
                                _ frame: RawDevelopPreviewFrame, pick: (width: Int, height: Int),
                                exact: Int, _ tag: String) throws {
     let session = try importSession(develop, tag)
-    try require(frame.after.image.width == pick.width && frame.after.image.height == pick.height,
+    try require(frame.after.width == pick.width && frame.after.height == pick.height,
                 "\(tag) the proxy frame is \(pick.width) x \(pick.height): "
-                + "\(frame.after.image.width) x \(frame.after.image.height)")
+                + "\(frame.after.width) x \(frame.after.height)")
     try require(frame.after.proxyDivisor == 2, "\(tag) proxyDivisor 2: \(frame.after.proxyDivisor)")
     try require(frame.before.proxyDivisor == 1,
                 "\(tag) the before side is whole: \(frame.before.proxyDivisor)")
@@ -180,7 +180,7 @@ func verifyDevelopImportProxy() throws {
     try developRun([
         importProxyStep("the first exact frame; Edge exposure −1 at rest", watch, proxy: false) {
             develop, card, frame in
-            whole = (frame.after.image.width, frame.after.image.height)
+            whole = (frame.after.width, frame.after.height)
             let divisor = RawDevelopProxy.divisor(width: whole.width, height: whole.height)
             try require(divisor == 2, "\(tag) proxy.dng's Fit divisor is 2: \(divisor) at "
                         + "\(whole.width) x \(whole.height)")
@@ -314,7 +314,7 @@ func verifyDevelopImportProxy() throws {
         },
         importProxyStep("Fit at rest; Open", watch, proxy: false) { develop, card, frame in
             try importRestChecks(develop, card, frame, whole: whole, tag + " fit")
-            shownAfter = frame.after.image
+            shownAfter = develop.workflowSession?.after?.image
             developed = develop.developSettings()
             pending = develop.pendingSettings()
             try developPress(card, "raw-develop-apply")
@@ -326,7 +326,7 @@ func verifyDevelopImportProxy() throws {
     try require(imported?.settings == pending,
                 "\(tag) Open returns the card's settings: \(String(describing: imported?.settings))")
     guard let shownAfter else {
-        throw ProbeFailure(description: "\(tag) the last frame kept no after side")
+        throw ProbeFailure(description: "\(tag) the session kept no after side")
     }
     var desired = inputs.descriptor
     desired.recipe = try inputs.descriptor.recipe.updating(developed)

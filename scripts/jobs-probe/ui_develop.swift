@@ -374,7 +374,7 @@ func verifyDevelopOutputSpace() throws {
     }
     let alerts = AutomationAlerts.recorded.count
     let profile = { (develop: RawDevelopWindowController) in
-        develop.workflowPanel?.canvas.preview?.after.image.profileData
+        develop.workflowSession?.after?.image.profileData
     }
     /// The note under the output row: its text when shown, nil when hidden.
     func note(_ card: NSView) throws -> String? {

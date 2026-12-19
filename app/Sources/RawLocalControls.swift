@@ -10,7 +10,11 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     var onSelection: (() -> Void)?
     var onTool: ((RawLocalGestureView.Tool) -> Void)?
     var onBrush: ((Double, Double, Double) -> Void)?
+    /// A control's value the session did not take: the controls no longer match the preview.
     var onError: ((String) -> Void)?
+    /// An edit the session did not take (a limit it reached, a refused command): nothing on the
+    /// card changed, so its frame and Apply stand.
+    var onRefusal: ((String) -> Void)?
     private let list = NSPopUpButton()
     private let name = NSTextField()
     /// The selected local's red overlay, on by default. The window puts it in
@@ -47,7 +51,7 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     var canDraw: Bool { selectedNode != nil || newGradient }
 
     func clear() {
-        onOperation = nil; onSelection = nil; onTool = nil; onBrush = nil; onError = nil
+        onOperation = nil; onSelection = nil; onTool = nil; onBrush = nil; onError = nil; onRefusal = nil
         state = RawLocalState(descriptor: state.descriptor, width: state.width, height: state.height,
             nodes: [], masks: [])
         selectedID = nil; newGradient = false; pendingLocal = nil
@@ -254,7 +258,8 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
     }
     private func changed() {
         guard selectedNode != nil else { return }
-        do { try onOperation?(controls(), 0) } catch { report(error) }
+        do { try onOperation?(controls(), 0) }
+        catch { onError?(error.localizedDescription); NSSound.beep() }
     }
     func controlTextDidEndEditing(_ notification: Notification) { changed() }
     func controlTextDidChange(_ notification: Notification) { changed() }
@@ -399,5 +404,5 @@ final class RawLocalControls: NSObject, NSTextFieldDelegate {
         let button = StickerButton(title: title, style: .secondary, target: self, action: action)
         button.setAccessibilityIdentifier("raw-local-" + id); buttons.append(button); return button
     }
-    private func report(_ error: Error) { onError?(error.localizedDescription); NSSound.beep() }
+    private func report(_ error: Error) { onRefusal?(error.localizedDescription); NSSound.beep() }
 }

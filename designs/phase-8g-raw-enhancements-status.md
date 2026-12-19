@@ -226,11 +226,16 @@ code over 577.5 M components; native masters exact over 192.5 M components; mask
   (`--admit`).
 - `DONE` — the menu path's own terms (`RawLocalWork.swift`, record beside the constants): `restoreScratch` =
   22 MiB + 2·px + 3·encoded admits Layer ▸ Redevelop RAW…'s restore; `measuredScratch` = max(`RawSourceWork.scratch`,
-  522 MiB + (73 + 13·k + 16·e)·px + 3·encoded), k = captured locals + creates (≤ 4), e = authored lens, grain or
+  522 MiB + (73 + 13·k + 16·e)·px + 3·encoded), k = captured
+  camera locals, creates and camera updates, each local once by id (≤ 4), e = authored lens, grain or
   vignette; `RawLocalWork.request` charges max(`measuredScratch`, `replaceScratch`) (the Develop preview + 64 MiB
   display; MCP `edit_raw_development` / copy-local; enhanced `redevelop_raw`); decoder migration keeps
   `RawLocalWork.scratch` (decode + 56 B/px + 4 MiB). The preview drops a superseded candidate before the next
-  admission; stages are sequential.
+  admission; stages are sequential. A shown frame keeps each side's size and readout and no native image
+  (`RawDevelopFrameSide`), so the frame that stays up, dimmed, adds no master to that admission. An edit whose
+  development fails or is refused is taken back and the last operations that landed develop again, the refusal's
+  sentence on the status line (`RawLocalDevelopSession.failed`); one the session does not take (its dab and payload
+  limits) leaves the frame and Apply as they were.
 - `DONE` — the local charge refit on the same seven files (`measure.py`'s `fit_local`): a 45 MP NEF's preview with
   four locals is charged 6.39 GB (was 9.89), so Layer ▸ Redevelop RAW… and `edit_raw_development` with one and with
   four locals pass at 8 GiB; the 61 MP file passes with one. `replaceScratch` = the core's replace plan + 32 MiB +

@@ -16,7 +16,7 @@ final class RawDevelopCanvasView: NSView {
         didSet {
             if let preview {
                 nativeDetail = preview.viewport.nativeDetail
-                nativeSize = CGSize(width: preview.after.image.width, height: preview.after.image.height)
+                nativeSize = CGSize(width: preview.after.width, height: preview.after.height)
             }
             applyExtendedRange(preview?.extendedPeak != nil)
             needsDisplay = true
@@ -184,7 +184,7 @@ final class RawDevelopCanvasView: NSView {
         case 126: delta = CGPoint(x: 0, y: -64)
         default: super.keyDown(with: event); return
         }
-        onPan?(CGPoint(x: delta.x / CGFloat(preview.after.image.width),
-            y: delta.y / CGFloat(preview.after.image.height)))
+        onPan?(CGPoint(x: delta.x / CGFloat(preview.after.width),
+            y: delta.y / CGFloat(preview.after.height)))
     }
 }

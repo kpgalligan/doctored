@@ -223,7 +223,7 @@ final class RawDevelopPreviewPanel: NSView {
         canvas.preview = frame
         setStale(false)
         // Only a 32-bit float side holds values above white.
-        visualizeHDR.isEnabled = frame.before.extendedMaster != nil || frame.after.extendedMaster != nil
+        visualizeHDR.isEnabled = frame.before.float || frame.after.float
         updateReadout()
     }
 
@@ -279,13 +279,13 @@ final class RawDevelopPreviewPanel: NSView {
         let source = before ? frame.before : frame.after
         histogram.bins = source.bins
         let name = before ? "Before" : "After"
-        let float = source.extendedMaster != nil
+        let float = source.float
         // A proxy side (`RawDevelopProxy`) is one sample in d² of the development: its histogram
         // and Clipping read those samples, and the exact endpoint counts wait for the rest.
         let proxy = source.proxyDivisor > 1
         histogramTitle.stringValue = (proxy
             ? "\(name) · preview sample, 1 pixel in \(source.proxyDivisor * source.proxyDivisor) · RGB"
-            : "\(name) · entire \(source.image.width) × \(source.image.height) image · RGB")
+            : "\(name) · entire \(source.width) × \(source.height) image · RGB")
             + (float ? " · stops −12…+6 EV" : "")
         func counts(_ keys: [String]) -> String {
             let rows = keys.compactMap { source.histogram[$0] as? [NSNumber] }
@@ -306,7 +306,7 @@ final class RawDevelopPreviewPanel: NSView {
             endpoints.stringValue = "Clipped (R / G / B): shadows \(counts(["exact_zero_rgba"]))"
                 + " · highlights \(counts(["exact_max_rgba"]))"
         }
-        let r = frame.detailRegion ?? frame.viewport.region(source.image)
+        let r = frame.detailRegion ?? frame.viewport.region(width: source.width, height: source.height)
         // An f32 side says whether it shows values above white (#4), and
         // with Visualize HDR how many output pixels mark them.
         let range: String

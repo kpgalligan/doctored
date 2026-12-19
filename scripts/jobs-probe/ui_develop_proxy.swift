@@ -125,9 +125,9 @@ private func proxyFrameChecks(_ develop: RawDevelopWindowController, _ card: NSV
                               _ frame: RawDevelopPreviewFrame, size: (width: Int, height: Int),
                               exact: Int, _ tag: String) throws {
     let session = try proxySession(develop, tag)
-    try require(frame.after.image.width == size.width && frame.after.image.height == size.height,
+    try require(frame.after.width == size.width && frame.after.height == size.height,
                 "\(tag) the proxy frame is \(size.width) x \(size.height): "
-                + "\(frame.after.image.width) x \(frame.after.image.height)")
+                + "\(frame.after.width) x \(frame.after.height)")
     try require(frame.after.proxyDivisor == 2, "\(tag) proxyDivisor 2: \(frame.after.proxyDivisor)")
     try require(develop.workflowPanel?.canvas.alphaValue == 1,
                 "\(tag) the proxy frame is not dimmed")
@@ -151,9 +151,9 @@ private func proxyFrameChecks(_ develop: RawDevelopWindowController, _ card: NSV
 private func proxyRestChecks(_ develop: RawDevelopWindowController, _ card: NSView,
                              _ frame: RawDevelopPreviewFrame, source: RasterDocument,
                              _ tag: String) throws {
-    try require(frame.after.image.width == source.width && frame.after.image.height == source.height,
+    try require(frame.after.width == source.width && frame.after.height == source.height,
                 "\(tag) the exact frame is the whole \(source.width) x \(source.height): "
-                + "\(frame.after.image.width) x \(frame.after.image.height)")
+                + "\(frame.after.width) x \(frame.after.height)")
     try require(develop.workflowPanel?.canvas.alphaValue == 1, "\(tag) the exact frame is undimmed")
     try require(develop.applyButton?.isEnabled == true, "\(tag) Apply is on at rest")
     let session = try proxySession(develop, tag)
@@ -337,14 +337,14 @@ func verifyDevelopProxyLocal() throws {
         proxyStep("the exact radial; tone Exposure moving", watch, proxy: false) { develop, card, frame in
             let session = try proxySession(develop, tag)
             try require(session.state.nodes.count == 1, "\(tag) the drag made one radial local")
-            try require(frame.after.image.width == source.width, "\(tag) the radial develops exactly")
+            try require(frame.after.width == source.width, "\(tag) the radial develops exactly")
             exact = session.exactDevelops
             proxies = session.proxyDevelops
             try proxySlide(develop, card, id: "raw-local-tone-exposure", 0.7, moving: true)
             try require(session.requestsProxy, "\(tag) a moving tone Exposure requests a proxy")
         },
         proxyStep("the tone proxy; the release", watch, proxy: true) { develop, card, frame in
-            try require(frame.after.image.width == size.width && frame.after.image.height == size.height,
+            try require(frame.after.width == size.width && frame.after.height == size.height,
                         "\(tag) the tone proxy is the pick's size")
             let session = try proxySession(develop, tag)
             try require(session.exactDevelops == exact, "\(tag) the tone proxy ran no exact develop")
@@ -371,7 +371,7 @@ func verifyDevelopProxyLocal() throws {
         },
         proxyStep("the exact Camera EV; Feather 30 moving", watch, proxy: false) { develop, card, frame in
             let session = try proxySession(develop, tag)
-            try require(frame.after.image.width == source.width && session.proxyDevelops == proxies,
+            try require(frame.after.width == source.width && session.proxyDevelops == proxies,
                         "\(tag) Camera EV develops exactly: proxy +\(session.proxyDevelops - proxies)")
             try proxySlide(develop, card, id: "raw-local-feather", 30, moving: true)
             try require(!session.requestsProxy, "\(tag) Feather over a camera local stays exact")
@@ -388,7 +388,7 @@ func verifyDevelopProxyLocal() throws {
         proxyStep("the exact Sharpness; an unmemoized Subject", watch, proxy: false) {
             develop, _, frame in
             let session = try proxySession(develop, tag)
-            try require(frame.after.image.width == source.width && session.proxyDevelops == proxies,
+            try require(frame.after.width == source.width && session.proxyDevelops == proxies,
                         "\(tag) Sharpness −40 develops exactly: proxy +\(session.proxyDevelops - proxies)")
             let subject: [String: Any] = ["op": "create", "id": "g", "name": "Subject 2",
                                           "mask": ["op": "subject"]]

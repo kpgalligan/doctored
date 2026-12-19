@@ -578,6 +578,10 @@ do {
         // The import card's proxy and the card's checkbox labels (ui_develop_import_proxy.swift).
         ("develop import proxy", verifyDevelopImportProxy),
         ("develop checkbox text", verifyDevelopCheckboxText),
+        // The card's working memory: charges, the limit and a refused edit (ui_develop_memory.swift).
+        ("develop charges each local once", verifyDevelopChargesLocalsOnce),
+        ("develop brush at the limit", verifyDevelopBrushAtLimit),
+        ("develop stroke limit keeps the card", verifyDevelopStrokeLimitKeepsCard),
         // The 32-bit float RAW development's opacity rule on hand-made buffers.
         ("raw float alpha rule", verifyRawFloatAlphaRule),
         ("develop lens line", verifyDevelopLensLine),
@@ -900,6 +904,9 @@ do {
         // 45 MP filters complete and cancel at 8 and 16 bits; needs
         // DR_WORKING_LIMIT_BYTES=8589934592.
         ("large filter jobs", verifyLargeFilterJobs),
+        // The Develop Local video's steps on a 48 MP RAW; needs DR_JOBS_PROBE_LARGE_RAW and
+        // DR_WORKING_LIMIT_BYTES=8589934592 (ui_develop_memory.swift).
+        ("develop large brush", verifyDevelopLargeBrush),
     ]
     // DR_JOBS_PROBE_CASES: comma-separated exact case names (unset or empty
     // runs every case); an unknown name fails before any case runs.

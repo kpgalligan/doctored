@@ -55,6 +55,7 @@ extension RawDevelopWindowController {
             self?.localGesture?.opacity = opacity
         }
         controls.onError = { [weak self] error in self?.localError(error) }
+        controls.onRefusal = { [weak self] message in self?.localRefusal(message) }
         let tabs = NSSegmentedControl(labels: ["Global", "Local Masks"], trackingMode: .selectOne,
             target: self, action: #selector(localSectionChanged(_:)))
         tabs.selectedSegment = 0
@@ -141,9 +142,10 @@ extension RawDevelopWindowController {
     }
 
     /// A gesture the canvas refused (a click where a drag was needed, the
-    /// Before side): its sentence on the status line and nothing else, so the
-    /// frame, Apply and the canvas stay as they were. The beep is the
-    /// gesture's own (`RawLocalGestureView.refuse`).
+    /// Before side) or an edit the session did not take (a limit it reached,
+    /// whose sentence asks for Apply): its sentence on the status line and nothing else,
+    /// so the frame, Apply and the canvas stay as they were. The beep is the
+    /// sender's own (`RawLocalGestureView.refuse`, `RawLocalControls.report`).
     private func localRefusal(_ message: String) {
         workflowPanel?.setStatusLine(message)
     }

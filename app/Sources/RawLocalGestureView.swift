@@ -63,7 +63,7 @@ final class RawLocalGestureView: NSView {
         let rect = CGRect(x: (bounds.width - size.width * scale) / 2,
             y: (bounds.height - size.height * scale) / 2,
             width: size.width * scale, height: size.height * scale)
-        let region = frame.viewport.region(frame.after.image)
+        let region = frame.viewport.region(width: frame.after.width, height: frame.after.height)
         guard rect.width > 0, rect.height > 0 else { return nil }
         return Mapping(rect: rect, source: CGRect(x: region.x, y: region.y,
             width: region.width, height: region.height))

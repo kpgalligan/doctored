@@ -108,12 +108,12 @@ func runDevelopUIProbe(probe: RawProbe, descriptor: RawSourceDescriptor,
                 stage = 1
             case 1:
                 guard frame.viewport.nativeDetail else { return }
-                let r = frame.viewport.region(frame.after.image)
+                let r = frame.viewport.region(width: frame.after.width, height: frame.after.height)
                 try developUIAssert(r.divisor == 1 && r.width <= 1024 && r.height <= 1024,
                     "100 percent detail resampled or exceeded the bounded native region")
                 try developUIAssert(frame.afterDisplay.width == r.width && frame.afterDisplay.height == r.height,
                     "100 percent display does not contain one sample per source pixel")
-                let exact = try frame.after.image.developDetail(x: r.x, y: r.y, width: r.width, height: r.height)
+                let exact = try after.developDetail(x: r.x, y: r.y, width: r.width, height: r.height)
                 try after.withRGBA16 { full in
                     try exact.withRGBA16 { crop in
                         for yy in 0..<r.height {
@@ -135,7 +135,7 @@ func runDevelopUIProbe(probe: RawProbe, descriptor: RawSourceDescriptor,
                 stage = 2
             case 2:
                 guard frame.viewport.center == CGPoint(x: 1, y: 1) else { return }
-                let r = frame.viewport.region(frame.after.image)
+                let r = frame.viewport.region(width: frame.after.width, height: frame.after.height)
                 try developUIAssert(r.x == width - r.width && r.y == height - r.height,
                     "Pan did not reach the final native image corner")
                 groups.append("pan_latest_generation_reaches_native_corner")
@@ -195,7 +195,8 @@ func runDevelopUIProbe(probe: RawProbe, descriptor: RawSourceDescriptor,
                 stage = 1
             } else if stage == 1 {
                 let expected = descriptor.recipe.outputColorSpace == .displayP3 ? WorkingSpace.sRGB : WorkingSpace.displayP3
-                guard let image = canvas.preview?.after.image, image.profileData == expected.profileData else { return }
+                guard let shown = canvas.preview?.afterDisplay.colorSpace?.copyICCData() as Data?,
+                      shown == expected.profileData else { return }
                 let zoom = try developControl(views, "raw-develop-zoom", NSSegmentedControl.self)
                 zoom.selectedSegment = 1; developSend(zoom)
                 stage = 2

@@ -1383,6 +1383,18 @@ moving is a proxy within a code of the release's exact frame, Feather moving is
 one; Camera EV, Feather over it and Sharpness −40 stay exact; a Subject with no
 memo throws `RawDevelopProxy.Unavailable` and is never a proxy).
 
+Three on the card's working memory (`ui_develop_memory.swift`): "develop charges
+each local once" (`RawLocalWork.chargeShape` over the operations the card sends:
+two new locals with their updates are two, six creates the cap of four; over two
+saved tone locals a tone update adds none, a Camera EV or White balance change one
+per local), "develop brush at the limit" on `proxy.dng` (accounted ballast leaves
+room for one more development and half an image: a stroke over a shown development
+lands, which a frame holding that development's master would refuse; a second
+local is refused and taken back, the card ready on the first local and its stroke
+with the refusal on the status line, and the next stroke lands) and "develop
+stroke limit keeps the card" (a stroke past the session's payload or dab limit is
+refused on the status line while the frame, Apply and the canvas stand).
+
 Two on File ▸ Open's Develop card (`ui_develop_import_proxy.swift`, through
 `RawDevelopWindowController.runImport` and its `RawDevelopPreviewSession`, with
 private copies of the proxy helpers): "develop import proxy" on `proxy.dng` (an
@@ -1613,6 +1625,13 @@ the worker slot free and no alert; then lets it complete and requires one
 history step, a changed sample among a 12 × 8 grid of `sample_pixel` readings,
 and one undo back to the base. Twelve PASS lines, one per row; the seconds they
 print are information, not a verdict.
+
+"develop large brush" (`ui_develop_memory.swift`) is an OPT-IN case in the same
+list: the Develop Local video's steps (a radial, a linear, two dragged tone sliders
+on each, a Brush Add stroke, Mask overlay off) on a camera RAW over 40 MP at the 16
+GB Mac's limit, about a minute after the build:
+`DR_WORKING_LIMIT_BYTES=8589934592 DR_JOBS_PROBE_LARGE_RAW=<file> DR_JOBS_PROBE_CASES="develop large brush" python3 scripts/jobs-probe/verify.py`
+(it fails at another limit or with no file).
 
 "slider preview latency" (`slider_preview_latency.swift`) is an OPT-IN
 measurement: it sits in `main.swift`'s separate `measurements` list, so a run

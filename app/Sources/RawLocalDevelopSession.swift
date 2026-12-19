@@ -6,7 +6,9 @@ import AppKit
 // and cached references immediately; parked tasks retain needed immutable inputs only until mailbox
 // drain. While a control moves at Fit, an eligible request develops on the kept pick of the last
 // exact base instead (`RawDevelopProxy.swift`); its frame is never Apply's, and every other request
-// keeps the exact path's cancel and deadline, because a camera decode cannot be cancelled.
+// keeps the exact path's cancel and deadline, because a camera decode cannot be cancelled. An edit
+// that fails, its admission refused included, is taken back and the last list that landed is
+// developed again (`failed`), so no edit leaves the card stuck on an error.
 
 struct RawLocalDevelopResult {
     let document: RasterDocument
@@ -110,13 +112,16 @@ final class RawLocalDevelopSession {
     private var globalReviewedRevision: UInt64?
     private var settings = RawDevelopSettings()
     private var totalDabs = 0
+    /// The operations, and their dab count, of the last exact evaluation that landed; none when
+    /// the session opens and after Reset. A failed edit goes back to them (`failed`).
+    private var landed: (operations: [[String: Any]], dabs: Int) = ([], 0)
     /// How many leading entries of `operations` a successful evaluation has included. A
     /// generating operation (a Subject or People mask) that refuses at an index below it was
     /// already previewed, so it is kept; at or above it this is its first run and it is dropped
     /// (`RawLocalGenerated.dropping`).
-    private var previewed = 0
-    /// The sentence of a dropped generation, shown ahead of each ready status until the next
-    /// operation or Reset.
+    private var previewed: Int { landed.operations.count }
+    /// The sentence of a dropped generation or of an edit taken back, shown ahead of each ready
+    /// status until the next operation or Reset.
     private var notice: String?
     /// The key of the request whose frame `onFrame` last presented.
     private var shownOverlay: OverlayKey?
@@ -129,6 +134,8 @@ final class RawLocalDevelopSession {
     /// The status line while the operations or settings develop again; a
     /// view-only change says `RawDevelopPreviewSession.redisplayStatus`.
     static let developingStatus = "Updating native RAW development…"
+    /// Appended to the refusal an edit was taken back for (`failed`).
+    static let takenBack = " · The last edit was taken back."
     /// True while the newest request only redraws the current candidate
     /// (Fit or 100%, a pan, Clipping, the selected local or Mask overlay).
     var isRedisplay: Bool { !closed && (pending ?? active)?.redisplay == true }
@@ -179,7 +186,7 @@ final class RawLocalDevelopSession {
 
     func reset() {
         operations = []; totalDabs = 0; revision &+= 1; result = nil
-        previewed = 0; notice = nil
+        landed = ([], 0); notice = nil
     }
 
     /// A generation that produced no mask. On its first run the operation is dropped and the
@@ -196,6 +203,26 @@ final class RawLocalDevelopSession {
             overlay: failed.overlay, canonicalEditing: failed.canonicalEditing)
         // After `request`, whose own progress line would otherwise replace the sentence.
         onStatus?(refusal.message, false)
+    }
+
+    /// The newest exact request failed for any other reason: its admission was refused for
+    /// working memory, the core refused a mask command, a stage threw. When its operations are
+    /// not the last ones that landed, they go back to those, which are developed again with the
+    /// failure's sentence on the status line. Without that a refused stroke or new local would
+    /// strand the card: the canvas, the list and Apply wait for a ready frame, and no later event
+    /// asks again as a dragged slider does. With nothing to take back (a global setting, a view
+    /// change, or those operations failing too) the error stands until a control changes.
+    private func failed(_ error: Error, request failed: Request) {
+        guard !(operations as NSArray).isEqual(to: landed.operations) else {
+            onStatus?(error.localizedDescription, false)
+            return
+        }
+        let sentence = error.localizedDescription + Self.takenBack
+        operations = landed.operations; totalDabs = landed.dabs
+        revision &+= 1; result = nil; notice = sentence
+        request(settings: failed.settings, viewport: failed.viewport, selected: failed.selected,
+            overlay: failed.overlay, canonicalEditing: failed.canonicalEditing)
+        onStatus?(sentence, false)
     }
 
     /// `moving`: a control is being dragged (`RawDevelopWindowController.controlMoving`). Such a
@@ -280,7 +307,7 @@ final class RawLocalDevelopSession {
     private func finished(_ value: Rendered, candidate exact: Candidate, request: Request?) {
         savedBefore = exact.before
         if request?.revision == revision {
-            candidate = exact; previewed = operations.count
+            candidate = exact; landed = (operations, totalDabs)
         }
         guard request?.generation == generation, let request else { return }
         state = exact.state
@@ -343,7 +370,7 @@ final class RawLocalDevelopSession {
                         showsProxy = false
                         if let refusal = error as? RawLocalGenerationRefusal {
                             refused(refusal, request: request)
-                        } else { onStatus?(error.localizedDescription, false) }
+                        } else { failed(error, request: request) }
                     }
                 }
             }
@@ -426,7 +453,10 @@ final class RawLocalDevelopSession {
                     width: size.width, height: size.height, locals: captured.nodes.count,
                     float: plan.desired.isLinearFloat || captured.descriptor.recipe.isLinearFloat))
             }
-            _ = try RasterResources.shared.admit(scratch: scratch)
+            // As `RawLocalWork.request` does: the session's development cache is the one thing
+            // here a refusal can free.
+            do { _ = try RasterResources.shared.admit(scratch: scratch) }
+            catch { cache.clear(); _ = try RasterResources.shared.admit(scratch: scratch) }
             let control = try RasterJobControl()
             guard control.setScratchLimit(scratch) else { throw DoctoredCoreError(message: "Could not admit local RAW preview stages.") }
             let source = self.source, layer = self.layer, payload = self.payload
@@ -513,7 +543,7 @@ final class RawLocalDevelopSession {
             }
         } catch {
             active = nil; activeProxy = false; control = nil; showsProxy = false
-            onStatus?(error.localizedDescription, false)
+            failed(error, request: request)
         }
     }
 

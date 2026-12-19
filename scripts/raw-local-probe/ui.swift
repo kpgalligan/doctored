@@ -228,7 +228,7 @@ func runRawLocalNavigationUIProbe(source: RasterDocument, layer: Int, directory:
     var expected: [Double] = []
     var feathered: RasterDocument?
     var backingScale: Double = 0
-    var capturedFrame: RawDevelopPreviewFrame?
+    var capturedSides: (before: RawDevelopInspectionSource, after: RawDevelopInspectionSource)?
     let driver = LocalUIDriver(steps: [
         .ready("native detail") { try LocalUI.segment("raw-develop-zoom", 1, $0) },
         .ready("native pan") { controller in
@@ -289,7 +289,8 @@ func runRawLocalNavigationUIProbe(source: RasterDocument, layer: Int, directory:
                 && abs(frame.viewport.center.y - expectedCenter.y) < 1e-10,
                 "Cached pan preserves exact developed owner and renders the admitted full-camera feather overlay")
             try LocalUI.capture(controller, directory.appendingPathComponent("camera-native-local.png"))
-            capturedFrame = frame
+            capturedSides = (try RawDevelopInspectionSource(source.sourceMaster(layer)),
+                try RawDevelopInspectionSource(LocalUI.result(controller).document.sourceMaster(layer)))
             feathered = nil
             document.close()
         }
@@ -297,8 +298,8 @@ func runRawLocalNavigationUIProbe(source: RasterDocument, layer: Int, directory:
     try driver.run { editor.redevelopRaw(nil) }
     try LocalUI.waitIdle()
     try LocalUI.check(document.hasClosed && document.doc === source, "Actual document close discards unpublished native local development")
-    guard let capturedFrame else { throw LocalUI.failure("Missing genuine camera frame for backing-scale geometry") }
-    let doubleScale = try LocalUI.doubleScaleGeometry(frame: capturedFrame)
+    guard let capturedSides else { throw LocalUI.failure("Missing genuine camera sides for backing-scale geometry") }
+    let doubleScale = try LocalUI.doubleScaleGeometry(before: capturedSides.before, after: capturedSides.after)
     LocalUI.progress("Passed 2 genuine full-camera navigation/close groups")
     return ["passed": true, "group_count": 2, "actual_backing_scale": backingScale,
         "double_scale_geometry": doubleScale,
@@ -312,7 +313,8 @@ private enum LocalUI {
     /// Runs the production canvas and gesture views at 2× using a real screen
     /// when available. A window override is explicitly simulation, not hardware
     /// qualification; no product hook or copied gesture implementation is used.
-    static func doubleScaleGeometry(frame: RawDevelopPreviewFrame) throws -> [String: Any] {
+    static func doubleScaleGeometry(before: RawDevelopInspectionSource,
+                                    after: RawDevelopInspectionSource) throws -> [String: Any] {
         let scales = NSScreen.screens.map { Double($0.backingScaleFactor) }
         let screen = NSScreen.screens.first { $0.backingScaleFactor == 2 }
         let window: NSWindow
@@ -342,10 +344,10 @@ private enum LocalUI {
         let requestedViewport = viewport
         _ = try RasterResources.shared.admit(scratch: 16 * 1024 * 1024)
         let rendered = try BackgroundWork.wait(try WorkerTask(scratchEstimate: 16 * 1024 * 1024) {
-            try RawDevelopPreviewFrame(before: frame.before, after: frame.after, viewport: requestedViewport)
+            try RawDevelopPreviewFrame(before: before, after: after, viewport: requestedViewport)
         }, title: "Inspecting 2x Source Geometry")
         canvas.preview = rendered
-        let width = frame.after.image.width, height = frame.after.image.height
+        let width = after.image.width, height = after.image.height
         let x = Int((0.42 * Double(width)).rounded()) - 320
         let y = Int((0.37 * Double(height)).rounded()) - 240
         try check(rendered.afterDisplay.width == 640 && rendered.afterDisplay.height == 480,
