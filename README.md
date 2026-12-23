@@ -2,7 +2,7 @@
 
 # Doctored
 
-Fixing Pixels.
+**Note** Currently zero stars because I haven't told anybody. Was waiting for Apple to sort out a dev account transition so I could publish again, which got resolved 12/22. Now cleaning up docs, etc.
 
 Doctored is a native macOS image editor for photographers: a Swift/AppKit app
 over a Rust core that does the image work. It is free and open source. It was
