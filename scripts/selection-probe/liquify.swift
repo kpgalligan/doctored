@@ -209,8 +209,9 @@ private func verifyLiquify(deep: Bool) throws {
     let line = try liquifyDrawn(dressed, 16, 150)
     // The view fills the frozen area with DS.coral at 0.4 over the picture, so each channel in which
     // the picture and coral differ moves about 40% of the way to coral's; how AppKit composites on a
-    // given display bends the exact amount (an HDR monitor drew the fixture's sRGB red as 1.0, 0.149,
-    // 0.0 even into an sRGB window), so the check takes 20-60% and leaves the unfrozen area unchanged.
+    // given Mac bends the exact amount (one drew the fixture's sRGB red as 1.0, 0.149, 0.0 even into an
+    // sRGB window, whatever the display's profile: #499), so the check takes 20-60% and leaves the
+    // unfrozen area unchanged.
     guard let coral = DS.coral.usingColorSpace(.sRGB) else {
         throw ProbeFailure(description: "DS.coral in sRGB")
     }
