@@ -19,6 +19,11 @@
 # at 1.8 GB, and the whole build at 2.1 GB with three jobs. Debug is 55.9 MB and 4-17 times
 # slower at parsing and writing a 2 MB history (designs/assistant-helper.md, "Build and signing").
 #
+# Release also passes `--build-system native`: SwiftPM 6.4's default, Swift Build, passes
+# `-whole-module-optimization` itself and expects its dependencies file, which the batch-mode
+# flags stop the driver from writing (`unable to open dependencies file …-primary.d`). Native is
+# deprecated; moving to Swift Build in bounded memory is issue #498.
+#
 # SwiftPM runs under a scrubbed environment. An Xcode script phase exports the app target's
 # build settings (SDKROOT, TOOLCHAINS, SWIFT_*, MACOSX_DEPLOYMENT_TARGET, ARCHS and hundreds
 # more), which would steer SwiftPM's compiler; only HOME (git and SwiftPM's caches), TMPDIR,
@@ -45,9 +50,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRATCH="$ROOT/build/agent-swift"
 CONFIG="${DR_AGENT_BUILD_CONFIG:-release}"
-SWIFTC_FLAGS=()
+SWIFTPM_FLAGS=()
 case "$CONFIG" in
-    release) SWIFTC_FLAGS=(-Xswiftc -no-whole-module-optimization -Xswiftc -enable-batch-mode) ;;
+    release)
+        SWIFTPM_FLAGS=(--build-system native
+            -Xswiftc -no-whole-module-optimization -Xswiftc -enable-batch-mode)
+        ;;
     debug) ;;
     *)
         echo "error: DR_AGENT_BUILD_CONFIG must be release or debug, not '$CONFIG'" >&2
@@ -106,10 +114,12 @@ else
     "${SCRUBBED[@]}" python3 -B "$ROOT/scripts/agent_module_cache.py"
     # SwiftPM's release passes `-num-threads`, which batch mode cannot use; the driver ignores it
     # and says so on one `warning:` line per module, which Xcode would count as a build warning.
-    # That exact line is dropped; pipefail keeps SwiftPM's exit status.
+    # That exact line is dropped, and so is SwiftPM's one-line deprecation warning for
+    # `--build-system native` (issue #498 tracks it); pipefail keeps SwiftPM's exit status.
     "${SCRUBBED[@]}" xcrun swift build --package-path agent --scratch-path "$SCRATCH" \
-        --configuration "$CONFIG" --product doctored-agent ${SWIFTC_FLAGS[@]+"${SWIFTC_FLAGS[@]}"} 2>&1 \
-        | sed -l '/^warning: ignoring -num-threads argument; cannot multithread batch mode$/d'
+        --configuration "$CONFIG" --product doctored-agent ${SWIFTPM_FLAGS[@]+"${SWIFTPM_FLAGS[@]}"} 2>&1 \
+        | sed -l -e '/^warning: ignoring -num-threads argument; cannot multithread batch mode$/d' \
+            -e "/^warning: '--build-system native' has been deprecated /d"
     if [ ! -f "$PRODUCT" ]; then
         echo "error: SwiftPM reported success but $PRODUCT is missing" >&2
         exit 1

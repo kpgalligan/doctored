@@ -566,9 +566,14 @@ fn record_compare() {
 const FOGRA: &str =
     "/Library/Application Support/Adobe/Color/Profiles/Recommended/CoatedFOGRA39.icc";
 
-/// FOGRA39 when installed, else sRGB.
-fn proof_profile() -> Vec<u8> {
-    std::fs::read(FOGRA).unwrap_or_else(|_| IccProfile::srgb().bytes().to_vec())
+/// FOGRA39 when installed, else `None` so the case can skip: a proof takes
+/// a LUT profile (A2B and B2A), and no profile the core builds in has one.
+fn proof_profile() -> Option<Vec<u8>> {
+    let bytes = std::fs::read(FOGRA).ok();
+    if bytes.is_none() {
+        eprintln!("skipping: {FOGRA} is not installed");
+    }
+    bytes
 }
 
 fn proof(
@@ -601,7 +606,9 @@ fn proof(
 #[test]
 fn record_proof_render() {
     let _serial = serial();
-    let profile = proof_profile();
+    let Some(profile) = proof_profile() else {
+        return;
+    };
     for (w, h) in FIXTURES {
         let source = codes16(w, h, 6);
         let image = image16(w, h, source.clone());
@@ -923,8 +930,10 @@ fn no_view_compare() {
 #[test]
 fn no_view_proof_render() {
     let _serial = serial();
+    let Some(profile) = proof_profile() else {
+        return;
+    };
     let image = image16(BIG.0, BIG.1, codes16(BIG.0, BIG.1, 6));
-    let profile = proof_profile();
     assert_eq!(
         views_after(|| {
             proof(&image, &profile, None);
