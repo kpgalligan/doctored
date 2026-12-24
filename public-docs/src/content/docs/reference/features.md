@@ -15,12 +15,18 @@ The design record behind each area is in the repository's
   work, selections and session snapshots get native recovery copies in
   `~/Library/Application Support/Doctored/Recovery`. Checkpoints are due after
   30 seconds; a live gesture, Action replay, busy worker or encoding time can
-  delay completion. File > Recover Unsaved Work offers abandoned copies after
-  restart, opening them as dirty untitled documents. Imported originals remain
+  delay completion. A document's checkpoints and session snapshots share one
+  store of image tiles, so a checkpoint after a small edit writes only the tiles
+  the edit changed. File > Recover Unsaved Work offers abandoned copies after
+  restart, opening them as dirty untitled documents; undo history is not kept,
+  so a recovered document's History starts at the recovered state. Discard…
+  removes one copy, and Discard All… removes every listed copy after one
+  confirmation, keeping and counting any copy an open document has claimed since
+  (MCP `discard_recovery` with `all`). Imported originals remain
   unchanged. Failed writes retain the previous checkpoint and report the error.
   When a checkpoint is refused for lack of working memory, the editor's status
-  bar shows "Recovery off" and Recover Unsaved Work names the document and the
-  reason. A 45 MP
+  bar shows "Recovery off", which opens Recover Unsaved Work on a click, and
+  that window names the document and the reason. A 45 MP
   8-bit document (8256×5504, a white Background plus a placed photo) is
   protected with one session snapshot and recovers with it: its recovery set
   needs 2.5 GB when reopened. Each session snapshot is written and
@@ -69,14 +75,20 @@ The design record behind each area is in the repository's
   stroke (Brush, Eraser, Dodge/Burn, Clone Stamp and both healing brushes, each
   ghosted on the canvas until its job ends), and final raster transforms
   (Free Transform, Distort, Warp, the 8-bit Crop straighten and filtered arbitrary
-  rotation) have cooperative cancellation; save/export and RAW development also run on the
-  bounded worker with responsive progress.
-  Saves write one captured revision and keep newer edits dirty. Help > Memory
+  rotation) have cooperative cancellation; save/export and RAW development also
+  run on the bounded worker with responsive progress. Save, Save As, Save a
+  Copy, Export As > PSD… and opening a file wait with a Cancel button once the
+  wait lasts more than a moment. A cancelled save keeps the previous file and
+  leaves the document edited, and a cancelled open opens nothing. Staged files
+  left behind by an instance that quit mid-save are swept by the next save into
+  that folder. Saves write one captured revision and keep newer edits dirty.
+  Help > Memory
   Usage reports unique retained buffers across documents, undo, jobs and caches,
   plus scratch estimates and unaccounted platform memory. An 8-bit `.doctored` save
-  or snapshot admits the core's save plan (the encoded-body bound, the tables
-  held beside it, the largest plane's encode transient and fixed overhead),
-  which does not depend on cached layer views. MCP offers
+  or snapshot admits the core's save plan (the writer streams each plane to the
+  file, so it counts the file's bytes that are not a plane, the tables held
+  beside them, the largest plane's encoder rows, the file's write window and
+  fixed overhead), which does not depend on cached layer views. MCP offers
   `background: true` for fill/heal (`heal_stroke` at 8 and 16 bits), `job_status`,
   `cancel_job` and `resource_usage`.
 
@@ -227,11 +239,15 @@ The design record behind each area is in the repository's
   exactly the bytes it always did
 - **Layer opacity** is a continuous drag at every depth: the Layers panel's
   slider previews as it moves, the preview and the release are computed from
-  the same captured target, and the whole gesture is ONE Undo step. On a
+  the same captured target, and the whole gesture is ONE Undo step. The
+  panel's Fill row, under Opacity, drags the layer style's fill opacity
+  (which scales the pixels but not the effects) the same way, as one "Layer
+  Fill Opacity" step (MCP `set_layer_style` `fill_opacity`). On a
   16-bit or float document a gesture whose document changed under it (an
   agent edit landing mid-drag) publishes nothing and says so; an 8-bit
   gesture refuses the foreign edit instead, since it holds the document live
-- **Layer locks** (Layer > Lock, Lock All ⌘/; a bare `/` on the canvas
+- **Layer locks** (Layer > Lock, also popped by a click on a row's lock
+  badge for that row; Lock All ⌘/; a bare `/` on the canvas
   toggles Lock Transparency as one undo step): transparency freezes the
   layer's alpha — every pixel keeps its alpha exactly, so the shape cannot
   change; on a semi-transparent pixel paint mixes in at its own opacity ×
@@ -296,11 +312,14 @@ The design record behind each area is in the repository's
   gesture one undo step. A document keeps one work path and named saved paths
   (up to 256), listed in the **Paths panel**, a tab of the right panel, with
   rename (which saves the work path), duplicate and delete. Make Selection…
+  (also Select ▸ Make Selection from Path…)
   turns a path into a selection (feather, anti-alias, new / add / subtract /
   intersect), Fill Path fills it with the foreground colour, Stroke Path runs
   the Brush along it with the Brush's stored options, and Select ▸ Make Work
   Path… traces the selection into a path within a tolerance of 0.5 to 10 px.
-  **Layer ▸ Vector Mask** (Current Path, Reveal All, Delete, Enable, Link)
+  View ▸ Hide Path deselects the current path, taking its outline off the
+  canvas. **Layer ▸ Vector Mask** (Current Path, Reveal All, Delete, Enable,
+  Link)
   masks a layer with a path: it combines with the layer's raster mask,
   re-edits with the Pen and follows a move and, while it has no raster mask
   beside it, a linked Free Transform, the canvas quarter turns and flips and
@@ -310,7 +329,10 @@ The design record behind each area is in the repository's
   and Perspective Crop, edit without redrawing the picture, work at 8, 16 and
   32 bits and are saved in `.doctored` (a flat save other than a TIFF names
   them among its losses). The Paths panel's **Clipping Path** makes
-  one saved path the document's clipping path. **Combine with Path…** replaces
+  one saved path the document's clipping path, and **Clipping Path Flatness…**
+  sets the flatness it is written with for the output device (0 for none, or
+  0.2–100 device pixels; its row then reads "clipping path, flatness N px"; MCP
+  `set_clipping_path` `flatness`). **Combine with Path…** replaces
   a path with its fill united with, less, intersected with or excluding
   another path's, as an ordinary path, and **Convert to Shape Layer** makes
   the current path a re-editable shape layer styled from the shape options bar
@@ -320,7 +342,14 @@ The design record behind each area is in the repository's
   marquee, each gesture one undo step; with subpaths selected, Combine
   Selected Subpaths unites, subtracts, intersects or excludes them against the
   rest of the path (`combine_paths` with `subpath_indices`), and Fill Path,
-  Stroke Path and Make Selection… act on them alone. The panel's **Fill
+  Stroke Path and Make Selection… act on them alone. The options bar's
+  **Operation** popup sets the operation (unite, subtract, intersect or exclude)
+  the selected subpaths hold, as one undo step, on a path, a vector mask or a
+  path shape layer's outline, and the path keeps it (`subpaths[i].op` on
+  `set_path`, `set_vector_mask`, `add_shape_layer` and `edit_shape_layer`;
+  `list_paths`, `get_vector_mask` and `get_shape_layer` read it back); a path
+  shape whose subpaths hold operations takes no stroke and must start with a
+  unite subpath, and refuses with a sentence saying so. The panel's **Fill
   Path…** sheet picks the contents, blend mode, opacity and Preserve
   transparency, and **Stroke Path…** the Brush or the Eraser.
   Fifteen MCP tools mirror them (`list_paths`, `set_path`, `rename_path`,
@@ -335,8 +364,9 @@ The design record behind each area is in the repository's
   it as its path; every other export writes the baked mask. A path shape
   layer's outline is edited in place with the Pen, Path Selection and Direct
   Selection (`edit_shape_layer` with `subpaths`; `get_shape_layer` reads it
-  back). Not built: the Curvature, Freeform and Magnetic pens and type on a
-  path
+  back). Text follows a path through Layer > Place Text on Path (see
+  **Re-editable text layers**). Not built: the Curvature, Freeform and Magnetic
+  pens
   ([record](https://github.com/kpgalligan/doctored/blob/main/designs/v1-paths.md))
 - **Fill layers** (Layer > New Fill Layer ▸ Solid Color… / Gradient… /
   Pattern…): a re-editable layer that is one colour, one gradient or one
@@ -345,22 +375,28 @@ The design record behind each area is in the repository's
   the Pattern Overlay's own pattern settings (a preset or a custom tile,
   Scale, Angle, Link with layer, Snap to Origin) and renders through the same
   pattern sampler; linked, it follows the layer's reference point. Layer ▸
-  Layer Content Options… or a double-click re-opens it. It is a description
-  like text and shape, saved in `.doctored`, and it always covers the canvas: crop,
+  Layer Content Options… or a double-click re-opens it, and its dialog, new or
+  re-opened, previews the result on the canvas until Apply or Cancel. It is a
+  description like text and shape, saved in `.doctored`, and it always covers
+  the canvas: crop,
   trim, Canvas Size, Reveal All, rotate, flip and Image Size re-render it to
   the new canvas, and a move or transform of one is refused by name. With a
   selection, the menu command adds the layer's mask from it in the same undo
   step. A gradient fill takes Smoothness and Align with layer, and each colour
   and opacity stop a midpoint (5–95 %), which the shared gradient editor draws
   as a diamond to drag, with a Midpoint field; Gradient
-  Overlay and Stroke Gradient take the midpoints too. A Linear, Radial,
+  Overlay and Stroke Gradient take the midpoints too, and the Layer Style
+  panes (Gradient Overlay, the Stroke's gradient and the glows' gradient fill)
+  edit every stop in that editor and apply a library gradient. A Linear, Radial,
   Angle or Reflected gradient fill holds its Smoothness curve between each
   segment's two stops (measured against Photoshop); the Gradient
   tool, Gradient Overlay and Stroke Gradient are not measured there and keep
   the unclamped curve. A PSD export writes a
   solid, gradient or pattern fill as Photoshop's own `SoCo`, `GdFl` or `PtFl`
   record. In a CMYK document a pattern
-  fill's tile separates to ink as it renders
+  fill's tile separates to ink as it renders, unless the pattern was defined in
+  a CMYK document, whose inks it keeps (Edit > Define Pattern…, under Edit >
+  Fill…).
 - **Selection workflows**: Freehand Lasso closes a dragged outline; the
   **Magnetic Lasso** (L, cycling Polygonal → Freehand → Magnetic) traces a live
   wire along the strongest edge near the pointer as you hover, fastening anchors
@@ -373,7 +409,8 @@ The design record behind each area is in the repository's
   with Caps Lock on the pointer is a ring of the Width; it works at 8, 16 and
   32 bits, and MCP `select_magnetic` drives the same session (its `freehand`
   points are the ⌥-drag) and records the resolved `select_freehand` outline; **Color
-  Range** samples document-profile colors (Localized color clusters weights
+  Range** samples up to 32 document-profile colors (a click adds one, an ⌥-click
+  removes the one nearest the clicked colour; Localized color clusters weights
   each by distance from where it was taken), or selects a hue preset (Reds …
   Magentas), Skin Tones with a Fuzziness, Out Of Gamut (what View ▸ Gamut
   Warning flags) or a tonal range, each with Invert, at 8, 16 and 32 bits and
@@ -403,7 +440,12 @@ The design record behind each area is in the repository's
   **Select ▸ Person Parts…** selects the hair, facial skin, body skin or
   clothes of each person (MediaPipe's multiclass segmenter), at 8, 16 and 32
   bits (MCP `select_sky`, `select_person_parts`; the models download from
-  Settings ▸ Models, see **Depth Blur**). These share
+  Settings ▸ Models, see **Depth Blur**). **Select ▸ Focus Area…** selects the
+  in-focus part of a photo by its local sharpness, cut at an In-Focus Range set
+  by hand or by Auto, with Soften edge; a flat area a selected one encloses is
+  filled in, so a sharp subject keeps its smooth interior. It works in RGB and
+  Grayscale at 8, 16 and 32 bits and in Lab, Indexed and CMYK; Duotone and
+  Bitmap refuse it (MCP `select_focus_area`). These share
   selection combination modes and one clean Undo step.
 - **Select and Mask** (Select menu; MCP `refine_selection`): inspect before/after
   at 100% over checkerboard, white, black, gray or the mask itself. Edge
@@ -454,7 +496,10 @@ The design record behind each area is in the repository's
   the whole mode set applies; onto a single plane or a channel the four HSL
   modes (Hue, Saturation, Color, Luminosity), which need an RGB triple to
   mean anything, are left out, as they are in Image > Calculations…, whose
-  result is always one plane. Calculations blends two source planes into a
+  result is always one plane. Add and Subtract also take Scale (1 to 2) and
+  Offset (−255 to 255 levels): the unclamped sum or difference is divided by
+  the scale and the offset added before it is clamped (MCP `apply_image`
+  `scale` and `offset`). Calculations blends two source planes into a
   new channel or a selection, and Select >
   Add Luminosity Masks appends the photographer's nine tone masks
   ("Lights 1".."Midtones 3") built from the composite's Rec. 709 luma.
@@ -479,7 +524,10 @@ The design record behind each area is in the repository's
   channel paints like an alpha channel. RGB, CMYK, Grayscale, Lab and Duotone
   documents take them; Indexed Color and Bitmap refuse by name. The composite
   view overprints each visible spot channel's ink at its coverage (Multiply
-  at 0 % Solidity, the plain ink at 100 %), leaving the layers unchanged.
+  at 0 % Solidity, the plain ink at 100 %), leaving the layers unchanged. In a
+  32-bit document the overprint is applied to the display encoding and decoded
+  back unclamped, the canvas overprint follows the window's view exposure, and
+  HDR Preview stands down while a spot channel shows.
   Merge Spot Channel flattens the document, bakes the ink in and deletes the
   channel as one undo step (a Duotone document refuses); Channel Options'
   Spot Color turns an alpha channel into a spot channel and Spot Channel
@@ -525,7 +573,8 @@ The design record behind each area is in the repository's
   (in the document's linear light; raising it lifts the least saturated pixels most, the lift damped on red
   and skin hues, and lowering it mutes every hue evenly,
   with a Saturation slider measured against Photoshop on the document's linear
-  values), Hue/Saturation (master plus six editable hue bands, and Colorize;
+  values), Hue/Saturation (master plus six editable hue bands, each also set by
+  dragging it on the hue strip under Range, and Colorize;
   the master's rule, measured against Photoshop, is shared by Replace
   Color and Desaturate),
   Color Balance (shadows/midtones/highlights, measured against Photoshop at
@@ -538,12 +587,16 @@ The design record behind each area is in the repository's
   Preserve luminosity is a Luminosity blend, measured against Photoshop),
   Channel Mixer (a 3×4 matrix with a monochrome mode, its coefficients
   truncated to 1/1024, measured against Photoshop), Selective Color (nine
-  ranges of CMYK nudges, relative or absolute), Shadows/Highlights (whose
+  ranges of CMYK nudges, relative or absolute; under Absolute a colour range's
+  nudge fades out on pixels with little chroma, so near-whites and greys keep
+  their colour), Shadows/Highlights (whose
   tone estimate is an alpha-weighted large-radius blur of the luma, so local
   contrast survives and a cut-out gets no halo), White Balance (temperature
   and tint, Bradford-adapted to D65), Gradient Map (luma through a multi-stop
   gradient you edit in place — drag a stop, click the ramp to add one, ⌫ to
-  remove — with dithering that stops an 8-bit map banding a smooth sky; its
+  remove, click a stop's colour well for the Color Picker — or choose from its
+  Gradient pop-up, which also lists the gradient library (see the Gradient
+  tool), with dithering that stops an 8-bit map banding a smooth sky; its
   Method popup offers Classic, with Smoothness and stop
   midpoints, and Perceptual (Oklab; a CMYK document refuses it and keeps
   Classic), each matching Photoshop takes
@@ -632,7 +685,10 @@ The design record behind each area is in the repository's
   the look change previews on the canvas and Apply records it as one undo step.
 - **Clipping masks** (Layer > Create Clipping Mask, ⌥⌘G): confine a layer
   to the alpha footprint of the first unclipped layer beneath it — the
-  base's blend mode and opacity apply to the group as one unit,
+  base's blend mode and opacity apply to the group as one unit (so does a pixel
+  base's Fill: below 100 % the clipped layers still land on the base's full
+  pixels and the finished group takes the Fill with the opacity, so a base at
+  Fill 0 hides its clipped layers),
   consecutive clipped layers all ride the same base,
   hiding the base hides its group, and reordering simply re-derives the
   groups. The layers panel indents a clipped layer behind a "↳" arrow;
@@ -681,13 +737,17 @@ The design record behind each area is in the repository's
   matte follows the same
   box-pair law with its contour applied to each shifted copy before the two
   combine, a contoured Inner Shadow reads its contour on the unrounded matte,
+  an Inner Shadow on a partially transparent edge lands inside the layer rather
+  than over what shows through it (a Dissolve layer excepted),
   and a Drop Shadow with Layer knocks out Drop Shadow on lands under the
   layer's partially transparent pixels (each confirmed on a fresh Photoshop
   take at 8 and 16 bits); and an
   anti-aliased Outside stroke at 100 % Fill composites in agreement with
   Photoshop and an Inside stroke on an anti-aliased shape takes the inner
   half of the Center stroke's band (at 8, 16 and 32 bits and on CMYK,
-  confirmed on a fresh Photoshop take at 8 and 16 bits), each checked against
+  confirmed on a fresh Photoshop take at 8 and 16 bits), and a Center stroke on
+  an anti-aliased shape lands its two halves as one band, so below 100 % Fill
+  or under partial opacity they do not stack (from Size 2 up), each checked against
   Photoshop takes
   ([#2](https://github.com/kpgalligan/doctored/issues/2)). At 8, 16 and
   32 bits and on CMYK the Inner Glow follows the law measured against
@@ -713,8 +773,9 @@ The design record behind each area is in the repository's
   `rename_style_preset`, `delete_style_preset`, `import_style_presets` and
   `export_style_presets`; Actions record applying one)
 - Open PNG, JPEG, Photoshop (PSD and Large Document PSB, layered), TIFF (including BigTIFF, a
-  TIFF with Photoshop layers as its layers, and a multipage TIFF's pages as
-  layers, or page 1 alone when it opens as an Indexed Color or Bitmap
+  TIFF with Photoshop layers as its layers, in either byte order, and a
+  multipage TIFF's pages as layers, or page 1 alone when it opens as an Indexed
+  Color or Bitmap
   document), BMP, GIF, WebP, HEIC/HEIF, AVIF,
   JPEG 2000, JPEG XL, OpenEXR and Radiance `.hdr` (each as a 32-bit float
   document), Apple Live Photos, supported SDR H.264/HEVC/ProRes 4444
@@ -759,7 +820,8 @@ The design record behind each area is in the repository's
   full scale (white 65535) — an identity-matrix AVIF, which macOS decodes
   left-aligned, is widened by bit replication — except a
   12-bit 4:4:4 HEIC, which is still refused by a sentence naming the cause —
-  macOS's decoder returns no pixels for it. A premultiplied-alpha AVIF opens
+  macOS's decoder returns no pixels for it. A premultiplied-alpha AVIF, or an
+  RGB or gray TIFF whose alpha is associated (premultiplied), opens
   with its alpha, its colour divided back to straight on load. A still too
   large for one image at its depth is refused before it is decoded
 - Export a copy to PNG, JPEG (with quality control), TIFF, BMP, GIF, WebP,
@@ -834,7 +896,11 @@ The design record behind each area is in the repository's
   the last options, and Export… opens the save panel in the last folder; PSD…
   and PDF… open their panel in the last folder with the last options chosen. Quick Export, Export Layers, Contact Sheet and the MCP
   tools never change what it repeats. No export shows a dialog when it
-  succeeds; an error or a refusal does.
+  succeeds; an error or a refusal does. A successful Export As (the sheet, PSD…
+  or PDF…), Export Again or Quick Export instead names the file it wrote and its
+  size in the status bar for 5 seconds, and the Export sheet's save panel
+  proposes the document's name with `-export` and the format's own extension
+  (`.jpg` for JPEG).
 - **Metadata policies**: a named, bounded library saying what each export
   keeps, packet by packet — EXIF, XMP, IPTC and the container's own print
   resolution are each keep, drop, or the default (which follows "Strip capture
@@ -862,9 +928,17 @@ The design record behind each area is in the repository's
   TIFF by default, and a trimmed item's samples are copied exactly
 - **Contact Sheet…** (File > Contact Sheet…) composes a grid — columns, cell
   size, gutter, optional caption from the layer or file name, background colour
-  — from a document's items, from other open documents or from files, into a
+  — from a document's items (in panel order, top first, or stack order,
+  bottom first), from other open documents or from files and folders (a
+  folder gives its images in name order), as one cancellable job, into a
   new document or straight to a file through a preset. Cells are 8-bit sRGB and
-  are never upscaled; a transparent item shows the background colour
+  are never upscaled; a transparent item shows the background colour. A file
+  (from Files…, a folder chosen there, or MCP `contact_sheet_from_sources`) may
+  be PNG, JPEG, TIFF, BMP, GIF, WebP, PSD, HEIC, HEIF, JPEG XL, AVIF, JPEG 2000
+  or camera RAW: HEIC and the other platform stills are decoded as File > Open
+  decodes them, and a RAW takes its default development. A folder's other files
+  are left out and counted. Each file is reduced to its cell as it opens, so a
+  folder needs the memory of its largest file, not the sum of its files.
 - **Load Files into Stack and Auto-Align Layers**: File ▸ Load
   Files into Stack… builds one new document with each chosen file as a raster
   layer named after its file, bottom-first in name order (MCP
@@ -916,7 +990,8 @@ The design record behind each area is in the repository's
   `stack_mode` and `reduce_noise_from_stack`. File ▸ Merge to HDR… (bracketed
   files) and Layer ▸ Merge Layers to HDR… (the selected raster layers of an
   8- or 16-bit document) merge exposures into a new 32-bit float document:
-  exposure values from EXIF, else an estimate, else the ones you enter,
+  exposure values from EXIF, else an estimate (made again on the aligned
+  frames when alignment is on), else the ones you enter,
   alignment through Auto-Align and optional ghost removal, as one cancellable
   job, with MCP `merge_to_hdr` and `merge_layers_to_hdr`. Edit ▸ Auto-Blend
   Layers… blends the selected raster layers as a Panorama (each gets a mask
@@ -927,7 +1002,8 @@ The design record behind each area is in the repository's
   focus-stacks them with Stack Images (each gets a mask revealing where it is
   sharpest, optionally with one seamless merged layer above them),
   with an "Align first" pass through Auto-Align, as one undo step and one
-  cancellable job at 8, 16 and 32 bits, with MCP `auto_blend_layers`. File ▸
+  cancellable job at 8, 16 and 32 bits that makes any layer it adds the
+  active one, with MCP `auto_blend_layers`. File ▸
   Automate ▸ Merge Panorama… builds a panorama in one dialog and one cancellable
   job from those same stages — Load Files into Stack, Auto-Align with the
   chosen layout (Auto, Perspective, Cylindrical, Spherical, Collage or
@@ -946,8 +1022,15 @@ The design record behind each area is in the repository's
   built-in presets are Default and eight looks (Natural, Crisp Detail, Soft,
   Vivid, Black and White, Open Shadows, Hold Highlights and Grading Base),
   each with a line saying what it is for, and user presets are saved from the Preset
-  popup, with Save and Delete (MCP `hdr_toning` `preset`; a recorded step keeps the
-  preset's values, not its name). A 32-bit
+  popup, with Save and Delete. Preset ▸ Import Preset… reads a Local Adaptation
+  `.hdt` HDR Toning preset file of up to 4 KiB into a user preset named after
+  the file, its values taken as stored, Gamma included (Local Adaptation's Gamma
+  runs 0.1 to 10), except that the Toning Curve's corner points become smooth
+  ones, each such change listed in a report; a file of another method, or with a
+  value out of range, is refused. MCP `hdr_toning` takes `preset`, and
+  `list_hdr_toning_presets`, `save_hdr_toning_preset`,
+  `delete_hdr_toning_preset` and `import_hdr_toning_preset` manage the presets;
+  a recorded step keeps the preset's values, not its name. A 32-bit
   document becomes 16 bits (or 8), and Image ▸ Mode ▸ 8/16 Bits/Channel on a
   32-bit RGB document opens it at that depth; an 8- or
   16-bit document keeps its depth; CMYK is refused by name. MCP `hdr_toning`
@@ -965,9 +1048,11 @@ The design record behind each area is in the repository's
   working limit admits saves and reopens as a `.doctored` at that limit: its reader
   and writer stream the file instead of holding it whole, and the file and its
   decoded pixels may each reach 8 GiB (2 GiB and 1.6 GB before) — at the
-  8 GiB limit eight 100 MP 16-bit layers, a 6.4 GB file, save and
-  reopen and a ninth is refused. A refusal
-  keeps the previous file and leaves reduction/export available in memory
+  8 GiB limit eight 100 MP 16-bit layers, a 6.4 GB file, save and reopen and a
+  ninth is refused. An 8-bit `.doctored` opens through the same streamed reader
+  and decodes each layer, mask and channel a band at a time, so the open holds
+  about one band beside the document rather than the whole file. A refusal
+  keeps the previous file and leaves reduction/export available in memory.
 - **Rendering integrity**: over-budget groups produce an explicit failure.
   The canvas keeps its last valid preview with a failure message; rendered
   output is unavailable for that revision, while supported native saves remain
@@ -1151,11 +1236,13 @@ The design record behind each area is in the repository's
   (Mac OS), System (Windows), Adaptive (median cut), Custom and Previous
   palettes, Colors, Forced,
   Transparency and Matte, and Dither None, Diffusion (Floyd–Steinberg),
-  Pattern or Noise (the last two Doctored's declared rules), one undo step
-  (MCP `convert_mode` `indexed`, recorded by Actions). RGB
+  Pattern or Noise (the last two Doctored's declared rules), with a Preview on
+  the canvas and the dialog reopening on the session's last applied settings,
+  one undo step (MCP `convert_mode` `indexed`, recorded by Actions). RGB
   Color converts back exactly, and Grayscale, CMYK Color and Lab Color
   convert from it directly. Image ▸ Mode ▸ Color Table… edits the palette,
-  every pixel keeping its index, and loads and saves Adobe `.act` files (MCP
+  every pixel keeping its index (the canvas previews the edited table until OK),
+  and loads and saves Adobe `.act` files (MCP
   `get_color_table` and `set_color_table`). It round-trips through `.doctored`,
   and PNG, GIF and TIFF saves and exports in the document's profile keep the
   palette, the transparent index and every index exactly, and so does File >
@@ -1291,7 +1378,8 @@ The design record behind each area is in the repository's
   already in — while **Convert to Profile…** transforms every layer's pixels
   so each layer keeps its appearance; both live under Image > Mode.
   **Convert to Profile…** also takes a rendering INTENT (perceptual, relative
-  colorimetric, saturation, absolute colorimetric), black point compensation,
+  colorimetric, saturation, absolute colorimetric), black point compensation
+  (the sheet opens on Color Settings' intent and compensation),
   and an explicit choice of what happens to the adjustment layers — keep
   their parameters (the default, and what Doctored has always done) or
   preserve the appearance, which keeps the light-linear adjustments and bakes
@@ -1392,7 +1480,8 @@ The design record behind each area is in the repository's
   Layer styles — all nine effects in those blend modes, fill opacity, knockout
   and Blend interior effects as group — Blend If and the global light work
   there too: an effect's colour composites as its linear light, Blend If on
-  the stored values (measured against Photoshop at 32 bits). A placed image
+  the stored values (measured against Photoshop at 32 bits), and the Layer
+  Style sheet previews each edit live, as at 16 bits. A placed image
   (Place Embedded or Linked) lands there as an ordinary layer: its pixels —
   8- or 16-bit, or 32-bit float for a floating-point TIFF — are converted
   to the document's profile first (one in a LUT profile through its table,
@@ -1442,8 +1531,12 @@ The design record behind each area is in the repository's
   Develop Filter also runs on a layer mask, an alpha channel or one Red,
   Green, Blue or Alpha plane — a colour plane on its unclamped linear values,
   a mask or channel as coverage held to 0…1 — from the Filters menu, over MCP
-  (`apply_filter` with a target) and in Actions.
-  Apply Layer Mask, Layer Via Copy and Layer Via Cut (alpha scaled by the
+  (`apply_filter` with a target) and in Actions. Image > Adjustments and Invert
+  work on the same targets: a mask or alpha channel code for code as at 16 bits,
+  the Alpha plane held to 0…1, and a Red, Green or Blue plane on its unclamped
+  linear values (Invert, Shadows/Highlights and the legacy White Balance refuse
+  there, as on the layer). Apply Layer Mask, Layer Via Copy and Layer Via Cut
+  (alpha scaled by the
   coverage, every RGB value kept exactly), Assign Profile (the linear samples
   relabelled bit for bit), Convert to Profile (each layer's linear RGB mapped
   between two matrix/TRC profiles' primaries with no clamp; absolute intent,
@@ -1452,7 +1545,8 @@ The design record behind each area is in the repository's
   paths and vector masks, Load Files into Stack, Auto-Align Layers, Stack
   Mode, Reduce Noise from Stack, Auto-Blend Layers, Puppet Warp, Perspective
   Warp and Depth Blur; Apply Image stays refused, and Auto Tone, Auto Contrast
-  and Auto Color refuse at 32 bits.
+  and Auto Color run on a layer mask or an alpha channel, as at 16 bits, but
+  refuse on a layer and its colour planes at 32 bits.
   Everything else is refused by name. The tone map is how those numbers become an
   ordinary picture: **Clip to white**, or **Reinhard** with a white point that
   maps exactly to white and keeps the highlights above it distinguishable. It
@@ -1469,7 +1563,8 @@ The design record behind each area is in the repository's
   past 0 or 1. The Tone Map
   sheet previews its candidate map live on the canvas, and **View ▸ 32-bit
   Exposure…** (with Reset 32-bit Exposure) sets a view-only exposure of −20 to
-  +20 stops per window, applied before the tone map: it is view state — no
+  +20 stops per window (the slider spans ±8; the field takes the rest), applied
+  before the tone map: it is view state — no
   undo step, nothing saved, nothing an export carries, and the readouts never
   see it. MCP `get_view`, `set_view` and `open_second_view` carry `exposure`,
   and `render` takes its own `exposure` argument and never reads the window's.
@@ -1482,6 +1577,8 @@ The design record behind each area is in the repository's
   **View ▸ Proof Setup**, **Proof Colors** (⌘Y) and **Gamut
   Warning** (⇧⌘Y) simulate another medium on the canvas — a coated press
   profile, say — without touching the master, any render or any export.
+  Proof Setup ▸ Custom… opens on the working CMYK and previews each change on
+  the canvas; any close but Apply puts the window's proof back.
   A proof condition can be saved as a **proof preset** (Proof Setup ▸
   Custom… ▸ Save…) and chosen again from the Proof Setup submenu; one preset
   can be the default a window with no setup proofs through on ⌘Y. A preset
@@ -1526,8 +1623,9 @@ The design record behind each area is in the repository's
   matrix/TRC profiles are parsed and transformed by the core, and the four
   built-ins it writes (sRGB IEC61966-2.1, Display P3, Adobe RGB (1998) and
   ProPhoto RGB) are real ICC blobs any other application reads
-- Smooth zoom (pinch, ⌘+/⌘-, fit ⌘0, actual size ⌘1 or ⌥⌘0) and pan — plus a Zoom tool
-  (Z: click steps in, ⌥-click out, drag a marquee to fill the window with
+- Smooth zoom from 2 % to 3200 % (pinch, ⌘+/⌘-, fit ⌘0, actual size ⌘1 or ⌥⌘0)
+  and pan — plus a Zoom tool (Z: click steps in, ⌥-click out, drag a marquee to
+  fill the window with
   it, or turn on scrubby zoom and drag left/right) and a Hand tool (H) that
   drags the view
 - **Guides and rulers, the grid, and snapping** — View > Rulers (⌘R) puts rulers along the top and left edges, drawn in pixels,
@@ -1707,7 +1805,11 @@ The design record behind each area is in the repository's
 - **Warp** (Layer > Warp…): a 2–16 by 2–16 editable displacement lattice
   over one raster or one mask. Set, Remove Warp and Bake Warp are available at
   8 and 16 bits through the numeric sheet, `get_warp`/`warp_layer` and Actions.
-  A pixel warp carries its linked mask, including a disabled one; an unlinked
+  While the sheet is up the canvas draws the displaced lattice and marks the
+  moved nodes, and a value that would fold the lattice keeps the sheet open,
+  naming the node and the range it can take (`warp_layer` refuses the same
+  way). A pixel warp carries its linked mask, including a disabled one; an
+  unlinked
   mask stays put, and a mask-only warp works on raster, group and adjustment
   masks. Identity changes nothing, integer translation keeps original sample
   buffers, and bilinear or bicubic sampling retains the pre-warp source for
@@ -1755,7 +1857,9 @@ The design record behind each area is in the repository's
   to the nearest integer pixel with halfway values away from zero. The result
   row shows the resolved pixels (and achieved percentages after rounding),
   while Actions record those resolved width/height values so replay is exact,
-  and Canvas Size with a 3×3 anchor selector — grow or
+  and Canvas Size (up to 100 MP) with a 3×3 anchor selector and a Relative
+  option that adds the typed amounts to the current size (a negative amount
+  trims), showing the new size before you apply — grow or
   trim the canvas without scaling (a centred anchor floors an odd offset);
   layers keep their pixels and can be
   revealed again later. Image > Trim… crops inward past transparent pixels or
@@ -1831,8 +1935,15 @@ The design record behind each area is in the repository's
   and **Motion Blur**, **Lens Blur** and **Tilt-Shift**, grouped
   into Filters submenus (Blur, Noise, Other, Pixelate, Render,
   Sharpen, Stylize), with **Liquify**, **Lens Correction** and **Presence**
-  in the Filters menu itself. Box Blur is the plain mean of a square window and filters alpha as
-  Gaussian Blur does; Surface Blur smooths each channel across neighbours
+  in the Filters menu itself. Filters ▸ Other ▸ **Frequency Separation…**
+  (Radius 0.5 to 64) splits a layer into a Gaussian-blurred Low layer and a High
+  detail layer clipped above it that recompose it within one code at 8 and 16
+  bits in RGB, Grayscale, Duotone and Lab, and within float rounding at 32 bits
+  (a 16-bit document in linear light within 4 codes of its linear values; an
+  8-bit one in linear light refuses), as one undo step; CMYK, Indexed and Bitmap
+  refuse (MCP `frequency_separation`). Box Blur is the plain mean of a square
+  window and filters alpha as Gaussian Blur does; Surface Blur smooths each
+  channel across neighbours
   within its threshold (in 8-bit levels at both depths) and leaves edges of
   2.5× the threshold alone; Add Grain adds positional, luminance-weighted grain
   (Amount, Size, Roughness) that never touches black or white; RAW Develop's
@@ -1864,9 +1975,12 @@ The design record behind each area is in the repository's
   `tilt_shift`. Filters ▸ Liquify… (⇧⌘X) opens a modal workspace on the
   active layer: Forward Warp, Pucker, Bloat, Twirl in both directions,
   Reconstruct, and Freeze / Thaw, which paint a mask that protects pixels. The
-  brush has Size, Strength and Density, ⌥ reverses the tool and holding still
-  keeps applying; Undo Stroke and Restore All work inside the workspace, Show
-  mesh and Show mask draw overlays, a selection confines the result, Cancel
+  brush has Size, Pressure and Density (`[` and `]` step Size, and W, R, T, P,
+  B, F and D choose Forward Warp, Reconstruct, Twirl, Pucker, Bloat, Freeze
+  and Thaw), ⌥ reverses the tool and holding still keeps applying, three dabs
+  a second; Undo Stroke and Restore All work inside the workspace, Show
+  mesh and Show mask draw overlays (the frozen area as a tint with an outline),
+  a selection confines the result, Cancel
   discards and Apply commits one undo step as a cancellable job, at 8, 16 and
   32 bits. The warp is a displacement grid of at most 2048 nodes on the long
   side, and a large layer previews on a reduced proxy with the same grid and
@@ -1998,10 +2112,13 @@ The design record behind each area is in the repository's
 - **Depth Blur** (Filters ▸ Neural Filters ▸ Depth Blur…): a local depth
   model, Depth Anything V2 Small running through Core ML, estimates the layer's
   depth once, and pixels away from the focus are blurred with Lens Blur's disc
-  at a radius that grows with their distance from the focal plane. The focus is
-  the subject Vision finds (Focus subject), a point you click, or a focal
-  distance, with a focal range kept sharp; Haze, Warmth, Brightness,
-  Saturation and Grain finish it, and Depth Map Only shows the map itself. It
+  at a radius that grows with their distance from the focal plane, so the
+  nearest and farthest depth reach the full Blur Strength wherever the focus
+  sits. The focus is the subject Vision finds (Focus subject, which also keeps
+  the subject out of the blur around it), a point you click (Focal Point), or a
+  focal distance, with a focal range kept sharp on each side; Haze, Warmth,
+  Brightness, Saturation and Grain finish it, and Depth Map Only shows the map
+  itself. It
   writes to the current layer or a new one, confined by the selection, at 8,
   16 and 32 bits (in linear light) as a cancellable job with a preview;
   Actions record the settings, so a replay runs the model again, and MCP has
@@ -2010,7 +2127,8 @@ The design record behind each area is in the repository's
   downloads it resumably from the `kpgalligan/doctored-models` releases,
   checked against a pinned SHA-256, into
   `~/Library/Application Support/Doctored/Models` (a model a Rasterize build
-  installed there stays ready where it is); MCP `list_models` reports
+  installed there stays ready where it is), and a downloaded model's row shows
+  its size on disk, which Delete frees; MCP `list_models` reports
   them read-only. Further neural features follow the plan in
   [`designs/neural-models.md`](https://github.com/kpgalligan/doctored/blob/main/designs/neural-models.md).
 - **Super Zoom**, **JPEG Artifacts Removal** and **Colorize** (Filters ▸
@@ -2030,9 +2148,12 @@ The design record behind each area is in the repository's
 - **Sky Replacement** (Edit ▸ Sky Replacement…): the sky
   model's mask swaps in a sky from a downloadable CC0 library (Settings ▸
   Models) or one of your own, with its controls — Shift Edge, Fade
-  Edge, Brightness, Temperature, Scale, Flip, the sky dragged in the preview,
-  Lighting Mode, Lighting and Color Adjustment and Edge Lighting — over a live
-  preview, as one undo step, at 8 and 16 bits (32 bits and CMYK refuse by
+  Edge, Brightness, Temperature, Scale, Flip, the sky dragged in the preview
+  (its top never comes below the canvas's, and its sides stay outside the
+  canvas's unless Scale makes the sky narrower; MCP `sky_replacement` clamps its
+  offset the same way and replies with the one it used), Lighting Mode, Lighting
+  and Color Adjustment and Edge Lighting — over a live preview in the dialog and
+  on the canvas, as one undo step, at 8 and 16 bits (32 bits and CMYK refuse by
   name). In its Output To popup,
   New Layers, the default, puts a Pass Through "Sky Replacement Group" above
   the source holding "Foreground Color" and "Foreground Lighting" Curves
@@ -2082,7 +2203,12 @@ The design record behind each area is in the repository's
   each window keeps its own zoom, scroll and view rotation, while the layer
   selection, the paint target and the channel eyes are document state and
   follow in both. **Window > Sync Pan & Zoom** makes a zoom or a pan in one
-  window happen in the other (rotation stays each window's own). Closing a
+  window happen in the other (rotation stays each window's own). **Window >
+  Match Zoom**, **Match Location** and **Match Zoom and Location** push the
+  active view's magnification, its location or both onto every other view of
+  every open document, once; a location centres each view on the same fraction
+  of its own canvas, so a resized copy shows the matching place, and rotation is
+  never matched (MCP `match_views`). Closing a
   second view neither closes nor dirties the document; closing the document
   closes every view with one save prompt.
 - **Window > Workspaces** — save the window frame, the right panel's
@@ -2112,7 +2238,14 @@ The design record behind each area is in the repository's
   command, that default is left off. macOS's own items (Quit, Hide, Close, Minimize, Undo/Redo) and
   the menus that rebuild themselves are not offered. Edits apply immediately, to
   the menus and to the command palette's displayed shortcuts alike, and survive
-  a relaunch.
+  a relaunch. After the commands, a row per rail tool (“Tools ▸ Brush”) records
+  that tool's bare key: a letter or digit, never Q, F, X or D, which the canvas
+  keeps. The rail's tooltips, group menus and status line follow the key. A set
+  popup beside the search field keeps up to 16 named sets, with New Set…,
+  Duplicate Set…, Rename Set… and Delete Set. The default set, Shortcuts, can be
+  reset but not renamed or deleted. **Import Shortcuts File…** reads a `.kys`
+  keyboard-shortcut file into a new set and reports each entry as applied, not
+  mapped or refused. Shortcuts have no MCP tool.
 - An **Info panel** (F8) with the document's histogram — per-channel or
   luminosity, with a clipping wedge at each end — over a readout that
   follows the pointer and keeps its last values, dimmed, once the pointer leaves the image:
@@ -2146,7 +2279,8 @@ The design record behind each area is in the repository's
   and (R − B + 255)/2 within half of it, so a hue shift counts and a
   brightness shift does not move them, a rule the
   Paint Bucket shares; its Sample Size, Point or a 3×3 … 101×101 Average,
-  sets the seed's colour)
+  sets the seed's colour; at 16 and 32 bits each colour value is read as its
+  nearest 8-bit code, so the tolerance counts 8-bit levels at every depth)
   that samples the flattened composite or, with its Sample popup on Current
   layer, the active layer alone; the ellipse marquee and both lassos take
   Anti-alias, and the selection tools' bar has a Save Selection… button;
@@ -2162,7 +2296,8 @@ The design record behind each area is in the repository's
   combine selections with Shift (add),
   Option (subtract), or Shift+Option (intersect), invert (⇧⌘I), soften
   them with Select > Modify > Feather…, reshape them with Expand…,
-  Contract…, Border…, and Smooth… — true Euclidean-distance morphology at
+  Contract…, Border…, and Smooth… (each previews its result on the canvas while
+  its sheet is open) — true Euclidean-distance morphology at
   the selection's 50% contour, so a moved edge comes back freshly
   anti-aliased instead of jagged — grow them by colour with Select > Grow
   (connected pixels) and Select > Similar (the whole image), which add every
@@ -2191,8 +2326,10 @@ The design record behind each area is in the repository's
 - Edit > Fill… (⇧F5, or ⇧⌫) fills the selection — or the whole target when
   nothing is selected — with the foreground or background colour, a picked
   colour, black, 50% gray or white, through any layer blend mode at an
-  opacity, in one undo step; Preserve transparency keeps the layer's alpha as
-  it is, exactly as Lock Transparency does, and on a semi-transparent pixel the
+  opacity, in one undo step, previewed on the canvas (in Quick Mask, on its
+  overlay) while the dialog is open; Preserve transparency keeps the layer's
+  alpha as it is, exactly as Lock Transparency does, and on a semi-transparent
+  pixel the
   colour mixes in at the fill's own opacity × coverage. It fills the target the Channels
   panel names: a layer mask or an alpha channel takes the colour's gray, and a
   colour plane 0.30 R + 0.59 G + 0.11 B of it, not weighted by the
@@ -2218,8 +2355,25 @@ The design record behind each area is in the repository's
   (not under Preserve transparency or Lock Transparency), and at 8 bits
   Fill…, ⌥⌫, ⌘⌫ and `fill_selection` grow a trimmed layer to its union with
   the canvas when the fill reaches past it, with the same two exceptions; a
-  fill in Clear mode never grows a layer at either depth, since it only
-  removes pixels.
+  fill in Clear mode never grows a layer at either depth, since it only removes
+  pixels. Fill…'s Contents also offers Pattern, which fills a layer's pixels at
+  8, 16 and 32 bits and in every colour mode; it is refused on a mask, a colour
+  plane, an alpha channel or the Quick Mask. The tile repeats from the canvas
+  origin at 100 %, and its alpha multiplies the opacity (MCP `fill_selection`
+  `pattern`). Edit > Define Pattern… saves the composite inside a hard-edged
+  rectangular selection, or the whole canvas, as a named tile of at most 512 px
+  a side in the user's pattern library (up to 128 patterns). A tile defined in a
+  CMYK document keeps its inks, and one defined in a 16-bit RGB or Grayscale
+  document or a 32-bit one keeps its 16-bit codes or its light above white,
+  wherever a document of that kind fills, overlays or makes a fill layer with
+  it, through saves and the library; any other document reads the tile's 8-bit
+  colour. Every pattern picker lists the library after the built-ins: Pattern
+  Overlay, the pattern stroke, the Bevel Texture, pattern fill layers, Fill… and
+  Mode > Bitmap's Custom Pattern. Edit > Patterns ▸ Delete Pattern…, Import
+  Patterns… and Export Patterns… manage the library through a
+  `.doctoredpatterns` file. MCP has `define_pattern`, `list_patterns`,
+  `delete_pattern`, `import_patterns` and `export_patterns`, and a recorded step
+  carries the tile itself, so a replay never needs the library.
   In 32-bit float documents Fill… works on a layer, its
   mask or an alpha channel: the colour fills as linear light (diffuse white is
   1.0, so a full Normal fill shows the colour you chose under Clip to white,
@@ -2262,7 +2416,8 @@ The design record behind each area is in the repository's
   the same history, target policy and coverage inspection
 - **Crop tool** (C): an interactive crop box over the whole canvas — drag
   the eight handles (aspect presets: Original, Free, 1:1, 4:3, 3:2, 16:9,
-  plus editable W/H), move it from inside, draw a fresh one from outside,
+  plus editable W/H, and a Landscape/Portrait Orientation; changing either
+  keeps the box centred), move it from inside, draw a fresh one from outside,
   with a rule-of-thirds grid and a Straighten angle that live-rotates the
   image behind the fixed box; Return or a double-click commits (straighten
   rotates every layer about the box's center, then crops) as one undo
@@ -2323,7 +2478,28 @@ The design record behind each area is in the repository's
   Classic ramp and geometry measured against Photoshop at 8, 16 and 32 bits
   and in CMYK, in the tool, Gradient Fill layers, Gradient Overlay and Stroke
   Gradient alike, and a Shape Burst stroke follows its measured contour-distance law;
-  Diamond keeps its own
+  Diamond keeps its own linear ramp at any Smoothness (not measured). The stop
+  editor's Preset pull-down, in the Gradient tool's Edit… sheet and a gradient
+  fill layer's dialog, names the gradient loaded and offers five read-only
+  built-ins (Foreground → Background, Foreground → Transparent, Black → White,
+  Spectrum and Copper) above the user's saved gradients; choosing one applies
+  its stops and Smoothness, and Save Preset… saves the current gradient. Edit >
+  Gradients deletes, imports and exports the library as a `.doctoredgradients`
+  file. MCP `list_gradients`, `save_gradient`, `delete_gradient`,
+  `import_gradients` and `export_gradients` mirror it, and `{"name": …}` stands
+  for a library or built-in gradient wherever stops are taken (the Gradient
+  tool, gradient fill layers and Gradient Map); a recorded step holds the stops
+  themselves.
+- **Magic Eraser** and **Background Eraser** (E, sharing the Eraser's slot): a
+  Magic Eraser click erases, on the active layer, the region the Magic Wand
+  would select from the clicked pixel (Tolerance, Contiguous, Sample all layers,
+  Opacity); the Background Eraser erases, under each dab, the pixels like the
+  sampled colour (Sampling Continuous, Once or Background Swatch; Limits
+  Contiguous or Discontiguous; Tolerance; Protect foreground). Each is confined
+  by the selection, one undo step, at 8, 16 and 32 bits and in Grayscale,
+  Duotone, Lab, CMYK and Indexed documents (Bitmap refuses both); a transparency
+  lock refuses, and a text, shape or fill layer is rasterized first (MCP
+  `magic_eraser`, `background_eraser_stroke`).
 - **Clone Stamp** (S): ⌥-click sets the source, then strokes stamp the
   composite from that fixed offset through round dabs — the classic
   aligned clone, live-previewed through the projection like every stroke,
@@ -2331,7 +2507,8 @@ The design record behind each area is in the repository's
   Layer, Current and Below, or All Layers; Ignore Adjustments prevents sampling
   adjustment entries above the target. Output can create a separate Retouch layer.
   Source Scale, Rotation and flips use a fractional native source transform;
-  Source Overlay previews that same captured source under the pointer. Expand
+  Source Overlay previews that same captured source under the pointer, at a
+  chosen Overlay opacity (10–100 %, 50 % by default). Expand
   Destination explicitly adds transparent raster storage up to the canvas while
   preserving existing pixels and mask placement
 - **Dodge / Burn** (O): brush-local tonal retouch — dodge brightens, burn
@@ -2446,11 +2623,13 @@ The design record behind each area is in the repository's
   Choose Current, Current and Below, or All Layers sampling, optional ignored
   adjustments, a sampling ring and a reproducible seed. Prepare Final Result
   computes the full result with progress and Cancel. Compare Before and After
-  at Fit or 100%, pan for detail, then Apply publishes those exact reviewed
+  at Fit or 100% (opening centred on the selection), pan with Space-drag or
+  scroll, then Apply publishes those exact reviewed
   pixels as one Undo step. Changing the source area or settings invalidates the
   candidate, and document/selection changes refuse a stale result.
-  Output can replace the layer or create a new Content-Aware Fill layer while
-  preserving the original and its editable description. New output over a
+  Output can replace the layer or create a new Content-Aware Fill layer, which
+  becomes the active layer, while preserving the original and its editable
+  description. New output over a
   translucent backdrop can increase opacity; gated groups refuse new-layer
   output. Soft selection coverage is applied once and every zero-coverage pixel
   remains unchanged. A selection over 1 MP is filled with its search at a
@@ -2483,7 +2662,9 @@ The design record behind each area is in the repository's
   bevel), dash (dashed or dotted) and alignment (inside, center, outside;
   `stroke_join` / `stroke_dash` / `stroke_align` over MCP), the description stored in the layer's meta
   like text, so Move keeps it honest and the `.doctored` format round-trips it.
-  Double-click a shape layer in the panel to reopen it: drag the eight
+  Double-click a shape layer's row or thumbnail in the panel, double-click
+  its box with a Shape tool, or choose Layer ▸ Edit Shape (also in the row's
+  menu) to reopen it: drag the eight
   handles or the interior to re-box it, restyle it from the options bar,
   Return (or a click away) re-renders it as one undo step, Escape cancels.
   A transformed shape reopens with its handles on the rotated box and
@@ -2514,8 +2695,10 @@ The design record behind each area is in the repository's
   before it
 - Ruler (I, sharing the same slot): a drag measures a distance and an angle,
   read out in the options bar, and Straighten Layer rotates the selected
-  layers by the measured angle as one undo step (MCP `straighten_layers`, at
-  8, 16 and 32 bits)
+  layers by the measured angle as one undo step, or, with its Crop option on,
+  straightens the whole picture and crops it as the Crop tool's straighten
+  does (MCP `straighten_layers` with `crop`, at 8, 16 and 32 bits; a Bitmap
+  document always crops)
 - Brush and eraser with the full tip option set, shared with the clone
   stamp and dodge/burn (per-tool size, opacity/exposure, hardness, flow,
   spacing, angle, roundness, smoothing, pressure size and airbrush, plus
@@ -2526,10 +2709,30 @@ The design record behind each area is in the repository's
   rhythm — 150%+ reads as a dotted line; angle and roundness squash the
   tip into a calligraphy nib; smoothing steadies the hand with a
   pulled-string leash that catches up at mouse-up; pressure size tracks
-  a tablet pen's pressure; native Pressure Opacity also scales each dab; airbrush keeps depositing while the pointer
-  hovers; and the brush and clone stamp composite their paint through
-  the full layer blend-mode set; shared color; `[`/`]` resize, up to
-  5,000 px for the brush, eraser, clone stamp and dodge/burn, `{`/`}`
+  a tablet pen's pressure; native Pressure Opacity also scales each dab;
+  airbrush keeps depositing while the pointer hovers; the options bar's
+  **Dynamics…** sheet (Brush, Pencil and Eraser) drives size and opacity from
+  Pen Pressure or Pen Tilt through an editable curve with a minimum and a
+  jitter, and scatters the stamps across the stroke with a count and count
+  jitter. For the Brush and the Eraser it also turns the tip's angle by Pen
+  Rotation, Pen Tilt or the stroke's Direction (with a jitter) and varies its
+  roundness. It thins each dab through a pattern **Texture** (Scale, Depth), and
+  adds a **Dual brush**: a second tip with its own size, hardness, spacing,
+  angle, roundness and scatter, whose coverage multiplies the first's. The Brush
+  alone takes colour dynamics: each dab is a seeded Foreground/Background mix
+  with hue, saturation and brightness jitter, at 8, 16 and 32 bits on a
+  Normal-mode layer of an RGB, Grayscale, Duotone or Lab document (hue and
+  saturation on RGB only). Brush presets keep the dynamics. MCP `brush_stroke`,
+  `eraser_stroke` and `quick_mask_stroke` take `dynamics` (colour on
+  `brush_stroke` only), and Actions record the resolved dabs; and the brush and
+  clone stamp composite their paint through
+  the full layer blend-mode set, and on a layer the Brush and Pencil, like Edit >
+  Fill… and Edit > Stroke…, also offer Behind (paint lands only under what the
+  layer already holds) and Clear (the paint's alpha is taken off the layer) at
+  8, 16 and 32 bits in RGB, Grayscale, Duotone and Lab (not in Quick Mask or
+  under Preserve Transparency or a transparency lock); shared color; `[`/`]`
+  resize, up to 5,000 px for the brush, eraser, clone stamp and dodge/burn,
+  `{`/`}`
   step hardness through 0/25/50/75/100%, `,`/`.` step through the presets,
   built-in then the user's (wrapping), and Shift+`,`/Shift+`.` jump to the first/last; the
   pointer becomes an outline of the tip's full footprint, scaled by size,
@@ -2542,25 +2745,31 @@ The design record behind each area is in the repository's
   strokes confine to an active selection)
   and on-canvas text (font/weight/size/color and left/center/right
   alignment, ⌘Return commits, Escape cancels) — tools switch via the left
-  tool rail, Tools menu, or M/L/W/C/V/B/E/S/Y/O/R/J/G/U/P/T/I/Z/H — a
+  tool rail, Tools menu, or M/L/W/C/V/B/E/S/Y/O/R/J/G/U/P/A/T/I/Z/H (the default
+  keys; Settings > Shortcuts remaps them) — a
   shared tool key cycles its tools in rail order, first returning to the
   one last used. Tool keys still switch after
   an options-bar edit or preset pick. Related tools share one
-  rail slot: the nine selection tools, Crop and Perspective Crop, the six
-  paint tools (brush, pencil, eraser, clone, history brush, art history brush), the six healing tools
+  rail slot: the nine selection tools, Crop and Perspective Crop, the eight
+  paint tools (brush, pencil, eraser, magic eraser, background eraser, clone,
+  history brush, art history brush), the six healing tools
   (spot healing, remove, healing, patch, content-aware move, red eye),
   the five toning and focus tools (dodge, sponge, blur, sharpen, smudge),
-  the three shapes, the eyedropper with the color sampler and ruler, and
+  the three shapes, the Pen with Path Selection and Direct Selection, the
+  eyedropper with the color sampler and ruler, and
   zoom + hand,
   each slot showing whichever member is current with a corner triangle
-  that drops a menu of the rest (with their keys). A group remembers the
-  member last used
+  that drops a menu of the rest (with their keys), which a right-click, a
+  Control-click or a held press on the slot also opens. A group remembers the
+  member last used.
 - **The redesigned chrome**: a 48pt icon rail down the left with the
   foreground/background swatches at its foot — a swap glyph in the pair's
   top-right corner and a default-colours glyph in its bottom-left; X swaps
   the colours and D resets them to black/white (white/black while a layer
   mask is the edit target), and like the tool letters they are canvas
-  keys, so a text field keeps them; clicking either swatch opens a
+  keys, so a text field keeps them; clicking either swatch, or any colour well
+  in a dialog (Fill, Stroke, Solid Color, a gradient stop, Layer Style, the
+  Color Table, New Document's Custom Colour… and the rest), opens a
   Color Picker sheet (a saturation/brightness field and
   hue strip, the new/current pair, and HSB, RGB, Lab and hex fields — the
   Lab is the core's D50 Lab through sRGB, the Info panel's numbers on an
@@ -2603,19 +2812,43 @@ The design record behind each area is in the repository's
   the whole string, so typing replaces it. A rotated or scaled layer
   opens in place, turned and scaled like its glyphs (a mirrored layer, or
   one entirely off the canvas, opens upright at its block's origin); the
-  commit re-renders it through its transform. A destructive edit
-  (filter, adjustment, fill, gradient, brush, eraser) asks "Rasterize text
+  commit re-renders it through its transform. While text is typed, in a new
+  layer or a reopened one, the canvas shows the layer as it will commit, with
+  its opacity, blend mode, mask and style, under the layers above it. The
+  exception is a reopened layer on a path, warped, mirrored, sheared or scaled
+  unevenly: its editor draws its glyphs over the picture instead. A destructive
+  edit (filter, adjustment, fill, gradient, brush, eraser) asks "Rasterize text
   layer?" first and drops the description on confirm, keeping the pixels.
   The native `.doctored` format stores the description alongside the pixels, so
   text stays editable across save and open in both document depths.
   Descriptions preserve continuous sRGB RGBA and attributed colors;
   Layer > Artwork Colors provides precise default or character-range entry.
-  Older descriptions remain readable. A reader that supports the native
+  Layer > Place Text on Path sets a one-line text layer along the current path,
+  on its first selected subpath or else its first. Each glyph turns to follow
+  the curve, underlines bend with it, and glyphs past an open end are hidden.
+  Layer > Remove Text from Path lays the layer out straight again, and a line
+  break is refused while it is on a path. Layer > Warp Text… bends a text layer
+  through one of nine envelopes (Arch, Upper, Lower, Bulge, Squeeze, Inflate,
+  Flag, Rise and Arc), with Bend, Horizontal and Vertical sliders from −100 to
+  100 and a live preview; None removes the warp. Each is one undo step and the
+  layer stays editable text. A layer is either warped or on a path, never both.
+  Both work in RGB at every depth, Grayscale, Lab and CMYK, and refuse a colour
+  or bitmap glyph by name. MCP `add_text_layer` and `edit_text_layer` take
+  `on_path` (with an offset and a side) and `warp`. Layer > Replace Missing
+  Fonts… lists each font family a text layer names that this Mac does not have
+  and swaps it for an installed family (or Don't Replace). Every affected layer
+  re-renders as one undo step, keeping its text, size, colours, typography, wrap
+  width, transform and mask, and the saved description then names the new
+  family. If any layer cannot re-render, that layer is named and nothing
+  changes. MCP has `list_missing_fonts` and `replace_missing_fonts`, and
+  `get_document` marks such a layer `font_missing`. Actions do not record either
+  command. Older descriptions remain readable. A reader that supports the native
   container can display saved pixels for an unknown description. Tall or dense text and shape
   outlines rasterize by an active-edge sweep bounded by the ink's rows, so
   dense outlines finish at full resolution,
   and the work charged for a row is linear in its length, so a
-  1,000-character line of prose at 24 px renders
+  1,000-character line of prose at 24 px renders rather than being refused (one
+  line carries about 1,160 such characters).
 - **Live Photo and movie frames**: open a JPEG/HEIC still and movie sharing
   one basename, or a supported SDR H.264/HEVC/ProRes 4444 movie (an HLG or
   PQ HEVC movie opens as a 32-bit float document and does not place). Pairing uses the
@@ -2656,7 +2889,10 @@ The design record behind each area is in the repository's
   domain its filter or adjustment uses at 32 bits, nothing clamped), while the
   local tone map is disabled there; on a
   screen with headroom the Fit and 100 % previews show values above white, with
-  Clipping marking samples at or below 0.0 and at or above white, and the
+  Clipping marking samples at or below 0.0 and at or above white; on any
+  screen the preview's Visualize HDR checkbox paints every cell that holds a
+  value above white in one flat colour (view state only; MCP
+  `inspect_raw_development` `visualize_hdr`), and the
   histogram reads the float samples in stops, above white included. A RAW placed into a float document develops
   float, Redevelop RAW there can switch either way, and a float RAW layer never
   narrows into an 8- or 16-bit document.
@@ -2878,8 +3114,15 @@ The design record behind each area is in the repository's
   on any size. An absolute step that carries canvas coordinates still reports a
   size difference rather than guessing at it, and Select All is a
   canvas-relative step rather than a literal rectangle so it batches correctly.
-  A Quick Mask stroke refuses a Geometry by name. Select
-  Objects' point or region remaps like any other coordinate, and the matrix of
+  A Quick Mask stroke refuses a Geometry by name. Paint and retouch steps remap
+  too (Brush and Eraser strokes, Clone Stamp, the healing brushes, the retouch
+  and history brushes, Background Eraser, Remove, Patch, Content-Aware Move, Red
+  Eye and a Content-Aware Fill's source mask). Under relative, a brush size or
+  radius scales by the square root of the two axes' factors, clamped to the
+  tool's range, and an anchor keeps it. A Pencil or 1 px pixel-snapped stroke, a
+  fill with no source mask and a Remove of the selection still refuse a Geometry
+  by name. Select Objects' point or region remaps like any other coordinate, and
+  the matrix of
   a Free Transform or a mask's Transform is carried through the same remap —
   its translation scales or shifts with the canvas and is never rounded to
   whole pixels — so a Free Transform's matrix and its corner-pin form land in
@@ -2890,15 +3133,23 @@ The design record behind each area is in the repository's
   An action can also declare **parameters** — a name, a type and an optional
   default — that its steps reference; every way of playing one asks for them
   first, and a value that is missing or of the wrong type refuses the whole run
-  before anything is applied. Actions are
+  before anything is applied. The Actions window's **Parameters…** sheet edits
+  them, all or nothing: add one, rename one (every step that uses it is
+  rewritten), change its type, default or description, or remove one that no
+  step uses (MCP `edit_action_parameters`). Actions are
   plain JSON in `~/Library/Application Support/Doctored/actions`, one file
   per action, editable by hand; a file that will not parse is listed with the
   exact reason rather than dropped. An action that uses none of the newer
   constructs is still written in the older schema, so hand-edited files and
   older builds keep reading it. **Package…** writes an action and the files it
-  uses (a placed image, a profile) into a `.draction` bundle that can be handed
-  to somebody else; **Import…** installs one, files and all, and the paths in
-  the copy you keep are never touched. `DR_ACTIONS_DIR` points that folder
+  uses (a placed image, a profile) into a `.draction` bundle, or with **Single
+  zipped file** checked into one `.draction.zip` file, that can be handed to
+  somebody else; **Import…** installs either, files and all, and the paths in
+  the copy you keep are never touched. An imported step argument its tool does
+  not declare (from an earlier build or another machine) is installed as written
+  and named on the window's status line, and the step ignores it when it runs;
+  saving an action (the window's Edit JSON or `save_action`) refuses such an
+  argument by step number. `DR_ACTIONS_DIR` points that folder
   somewhere else, which is what the test instances use. Agents get the whole
   surface — `start_recording` / `stop_recording` record a person's session,
   `save_action` writes one from a sentence, `run_action` plays it — with
@@ -2922,7 +3173,8 @@ The design record behind each area is in the repository's
   asks before rasterizing a text or shape layer, exactly as the
   Filters menu itself does. Edit > Fade… (⇧⌘F) opens right after a filter or
   destructive adjustment, Auto Tone/Contrast/Color, Liquify, a fill, a
-  gradient or a paint or retouch stroke: Opacity and any blend mode the
+  gradient, a paint or retouch stroke (the Background Eraser's included) or a
+  Magic Eraser click: Opacity and any blend mode the
   document's depth admits, with a live preview, blend the result with the
   state before it, and the fade replaces the step it fades as one undo step
   named "Fade &lt;step>", at 8, 16 and 32 bits, recorded by Actions and over MCP
@@ -2932,25 +3184,31 @@ The design record behind each area is in the repository's
   Quick Mask ([`designs/v1-shortcuts-fade.md`](https://github.com/kpgalligan/doctored/blob/main/designs/v1-shortcuts-fade.md)).
   Tools > Command Palette… (⌘F) fuzzy-searches every menu command in the
   app by name or by its
-  whole path, shows each one's own shortcut, and runs the top match on
-  Return; the list is a walk of the real menus rather than a second
+  whole path, shows each one's own shortcut, and runs the top match on Return
+  (with nothing typed it lists up to eight recently run commands first, and no
+  row is selected until you type or press an arrow); the list is a walk of the
+  real menus rather than a second
   catalogue, so it can never fall behind them, and it offers only what is
   enabled right now — which is why it still lists File > Open… with no
-  document open. A command run from the palette is recorded like any other
+  document open. A command run from the palette is recorded like any other.
 - **Batch** (File > Automate ▸ Batch…) runs one action over every image in a
   folder — its top level only, not sub-folders — and writes each result into
   an output folder that must not be the input folder, in a chosen format,
   named by a `{name}`/`{n}` template whose extension always comes from the
   format. Camera RAWs are developed with the action's own `raw` settings,
   edited in the Batch window's RAW develop row and saved back to the action,
-  because no dialog can be shown per file. Stop on error says both halves: on, a
-  failed step halts the run and the file it was working on is not written;
+  because no dialog can be shown per file. **On error: Stop the whole run** says
+  both halves: on, a failed step halts the run and the file it was working on is
+  not written;
   off, that file is written as the action left it and every failed step is
   listed against it. Nothing is written outside the output folder, a name a
   file already written has claimed is refused rather than overwritten, and an
   existing file is left alone unless Overwrite is on. The report says what
   happened to every file — including what each format carried and dropped —
-  and copies to the clipboard as text. An agent can run the same thing without
+  and copies to the clipboard as text. The window reopens on the last run's
+  folders, format and its options, naming template and Deliver-with preset
+  (a folder that has gone reads "None chosen"; `run_batch` neither reads nor
+  changes that memory). An agent can run the same thing without
   the window — `run_batch` starts it, `batch_status` polls the per-file report
   and `cancel_batch` stops it at the next file boundary. One batch runs at a
   time, and while it does every other tool call is refused in band with a
@@ -3105,8 +3363,9 @@ The design record behind each area is in the repository's
   a colour profile (sRGB, Display P3 or an RGB ICC file on disk), 8 or 16
   bits or 32-bit float, and a background of transparent, white, black or a custom colour —
   with named presets so "8 × 10 inches at 300 ppi in Display P3" is one
-  click (**Save Preset…** names the fields as they stand, **Delete Preset**
-  removes the selected one); a preset file that cannot be read is listed
+  click (the Preset popup ends with **Save Preset…**, which names the fields as
+  they stand, and **Delete Preset**, which removes the chosen one); a preset
+  file that cannot be read is listed
   under the Preset popup with its reason and a **Delete File** button. A
   transparent document's single layer is named "Layer 1" and a filled one's
   "Background".
@@ -3204,8 +3463,10 @@ use the same matrix as the commit. Clone can paint explicitly expanded transpare
 storage; healing preserves destination alpha, so use new-layer output to repair
 underlying content.
 
-Image > Mode > Convert Precision prepares a before/after comparison. Its Flatten
-choice flattens the captured appearance to one raster. It and the Preserve Layers
+Image > Mode > Convert Precision converts when you click Apply Conversion;
+Prepare Preview first shows a before/after comparison, if you want one. Its
+Flatten choice flattens the captured appearance to one raster. It and the
+Preserve Layers
 choice below both keep the document's saved alpha and spot channels at every depth step
 ([#1](https://github.com/kpgalligan/doctored/issues/1)). Conversion is one Undo step;
 promotion preserves the legacy composite and cannot recover missing source detail.
@@ -3353,8 +3614,10 @@ from all pixels or holds a one-anchor subpath beside its operations: on a
 raster layer it then opens as a raster mask (the mask the file rendered from it, or the
 path drawn under its operations), with a loss, and a shape layer keeps its
 stored pixels with a loss, as does a shape layer whose fill the mode does not
-import (Grayscale, Lab, a gradient or pattern at 32 bits); the
-file's paths (the work path and saved paths) open with the document in every
+import (Grayscale, Lab, a gradient or pattern at 32 bits); a vector mask whose
+path is too heavy to draw refuses the layered open with a sentence naming its
+layer; the file's paths (the work path and saved paths) open with the document
+in every
 mode; layer comps (resource 1065 and each layer's `cmls`) open in every mode
 with their names, comments, capture flags, visibility and appearance
 (opacity, fill, blend mode and style), and a comp's recorded positions are
@@ -3443,8 +3706,11 @@ carried together, and a range naming an alpha channel imports as Gray, which
 is where Photoshop writes and renders it. The file's global light becomes the document's own at both depths.
 Opening a PSD first presents its compatibility report and offers supported
 layers and the author's stored composite when each is available. The report separates
-general limits from losses detected in that file. The composite preserves
-the saved appearance as one raster layer, with the embedded RGB profile and
+general limits from losses detected in that file: the file's own losses come
+first, in plain words, one bullet per layer named as the Layers panel names it,
+and the general limits sit behind a disclosure that starts closed. The composite
+preserves the saved appearance as one raster layer, with the embedded RGB
+profile and
 PPI when present. Stored composites support raw, PackBits and ZIP compression
 (a ZIP composite inflates only the picture's own planes, never a file's saved
 channels; the spot channels of a Raw or PackBits composite open as spot channels);
@@ -3727,14 +3993,20 @@ conversation is append-only (earlier messages are never rewritten) except
 for compaction: once a turn ends with the context past the auto-compact
 limit (300,000 tokens by default), the API summarizes the conversation and
 the summary replaces it. The panel's context meter shows tokens in use
-against the model's window. Every assistant edit is a normal undo step.
+against the model's window. Every assistant edit is a normal undo step. A reply
+that stops early ends with a line saying why: cut off at the output limit,
+declined by the model, or cut off because the conversation filled the model's
+context window. The message field grows to five lines as you type; Return sends,
+and Shift-Return or Option-Return starts a new line.
 
 Chat Settings (the panel's … menu) holds the API key and context
 management: the auto-compact limit or turning it off, and an opt-in to
 let the API clear old tool results past 150,000 tokens (tool search
 results are never cleared). Bring your own API key: it is stored
 user-only (0600) in `~/Library/Application Support/Doctored/anthropic_api_key`,
-and changing or removing it starts a new conversation. Launching with
+and changing or removing it starts a new conversation. Chat Settings checks a
+typed key with the API before saving it: a refused key is not saved, and one
+that cannot be checked (offline) is saved with a line saying so. Launching with
 `ANTHROPIC_API_KEY` set also works, and wins. A key an earlier build
 kept in the keychain migrates into that
 file on the next launch — one final keychain prompt, then never again.
@@ -3748,8 +4020,11 @@ agent *sees* the image as PNG), edit layers, masks, selections and channels,
 paint and retouch, run filters and adjustments, manage colour, export, and run
 Actions. Agent edits run on the main thread through the same edit path as the
 UI: each tool call is one undo step, marks the document edited, and updates the
-open window live. The [MCP tool reference](/reference/mcp-tools/) lists every
-tool and its arguments.
+open window live. A call to an unknown tool is refused in-band with a sentence
+naming it, and so is a call passing an argument its tool does not declare,
+naming the argument and what the tool takes; a saved Action's steps still replay
+as recorded. The [MCP tool reference](/reference/mcp-tools/) lists every tool
+and its arguments.
 
 An MCP client reaches Doctored through `doctored-mcp`, a stdio MCP server
 bundled inside the app at `Doctored.app/Contents/Helpers/doctored-mcp`.
