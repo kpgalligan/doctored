@@ -105,7 +105,7 @@ pub(crate) fn decode32(raw: &LayerPixels<'_>) -> Result<Vec<[f32; 4]>, String> {
             4,
             raw.large,
         )?;
-        for (pixel, sample) in out.iter_mut().zip(plane.chunks_exact(4)) {
+        for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<4>().0) {
             pixel[component] = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
         }
     }
@@ -144,7 +144,7 @@ pub(crate) fn composite32(container: &Container<'_>) -> Result<Vec<[f32; 4]>, St
             (1, _) => 3..4,
             (_, c) => c..c + 1,
         };
-        for (pixel, sample) in image.iter_mut().zip(plane.chunks_exact(4)) {
+        for (pixel, sample) in image.iter_mut().zip(plane.as_chunks::<4>().0) {
             let value = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
             pixel[components.clone()].fill(value);
         }

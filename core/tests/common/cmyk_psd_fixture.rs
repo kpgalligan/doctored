@@ -116,7 +116,9 @@ pub fn plane(
                         }
                     } else {
                         let samples: Vec<u16> = row
-                            .chunks_exact(2)
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
                             .map(|s| u16::from_be_bytes([s[0], s[1]]))
                             .collect();
                         for i in (1..samples.len()).rev() {
@@ -687,7 +689,9 @@ pub fn decode_plane(
             .collect()
     } else {
         raw[..row_bytes * height]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| u16::from_be_bytes([s[0], s[1]]))
             .collect()
     }
@@ -758,7 +762,9 @@ fn read_info(info: &[u8], depth: u16, large: bool) -> (Vec<ReadRecord>, bool) {
             match &key {
                 b"luni" => {
                     let units: Vec<u16> = body[4..]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|u| u16::from_be_bytes([u[0], u[1]]))
                         .take(be32(&body, 0) as usize)
                         .collect();
@@ -917,7 +923,9 @@ pub fn read(bytes: &[u8]) -> ReadFile {
                     plane.iter().map(|v| u16::from(*v)).collect()
                 } else {
                     plane
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|s| u16::from_be_bytes([s[0], s[1]]))
                         .collect()
                 }
@@ -941,7 +949,9 @@ pub fn read(bytes: &[u8]) -> ReadFile {
                     decoded.iter().map(|v| u16::from(*v)).collect()
                 } else {
                     decoded
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|s| u16::from_be_bytes([s[0], s[1]]))
                         .collect()
                 };
@@ -994,12 +1004,16 @@ fn read_tiff(bytes: &[u8]) -> ReadFile {
         let raw = &bytes[start..start + span];
         let values: Vec<u64> = match kind {
             3 => raw
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|s| u64::from(u16::from_be_bytes([s[0], s[1]])))
                 .collect(),
             4 => raw
-                .chunks_exact(4)
-                .map(|s| u64::from(u32::from_be_bytes(s.try_into().unwrap())))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|s| u64::from(u32::from_be_bytes(*s)))
                 .collect(),
             _ => Vec::new(),
         };
@@ -1020,7 +1034,9 @@ fn read_tiff(bytes: &[u8]) -> ReadFile {
         strip.iter().map(|v| u16::from(*v)).collect()
     } else {
         strip
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| u16::from_be_bytes([s[0], s[1]]))
             .collect()
     };
@@ -1130,7 +1146,9 @@ pub fn read_flat_tiff(bytes: &[u8]) -> FlatTiff {
     let values: Vec<u16> = if depth == 8 {
         data.iter().map(|v| u16::from(*v)).collect()
     } else {
-        data.chunks_exact(2)
+        data.as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| {
                 if little {
                     u16::from_le_bytes([s[0], s[1]])

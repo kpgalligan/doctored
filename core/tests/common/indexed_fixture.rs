@@ -277,7 +277,9 @@ pub fn export(doc: *const PrecisionDocument, request: &str) -> Result<Exported, 
     let raw =
         unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(image), (w * h * 4) as usize) };
     let preview = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect();
     unsafe { dr_image_free(image) };
@@ -611,7 +613,9 @@ pub fn open_rgba8(path: &Path) -> (u32, u32, Vec<[u8; 4]>) {
     let raw =
         unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(image), (w * h * 4) as usize) };
     let pixels = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect();
     unsafe { dr_image_free(image) };

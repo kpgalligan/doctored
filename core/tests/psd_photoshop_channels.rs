@@ -357,7 +357,7 @@ fn the_sixteen_bit_file_carries_every_record() {
 fn worst(ours: &[u32], stride: usize, theirs: &[u32], scale: f64) -> f64 {
     assert_eq!(ours.len() / stride, theirs.len() / 3, "pixel counts differ");
     ours.chunks_exact(stride)
-        .zip(theirs.chunks_exact(3))
+        .zip(theirs.as_chunks::<3>().0)
         .flat_map(|(a, b)| (0..3).map(move |c| f64::from(a[c].abs_diff(b[c])) / scale))
         .fold(0.0, f64::max)
 }

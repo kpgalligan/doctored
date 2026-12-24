@@ -67,7 +67,9 @@ pub unsafe extern "C" fn dr_doc_gradient_stops(
         doc_op(doc, |d| {
             let values = std::slice::from_raw_parts(stops, stop_count * STOP_FLOATS);
             let stops: Vec<FieldStop> = values
-                .chunks_exact(STOP_FLOATS)
+                .as_chunks::<STOP_FLOATS>()
+                .0
+                .iter()
                 .map(|s| FieldStop {
                     position: s[0],
                     color: [s[1], s[2], s[3], s[4]],

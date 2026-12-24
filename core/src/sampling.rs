@@ -469,7 +469,12 @@ pub(crate) fn blur(src: &RgbaImage, sigma: f32, job: JobContext<'_>) -> Result<R
                 };
                 let low = imageops::blur(&view, sigma);
                 let rows = &low.as_raw()[skip..skip + kept.len()];
-                for (o, p) in kept.chunks_exact_mut(4).zip(rows.chunks_exact(4)) {
+                for (o, p) in kept
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(rows.as_chunks::<4>().0)
+                {
                     o.copy_from_slice(&straight([p[0], p[1], p[2], p[3]]));
                 }
             }

@@ -240,8 +240,10 @@ fn read_psd(bytes: &[u8]) -> ReadFile {
                     let units = u32::from_be_bytes(block[..4].try_into().unwrap()) as usize;
                     assert_eq!(block.len(), 4 + units * 2);
                     let utf16: Vec<u16> = block[4..]
-                        .chunks_exact(2)
-                        .map(|p| u16::from_be_bytes(p.try_into().unwrap()))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|p| u16::from_be_bytes(*p))
                         .collect();
                     unicode = String::from_utf16(&utf16).expect("utf-16 name");
                 }
@@ -358,7 +360,13 @@ impl Src {
     fn channels(&self) -> Vec<(i16, Vec<u8>)> {
         let mut out = Vec::new();
         for (id, component) in [(-1i16, 3usize), (0, 0), (1, 1), (2, 2)] {
-            let plane: Vec<u8> = self.rgba.chunks_exact(4).map(|p| p[component]).collect();
+            let plane: Vec<u8> = self
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[component])
+                .collect();
             out.push((id, [vec![0u8, 0], plane].concat()));
         }
         if let Some((_, coverage, _, _)) = &self.mask {
@@ -585,7 +593,9 @@ fn packbits_rows_decode_exactly_and_stay_inside_the_declared_bound() {
             let decoded = decode_plane(data, width as usize, height as usize);
             let expected: Vec<u8> = pixels
                 .as_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| p[component])
                 .collect();
             assert_eq!(decoded, expected, "plane {id} at width {width}");
@@ -787,14 +797,18 @@ fn flattened_export_writes_one_raster_and_a_recoverable_preview() {
     assert!(
         composite
             .as_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| (1..128).contains(&p[3])),
         "the fixture must contain low alphas"
     );
     for (was, now) in composite
         .as_raw()
-        .chunks_exact(4)
-        .zip(recovered.contiguous_image().as_raw().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(recovered.contiguous_image().as_raw().as_chunks::<4>().0)
     {
         assert_eq!(now[3], was[3], "alpha survives the matte exactly");
         let tolerance = match was[3] {

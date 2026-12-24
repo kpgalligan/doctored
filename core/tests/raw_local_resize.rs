@@ -88,7 +88,9 @@ fn resize(
     assert_eq!(&encoded[12..16], &height.to_le_bytes());
     assert_eq!(length, 16 + 2 * width as usize * height as usize);
     let samples = encoded[16..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
         .collect();
     unsafe { dr_raw_local_mask_free(result) };

@@ -88,7 +88,7 @@ pub unsafe extern "C" fn dr_feature_register(
         // The length comes from the kernel's own count, capped by the caller's.
         let count = fit.pairs.len().min(pairs_capacity as usize);
         let out = unsafe { std::slice::from_raw_parts_mut(pairs_out, 4 * count) };
-        for (chunk, (p, q)) in out.chunks_exact_mut(4).zip(&fit.pairs) {
+        for (chunk, (p, q)) in out.as_chunks_mut::<4>().0.iter_mut().zip(&fit.pairs) {
             chunk.copy_from_slice(&[p[0], p[1], q[0], q[1]]);
         }
     }

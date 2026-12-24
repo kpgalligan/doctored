@@ -295,7 +295,9 @@ fn fill8(g: &Gradient) -> Vec<f64> {
     assert!(!out.is_null());
     let published = unsafe { Box::from_raw(out) };
     layer_pixels(&*published, 1)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| f64::from(p[0]))
         .collect()
 }

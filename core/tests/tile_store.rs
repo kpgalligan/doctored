@@ -26,7 +26,9 @@ const TILE_RGBA8_BYTES: u64 = 256 * 256 * 4;
 fn corpus(width: u32, height: u32) -> Vec<[u8; 4]> {
     phase4_corpus::image(width, height)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

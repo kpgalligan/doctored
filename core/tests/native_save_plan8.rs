@@ -136,8 +136,8 @@ fn check(doc: &DrDocument, dir: &TempDir, name: &str) -> Vec<u32> {
         "{name}"
     );
     let mut words = Vec::new();
-    for chunk in bytes[4..].chunks_exact(4) {
-        let word = u32::from_le_bytes(chunk.try_into().unwrap());
+    for chunk in bytes[4..].as_chunks::<4>().0 {
+        let word = u32::from_le_bytes(*chunk);
         words.push(word);
         if word < 28 {
             break;

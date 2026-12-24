@@ -731,7 +731,7 @@ pub fn ffi_mask_bytes(doc: *const DrDocument, idx: usize) -> Vec<u8> {
     let px = img_pixels(img);
     unsafe { dr_image_free(img) };
     let mut coverage = Vec::with_capacity(px.len() / 4);
-    for c in px.chunks_exact(4) {
+    for c in px.as_chunks::<4>().0 {
         assert_eq!(
             [c[1], c[2], c[3]],
             [c[0], c[0], 255],

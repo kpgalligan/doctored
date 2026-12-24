@@ -447,11 +447,16 @@ fn the_three_filters_keep_transparent_transparent_and_opaque_opaque() {
         assert!(message.is_empty(), "{op}: {message}");
         assert_eq!(out.as_deref(), Some(&clear[..]), "{op}: transparent");
         let opaque: Vec<u8> = plate(w, h)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect();
         let out = filter(w, h, &opaque, op, params);
-        assert!(out.chunks_exact(4).all(|p| p[3] == 255), "{op}: opaque");
+        assert!(
+            out.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+            "{op}: opaque"
+        );
     }
 }
 
@@ -469,7 +474,9 @@ fn byte_and_16_bit_agree_within_a_level_and_coverage_confines_the_result() {
     let (w, h) = (26_u32, 20_u32);
     let src = plate(w, h);
     let wide: Vec<[u16; 4]> = src
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let d = doc16(w, h, wide.clone());

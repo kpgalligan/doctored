@@ -517,7 +517,7 @@ fn eight_bit_renders_follow_the_oracle_and_the_layer_render_equals_them() {
             for preserve in [true, false] {
                 let p = params(color, density, preserve);
                 let out = adjusted(&doc, &src, &p);
-                for (px, got) in src.pixels().zip(out.chunks_exact(4)) {
+                for (px, got) in src.pixels().zip(out.as_chunks::<4>().0) {
                     let v = [px[0], px[1], px[2]].map(|c| f64::from(c) / 255.0);
                     let want = oracle8(&space, space.ratio(color), density, preserve, v)
                         .map(|c| (c * 255.0).round());

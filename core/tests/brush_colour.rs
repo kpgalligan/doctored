@@ -585,7 +585,7 @@ fn oracle_pixel(dab: &[f64], hardness: f64, x: u32, y: u32) -> f64 {
 fn oracle_stroke(hardness: f64, dabs: &[f64], inks: &[f64]) -> (Vec<f64>, Vec<[f64; 3]>) {
     let mut f = vec![0_f64; N];
     let mut p = vec![[0_f64; 3]; N];
-    for (i, dab) in dabs.chunks_exact(4).enumerate() {
+    for (i, dab) in dabs.as_chunks::<4>().0.iter().enumerate() {
         for y in 0..H {
             for x in 0..W {
                 let c = oracle_pixel(dab, hardness, x, y) * dab[3];

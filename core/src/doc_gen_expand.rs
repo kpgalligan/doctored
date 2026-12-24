@@ -135,7 +135,9 @@ impl DrDocument {
         every_row(self.height, job.range(0.8, 1.0), |y| {
             let at = y as usize * width * 4;
             let alphas = raw[at..at + width * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| u16::from(p[3]) * 257);
             Ok(write_row(coverage_out, width, y, alphas))
         })

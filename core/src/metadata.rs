@@ -336,10 +336,8 @@ fn scan_jpeg(bytes: &[u8]) -> (Scan, Vec<&'static str>) {
                     }
                 }
             }
-            0xEE => {
-                if out.adobe_transform.is_none() && payload.starts_with(b"Adobe") {
-                    out.adobe_transform = payload.get(11).copied();
-                }
+            0xEE if out.adobe_transform.is_none() && payload.starts_with(b"Adobe") => {
+                out.adobe_transform = payload.get(11).copied();
             }
             // APP2 ICC_PROFILE is deliberately ignored: the decoder
             // reassembles multi-chunk profiles for every format, so doing it

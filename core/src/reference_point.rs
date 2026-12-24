@@ -191,7 +191,9 @@ pub(crate) fn turned_tile(
             let indices: Vec<u8> = (0..texels as u32).flat_map(u32::to_le_bytes).collect();
             let order: Vec<usize> = turn(&RgbaImage::from_raw(tile.width, tile.height, indices)?)
                 .into_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
                 .collect();
             Some(Arc::new(samples.permuted(&order)?))

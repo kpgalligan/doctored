@@ -176,7 +176,7 @@ fn native_symmetric_exact_ops_are_none_and_a_raw_change_is_not() {
 fn float_signed_zero_bits_are_compared() {
     fn float_doc(negative_at: &[usize]) -> PrecisionDocument {
         let mut samples = vec![0.0_f32; 3 * 3 * 4];
-        for pixel in samples.chunks_exact_mut(4) {
+        for pixel in samples.as_chunks_mut::<4>().0 {
             pixel[3] = 1.0;
         }
         for &pixel in negative_at {

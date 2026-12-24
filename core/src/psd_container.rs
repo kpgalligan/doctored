@@ -870,7 +870,7 @@ impl Container<'_> {
         for (index, plane) in planes.chunks_exact(pixels * 2).enumerate() {
             // A gray file's plane 0 is R = G = B, and its alpha is plane 1.
             let component = if index == base { 3 } else { index };
-            for (pixel, sample) in image.iter_mut().zip(plane.chunks_exact(2)) {
+            for (pixel, sample) in image.iter_mut().zip(plane.as_chunks::<2>().0) {
                 let value = u16::from_be_bytes([sample[0], sample[1]]);
                 if base == 1 && component == 0 {
                     pixel[..3].fill(value);

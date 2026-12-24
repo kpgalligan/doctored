@@ -99,7 +99,7 @@ fn plane(
     let length = data.len() as usize;
     let mut values = crate::precision_image::reserved_vec(length / 2)?;
     let mut convert = |first: usize, bytes: &[u8]| {
-        for (i, bytes) in bytes.chunks_exact(2).enumerate() {
+        for (i, bytes) in bytes.as_chunks::<2>().0.iter().enumerate() {
             job.every(first + i)?;
             values.push(u16::from_le_bytes([bytes[0], bytes[1]]));
         }

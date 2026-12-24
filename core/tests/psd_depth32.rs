@@ -419,8 +419,10 @@ fn be_u64(b: &[u8], at: usize) -> u64 {
     u64::from_be_bytes(b[at..at + 8].try_into().unwrap())
 }
 fn floats(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(4)
-        .map(|s| f32::from_be_bytes(s.try_into().unwrap()))
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|s| f32::from_be_bytes(*s))
         .collect()
 }
 
@@ -526,7 +528,12 @@ fn read32(bytes: &[u8]) -> Read32 {
             c += 12 + len + len % 2;
             match &key {
                 b"luni" => {
-                    let units: Vec<u16> = body[4..].chunks_exact(2).map(|u| be_u16(u, 0)).collect();
+                    let units: Vec<u16> = body[4..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|u| be_u16(u, 0))
+                        .collect();
                     name = String::from_utf16(&units).unwrap();
                 }
                 b"lsct" => divider = Some(be_u32(&body, 0)),

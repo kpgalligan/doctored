@@ -279,7 +279,7 @@ fn perceptual_matches_the_oracle_at_8_bits() {
         let stops = n4(opaque);
         for k in [0.0, 0.5, 1.0] {
             let out = map8(&params(&stops, k, false)).unwrap();
-            for (x, px) in out.chunks_exact(4).enumerate() {
+            for (x, px) in out.as_chunks::<4>().0.iter().enumerate() {
                 let want = mapped_gray(&stops, x as f64 / 255.0, k, false);
                 for c in 0..3 {
                     let w = (want[c] * 255.0).round();
@@ -360,7 +360,7 @@ fn perceptual_matches_the_oracle_at_32_bits_through_the_display_form() {
 fn a_reversed_perceptual_map_reads_one_minus_t() {
     let stops = n4(false);
     let out = map8(&params(&stops, 1.0, true)).unwrap();
-    for (x, px) in out.chunks_exact(4).enumerate() {
+    for (x, px) in out.as_chunks::<4>().0.iter().enumerate() {
         let want = mapped_gray(&stops, x as f64 / 255.0, 1.0, true);
         for c in 0..3 {
             let w = (want[c] * 255.0).round();

@@ -180,9 +180,9 @@ fn saturated_hidden_colors_cannot_tint_resize_blur_or_sharpen() {
     for got in results {
         assert!(!got.is_null());
         let mut visible = 0;
-        for pixel in img_pixels(got).chunks_exact(4) {
+        for pixel in img_pixels(got).as_chunks::<4>().0 {
             if pixel[3] == 0 {
-                assert_eq!(pixel, [0, 0, 0, 0]);
+                assert_eq!(*pixel, [0, 0, 0, 0]);
             } else {
                 visible += 1;
                 assert_eq!(&pixel[..3], [91, 173, 227]);

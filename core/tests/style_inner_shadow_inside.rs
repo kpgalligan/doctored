@@ -352,7 +352,9 @@ fn render8(case: &Case) -> Vec<Px> {
     let handle = Box::into_raw(Box::new(doc));
     let out = common::flat_pixels(handle);
     unsafe { doctored_core::ffi_doc::dr_doc_free(handle) };
-    out.chunks_exact(4)
+    out.as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|k| f64::from(p[k]) / 255.0))
         .collect()
 }

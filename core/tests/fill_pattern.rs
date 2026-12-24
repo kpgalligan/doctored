@@ -571,7 +571,9 @@ fn a_float_tile_defined_on_the_code_grid_fills_back_exactly() {
         .collect();
     let (w, h, bytes) = tile_from_linear(&linear_image(TW, TH, source.clone())).unwrap();
     let tile: Vec<[u8; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect();
     let profile = IccProfile::srgb();

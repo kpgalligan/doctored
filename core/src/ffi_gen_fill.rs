@@ -112,7 +112,12 @@ pub unsafe extern "C" fn dr_gen_fill_frame(
                     size_count as u64,
                     "invalid generative fill native sizes",
                 )?;
-                let pairs: Vec<(u32, u32)> = sizes.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+                let pairs: Vec<(u32, u32)> = sizes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| (p[0], p[1]))
+                    .collect();
                 let frame = gen_fill_frame(coverage, (width, height), &pairs)?;
                 write_u32s(frame_out, &frame)
             },
@@ -354,7 +359,7 @@ pub(crate) unsafe fn result_slices<'a>(
     }?;
     let mut lengths = Vec::with_capacity(size_count / 2);
     let mut total = 0u64;
-    for pair in sizes.chunks_exact(2) {
+    for pair in sizes.as_chunks::<2>().0 {
         let bytes = u64::from(pair[0])
             .checked_mul(u64::from(pair[1]))
             .and_then(|pixels| pixels.checked_mul(4))

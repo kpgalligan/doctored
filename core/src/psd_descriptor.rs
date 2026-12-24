@@ -218,7 +218,9 @@ impl<'a> Reader<'a> {
         let count = self.u32()? as usize;
         let bytes = self.take(count.checked_mul(2).ok_or(SHORT)?)?;
         let mut units: Vec<u16> = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
             .collect();
         if units.last() == Some(&0) {

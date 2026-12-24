@@ -297,7 +297,7 @@ pub(crate) trait ArtSamples<const C: usize> {
 /// The clicks of a dab list (module doc): `(ordinal, dab)`.
 fn clicks<'a>(req: &ArtHistoryRequest, dabs: &'a [f64]) -> Vec<(u64, &'a [f64])> {
     let mut out: Vec<(u64, &[f64])> = Vec::new();
-    for dab in dabs.chunks_exact(4) {
+    for dab in dabs.as_chunks::<4>().0 {
         let far = match out.last() {
             None => true,
             Some((_, last)) => {
@@ -334,7 +334,12 @@ fn max_steps(req: &ArtHistoryRequest) -> u64 {
 /// window around its last step and a pixel of margin: the adapters read the
 /// layer and the source within this of the dabs' bounding box.
 pub(crate) fn reach(req: &ArtHistoryRequest, dabs: &[f64]) -> f64 {
-    let largest = dabs.chunks_exact(4).map(|d| d[2]).fold(0., f64::max);
+    let largest = dabs
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|d| d[2])
+        .fold(0., f64::max);
     req.area / 2. + MAX_SPREAD * req.style.row().length * largest + largest + 2.
 }
 
@@ -567,7 +572,7 @@ pub(crate) fn paint<const C: usize>(
             .try_reserve(width * (y1 - y0))
             .map_err(|_| "could not allocate the art history stroke field".to_string())?;
         field.resize(width * (y1 - y0), 0.);
-        for dab in shifted.chunks_exact(4) {
+        for dab in shifted.as_chunks::<4>().0 {
             let Some([bx0, by0, bx1, by1]) = footprint(plane, dab) else {
                 continue;
             };

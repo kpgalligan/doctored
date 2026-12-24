@@ -130,7 +130,9 @@ pub(crate) fn trace_through(
     assert!(message.is_empty());
     Ok(Traced {
         points: points[..count * 2]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1]])
             .collect(),
         fasten: (fasten >= 0).then_some(fasten as usize),

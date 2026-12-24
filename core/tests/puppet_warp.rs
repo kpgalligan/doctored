@@ -306,7 +306,12 @@ pub fn describe_pose(mesh: *const PuppetMesh, pose: *const PuppetPose) -> Descri
         .iter()
         .map(|v| v.as_f64().unwrap())
         .collect();
-    out.positions = flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    out.positions = flat
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| [c[0], c[1]])
+        .collect();
     out.pins = value["pins"]
         .as_array()
         .unwrap()

@@ -227,7 +227,7 @@ impl DepthPlane {
                 format!("depth samples must be base64 of {count} little-endian float32 values")
             })?;
         let mut raw: Vec<f32> = reserved_vec(count)?;
-        for b in bytes.chunks_exact(4) {
+        for b in bytes.as_chunks::<4>().0 {
             let n = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             if !n.is_finite() {
                 return Err("depth map samples must be finite".into());

@@ -119,7 +119,9 @@ struct Typed {
 impl Typed {
     fn new(w: u32, h: u32) -> Self {
         let samples: Vec<u16> = noise((w * h * 8) as usize, 0x9E37_79B9 ^ u64::from(w))
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| u16::from_ne_bytes([b[0], b[1]]) | 0xF000)
             .collect();
         let len = dr_builtin_profile_len(PROFILE_SRGB);

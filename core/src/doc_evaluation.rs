@@ -388,7 +388,7 @@ pub(crate) fn encode_projection_with_job(
     let row = w as usize;
     for (dst_row, src_row) in out.chunks_exact_mut(row * 4).zip(acc.chunks(row)) {
         job.check()?;
-        for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row) {
+        for (dst, src) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(src_row) {
             dst.copy_from_slice(&encode_sample(*src, Some(transfer)));
         }
     }

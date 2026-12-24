@@ -672,7 +672,9 @@ fn preview_matches_the_cell_rule() {
             let expected = expected_preview(&samples, size.0, region, divisor, clipping);
             assert_eq!(actual, expected, "{name} {size:?}");
             markers += expected[8..]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[1] == 0 && p[3] == 255 && (p[0] == 255 || p[2] == 255))
                 .count();
         }

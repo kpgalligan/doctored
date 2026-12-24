@@ -64,7 +64,13 @@ pub(crate) fn smudge_work(
 ) -> Result<u64, String> {
     request.plan(dimensions, dabs)?;
     let mut steps = 0_u64;
-    for pair in dabs.chunks_exact(4).collect::<Vec<_>>().windows(2) {
+    for pair in dabs
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .collect::<Vec<_>>()
+        .windows(2)
+    {
         steps = steps.saturating_add(sub_step_count(pair[0], pair[1]));
         if steps > MAX_SMUDGE_WORK {
             return Err(WORK_REFUSAL.into());
@@ -72,7 +78,7 @@ pub(crate) fn smudge_work(
     }
     let mut work = 0_u64;
     let mut previous: Option<&[f64]> = None;
-    for dab in dabs.chunks_exact(4) {
+    for dab in dabs.as_chunks::<4>().0 {
         if let Some(from) = previous {
             let m = sub_step_count(from, dab);
             for j in 1..=m {
@@ -92,7 +98,9 @@ pub(crate) fn smudge_work(
 /// its box is at most `(⌈d_max⌉ + 2)²`, and never more than the field.
 pub(crate) fn smudge_stage_pixels(field_pixels: u64, dabs: &[f64]) -> u64 {
     let widest = dabs
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|d| d[2])
         .fold(0.0_f64, f64::max)
         .ceil() as u64
@@ -146,7 +154,7 @@ pub(crate) fn smudge(
     let moves = (dabs.len() / 4).saturating_sub(1).max(1);
     let mut stage: Vec<[f32; 4]> = reserved_vec(0)?;
     let mut previous: Option<&[f64]> = None;
-    for (k, dab) in dabs.chunks_exact(4).enumerate() {
+    for (k, dab) in dabs.as_chunks::<4>().0.iter().enumerate() {
         job.check()?;
         let Some(from) = previous.replace(dab) else {
             continue;

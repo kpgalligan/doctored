@@ -583,7 +583,9 @@ fn fixture8(dir: &TempDir) -> *mut DrDocument {
 fn member8(doc: *const DrDocument, idx: usize, opacity: f64, mode: i32, mask: bool) -> Member {
     let (w, h) = layer_dims(doc, idx);
     let samples = layer_pixels(doc, idx)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| f64::from(v) / 255.0))
         .collect();
     let mask = mask.then(|| {

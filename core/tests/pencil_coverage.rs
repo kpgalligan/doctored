@@ -121,7 +121,7 @@ fn oracle_pixel(dab: &[f64], roundness: f64, angle: f64, pixel: bool, x: usize, 
 /// The oracle's whole stroke: source-over in dab order, rounded once at `opacity`.
 fn oracle(w: u32, h: u32, roundness: f64, angle: f64, pixel: bool, dabs: &[f64]) -> Vec<u16> {
     let mut field = vec![0_f64; (w * h) as usize];
-    for dab in dabs.chunks_exact(4) {
+    for dab in dabs.as_chunks::<4>().0 {
         for y in 0..h as usize {
             for x in 0..w as usize {
                 let c = oracle_pixel(dab, roundness, angle, pixel, x, y) * dab[3];
@@ -290,13 +290,13 @@ fn the_byte_overlay_premultiplies_and_paints_only_ink_or_base() {
     assert!(!painted.is_null());
     let pixels = layer_pixels(painted, 0);
     let want = oracle(w, h, 1., 0., false, &dabs);
-    for (i, px) in pixels.chunks_exact(4).enumerate() {
+    for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let expected = if want[i] == 65535 {
             [ink[0], ink[1], ink[2], 255]
         } else {
             base.0
         };
-        assert_eq!(px, expected, "pixel {i}");
+        assert_eq!(*px, expected, "pixel {i}");
     }
     unsafe {
         dr_doc_free(painted);

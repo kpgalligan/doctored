@@ -1285,7 +1285,9 @@ fn a_times_257_typed_proof_is_the_byte_proof_of_its_codes() {
         bytes.extend_from_slice(&px);
     }
     let wide: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| std::array::from_fn(|c| u16::from(p[c]) * 257))
         .collect();
     let typed = PrecisionImage::from_rgba16(w, h, wide, IccProfile::srgb(), None).unwrap();
@@ -1355,7 +1357,9 @@ fn a_typed_ramp_between_byte_codes_is_proofed_at_full_depth() {
     for proof in &profiles {
         let (typed_out, _) = typed_render_json(&typed, proof, "{}", ptr::null()).expect("typed");
         let sums: Vec<u32> = typed_out
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
             .collect();
         for (i, pair) in sums.windows(2).enumerate() {

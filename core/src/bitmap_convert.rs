@@ -173,7 +173,9 @@ fn threshold_tile(pattern: &Pattern) -> ThresholdTile {
     let tile = &pattern.tile;
     let gray: Vec<u8> = tile
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|t| {
             let [r, g, b] = prepare([t[0], t[1], t[2], t[3]], false, None).unwrap_or([255; 3]);
             let wide = |c: u8| u16::from(c) * 257;

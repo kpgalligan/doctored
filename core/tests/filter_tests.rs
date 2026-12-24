@@ -75,8 +75,10 @@ fn threshold_splits_gradient_at_level() {
     assert!(!out.is_null());
     let src = grad.as_raw();
     for (i, (chunk, sc)) in pixels(out)
-        .chunks_exact(4)
-        .zip(src.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(src.as_chunks::<4>().0)
         .enumerate()
     {
         let x = i % 256;
@@ -94,7 +96,7 @@ fn threshold_splits_gradient_at_level() {
     // level 0 sends everything to white (luma >= 0 always).
     let all_white = unsafe { dr_image_threshold(img, 0.0) };
     assert!(!all_white.is_null());
-    for (i, chunk) in pixels(all_white).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(all_white).as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(&chunk[..3], &[255, 255, 255], "pixel {i} not white");
     }
     free(all_white);
@@ -120,8 +122,10 @@ fn posterize_two_and_sixtyfour_levels() {
     let two = unsafe { dr_image_posterize(img, 2) };
     assert!(!two.is_null());
     for (i, (chunk, sc)) in pixels(two)
-        .chunks_exact(4)
-        .zip(src.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(src.as_chunks::<4>().0)
         .enumerate()
     {
         for &c in &chunk[..3] {
@@ -301,7 +305,7 @@ fn edge_detect_flat_and_step() {
     let out = unsafe { dr_image_edge_detect(img) };
     assert!(!out.is_null());
     assert_eq!(dims(out), (16, 12));
-    for (i, chunk) in pixels(out).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(out).as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(chunk, &[0, 0, 0, 255], "pixel {i} of flat image");
     }
     free(out);
@@ -319,7 +323,7 @@ fn edge_detect_flat_and_step() {
     let simg = open_pattern(&dir, "step.png", &step);
     let sout = unsafe { dr_image_edge_detect(simg) };
     assert!(!sout.is_null());
-    for (i, chunk) in pixels(sout).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(sout).as_chunks::<4>().0.iter().enumerate() {
         let x = i % 16;
         assert!(
             chunk[0] == chunk[1] && chunk[1] == chunk[2],
@@ -341,7 +345,7 @@ fn emboss_flat_black_is_mid_gray() {
     let out = unsafe { dr_image_emboss(img) };
     assert!(!out.is_null());
     assert_eq!(dims(out), (8, 8));
-    for (i, chunk) in pixels(out).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(out).as_chunks::<4>().0.iter().enumerate() {
         assert!(
             chunk[0] == chunk[1] && chunk[1] == chunk[2],
             "pixel {i} not gray: {chunk:?}"

@@ -40,7 +40,7 @@ fn directory(bytes: &[u8]) -> Directory<'_> {
     let count = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
     let mut entries = BTreeMap::new();
     let mut previous = 0u16;
-    for entry in bytes[at + 2..at + 2 + count * 12].chunks_exact(12) {
+    for entry in bytes[at + 2..at + 2 + count * 12].as_chunks::<12>().0 {
         let tag = u16::from_be_bytes([entry[0], entry[1]]);
         assert!(tag > previous, "tags ascend");
         previous = tag;
@@ -280,7 +280,9 @@ fn check_written(bytes: &[u8], file: &File, depth: u16) {
     assert_eq!(tiff.scalar(278), H, "one strip");
     let bits: Vec<u16> = tiff
         .data(258, 2)
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_be_bytes([b[0], b[1]]))
         .collect();
     assert_eq!(bits, [depth; 4]);

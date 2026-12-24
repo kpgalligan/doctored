@@ -170,7 +170,12 @@ fn png_facts(head: &[u8]) -> Option<Facts> {
     if plte.len() % 3 != 0 || !(2..=256).contains(&(plte.len() / 3)) {
         return None;
     }
-    let palette: Vec<Rgb> = plte.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let palette: Vec<Rgb> = plte
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| [c[0], c[1], c[2]])
+        .collect();
     let transparent = match chunks.iter().find(|(kind, _)| *kind == b"tRNS") {
         None => None,
         Some((_, alphas)) => {
@@ -237,7 +242,14 @@ fn sub_blocks(reader: &mut impl Read) -> Option<Vec<u8>> {
 fn color_table(reader: &mut impl Read, packed: u8) -> Option<Vec<Rgb>> {
     let count = 2usize << (packed & 7);
     let bytes = read_n(reader, count * 3)?;
-    Some(bytes.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    Some(
+        bytes
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| [c[0], c[1], c[2]])
+            .collect(),
+    )
 }
 
 /// The GIF header walk (module doc).
@@ -252,12 +264,9 @@ fn gif_facts(reader: &mut impl Read) -> Option<Facts> {
     };
     let mut pending: Option<u8> = None;
     let mut image: Option<(Vec<Rgb>, Option<u8>)> = None;
-    loop {
-        let Some(block) = read_u8(reader) else {
-            // A file that ends after its image, with no trailer, still
-            // holds the one image.
-            break;
-        };
+    // A file that ends after its image, with no trailer, still holds the
+    // one image.
+    while let Some(block) = read_u8(reader) {
         match block {
             0x21 => {
                 let label = read_u8(reader)?;

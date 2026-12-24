@@ -400,10 +400,15 @@ pub(crate) fn cmyk_report_lines(
             lines,
         );
     }
-    for index in 0..records.groups.len() {
+    for (index, styles) in records
+        .group_styles
+        .iter()
+        .enumerate()
+        .take(records.groups.len())
+    {
         word(
             Record::Group(index as u32 + 1),
-            &[Note::Style(&records.group_styles[index])],
+            &[Note::Style(styles)],
             lines,
         );
     }
@@ -429,7 +434,9 @@ pub(crate) fn merged_alpha_translucent(container: &Container<'_>) -> Result<bool
     let alpha = &planes[4 * pixels * bytes..];
     Ok(if bytes == 2 {
         alpha
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .any(|s| u16::from_be_bytes([s[0], s[1]]) < u16::MAX)
     } else {
         alpha.iter().any(|&a| a < u8::MAX)

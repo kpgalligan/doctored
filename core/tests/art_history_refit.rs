@@ -177,7 +177,9 @@ fn rgb_art(
     let (out, err) = take_doc(out, err);
     let out = out.unwrap_or_else(|| panic!("{request:?}: {err:?}"));
     layer_pixels(&out, 0)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

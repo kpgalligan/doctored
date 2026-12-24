@@ -207,7 +207,7 @@ fn bucket_fill_fills_the_halved_key_region() {
             };
             assert!(!out.is_null());
             let px = layer_pixels(out, 0);
-            let got: Vec<bool> = px.chunks_exact(4).map(|p| p == fill).collect();
+            let got: Vec<bool> = px.as_chunks::<4>().0.iter().map(|p| *p == fill).collect();
             let want = region(&pixels, 40, 30, (5, 7), i64::from(tol), contiguous);
             assert_eq!(got, want, "t{tol} contiguous {contiguous}");
             unsafe { dr_doc_free(out) };
@@ -322,7 +322,7 @@ fn wand_and_bucket_match_photoshops_masks() {
             assert!(!out.is_null());
             let px = layer_pixels(out, 0);
             unsafe { dr_doc_free(out) };
-            px.chunks_exact(4).map(|p| p == fill).collect()
+            px.as_chunks::<4>().0.iter().map(|p| *p == fill).collect()
         };
         let pixels = codes(&input);
         let oracle = region(

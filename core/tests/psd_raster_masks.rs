@@ -575,7 +575,7 @@ fn a_sixteen_bit_position_relative_mask_sits_at_its_stored_rectangle() {
     }
     let layer: Vec<u16> = rgba.iter().flatten().copied().collect();
     assert_eq!(seen[0].0, layer, "the layer's own samples");
-    assert!(seen[0].1.chunks_exact(4).any(|p| p[3] != 0));
+    assert!(seen[0].1.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
     assert!(seen[0] == seen[1], "the flag changes nothing that is read");
 }
 #[test]

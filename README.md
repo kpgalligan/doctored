@@ -88,7 +88,8 @@ session, and leaving out `--scope user` adds it to the current project only.
 Prerequisites:
 
 - Xcode 26
-- Rust stable through [rustup](https://rustup.rs) (1.89 or later)
+- Rust through [rustup](https://rustup.rs): `rust-toolchain.toml` pins the version, and
+  `rustup toolchain install` in the checkout installs it
 - [xcodegen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - Python 3, for the test and check scripts
 

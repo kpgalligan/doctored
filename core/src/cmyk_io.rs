@@ -214,7 +214,9 @@ impl PrecisionDocument {
                     crate::cmyk_jpeg::ink_samples(bytes, path, scan.adobe_transform.is_some())?;
                 job.check()?;
                 let samples = ink
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|s| [s[0], s[1], s[2], s[3], 255].map(|c| u16::from(c) * 257))
                     .collect();
                 (samples, (w, h), CmykDepth::Eight)
@@ -690,7 +692,7 @@ fn flat_psd(
     let count = w as usize * h as usize;
     let width = if depth == CmykDepth::Eight { 1 } else { 2 };
     let mut planes: Vec<Vec<u8>> = (0..4).map(|_| Vec::with_capacity(count * width)).collect();
-    for pixel in samples.chunks_exact(4) {
+    for pixel in samples.as_chunks::<4>().0 {
         for (plane, v) in planes.iter_mut().zip(pixel) {
             // PSD stores CMYK as `max − ink` (module doc).
             let stored = max - *v;

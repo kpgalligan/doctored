@@ -100,8 +100,7 @@ jobs:
       - name: Toolchain
         run: |
           xcodebuild -version
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install
           rustc --version
           brew install xcodegen
 

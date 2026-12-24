@@ -45,7 +45,12 @@ fn run(dir: &TempDir, tag: &str, src: &RgbaImage, params: &str) -> Vec<[u8; 3]> 
     assert_eq!(alpha, expected, "{tag}: alpha must never be touched");
     unsafe { dr_image_free(out) };
     free(img);
-    bytes.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect()
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[1], p[2]])
+        .collect()
 }
 
 fn refuses(dir: &TempDir, tag: &str, params: &str) {

@@ -147,7 +147,9 @@ pub(crate) fn grsc_k_percent(policy: &GrayPolicy, rgb: [u8; 3], linear: Option<[
 /// (`pattern_samples::TileSamples::coloured`).
 fn coloured(tile: &PatternTile) -> bool {
     tile.rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .any(|t| t[0] != t[1] || t[1] != t[2])
         || tile.samples.as_deref().is_some_and(|s| s.coloured())
 }
@@ -164,7 +166,7 @@ fn grey_tile(
 ) -> Result<PatternTile, String> {
     let float = policy.depth() == GrayDepth::ThirtyTwo;
     let mut rgba = Vec::with_capacity(tile.rgba.len());
-    for texel in tile.rgba.chunks_exact(4) {
+    for texel in tile.rgba.as_chunks::<4>().0 {
         let v = if !every && texel[0] == texel[1] && texel[1] == texel[2] {
             texel[0]
         } else {

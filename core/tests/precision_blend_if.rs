@@ -1391,7 +1391,7 @@ fn blend_if_is_written_as_blending_ranges_through_sixteen_bit_psd() {
     let by_name = fixture::by_name(&file);
     // The red pair in slot 1, the unrestricted default in the other four.
     let mut expected = [0u8; 40];
-    for slot in expected.chunks_exact_mut(4) {
+    for slot in expected.as_chunks_mut::<4>().0 {
         slot.copy_from_slice(&[0, 0, 255, 255]);
     }
     expected[8..12].copy_from_slice(&[0, 0, 100, 100]);

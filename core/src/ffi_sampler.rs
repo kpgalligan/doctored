@@ -33,7 +33,9 @@ unsafe fn triples(xys: *const u32, count: usize) -> Option<Vec<ColorSampler>> {
         return None;
     }
     let raw = unsafe { std::slice::from_raw_parts(xys, 3 * count) };
-    raw.chunks_exact(3)
+    raw.as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| {
             Some(ColorSampler {
                 x: t[0],

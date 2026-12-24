@@ -79,7 +79,13 @@ impl FeatureMarkers {
         // Each source/destination range is two black and two white values.
         // A complete set of unrestricted pairs is ordinary default metadata,
         // not evidence that Photoshop applied a restrictive Blend If effect.
-        if bytes.len().is_multiple_of(8) && bytes.chunks_exact(4).all(|v| v == [0, 0, 255, 255]) {
+        if bytes.len().is_multiple_of(8)
+            && bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|v| *v == [0, 0, 255, 255])
+        {
             self.observations |= RANGES;
         } else {
             self.losses |= RANGES;

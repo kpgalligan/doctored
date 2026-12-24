@@ -59,7 +59,7 @@ fn output_is_an_editable_masked_layer_and_original_group_is_unchanged() {
         assert_eq!(properties["density"], 1.0);
         assert_eq!(properties["feather"], 0.0);
         let flat = flat_pixels(output);
-        for (pixel, &a) in flat.chunks_exact(4).zip(&alpha) {
+        for (pixel, &a) in flat.as_chunks::<4>().0.iter().zip(&alpha) {
             assert_eq!(pixel[3], a);
             if a != 0 {
                 assert_eq!(&pixel[..3], &[51, 102, 153]);

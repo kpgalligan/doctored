@@ -249,7 +249,9 @@ fn lr32_count(bytes: &[u8], large: bool) -> i16 {
 /// The last `pixels` f32 samples of a file: a Raw single-plane composite.
 fn last_plane(bytes: &[u8], pixels: usize) -> Vec<f32> {
     bytes[bytes.len() - pixels * 4..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|s| f32::from_be_bytes([s[0], s[1], s[2], s[3]]))
         .collect()
 }

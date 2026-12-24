@@ -255,7 +255,9 @@ fn byte_origin_promotes_like_its_widened_codes() {
     .unwrap();
     assert!(payload.byte_origin());
     let codes: Vec<[u16; 4]> = flat
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     let out = payload

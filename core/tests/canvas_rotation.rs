@@ -284,7 +284,9 @@ fn fixture(width: u32, height: u32) -> DrDocument {
 fn rgba_samples(image: &RgbaImage) -> Vec<[u32; 4]> {
     image
         .as_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             [
                 u32::from(p[0]),
@@ -757,13 +759,17 @@ fn a_thirty_degree_rotation_matches_the_shared_reference_for_every_raster() {
         let transparent = small
             .contiguous_image()
             .as_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[3] == 0)
             .count();
         let translucent = small
             .contiguous_image()
             .as_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[3] > 0 && p[3] < 255)
             .count();
         assert!(
@@ -774,10 +780,10 @@ fn a_thirty_degree_rotation_matches_the_shared_reference_for_every_raster() {
             translucent > 0,
             "{kind}: and translucent ones, or the edge case is vacuous"
         );
-        for pixel in small.contiguous_image().as_raw().chunks_exact(4) {
+        for pixel in small.contiguous_image().as_raw().as_chunks::<4>().0 {
             if pixel[3] == 0 {
                 assert_eq!(
-                    pixel,
+                    *pixel,
                     [0, 0, 0, 0],
                     "{kind}: a transparent sample kept a stored colour"
                 );

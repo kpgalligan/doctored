@@ -405,7 +405,7 @@ fn dissolve_is_deterministic_and_dithers_by_alpha() {
     // opaque source; at 50% effective alpha the dissolved fraction over
     // 10000 pixels must land close to one half.
     let mut dissolved = 0usize;
-    for (i, px) in flat.chunks_exact(4).enumerate() {
+    for (i, px) in flat.as_chunks::<4>().0.iter().enumerate() {
         let px = [px[0], px[1], px[2], px[3]];
         assert!(
             px == source || px == backdrop,
@@ -1062,7 +1062,7 @@ fn painting_layer_over_and_erase() {
     };
     assert!(!erased.is_null());
     let ep = layer_pixels(erased, 1);
-    for (i, chunk) in ep.chunks_exact(4).enumerate() {
+    for (i, chunk) in ep.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(&chunk[..3], &[10, 20, 30], "erase changed color at {i}");
         assert!(
             (f32::from(chunk[3]) - 127.0).abs() <= 1.0,

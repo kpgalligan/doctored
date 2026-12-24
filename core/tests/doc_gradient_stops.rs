@@ -260,8 +260,12 @@ fn locks_gate_the_paint() {
     frozen.layers[0].locks = LOCK_TRANSPARENCY;
     let out = gradient(&frozen, &STOPS, 0, None).expect("a recoloured layer");
     let pixels = layer_pixels(&*out, 0);
-    assert!(pixels.chunks_exact(4).all(|p| p[3] == 128));
-    assert!(pixels.chunks_exact(4).any(|p| p[..3] != [9, 9, 9]));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 128));
+    assert!(pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|p| p[..3] != [9, 9, 9]));
 }
 
 #[test]
@@ -439,7 +443,7 @@ fn multiply_over_an_opaque_colour_is_the_product_and_normal_is_unchanged() {
     let doc = opaque(before);
     let flat: [Stop; 2] = [[0.0, 0.5, 0.5, 0.5, 1.0], [1.0, 0.5, 0.5, 0.5, 1.0]];
     let out = gradient_mode(&doc, &flat, 0, MULTIPLY, None).expect("a multiplied gradient");
-    for pixel in layer_pixels(&*out, 0).chunks_exact(4) {
+    for pixel in layer_pixels(&*out, 0).as_chunks::<4>().0 {
         for c in 0..3 {
             let want = f64::from(before[c]) * 0.5;
             assert!((f64::from(pixel[c]) - want).abs() <= BLEND_TOLERANCE);
@@ -464,7 +468,7 @@ fn a_transparency_lock_keeps_alpha_under_a_blend_mode() {
     let out = gradient_mode(&frozen, &flat, 0, MULTIPLY, None).expect("a recoloured layer");
     // Frozen alpha: the colour is the W3C step against the same colour seen
     // opaque, lerp(Cb, Cb·Cs, sa) with sa = 1, and alpha does not move.
-    for pixel in layer_pixels(&*out, 0).chunks_exact(4) {
+    for pixel in layer_pixels(&*out, 0).as_chunks::<4>().0 {
         for (c, before) in [200.0f64, 100., 50.].into_iter().enumerate() {
             assert!((f64::from(pixel[c]) - before * 0.5).abs() <= BLEND_TOLERANCE);
         }

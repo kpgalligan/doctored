@@ -133,7 +133,9 @@ fn register_with_lens(
         text
     });
     let pairs = pairs
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .take(inliers as usize)
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect();
@@ -465,7 +467,9 @@ fn pairs_out_takes_no_more_than_its_capacity() {
     assert_eq!(count, inliers);
     assert_eq!(buffer[20], -7.0);
     let first: Vec<[f64; 4]> = buffer[..20]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect();
     assert_eq!(first, all[..5]);

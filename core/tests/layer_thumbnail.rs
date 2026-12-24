@@ -178,8 +178,10 @@ fn resized(image: *mut DrImage, w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 fn premultiplied_drift(a: &[u8], b: &[u8]) -> u32 {
     assert_eq!(a.len(), b.len());
     let pm = |p: &[u8], c: usize| (u32::from(p[c]) * u32::from(p[3]) + 127) / 255;
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
         .map(|(p, q)| {
             let alpha = p[3].abs_diff(q[3]) as u32;
             (0..3)

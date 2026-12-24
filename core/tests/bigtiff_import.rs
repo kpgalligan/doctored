@@ -132,7 +132,9 @@ fn a_16_bit_bigtiff_opens_exactly_as_its_classic_twin() {
     let rendered = pixels(from_big);
     assert_eq!(rendered, pixels(from_classic));
     let expected: Vec<[u16; 4]> = samples
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], 65535])
         .collect();
     assert_eq!(rendered, expected);

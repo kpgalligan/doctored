@@ -362,7 +362,7 @@ impl ClipboardPayload {
             );
         }
         let mut samples = reserved_vec(count)?;
-        for pixel in pixels.chunks_exact(4) {
+        for pixel in pixels.as_chunks::<4>().0 {
             samples.push(std::array::from_fn(|c| u16::from(pixel[c]) * 257));
         }
         let image = PrecisionImage::from_rgba16_decoded(width, height, samples, parsed, None)?;
@@ -634,7 +634,7 @@ impl ClipboardPayload {
             PrecisionStorage::Rgba16Unorm => {
                 let raw = reader.take(count * 8)?;
                 let mut pixels = reserved_vec(count)?;
-                for chunk in raw.chunks_exact(8) {
+                for chunk in raw.as_chunks::<8>().0 {
                     let v = |i: usize| u16::from_le_bytes([chunk[2 * i], chunk[2 * i + 1]]);
                     let pixel = [v(0), v(1), v(2), v(3)];
                     if byte_origin && pixel.iter().any(|s| s % 257 != 0) {
@@ -650,7 +650,7 @@ impl ClipboardPayload {
             PrecisionStorage::Rgba32Float => {
                 let raw = reader.take(count * 16)?;
                 let mut pixels = reserved_vec(count)?;
-                for chunk in raw.chunks_exact(16) {
+                for chunk in raw.as_chunks::<16>().0 {
                     let v = |i: usize| {
                         f32::from_le_bytes([
                             chunk[4 * i],
@@ -675,7 +675,9 @@ impl ClipboardPayload {
             let raw = reader.take(count * 2)?;
             let mut plane = reserved_vec(count)?;
             plane.extend(
-                raw.chunks_exact(2)
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_le_bytes([c[0], c[1]])),
             );
             Some(Arc::new(plane))

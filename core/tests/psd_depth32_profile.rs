@@ -147,7 +147,9 @@ fn decode_png(bytes: &[u8]) -> (Option<Vec<u8>>, Vec<u8>) {
 /// `profile`, its samples exact (`float_fixture`).
 fn float_document(profile: &Arc<IccProfile>) -> PrecisionDocument {
     let pixels: Vec<[f32; 4]> = picture()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect();
     float_doc(WIDTH, 1, profile, &[pixels])
@@ -244,7 +246,13 @@ fn a_reopened_32_bit_psd_exports_8_bits_under_its_gamma_source() {
         // The oracle: each opaque code is within 1 of the gamma source's own
         // encoding of the clipped linear value, so 0.18 is about 118 at sRGB,
         // never the linear 46.
-        for (i, pixel) in picture().chunks_exact(4).take(VALUES.len()).enumerate() {
+        for (i, pixel) in picture()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(VALUES.len())
+            .enumerate()
+        {
             for c in 0..3 {
                 let v = f64::from(pixel[c]).clamp(0.0, 1.0);
                 let oracle = (255.0 * encode(v)).round();

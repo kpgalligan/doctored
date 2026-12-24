@@ -341,10 +341,10 @@ pub(crate) fn clean_typed_layers(
         layer.generated = layer.effective_generated(profile, cmyk);
         match &mut layer.content {
             crate::precision_document::Content::Group(children)
-            | crate::precision_document::Content::PassThrough(children) => {
-                if invalid(children, profile, cmyk) {
-                    clean_typed_layers(Arc::make_mut(children).as_mut_slice(), profile, cmyk);
-                }
+            | crate::precision_document::Content::PassThrough(children)
+                if invalid(children, profile, cmyk) =>
+            {
+                clean_typed_layers(Arc::make_mut(children).as_mut_slice(), profile, cmyk);
             }
             _ => {}
         }

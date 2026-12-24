@@ -113,7 +113,9 @@ fn ours(row: &Value, profile: &Arc<IccProfile>) -> Vec<[f64; 3]> {
                 .to_vec();
         unsafe { dr_image_free(out) };
         return bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [0, 1, 2].map(|c| f64::from(p[c])))
             .collect();
     }

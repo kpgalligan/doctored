@@ -204,7 +204,7 @@ fn classic_matches_the_oracle_at_8_bits() {
         let stops = n4(opaque);
         for k in [0.0, 0.5, 1.0] {
             let out = map8(&params(&stops, k, false)).unwrap();
-            for (x, px) in out.chunks_exact(4).enumerate() {
+            for (x, px) in out.as_chunks::<4>().0.iter().enumerate() {
                 let want = mapped_gray(&stops, x as f64 / 255.0, k);
                 for c in 0..3 {
                     let w = (want[c] * 255.0).round();

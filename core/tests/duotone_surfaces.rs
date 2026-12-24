@@ -382,7 +382,7 @@ fn a_thumbnail_that_needs_no_fit_is_the_view_narrowed() {
     let view = view_of(doc, &image);
     let ((w, h), bytes) = thumbnail(doc, &image, 64).unwrap();
     assert_eq!((w, h), image.dimensions(), "never upscaled");
-    for (i, (pixel, expected)) in bytes.chunks_exact(4).zip(view).enumerate() {
+    for (i, (pixel, expected)) in bytes.as_chunks::<4>().0.iter().zip(view).enumerate() {
         assert_byte_near(pixel, expected, &format!("pixel {i}"));
     }
     free(doc);

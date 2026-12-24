@@ -313,7 +313,7 @@ fn reframe_channel(
                 .filter(|table| *table <= payload.len())
                 .ok_or("an RLE channel does not match its rectangle")?;
             let mut out = to.put16(1).to_vec();
-            for count in payload[..table].chunks_exact(2) {
+            for count in payload[..table].as_chunks::<2>().0 {
                 out.extend_from_slice(&to.put16(from.u16(count)));
             }
             out.extend_from_slice(&payload[table..]);
@@ -590,7 +590,7 @@ pub fn layered_tiff_little_endian(bytes: &[u8]) -> Result<Vec<u8>, String> {
         },
         Some(strip.len()),
         &|out| {
-            for sample in strip.chunks_exact(4) {
+            for sample in strip.as_chunks::<4>().0 {
                 out.extend(sample.iter().rev());
             }
             Ok(())

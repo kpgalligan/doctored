@@ -26,11 +26,11 @@ pub(crate) fn paint_scalar(before: u64, gray: u64, alpha: u64, maximum: u64) -> 
 /// valid stroke including one that leaves every byte unchanged.
 pub(crate) fn paint_overlay(mask: &mut [u8], overlay: &[u8], scale: u8) -> bool {
     if mask.len().checked_mul(4) != Some(overlay.len())
-        || overlay.chunks_exact(4).any(|p| p[0] > p[3])
+        || overlay.as_chunks::<4>().0.iter().any(|p| p[0] > p[3])
     {
         return false;
     }
-    for (before, pixel) in mask.iter_mut().zip(overlay.chunks_exact(4)) {
+    for (before, pixel) in mask.iter_mut().zip(overlay.as_chunks::<4>().0) {
         let gray = (u16::from(pixel[0]) * u16::from(scale) / 255) as u8;
         let alpha = (u16::from(pixel[3]) * u16::from(scale) / 255) as u8;
         *before = paint(*before, gray, alpha);
@@ -48,7 +48,7 @@ pub(crate) fn paint_runs(mask: &mut [u8], runs: &[u8]) -> bool {
     }
     let count = |r: &[u8]| u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
     let mut total = 0usize;
-    for record in runs.chunks_exact(6) {
+    for record in runs.as_chunks::<6>().0 {
         let n = count(record);
         let Some(end) = total.checked_add(n) else {
             return false;
@@ -62,7 +62,7 @@ pub(crate) fn paint_runs(mask: &mut [u8], runs: &[u8]) -> bool {
         return false;
     }
     let mut at = 0;
-    for record in runs.chunks_exact(6) {
+    for record in runs.as_chunks::<6>().0 {
         let end = at + count(record);
         for before in &mut mask[at..end] {
             *before = paint(*before, record[4], record[5]);

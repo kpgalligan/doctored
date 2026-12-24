@@ -148,7 +148,7 @@ impl RawLocalMask {
             .zip(bytes[RAW_LOCAL_HEADER..].chunks_mut(2 * 65536))
         {
             job.check()?;
-            for (sample, stored) in input.iter().zip(output.chunks_exact_mut(2)) {
+            for (sample, stored) in input.iter().zip(output.as_chunks_mut::<2>().0) {
                 covered |= *sample != 0;
                 stored.copy_from_slice(&(u16::from(*sample) * 257).to_le_bytes());
             }

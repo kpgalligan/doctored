@@ -355,7 +355,9 @@ fn classic_and_big_tiff_both_orders_relocate_capture_and_normalize_orientation()
                     131, 141, 151, 71, 81, 91, 11, 21, 31, 161, 171, 181, 101, 111, 121, 41, 51, 61,
                 ];
                 let expected: Vec<u8> = rgb
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .flat_map(|p| [p[0], p[1], p[2], 255])
                     .collect();
                 assert_eq!(flat_pixels(doc), expected);

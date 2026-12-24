@@ -114,7 +114,12 @@ fn oracle_pixel(dab: &[f64], hardness: f64, angle: f64, roundness: f64, x: u32, 
 /// The oracle's stroke: each dab at its own shape, source-over in order, one rounding.
 fn oracle(hardness: f64, dabs: &[f64], shapes: &[f64]) -> Vec<u16> {
     let mut field = vec![0_f64; (W * H) as usize];
-    for (dab, shape) in dabs.chunks_exact(4).zip(shapes.chunks_exact(2)) {
+    for (dab, shape) in dabs
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(shapes.as_chunks::<2>().0)
+    {
         for y in 0..H {
             for x in 0..W {
                 let c = oracle_pixel(dab, hardness, shape[0], shape[1], x, y) * dab[3];

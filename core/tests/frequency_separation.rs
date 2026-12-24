@@ -91,7 +91,9 @@ fn image(pixels: &[[u32; 4]]) -> *mut DrImage {
 fn rgba(img: *const DrImage) -> Vec<[u32; 4]> {
     let data =
         unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(img), (W * H * 4) as usize) };
-    data.chunks_exact(4)
+    data.as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0].into(), p[1].into(), p[2].into(), p[3].into()])
         .collect()
 }

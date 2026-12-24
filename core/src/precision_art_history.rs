@@ -147,7 +147,12 @@ impl PrecisionDocument {
     ) -> Result<Value, String> {
         let (width, height) = self.dimensions();
         let n = pixel_count(width, height)? as u64;
-        let widest = dabs.chunks_exact(4).map(|d| d[2]).fold(0., f64::max);
+        let widest = dabs
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|d| d[2])
+            .fold(0., f64::max);
         let side = ((1.5 * max_length() / std::f64::consts::SQRT_2 + 1.) * widest).ceil() + 2.;
         let field = (side * side * 4.).min(u64::MAX as f64) as u64;
         let scratch = plan["scratch_bytes"]

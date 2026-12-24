@@ -787,7 +787,9 @@ fn vmsk_of(bytes: &[u8], name: &str) -> Vec<u8> {
 /// exclude, 1 unite, 2 subtract, 3 intersect).
 fn vmsk_ops(body: &[u8]) -> Vec<String> {
     body[8..]
-        .chunks_exact(26)
+        .as_chunks::<26>()
+        .0
+        .iter()
         .filter(|r| matches!(u16::from_be_bytes([r[0], r[1]]), 0 | 3))
         .map(|r| match i16::from_be_bytes([r[4], r[5]]) {
             0 => "exclude".to_string(),

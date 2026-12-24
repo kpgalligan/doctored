@@ -535,7 +535,9 @@ fn divisor_one_is_rule_x_of_every_pixel() {
     // 65504 at alpha 1 is the largest value rule X writes, −0.1 stays below 0.
     assert_eq!(peak, 65504.0);
     assert!(out
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .any(|b| half::f16::from_bits(u16::from_le_bytes([b[0], b[1]])).to_f32() < 0.0));
 }
 

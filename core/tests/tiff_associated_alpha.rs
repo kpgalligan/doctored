@@ -143,7 +143,9 @@ impl Stored {
             strip.iter().map(|&v| u32::from(v)).collect()
         } else {
             strip
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| {
                     u32::from(if little {
                         u16::from_le_bytes([b[0], b[1]])
@@ -351,7 +353,9 @@ fn byte_pixels(path: &Path) -> Vec<[u32; 4]> {
     let count = unsafe { dr_image_width(image) * dr_image_height(image) } as usize;
     let bytes = unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(image), count * 4) };
     let pixels = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(u32::from))
         .collect();
     unsafe { dr_image_free(image) };

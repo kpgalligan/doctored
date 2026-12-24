@@ -50,7 +50,9 @@ fn independent_pixels(bytes: &[u8], format: u32) -> (Vec<u16>, Vec<u8>) {
         decoder.read_image(&mut bytes).unwrap();
         (
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u16::from_ne_bytes([p[0], p[1]]))
                 .collect(),
             profile,

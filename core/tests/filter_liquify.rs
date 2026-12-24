@@ -732,7 +732,9 @@ fn sixteen_bits_agree_with_the_bytes_and_coverage_confines_the_result() {
     let (w, h) = (96_u32, 96_u32);
     let src = plate(w, h);
     let wide: Vec<[u16; 4]> = src
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let d = doc16(w, h, wide.clone());

@@ -1235,7 +1235,7 @@ fn a_styled_document_writes_the_three_constructs_and_reopens_equal() {
         [153, 0, 0, 0]
     );
     let mut ranges = [0u8; 40];
-    for slot in ranges.chunks_exact_mut(4) {
+    for slot in ranges.as_chunks_mut::<4>().0 {
         slot.copy_from_slice(&[0, 0, 255, 255]);
     }
     ranges[..4].copy_from_slice(&[0, 10, 240, 255]);

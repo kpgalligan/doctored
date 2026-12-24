@@ -317,7 +317,9 @@ impl CmykClipboardPayload {
             let raw = reader.take(count * 2)?;
             let mut plane = reserved_vec(count)?;
             plane.extend(
-                raw.chunks_exact(2)
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_le_bytes([c[0], c[1]])),
             );
             Some(Arc::new(plane))

@@ -146,7 +146,9 @@ fn fill_row(stops: &[Stop], smoothness: f64, depth: u32) -> Vec<[f64; 3]> {
         let published = unsafe { Box::from_raw(out) };
         let px = layer_pixels(&*published, 1);
         return px[start * 4..(start + SIZE as usize) * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [0, 1, 2].map(|c| f64::from(p[c])))
             .collect();
     }

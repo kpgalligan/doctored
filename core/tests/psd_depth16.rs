@@ -159,7 +159,9 @@ fn pixels_of(image: &PrecisionImage) -> Vec<[u16; 4]> {
     assert!(!base.is_null());
     let samples = unsafe { std::slice::from_raw_parts(base, w as usize * h as usize * 4) }.to_vec();
     samples
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

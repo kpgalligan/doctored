@@ -382,7 +382,7 @@ impl Binarizer {
                 }
             }
             Method::Threshold => {
-                for (_, (slot, &g)) in pixels {
+                for (slot, &g) in out.iter_mut().zip(gray) {
                     *slot = u8::from(g >= THRESHOLD_WHITE);
                 }
             }

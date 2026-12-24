@@ -406,12 +406,13 @@ pub(crate) fn gray_report_lines(
             record_plane(records, index, canvas),
         );
     }
-    for index in 0..records.groups.len() {
-        style(
-            &records.group_styles[index],
-            Record::Group(index as u32 + 1),
-            canvas,
-        );
+    for (index, styles) in records
+        .group_styles
+        .iter()
+        .enumerate()
+        .take(records.groups.len())
+    {
+        style(styles, Record::Group(index as u32 + 1), canvas);
     }
     for (index, layer) in psd.layers().iter().enumerate() {
         if dropped(psd, records, index, float) {

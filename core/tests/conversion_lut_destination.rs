@@ -329,7 +329,7 @@ fn preserve_appearance_bakes_a_visible_document_v2_layer_into_a_lut_profile() {
     let exposed = [source[0], source[1], source[2]];
     let want = oracle(&model, exposed);
     let unexposed = oracle(&model, [BASE[0], BASE[1], BASE[2]]);
-    for (i, px) in baked.chunks_exact(4).enumerate() {
+    for (i, px) in baked.as_chunks::<4>().0.iter().enumerate() {
         for c in 0..3 {
             let got = i32::from(px[c]);
             assert!(

@@ -326,12 +326,16 @@ fn straightened(mut img: image::DynamicImage, associated: bool) -> image::Dynami
     use crate::unpremultiply::{straighten_u16, straighten_u8};
     if associated {
         match &mut img {
-            image::DynamicImage::ImageRgba8(buffer) => {
-                buffer.chunks_exact_mut(4).for_each(straighten_u8)
-            }
-            image::DynamicImage::ImageRgba16(buffer) => {
-                buffer.chunks_exact_mut(4).for_each(straighten_u16)
-            }
+            image::DynamicImage::ImageRgba8(buffer) => buffer
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .for_each(|px| straighten_u8(px)),
+            image::DynamicImage::ImageRgba16(buffer) => buffer
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .for_each(|px| straighten_u16(px)),
             _ => {}
         }
     }

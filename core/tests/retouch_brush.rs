@@ -620,7 +620,9 @@ fn smudge_oracle(
         ];
     }
     let mut field: Vec<[f64; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let a = f64::from(p[3]) / 255.0;
             [

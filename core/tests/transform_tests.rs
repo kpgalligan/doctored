@@ -363,7 +363,9 @@ fn transform_layer_carries_the_mask_pixel_for_pixel() {
             .pixels
             .contiguous_image()
             .as_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[3])
             .collect();
         assert_eq!(

@@ -176,7 +176,7 @@ pub(crate) fn decode(
     // Which indices have a clear pixel and which an opaque one.
     let mut clear = [false; 256];
     let mut opaque = [false; 256];
-    for pixel in raw[..w * h * 2].chunks_exact(2) {
+    for pixel in raw[..w * h * 2].as_chunks::<2>().0 {
         let (index, alpha) = (pixel[0], pixel[1]);
         match alpha {
             0 => clear[usize::from(index)] = true,

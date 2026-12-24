@@ -103,7 +103,9 @@ fn unicode_names(body: &[u8]) -> Result<Vec<String>, String> {
             .filter(|&end| end <= body.len())
             .ok_or("truncated unicode channel name")?;
         let mut units: Vec<u16> = body[start..end]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|u| u16::from_be_bytes([u[0], u[1]]))
             .collect();
         while units.last() == Some(&0) {
@@ -139,7 +141,9 @@ fn display_records(body: &[u8]) -> Result<Vec<DisplayInfo>, String> {
         return Err("truncated DisplayInfo record".into());
     }
     Ok(records
-        .chunks_exact(DISPLAY_RECORD)
+        .as_chunks::<DISPLAY_RECORD>()
+        .0
+        .iter()
         .map(|r| DisplayInfo {
             color_space: be_u16(r, 0),
             color: [be_u16(r, 2), be_u16(r, 4), be_u16(r, 6), be_u16(r, 8)],

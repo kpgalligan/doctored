@@ -141,12 +141,13 @@ pub(crate) fn typed_losses(
     }
     // A group of either kind carries one (a Pass Through one composited
     // isolated).
-    for index in 0..records.groups.len() {
-        style(
-            &records.group_styles[index],
-            Record::Group(index as u32 + 1),
-            canvas,
-        );
+    for (index, styles) in records
+        .group_styles
+        .iter()
+        .enumerate()
+        .take(records.groups.len())
+    {
+        style(styles, Record::Group(index as u32 + 1), canvas);
     }
     for (index, layer) in psd.layers().iter().enumerate() {
         // An omitted adjustment/fill record is not imported at all, so it has

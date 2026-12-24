@@ -91,7 +91,9 @@ fn layer_pixels(document: &PrecisionDocument, index: usize) -> Vec<[u16; 4]> {
     let samples = unsafe { std::slice::from_raw_parts(base, w as usize * h as usize * 4) }.to_vec();
     unsafe { doctored_core::ffi_precision::dr_precision_image_free(image) };
     samples
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }
@@ -301,7 +303,9 @@ fn the_zip_decoder_inverts_the_independent_encoder_at_every_width() {
                 let decoded = unpack_zip16(&plane[2..], width * 2, rows, predicted)
                     .expect("the plane decodes");
                 let got: Vec<u16> = decoded
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|s| u16::from_be_bytes([s[0], s[1]]))
                     .collect();
                 assert_eq!(got, samples, "{width} x {rows}, predicted {predicted}");

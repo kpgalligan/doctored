@@ -199,7 +199,9 @@ fn view_grey(handle: *const PrecisionDocument, index: usize) -> Vec<u8> {
     );
     let rgba = img_pixels(thumb);
     unsafe { dr_image_free(thumb) };
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let y = 0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]);
             y.round().clamp(0.0, 255.0) as u8

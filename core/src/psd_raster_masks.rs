@@ -183,8 +183,8 @@ impl<'a> MaskRecord<'a> {
             return Ok(Self::Dropped("mask outside default is not 0 or 255"));
         }
         let mut bounds = [0; 4];
-        for (value, bytes) in bounds.iter_mut().zip(body[..16].chunks_exact(4)) {
-            *value = i32::from_be_bytes(bytes.try_into().unwrap());
+        for (value, bytes) in bounds.iter_mut().zip(body[..16].as_chunks::<4>().0) {
+            *value = i32::from_be_bytes(*bytes);
         }
         if bounds[2] == bounds[0] && bounds[3] == bounds[1] {
             // Photoshop writes a full 20-byte mask body with a ZERO rectangle
@@ -296,7 +296,9 @@ impl<'a> MaskRecord<'a> {
         let plane = mask_plane_bytes(mask.bytes, w, h, sample_bytes, mask.large)?;
         let samples: Vec<u16> = if sample_bytes == 4 {
             plane
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|s| {
                     let v = f32::from_be_bytes([s[0], s[1], s[2], s[3]]);
                     if v.is_nan() {
@@ -386,7 +388,9 @@ impl OrdinaryMask<'_> {
 /// [`MaskRecord::attach_typed`] and [`MaskRecord::align_box`] read.
 fn be_u16_samples(plane: &[u8]) -> Vec<u16> {
     plane
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|s| u16::from_be_bytes([s[0], s[1]]))
         .collect()
 }

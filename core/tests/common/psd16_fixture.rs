@@ -600,7 +600,9 @@ fn i32_at(bytes: &[u8], at: usize) -> i32 {
 /// Decode one channel plane of `height` rows of `width` samples.
 fn plane(bytes: &[u8], width: usize, height: usize) -> Vec<u16> {
     let pairs = |data: &[u8]| -> Vec<u16> {
-        data.chunks_exact(2)
+        data.as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| u16::from_be_bytes([s[0], s[1]]))
             .collect()
     };
@@ -628,7 +630,7 @@ fn plane(bytes: &[u8], width: usize, height: usize) -> Vec<u16> {
             let mut out = Vec::with_capacity(width * height);
             for row in raw.chunks_exact(width * 2) {
                 let mut previous = 0u16;
-                for (index, sample) in row.chunks_exact(2).enumerate() {
+                for (index, sample) in row.as_chunks::<2>().0.iter().enumerate() {
                     let stored = u16::from_be_bytes([sample[0], sample[1]]);
                     let value = if word == 2 || index == 0 {
                         stored
@@ -774,7 +776,9 @@ pub fn read(bytes: &[u8]) -> ReadFile {
                 match &key {
                     b"luni" => {
                         let units: Vec<u16> = body[4..]
-                            .chunks_exact(2)
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
                             .map(|u| u16::from_be_bytes([u[0], u[1]]))
                             .collect();
                         name = String::from_utf16(&units).expect("luni name");
@@ -834,7 +838,9 @@ pub fn read(bytes: &[u8]) -> ReadFile {
         0 => (0..count)
             .map(|index| {
                 composite_bytes[2 + index * pixels * 2..2 + (index + 1) * pixels * 2]
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|s| u16::from_be_bytes([s[0], s[1]]))
                     .collect()
             })
@@ -850,7 +856,9 @@ pub fn read(bytes: &[u8]) -> ReadFile {
                 offset += len;
                 out[row / height as usize].extend(
                     decoded
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|s| u16::from_be_bytes([s[0], s[1]])),
                 );
             }

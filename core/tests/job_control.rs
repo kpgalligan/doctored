@@ -32,7 +32,7 @@ fn run(
     let mut err = ptr::null_mut();
     let out = unsafe {
         let mut overlay = vec![0; mask.len() * 4];
-        for (p, a) in overlay.chunks_exact_mut(4).zip(mask) {
+        for (p, a) in overlay.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
             p[3] = *a;
         }
         dr_doc_spot_heal_layer_job(

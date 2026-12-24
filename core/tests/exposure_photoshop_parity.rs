@@ -255,7 +255,9 @@ fn ours8(p: &Profile, set: Set, inputs: &[[u16; 3]]) -> Vec<[u16; 3]> {
         dr_image_free(image);
     }
     bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|px| [0, 1, 2].map(|k| u16::from(px[k])))
         .collect()
 }

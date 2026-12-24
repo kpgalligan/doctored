@@ -359,7 +359,7 @@ fn eight_bit_vibrance_follows_the_oracle_on_each_profile_and_the_layer_equals_it
         for (v, s) in SETTINGS {
             let p = vibrance_params(v, s);
             let out = adjusted(&doc, &src, "vibrance", &p);
-            for (px, got) in src.pixels().zip(out.chunks_exact(4)) {
+            for (px, got) in src.pixels().zip(out.as_chunks::<4>().0) {
                 let x = [px[0], px[1], px[2]].map(|c| f64::from(c) / 255.0);
                 let want = vibrance(x, v, s, &curve).map(|c| (c * 255.0).round());
                 for c in 0..3 {
@@ -474,7 +474,9 @@ fn photoshops_viba_render_is_inside_the_forms_residual() {
     let want = image::open(dir.join("vibA_8.png")).unwrap().to_rgba8();
     let got = adjusted(&doc_in(&base, IccProfile::srgb()), &base, "vibrance", &p);
     let errs: Vec<f64> = got
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(want.pixels())
         .map(|(g, w)| {
             (0..3)

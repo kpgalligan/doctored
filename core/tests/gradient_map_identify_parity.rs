@@ -147,7 +147,9 @@ fn ours8(row: &Value) -> Vec<[f64; 3]> {
         assert!(!out.is_null(), "{}", take_err_string(err));
         let px = std::slice::from_raw_parts(dr_image_pixels_rgba(out), gray.len() * 4);
         let codes = px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
             .collect();
         dr_image_free(out);

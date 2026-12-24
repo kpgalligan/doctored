@@ -323,7 +323,7 @@ impl Container<'_> {
             _ => return Err("PSD spot planes are read only from a Raw or RLE composite".into()),
         };
         if sample_bytes == 2 {
-            for pair in out.chunks_exact_mut(2) {
+            for pair in out.as_chunks_mut::<2>().0 {
                 let v = stored(u16::from_be_bytes([pair[0], pair[1]]), 65535);
                 pair.copy_from_slice(&v.to_be_bytes());
             }
@@ -447,7 +447,9 @@ impl PrecisionDocument {
             let plane = container.spot_plane(saved, sample_bytes)?;
             let samples: Vec<u16> = if sample_bytes == 2 {
                 plane
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|s| u16::from_be_bytes([s[0], s[1]]))
                     .collect()
             } else {

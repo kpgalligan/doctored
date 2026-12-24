@@ -375,7 +375,12 @@ fn scene_bucket(scene: &Scene, (x, y): (u32, u32), t: u32, contiguous: bool) -> 
             assert!(!out.is_null(), "the byte bucket at ({x}, {y})");
             let pixels = layer_pixels(out, 0);
             unsafe { dr_doc_free(out) };
-            pixels.chunks_exact(4).map(|p| p == fill).collect()
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| *p == fill)
+                .collect()
         }
         Scene::Typed(doc) => {
             let request = json!({"op":"bucket_fill","layer":0,"color":[0.0,1.0,0.0,1.0],

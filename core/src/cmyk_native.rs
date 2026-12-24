@@ -328,7 +328,7 @@ pub(crate) fn decode_raster(
     let stride = width as usize * 10;
     let mut block = vec![0u8; stride];
     let decode = |row: &mut [CmykSample], bytes: &[u8]| {
-        for (pixel, chunk) in row.iter_mut().zip(bytes.chunks_exact(10)) {
+        for (pixel, chunk) in row.iter_mut().zip(bytes.as_chunks::<10>().0) {
             *pixel = std::array::from_fn(|c| u16::from_le_bytes([chunk[2 * c], chunk[2 * c + 1]]));
         }
     };

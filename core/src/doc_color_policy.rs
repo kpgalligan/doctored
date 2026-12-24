@@ -678,7 +678,7 @@ impl DrDocument {
                 continue;
             }
             let mut pixels = layer.pixels.to_contiguous_with_job(job)?;
-            for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+            for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 if i & 4095 == 0 {
                     job.check()?;
                 }

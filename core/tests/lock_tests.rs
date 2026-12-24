@@ -280,7 +280,9 @@ fn paint(doc: *const DrDocument, idx: usize) -> *mut DrDocument {
 fn filter(doc: *const DrDocument, idx: usize) -> *mut DrDocument {
     let before = layer_pixels(doc, idx);
     let inverted: Vec<u8> = before
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| [255 - p[0], 255 - p[1], 255 - p[2], p[3]])
         .collect();
     let result = unsafe { dr_image_from_rgba(inverted.as_ptr(), 4, 4) };

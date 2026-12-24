@@ -492,7 +492,12 @@ fn a_transparency_locked_paint_restores_alpha_through_row_segments() {
     );
     let after = bytes(&out.get().layers[0].pixels);
     let before = bytes(&doc.layers[0].pixels);
-    for (a, b) in after.chunks_exact(4).zip(before.chunks_exact(4)) {
+    for (a, b) in after
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(before.as_chunks::<4>().0)
+    {
         assert_eq!(a[3], b[3], "alpha frozen");
     }
     assert_ne!(after, before, "the colour changed");

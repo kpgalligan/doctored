@@ -595,8 +595,13 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         }
         // Each record's metadata markers, after everything else the record's
         // bullet says, every layer's then every group's.
-        for index in 0..psd.layers().len() {
-            let (marker_losses, marker_observations) = records.layer_features[index].predicates();
+        for (index, features) in records
+            .layer_features
+            .iter()
+            .enumerate()
+            .take(psd.layers().len())
+        {
+            let (marker_losses, marker_observations) = features.predicates();
             for predicate in marker_losses {
                 lines.loss(Record::Layer(index), predicate);
             }

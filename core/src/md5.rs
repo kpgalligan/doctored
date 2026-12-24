@@ -101,20 +101,19 @@ const SINES: [u32; 64] = [
 #[doc(hidden)]
 pub fn md5(bytes: &[u8]) -> [u8; 16] {
     let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    let mut blocks = bytes.chunks_exact(64);
-    for block in blocks.by_ref() {
+    let (blocks, rest) = bytes.as_chunks::<64>();
+    for block in blocks {
         compress(&mut state, block);
     }
     // The tail: the leftover bytes, the 0x80 marker, zeros, the bit length.
     // One block when the leftover is at most 55 bytes, otherwise two.
-    let rest = blocks.remainder();
     let mut tail = [0u8; 128];
     tail[..rest.len()].copy_from_slice(rest);
     tail[rest.len()] = 0x80;
     let used = if rest.len() < 56 { 64 } else { 128 };
     let bits = (bytes.len() as u64).wrapping_mul(8);
     tail[used - 8..used].copy_from_slice(&bits.to_le_bytes());
-    for block in tail[..used].chunks_exact(64) {
+    for block in tail[..used].as_chunks::<64>().0 {
         compress(&mut state, block);
     }
     let mut out = [0u8; 16];
@@ -127,7 +126,7 @@ pub fn md5(bytes: &[u8]) -> [u8; 16] {
 /// One 64-byte block, RFC 1321 §3.4's four rounds of sixteen operations.
 fn compress(state: &mut [u32; 4], block: &[u8]) {
     let mut m = [0u32; 16];
-    for (i, word) in block.chunks_exact(4).enumerate() {
+    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
         m[i] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
     }
     let [mut a, mut b, mut c, mut d] = *state;

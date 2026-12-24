@@ -70,7 +70,9 @@ impl Record {
                     (
                         id,
                         raw(&rgba
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .map(|p| p[component])
                             .collect::<Vec<_>>()),
                     )

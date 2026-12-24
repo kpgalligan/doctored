@@ -190,7 +190,9 @@ fn old_work(brush: Brush, w: u32, h: u32, dabs: &[f64]) -> u64 {
     let per = if brush.is_hard() { 64 } else { 1 };
     2 * u64::from(w) * u64::from(h)
         + dabs
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|d| dab_box(d, w, h) * per)
             .sum::<u64>()
 }
@@ -367,7 +369,9 @@ fn overlapping_strokes_equal_the_reference() {
     ] {
         assert_exact(brush, 257, 129, &stroke, "overlapping stroke");
         let reversed = stroke
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .rev()
             .flatten()
             .copied()
@@ -682,7 +686,9 @@ fn a_concurrently_cancelled_brush_returns_within_one_dab_row() {
         .collect::<Vec<_>>();
     let request = brush.request();
     let e_dab = dabs
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|d| (dab_box(d, W, W) + 64 * request.band_count((W, W), d)) as f64)
         .sum::<f64>()
         / COUNT as f64;

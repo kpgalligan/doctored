@@ -174,7 +174,9 @@ fn eight_and_sixteen_bit_blur_equal_the_extended_box_oracle() {
             .map(|p| premultiply(p.map(|v| f64::from(v) / 65535.0)))
             .collect();
         let in8: Vec<[f64; 4]> = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| premultiply([0, 1, 2, 3].map(|c| f64::from(p[c]) / 255.0)))
             .collect();
         let d = doc16(w, h, codes16);
@@ -183,7 +185,9 @@ fn eight_and_sixteen_bit_blur_equal_the_extended_box_oracle() {
             let want8 = fitted_blur_rgba(&in8, w as usize, h as usize, radius);
             let got8 = blur8(w, h, &bytes, radius).unwrap();
             let e8 = worst(
-                got8.chunks_exact(4)
+                got8.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| [0, 1, 2, 3].map(|c| f64::from(p[c]))),
                 &want8,
                 255.0,
@@ -259,13 +263,17 @@ fn radius_1000_equals_the_oracle() {
         .flat_map(|p| p.map(|v| (v * 255.0).round() as u8))
         .collect();
     let input: Vec<[f64; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| premultiply([0, 1, 2, 3].map(|c| f64::from(p[c]) / 255.0)))
         .collect();
     let want = fitted_blur_rgba(&input, w as usize, h as usize, 1000.0);
     let got = blur8(w, h, &bytes, 1000.0).expect("r1000 is admitted");
     let e = worst(
-        got.chunks_exact(4)
+        got.as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [0, 1, 2, 3].map(|c| f64::from(p[c]))),
         &want,
         255.0,
@@ -297,8 +305,10 @@ fn eight_bit_blur_is_within_one_code_of_photoshops_renders() {
         let (w, h) = input.dimensions();
         let got = blur8(w, h, input.as_raw(), radius).unwrap();
         let worst = got
-            .chunks_exact(4)
-            .zip(photoshop.as_raw().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(photoshop.as_raw().as_chunks::<4>().0)
             .map(|(g, p)| (0..3).map(|c| g[c].abs_diff(p[c])).max().unwrap())
             .max()
             .unwrap();

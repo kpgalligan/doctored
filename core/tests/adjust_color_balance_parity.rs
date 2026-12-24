@@ -563,7 +563,7 @@ fn eight_bit_is_the_rounded_curve() {
         let bytes = pixels(out);
         unsafe { dr_image_free(out) };
         let cs = curves(st);
-        for (code, px) in bytes.chunks_exact(4).enumerate() {
+        for (code, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
             for c in 0..3 {
                 let v = 255.0 * cs[c].f(code as f64 / 255.0);
                 let want = (v + 0.5).floor();

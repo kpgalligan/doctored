@@ -673,7 +673,7 @@ fn a_graya_tiff_must_declare_its_alpha_sample() {
     let document = open(&bytes, "graya1.tiff").expect("associated GrayA opens");
     for ((pixel, pair), code) in pixels(document)
         .iter()
-        .zip(associated.chunks_exact(2))
+        .zip(associated.as_chunks::<2>().0)
         .zip(codes())
     {
         let want = (f64::from(pair[0]) * 65535.0 / f64::from(pair[1])).round() as u16;

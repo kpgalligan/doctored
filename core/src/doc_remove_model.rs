@@ -247,7 +247,9 @@ impl DrDocument {
         let row = |r: u32| {
             let at = (cy + r) as usize * stride + cx as usize * 4;
             Ok(raw[at..at + cw as usize * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]].map(|v| f32::from(v) / 255.0))
                 .collect())
         };

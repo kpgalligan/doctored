@@ -63,7 +63,12 @@ fn stored_mask(doc: *const DrDocument, idx: usize) -> Vec<u8> {
     let image = unsafe { dr_doc_layer_mask_storage_image(doc, idx, &mut ox, &mut oy) };
     assert!(!image.is_null(), "a stored mask");
     assert_eq!(img_dims(image), (W, H));
-    let gray = img_pixels(image).chunks_exact(4).map(|p| p[0]).collect();
+    let gray = img_pixels(image)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .collect();
     unsafe { dr_image_free(image) };
     gray
 }

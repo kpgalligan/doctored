@@ -492,7 +492,12 @@ impl<'a> File<'a> {
                 let rows: Vec<Vec<u8>> = self
                     .planes
                     .iter()
-                    .flat_map(|p| p.chunks_exact(W as usize).map(packbits))
+                    .flat_map(|p| {
+                        p.as_chunks::<{ W as usize }>()
+                            .0
+                            .iter()
+                            .map(|row| packbits(row))
+                    })
                     .collect();
                 for row in &rows {
                     if self.large {

@@ -138,7 +138,9 @@ fn fill_at(
             let bytes = layer_bytes(&out, 0);
             assert_eq!(bytes.len(), (w * h * 4) as usize, "a canvas-sized layer");
             bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]].map(u16::from))
                 .collect()
         }

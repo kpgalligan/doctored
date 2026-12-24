@@ -724,11 +724,9 @@ fn neighbors(i: usize, x: usize, y: usize, w: usize, h: usize) -> [(bool, usize)
 /// clamped to `[2, max_diameter]`), itself clamped to [`OMEGA_RANGE`].
 fn omega_for(area: usize, perimeter: usize, max_diameter: usize) -> f32 {
     let ceiling = max_diameter.max(2);
-    let diameter = if perimeter == 0 {
-        ceiling
-    } else {
-        (4 * area / perimeter).clamp(2, ceiling)
-    };
+    let diameter = (4 * area)
+        .checked_div(perimeter)
+        .map_or(ceiling, |d| d.clamp(2, ceiling));
     let rho = (std::f32::consts::PI / (diameter as f32 + 1.0)).cos();
     let omega = 2.0 / (1.0 + (1.0 - rho * rho).max(0.0).sqrt());
     omega.clamp(OMEGA_RANGE.0, OMEGA_RANGE.1)

@@ -140,8 +140,10 @@ fn params_of(meta: &str) -> Value {
 /// Photoshop's RGB render, after `scale`.
 fn worst(ours: &[u32], theirs: &[u32], scale: f64) -> f64 {
     assert_eq!(ours.len() / 4, theirs.len() / 3, "pixel counts differ");
-    ours.chunks_exact(4)
-        .zip(theirs.chunks_exact(3))
+    ours.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(theirs.as_chunks::<3>().0)
         .flat_map(|(a, b)| (0..3).map(move |c| f64::from(a[c].abs_diff(b[c])) / scale))
         .fold(0.0, f64::max)
 }
@@ -209,7 +211,13 @@ fn the_16_bit_render_matches_photoshops_render_sample_for_sample() {
         .collect();
     assert_eq!(ours.len() / 4, theirs.len() / 3, "pixel counts differ");
     let mut compared = 0;
-    for (i, (a, b)) in ours.chunks_exact(4).zip(theirs.chunks_exact(3)).enumerate() {
+    for (i, (a, b)) in ours
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(theirs.as_chunks::<3>().0)
+        .enumerate()
+    {
         assert_eq!(&a[..3], b, "pixel {i}: ours vs Photoshop's 16-bit samples");
         compared += 3;
     }

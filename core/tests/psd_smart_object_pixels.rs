@@ -75,7 +75,9 @@ fn an_eight_bit_smart_object_imports_as_its_pixels() {
         let composite = open_psd(&path, &report, COMPOSITE);
         let samples = |doc: &doctored_core::doc::DrDocument| -> Vec<[f64; 4]> {
             flat_pixels(doc)
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]].map(f64::from))
                 .collect()
         };

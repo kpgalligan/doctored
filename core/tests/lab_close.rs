@@ -474,7 +474,9 @@ fn png_samples(out: *mut ExportResult, err: *mut c_char) -> (png::ColorType, Vec
     let mut buffer = vec![0u8; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buffer).unwrap();
     let samples = buffer[..info.buffer_size()]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_be_bytes([b[0], b[1]]))
         .collect();
     (info.color_type, samples)

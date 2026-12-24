@@ -550,7 +550,9 @@ fn a_path_holding_one_operation_on_every_subpath_is_written_as_its_fill_rule() {
         let (_, body) = resource(&bytes, 2000).expect("the path is written");
         assert_eq!(body, expected_records(&want, (60.0, 40.0)), "{op}");
         let words: Vec<i16> = body
-            .chunks_exact(26)
+            .as_chunks::<26>()
+            .0
+            .iter()
             .filter(|r| matches!(u16::from_be_bytes([r[0], r[1]]), 0 | 3))
             .map(|r| i16::from_be_bytes([r[4], r[5]]))
             .collect();

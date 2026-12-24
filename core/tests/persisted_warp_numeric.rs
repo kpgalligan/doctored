@@ -131,7 +131,9 @@ fn binary64_oracle_matches_byte_and_native_u16_for_both_lattices_and_filters() {
                 .pixels
                 .contiguous_image()
                 .as_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|v| [v[0] as u32, v[1] as u32, v[2] as u32, v[3] as u32])
                 .collect();
             let (bounds, expected) =
@@ -151,7 +153,9 @@ fn binary64_oracle_matches_byte_and_native_u16_for_both_lattices_and_filters() {
                 .pixels
                 .contiguous_image()
                 .as_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
             {
                 for k in 0..4 {
@@ -165,7 +169,7 @@ fn binary64_oracle_matches_byte_and_native_u16_for_both_lattices_and_filters() {
                     );
                 }
                 if expected[i][3] == 0 {
-                    assert_eq!(actual, [0; 4]);
+                    assert_eq!(*actual, [0; 4]);
                 }
                 if i < input.len()
                     && actual

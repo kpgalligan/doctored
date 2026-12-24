@@ -195,7 +195,7 @@ impl DrDocument {
         // user has to notice and delete. So the emptiness is tested here,
         // where it is one pass over the overlay's alpha, before any layer
         // exists at all.
-        if alpha <= 0.0 || !overlay.chunks_exact(4).any(|px| px[3] > 0) {
+        if alpha <= 0.0 || !overlay.as_chunks::<4>().0.iter().any(|px| px[3] > 0) {
             return Ok(None);
         }
         let Some((doc, at)) = self.retouch_layer_above(idx, name) else {

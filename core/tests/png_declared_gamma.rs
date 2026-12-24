@@ -443,7 +443,7 @@ fn an_eight_bit_rgb_png_is_read_in_the_gamma_and_primaries_it_declares() {
         let doc = open8(&path);
         assert_eq!(name_of(&byte_profile(doc)), name, "{file}");
         let opened = layer_pixels(doc, 0);
-        for (pixel, colour) in opened.chunks_exact(4).zip(stored(8)) {
+        for (pixel, colour) in opened.as_chunks::<4>().0.iter().zip(stored(8)) {
             let codes = colour.map(|v| (v * 255.0).round() as u8);
             assert_eq!(pixel[..3], codes, "{file}: the samples are the file's");
         }
@@ -455,7 +455,12 @@ fn an_eight_bit_rgb_png_is_read_in_the_gamma_and_primaries_it_declares() {
         let converted =
             unsafe { dr_doc_convert_to_profile(doc, srgb.as_ptr(), srgb.len(), &mut err) };
         assert!(!converted.is_null(), "{}", take_err_string(err));
-        for (pixel, colour) in layer_pixels(converted, 0).chunks_exact(4).zip(stored(8)) {
+        for (pixel, colour) in layer_pixels(converted, 0)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(stored(8))
+        {
             let want = oracle(colour, gamma, primaries).map(|v| (v * 255.0).round());
             for c in 0..3 {
                 let miss = (f64::from(pixel[c]) - want[c]).abs();
@@ -508,7 +513,12 @@ fn an_unusable_declaration_refuses_the_typed_open_and_is_ignored_by_sentence_in_
         let path = write(&dir, &format!("8-{file}"), &rgb_png(8, &extra));
         let doc = open8(&path);
         assert_eq!(name_of(&byte_profile(doc)), "sRGB IEC61966-2.1", "{file}");
-        for (pixel, colour) in layer_pixels(doc, 0).chunks_exact(4).zip(stored(8)) {
+        for (pixel, colour) in layer_pixels(doc, 0)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(stored(8))
+        {
             assert_eq!(pixel[..3], colour.map(|v| (v * 255.0).round() as u8));
         }
         unsafe { dr_doc_free(doc) };
@@ -620,7 +630,7 @@ fn a_gray_png_reads_its_bare_gama_as_its_gray_profile_at_8_and_16_bits() {
         // The flat open's `.rgba8` choice converts each code through the
         // declared curve to sRGB, under the converted sentence.
         let flat = open8(&path);
-        for (pixel, code) in layer_pixels(flat, 0).chunks_exact(4).zip(&codes) {
+        for (pixel, code) in layer_pixels(flat, 0).as_chunks::<4>().0.iter().zip(&codes) {
             let want = (srgb_encode(f64::from(*code) / top) * 255.0).round();
             assert!(
                 (f64::from(pixel[0]) - want).abs() <= BOUND_8,

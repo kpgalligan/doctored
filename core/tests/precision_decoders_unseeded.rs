@@ -324,7 +324,9 @@ fn drcb(storage: u32, (w, h): (u32, u32), profile: &[u8], samples: &[u8]) -> Vec
 fn drcb_samples16(stream: &[u8]) -> Vec<[u16; 4]> {
     let profile = u32::from_le_bytes(stream[36..40].try_into().unwrap()) as usize;
     stream[40 + profile + 1 + 8 + 4..]
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|p| std::array::from_fn(|c| u16::from_le_bytes([p[2 * c], p[2 * c + 1]])))
         .collect()
 }
@@ -332,7 +334,9 @@ fn drcb_samples16(stream: &[u8]) -> Vec<[u16; 4]> {
 fn drcb_samples32(stream: &[u8]) -> Vec<[f32; 4]> {
     let profile = u32::from_le_bytes(stream[36..40].try_into().unwrap()) as usize;
     stream[40 + profile + 1 + 8 + 4..]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|p| {
             std::array::from_fn(|c| f32::from_le_bytes(p[4 * c..4 * c + 4].try_into().unwrap()))
         })
@@ -1257,7 +1261,9 @@ fn decoded_samples_match_their_source() {
         )
         .unwrap();
         let widened: Vec<[u16; 4]> = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| std::array::from_fn(|c| u16::from(p[c]) * 257))
             .collect();
         assert_eq!(payload.image().to_rgba16().unwrap(), widened, "{at} RGBA8");

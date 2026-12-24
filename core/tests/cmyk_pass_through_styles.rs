@@ -217,7 +217,12 @@ fn the_layered_psd_writes_lfxs_under_pass_and_reopens_the_styled_group() {
             assert!(record.block(b"lfx2").is_none(), "{depth} {text}");
             let ranged = text.contains("blend_if");
             assert_eq!(
-                record.ranges.chunks_exact(4).any(|v| v != [0, 0, 255, 255]),
+                record
+                    .ranges
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|v| *v != [0, 0, 255, 255]),
                 ranged,
                 "{depth} {text}: {:?}",
                 record.ranges

@@ -96,7 +96,9 @@ fn table_bytes(table: &[f32]) -> Vec<u8> {
 
 fn table_floats(encoded: &str) -> Vec<f32> {
     b64_decode(encoded)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
@@ -346,7 +348,12 @@ fn apply_lut(dir: &TempDir, tag: &str, src: &RgbaImage, params: &Value) -> Vec<[
     let bytes = pixels(out);
     unsafe { dr_image_free(out) };
     free(img);
-    bytes.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect()
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[1], p[2]])
+        .collect()
 }
 
 /// Asserts every probe pixel matches the reference lookup within one byte.

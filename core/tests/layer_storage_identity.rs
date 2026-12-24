@@ -326,7 +326,7 @@ fn the_byte_mask_identity_follows_the_mask_plane() {
     });
     // Black at full alpha over the whole 8x8 canvas: hides every mask pixel.
     let mut overlay = vec![0u8; 8 * 8 * 4];
-    for pixel in overlay.chunks_exact_mut(4) {
+    for pixel in overlay.as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
     mask_after(masked, 1, "painting the mask", false, || unsafe {

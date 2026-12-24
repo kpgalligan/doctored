@@ -163,7 +163,7 @@ pub(crate) fn decode_native_png(
             if data.len() != row_bytes {
                 return Err("high-depth native: layer PNG row length differs".into());
             }
-            for (pixel, bytes) in row.iter_mut().zip(data.chunks_exact(8)) {
+            for (pixel, bytes) in row.iter_mut().zip(data.as_chunks::<8>().0) {
                 job.every(i)?;
                 i += 1;
                 *pixel =

@@ -908,7 +908,9 @@ fn composite_channels(composite: &RgbaImage, large: bool) -> Vec<(i16, Vec<u8>)>
         .map(|(id, component)| {
             let samples: Vec<u8> = composite
                 .as_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| p[component])
                 .collect();
             (id, encode_plane(&samples, w, h, large))

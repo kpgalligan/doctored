@@ -793,7 +793,9 @@ pub(crate) fn composite_planes8(composite: &RgbaImage) -> [Vec<u8>; 4] {
     let samples = composite.as_raw();
     std::array::from_fn(|component| {
         samples
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| {
                 if component == 3 {
                     pixel[3]

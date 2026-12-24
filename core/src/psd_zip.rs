@@ -90,7 +90,7 @@ fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Res
                 };
                 previous = *byte;
             }
-            for (x, sample) in row.chunks_exact_mut(4).enumerate() {
+            for (x, sample) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 for (k, byte) in sample.iter_mut().enumerate() {
                     *byte = planes[k * width + x];
                 }
@@ -104,7 +104,7 @@ fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Res
         }
         for row in out.chunks_exact_mut(row_bytes) {
             let mut previous = 0u16;
-            for (index, sample) in row.chunks_exact_mut(2).enumerate() {
+            for (index, sample) in row.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let value = u16::from_be_bytes([sample[0], sample[1]]);
                 let value = if index == 0 {
                     value
@@ -145,7 +145,7 @@ pub(crate) fn zip_predicted32(samples_be: &[u8], width: usize) -> Vec<u8> {
         let mut planes = vec![0u8; row_bytes];
         for row in samples_be.chunks(row_bytes) {
             let (columns, used) = (row.len() / 4, row.len() / 4 * 4);
-            for (x, sample) in row.chunks_exact(4).enumerate() {
+            for (x, sample) in row.as_chunks::<4>().0.iter().enumerate() {
                 for (k, byte) in sample.iter().enumerate() {
                     planes[k * columns + x] = *byte;
                 }

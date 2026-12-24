@@ -200,7 +200,10 @@ impl Pool {
                 .map_err(|e| io("repair", &path, e))?;
         }
         let mut dropped = false;
-        for raw in bytes[HEADER.min(whole as u64) as usize..whole].chunks_exact(ENTRY) {
+        for raw in bytes[HEADER.min(whole as u64) as usize..whole]
+            .as_chunks::<ENTRY>()
+            .0
+        {
             let mut key = [0_u8; 32];
             key.copy_from_slice(&raw[..32]);
             let entry = Entry {

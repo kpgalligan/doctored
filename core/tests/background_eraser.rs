@@ -186,7 +186,9 @@ fn rgba(c: [u8; 3]) -> [u8; 4] {
 
 fn pixels(d: &DrDocument) -> Vec<[u8; 4]> {
     layer_pixels(d, 0)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

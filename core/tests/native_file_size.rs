@@ -628,7 +628,9 @@ fn measured16(limit: u64) -> PrecisionDocument {
     let layer = |k: usize, seed: u64| {
         let samples = noise_samples(4 * n, seed);
         let pixels = samples
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1], c[2], c[3]])
             .collect();
         let image = PrecisionImage::from_rgba16(w, h, pixels, IccProfile::srgb(), None).unwrap();

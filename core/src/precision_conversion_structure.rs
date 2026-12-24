@@ -924,7 +924,7 @@ impl DrDocument {
             .runs_rgba16()
             .ok_or("the converted projection is not 16-bit")?;
         let (mut max, mut sum, mut compared, mut skipped) = (0_u16, 0_u64, 0_u64, 0_u64);
-        let mut bytes = before.as_raw().chunks_exact(4);
+        let mut bytes = before.as_raw().as_chunks::<4>().0.iter();
         let mut i = 0_usize;
         'walk: for run in runs {
             for a in run {

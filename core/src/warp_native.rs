@@ -235,7 +235,12 @@ pub(crate) fn encode_typed(doc: &PrecisionDocument) -> Result<Vec<u8>, String> {
             for run in runs {
                 let start = out.len();
                 out.resize(start + run.len() * 8, 0);
-                for (dst, c) in out[start..].chunks_exact_mut(2).zip(run.as_flattened()) {
+                for (dst, c) in out[start..]
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(run.as_flattened())
+                {
                     dst.copy_from_slice(&c.to_le_bytes());
                 }
             }
@@ -537,7 +542,9 @@ pub(crate) fn attach_typed(
             .map(|p| {
                 let raw = p
                     .bytes
-                    .chunks_exact(8)
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
                     .map(|b| {
                         [
                             u16::from_le_bytes([b[0], b[1]]),
@@ -563,7 +570,9 @@ pub(crate) fn attach_typed(
                     p.dimensions.0,
                     p.dimensions.1,
                     p.bytes
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| u16::from_le_bytes([b[0], b[1]]))
                         .collect(),
                 )

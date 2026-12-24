@@ -419,7 +419,7 @@ fn decode_ranges(bytes: &[u8], cmyk: bool) -> Option<BlendIf> {
     }
     let table = channel_slots(cmyk);
     let mut ranges = Vec::new();
-    for (index, slot) in bytes.chunks_exact(8).enumerate() {
+    for (index, slot) in bytes.as_chunks::<8>().0.iter().enumerate() {
         if slot[..4] == FULL_RAMP && slot[4..] == FULL_RAMP {
             continue;
         }
@@ -831,7 +831,7 @@ pub(crate) fn encode_ranges(blend_if: &BlendIf) -> [u8; 40] {
 /// module doc).
 pub(crate) fn encode_ranges_for(blend_if: &BlendIf, cmyk: bool) -> Vec<u8> {
     let mut out = vec![0u8; 40];
-    for slot in out.chunks_exact_mut(4) {
+    for slot in out.as_chunks_mut::<4>().0 {
         slot.copy_from_slice(&FULL_RAMP);
     }
     for range in blend_if.ranges() {

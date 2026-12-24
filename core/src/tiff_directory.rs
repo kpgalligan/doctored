@@ -64,7 +64,7 @@ impl Directory {
             return None;
         }
         let entries = read(start + 2, count * 12)?;
-        for (index, entry) in entries.chunks_exact(12).enumerate() {
+        for (index, entry) in entries.as_chunks::<12>().0.iter().enumerate() {
             let tag = directory.u16_of(entry);
             let at = start + 2 + index as u64 * 12 + 8;
             let parsed = Entry {
@@ -136,7 +136,9 @@ impl Directory {
         };
         Some(Some(
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .enumerate()
                 .map(|(i, b)| (self.u16_of(b), start + i as u64 * 2))
                 .collect(),

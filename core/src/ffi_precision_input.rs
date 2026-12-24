@@ -82,7 +82,7 @@ pub unsafe extern "C" fn dr_precision_doc_from_rgba16(
                 }
                 let input = std::slice::from_raw_parts(samples, count * 4);
                 let mut owned = reserved_vec(count)?;
-                for (index, pixel) in input.chunks_exact(4).enumerate() {
+                for (index, pixel) in input.as_chunks::<4>().0.iter().enumerate() {
                     job.every(index)?;
                     owned.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
                 }
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn dr_precision_doc_from_rgba32(
                 }
                 let input = std::slice::from_raw_parts(samples, count * 4);
                 let mut owned = reserved_vec(count)?;
-                for (index, pixel) in input.chunks_exact(4).enumerate() {
+                for (index, pixel) in input.as_chunks::<4>().0.iter().enumerate() {
                     job.every(index)?;
                     owned.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
                 }

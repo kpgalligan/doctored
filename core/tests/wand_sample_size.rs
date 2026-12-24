@@ -163,7 +163,9 @@ fn noise(w: u32, h: u32, spread: i64, salt: u64) -> Vec<u8> {
 
 fn codes(bytes: &[u8]) -> Vec<[i64; 4]> {
     bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(i64::from))
         .collect()
 }

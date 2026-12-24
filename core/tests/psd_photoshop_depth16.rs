@@ -88,7 +88,9 @@ fn layer_pixels(document: &PrecisionDocument, index: usize) -> Vec<[u16; 4]> {
     let samples = unsafe { std::slice::from_raw_parts(base, w as usize * h as usize * 4) }.to_vec();
     unsafe { doctored_core::ffi_precision::dr_precision_image_free(image) };
     samples
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }
@@ -346,7 +348,9 @@ fn the_typed_open_keeps_every_construct_photoshop_wrote_at_sixteen_bits() {
     let (width, height, base) = png_rgba(&fixture("base.png"));
     assert_eq!((width, height), CANVAS);
     let expected: Vec<[u16; 4]> = base
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [ps16(p[0]), ps16(p[1]), ps16(p[2]), ps16(p[3])])
         .collect();
     assert_eq!(layer_pixels(&document, 0), expected);

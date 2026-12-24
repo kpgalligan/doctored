@@ -448,7 +448,9 @@ fn byte_and_16_bit_agree_within_a_level_and_coverage_confines_the_result() {
     let (w, h) = (36_u32, 28_u32);
     let src = plate(w, h);
     let wide: Vec<[u16; 4]> = src
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let d = doc16(w, h, wide.clone());
@@ -815,7 +817,7 @@ fn auto_scale_fills_the_frame_and_one_percent_less_does_not() {
         assert!((51..150).contains(&s), "{params}: {s}");
         let at = filter(w, h, &src, &with(&params, "scale", json!(s)));
         assert!(
-            at.chunks_exact(4).all(|p| p[3] == 255),
+            at.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
             "{params}: scale {s} leaves a pixel short of opaque"
         );
         let below = filter(w, h, &src, &with(&params, "scale", json!(s - 1)));
@@ -865,7 +867,9 @@ fn auto_scale_alone_is_the_exact_bypass() {
 fn auto_scale_at_16_bits_is_the_answer_s_scale() {
     let (w, h) = (160_u32, 120_u32);
     let wide: Vec<[u16; 4]> = opaque(w, h)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let d = doc16(w, h, wide);
@@ -929,7 +933,7 @@ fn auto_scale_respects_the_profile_fold() {
     assert_eq!(below[3], 0, "the top-left corner at 116 is past the fold");
     let at = filter(w, w, &opaque(w, w), &with(&params, "scale", json!(117)));
     assert!(
-        at.chunks_exact(4).all(|p| p[3] == 255),
+        at.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
         "117 fills the frame"
     );
 }

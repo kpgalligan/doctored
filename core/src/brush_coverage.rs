@@ -320,8 +320,8 @@ impl BrushRequest {
             return Err(SHAPED_TIP_REFUSAL.into());
         }
         // A NaN or infinite value lies in neither closed range.
-        let pair = |s: &[f64]| (-180. ..=180.).contains(&s[0]) && (0.01..=1.).contains(&s[1]);
-        if shapes.len() != dabs.len() / 2 || !shapes.chunks_exact(2).all(pair) {
+        let pair = |s: &[f64; 2]| (-180. ..=180.).contains(&s[0]) && (0.01..=1.).contains(&s[1]);
+        if shapes.len() != dabs.len() / 2 || !shapes.as_chunks::<2>().0.iter().all(pair) {
             return Err(SHAPES_REFUSAL.into());
         }
         Ok(())
@@ -442,7 +442,7 @@ impl BrushRequest {
             field.push(0_f64);
         }
         let (sin, cos) = self.angle_degrees.to_radians().sin_cos();
-        for (di, d) in dabs.chunks_exact(4).enumerate() {
+        for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
             job.check()?;
             if d[2] == 0. || d[3] == 0. {
                 continue;
@@ -502,7 +502,7 @@ impl BrushRequest {
             field.push(0_f64);
         }
         let (sin, cos) = self.angle_degrees.to_radians().sin_cos();
-        for (di, d) in dabs.chunks_exact(4).enumerate() {
+        for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
             job.check()?;
             if d[2] == 0. || d[3] == 0. {
                 continue;
@@ -662,7 +662,7 @@ fn validate_dabs(
     mut each: impl FnMut(&[f64]) -> Result<(), String>,
 ) -> Result<(), String> {
     check_count(dabs)?;
-    for d in dabs.chunks_exact(4) {
+    for d in dabs.as_chunks::<4>().0 {
         // A finite explicit geometry ceiling prevents huge off-canvas
         // coordinates from saturating integer conversions silently.
         if d.iter().any(|v| !v.is_finite())
@@ -696,7 +696,9 @@ pub fn band_bound(diameter: f64) -> u64 {
 /// [x0, y0, x1, y1) = union of `bounds` over dabs with d[2] > 0 && d[3] > 0; None when that union is empty.
 #[doc(hidden)]
 pub fn footprint(dimensions: (u32, u32), dabs: &[f64]) -> Option<[usize; 4]> {
-    dabs.chunks_exact(4)
+    dabs.as_chunks::<4>()
+        .0
+        .iter()
         .filter(|d| d[2] > 0. && d[3] > 0.)
         .map(|d| bounds(d, dimensions))
         .filter(|b| b[0] < b[2] && b[1] < b[3])

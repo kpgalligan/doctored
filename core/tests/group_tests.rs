@@ -1028,7 +1028,7 @@ fn group_canvas_image_is_the_raw_composite_of_its_children() {
     doc = set_opacity(doc, group_idx, 1.0);
     doc = set_visible(doc, group_idx, true);
     let flat = flat_pixels(doc);
-    assert!(flat.chunks_exact(4).any(|p| p[3] > 0));
+    assert!(flat.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     for (i, (a, b)) in raw.iter().zip(&flat).enumerate() {
         assert!(
             (i32::from(*a) - i32::from(*b)).abs() <= 1,
@@ -1528,7 +1528,7 @@ fn moving_a_masked_group_out_and_back_restores_its_mask() {
     let before_mask = mask_plane(doc, group_idx, canvas);
     let before = flat_pixels(doc);
     assert!(
-        before.chunks_exact(4).all(|p| p[3] == 255),
+        before.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
         "a reveal-all mask hides nothing"
     );
     let set = [group_idx];

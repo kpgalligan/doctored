@@ -137,7 +137,9 @@ fn member(doc: &DrDocument, index: usize) -> Member {
         width,
         height,
         pixels: layer_bytes(doc, index)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]].map(f64::from))
             .collect(),
     }
@@ -169,7 +171,7 @@ fn every_mode_matches_the_oracle_for_two_to_five_members() {
             let want = stack_oracle::integer(mode, &members, 255);
             let slack = i64::from(REAL_STEP_MODES.contains(&mode));
             let mut covered = 0;
-            for (i, (g, w)) in got.chunks_exact(4).zip(&want).enumerate() {
+            for (i, (g, w)) in got.as_chunks::<4>().0.iter().zip(&want).enumerate() {
                 assert_eq!(
                     u64::from(g[3]),
                     w[3],

@@ -226,7 +226,7 @@ fn the_output_range_maps_and_an_inverted_one_inverts() {
     }
     // A pure inversion through the output range is exactly 255 - v.
     let out = levels(img, &json!({"output_black": 1.0, "output_white": 0.0})).expect("invert");
-    for (got, want) in pixels(out).chunks_exact(4).zip(src.pixels()) {
+    for (got, want) in pixels(out).as_chunks::<4>().0.iter().zip(src.pixels()) {
         for c in 0..3 {
             assert_eq!(got[c], 255 - want[c]);
         }

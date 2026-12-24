@@ -237,7 +237,9 @@ fn parse_tiff(bytes: &[u8]) -> Tiff {
 impl Tiff {
     fn samples16(&self) -> Vec<u16> {
         self.data
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| {
                 if self.little {
                     u16::from_le_bytes([b[0], b[1]])
@@ -522,7 +524,7 @@ fn the_thumbnail_fits_before_it_converts() {
     assert_eq!((w, h), (64, 64));
     let bytes =
         unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(thumb), (w * h * 4) as usize) };
-    for p in bytes.chunks_exact(4) {
+    for p in bytes.as_chunks::<4>().0 {
         for c in 0..3 {
             assert!(
                 (f64::from(p[c]) - oracle[c]).abs() <= 1.0,

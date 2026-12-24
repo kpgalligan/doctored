@@ -89,7 +89,7 @@ fn flattened(doc: *mut DrDocument, what: &str) -> Vec<u8> {
     assert_eq!((w, h), (N, N), "{what}: the lattice's size");
     let pixels = unsafe { dr_image_pixels_rgba(flat) };
     let bytes = unsafe { std::slice::from_raw_parts(pixels, (w * h * 4) as usize) };
-    let red = bytes.chunks_exact(4).map(|px| px[0]).collect();
+    let red = bytes.as_chunks::<4>().0.iter().map(|px| px[0]).collect();
     unsafe { dr_image_free(flat) };
     red
 }

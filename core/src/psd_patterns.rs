@@ -150,7 +150,9 @@ fn read_record(record: &[u8]) -> Option<(String, String, Result<PatternTile, Str
     let count = c.u32()? as usize;
     let units: Vec<u16> = c
         .take(count.checked_mul(2)?)?
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|u| u16::from_be_bytes([u[0], u[1]]))
         .take_while(|&u| u != 0)
         .collect();
@@ -295,7 +297,9 @@ fn read_array(array: &[u8], width: u32, height: u32) -> Result<Array, String> {
         return Ok(Array { bytes, codes: None });
     }
     let stored: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|v| u16::from_be_bytes([v[0], v[1]]))
         .take(plane)
         .collect();
@@ -327,7 +331,9 @@ fn read_samples(
             let total: usize = data
                 .get(..table)
                 .ok_or_else(incomplete)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|n| usize::from(u16::from_be_bytes([n[0], n[1]])))
                 .sum();
             let used = data.get(..table + total).ok_or_else(incomplete)?;
@@ -424,15 +430,18 @@ fn record(pattern: &Pattern, sixteen: bool) -> Vec<u8> {
     if let (true, Some(TileSamples::Rgb16(samples))) = (sixteen, tile.samples.as_deref()) {
         let plane = |c: usize| -> Vec<u8> {
             samples
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|t| stored_of_code(t[c]).to_be_bytes())
                 .collect()
         };
-        let opaque = samples.chunks_exact(4).all(|t| t[3] == u16::MAX);
+        let opaque = samples.as_chunks::<4>().0.iter().all(|t| t[3] == u16::MAX);
         return record_with(pattern, 16, &plane, opaque);
     }
-    let plane = |c: usize| -> Vec<u8> { tile.rgba.chunks_exact(4).map(|p| p[c]).collect() };
-    let opaque = tile.rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let plane =
+        |c: usize| -> Vec<u8> { tile.rgba.as_chunks::<4>().0.iter().map(|p| p[c]).collect() };
+    let opaque = tile.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     record_with(pattern, 8, &plane, opaque)
 }
 

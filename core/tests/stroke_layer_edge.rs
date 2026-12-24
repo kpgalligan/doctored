@@ -148,7 +148,9 @@ fn flat(doc: &DrDocument) -> Vec<u8> {
 
 fn alpha_of(doc: &DrDocument, idx: usize) -> Vec<u8> {
     layer_bytes(doc, idx)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| p[3])
         .collect()
 }

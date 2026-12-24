@@ -1,0 +1,7 @@
+# The one Rust toolchain for core/ and mcp-proxy/, locally and in publish.yml (which installs
+# it with a bare `rustup toolchain install`). A new Rust release adds clippy lints and can move
+# cargo's build layout, so a bump is a batch of its own: edit `channel`, then `make gate`.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -260,7 +260,7 @@ fn calibrated_operations_follow_an_independent_oracle_in_four_profiles() {
             ),
         ] {
             let output = adjusted(&doc, &test_image(&src), op, &params);
-            for (input, out) in src.pixels().zip(output.chunks_exact(4)) {
+            for (input, out) in src.pixels().zip(output.as_chunks::<4>().0) {
                 let expected = oracle(&doc, gamma, [input[0], input[1], input[2]], op, &params);
                 for c in 0..3 {
                     assert!(
@@ -303,7 +303,9 @@ fn equivalent_physical_patches_remain_equivalent_after_white_balance() {
             doc.profile = profile;
             let bytes = adjusted(&doc, &test_image(&source), op, &params);
             let xyz: Vec<_> = bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|px| mat_vec(to_xyz, [px[0], px[1], px[2]].map(|v| decode(v, gamma))))
                 .collect();
             if let Some(first) = &first {
@@ -380,7 +382,7 @@ fn exposure_in_a_pure_power_para_profile_runs_at_its_own_exponent() {
     let params = json!({"evaluation":"document_v2", "exposure":0.7,"offset":0.017,"gamma":1.2});
     let output = adjusted(&doc, &test_image(&src), "exposure", &params);
     let mut off_at_2_2 = 0;
-    for (input, out) in src.pixels().zip(output.chunks_exact(4)) {
+    for (input, out) in src.pixels().zip(output.as_chunks::<4>().0) {
         let rgb = [input[0], input[1], input[2]];
         let expected = oracle(&doc, Some(fixed_g), rgb, "exposure", &params);
         let at_2_2 = oracle(&doc, None, rgb, "exposure", &params);
@@ -422,7 +424,7 @@ fn exposure_in_a_passing_offset_para_profile_stays_at_2_2() {
     let params = json!({"evaluation":"document_v2", "exposure":0.7,"offset":0.017,"gamma":1.2});
     // 8 bits, through `dr_doc_adjust_image`.
     let output = adjusted(&doc, &test_image(&src), "exposure", &params);
-    for (input, out) in src.pixels().zip(output.chunks_exact(4)) {
+    for (input, out) in src.pixels().zip(output.as_chunks::<4>().0) {
         let expected = oracle(
             &doc,
             Some(2.2),

@@ -361,7 +361,9 @@ pub fn typed_render(doc: &PrecisionDocument) -> Result<Vec<[u16; 4]>, String> {
     let samples = unsafe { std::slice::from_raw_parts(samples, count * 4) }.to_vec();
     unsafe { dr_precision_image_free(image) };
     Ok(samples
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect())
 }
@@ -394,7 +396,9 @@ pub fn typed_region(doc: &PrecisionDocument) -> Result<Vec<[u16; 4]>, String> {
     let samples = unsafe { std::slice::from_raw_parts(samples, count * 4) }.to_vec();
     unsafe { dr_precision_image_free(image) };
     Ok(samples
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect())
 }

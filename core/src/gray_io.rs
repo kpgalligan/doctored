@@ -327,7 +327,9 @@ pub(crate) fn open_scratch(width: u32, height: u32, encoded: u64) -> Result<u64,
 
 fn widened(raw: Vec<u8>, sixteen: bool) -> Vec<u16> {
     if sixteen {
-        raw.chunks_exact(2)
+        raw.as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| u16::from_ne_bytes([b[0], b[1]]))
             .collect()
     } else {
@@ -423,7 +425,7 @@ pub(crate) fn decode_samples(
             let (samples, depth) = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
                 DecodingResult::U8(mut raw) => {
                     if associated {
-                        for (i, pixel) in raw.chunks_exact_mut(2).enumerate() {
+                        for (i, pixel) in raw.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                             job.every(i)?;
                             crate::unpremultiply::straighten_u8(pixel);
                         }
@@ -432,7 +434,7 @@ pub(crate) fn decode_samples(
                 }
                 DecodingResult::U16(mut raw) => {
                     if associated {
-                        for (i, pixel) in raw.chunks_exact_mut(2).enumerate() {
+                        for (i, pixel) in raw.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                             job.every(i)?;
                             crate::unpremultiply::straighten_u16(pixel);
                         }

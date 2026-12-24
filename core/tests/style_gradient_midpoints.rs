@@ -436,7 +436,9 @@ fn a_gradient_fill_layer_moves_through_its_midpoints_at_8_and_16_bits() {
         assert!(!byte.is_null());
         let byte = unsafe { Box::from_raw(byte) };
         let red8: Vec<f64> = layer_pixels(&*byte, 1)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| f64::from(p[0]))
             .collect();
         check_rows(&red8, want, W, H, 1.0, "fill published at 8 bits");

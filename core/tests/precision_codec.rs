@@ -327,7 +327,9 @@ fn true_sixteen_bit_exports_reopen_through_independent_imagemagick_and_retain_pr
             );
             let samples: Vec<_> = read
                 .stdout
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u16::from_le_bytes([p[0], p[1]]))
                 .collect();
             let expected: Vec<_> = source

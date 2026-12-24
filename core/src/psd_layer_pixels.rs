@@ -219,7 +219,7 @@ impl LayerPixels<'_> {
                 channel.kind as usize
             };
             let plane = plane_bytes(channel.bytes, row_bytes, height as usize, 2, self.large)?;
-            for (pixel, sample) in out.iter_mut().zip(plane.chunks_exact(2)) {
+            for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<2>().0) {
                 pixel[component] = u16::from_be_bytes([sample[0], sample[1]]);
             }
         }

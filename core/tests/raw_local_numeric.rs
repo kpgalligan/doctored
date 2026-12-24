@@ -62,7 +62,9 @@ fn samples(mask: &Mask, w: u32, h: u32) -> Vec<u16> {
         );
     }
     bytes[16..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|s| u16::from_le_bytes([s[0], s[1]]))
         .collect()
 }

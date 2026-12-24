@@ -168,7 +168,7 @@ fn overprint<T: Copy + Into<f32>, C: Copy + Into<f32>>(
     }
     let solidity = unit(solidity);
     let ink = ink.map(unit);
-    for (px, &c) in composite.chunks_exact_mut(4).zip(coverage) {
+    for (px, &c) in composite.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
         let w = c.into() / coverage_max;
         if w <= 0.0 {
             continue;

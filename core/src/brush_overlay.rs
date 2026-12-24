@@ -37,7 +37,7 @@ pub fn overlay_rgba8_inked(
     selection: Option<&[u8]>,
     out: &mut [u8],
 ) {
-    for (i, (&sample, pixel)) in coverage.iter().zip(out.chunks_exact_mut(4)).enumerate() {
+    for (i, (&sample, pixel)) in coverage.iter().zip(out.as_chunks_mut::<4>().0).enumerate() {
         let mut alpha = rounded(u32::from(sample) * 255, 65_535);
         if let Some(selection) = selection {
             alpha = rounded(alpha * u32::from(selection[i]), 255);

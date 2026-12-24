@@ -87,9 +87,18 @@ def verify(scratch):
 
     build_log = scratch / "build.log"
     fixture_object = scratch / "oversized.o"
+    # doctored_core's own dependencies (serde_json, the zerocopy_derive proc-macro, ...): cargo
+    # up to 1.99 kept every one in release/deps; from 1.100 each has its own
+    # release/build/<crate>/<hash>/out. One search path per folder that holds an rlib or a
+    # proc-macro dylib covers both; rustc picks each by its hash.
+    dependency_dirs = sorted({library.parent for pattern in ("*.rlib", "*.dylib") for library in (
+        *probe_build.CORE_RELEASE.glob(f"deps/{pattern}"),
+        *probe_build.CORE_RELEASE.glob(f"build/*/*/out/{pattern}"),
+    )})
     run_logged([
         "rustc", HERE / "oversized.rs", "--edition", "2021", "--crate-type", "lib",
-        "--emit=obj", "-O", "-L", f"dependency={probe_build.CORE_RELEASE / 'deps'}",
+        "--emit=obj", "-O",
+        *(argument for folder in dependency_dirs for argument in ("-L", f"dependency={folder}")),
         "--extern", f"doctored_core={library / 'libdoctored_core.rlib'}",
         "-o", fixture_object,
     ], build_log, environment, 120)

@@ -172,7 +172,7 @@ fn every_preset_is_the_pixels_share_of_its_hue_slot_at_8_bits() {
     let pixels = chart(w, h, 1);
     for (index, name) in BANDS.iter().enumerate() {
         let got = byte_range(&pixels, w, h, &json!({"mode":"hue","band":name})).unwrap();
-        for (i, p) in pixels.chunks_exact(4).enumerate() {
+        for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let rgb = [p[0], p[1], p[2]].map(|v| f64::from(v) / 255.0);
             let want = band(index, rgb) * f64::from(p[3]);
             assert!(
@@ -217,7 +217,7 @@ fn invert_flips_coverage_before_alpha_in_every_mode() {
         let mut inverted = params.clone();
         inverted["invert"] = json!(true);
         let flipped = byte_range(&pixels, w, h, &inverted).unwrap();
-        for (i, p) in pixels.chunks_exact(4).enumerate() {
+        for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
             match p[3] {
                 0 => assert_eq!((plain[i], flipped[i]), (0, 0), "{params} {i}"),
                 255 => assert!(
@@ -627,7 +627,7 @@ fn photoshops_take1_masks_pin_the_shipped_bands_and_the_unmeasured_cluster() {
                 // prediction (half up) broke them up; each moves the
                 // residual by at most one code.
                 let (mut max, mut sum, mut flips) = (0u8, 0u64, 0u64);
-                for (i, p) in rgb.chunks_exact(4).enumerate() {
+                for (i, p) in rgb.as_chunks::<4>().0.iter().enumerate() {
                     let c = band(index, [p[0], p[1], p[2]].map(|v| f64::from(v) / 255.0));
                     let want = 255.0 * if invert { 1.0 - c } else { c };
                     assert!(
@@ -715,7 +715,9 @@ fn photoshops_take2_masks_pin_the_shipped_bands_at_8_and_16_bits() {
                 let got =
                     byte_range(&rgba, w, h, &json!({"mode":"hue","band":BANDS[index]})).unwrap();
                 (
-                    rgba.chunks_exact(4)
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|p| [p[0], p[1], p[2]].map(f64::from))
                         .collect(),
                     got.iter().map(|&v| f64::from(v)).collect(),
@@ -883,7 +885,7 @@ fn skin_tones_is_the_lab_distance_ramp_at_8_bits() {
     for fuzziness in [0.0, 20.0, 40.0, 120.0, 200.0] {
         let got = byte_range(&pixels, w, h, &json!({"mode":"skin","fuzziness":fuzziness})).unwrap();
         let (mut partial, mut full) = (0, 0);
-        for (i, p) in pixels.chunks_exact(4).enumerate() {
+        for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let (c, past) = skin([p[0], p[1], p[2]].map(|v| f64::from(v) / 255.0), fuzziness);
             // At Fuzziness 0 the 0.01 shoulder is a hard edge at 18: a pixel
             // within 1e-3 of it may fall either side under f32.
@@ -1064,7 +1066,9 @@ fn photoshops_take3_masks_pin_skin_tones() {
                 let rgba = image.to_rgba8().into_raw();
                 let got = byte_range(&rgba, w, h, &params).unwrap();
                 (
-                    rgba.chunks_exact(4)
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|p| [p[0], p[1], p[2]].map(f64::from))
                         .collect(),
                     got.iter().map(|&v| f64::from(v)).collect(),

@@ -288,7 +288,9 @@ fn byte_scene(style: Option<&str>) -> DrDocument {
 
 fn byte_render(doc: &DrDocument) -> Vec<[u8; 4]> {
     crate::common::flat_pixels(doc)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

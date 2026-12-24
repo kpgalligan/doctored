@@ -342,7 +342,7 @@ fn oracle(
     factor: impl Fn(i64, i64) -> f64,
 ) -> Vec<u16> {
     let mut field = vec![0_f64; (W * H) as usize];
-    for (i, dab) in dabs.chunks_exact(4).enumerate() {
+    for (i, dab) in dabs.as_chunks::<4>().0.iter().enumerate() {
         let (angle, roundness) = shapes.map_or((0., 1.), |s| (s[2 * i], s[2 * i + 1]));
         for y in 0..H {
             for x in 0..W {
@@ -553,7 +553,9 @@ fn a_sub_canvas_at_its_origin_is_the_crop_of_the_whole_canvas() {
     ];
     let (ox, oy, sw, sh) = (7_u32, 5_u32, 20_u32, 14_u32);
     let shifted: Vec<f64> = dabs
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|d| [d[0] - f64::from(ox), d[1] - f64::from(oy), d[2], d[3]])
         .collect();
     for (tile, scale) in [(mixed(), 1.), (mixed(), 2.), (even(), 0.5)] {

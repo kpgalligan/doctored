@@ -68,7 +68,9 @@ fn bytes(image: *mut DrImage) -> (u32, u32, Vec<[u8; 4]>) {
     let raw =
         unsafe { std::slice::from_raw_parts(dr_image_pixels_rgba(image), (w * h * 4) as usize) };
     let pixels = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2], c[3]])
         .collect();
     unsafe { dr_image_free(image) };
@@ -218,7 +220,9 @@ fn a_tiled_render_matches_the_contiguous_oracle() {
     assert!(!lent.is_null());
     let contiguous: Vec<[u16; 4]> =
         unsafe { std::slice::from_raw_parts(lent, (w * h * 4) as usize) }
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1], c[2], c[3]])
             .collect();
     for mode in [HIGHLIGHTS, SHADOWS] {

@@ -726,7 +726,9 @@ fn applying_the_mask_consumes_the_shape_and_the_raster_part() {
     let both = masked().add_mask(0, MaskKind::RevealAll).unwrap();
     let mut overlay = vec![0u8; (W * H * 4) as usize];
     overlay[..(W * 4 * 12) as usize]
-        .chunks_exact_mut(4)
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
         .for_each(|p| p.copy_from_slice(&[0, 0, 0, 255]));
     let painted = both.paint_mask(0, &overlay).expect("painted");
     let before = painted.flattened().unwrap();

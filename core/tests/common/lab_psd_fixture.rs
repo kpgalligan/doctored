@@ -191,7 +191,9 @@ pub fn read_lab_tiff(bytes: &[u8]) -> LabTiffRead {
     let values: Vec<u16> = if bits == 8 {
         data.iter().map(|v| u16::from(*v)).collect()
     } else {
-        data.chunks_exact(2)
+        data.as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| {
                 if little {
                     u16::from_le_bytes([s[0], s[1]])

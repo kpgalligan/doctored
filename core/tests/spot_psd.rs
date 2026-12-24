@@ -144,7 +144,9 @@ impl Parsed {
     pub fn samples(&self, plane: usize) -> Vec<u16> {
         if self.depth == 16 {
             self.planes[plane]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|s| u16::from_be_bytes([s[0], s[1]]))
                 .collect()
         } else {

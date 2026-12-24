@@ -93,8 +93,10 @@ fn big_tiff_value(read: Reader, order: ByteOrder, head: &[u8]) -> Option<(u64, u
     }
     let entries = read(directory.checked_add(8)?, count * 20)?;
     let entry = entries
-        .chunks_exact(20)
-        .find(|entry| order.u16(entry) == TAG_LAYERS)?;
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .find(|entry| order.u16(entry.as_slice()) == TAG_LAYERS)?;
     let (kind, length) = (order.u16(&entry[2..]), order.u64(&entry[4..]));
     (matches!(kind, 1 | 7) && length > 8).then(|| (order.u64(&entry[12..]), length))
 }

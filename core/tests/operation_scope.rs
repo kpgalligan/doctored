@@ -183,13 +183,13 @@ fn blur_samples_outside_selection_but_only_writes_feathered_coverage() {
     let filtered = (255.0 * side / (1.0 + 2.0 * side)).round() as u8;
     let expected = scalar(0, filtered, 128);
     assert!(expected > 0);
-    for (i, pixel) in got.chunks_exact(4).enumerate() {
+    for (i, pixel) in got.as_chunks::<4>().0.iter().enumerate() {
         let want = if i == 10 {
             [expected, expected, expected, 255]
         } else {
             src.get_pixel(i as u32 % 7, i as u32 / 7).0
         };
-        assert_eq!(pixel, want);
+        assert_eq!(*pixel, want);
     }
     unsafe {
         dr_doc_free(out);
@@ -253,7 +253,12 @@ fn translated_group_mask_source_and_result_keep_raw_offcanvas_storage() {
     let source = unsafe { dr_doc_layer_mask_storage_image(&doc, 0, &mut x, &mut y) };
     assert!(!source.is_null());
     assert_eq!((x, y), (2, -1));
-    let source_values: Vec<u8> = img_pixels(source).chunks_exact(4).map(|p| p[0]).collect();
+    let source_values: Vec<u8> = img_pixels(source)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .collect();
     assert_eq!(
         source_values,
         doc.layers[0].mask.as_ref().unwrap().samples()
@@ -289,7 +294,7 @@ fn color_plane_writes_one_byte_and_alpha_zero_preserves_unselected_hidden_rgb() 
         let out =
             unsafe { dr_doc_apply_layer_plane(&doc, 0, plane, result, selection.as_ptr(), 4, 3) };
         assert!(!out.is_null());
-        for (i, actual) in layer_pixels(out, 0).chunks_exact(4).enumerate() {
+        for (i, actual) in layer_pixels(out, 0).as_chunks::<4>().0.iter().enumerate() {
             let x = i as u32 % 6;
             let y = i as u32 / 6;
             let mut want = src.get_pixel(x, y).0;
@@ -298,7 +303,7 @@ fn color_plane_writes_one_byte_and_alpha_zero_preserves_unselected_hidden_rgb() 
             if plane == 3 && want[3] != old && want[3] == 0 {
                 want = [0; 4];
             }
-            assert_eq!(actual, want, "plane {plane}, pixel {i}");
+            assert_eq!(*actual, want, "plane {plane}, pixel {i}");
         }
         unsafe { dr_doc_free(out) };
     }
@@ -403,11 +408,11 @@ fn scoped_writers_enforce_locks_and_do_not_create_phantom_alpha_edits() {
             .pixels
             .contiguous_image()
             .pixels()
-            .zip(layer_pixels(recolored, 0).chunks_exact(4))
+            .zip(layer_pixels(recolored, 0).as_chunks::<4>().0)
         {
             assert_eq!(before[3], after[3]);
             if before[3] == 0 {
-                assert_eq!(before.0, after);
+                assert_eq!(before.0, *after);
             } else {
                 assert_eq!(&after[..3], [0, 0, 0]);
             }

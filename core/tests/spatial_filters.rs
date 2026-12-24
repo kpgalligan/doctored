@@ -82,7 +82,9 @@ fn filter16(w: u32, h: u32, pixels: Vec<[u16; 4]>, op: &str, params: Value) -> V
 }
 fn widen(pixels: &[u8]) -> Vec<[u16; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect()
 }
@@ -267,7 +269,7 @@ fn grain_is_deterministic_positional_and_agrees_across_depths() {
     assert_eq!(a, filter(w, h, &input, "add_grain", params(7)));
     assert_ne!(a, filter(w, h, &input, "add_grain", params(8)));
     assert_ne!(a, filter(w, h, &input, "add_grain", params(-7)));
-    for (i, chunk) in input.chunks_exact(4).enumerate() {
+    for (i, chunk) in input.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(a[i * 4 + 3], chunk[3], "alpha exact");
         if chunk[3] == 0 {
             assert_eq!(a[i * 4..i * 4 + 4], *chunk, "alpha-0 untouched");
@@ -298,7 +300,9 @@ fn grain_is_deterministic_positional_and_agrees_across_depths() {
 fn rms_levels(out: &[u8], value: u8) -> f64 {
     let n = out.len() / 4;
     let sum: f64 = out
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| (f64::from(p[0]) - f64::from(value)).powi(2))
         .sum();
     (sum / n as f64).sqrt()

@@ -713,7 +713,7 @@ pub(crate) fn cmyk_jpeg_to_srgb8(
     let (w, h, ink) = cmyk_jpeg::ink_samples(bytes, path, adobe)?;
     let mut convert = srgb8_converter(profile, path)?;
     let mut out = RgbaImage::new(w, h);
-    for (dst, s) in out.pixels_mut().zip(ink.chunks_exact(4)) {
+    for (dst, s) in out.pixels_mut().zip(ink.as_chunks::<4>().0) {
         let rgb = convert(
             ink8_key(s),
             std::array::from_fn(|i| f64::from(s[i]) / 255.0),

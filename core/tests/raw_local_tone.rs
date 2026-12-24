@@ -365,7 +365,9 @@ fn zero_coverage_zero_tone_and_disabled_change_nothing() {
     let bytes = unsafe { dr_raw_local_mask_bytes(radial.0, &mut count, &mut error) };
     success(error);
     let coverage: Vec<u16> = unsafe { std::slice::from_raw_parts(bytes, count) }[16..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|s| u16::from_le_bytes([s[0], s[1]]))
         .collect();
     let out = developed(
@@ -528,7 +530,9 @@ fn a_local_with_no_change_over_a_camera_local_keeps_both_contracts() {
     let bytes = unsafe { dr_raw_local_mask_bytes(b.0, &mut count, &mut error) };
     success(error);
     let coverage: Vec<u16> = unsafe { std::slice::from_raw_parts(bytes, count) }[16..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|s| u16::from_le_bytes([s[0], s[1]]))
         .collect();
     let inside = coverage.iter().filter(|c| **c == 65535).count();

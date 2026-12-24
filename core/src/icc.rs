@@ -743,7 +743,9 @@ fn mluc_name(data: &[u8]) -> Option<String> {
     let offset = be_u32(data, 16 + 8)? as usize;
     let text = data.get(offset..offset.checked_add(len)?)?;
     let units: Vec<u16> = text
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u16::from_be_bytes([p[0], p[1]]))
         .collect();
     Some(String::from_utf16_lossy(&units))

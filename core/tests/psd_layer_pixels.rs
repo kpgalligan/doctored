@@ -63,7 +63,12 @@ impl Record {
             .iter()
             .map(|id| {
                 let component = if *id == -1 { 3 } else { *id as usize };
-                let samples: Vec<u8> = rgba.chunks_exact(4).map(|p| p[component]).collect();
+                let samples: Vec<u8> = rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[component])
+                    .collect();
                 (
                     *id,
                     if compress[component] {

@@ -128,7 +128,9 @@ fn filter16(
 
 fn widen(pixels: &[u8]) -> Vec<[u16; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect()
 }
@@ -157,7 +159,9 @@ fn plate(w: u32, h: u32) -> Vec<u8> {
 
 fn unit8(pixels: &[u8]) -> Vec<[f64; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| f64::from(p[c]) / 255.0))
         .collect()
 }

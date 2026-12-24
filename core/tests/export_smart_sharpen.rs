@@ -88,7 +88,9 @@ fn result_bytes(result: *const ExportResult) -> Vec<u8> {
 
 fn typed_doc() -> PrecisionDocument {
     let codes = plate()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     PrecisionDocument::from_image(

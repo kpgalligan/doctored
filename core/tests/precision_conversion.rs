@@ -160,7 +160,7 @@ fn all_u16_codes_quantize_against_integer_oracle_and_alpha_is_never_dithered() {
                 raw
             );
         }
-        for (i, (actual, p)) in raw.chunks_exact(4).zip(&pixels).enumerate() {
+        for (i, (actual, p)) in raw.as_chunks::<4>().0.iter().zip(&pixels).enumerate() {
             for c in 0..4 {
                 let rank = bayer_rank(i % 256, i / 256);
                 let expected = if dither == 0 || c == 3 {

@@ -734,7 +734,9 @@ fn byte_against_typed(label: &str, byte: *mut DrDocument, typed: &PrecisionDocum
     );
     let bytes = layer_pixels(byte, index);
     let want: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     within16(&samples(typed, index), &want, 257, label);

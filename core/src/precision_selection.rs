@@ -237,15 +237,14 @@ impl SelectionRequest {
                     &Value::Object(params.clone()).to_string(),
                 )?;
             }
-            SourceSelection::RefineEdge { edge_radius, .. } => {
-                if !edge_radius.is_finite()
-                    || !(0.0..=crate::edge_refine::MAX_EDGE_RADIUS).contains(edge_radius)
-                {
-                    return Err(format!(
-                        "edge_radius must be between 0 and {}",
-                        crate::edge_refine::MAX_EDGE_RADIUS
-                    ));
-                }
+            SourceSelection::RefineEdge { edge_radius, .. }
+                if (!edge_radius.is_finite()
+                    || !(0.0..=crate::edge_refine::MAX_EDGE_RADIUS).contains(edge_radius)) =>
+            {
+                return Err(format!(
+                    "edge_radius must be between 0 and {}",
+                    crate::edge_refine::MAX_EDGE_RADIUS
+                ));
             }
             _ => {}
         }

@@ -175,7 +175,9 @@ pub fn read_tiff(b: &[u8]) -> Tiff {
         data.extend_from_slice(&b[offset as usize..(offset + count) as usize]);
     }
     let values: Vec<u16> = if depth == 16 {
-        data.chunks_exact(2)
+        data.as_chunks::<2>()
+            .0
+            .iter()
             .map(|v| {
                 if little {
                     u16::from_le_bytes([v[0], v[1]])
@@ -980,7 +982,9 @@ fn hand_built_files_keep_their_spot_channels_or_say_why_not() {
     // A 16-bit RGB file whose extra sample no resource explains still
     // refuses, as before 1c-2a.
     let one: Vec<u16> = rgb_with_spots(16)
-        .chunks_exact(5)
+        .as_chunks::<5>()
+        .0
+        .iter()
         .flat_map(|p| p[..4].to_vec())
         .collect();
     let path = dir.path().join("unexplained.tif");
@@ -1034,7 +1038,7 @@ fn a_sixteen_bit_tiff_with_an_associated_transparency_keeps_its_spot_channels() 
     ];
     assert_eq!(typed_spots(&typed), want);
     let pixels = typed.layer_source(0).unwrap().to_rgba16().unwrap();
-    for (p, (pixel, stored)) in pixels.iter().zip(samples.chunks_exact(6)).enumerate() {
+    for (p, (pixel, stored)) in pixels.iter().zip(samples.as_chunks::<6>().0).enumerate() {
         let a = f64::from(stored[3]);
         for c in 0..3 {
             let want = if stored[3] == 0 {

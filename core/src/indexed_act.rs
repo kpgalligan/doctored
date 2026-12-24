@@ -94,7 +94,9 @@ pub(crate) fn parse_act(bytes: &[u8]) -> Result<ColorTable, String> {
         }
     };
     let colors = bytes[..count * 3]
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2]])
         .collect();
     ColorTable::new(colors, transparent)

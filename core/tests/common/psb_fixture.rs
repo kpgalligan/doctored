@@ -578,7 +578,9 @@ pub fn parse_layer_info(info: &[u8], large: bool) -> Vec<ParsedLayer> {
             let body = extra.take(length).to_vec();
             if &key == b"luni" {
                 let units: Vec<u16> = body[4..]
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|u| u16::from_be_bytes([u[0], u[1]]))
                     .collect();
                 name = String::from_utf16_lossy(&units);

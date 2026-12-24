@@ -75,7 +75,7 @@ fn pattern() -> RgbaImage {
 }
 
 fn within_one(got: &[u8], src: &RgbaImage, oracle: impl Fn([f64; 3]) -> [f64; 3], what: &str) {
-    for (px, (g, s)) in got.chunks_exact(4).zip(src.pixels()).enumerate() {
+    for (px, (g, s)) in got.as_chunks::<4>().0.iter().zip(src.pixels()).enumerate() {
         let want = oracle([s[0], s[1], s[2]].map(|v| f64::from(v) / 255.0));
         for c in 0..3 {
             let w = (want[c].clamp(0.0, 1.0) * 255.0).round();
@@ -158,7 +158,12 @@ fn modern_endpoints_stay_fixed_and_the_ramp_stays_monotonic() {
                 img,
                 &json!({"brightness": b, "contrast": c, "legacy": false}),
             );
-            let greys: Vec<u8> = got[..256 * 4].chunks_exact(4).map(|p| p[0]).collect();
+            let greys: Vec<u8> = got[..256 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[0])
+                .collect();
             assert_eq!(greys[0], 0, "{b} {c}: black stays black");
             assert_eq!(greys[255], 255, "{b} {c}: white stays white");
             assert!(

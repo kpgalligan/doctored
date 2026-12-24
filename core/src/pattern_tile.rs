@@ -534,7 +534,9 @@ pub fn ink_sampler(
         .filter(|s| s.len() == tile.rgba.len() / 4 * 5);
     let texels = tile
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, px)| {
             let rgb = [px[0], px[1], px[2]];

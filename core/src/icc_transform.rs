@@ -630,7 +630,7 @@ impl Transform {
     /// Converts straight (non-premultiplied) RGBA8 pixels in place. Alpha is
     /// copied untouched.
     pub fn apply(&self, pixels: &mut RgbaImage) {
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             let out = self.color([px[0], px[1], px[2]]);
             px[..3].copy_from_slice(&out);
         }

@@ -60,7 +60,9 @@ fn checked(doc: *mut PrecisionDocument, err: *mut c_char, what: &str) -> usize {
 /// An opaque 16-bit RGB noise document.
 fn rgb16(w: u32, h: u32) -> usize {
     let mut samples: Vec<u16> = noise((w * h * 8) as usize, 0x51_7CC1 ^ u64::from(w))
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_ne_bytes([b[0], b[1]]))
         .collect();
     for alpha in samples.iter_mut().skip(3).step_by(4) {

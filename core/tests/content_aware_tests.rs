@@ -493,9 +493,9 @@ fn a_hole_over_a_megapixel_fills() {
     let (out, message) = fill(&broken, 0, &mask, (side, side), (0, 0), false);
     assert!(message.is_none(), "unexpected message: {message:?}");
     let bytes = layer_bytes(&out.expect("a hole over a megapixel must fill"), 0);
-    for (i, px) in bytes.chunks_exact(4).enumerate() {
+    for (i, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
-            px,
+            *px,
             [field[0], field[1], field[2], 255],
             "pixel ({}, {})",
             i as u32 % side,
@@ -549,9 +549,9 @@ fn a_selection_in_four_parts_over_a_megapixel_fills() {
     let (out, message) = fill(&broken, 0, &mask, (side, side), (0, 0), false);
     assert!(message.is_none(), "unexpected message: {message:?}");
     let bytes = layer_bytes(&out.expect("the four parts must fill"), 0);
-    for (i, px) in bytes.chunks_exact(4).enumerate() {
+    for (i, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
-            px,
+            *px,
             [field[0], field[1], field[2], 255],
             "pixel ({}, {})",
             i as u32 % side,

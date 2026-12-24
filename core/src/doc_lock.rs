@@ -404,7 +404,12 @@ impl DrDocument {
         for y in 0..h {
             for (x, run) in before.pixels.row_segments(y, 0, w) {
                 let at = (y as usize * w as usize + x as usize) * 4;
-                for (dst, src) in raw[at..at + run.len() * 4].chunks_exact_mut(4).zip(run) {
+                for (dst, src) in raw[at..at + run.len() * 4]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(run)
+                {
                     if src[3] == 0 || dst[3] == 0 {
                         // Two pixels get their COLOUR back as well as their alpha.
                         //

@@ -69,7 +69,7 @@ pub(crate) fn decode_gray32(raw: &LayerPixels<'_>) -> Result<Vec<[f32; 4]>, Stri
             4,
             raw.large,
         )?;
-        for (pixel, sample) in out.iter_mut().zip(plane.chunks_exact(4)) {
+        for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<4>().0) {
             let value = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
             if channel.kind == 0 {
                 pixel[..3].fill(value);

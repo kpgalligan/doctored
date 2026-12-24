@@ -78,8 +78,8 @@ pub(crate) fn equalize_image(image: &DrImage, weight: Option<&[u8]>) -> Option<D
             continue;
         }
         let k = f64::from(mask) / 255.0 * f64::from(px.0[3]) / 255.0;
-        for c in 0..3 {
-            histogram.add(usize::from(px.0[c]), k);
+        for &value in &px.0[..3] {
+            histogram.add(usize::from(value), k);
         }
     }
     let lut = histogram.lut()?;

@@ -132,7 +132,7 @@ fn every_cmyk_tiff_layout_reads_its_ink_and_transparency() {
                         unsafe { dr_doc_open(cpath(&path).as_ptr(), std::ptr::null(), &mut err) };
                     assert!(!flat.is_null(), "{name}: {}", take_err_string(err));
                     let rgba = layer_pixels(flat, 0);
-                    for (i, px) in rgba.chunks_exact(4).enumerate() {
+                    for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
                         let a16 = expected(&planes, i, bits, alpha)[4];
                         assert_eq!(
                             u32::from(px[3]),

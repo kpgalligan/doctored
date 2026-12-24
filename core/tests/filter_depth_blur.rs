@@ -156,7 +156,9 @@ fn selected(doc: &PrecisionDocument, params: &Value) -> Result<Option<PrecisionD
 
 fn doc16(pixels: &[u8]) -> PrecisionDocument {
     let wide: Vec<[u16; 4]> = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     PrecisionDocument::from_image(
@@ -170,7 +172,9 @@ fn doc16(pixels: &[u8]) -> PrecisionDocument {
 /// The float twin: each byte as `v / 255` in linear light.
 fn float_pixels(pixels: &[u8]) -> Vec<[f32; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| f32::from(p[c]) / 255.0))
         .collect()
 }

@@ -361,7 +361,7 @@ pub(crate) fn decode_raster(
     }
     let stride = width as usize;
     let decode = |first: usize, row: &mut [[f32; 4]], bytes: &[u8]| {
-        for (x, (pixel, chunk)) in row.iter_mut().zip(bytes.chunks_exact(16)).enumerate() {
+        for (x, (pixel, chunk)) in row.iter_mut().zip(bytes.as_chunks::<16>().0).enumerate() {
             job.every(first + x)?;
             *pixel = std::array::from_fn(|c| {
                 let at = c * 4;

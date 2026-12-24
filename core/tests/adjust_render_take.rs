@@ -84,7 +84,9 @@ fn image_of(codes: &[[u16; 3]]) -> RgbaImage {
 
 fn rgb_of(out: *mut DrImage) -> Vec<[u16; 3]> {
     let got = pixels(out)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2]].map(u16::from))
         .collect();
     unsafe { dr_image_free(out) };

@@ -614,7 +614,9 @@ fn a_structure_promotion_widens_tiles_and_leaves_no_view() {
         contiguous_view_bytes() == 0 && typed_views == 0 && views_of(&doc) == 0,
     );
     let widen = |raw: &[u8]| -> Vec<[u16; 4]> {
-        raw.chunks_exact(4)
+        raw.as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
             .collect()
     };

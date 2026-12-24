@@ -290,8 +290,10 @@ fn without_ids(bytes: &[u8]) -> Vec<u8> {
         })
         .expect("LIDS closes the file");
     let ids: Vec<u64> = bytes[len - 8 * n..]
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| u64::from_le_bytes(*c))
         .collect();
     for (i, id) in ids.iter().enumerate() {
         assert!(*id != 0 && !ids[..i].contains(id), "unique non-zero ids");

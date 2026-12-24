@@ -514,13 +514,17 @@ fn decoded_png16(bytes: &[u8]) -> ((u32, u32), Vec<[u16; 4]>) {
     let mut raw = vec![0; decoder.total_bytes() as usize];
     decoder.read_image(&mut raw).unwrap();
     let samples: Vec<u16> = raw
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u16::from_ne_bytes([p[0], p[1]]))
         .collect();
     (
         dims,
         samples
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect(),
     )

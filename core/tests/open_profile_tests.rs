@@ -351,7 +351,7 @@ fn assert_close(actual: i32, expected: i32, what: &str) {
 }
 
 fn assert_neutral_opaque(pixels: &[u8], what: &str) {
-    for (i, px) in pixels.chunks_exact(4).enumerate() {
+    for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
         assert!(
             px[0] == px[1] && px[1] == px[2],
             "{what}: pixel {i} not neutral {px:?}"
@@ -374,7 +374,7 @@ fn a_gray_png_with_a_gamma_profile_converts_every_code() {
     );
     let (pixels, doc_profile) = open_pixels(&path);
     assert_neutral_opaque(&pixels, "γ1.8");
-    for (g, px) in pixels.chunks_exact(4).enumerate() {
+    for (g, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let expected = code8(srgb_encode((g as f64 / 255.0).powf(GAMMA_18)));
         assert_close(i32::from(px[0]), expected, &format!("γ1.8 code {g}"));
     }
@@ -402,7 +402,7 @@ fn a_gray_alpha_png_with_a_sampled_curve_keeps_its_alpha() {
         &png(256, 1, ExtendedColorType::La8, &raw, Some(&profile)),
     );
     let (pixels, _) = open_pixels(&path);
-    for (g, px) in pixels.chunks_exact(4).enumerate() {
+    for (g, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(px[3], raw[g * 2 + 1], "alpha {g} kept exactly");
         assert!(px[0] == px[1] && px[1] == px[2], "neutral {g}");
         let expected = code8(srgb_encode(dot_gain(g as f64 / 255.0)));
@@ -438,7 +438,7 @@ fn a_16_bit_gray_png_converts_from_its_16_bit_samples() {
     );
     let (pixels, doc_profile) = open_pixels(&path);
     assert_neutral_opaque(&pixels, "gray16");
-    for (&s, px) in samples.iter().zip(pixels.chunks_exact(4)) {
+    for (&s, px) in samples.iter().zip(pixels.as_chunks::<4>().0) {
         let expected = code8(srgb_encode((f64::from(s) / 65535.0).sqrt()));
         assert_close(i32::from(px[0]), expected, &format!("16-bit sample {s}"));
     }
@@ -464,7 +464,7 @@ fn a_gray_jpeg_with_a_gray_profile_converts() {
     let decoded = image::load_from_memory(&bytes).unwrap().to_luma8();
     let (pixels, doc_profile) = open_pixels(&path);
     assert_neutral_opaque(&pixels, "gray jpeg");
-    for (luma, px) in decoded.pixels().zip(pixels.chunks_exact(4)) {
+    for (luma, px) in decoded.pixels().zip(pixels.as_chunks::<4>().0) {
         let expected = code8(srgb_encode((f64::from(luma[0]) / 255.0).powf(GAMMA_18)));
         assert_close(
             i32::from(px[0]),
@@ -485,7 +485,7 @@ fn check_cmyk(path: &Path, grid: &[[u16; 4]], scale: f64, what: &str) {
     let (pixels, doc_profile) = open_pixels(path);
     assert_eq!(pixels.len(), grid.len() * 4);
     assert_neutral_opaque(&pixels, what);
-    for (sample, px) in grid.iter().zip(pixels.chunks_exact(4)) {
+    for (sample, px) in grid.iter().zip(pixels.as_chunks::<4>().0) {
         let (c, k) = (f64::from(sample[0]) / scale, f64::from(sample[3]) / scale);
         assert_close(
             i32::from(px[0]),
@@ -494,14 +494,14 @@ fn check_cmyk(path: &Path, grid: &[[u16; 4]], scale: f64, what: &str) {
         );
     }
     // m and y change nothing: the press table ignores them.
-    for pair in pixels.chunks_exact(8) {
+    for pair in pixels.as_chunks::<8>().0 {
         assert_eq!(pair[..4], pair[4..], "{what}: m/y moved the colour");
     }
     // Full ink opens at black — with BPC — not at the lifted grey of the
     // press's own black, which is where relative colorimetric alone lands.
     let no_bpc = code8(srgb_encode(press_black()));
     assert!(no_bpc >= 20, "the test profile's black is visibly lifted");
-    let full_ink = pixels.chunks_exact(4).nth(grid.len() - 1).unwrap();
+    let full_ink = pixels.as_chunks::<4>().0.get(grid.len() - 1).unwrap();
     assert!(full_ink[0] <= 1, "{what}: full ink {:?} is black", full_ink);
     assert!((no_bpc - i32::from(full_ink[0])).abs() >= 19);
     assert_eq!(doc_profile, srgb_profile(), "{what}: the document is sRGB");
@@ -897,7 +897,7 @@ fn check_uniform_cmyk(path: &Path, (w, h): (u32, u32), (c, k): (u8, u8), what: &
     assert_eq!(pixels.len(), (w * h * 4) as usize, "{what}");
     assert_neutral_opaque(&pixels, what);
     let expected = cmyk_oracle(f64::from(c) / 255.0, f64::from(k) / 255.0);
-    for px in pixels.chunks_exact(4) {
+    for px in pixels.as_chunks::<4>().0 {
         assert_close(i32::from(px[0]), expected, &format!("{what} c={c} k={k}"));
     }
     assert_eq!(doc_profile, srgb_profile(), "{what}: the document is sRGB");
@@ -1063,7 +1063,7 @@ fn a_cmyk_tiff_whose_profile_has_no_b2a_converts_uncompensated() {
     );
     let (pixels, doc_profile) = open_pixels(&path);
     assert_neutral_opaque(&pixels, "A2B-only");
-    for (sample, px) in grid.iter().zip(pixels.chunks_exact(4)) {
+    for (sample, px) in grid.iter().zip(pixels.as_chunks::<4>().0) {
         let (c, k) = (f64::from(sample[0]) / 255.0, f64::from(sample[3]) / 255.0);
         let lstar = 10.0 + 90.0 * (1.0 - c) * (1.0 - k);
         assert_close(
@@ -1072,7 +1072,7 @@ fn a_cmyk_tiff_whose_profile_has_no_b2a_converts_uncompensated() {
             &format!("A2B-only {sample:?}"),
         );
     }
-    let full_ink = pixels.chunks_exact(4).nth(grid.len() - 1).unwrap();
+    let full_ink = pixels.as_chunks::<4>().0.get(grid.len() - 1).unwrap();
     assert_close(
         i32::from(full_ink[0]),
         code8(srgb_encode(press_black())),
@@ -1134,8 +1134,10 @@ fn a_cmyk_alpha_tiff_converts_with_its_transparency() {
     let (opaque, twin_icc) = open_pixels(&twin);
     assert_eq!(icc, twin_icc);
     for (i, (px, twin_px)) in pixels
-        .chunks_exact(4)
-        .zip(opaque.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(opaque.as_chunks::<4>().0)
         .enumerate()
     {
         assert_eq!(px[..3], twin_px[..3], "pixel {i}: the inks");

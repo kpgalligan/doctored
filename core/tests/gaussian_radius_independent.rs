@@ -308,7 +308,9 @@ fn fast_gaussian_is_within_the_measured_bound_of_an_exact_gaussian_at_both_depth
             .map(|p| premultiply(p.map(|v| f64::from(v) / 65535.0)))
             .collect();
         let in8: Vec<[f64; 4]> = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| premultiply([0, 1, 2, 3].map(|c| f64::from(p[c]) / 255.0)))
             .collect();
         for sigma in [SWITCH, 5.0] {
@@ -329,7 +331,12 @@ fn fast_gaussian_is_within_the_measured_bound_of_an_exact_gaussian_at_both_depth
             let want8 = oracle(&in8, w as usize, h as usize, f64::from(sigma));
             let got8 = sharpen8(w, h, &bytes, sigma);
             let mut worst8 = 0.0_f64;
-            for ((got, source), want) in got8.chunks_exact(4).zip(bytes.chunks_exact(4)).zip(&want8)
+            for ((got, source), want) in got8
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(bytes.as_chunks::<4>().0)
+                .zip(&want8)
             {
                 for c in 0..3 {
                     let low = 2.0 * f64::from(source[c]) - f64::from(got[c]);
@@ -369,7 +376,9 @@ fn blur_below_the_fitted_radius_is_within_the_measured_bound_at_both_depths() {
             .map(|p| premultiply(p.map(|v| f64::from(v) / 65535.0)))
             .collect();
         let in8: Vec<[f64; 4]> = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| premultiply([0, 1, 2, 3].map(|c| f64::from(p[c]) / 255.0)))
             .collect();
         let want16 = oracle(&in16, w as usize, h as usize, f64::from(sigma));
@@ -393,7 +402,7 @@ fn blur_below_the_fitted_radius_is_within_the_measured_bound_at_both_depths() {
         let want8 = oracle(&in8, w as usize, h as usize, f64::from(sigma));
         let got8 = blur8(w, h, &bytes, sigma).unwrap();
         let mut worst8 = 0.0_f64;
-        for (got, want) in got8.chunks_exact(4).zip(&want8) {
+        for (got, want) in got8.as_chunks::<4>().0.iter().zip(&want8) {
             let a = f64::from(got[3]);
             for c in 0..4 {
                 let value = if c == 3 {
@@ -423,12 +432,14 @@ fn opaque_byte_input_agrees_across_depths_at_sigma_12() {
         })
         .collect();
     let codes: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let got8 = blur8(w, h, &bytes, 12.0).unwrap();
     let got16 = edit16(&doc(w, h, codes), json!({"sigma": 12}), None).unwrap();
-    for (i, (b, p)) in got8.chunks_exact(4).zip(&got16).enumerate() {
+    for (i, (b, p)) in got8.as_chunks::<4>().0.iter().zip(&got16).enumerate() {
         for c in 0..4 {
             let wide = f64::from(p[c]) / 257.0;
             assert!(
@@ -455,9 +466,9 @@ fn hidden_saturated_colour_cannot_tint_at_sigma_12() {
         .collect();
     let got8 = blur8(w, h, &bytes, 12.0).unwrap();
     let mut visible = 0;
-    for p in got8.chunks_exact(4) {
+    for p in got8.as_chunks::<4>().0 {
         if p[3] == 0 {
-            assert_eq!(p, [0, 0, 0, 0]);
+            assert_eq!(*p, [0, 0, 0, 0]);
         } else {
             visible += 1;
             assert_eq!(&p[..3], [91, 173, 227]);
@@ -465,7 +476,9 @@ fn hidden_saturated_colour_cannot_tint_at_sigma_12() {
     }
     assert!(visible > 0);
     let codes: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let got16 = edit16(&doc(w, h, codes), json!({"sigma": 12}), None).unwrap();
@@ -601,7 +614,9 @@ fn fast_gaussian_calibration_probe() {
         "reference: high_pass σ3.9 on {w}x{h}: {t_reference:.3} s, r16-unit rate {rate:.4e} units/s"
     );
     let codes: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     let d = doc(w, h, codes);

@@ -24,7 +24,7 @@ fn raw_preview_and_run_replay_match_independent_source_over() {
         let mut runs = Vec::new();
         let want: Vec<u8> = before
             .iter()
-            .zip(overlay.chunks_exact(4))
+            .zip(overlay.as_chunks::<4>().0)
             .map(|(&old, source)| {
                 let a = (u32::from(source[3]) * u32::from(scale) / 255) as u8;
                 let g = (u32::from(source[0]) * u32::from(scale) / 255) as u8;

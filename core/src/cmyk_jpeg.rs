@@ -85,7 +85,7 @@ pub(crate) fn ink_samples(
         return Err(fail("the image data is shorter than its dimensions".into()));
     }
     samples.truncate(count * 4);
-    for px in samples.chunks_exact_mut(4) {
+    for px in samples.as_chunks_mut::<4>().0 {
         match space {
             ColorSpace::YCCK => {
                 let [c, m, y] = ycc_to_rgb(px[0], px[1], px[2]);

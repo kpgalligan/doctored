@@ -159,7 +159,9 @@ impl TileSamples {
         let samples = match kind {
             SampleKind::Rgb16 | SampleKind::Cmyk16 => {
                 let v = bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect();
                 if kind == SampleKind::Rgb16 {
@@ -170,10 +172,12 @@ impl TileSamples {
             }
             SampleKind::Rgb32 => {
                 let v: Vec<f32> = bytes
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                     .collect();
-                if !v.chunks_exact(4).all(admits_linear) {
+                if !v.as_chunks::<4>().0.iter().all(|t| admits_linear(t)) {
                     return Err("range");
                 }
                 Self::Rgb32(v)
@@ -188,7 +192,9 @@ impl TileSamples {
     pub fn rgb_texels(&self) -> Option<(Vec<[f32; 4]>, bool)> {
         match self {
             Self::Rgb16(v) => Some((
-                v.chunks_exact(4)
+                v.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|t| {
                         let a = f32::from(t[3]) / 65535.0;
                         [
@@ -202,7 +208,9 @@ impl TileSamples {
                 false,
             )),
             Self::Rgb32(v) => Some((
-                v.chunks_exact(4)
+                v.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|t| [t[0] * t[3], t[1] * t[3], t[2] * t[3], t[3]])
                     .collect(),
                 true,
@@ -227,8 +235,16 @@ impl TileSamples {
     /// `cmyk16` tile answers false: an RGB reader never reads it.
     pub fn coloured(&self) -> bool {
         match self {
-            Self::Rgb16(v) => v.chunks_exact(4).any(|t| t[0] != t[1] || t[1] != t[2]),
-            Self::Rgb32(v) => v.chunks_exact(4).any(|t| t[0] != t[1] || t[1] != t[2]),
+            Self::Rgb16(v) => v
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|t| t[0] != t[1] || t[1] != t[2]),
+            Self::Rgb32(v) => v
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|t| t[0] != t[1] || t[1] != t[2]),
             Self::Cmyk16(_) => false,
         }
     }
@@ -264,7 +280,7 @@ impl TileSamples {
             return Ok(self.clone());
         };
         let mut out = Vec::with_capacity(v.len());
-        for t in v.chunks_exact(5) {
+        for t in v.as_chunks::<5>().0 {
             let ink = f([t[0], t[1], t[2], t[3]])?;
             for c in ink {
                 out.push((f64::from(c).clamp(0.0, 1.0) * 65535.0).round() as u16);

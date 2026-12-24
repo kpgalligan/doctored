@@ -643,7 +643,7 @@ fn mask_copy_admission_cancellation_caps_and_single_use_leave_output_untouched()
     .is_null());
     assert!(!err.is_null());
     unsafe { text(err) };
-    let short = [b'R', b'Z', b'L', b'M'];
+    let short = *b"RZLM";
     err = ptr::null_mut();
     assert!(unsafe {
         dr_raw_local_mask_from_bytes(short.as_ptr(), short.len(), LIMIT, 0, ptr::null(), &mut err)

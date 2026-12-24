@@ -543,7 +543,13 @@ fn changed_tiles(a: &RgbaImage, b: &RgbaImage) -> HashSet<(u32, u32)> {
     let (w, _) = a.dimensions();
     let (ra, rb) = (a.as_raw(), b.as_raw());
     let mut out = HashSet::new();
-    for (i, (pa, pb)) in ra.chunks_exact(4).zip(rb.chunks_exact(4)).enumerate() {
+    for (i, (pa, pb)) in ra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(rb.as_chunks::<4>().0)
+        .enumerate()
+    {
         if pa != pb {
             let (x, y) = (i as u32 % w, i as u32 / w);
             out.insert((x / EDGE, y / EDGE));
@@ -622,8 +628,10 @@ fn check(site: Site, fixture: &Fixture, boxes: &[CBox], answer: Answer, what: &s
     };
     for (i, (pa, pb)) in after_bytes
         .as_raw()
-        .chunks_exact(4)
-        .zip(before_bytes.as_raw().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(before_bytes.as_raw().as_chunks::<4>().0)
         .enumerate()
     {
         if pa != pb {

@@ -646,7 +646,7 @@ fn stamp(overlay: &mut [u8], width: u32, i: usize, value: [u8; 4]) {
     let x0 = 100 + 512 * i;
     for y in 100..400 {
         let at = (y * width as usize + x0) * 4;
-        for pixel in overlay[at..at + 300 * 4].chunks_exact_mut(4) {
+        for pixel in overlay[at..at + 300 * 4].as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&value);
         }
     }
@@ -815,7 +815,9 @@ fn views() {
     for (plane, (width, height)) in [("rgba16_24mp", small), ("rgba16_48mp", large)] {
         let source: Vec<[u16; 4]> = phase4_corpus::image(width, height)
             .into_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
             .collect();
         let tiles = TilePlane::from_contiguous(width, height, &source, None).expect("tiled");
@@ -882,7 +884,13 @@ fn rect_writers((width, height): (u32, u32)) {
     let image = phase4_corpus::image(width, height);
     // The base's red plane, inverted inside the 300×300 box (255 is odd, so
     // every inverted byte differs).
-    let mut red: Vec<u8> = image.as_raw().chunks_exact(4).map(|p| p[0]).collect();
+    let mut red: Vec<u8> = image
+        .as_raw()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .collect();
     for y in 100..400 {
         for x in 100..400 {
             let at = y * width as usize + x;
@@ -1221,7 +1229,9 @@ fn stamp16(coverage: &mut [u16], width: u32, i: usize, value: u16) {
 fn typed_base((width, height): (u32, u32)) -> *mut PrecisionDocument {
     let samples: Vec<[u16; 4]> = phase4_corpus::image(width, height)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     let image = PrecisionImage::from_rgba16(width, height, samples, IccProfile::srgb(), None)
@@ -1828,7 +1838,9 @@ fn typed_consumers() {
     let (width, height) = size;
     let samples: Vec<[u16; 4]> = phase4_corpus::image(width, height)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     let image = PrecisionImage::from_rgba16(width, height, samples, IccProfile::srgb(), None)
@@ -2041,7 +2053,9 @@ fn unseeded<T>(
 fn u16_corpus_document((width, height): (u32, u32)) -> *mut PrecisionDocument {
     let samples: Vec<[u16; 4]> = phase4_corpus::image(width, height)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     let image = PrecisionImage::from_rgba16(width, height, samples, IccProfile::srgb(), None)
@@ -2304,7 +2318,9 @@ fn plates_document((width, height): (u32, u32)) -> PrecisionDocument {
     let wide = |w: u32, h: u32| -> PrecisionImage {
         let samples: Vec<[u16; 4]> = phase4_corpus::image(w, h)
             .into_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
             .collect();
         PrecisionImage::from_rgba16(w, h, samples, IccProfile::srgb(), None)
@@ -2821,7 +2837,9 @@ fn typed_clipboard() {
             let p3 = IccProfile::display_p3();
             let samples: Vec<[u16; 4]> = phase4_corpus::image(w, h)
                 .into_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
                 .collect();
             let image = PrecisionImage::from_rgba16(w, h, samples, p3.clone(), None)
@@ -2874,7 +2892,9 @@ fn copy_split() {
     let (width, height) = FLOAT_DIMENSIONS;
     let source: Vec<[u16; 4]> = phase4_corpus::image(width, height)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect();
     let image =
@@ -3611,7 +3631,9 @@ fn main() {
         let size = (width, height);
         let source: Vec<[u8; 4]> = phase4_corpus::image(width, height)
             .into_raw()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect();
 
@@ -3775,7 +3797,9 @@ fn typed_whole_readers() {
         |(w, h)| {
             let samples: Vec<[u16; 4]> = phase4_corpus::image(w, h)
                 .into_raw()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
                 .collect();
             let foreground = PrecisionImage::from_rgba16(w, h, samples, IccProfile::srgb(), None)
@@ -3898,7 +3922,9 @@ fn typed_whole_readers() {
 fn raw_corpus_document((w, h): (u32, u32), invert: bool) -> PrecisionDocument {
     let samples: Vec<[u16; 4]> = phase4_corpus::image(w, h)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let v = [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257);
             if invert {
@@ -4137,7 +4163,9 @@ fn typed_raw_develop() {
 fn raw_intake_samples((w, h): (u32, u32)) -> Vec<[u16; 4]> {
     phase4_corpus::image(w, h)
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]].map(|v| u16::from(v) * 257))
         .collect()
 }

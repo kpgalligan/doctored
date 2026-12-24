@@ -188,7 +188,7 @@ pub(crate) fn plan(
     let footprint = footprint(dimensions, dabs);
     let mut work = footprint.map_or(0, area);
     let mut largest = 0;
-    for d in dabs.chunks_exact(4) {
+    for d in dabs.as_chunks::<4>().0 {
         if d[2] == 0. || d[3] == 0. {
             continue;
         }
@@ -268,7 +268,7 @@ pub(crate) fn field(
     let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
     let mut once: Option<[u16; 4]> = None;
     let count = (dabs.len() / 4).max(1);
-    for (di, d) in dabs.chunks_exact(4).enumerate() {
+    for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
         job.check()?;
         if d[2] == 0. || d[3] == 0. {
             continue;

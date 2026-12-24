@@ -107,7 +107,9 @@ fn edit16(d: &PrecisionDocument, op: &str, params: Value, coverage: &[u16]) -> V
 }
 fn widen(pixels: &[u8]) -> Vec<[u16; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect()
 }
@@ -363,7 +365,7 @@ fn radial_draft_is_deterministic_jittered_and_unbiased() {
         .collect();
     let mean = |out: &[u8]| {
         let mut sums = [0.0; 3];
-        for p in out.chunks_exact(4) {
+        for p in out.as_chunks::<4>().0 {
             for c in 0..3 {
                 sums[c] += f64::from(p[c]);
             }
@@ -399,9 +401,11 @@ fn radial_alpha_law_transparent_stays_transparent_opaque_stays_opaque() {
     let (w, h) = (9_u32, 7_u32);
     let clear = vec![0_u8; (w * h * 4) as usize];
     let out = filter(w, h, &clear, "radial_blur", json!({"amount":50}));
-    assert!(out.chunks_exact(4).all(|p| p[3] == 0));
+    assert!(out.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
     let opaque: Vec<u8> = plate(w, h)
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| [p[0], p[1], p[2], 255])
         .collect();
     let out = filter(
@@ -411,7 +415,7 @@ fn radial_alpha_law_transparent_stays_transparent_opaque_stays_opaque() {
         "radial_blur",
         json!({"amount":50,"method":"zoom"}),
     );
-    assert!(out.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(out.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
 
 // ---- Offset -------------------------------------------------------------
@@ -637,7 +641,7 @@ fn clouds_are_seeded_deterministic_in_range_and_high_contrast_spreads() {
         "replayed seed"
     );
     let (fg, bg) = ([0x20, 0x40, 0x60], [0xe0, 0xc0, 0xa0]);
-    for p in a.chunks_exact(4) {
+    for p in a.as_chunks::<4>().0 {
         assert_eq!(p[3], 255, "clouds are opaque");
         for c in 0..3 {
             let (lo, hi) = (fg[c].min(bg[c]), fg[c].max(bg[c]));
@@ -645,7 +649,12 @@ fn clouds_are_seeded_deterministic_in_range_and_high_contrast_spreads() {
         }
     }
     let spread = |out: &[u8]| {
-        let values: Vec<f64> = out.chunks_exact(4).map(|p| f64::from(p[0])).collect();
+        let values: Vec<f64> = out
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| f64::from(p[0]))
+            .collect();
         let mean = values.iter().sum::<f64>() / values.len() as f64;
         (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
     };
@@ -660,8 +669,8 @@ fn clouds_are_seeded_deterministic_in_range_and_high_contrast_spreads() {
     );
     // Clouds use the whole range at the default colours.
     let grey = clouds(w, h, &src, json!({"seed":3}));
-    let lo = grey.chunks_exact(4).map(|p| p[0]).min().unwrap();
-    let hi = grey.chunks_exact(4).map(|p| p[0]).max().unwrap();
+    let lo = grey.as_chunks::<4>().0.iter().map(|p| p[0]).min().unwrap();
+    let hi = grey.as_chunks::<4>().0.iter().map(|p| p[0]).max().unwrap();
     assert!(lo < 64 && hi > 192, "range {lo}..{hi}");
 }
 

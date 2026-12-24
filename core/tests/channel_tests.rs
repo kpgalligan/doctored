@@ -341,7 +341,7 @@ fn composite_and_image_planes_read_the_expected_values() {
     let gray = unsafe { dr_image_plane_image(flat, PLANE_GREEN, 0) };
     assert!(!gray.is_null());
     assert_eq!(img_dims(gray), (9, 5));
-    for px in img_pixels(gray).chunks_exact(4) {
+    for px in img_pixels(gray).as_chunks::<4>().0 {
         assert_eq!([px[1], px[2], px[3]], [px[0], px[0], 255]);
         assert_eq!(px[0], color[1]);
     }
@@ -399,7 +399,7 @@ fn a_plane_thumbnail_equals_the_full_plane_image_resampled() {
         img_pixels(resized),
         "downsampling the plane and downsampling its grayscale image agree"
     );
-    for px in img_pixels(thumb).chunks_exact(4) {
+    for px in img_pixels(thumb).as_chunks::<4>().0 {
         assert_eq!(
             [px[1], px[2], px[3]],
             [px[0], px[0], 255],
@@ -467,7 +467,7 @@ fn a_big_plane_thumbnail_agrees_with_the_full_kernel() {
         worst <= 2,
         "the two-step thumbnail drifts {worst}/255 from the single kernel pass"
     );
-    for px in img_pixels(thumb).chunks_exact(4) {
+    for px in img_pixels(thumb).as_chunks::<4>().0 {
         assert_eq!(
             [px[1], px[2], px[3]],
             [px[0], px[0], 255],
@@ -479,7 +479,7 @@ fn a_big_plane_thumbnail_agrees_with_the_full_kernel() {
     // its samples by anything but its own area would move the constant.
     let flat = unsafe { dr_doc_channel_image(doc, 1, 11) };
     assert!(!flat.is_null());
-    for px in img_pixels(flat).chunks_exact(4) {
+    for px in img_pixels(flat).as_chunks::<4>().0 {
         assert_eq!(px[0], 200, "a constant plane thumbnails to that constant");
     }
 
@@ -497,7 +497,7 @@ fn a_big_plane_thumbnail_agrees_with_the_full_kernel() {
     let grid_thumb = unsafe { dr_doc_channel_image(grid_doc, 0, 11) };
     assert!(!grid_thumb.is_null());
     assert_eq!(img_dims(grid_thumb), (11, 7));
-    for px in img_pixels(grid_thumb).chunks_exact(4) {
+    for px in img_pixels(grid_thumb).as_chunks::<4>().0 {
         assert_eq!(px[0], 16, "every box averages what it covers");
     }
 

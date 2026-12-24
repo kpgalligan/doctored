@@ -343,7 +343,7 @@ fn adjust_semantics() {
     let bright = unsafe { dr_image_adjust(img, 1.0, 0.0, 0.0) };
     let bp = pixels(bright);
     let src = pattern.as_raw();
-    for (i, chunk) in bp.chunks_exact(4).enumerate() {
+    for (i, chunk) in bp.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(&chunk[..3], &[255, 255, 255], "pixel {i} not white");
         assert_eq!(chunk[3], src[i * 4 + 3], "pixel {i} alpha changed");
     }
@@ -352,7 +352,7 @@ fn adjust_semantics() {
     // contrast = -1 -> flat mid gray (128 +/- 1), alpha unchanged.
     let flat = unsafe { dr_image_adjust(img, 0.0, -1.0, 0.0) };
     let fp = pixels(flat);
-    for (i, chunk) in fp.chunks_exact(4).enumerate() {
+    for (i, chunk) in fp.as_chunks::<4>().0.iter().enumerate() {
         for &c in &chunk[..3] {
             assert!(
                 (127..=129).contains(&c),
@@ -366,7 +366,7 @@ fn adjust_semantics() {
     // saturation = -1 -> all channels equal (grayscale).
     let desat = unsafe { dr_image_adjust(img, 0.0, 0.0, -1.0) };
     let dp = pixels(desat);
-    for chunk in dp.chunks_exact(4) {
+    for chunk in dp.as_chunks::<4>().0 {
         assert_eq!(chunk[0], chunk[1]);
         assert_eq!(chunk[1], chunk[2]);
     }
@@ -392,7 +392,7 @@ fn filters_grayscale_invert_sepia_blur_sharpen() {
     // Grayscale: dims preserved, r == g == b, alpha untouched.
     let gray = unsafe { dr_image_grayscale(img) };
     assert_eq!(dims(gray), (64, 48));
-    for (i, chunk) in pixels(gray).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(gray).as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(chunk[0], chunk[1]);
         assert_eq!(chunk[1], chunk[2]);
         assert_eq!(chunk[3], src[i * 4 + 3]);
@@ -404,7 +404,7 @@ fn filters_grayscale_invert_sepia_blur_sharpen() {
     // latent RGB under zero alpha.
     let inv = unsafe { dr_image_invert(img) };
     assert_eq!(dims(inv), (64, 48));
-    for (i, chunk) in pixels(inv).chunks_exact(4).enumerate() {
+    for (i, chunk) in pixels(inv).as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(chunk[0], 255 - src[i * 4]);
         assert_eq!(chunk[1], 255 - src[i * 4 + 1]);
         assert_eq!(chunk[2], 255 - src[i * 4 + 2]);
@@ -1260,7 +1260,7 @@ fn painting_layer_opaque_overlay_replaces_everything() {
         COMPOSITE_OVER,
         1.0,
     );
-    for (i, chunk) in out.chunks_exact(4).enumerate() {
+    for (i, chunk) in out.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(chunk, &[255, 0, 0, 255], "pixel {i} not opaque red");
     }
 }
@@ -1272,7 +1272,7 @@ fn painting_layer_half_red_over_white() {
     // Premultiplied half-transparent red.
     let overlay = solid_overlay(16, 12, [128, 0, 0, 128]);
     let out = painted_ok(&dir, &white, &overlay, 16, 12, COMPOSITE_OVER, 1.0);
-    for (i, chunk) in out.chunks_exact(4).enumerate() {
+    for (i, chunk) in out.as_chunks::<4>().0.iter().enumerate() {
         let expect = [255i32, 127, 127, 255];
         for (c, (&got, want)) in chunk.iter().zip(expect).enumerate() {
             assert!(
@@ -1382,7 +1382,7 @@ fn painting_layer_erase_semantics() {
     // Opaque overlay erases all alpha; color bytes unchanged.
     let full = solid_overlay(64, 48, [77, 200, 13, 255]);
     let erased = painted_ok(&dir, &pattern, &full, 64, 48, COMPOSITE_ERASE, 1.0);
-    for (i, chunk) in erased.chunks_exact(4).enumerate() {
+    for (i, chunk) in erased.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
             &chunk[..3],
             &src[i * 4..i * 4 + 3],
@@ -1394,7 +1394,7 @@ fn painting_layer_erase_semantics() {
     // Alpha-128 overlay (any color) halves destination alpha; color unchanged.
     let half = solid_overlay(64, 48, [64, 32, 128, 128]);
     let halved = painted_ok(&dir, &pattern, &half, 64, 48, COMPOSITE_ERASE, 1.0);
-    for (i, chunk) in halved.chunks_exact(4).enumerate() {
+    for (i, chunk) in halved.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
             &chunk[..3],
             &src[i * 4..i * 4 + 3],
@@ -1457,7 +1457,7 @@ fn painting_layer_over_transparent_destination_unpremultiplies() {
     let clear = RgbaImage::from_pixel(16, 12, Rgba([9, 200, 33, 0]));
     let overlay = solid_overlay(16, 12, [30, 200, 90, 255]);
     let out = painted_ok(&dir, &clear, &overlay, 16, 12, COMPOSITE_OVER, 1.0);
-    for (i, chunk) in out.chunks_exact(4).enumerate() {
+    for (i, chunk) in out.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
             chunk,
             &[30, 200, 90, 255],

@@ -56,7 +56,7 @@ fn dab(i: usize) -> (u32, u32, u32, u32) {
 fn stamp(overlay: &mut [u8], canvas_w: u32, (x, y, w, h): (u32, u32, u32, u32), value: [u8; 4]) {
     for row in y..y + h {
         let at = (row as usize * canvas_w as usize + x as usize) * 4;
-        for pixel in overlay[at..at + w as usize * 4].chunks_exact_mut(4) {
+        for pixel in overlay[at..at + w as usize * 4].as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&value);
         }
     }
@@ -88,7 +88,12 @@ fn stored_mask(doc: *const DrDocument, idx: usize) -> ((u32, u32), (i32, i32), V
     let image = unsafe { dr_doc_layer_mask_storage_image(doc, idx, &mut ox, &mut oy) };
     assert!(!image.is_null(), "a stored mask");
     let dims = img_dims(image);
-    let gray = img_pixels(image).chunks_exact(4).map(|p| p[0]).collect();
+    let gray = img_pixels(image)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .collect();
     unsafe { dr_image_free(image) };
     (dims, (ox, oy), gray)
 }

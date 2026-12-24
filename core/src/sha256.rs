@@ -73,11 +73,10 @@ impl Sha256 {
             compress(&mut self.state, &block);
             self.filled = 0;
         }
-        let mut blocks = data.chunks_exact(64);
-        for block in &mut blocks {
+        let (blocks, rest) = data.as_chunks::<64>();
+        for block in blocks {
             compress(&mut self.state, block);
         }
-        let rest = blocks.remainder();
         self.block[..rest.len()].copy_from_slice(rest);
         self.filled = rest.len();
     }
@@ -100,7 +99,7 @@ impl Sha256 {
         self.update(&tail[..pad + 8]);
         self.length = length;
         let mut out = [0_u8; 32];
-        for (slot, word) in out.chunks_exact_mut(4).zip(self.state) {
+        for (slot, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
             slot.copy_from_slice(&word.to_be_bytes());
         }
         out
@@ -117,7 +116,7 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
 /// One 64-byte block into `state` (FIPS 180-4, 6.2.2).
 fn compress(state: &mut [u32; 8], block: &[u8]) {
     let mut w = [0_u32; 64];
-    for (slot, word) in w.iter_mut().zip(block.chunks_exact(4)) {
+    for (slot, word) in w.iter_mut().zip(block.as_chunks::<4>().0) {
         *slot = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
     }
     for i in 16..64 {

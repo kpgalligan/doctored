@@ -104,7 +104,7 @@ pub(crate) fn decode(bytes: &[u8], canvas: (u32, u32)) -> Result<Decoded, String
     let mut pending = 0usize;
     let mut inverted = false;
     let mut operations: Vec<i16> = Vec::new();
-    for record in bytes.chunks_exact(RECORD) {
+    for record in bytes.as_chunks::<RECORD>().0 {
         let selector = word(record, 0);
         match selector {
             0 | 3 => {

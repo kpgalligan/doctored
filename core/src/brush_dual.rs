@@ -233,7 +233,7 @@ impl DualBrush {
         ];
         let mut dabs = Vec::with_capacity(DAB_LEN * self.max_dabs());
         self.scatter.dabs(index, &sample, &mut dabs)?;
-        for d in dabs.chunks_exact(DAB_LEN) {
+        for d in dabs.as_chunks::<DAB_LEN>().0 {
             out.extend_from_slice(&d[..4]);
         }
         Some(())

@@ -129,7 +129,9 @@ fn filter16(
 
 fn widen(pixels: &[u8]) -> Vec<[u16; 4]> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect()
 }

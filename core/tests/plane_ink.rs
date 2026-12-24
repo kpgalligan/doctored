@@ -192,7 +192,7 @@ fn an_8_bit_plane_write_is_not_weighted_by_alpha() {
     let selection = [255u8, 255, 255, 128];
     let out = unsafe { dr_doc_apply_layer_plane(&doc, 0, 0, result, selection.as_ptr(), 4, 1) };
     assert!(!out.is_null());
-    for (i, actual) in layer_pixels(out, 0).chunks_exact(4).enumerate() {
+    for (i, actual) in layer_pixels(out, 0).as_chunks::<4>().0.iter().enumerate() {
         let t = f64::from(selection[i]) / 255.0;
         let want = f64::from(before[i][0]) + (f64::from(gray) - f64::from(before[i][0])) * t;
         assert!(

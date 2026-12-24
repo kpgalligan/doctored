@@ -850,7 +850,9 @@ fn decoded16(bytes: &[u8], format: PrecisionFormat) -> Vec<u16> {
             assert_eq!(decoder.color_type(), image::ColorType::Rgba16);
             let mut raw = vec![0; decoder.total_bytes() as usize];
             decoder.read_image(&mut raw).unwrap();
-            raw.chunks_exact(2)
+            raw.as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u16::from_ne_bytes([p[0], p[1]]))
                 .collect()
         }

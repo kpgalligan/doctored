@@ -386,7 +386,7 @@ impl ScalarEdit {
                 + canvas * crate::cmyk_adjust_layer::DISPLAY_BYTES_PER_PIXEL;
         }
         Ok(
-            json!({"retained_bytes":doc.retained_bytes(),"scratch_bytes":scratch,"input_samples":input,"payload_samples":payload,"selection_samples":input-payload,"width":w,"height":h,"x":offset.0,"y":offset.1,"input_width":cw,"input_height":ch,"input_planes":if canvas>0{input/canvas}else{0}}),
+            json!({"retained_bytes":doc.retained_bytes(),"scratch_bytes":scratch,"input_samples":input,"payload_samples":payload,"selection_samples":input-payload,"width":w,"height":h,"x":offset.0,"y":offset.1,"input_width":cw,"input_height":ch,"input_planes":input.checked_div(canvas).unwrap_or(0)}),
         )
     }
     /// Refuses a mask Invert whose grown plane (`geometry`) the mask model

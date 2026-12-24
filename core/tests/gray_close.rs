@@ -413,7 +413,9 @@ fn export_layer_png(doc: *const PrecisionDocument) -> (png::ColorType, png::BitD
     let mut buffer = vec![0u8; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buffer).unwrap();
     let samples = buffer[..info.buffer_size()]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| u16::from_be_bytes([b[0], b[1]]))
         .collect();
     (info.color_type, info.bit_depth, samples)
@@ -431,8 +433,18 @@ fn a_layer_export_keeps_one_channel_equal_to_the_twin_red() {
         (ours_depth, theirs_depth),
         (png::BitDepth::Sixteen, png::BitDepth::Sixteen)
     );
-    let gray_alpha: Vec<[u16; 2]> = ours.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-    let red_alpha: Vec<[u16; 2]> = theirs.chunks_exact(4).map(|p| [p[0], p[3]]).collect();
+    let gray_alpha: Vec<[u16; 2]> = ours
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[1]])
+        .collect();
+    let red_alpha: Vec<[u16; 2]> = theirs
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[3]])
+        .collect();
     assert_eq!(gray_alpha, red_alpha);
     free(rgb);
     free(gray);

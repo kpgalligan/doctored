@@ -211,7 +211,7 @@ fn resource_body(bytes: &[u8], id: u16) -> Option<Vec<u8>> {
 /// unrestricted default.
 fn expected_ranges() -> Vec<u8> {
     let mut ranges = [0u8; 40];
-    for slot in ranges.chunks_exact_mut(4) {
+    for slot in ranges.as_chunks_mut::<4>().0 {
         slot.copy_from_slice(&[0, 0, 255, 255]);
     }
     ranges[8..12].copy_from_slice(&[0, 64, 192, 255]);

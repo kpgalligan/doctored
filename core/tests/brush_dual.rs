@@ -299,7 +299,7 @@ fn oracle_field(
     factor: &dyn Fn(i64, i64) -> f64,
 ) -> Vec<f64> {
     let mut field = vec![0_f64; (W * H) as usize];
-    for (i, dab) in dabs.chunks_exact(4).enumerate() {
+    for (i, dab) in dabs.as_chunks::<4>().0.iter().enumerate() {
         let (angle, roundness) = shapes.map_or((0., 1.), |s| (s[2 * i], s[2 * i + 1]));
         for y in 0..H {
             for x in 0..W {

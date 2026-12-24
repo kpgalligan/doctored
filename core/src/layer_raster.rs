@@ -598,7 +598,12 @@ impl LayerRaster {
             job.check()?;
             let start = row * stride + x as usize * 4;
             let line = &raw[start..start + w as usize * 4];
-            out.extend(line.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]));
+            out.extend(
+                line.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1], p[2], p[3]]),
+            );
         }
         Ok(Some(out))
     }

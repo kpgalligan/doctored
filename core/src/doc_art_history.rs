@@ -83,7 +83,7 @@ pub(crate) fn reach_rect(
 ) -> Option<(i64, i64, i64, i64)> {
     let margin = reach(request, dabs);
     let mut bounds: Option<[f64; 4]> = None;
-    for d in dabs.chunks_exact(4) {
+    for d in dabs.as_chunks::<4>().0 {
         let b = bounds.get_or_insert([d[0], d[1], d[0], d[1]]);
         *b = [
             b[0].min(d[0]),

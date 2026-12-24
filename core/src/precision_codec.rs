@@ -516,7 +516,7 @@ pub(crate) fn decode_with_context(
             settle(job, read)?;
             job.report(0.75, 1)?;
             let mut samples = reserved_vec(raw.len() / 2)?;
-            for (i, b) in raw.chunks_exact(2).enumerate() {
+            for (i, b) in raw.as_chunks::<2>().0.iter().enumerate() {
                 job.every(i)?;
                 samples.push(u16::from_ne_bytes([b[0], b[1]]));
             }

@@ -105,7 +105,9 @@ fn region(doc: &DrDocument, (x, y, w, h): (u32, u32, u32, u32), d: u32) -> (u32,
 fn samples(image: &RgbaImage) -> Vec<[u8; 4]> {
     image
         .as_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect()
 }

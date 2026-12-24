@@ -503,7 +503,9 @@ fn rank_and_denoise_calibration_probe() {
     let rate = r39 / gaussian_reference::R39_PER_R16;
     println!("r16-unit rate {rate:.4e} units/s");
     let codes: Vec<[u16; 4]> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [0, 1, 2, 3].map(|c| u16::from(p[c]) * 257))
         .collect();
     // r8 is timed on the plate's first 1500 rows: at 3000×2000 the current

@@ -76,7 +76,9 @@ pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<IndexedPolicy, String> {
     }
     let palette: Vec<[u8; 3]> = reader
         .take(count * 3)?
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| [c[0], c[1], c[2]])
         .collect();
     let transparent = match reader.u16()? as i16 {

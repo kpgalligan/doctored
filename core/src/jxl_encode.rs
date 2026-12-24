@@ -34,11 +34,13 @@ pub(crate) fn encode_rgba8(pixels: &RgbaImage) -> Result<Vec<u8>, String> {
         return Err(TOO_SMALL.into());
     }
     let raw = pixels.as_raw();
-    let opaque = raw.chunks_exact(4).all(|pixel| pixel[3] == 255);
+    let opaque = raw.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
     let rgb: Vec<u8>;
     let (data, colorspace): (&[u8], ColorSpace) = if opaque {
         rgb = raw
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
             .collect();
         (&rgb, ColorSpace::RGB)

@@ -106,9 +106,9 @@ fn a_large_hole_in_a_flat_field_comes_back_exact() {
     });
     let broken = punch(&doc, &mask, [255, 0, 255]);
     let bytes = large_fill(&broken, &mask, (w, h), 11);
-    for (i, px) in bytes.chunks_exact(4).enumerate() {
+    for (i, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(
-            px,
+            *px,
             [field[0], field[1], field[2], 255],
             "pixel ({}, {})",
             i as u32 % w,

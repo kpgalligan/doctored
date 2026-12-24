@@ -414,7 +414,7 @@ fn alpha_is_never_touched_and_transparent_garbage_survives() {
     let out = applied(&doc, 0, &full, (8, 8), 1.0, 1, false);
     let after_image = out.layers[0].pixels.contiguous_image();
     let after = after_image.as_raw();
-    for (i, px) in img.as_raw().chunks_exact(4).enumerate() {
+    for (i, px) in img.as_raw().as_chunks::<4>().0.iter().enumerate() {
         let j = i * 4;
         assert_eq!(after[j + 3], px[3], "pixel {i}: alpha byte untouched");
         if px[3] == 0 {

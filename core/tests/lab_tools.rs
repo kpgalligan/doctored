@@ -432,7 +432,7 @@ fn art_history_on_equal_codes_equals_the_byte_master() {
     let before = codes(current, 0);
     let master = byte_art(bytes_of(&before), bytes_of(&codes(source, 0)), &request);
     let mut changed = 0;
-    for (i, (p, q)) in painted.iter().zip(master.chunks_exact(4)).enumerate() {
+    for (i, (p, q)) in painted.iter().zip(master.as_chunks::<4>().0).enumerate() {
         changed += usize::from(*p != before[i]);
         for c in 0..4 {
             let got = f64::from(p[c]) / 257.0;
@@ -484,7 +484,7 @@ fn art_history_strokes_follow_lightness() {
         &request,
     );
     let mut changed = 0;
-    for (i, (p, q)) in painted.iter().zip(master.chunks_exact(4)).enumerate() {
+    for (i, (p, q)) in painted.iter().zip(master.as_chunks::<4>().0).enumerate() {
         changed += usize::from(*p != before[i]);
         let got = f64::from(p[0]) / 257.0;
         assert!(

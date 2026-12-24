@@ -224,7 +224,7 @@ fn scan(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Located> 
     let (mut format, mut ink_set) = (None, None);
     let (mut resources, mut icc, mut block) = (None, None, None);
     let (mut strip_at, mut strip_len, mut x_at, mut y_at) = (None, None, None, None);
-    for entry in entries.chunks_exact(12) {
+    for entry in entries.as_chunks::<12>().0 {
         let (tag, kind) = (order.u16(entry), order.u16(&entry[2..]));
         let count = u64::from(order.u32(&entry[4..]));
         let value = [entry[8], entry[9], entry[10], entry[11]];
@@ -269,7 +269,14 @@ fn scan(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Located> 
         } else {
             read(u64::from(order.u32(&value)), count as usize * 2)?
         };
-        Some(bytes.chunks_exact(2).map(|pair| order.u16(pair)).collect())
+        Some(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| order.u16(pair))
+                .collect(),
+        )
     };
     let samples = samples?;
     let bits = shorts(bits?)?;

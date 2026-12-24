@@ -99,7 +99,7 @@ fn psd(
 
 fn matted(rgba: &[u8], gray: bool) -> Vec<Vec<u8>> {
     let mut channels = vec![Vec::new(); if gray { 2 } else { 4 }];
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         let a = u32::from(pixel[3]);
         for c in 0..channels.len() - 1 {
             // Exact GIMP exporter rule, applied only by this fixture writer.
@@ -304,7 +304,12 @@ fn exhaustive_alpha_color_pairs_keep_exact_inverse_and_bounded_opaque_backdrop_a
     let expected = inverse(&planes, false);
     let mut weighted_max = 0f64;
     let mut backdrop_max = 0f64;
-    for (source, decoded) in rgba.chunks_exact(4).zip(expected.chunks_exact(4)) {
+    for (source, decoded) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0)
+    {
         assert_eq!(source[3], decoded[3]);
         for c in 0..3 {
             let alpha = f64::from(source[3]) / 255.;

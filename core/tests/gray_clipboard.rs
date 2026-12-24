@@ -547,7 +547,7 @@ fn the_pasteboard_tiff_is_one_gray_channel_and_reads_back_exactly() {
     };
     let source = layer16(gray8, 0);
     assert_eq!(values.len(), source.len() * 2);
-    for (p, s) in values.chunks_exact(2).zip(&source) {
+    for (p, s) in values.as_chunks::<2>().0.iter().zip(&source) {
         assert_eq!(
             [u32::from(p[0]), u32::from(p[1])],
             [s[0], s[3]].map(|v| (u32::from(v) + 128) / 257)

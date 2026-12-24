@@ -146,11 +146,18 @@ fn table(params: &Value) -> Vec<[f32; 3]> {
     assert_eq!(params["size"], SIZE, "{params}");
     let bytes = b64_decode(params["table"].as_str().expect("table"));
     let floats: Vec<f32> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
     assert_eq!(floats.len(), SIZE * SIZE * SIZE * 3);
-    floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    floats
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| [c[0], c[1], c[2]])
+        .collect()
 }
 
 fn at(k: usize) -> f64 {
