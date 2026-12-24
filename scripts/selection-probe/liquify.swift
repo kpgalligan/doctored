@@ -58,8 +58,14 @@ private func liquifyPixel(_ bytes: [UInt8], _ x: Int, _ y: Int) -> [UInt8] {
     return Array(bytes[offset..<offset + 4])
 }
 
-/// The canvas view as it draws itself: the probe's own view, drawn into a bitmap.
+/// The canvas view as it draws itself: the probe's own view, drawn into a bitmap, its window in sRGB.
+/// `cacheDisplay` draws through the window's backing store, which is in the screen's colour space,
+/// so the composite and its clipping would follow the display's profile (an external monitor
+/// turned the sRGB fixture's red into 1.0, 0.149, 0.0); an sRGB window makes them the same on every Mac.
 private func liquifySnapshot(_ view: NSView) throws -> NSBitmapImageRep {
+    if let window = view.window, window.colorSpace != .sRGB {
+        window.colorSpace = .sRGB
+    }
     guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
         throw ProbeFailure(description: "Liquify canvas snapshot")
     }
@@ -201,8 +207,20 @@ private func verifyLiquify(deep: Bool) throws {
     let dressed = try liquifySnapshot(second.canvasView)
     let frozen = try liquifyDrawn(dressed, 50, 40), free = try liquifyDrawn(dressed, 50, 130)
     let line = try liquifyDrawn(dressed, 16, 150)
-    try require(frozen.g > bare.g + 0.08 && free.g < bare.g + 0.04,
-                "\(depth): the freeze tint covers the painted disc only: \(bare) \(frozen) \(free)")
+    // The view fills the frozen area with DS.coral at 0.4 over the picture, so each channel in which
+    // the picture and coral differ moves about 40% of the way to coral's; how AppKit composites on a
+    // given display bends the exact amount (an HDR monitor drew the fixture's sRGB red as 1.0, 0.149,
+    // 0.0 even into an sRGB window), so the check takes 20-60% and leaves the unfrozen area unchanged.
+    guard let coral = DS.coral.usingColorSpace(.sRGB) else {
+        throw ProbeFailure(description: "DS.coral in sRGB")
+    }
+    let channels = [(bare.r, frozen.r, free.r, coral.redComponent), (bare.g, frozen.g, free.g, coral.greenComponent),
+                    (bare.b, frozen.b, free.b, coral.blueComponent)]
+    let moved = channels.filter { abs($0.3 - $0.0) >= 0.1 }.map { 1 - abs($0.3 - $0.1) / abs($0.3 - $0.0) }
+    try require(!moved.isEmpty && moved.allSatisfy { (0.2...0.6).contains($0) }
+                && channels.allSatisfy { abs($0.2 - $0.0) <= 0.02 },
+                "\(depth): the freeze tint covers the painted disc only: bare \(bare), frozen \(frozen) "
+                + "(\(moved) of the way to coral), free \(free)")
     try require(column.r > column.g && line.g > line.r,
                 "\(depth): the mesh draws its lines over the picture: \(column) \(line)")
 
