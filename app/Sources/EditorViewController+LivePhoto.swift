@@ -32,11 +32,12 @@ extension EditorViewController {
     }()
 
     /// The picked file's still, as a new layer. Refuses a file that is not
-    /// half of a Live Photo or a movie: a lone photo is Place Embedded…'s.
+    /// half of a Live Photo or a movie: a lone photo is Place Embedded…'s. A
+    /// photo whose movie cannot be read places, with a notice naming the movie.
     private func placeLivePhoto(from url: URL) {
         guard let document else { return }
         do {
-            guard LivePhoto.locate(url) != nil else {
+            guard LivePhoto.locate(url) != nil || LivePhoto.leftOutMovie(beside: url) != nil else {
                 throw DoctoredCoreError(message: "Choose a movie, or either half of a Live Photo pair sharing one basename.")
             }
             let name = url.deletingPathExtension().lastPathComponent

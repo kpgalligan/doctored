@@ -381,7 +381,8 @@ enum StackLoad {
             do {
                 let source = try opened(probe.url, raw: raw)
                 let raster = try plainRaster(source.doc)
-                let disclosures = [source.profileRefusal].compactMap { $0 }
+                let disclosures = [source.profileRefusal, LivePhoto.leftOutMovie(beside: probe.url)]
+                    .compactMap { $0 }
                 // A file that decoded at another size than its header promised
                 // re-plans the stack on the real sizes, before the first layer
                 // is built on the plan's canvas; the running stack then takes

@@ -99,10 +99,11 @@ enum HostVideoDecoder {
             }
         }
         let orientation = try orientation(track.preferredTransform, width: width, height: height)
-        let fingerprint: Data
-        if let bytes = extensions["VerbatimSampleDescription"] as? Data, !bytes.isEmpty, bytes.count <= 64 * 1024 {
-            fingerprint = bytes
-        } else {
+        // CoreMedia keeps a QuickTime file's sample description under the first key and an ISO
+        // file's (.mp4, .m4v) sample entry under the second.
+        guard let fingerprint = ["VerbatimSampleDescription", "VerbatimISOSampleEntry"]
+            .lazy.compactMap({ extensions[$0] as? Data }).first,
+              !fingerprint.isEmpty, fingerprint.count <= 64 * 1024 else {
             throw HostSourceError.failure("The movie codec description is unavailable or exceeds its bounded size.")
         }
         return Probe(codec: codec, width: width, height: height, orientation: orientation,
@@ -309,16 +310,16 @@ enum HostVideoDecoder {
         }
     }
 
-    /// Placing, pairing or stacking an HDR movie's frame refuses: only an open reads one.
+    /// Placing or stacking an HDR movie's frame refuses: only an open reads one.
     static func hdrPlaceRefusal(_ signal: HDRSignal) -> String {
         "This movie is HDR (\(signal.kind == .pq ? "PQ" : "HLG")). Open it with File ▸ Open to get its "
             + "frame as a 32-bit float document; placing an HDR movie frame into a document is not supported."
     }
 
-    /// A Live Photo pair whose movie is HDR, opened or placed as a pair.
+    /// A frame asked of a Live Photo pair whose movie is HDR; the pair's still opens and places.
     static func hdrPairRefusal(_ signal: HDRSignal) -> String {
-        "This Live Photo's movie is HDR (\(signal.kind == .pq ? "PQ" : "HLG")): a Live Photo holding an "
-            + "HDR movie does not open or place yet, and opening either file opens the pair."
+        "This Live Photo's movie is HDR (\(signal.kind == .pq ? "PQ" : "HLG")), and its frames "
+            + "do not place. Its photo does: opening or placing either file uses the photo."
     }
 
     static let dolbyVision = "This movie is Dolby Vision, which does not open yet: its dynamic metadata "

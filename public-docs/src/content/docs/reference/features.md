@@ -2853,7 +2853,9 @@ The design record behind each area is in the repository's
   one basename, or a supported SDR H.264/HEVC/ProRes 4444 movie (an HLG or
   PQ HEVC movie opens as a 32-bit float document and does not place). Pairing uses the
   filename; it does not verify an Apple asset ID. A pair opens as its
-  original full-resolution still, a bare movie as its first frame. Layer >
+  original full-resolution still, a bare movie as its first frame. A photo
+  beside a movie Doctored cannot read opens or places on its own, and the
+  import report or a notice names the movie and why. Layer >
   Place Live Photo adds one to an existing document. Either way the frame
   lands as an ordinary raster layer, converted into the document's profile;
   the source files are not kept in the document.

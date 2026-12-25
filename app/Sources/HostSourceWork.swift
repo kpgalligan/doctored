@@ -15,9 +15,10 @@ struct PreparedHostSource {
 enum HostSourceWork {
     static func capture(_ input: HostSourceInput, selection: HostFrameSelection? = nil,
                         expected: [String]? = nil) throws -> PreparedHostSource {
-        // A pair holding an HDR movie refuses as a pair: opening either half
-        // opens the pair, so the bare movie's advice would not help.
-        if input.entries.count == 2, let movie = input.entries.first(where: { $0.role == "video" }),
+        // A frame of a pair's HDR movie refuses in the pair's own words: opening either half opens
+        // the still, so the bare movie's advice would not help. The still itself needs no movie.
+        if selection?.kind == "video", input.entries.count == 2,
+           let movie = input.entries.first(where: { $0.role == "video" }),
            let signal = try HostVideoDecoder.inspect(movie.url).hdr {
             throw HostSourceError.failure(HostVideoDecoder.hdrPairRefusal(signal))
         }
@@ -31,7 +32,10 @@ enum HostSourceWork {
             var chosen: RasterDocument?
             var selected = selection ?? (input.entries.contains(where: { $0.role == "still" }) ? .still : .video(HostMediaTime(0, 1)))
             var canvasWidth = 0, canvasHeight = 0
-            for (index, entry) in input.entries.enumerated() {
+            // A pair opened or placed as its still never decodes its movie, so a movie whose
+            // samples do not decode cannot refuse the photo.
+            for (index, entry) in input.entries.enumerated()
+            where entry.role == "still" || selected.kind == "video" {
                 let outcome = try control.withChildOperation(from: Double(index) / Double(input.entries.count),
                     to: Double(index + 1) / Double(input.entries.count)) { child -> (RasterDocument, HostMediaContract, HostFrameSelection?) in
                     if entry.role == "still" {
@@ -56,8 +60,9 @@ enum HostSourceWork {
                     sha256: snapshot.hashes[index], byte_length: UInt64(snapshot.bytes[index].count)))
             }
             guard let asset = chosen else { throw HostSourceError.failure("The requested still or movie resource does not exist.") }
-            let state = HostSourceState(kind: media.count == 2 ? "live_photo" : selected.kind,
-                pairing: media.count == 2 ? "basename" : "none", canvas_width: canvasWidth,
+            let paired = input.entries.count == 2
+            let state = HostSourceState(kind: paired ? "live_photo" : selected.kind,
+                pairing: paired ? "basename" : "none", canvas_width: canvasWidth,
                 canvas_height: canvasHeight, media: media, selection: selected)
             return PreparedHostSource(asset: asset, descriptor: HostSourceDescriptor(state: state, resources: resources), snapshot: snapshot)
         }
@@ -111,9 +116,6 @@ enum HostSourceWork {
         let input = try HostSourceInput(url: url)
         let prepared = try self.capture(input, selection: selection, expected: expected)
         try capture.requireCurrent(document)
-        if let expected, expected != prepared.descriptor.resources.map(\.sha256) {
-            throw HostSourceError.failure("The source bytes differ from this recorded action. No image was placed.")
-        }
         let id = UUID().uuidString
         // The slot the new layer lands at — the CORE's rule, carried in the
         // request as the `anchor`/`position` pair. The rasterization below is
@@ -129,7 +131,8 @@ enum HostSourceWork {
         let landed = try RetainedImageWork.edit(in: document, source: capture.source,
             steps: [(asset: prepared.asset, request: place), (asset: nil, request: rasterize)],
             title: LinkedImageWork.placeTitle(storage), record: record, landing: landing)
-        return landed ? prepared.descriptor.disclosures : []
+        guard landed else { return [] }
+        return prepared.descriptor.disclosures + [LivePhoto.leftOutMovie(beside: url)].compactMap { $0 }
     }
 
     static func fit(_ state: HostSourceState, width: Int, height: Int) -> CGAffineTransform {

@@ -17,8 +17,13 @@ Cases: SDR HEVC (`hvc1` 8-bit and Main10) opens at its depth and places as a
 layer through place_image and add_live_photo_layer (one undo step, undone);
 HLG and PQ HEVC Main10 open as 32-bit float documents with an `hdr_open`
 record; the refusals (`hev1`, 4:2:2 HEVC, an 8-bit PQ-tagged H.264,
-`hdr_photo` "sdr" on an HLG movie, placing an HLG or PQ movie, a Live Photo
-pair whose movie is HLG) answer their sentences in-band.
+`hdr_photo` "sdr" on an HLG movie, placing an HLG or PQ movie, a frame of a
+Live Photo pair whose movie is HLG) answer their sentences in-band. Either
+half of that pair opens as its photo, which also places. The same streams in
+`.mp4` and `.m4v` open and place as the `.mov` ones do. A photo beside a
+movie the app cannot read (too long, `hev1`, not a movie, or cut short after
+its header) opens as it does alone and places with a disclosure naming that
+movie, while opening the movie itself still refuses.
 
 Launches its own instance (the root CLAUDE.md's recipe, plus Preserve
 Embedded Profiles so an 8-bit frame keeps its decoded numbers) and never
@@ -105,6 +110,62 @@ def author(folder):
         subprocess.run(command, check=True)
         out[name] = path
     return out
+
+
+# name: (the .mov whose stream it copies, container extension)
+REWRAPS = {
+    'avc8-mp4': ('h264-sdr8', 'mp4'),
+    'avc8-m4v': ('h264-sdr8', 'm4v'),
+    'hevc8-mp4': ('hevc8-hvc1', 'mp4'),
+    'hevc10-sdr-mp4': ('hevc10-sdr', 'mp4'),
+    'hevc10-hlg-mp4': ('hevc10-hlg', 'mp4'),
+}
+
+
+def rewrap(folder, movies):
+    """The streams of REWRAPS copied into ISO containers; name → path."""
+    out = {}
+    for name, (source, extension) in REWRAPS.items():
+        out[name] = folder / f'{name}.{extension}'
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(movies[source]), '-c', 'copy',
+                        '-tag:v', MOVIES[source][3], str(out[name])], check=True)
+    return out
+
+
+def photo_pairs(folder, movies):
+    """One JPEG beside four movies the app cannot use and an HLG one, each pair in its own
+    folder, and the JPEG alone: name → (photo, movie or None, the reason)."""
+    photo = folder / 'photo.jpg'
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(movies['h264-sdr8']), '-frames:v', '1',
+                    '-q:v', '2', str(photo)], check=True)
+    long = folder / 'long.mov'
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i',
+                    f'color=gray:s={WIDTH}x{HEIGHT}:r=1:d=130', '-c:v', 'libx264',
+                    '-pix_fmt', 'yuv420p', str(long)], check=True)
+    # The header first, then only part of the samples it promises.
+    cut = folder / 'cut.mov'
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(movies['h264-sdr8']), '-c', 'copy',
+                    '-movflags', '+faststart', str(cut)], check=True)
+    whole = cut.read_bytes()
+    cut.write_bytes(whole[:whole.index(b'mdat') + 16])
+    junk = folder / 'junk.mov'
+    junk.write_bytes(b'notmovie')
+    out = {'alone': (None, None)}
+    for name, movie, reason in [('long', long, '120-second'),
+                                ('hev1', movies['hevc8-hev1'], 'hev1'),
+                                ('junk', junk, 'one supported video track'),
+                                ('cut', cut, None),
+                                ('hlg', movies['hevc10-hlg'], None)]:
+        out[name] = (movie, reason)
+    pairs = {}
+    for name, (movie, reason) in out.items():
+        home = folder / f'pair-{name}'
+        home.mkdir()
+        shutil.copyfile(photo, home / 'clip.jpg')
+        if movie:
+            shutil.copyfile(movie, home / 'clip.mov')
+        pairs[name] = (home / 'clip.jpg', home / 'clip.mov' if movie else None, reason)
+    return pairs
 
 
 # ------------------------------------------------------------------ oracle --
@@ -362,6 +423,40 @@ def hdr_case(app, results, name, path, kind, signal):
     case.finish()
 
 
+def photo_case(app, results, name, pair, alone, target):
+    """The photo of `pair` opens with the pixels `alone` opened with and
+    places into `target`; an unreadable movie is named, with its reason, in
+    the import report and the place reply. The movie itself still refuses."""
+    photo, movie, reason = pair
+    case = Case(results, f'photo-beside-{name}')
+    ok, reply = call(app, 'open_document', path=str(photo))
+    if case.check('opens', ok, reply):
+        doc = reply['document']['id']
+        got = [read(app, doc, x, y) for x, y in centres()]
+        case.check('a live decode', live(got), got)
+        case.check('the photo alone', got == alone, (got, alone))
+        if reason:
+            ok, metadata = call(app, 'get_metadata', document_id=doc)
+            case.check('the open names the movie and why',
+                       ok and 'clip.mov' in json.dumps(metadata) and reason in json.dumps(metadata),
+                       metadata)
+    for tool in ('place_image', 'add_live_photo_layer'):
+        ok, reply = call(app, tool, document_id=target, path=str(photo))
+        if case.check(f'{tool} places', ok, reply):
+            notes = ' '.join(reply.get('disclosures') or [])
+            case.check(f'{tool} names the movie and why',
+                       not reason or ('clip.mov' in notes and reason in notes), reply)
+            ok, undone = call(app, 'undo', document_id=target)
+            case.check(f'{tool} undoes', ok, undone)
+    ok, reply = call(app, 'add_live_photo_layer', document_id=target, path=str(photo),
+                     kind='video', time=0)
+    case.check('a frame of that movie refuses', not ok and (not reason or reason in str(reply)), reply)
+    ok, reply = call(app, 'place_image', document_id=target, path=str(photo),
+                     host_frame=dict(kind='video', time=0))
+    case.check('its host_frame refuses', not ok and (not reason or reason in str(reply)), reply)
+    case.finish()
+
+
 def refusal_case(app, results, name, tool, needle, **arguments):
     case = Case(results, name)
     ok, reply = call(app, tool, **arguments)
@@ -379,6 +474,8 @@ def main():
     results = {}
     folder = Path(tempfile.mkdtemp(prefix='movie-frames-'))
     movies = author(folder)
+    iso = rewrap(folder, movies)
+    pairs = photo_pairs(folder, movies)
     signals = {name: oracle(path, MOVIES[name][1],
                             'bt2020' if MOVIES[name][2]['primaries'] == 'bt2020' else 'bt709')
                for name, path in movies.items()}
@@ -412,19 +509,42 @@ def main():
         shutil.copyfile(movies['hevc10-hlg'], copy)
         refusal_case(app, results, 'hlg-as-sdr-refuses', 'open_document',
                      'no SDR or 8-bit rendition', path=str(copy), hdr_photo='sdr')
-        # A Live Photo pair (same basename) whose movie is HLG refuses as a pair.
-        pair = folder / 'pair'
-        pair.mkdir()
-        shutil.copyfile(movies['hevc10-hlg'], pair / 'live.mov')
-        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(movies['hevc8-hvc1']), '-frames:v', '1',
-                        str(pair / 'live.jpg')], check=True)
-        refusal_case(app, results, 'hlg-pair-refuses', 'open_document',
-                     "This Live Photo's movie is HDR (HLG)", path=str(pair / 'live.jpg'))
         if doc is not None:
             refusal_case(app, results, 'hlg-live-photo-refuses', 'add_live_photo_layer',
                          'This movie is HDR (HLG)', document_id=doc, path=str(movies['hevc10-hlg']))
             refusal_case(app, results, 'pq-place-refuses', 'place_image',
                          'This movie is HDR (PQ)', document_id=doc, path=str(movies['hevc10-pq']))
+        # The ISO containers: the same streams, so the .mov's own oracle.
+        for name in ('avc8-mp4', 'avc8-m4v', 'hevc8-mp4'):
+            sdr_case(app, results, name, iso[name], signals[REWRAPS[name][0]], 255)
+        sdr_case(app, results, 'hevc10-sdr-mp4', iso['hevc10-sdr-mp4'], signals['hevc10-sdr'], 65535,
+                 extra=dict(precision='preserve'))
+        hdr_case(app, results, 'hevc10-hlg-mp4', iso['hevc10-hlg-mp4'], 'hlg', signals['hevc10-hlg'])
+        place_case(app, results, 'hevc8-mp4-place-image', doc, 'place_image',
+                   iso['hevc8-mp4'], signals['hevc8-hvc1'])
+        # A photo beside a movie the app cannot read.
+        ok, reply = call(app, 'open_document', path=str(pairs['alone'][0]))
+        assert ok, reply
+        alone = [read(app, reply['document']['id'], x, y) for x, y in centres()]
+        for name in ('long', 'hev1', 'junk', 'cut', 'hlg'):
+            photo_case(app, results, name, pairs[name], alone, doc)
+            if name not in ('cut', 'hlg'):
+                refusal_case(app, results, f'{name}-movie-refuses', 'open_document',
+                             pairs[name][2], path=str(pairs[name][1]))
+        photo, movie, _ = pairs['hlg']
+        for tool, extra in (('add_live_photo_layer', dict(kind='video', time=0)),
+                            ('place_image', dict(host_frame=dict(kind='video', time=0)))):
+            refusal_case(app, results, f'hlg-pair-frame-refuses-{tool}', tool,
+                         "This Live Photo's movie is HDR (HLG)", document_id=doc,
+                         path=str(photo), **extra)
+        case = Case(results, 'hlg-pair-opens-from-its-movie')
+        home = folder / 'pair-hlg-movie'
+        shutil.copytree(photo.parent, home)
+        ok, reply = call(app, 'open_document', path=str(home / movie.name))
+        if case.check('opens', ok, reply):
+            got = [read(app, reply['document']['id'], x, y) for x, y in centres()]
+            case.check('the photo', got == alone, (got, alone))
+        case.finish()
     failed = [name for name, state in results.items() if state != 'PASS']
     print(json.dumps(results, indent=1))
     print('verify_movie_frames: ' + ('PASS' if not failed else f'FAIL ({", ".join(failed)})'))

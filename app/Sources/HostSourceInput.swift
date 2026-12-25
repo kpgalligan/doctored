@@ -50,7 +50,7 @@ struct HostSourceInput {
                 let probe = try HostStillDecoder.inspect(file)
                 width = probe.width; height = probe.height; depth = probe.depth
             } else {
-                let probe = try HostVideoDecoder.inspect(file)
+                let probe = try Self.inspectMovie(file)
                 width = probe.width; height = probe.height; depth = nil
             }
             encoded = try PrecisionDocumentDescriptor.sum(encoded, bytes)
@@ -60,6 +60,12 @@ struct HostSourceInput {
         guard encoded <= 512 * 1024 * 1024 else { throw HostSourceError.failure("Encoded source resources exceed 512 MiB.") }
         self.entries = entries
         scratch = try Self.scratch(encoded: encoded, media: entries.map { ($0.role, $0.width, $0.height, $0.depth) })
+    }
+
+    /// The checks a movie resource passes before anything is captured: its size and its header.
+    static func inspectMovie(_ url: URL) throws -> HostVideoDecoder.Probe {
+        _ = try HostSourceSnapshot.size(url)
+        return try HostVideoDecoder.inspect(url)
     }
 
     /// encoded*3 + Σ(width*height*perPixel(role, depth)) + Σ(still fixed(depth)) + 64 MiB; overflow-checked via PrecisionDocumentDescriptor.sum.

@@ -498,6 +498,11 @@ final class ImageDocument: NSDocument {
         channelVisibility = ChannelVisibility()
         metadataNotCaptured = opened.metadataNotCaptured
         metadataImportReport = opened.metadataReport
+        if let note = LivePhoto.leftOutMovie(beside: url) {
+            var report = metadataImportReport ?? [:]
+            report["warnings"] = ((report["warnings"] as? [String]) ?? []) + [note]
+            metadataImportReport = report
+        }
         rawDevelop = opened.rawDevelop
         hdrRendition = opened.hdrRendition
         psdImport = opened.psdImport

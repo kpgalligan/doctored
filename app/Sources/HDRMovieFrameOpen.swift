@@ -3,8 +3,8 @@ import AppKit
 // An HLG or PQ movie opened (File ▸ Open, MCP open_document): its first frame as one raster layer
 // of a 32-bit float document in linear light, 203 cd/m² at 1.0 — the rule a PQ/HLG photo opens
 // under (`HDRStillOpen.swift`), and its preference and refusal too. `openHostSource` routes here
-// when its one entry is a movie whose probe is HDR; place, a Live Photo pair and the stack refuse
-// an HDR movie instead (`HostVideoDecoder.hdrPlaceRefusal`).
+// when its one entry is a movie whose probe is HDR; place and the stack refuse an HDR movie instead
+// (`HostVideoDecoder.hdrPlaceRefusal`), and a Live Photo pair holding one opens as its still.
 
 extension ImageDocument {
     static func openHDRMovieFrame(_ url: URL, signal: HostVideoDecoder.HDRSignal,

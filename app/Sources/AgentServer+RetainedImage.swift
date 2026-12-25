@@ -37,6 +37,10 @@ extension AgentServer {
         let placement = try insertionArguments(arguments, document: document)
         let storage = try imageSourceStorage(arguments) ?? .embedded
         var disclosures: [String] = []
+        if let leftOut = LivePhoto.leftOutMovie(beside: url),
+           try hostPlacementSelection(arguments)?.kind == "video" {
+            throw ToolError(message: Self.noFrame(leftOut))
+        }
         if HostSourceInput.claims(url) {
             if arguments["name"] != nil, !(arguments["name"] is String) { throw ToolError(message: "name must be a string.") }
             try requireCurrentHostDecoder(arguments)
@@ -52,7 +56,7 @@ extension AgentServer {
             guard arguments["host_frame"] == nil, arguments["source_fingerprints"] == nil, arguments["decoder_version"] == nil else {
                 throw ToolError(message: "The recorded host source no longer has a supported host decoder.")
             }
-            // The ordinary open's profile refusal, the same key.
+            // The ordinary import's disclosures, the same key.
             if let refusal = try RetainedImageWork.place(in: document, url: url, name: name,
                                    x: intArg(arguments, "x") ?? 0, y: intArg(arguments, "y") ?? 0,
                                    storage: storage,
@@ -122,7 +126,7 @@ extension AgentServer {
         let target: [String: Any] = ["document_id": Self.docIDProperty,
             "layer": ["type": "integer", "minimum": 0, "description": "Layer index; default active layer."]]
         return [
-            tool("place_image", "Layer > Place Embedded… / Place Linked…: place an image file as a new layer. A PNG, JPEG or TIFF (8-bit, 16-bit or floating-point), a JPEG XL/HEIC/AVIF/JPEG 2000 still, or an H.264, SDR HEVC (hvc1, 8- or 10-bit) or ProRes 4444 movie frame lands as an ordinary raster layer (an HLG or PQ movie refuses by name: its frame opens only through open_document): its pixels are converted into the document's profile and depth, and nothing of the file is kept, so the reply's source is null. When the ordinary open converted from or ignored the file's embedded colour profile, the reply's disclosures names it. " + Self.cameraRawSourceSentence + " " + LayerInsertPosition.catalogSentence,
+            tool("place_image", "Layer > Place Embedded… / Place Linked…: place an image file as a new layer. A PNG, JPEG or TIFF (8-bit, 16-bit or floating-point), a JPEG XL/HEIC/AVIF/JPEG 2000 still, or an H.264, SDR HEVC (hvc1, 8- or 10-bit) or ProRes 4444 movie frame lands as an ordinary raster layer (an HLG or PQ movie refuses by name: its frame opens only through open_document): its pixels are converted into the document's profile and depth, and nothing of the file is kept, so the reply's source is null. When the ordinary open converted from or ignored the file's embedded colour profile, the reply's disclosures names it, as it does the movie of the same name beside a JPEG or HEIC when that movie cannot be read and the photo places without it. " + Self.cameraRawSourceSentence + " " + LayerInsertPosition.catalogSentence,
                  ["document_id": Self.docIDProperty,
                   "path": ["type": "string", "description": "Local image, movie or camera RAW file."],
                   "storage": Self.imageSourceStorageProperty,

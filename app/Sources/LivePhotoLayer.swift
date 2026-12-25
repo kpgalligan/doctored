@@ -27,8 +27,9 @@ enum LivePhoto {
 
     /// The Live Photo `url` belongs to, given either half of it: a movie
     /// (with its still if one sits beside it) or a still that HAS a movie
-    /// beside it. nil for an ordinary image — a still with no clip is just a
-    /// photo, and that is what makes this safe to try on every file the app
+    /// beside it that Doctored can read. nil for an ordinary image — a still
+    /// with no clip, or with one that does not read (`leftOutMovie`), is just
+    /// a photo, and that is what makes this safe to try on every file the app
     /// opens.
     static func locate(_ url: URL) -> LivePhotoSource? {
         let ext = url.pathExtension.lowercased()
@@ -37,9 +38,26 @@ enum LivePhoto {
             return LivePhotoSource(video: url, still: sibling(of: url, extensions: stillExtensions))
         }
         guard stillExtensions.contains(ext),
-              let video = sibling(of: url, extensions: videoExtensions)
+              let video = sibling(of: url, extensions: videoExtensions),
+              (try? HostSourceInput.inspectMovie(video)) != nil
         else { return nil }
         return LivePhotoSource(video: video, still: url)
+    }
+
+    /// The movie beside the still `url` that `locate` did not pair it with
+    /// because it cannot be read, as the sentence an open or a place reports:
+    /// the photo is used on its own. nil for every other file.
+    static func leftOutMovie(beside url: URL) -> String? {
+        guard stillExtensions.contains(url.pathExtension.lowercased()),
+              let video = sibling(of: url, extensions: videoExtensions)
+        else { return nil }
+        do {
+            _ = try HostSourceInput.inspectMovie(video)
+            return nil
+        } catch {
+            return "The photo was used without “\(video.lastPathComponent)”, the movie of the "
+                + "same name beside it, which cannot be read: \(error.localizedDescription)"
+        }
     }
 
     /// Same folder, same basename, one of `extensions` — the pairing Photos'

@@ -11,8 +11,9 @@ enum LinkedImageWork {
 
     /// `insertion` names WHERE the new layer lands (12E-2b); nil means the UI's
     /// own decision, `.above` the active entry. Returns the import's
-    /// disclosure: the core open's profile refusal for the imported file,
-    /// or a host source's joined disclosures; nil when nothing
+    /// disclosures, joined: the core open's profile refusal for the imported
+    /// file or a host source's own, and a movie beside a photo that was left
+    /// out (`LivePhoto.leftOutMovie`); nil when nothing
     /// was imported or there is nothing to disclose. `storage` matters only to
     /// a camera RAW file, whose layer keeps the link.
     @discardableResult
@@ -64,7 +65,8 @@ enum LinkedImageWork {
         guard try RetainedImageWork.edit(in: document, source: capture.source,
             steps: [(asset: decoded.asset, request: place), (asset: nil, request: rasterize)],
             title: placeTitle(storage), record: record, landing: landing) else { return nil }
-        return decoded.profileRefusal
+        let notes = [decoded.profileRefusal, LivePhoto.leftOutMovie(beside: url)].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     /// Layer `layer`'s retained source report with its link's current status

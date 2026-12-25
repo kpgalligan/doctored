@@ -18,7 +18,7 @@ import ImageIO
 /// CORE's one slot rule (`core/src/layer_insert.rs`) — `.above` the active
 /// entry unless a caller names another slot.
 enum RetainedImageWork {
-    /// Returns the core open's profile refusal for the placed file.
+    /// Returns `importImage`'s disclosures for the placed file.
     @discardableResult
     static func place(in document: ImageDocument, url: URL, name: String,
                       x: Int = 0, y: Int = 0,

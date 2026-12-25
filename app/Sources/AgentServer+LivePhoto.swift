@@ -21,7 +21,8 @@ extension AgentServer {
         let document = try target(arguments)
         let url = URL(fileURLWithPath: (try requiredString(arguments, "path") as NSString).expandingTildeInPath)
         let input = try HostSourceInput(url: url)
-        guard input.entries.contains(where: { $0.role == "video" }) else {
+        let leftOut = LivePhoto.leftOutMovie(beside: url)
+        guard leftOut != nil || input.entries.contains(where: { $0.role == "video" }) else {
             throw ToolError(message: "Choose a supported movie or a Live Photo pair sharing one basename.")
         }
         if arguments["name"] != nil, !(arguments["name"] is String) { throw ToolError(message: "name must be a string.") }
@@ -29,6 +30,7 @@ extension AgentServer {
         let placement = try insertionArguments(arguments, document: document)
         let selection = arguments["kind"] != nil || arguments["time"] != nil || arguments["time_value"] != nil || arguments["time_scale"] != nil
             ? try hostFrameSelection(arguments, defaultKind: "video") : nil
+        if let leftOut, selection?.kind == "video" { throw ToolError(message: Self.noFrame(leftOut)) }
         try requireCurrentHostDecoder(arguments)
         let disclosures = try HostSourceWork.place(in: document, url: url,
             name: stringArg(arguments, "name") ?? url.deletingPathExtension().lastPathComponent,
@@ -38,6 +40,9 @@ extension AgentServer {
         if !disclosures.isEmpty { result["disclosures"] = disclosures }
         return try jsonResult(result)
     }
+
+    /// The refusal of a movie frame asked of a photo whose movie `leftOut` names.
+    static func noFrame(_ leftOut: String) -> String { "No movie frame is available. " + leftOut }
 
     func hostFingerprints(_ arguments: [String: Any]) throws -> [String]? {
         guard let raw = arguments["source_fingerprints"] else { return nil }
@@ -111,6 +116,6 @@ extension AgentServer {
         placement["name"] = ["type": "string", "description": "Layer name; default source basename."]
         // THE one schema every layer-creating tool merges in (`LayerInsertion.swift`).
         placement.merge(LayerInsertPosition.catalogProperties) { _, shared in shared }
-        return [tool("add_live_photo_layer", "Layer > Place Live Photo: place one frame of a Live Photo or movie as an ordinary raster layer at the document's depth, and select it. A same-basename JPEG/HEIC and movie pair defaults to its original still; a bare movie defaults to its first presentation sample. Pairing is by filename, not asset-ID verification. Optional kind/time selects a movie frame. The movie may be H.264, SDR HEVC (hvc1, 8- or 10-bit 4:2:0) or ProRes 4444; an HLG or PQ movie (or a pair holding one) refuses by name, as its frame opens only as a 32-bit float document through open_document. The source files are not kept in the document: the layer is plain pixels, converted into the document's profile. " + LayerInsertPosition.catalogSentence, placement, required: ["path"])]
+        return [tool("add_live_photo_layer", "Layer > Place Live Photo: place one frame of a Live Photo or movie as an ordinary raster layer at the document's depth, and select it. A same-basename JPEG/HEIC and movie pair defaults to its original still; a bare movie defaults to its first presentation sample. Pairing is by filename, not asset-ID verification. Optional kind/time selects a movie frame. When the movie beside a photo cannot be read, the photo places on its own and disclosures names the movie and why; asking for its frame refuses. The movie may be H.264, SDR HEVC (hvc1, 8- or 10-bit 4:2:0) or ProRes 4444; an HLG or PQ movie's frame refuses by name, as it opens only as a 32-bit float document through open_document; a pair holding such a movie still places its still. The source files are not kept in the document: the layer is plain pixels, converted into the document's profile. " + LayerInsertPosition.catalogSentence, placement, required: ["path"])]
     }
 }
