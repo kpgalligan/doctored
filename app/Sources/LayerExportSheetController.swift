@@ -20,6 +20,8 @@ final class LayerExportSheetController: NSViewController {
     private var presets: [ExportPreset] = []
     private var policies: [NamedMetadataPolicy] = []
     private var settings: ExportSettings
+    /// The policy the loaded preset resolved to: what "Preset / custom" puts back in force.
+    private var presetMetadata: MetadataPolicy?
 
     init(document: ImageDocument) throws {
         guard document.doc != nil else {
@@ -150,7 +152,21 @@ final class LayerExportSheetController: NSViewController {
         let index = presetPopup.indexOfSelectedItem - 1
         guard presets.indices.contains(index) else { return }
         let preset = presets[index]
-        settings = (try? preset.resolvedSettings()) ?? preset.settings
+        do {
+            settings = try preset.resolvedSettings()
+        } catch {
+            // The policy it names is gone: exporting without it would write the metadata the
+            // preset is there to drop, so the preset is not chosen.
+            presetPopup.selectItem(at: 0)
+            message.stringValue = "\u{201C}\(preset.name)\u{201D} was not loaded. "
+                + error.localizedDescription
+            NSSound.beep()
+            return
+        }
+        message.stringValue = ""
+        presetMetadata = settings.metadata
+        // A policy row already chosen stays in force over the preset's own.
+        applyChosenPolicy()
         destination.stringValue = preset.destination
         pattern.stringValue = preset.pattern
         if LayerExport.patternProblem(preset.pattern) != nil {
@@ -173,19 +189,15 @@ final class LayerExportSheetController: NSViewController {
         metadataPopup.selectItem(at: 0)
     }
 
-    @objc private func metadataPolicyChosen(_ sender: Any?) {
+    /// Puts the chosen policy row in force. Item 0 means "whatever the loaded preset resolved
+    /// to", not "none", so picking it back never drops the preset's own policy.
+    private func applyChosenPolicy() {
         let index = metadataPopup.indexOfSelectedItem - 1
-        if policies.indices.contains(index) {
-            settings.metadata = policies[index].policy
-            return
-        }
-        // Item 0 means "whatever the chosen preset resolves to", not "none":
-        // re-derive it so picking it back does not silently drop the preset's
-        // own policy.
-        let chosen = presetPopup.indexOfSelectedItem - 1
-        settings.metadata = presets.indices.contains(chosen)
-            ? (try? presets[chosen].resolvedSettings())?.metadata : nil
+        settings.metadata = policies.indices.contains(index)
+            ? policies[index].policy : presetMetadata
     }
+
+    @objc private func metadataPolicyChosen(_ sender: Any?) { applyChosenPolicy() }
 
     @objc private func exportClicked(_ sender: Any?) {
         guard let document else {

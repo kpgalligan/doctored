@@ -490,11 +490,13 @@ func verifyConvertPrecisionApply() throws {
                     "\(tag) (c) the claimed sheet changed or recorded \(steps.map(\.tool))")
         try require(AutomationAlerts.recorded.count == alerts, "\(tag) (c) no alert: \(uiAlerts())")
     }
-    print("PASS: convert precision apply — Apply Conversion is enabled at open and converts an "
-        + "8-bit document with an Exposure layer without Prepare Preview as one \"Convert to "
+    // In two parts: the compiler gives up type-checking the whole sentence as one expression.
+    let applied = ("PASS: convert precision apply — Apply Conversion is enabled at open and "
+        + "converts an 8-bit document with an Exposure layer without Prepare Preview as one \"Convert to "
         + "16-bit (Preserve Layers)\" step recorded {rgba16, preserve}, undone in one step; the "
         + "plan text runs Blocked, Renders differently, Preserved, Not carried, then the generic "
-        + "paragraph, with this document's lines in view; Apply's conversion cancelled from its "
+        + "paragraph, with this document's lines in view; ")
+    print(applied + "Apply's conversion cancelled from its "
         + "panel leaves the sheet open saying \"\(JobCancelled.message)\" with nothing changed; a "
         + "Screen layer disables Apply at 32 bits only; a Live Photo claim opens on Flatten saying "
         + "\"\(openRefusal)\" with Apply enabled, and Preserve Layers disables it with that "

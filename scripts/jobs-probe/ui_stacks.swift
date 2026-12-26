@@ -380,12 +380,13 @@ func verifyAutoAlignAction() throws {
                 + "\(big.history.entries.count); steps \(bigSteps.map(\.tool))")
     try require(AutomationAlerts.recorded.count == alerts,
                 "\(tag) the camera-sized frame shows no alert: \(uiAlerts())")
-    print("PASS: auto-align action — Auto-Align Layers validates with two raster layers selected "
-        + "and not with one; on a layer drawn (24, -16) off its reference it is one "
+    // In two parts: the compiler gives up type-checking the whole sentence as one expression.
+    let registered = ("PASS: auto-align action — Auto-Align Layers validates with two raster "
+        + "layers selected and not with one; on a layer drawn (24, -16) off its reference it is one "
         + "\"\(AutoAlign.title)\" entry and one recorded auto_align_layers step, the layers then "
-        + "agree within 8 codes at five interior points (\(together); \(apart) before), the "
-        + "canvas grows to the union (\(aligned.width) × \(aligned.height)), one undo "
-        + "restores; on identical layers nothing changes and nothing is recorded; a "
+        + "agree within 8 codes at five interior points (\(together); \(apart) before), ")
+    print(registered + "the canvas grows to the union (\(aligned.width) × \(aligned.height)), "
+        + "one undo restores; on identical layers nothing changes and nothing is recorded; a "
         + "(\(bigDx), \(bigDy)) shift at \(bigWidth) × \(bigHeight) registers within 1 px at every "
         + "corner (\(misses.map { String(format: "%.2f", Double($0)) })) and aligns as one "
         + "entry")

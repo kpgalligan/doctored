@@ -973,6 +973,16 @@ until item 0 is chosen; a policy and a preset named None are rows of their own.
 "export sheet unreadable value" (Long edge "inf", "1e30") and "export sheet
 unreadable radius" (Unsharp Mask's Radius "inf", "nan") end in a refusal or an
 encode, not a crash.
+The two "preset policy" cases (`export_policies.swift`) open a 64 x 48 JPEG with a camera
+model, a GPS position and an IPTC byline, and read the exported files back with ImageIO.
+"export sheet preset policy": a preset naming a drop-all policy, chosen in the Preset
+pop-up or loaded through Manage…, writes none of the three, and so does the Metadata
+policy pop-up alone; after a preset the pop-up reads the policy in force (the named row,
+the row equal to an embedded policy, None or Custom); a preset naming a deleted policy
+leaves the settings alone and is named in the status line, which a landing encode keeps.
+"layer export preset policy": the same named policy through File ▸ Export Layers…, a policy
+row chosen before a preset staying in force, "Preset / custom" restoring the preset's
+policy, and the deleted policy refused.
 The five "caf" cases (`caf_sheet.swift`) open Edit ▸ Content-Aware Fill…'s sheet on a
 1200 x 1000 ramp whose selection is a 100 x 100 red square at (1050, 50), with the sheet's
 options at Ring 48 and Seed 0. "caf sheet fit": `view.fittingSize`'s height at open, when

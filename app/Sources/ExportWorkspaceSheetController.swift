@@ -123,6 +123,9 @@ final class ExportWorkspaceSheetController: NSViewController {
     private var exportPending = false
     /// Whether the encode `requestPreview` last started has not landed yet.
     private var encoding = false
+    /// Why the preset just picked was not loaded: the status line keeps it when an encode started
+    /// before the pick lands. `requestPreview` clears it.
+    private var presetRefusal: String?
 
     private let renderer = PreviewRenderer()
     private let mailbox = ExportPreviewMailbox()
@@ -377,7 +380,6 @@ final class ExportWorkspaceSheetController: NSViewController {
         embedBox.state = settings.embedProfile ? .on : .off
         stripBox.state = settings.stripMetadata ? .on : .off
         updateVisibility()
-        updatePolicyItemTitle()
     }
 
     /// Sets the controls `fitted` decides: the depth popup holds the current
@@ -566,12 +568,11 @@ final class ExportWorkspaceSheetController: NSViewController {
 
     // MARK: - Metadata policies
 
-    /// Item 0 (None), one row per library policy, then Manage…. A chosen policy row is
-    /// reselected by the policy's NAME and its index, never by a title, so a policy called
-    /// "None" or "Manage…" is its own row.
-    private func reloadPolicies() {
-        let index = metadataPopup.indexOfSelectedItem
-        let chosen = policies.indices.contains(index - 1) ? policies[index - 1].name : nil
+    /// Item 0 (None), one row per library policy, then Manage…. The row selected is the one whose
+    /// policy equals `settings.metadata`, the policy in force (the row called `name` when several
+    /// do), else item 0. Rows are chosen by index, never by a title, so a policy called "None" or
+    /// "Manage…" is its own row.
+    private func reloadPolicies(named name: String? = nil) {
         metadataPopup.removeAllItems()
         metadataPopup.addItem(withTitle: "None")
         do {
@@ -581,7 +582,8 @@ final class ExportWorkspaceSheetController: NSViewController {
             status.stringValue = error.localizedDescription
         }
         appendItems(policies.map(\.name) + ["Manage…"], to: metadataPopup)
-        let row = chosen.flatMap { name in policies.firstIndex { $0.name == name } }
+        let equal = policies.indices.filter { policies[$0].policy == settings.metadata }
+        let row = equal.first { policies[$0].name == name } ?? equal.first
         metadataPopup.selectItem(at: row.map { $0 + 1 } ?? 0)
         updatePolicyItemTitle()
     }
@@ -692,9 +694,33 @@ final class ExportWorkspaceSheetController: NSViewController {
     @objc private func presetChosen(_ sender: Any?) {
         let index = presetPopup.indexOfSelectedItem - 1
         guard presets.indices.contains(index) else { return }
-        settings = presets[index].settings.fitted(to: capture.source)
+        load(presets[index])
+    }
+
+    /// Fills the sheet with `preset`'s settings and the metadata policy it names. A policy no
+    /// longer in the library is a refusal: exporting without it would write the metadata the
+    /// preset is there to drop.
+    private func load(_ preset: ExportPreset) {
+        do {
+            settings = try preset.resolvedSettings().fitted(to: capture.source)
+        } catch {
+            presetPopup.selectItem(at: 0)
+            refusePreset("\u{201C}\(preset.name)\u{201D} was not loaded. "
+                + error.localizedDescription)
+            return
+        }
         applySettingsToControls()
+        reloadPolicies(named: preset.metadataPolicy)
         requestPreview()
+    }
+
+    /// The status line says why a preset was not loaded; the settings stay as they were.
+    private func refusePreset(_ message: String) {
+        // An export waiting for its encode would write settings the person has moved on from.
+        exportPending = false
+        presetRefusal = message
+        status.stringValue = message
+        NSSound.beep()
     }
 
     @objc private func savePreset(_ sender: Any?) {
@@ -713,13 +739,11 @@ final class ExportWorkspaceSheetController: NSViewController {
         }
         if let chosen = ExportPresetManagerSheet.run(current: readControls()) {
             if formats.contains(chosen.settings.format) {
-                settings = chosen.settings.fitted(to: capture.source)
-                applySettingsToControls()
-                requestPreview()
+                load(chosen)
             } else {
                 // A preset of a format this scope does not list changes nothing.
-                status.stringValue = "\u{201C}\(chosen.name)\u{201D} is a "
-                    + "\(chosen.settings.format.menuName) preset. Open it from File ▸ Export As."
+                refusePreset("\u{201C}\(chosen.name)\u{201D} is a "
+                    + "\(chosen.settings.format.menuName) preset. Open it from File ▸ Export As.")
             }
         }
         reloadPresets()
@@ -788,6 +812,7 @@ final class ExportWorkspaceSheetController: NSViewController {
         serial += 1
         encoded = nil
         encoding = false
+        presetRefusal = nil
         // An export asked for before this change would no longer be the one asked for.
         exportPending = false
         saveButton?.isEnabled = false
@@ -851,7 +876,7 @@ final class ExportWorkspaceSheetController: NSViewController {
             sizeLine.stringValue = ByteCountFormatter.string(fromByteCount: Int64(bytes),
                                                              countStyle: .file)
             sizeLine.textColor = DS.textStrong
-            status.stringValue = "\(width)×\(height) px · \(depth)-bit"
+            status.stringValue = presetRefusal ?? "\(width)×\(height) px · \(depth)-bit"
             if exportPending {
                 exportPending = false
                 exportClicked(nil)

@@ -11,7 +11,7 @@ private let sheetCMYKProfile = URL(
     fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
 
 /// The Export sheet `controller` presents for `scope`, once its first preview has encoded.
-private func sheetOpen(_ controller: EditorViewController, _ scope: ExportScope,
+func sheetOpen(_ controller: EditorViewController, _ scope: ExportScope,
                        initial: ExportSettings? = nil,
                        _ tag: String) throws -> ExportWorkspaceSheetController {
     let known = Set((controller.presentedViewControllers ?? []).map(ObjectIdentifier.init))
@@ -27,12 +27,12 @@ private func sheetOpen(_ controller: EditorViewController, _ scope: ExportScope,
 }
 
 /// The status line's text.
-private func sheetStatus(_ sheet: ExportWorkspaceSheetController) -> String {
+func sheetStatus(_ sheet: ExportWorkspaceSheetController) -> String {
     (try? uiControl(sheet.view, id: "export.status", as: NSTextField.self))?.stringValue ?? "none"
 }
 
 /// Waits for Export… to enable: the current settings' preview has encoded.
-private func sheetSaves(_ sheet: ExportWorkspaceSheetController, _ what: String) throws {
+func sheetSaves(_ sheet: ExportWorkspaceSheetController, _ what: String) throws {
     let save = try uiControl(sheet.view, id: "export.save", as: NSButton.self)
     do { try pumpUntil({ save.isEnabled }, seconds: 60) } catch {
         throw ProbeFailure(description: "\(what): Export… never enabled; the status line reads "
@@ -42,7 +42,7 @@ private func sheetSaves(_ sheet: ExportWorkspaceSheetController, _ what: String)
 
 /// Presses the sheet's Esc button and waits for it to close. Run from a `defer`, so it never
 /// throws; a sheet already closed is left alone.
-private func sheetClose(_ sheet: ExportWorkspaceSheetController) {
+func sheetClose(_ sheet: ExportWorkspaceSheetController) {
     guard sheet.view.window?.isVisible == true,
           let cancel = buttons(sheet.view).first(where: { $0.keyEquivalent == "\u{1b}" }) else {
         return
@@ -52,7 +52,7 @@ private func sheetClose(_ sheet: ExportWorkspaceSheetController) {
 }
 
 /// Selects item `index` of the pop-up `id` and sends its action, as a choice does.
-private func sheetChoose(_ sheet: ExportWorkspaceSheetController, _ id: String, at index: Int,
+func sheetChoose(_ sheet: ExportWorkspaceSheetController, _ id: String, at index: Int,
                          _ tag: String) throws {
     let popup = try uiControl(sheet.view, id: id, as: NSPopUpButton.self)
     try require(index < popup.numberOfItems, "\(tag) \(id) has an item \(index): \(popup.itemTitles)")
@@ -61,7 +61,7 @@ private func sheetChoose(_ sheet: ExportWorkspaceSheetController, _ id: String, 
 }
 
 /// Selects the item titled `title` of the pop-up `id` and sends its action.
-private func sheetChoose(_ sheet: ExportWorkspaceSheetController, _ id: String, title: String,
+func sheetChoose(_ sheet: ExportWorkspaceSheetController, _ id: String, title: String,
                          _ tag: String) throws {
     let popup = try uiControl(sheet.view, id: id, as: NSPopUpButton.self)
     guard let index = popup.itemTitles.firstIndex(of: title) else {
