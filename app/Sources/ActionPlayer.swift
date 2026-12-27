@@ -6,8 +6,9 @@ import AppKit
 //
 // **The batch exclusion lives in `ActionPlayer.replayRefusal`, not in `AgentServer.execute`**: a
 // batch's own steps and its `save_copy`/`quick_export` delivery go through `execute` too, so the
-// clause sits behind the `isRunningStep` escape and `ActionPlayer.dispatchingOwnStep` marks exactly
-// the three calls the machinery makes on its own behalf.
+// clause sits behind `claimOwnCall`, and `ActionPlayer.dispatchingOwnStep` marks exactly the three
+// calls the machinery makes on its own behalf. The mark lets ONE call in: `execute` claims it on
+// entry, so a call serviced from that call's own worker wait is an outside call.
 
 /// How a played action lands in History/Undo.
 enum ActionRunHistory {
@@ -92,37 +93,45 @@ enum ActionPlayer {
     /// disappears.
     private(set) static var isPlaying = false
 
-    /// True only while the player's OWN step is inside
-    /// `AgentServer.execute` — the one call that must get through.
-    private static var isRunningStep = false
+    /// True from `dispatchingOwnStep` until `AgentServer.execute` claims it: the next call is the
+    /// machinery's own, the one that must get through. It is not held for the length of that call,
+    /// whose worker wait services the main run loop and so can admit an outside call.
+    private static var ownCallPending = false
 
-    /// The in-band refusal a tool call earns while a replay — or a BATCH —
+    /// Whether the call entering `execute` is the marked one. Clears the mark.
+    static func claimOwnCall() -> Bool {
+        defer { ownCallPending = false }
+        return ownCallPending
+    }
+
+    /// The in-band refusal an OUTSIDE tool call earns while a replay — or a BATCH —
     /// is in flight, or nil when it may run. Read by `AgentServer.execute`,
-    /// which is the single door every MCP and assistant call comes through.
+    /// which is the single door every MCP and assistant call comes through,
+    /// for every call `claimOwnCall` did not claim.
     ///
     /// **The batch clause lives HERE and not in `execute`, and that is the
     /// whole point.** A batch's own work reaches `execute` too: every step of
     /// every file's replay, plus the `save_copy` or `quick_export` that
     /// delivers it. A refusal written at the `execute` seam would therefore
     /// refuse the batch's own calls and every file would fail in band. Putting
-    /// it behind the `isRunningStep` escape — which `dispatchingOwnStep` sets
-    /// around exactly the calls the machinery makes on its own behalf — means
+    /// it behind `claimOwnCall` — which `dispatchingOwnStep` marks for
+    /// exactly the calls the machinery makes on its own behalf — means
     /// an OUTSIDE call is refused and the run's own never are.
     ///
     /// `allowedDuringBatch` is the small set a caller needs precisely BECAUSE
-    /// a batch is running: poll it, cancel it, and the three job/resource
-    /// readouts that say what it is costing.
+    /// something is running: poll it, cancel it, and the three job/resource
+    /// readouts that say what it is costing. It is the ONE list, for a batch
+    /// between files, inside a step or delivering, and for an action played
+    /// without a batch.
     static func replayRefusal(tool: String) -> String? {
-        guard !isRunningStep else { return nil }
-        if isPlaying {
-            return "An action is playing on this app — \"\(tool)\" cannot run until it "
-                + "finishes. Try again in a moment."
+        guard !BatchRun.allowedDuringBatch.contains(tool) else { return nil }
+        if BatchRun.active != nil {
+            return "A batch is running on this app — \"\(tool)\" cannot run until it finishes or "
+                + "is cancelled."
         }
-        guard BatchRun.active != nil, !BatchRun.allowedDuringBatch.contains(tool) else {
-            return nil
-        }
-        return "A batch is running on this app — \"\(tool)\" cannot run until it finishes or "
-            + "is cancelled."
+        guard isPlaying else { return nil }
+        return "An action is playing on this app — \"\(tool)\" cannot run until it "
+            + "finishes. Try again in a moment."
     }
 
     /// Runs `body` marked as the machinery's OWN dispatch, so the exclusions
@@ -133,9 +142,9 @@ enum ActionPlayer {
     /// `quick_export`). Nothing else may use it — it is the escape hatch out
     /// of the refusal, and a fourth caller would be a hole in it.
     static func dispatchingOwnStep(_ body: () -> String) -> String {
-        let wasRunningStep = isRunningStep
-        isRunningStep = true
-        defer { isRunningStep = wasRunningStep }
+        ownCallPending = true
+        // `execute` claims the mark; one that never reached the claim leaves none behind.
+        defer { ownCallPending = false }
         return body()
     }
 

@@ -1435,6 +1435,11 @@ held, a `run_batch` over one PNG whose first announcing turn runs the probe's
 own wait: no batch file's wait shows its panel, an Esc during "Exporting Copy"
 cancels nothing, the probe's own wait shows its panel, and the report has 1
 written, 0 failed).
+"outside call during a step" plays a two-blur action without a batch and calls the
+agent from a timer inside each step's worker wait: `new_layer` on another document is
+refused every time, `resource_usage` and `batch_status` answer, both steps land, and
+`new_layer` runs once the action has ended. A running batch's own answers and refusals
+are `scripts/verify_batch_run.py`.
 
 Four cases on the modal cards (`modal_cards.swift`), each collecting every
 failed check, every card closed with its own Cancel: "modal card titles" (a

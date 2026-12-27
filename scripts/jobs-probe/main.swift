@@ -555,6 +555,7 @@ do {
         ("batch card fit", verifyBatchCardFit),
         ("batch remembers settings", verifyBatchRemembersSettings),
         ("batch hides job panels", verifyBatchHidesJobPanels),
+        ("outside call during a step", verifyOutsideCallDuringStep),
         // A modal card's title shown once; the New Document, Settings and convert dialogs' fit
         // (modal_cards.swift); the 32-bit Exposure card's place and slider (view_exposure_card.swift).
         ("modal card titles", verifyModalCardTitles),

@@ -3199,7 +3199,8 @@ The design record behind each area is in the repository's
   named by a `{name}`/`{n}` template whose extension always comes from the
   format. Camera RAWs are developed with the action's own `raw` settings,
   edited in the Batch window's RAW develop row and saved back to the action,
-  because no dialog can be shown per file. **On error: Stop the whole run** says
+  because no dialog can be shown per file. 16-bit and 32-bit float files open at
+  their own depth, also without a question. **On error: Stop the whole run** says
   both halves: on, a failed step halts the run and the file it was working on is
   not written;
   off, that file is written as the action left it and every failed step is

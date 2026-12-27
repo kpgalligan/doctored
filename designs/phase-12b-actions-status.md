@@ -85,10 +85,12 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   bundle at the archive's root or in its one top-level folder, and refuse an entry that could land outside it.
 - **Headless batch** `run_batch` / `batch_status` / `cancel_batch` drive the same `BatchSettings` + Timer-driven
   `BatchRun` with no modal (a modal inside a tool call cannot answer). All Batch rules unchanged. The in-band
-  exclusion lives in `ActionPlayer.replayRefusal` behind `isRunningStep`, not in `AgentServer.execute`,
-  because the batch's own steps and delivery go through `execute`; `ActionPlayer.dispatchingOwnStep` marks the
-  three self-calls; `BatchRun.allowedDuringBatch` = `batch_status`, `cancel_batch`, `job_status`,
-  `cancel_job`, `resource_usage`.
+  exclusion lives in `ActionPlayer.replayRefusal`, not in `AgentServer.execute`, because the batch's own
+  steps and delivery go through `execute`; `ActionPlayer.dispatchingOwnStep` marks the three self-calls and
+  `execute` claims the mark on entry (`claimOwnCall`), so a call serviced from a self-call's worker wait is
+  refused. `BatchRun.allowedDuringBatch`, the one list, answers throughout: `batch_status`, `cancel_batch`,
+  `job_status`, `cancel_job`, `resource_usage`, `demo_status`. Each file opens at its own depth with no
+  question. `scripts/verify_batch_run.py`.
 - **Batch window:** its rules are tooltips on Deliver with, Name as and On error, the Metadata policy row hides for a flat
   copy, and the export options share the 106 pt label column (setup card about 563 pt). Run records the last run in
   `.last-batch` in the actions folder (`BatchMemory`) and every opening restores it; `run_batch` never touches it. While

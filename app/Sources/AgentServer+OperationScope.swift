@@ -15,7 +15,7 @@ extension AgentServer {
             "get_recovery_status",
             "list_history",
             "list_snapshots",
-            "job_status", "cancel_job", "resource_usage",
+            "job_status", "cancel_job", "resource_usage", "batch_status", "cancel_batch",
             "list_documents", "get_document", "get_precision", "render", "sample_color", "sample_pixel",
             "histogram", "get_color_profile", "get_metadata", "list_channels", "list_guides",
             "list_paths", "get_vector_mask", "get_shape_layer", "list_missing_fonts",

@@ -256,8 +256,8 @@ final class BatchRun {
     /// person's own filter during a headless `run_batch` — is not quiet.
     private(set) static var processingFile = false
 
-    /// The tools a caller may still reach while a batch runs — the ones they
-    /// need precisely BECAUSE it is running.
+    /// The tools a caller may still reach while a batch runs or an action plays, inside a step
+    /// too — the ones they need precisely BECAUSE it is running (`ActionPlayer.replayRefusal`).
     ///
     /// Deliberately tiny and deliberately read-only-or-cancel: poll the run,
     /// stop it, and the three job/resource readouts that say what it is
@@ -688,6 +688,11 @@ final class BatchRun {
         let previousPSD = PSDImportRequest.mode
         PSDImportRequest.mode = .refuse
         defer { PSDImportRequest.mode = previousPSD }
+        // A high-depth or float file opens at its own depth, as `open_document` opens it, with no
+        // question: a run over a folder has nobody to answer one per file.
+        let previousPrecision = PrecisionImportRequest.mode
+        PrecisionImportRequest.mode = .preserve
+        defer { PrecisionImportRequest.mode = previousPrecision }
         let controller = NSDocumentController.shared
         let type = try controller.typeForContents(of: url)
         // A camera RAW develops with the ACTION's settings and shows

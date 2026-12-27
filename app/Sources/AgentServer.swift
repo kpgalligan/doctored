@@ -53,7 +53,10 @@ final class AgentServer {
         // A replay owns the app for the length of its run: a call that
         // landed inside one would be folded into the action's single undo
         // entry and silently reverted with it (ActionPlayer.replayRefusal).
-        if let refusal = ActionPlayer.replayRefusal(tool: tool) { return errorResult(refusal) }
+        // Only the replay's or batch's own call is exempt, and only that one.
+        if !ActionPlayer.claimOwnCall(), let refusal = ActionPlayer.replayRefusal(tool: tool) {
+            return errorResult(refusal)
+        }
         var arguments =
             (try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8)))
             as? [String: Any] ?? [:]
@@ -67,15 +70,11 @@ final class AgentServer {
             // to the size it started from (ActionRecorder.noteCanvas). nil
             // for a call that has no document yet — it creates its own — and
             // the recorder then reads the size the call produced.
-            if BackgroundWork.isWaiting, ActionPlayer.isPlaying,
-               !["job_status", "cancel_job", "resource_usage"].contains(tool) {
-                throw ToolError(message: "An action step is running; wait for it to finish.")
-            }
             let before = try? target(arguments)
-            // demo_status names no document and reads only its run, so the front document
-            // republishing an undone 48 MP RAW develop must not refuse it (DV-18).
+            // These name no document and read or cancel only a run or a job, so the front
+            // document republishing an undone 48 MP RAW develop must not refuse them (DV-18).
             if before?.isPublishingEditingState == true,
-               !["job_status", "cancel_job", "resource_usage", "demo_status"].contains(tool) {
+               !BatchRun.allowedDuringBatch.contains(tool) {
                 throw ToolError(message: "An editing state is being published. Wait for the current operation to finish.")
             }
             try refuseLiveGestureMutation(tool: tool, document: before)

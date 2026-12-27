@@ -385,3 +385,57 @@ func verifyBatchHidesJobPanels() throws {
         + "0 failed), and the probe's own wait between files showed its panel for "
         + "\(ownShownTicks) ticks")
 }
+
+/// "outside call during a step": while an action played without a batch waits on the worker
+/// inside its step, an outside `new_layer` is refused, `resource_usage` and `batch_status` reach
+/// their handlers, and the step itself still lands.
+func verifyOutsideCallDuringStep() throws {
+    let tag = "[outside call during a step]"
+    let played = try fixture()
+    defer { played.close() }
+    let other = try fixture(width: 64, height: 48)
+    defer { other.close() }
+    let otherID = AgentServer.shared.documentID(for: other)
+    let blur = ActionStep(tool: "apply_filter", arguments: ["filter": "blur", "sigma": 12.0], note: nil)
+
+    var refused = 0
+    var problems: Set<String> = []
+    var calling = false
+    let caller = Timer(timeInterval: 0.002, repeats: true) { _ in
+        guard !calling, ActionPlayer.isPlaying, BackgroundWork.isWaiting else { return }
+        calling = true
+        defer { calling = false }
+        do {
+            let edit = try uiExecute("new_layer", ["document_id": otherID])
+            if edit.isError && edit.text.contains("An action is playing") {
+                refused += 1
+            } else {
+                problems.insert("new_layer answered: \(edit.text.prefix(120))")
+            }
+            let usage = try uiExecute("resource_usage", [:])
+            if usage.isError { problems.insert("resource_usage refused: \(usage.text)") }
+            // No batch has to be running: its own answer, never the replay's refusal.
+            let batch = try uiExecute("batch_status", [:])
+            if batch.text.contains("cannot run until") {
+                problems.insert("batch_status refused: \(batch.text)")
+            }
+        } catch { problems.insert("\(error)") }
+    }
+    RunLoop.main.add(caller, forMode: .common)
+    RunLoop.main.add(caller, forMode: .modalPanel)
+    defer { caller.invalidate() }
+
+    let before = played.doc
+    let report = ActionPlayer.run(Action(name: "Outside call probe", steps: [blur, blur]), on: played)
+    try require(report.ok && report.stepsRun == 2 && played.doc !== before,
+                "\(tag) both steps land: \(report.failures.map(\.reason))")
+    try require(problems.isEmpty, "\(tag) \(problems.sorted().joined(separator: "; "))")
+    try require(refused > 0, "\(tag) no outside call landed inside a step's wait")
+    try require(other.doc?.layerCount == 1, "\(tag) the other document gained a layer")
+    let after = try uiExecute("new_layer", ["document_id": otherID])
+    try require(!after.isError && other.doc?.layerCount == 2,
+                "\(tag) new_layer runs once the action ends: \(after.text)")
+    print("PASS: outside call during a step — \(refused) new_layer calls inside a played action's "
+        + "worker waits are refused while resource_usage and batch_status answer; both steps land "
+        + "and the call runs afterwards")
+}
