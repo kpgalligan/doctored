@@ -16,7 +16,7 @@ func verifyAdjustmentLayerMasks() throws {
                 + problems.joined(separator: "\n  "))
     print("PASS: adjustment layer masks — the dialog, a parameterless item and add_adjustment_layer "
         + "give every new layer a mask (revealing all, or the selection's) in one step, the paint "
-        + "target moves to it, brush_stroke and eraser_stroke paint it, add_layer_mask replaces it, "
+        + "target moves to it, it covers a grown canvas outside 8-bit RGB, brush_stroke and eraser_stroke paint it, add_layer_mask replaces it, "
         + "and without one both strokes name the mask, in " + modeFixtureNames.joined(separator: ", "))
 }
 
@@ -73,6 +73,20 @@ private func checkAdjustmentMasks(_ kind: String, problems: inout [String]) thro
         _ = try agentOK("set_layer_mask_enabled", document, ["layer": 1, "enabled": false])
         if try setState(document).pixels != agent { found.append("the reveal-all mask hides something") }
         document.undoManager?.undo()
+    }
+    // Outside 8-bit RGB the layer covers a canvas that grows, as an unmasked one does.
+    if document.doc.isHighDepth {
+        guard let settled = document.doc else { throw ProbeFailure(description: "no document") }
+        _ = try agentOK("canvas_size", document, ["width": settled.width * 2, "height": settled.height * 2,
+                                                  "anchor": "top-left"])
+        _ = try agentOK("select_all", document)
+        _ = try agentOK("fill_selection", document, ["layer": 0, "color": "#404040"])
+        _ = try agentOK("deselect", document)
+        let grown = try setState(document).pixels
+        _ = try agentOK("remove_layer_mask", document, ["layer": 1])
+        if try setState(document).pixels != grown { found.append("the layer stops at the old canvas edge") }
+        while document.doc !== settled, document.undoManager?.canUndo == true { document.undoManager?.undo() }
+        try require(document.doc === settled, "undo restores the canvas")
     }
     // A stroke with each tool paints the mask: the eraser hides, the brush reveals.
     let line: [[Double]] = [[4, 24], [60, 24]]

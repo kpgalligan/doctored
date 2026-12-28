@@ -156,6 +156,15 @@ extension PrecisionPixelCommand {
         return try Self(request)
     }
 
+    /// A new adjustment layer's canvas-sized mask: the selection's, or one that reveals all. The
+    /// second reveals outside the canvas too, so the layer still covers a canvas that grows and
+    /// pixels that lie beyond it.
+    static func setAdjustmentMask(layer: Int, width: Int, height: Int,
+                                  fromSelection: Bool) throws -> Self {
+        try setMask(layer: layer, width: width, height: height,
+                    outsideCoverage: fromSelection ? 0 : 255)
+    }
+
     static func maskProperties(layer: Int, x: Int, y: Int, linked: Bool,
                                density: Double, feather: Double, enabled: Bool) throws -> Self {
         try Self(["op": "mask_properties", "layer": layer, "x": x, "y": y,

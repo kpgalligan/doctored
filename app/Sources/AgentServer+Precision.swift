@@ -142,7 +142,9 @@ extension AgentServer {
             // rule's landing index, which is only `layer_count - 1` when the
             // position happened to be `top`.
             result = try PrecisionPixelEdit(added,
-                command: .setMask(layer: landing, width: data.width, height: data.height), input: data).run()
+                command: .setAdjustmentMask(layer: landing, width: data.width, height: data.height,
+                                            fromSelection: capture.selection != nil),
+                input: data).run()
         }
         let changed = try capture.publish(result, to: document,
             name: index == nil ? "New \(op.displayName) Layer" : "Edit \(op.displayName) Layer")

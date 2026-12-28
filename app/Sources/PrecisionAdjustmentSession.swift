@@ -164,7 +164,8 @@ final class PrecisionAdjustmentSession {
             // The mask goes onto the record that was just INSERTED, which is
             // the slot rule's landing index — not `layer_count - 1`, which is
             // only the same thing when the insertion appended at the top.
-            let command = try PrecisionPixelCommand.setMask(layer: landing, width: width, height: height)
+            let command = try PrecisionPixelCommand.setAdjustmentMask(
+                layer: landing, width: width, height: height, fromSelection: selection != nil)
             let context = try PrecisionWorkContext(source: result)
             // Each independent kernel has a single-use token. The owning
             // session checks cancellation between these bounded stages.

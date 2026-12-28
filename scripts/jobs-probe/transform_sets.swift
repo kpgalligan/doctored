@@ -91,7 +91,9 @@ private func checkTransformSet(_ kind: String, _ set: String, tag: String,
     case "several": roots = [0, 1]
     // An adjustment layer alone, whose mask is what turns, and as the active one of two.
     case "adjustment", "mixed":
+        _ = try agentOK("select_rect", document, ["x": 12, "y": 10, "width": 24, "height": 20])
         _ = try agentOK("add_adjustment_layer", document, ["op": "levels", "params": ["gamma": 1.6]])
+        _ = try agentOK("deselect", document)
         roots = set == "mixed" ? [2, 1] : [2]
     default: break
     }
