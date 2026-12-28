@@ -69,7 +69,8 @@ checked again on an upgrade.
 The feature videos live outside the repository, in `~/devel/doctored-videos/`, whose
 `catalog.json` (`scripts/demo-video/catalog.py` writes it) lists each one.
 `python3 ../scripts/demo-video/pages.py` (or `--catalog <path>`) writes, from that catalog and
-each video's captions and YouTube sidecar:
+each video's captions, the files below. It leaves the page of a video that was built again but not
+yet published as it is.
 
 | Where | What |
 | :--- | :--- |
@@ -85,9 +86,11 @@ two components import.
 Where a video is published is recorded in each catalog entry's `hosting` (a re-run of
 `catalog.py` keeps it). `python3 ../scripts/demo-video/publish.py` fills in `bunny`: it uploads
 each ready video that has none to the Bunny Stream library with its captions, chapters and
-thumbnail (`--dry-run` lists them, `--check` shows each one's state on Bunny; its docstring
-names the two Keychain items it reads). Run `pages.py` again afterwards. `youtube` is the
-owner's to fill in by hand. The shape:
+thumbnail, then runs `pages.py`. With `--changed` it also replaces the videos that changed
+(`--dry-run` lists what it would do, `--check` shows each one's state on Bunny). A replacement has
+a new id, so once this site is live with the new pages, `--clean-up` deletes the old videos. While
+that is under way `hosting` also holds `next` (uploaded, not ready) and `replaced` (to delete).
+`youtube` is the owner's to fill in by hand. The shape:
 
 ```json
 "hosting": {

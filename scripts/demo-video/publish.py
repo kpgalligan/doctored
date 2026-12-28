@@ -1,48 +1,50 @@
 #!/usr/bin/env python3
 """Publishes the feature videos to Bunny Stream (designs/demo-video-driver.md).
 
-    python3 scripts/demo-video/publish.py [--only SLUG ...] [--dry-run] [--force] [--check]
+    python3 scripts/demo-video/publish.py [--changed] [--only SLUG ...] [--dry-run]
+    python3 scripts/demo-video/publish.py --check | --clean-up [--dry-run]
 
-For each video of the catalog ($DR_DEMO_VIDEOS/catalog.json, default
-~/devel/doctored-videos; catalog.py writes it) whose `status` is "ready" and whose
-`hosting.bunny` is null, it creates a video in the Stream library (titled from
-out/<slug>/<slug>.youtube.json), uploads out/<slug>/<slug>.mp4, writes
-{"library": "<id>", "video": "<guid>"} into that entry's `hosting.bunny` at once (so a re-run
-skips it) and adds the English captions (<slug>.srt, labelled "English"). Once every upload is
-in, it waits for Bunny to encode each video, then uploads its thumbnail (<slug>.thumbnail.png)
-and sets its chapters from the sidecar's `chapters`, each ending where the next starts and the
-last at the length Bunny reports. A video whose status is anything but "ready" is never
-uploaded. A video already on Bunny that has no chapters or no English captions there (its run
-ended before the encode did) is picked up again: the run adds what is missing once Bunny has
-encoded it. Afterwards run catalog.py (it keeps `hosting`) and pages.py, whose pages then
-embed Bunny's player.
+Works from the catalog ($DR_DEMO_VIDEOS/catalog.json, default ~/devel/doctored-videos) and
+uploads only videos whose `status` is "ready". A plain run uploads those that are not on Bunny;
+--changed also replaces those whose script, scenes, footage or voice is no longer what was
+published (themed.py's fingerprint). Movies are not kept, so one that is missing or older than
+its inputs is built first with the feature-video skill. A build never voices a line here: a
+story with unvoiced lines stops the run, because voicing costs credits and new words want
+looking at.
 
+Bunny documents no way to put a new movie under an old id, so a replacement gets its own:
+
+1. the new movie is uploaded, and its id kept in the entry's `hosting.next`;
+2. once Bunny has encoded it, it gets its captions, thumbnail and chapters;
+3. only then does it become `hosting.bunny`, and the one it replaces joins `hosting.replaced`;
+4. catalog.py and pages.py run, so the docs pages embed it;
+5. when the docs site is live with those pages, --clean-up deletes the replaced ones from Bunny.
+
+So a page never embeds a video that is gone or still encoding, and a run that stops part-way is
+picked up by the next one without uploading anything twice.
+
+    --changed        also replace the videos that changed since they were published
     --only SLUG ...  only these videos
-    --dry-run        list what a run would do, and check the Keychain entries; changes nothing
-    --force          re-upload the --only videos that are already on Bunny: the old Bunny
-                     video is deleted first
-    --check          list the catalog's videos with their state on Bunny (status, length,
-                     captions, chapters) and what a plain run would still do for each
+    --force          build and upload the --only videos again, changed or not
+    --dry-run        say what the run would do; changes nothing
+    --check          list the catalog's videos with their state on Bunny
+    --clean-up       delete replaced videos from Bunny, each only after its live docs page is
+                     seen to embed the new one
     --wait MINUTES   how long the run waits for encodes after its last upload (default 120);
                      --wait 0 finishes only the videos Bunny has already encoded
 
-A video is never uploaded twice without --force. One Bunny has not yet encoded keeps its
-captions but has no thumbnail or chapters; --check says so, and a plain run once Bunny has
-encoded it sets them (`publish.py --wait 0` when --check shows it finished).
+Credentials. The login Keychain, service "doctored-demo-video", account "bunny-stream-key": the
+Stream library's API Key (not its read-only one), from Bunny's dashboard (Stream, the library,
+API).
 
-Credentials. Two items in the login Keychain, service "doctored-demo-video", both from the
-Stream library's API page in Bunny's dashboard (Stream, the library, API):
-
-- account "bunny-library": the Video Library ID (a number; not secret);
-- account "bunny-stream-key": the library's API Key (secret).
-
-    security add-generic-password -s doctored-demo-video -a bunny-library -w <library id>
     security add-generic-password -s doctored-demo-video -a bunny-stream-key -w
 
-The second command ends with -w and no value, so `security` prompts for the key and it never
-appears on a command line or in the shell's history. This script reads both with `security
-find-generic-password`, keeps the key in memory, sends it only in the AccessKey header of its
-requests to video.bunnycdn.com, and never prints it, logs it or hands it to another process.
+The command ends with -w and no value, so `security` prompts for the key and it never appears on
+a command line or in the shell's history. This script reads it with `security
+find-generic-password`, keeps it in memory, sends it only in the AccessKey header of its
+requests to video.bunnycdn.com, and never prints it, logs it or hands it to another process. The
+library's id is not secret: it is the one the catalog's videos are in, unless account
+"bunny-library" names another.
 
 Only documented endpoints of Bunny Stream's API are used (https://docs.bunny.net/reference/
 video_createvideo and its neighbours; the OpenAPI document is
@@ -62,9 +64,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VIDEOS = Path(os.environ.get("DR_DEMO_VIDEOS", "~/devel/doctored-videos")).expanduser()
+import themed
+
+HERE = Path(__file__).resolve().parent
+VIDEOS = themed.VIDEOS
 CATALOG = VIDEOS / "catalog.json"
 API = "https://video.bunnycdn.com"
+SITE = "https://doctored.boppallewyn.com"
 KEYCHAIN_SERVICE = "doctored-demo-video"
 LIBRARY_ACCOUNT = "bunny-library"
 KEY_ACCOUNT = "bunny-stream-key"
@@ -88,22 +94,28 @@ class BunnyError(Exception):
 
 
 def keychain(account):
-    """The Keychain item's value, read once. A missing item ends the run naming the item."""
+    """The Keychain item's value, read once; None when there is none."""
     if account not in _secrets:
         found = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE,
                                 "-a", account, "-w"], capture_output=True, text=True)
-        if found.returncode != 0 or not found.stdout.strip():
-            raise SystemExit(f"publish: no login Keychain item service {KEYCHAIN_SERVICE}, "
-                             f"account {account} (this script's docstring says how to add it)")
-        _secrets[account] = found.stdout.strip()
-    return _secrets[account]
+        _secrets[account] = found.stdout.strip() if found.returncode == 0 else None
+    return _secrets[account] or None
 
 
-def library_id():
-    library = keychain(LIBRARY_ACCOUNT)
+def need_key():
+    if not keychain(KEY_ACCOUNT):
+        raise SystemExit(f"publish: no login Keychain item service {KEYCHAIN_SERVICE}, account "
+                         f"{KEY_ACCOUNT}. In a terminal, `security add-generic-password -s "
+                         f"{KEYCHAIN_SERVICE} -a {KEY_ACCOUNT} -w` asks for it")
+
+
+def library_id(entries):
+    used = {str(ids["library"]) for e in entries
+            if (ids := (e.get("hosting") or {}).get("bunny"))}
+    library = keychain(LIBRARY_ACCOUNT) or (used.pop() if len(used) == 1 else "")
     if not library.isdigit():
-        raise SystemExit(f"publish: the Keychain's {LIBRARY_ACCOUNT} is not a library id "
-                         "(digits)")
+        raise SystemExit("publish: which Stream library? Put its id (digits) in the Keychain, "
+                         f"service {KEYCHAIN_SERVICE}, account {LIBRARY_ACCOUNT}")
     return library
 
 
@@ -153,15 +165,15 @@ def read_json(path):
         return json.load(f)
 
 
-def record_hosting(slug, ids):
-    """Sets `slug`'s hosting.bunny to `ids` in catalog.json: the file is read again and written
+def record_hosting(slug, change):
+    """Applies `change` to `slug`'s hosting in catalog.json: the file is read again and written
     back as catalog.py writes it, through a temporary file, so nothing else in it changes."""
     catalog = read_json(CATALOG)
     entry = next((v for v in catalog.get("videos", []) if v.get("slug") == slug), None)
     if entry is None:
         raise SystemExit(f"publish: {slug} is no longer in {CATALOG}")
-    entry["hosting"] = dict(entry.get("hosting") or {"bunny": None, "youtube": None},
-                            bunny=ids)
+    entry["hosting"] = dict(entry.get("hosting") or {"bunny": None, "youtube": None})
+    change(entry["hosting"])
     handle, temporary = tempfile.mkstemp(dir=CATALOG.parent, prefix=".catalog.", suffix=".json")
     with os.fdopen(handle, "w", encoding="utf-8") as f:
         json.dump(catalog, f, indent=1, ensure_ascii=False)
@@ -169,8 +181,29 @@ def record_hosting(slug, ids):
     os.replace(temporary, CATALOG)
 
 
+def retire(hosting, key):
+    """Moves the video under `key` to `replaced`, for --clean-up to delete."""
+    old = hosting.pop(key, None)
+    if old:
+        hosting["replaced"] = hosting.get("replaced", []) + [
+            {"library": old["library"], "video": old["video"]}]
+
+
+def start_next(ids):
+    def change(hosting):
+        retire(hosting, "next")  # an upload whose inputs changed before it was finished
+        hosting["next"] = ids
+    return change
+
+
+def publish_next(hosting):
+    ids = hosting.pop("next")
+    retire(hosting, "bunny")
+    hosting["bunny"] = ids
+
+
 def chapter_list(chapters, length):
-    """Bunny's chapters (whole seconds) from the sidecar's [{at, name}]: each ends where the
+    """Bunny's chapters (whole seconds) from the catalog's [{at, name}]: each ends where the
     next starts and the last at `length`; one that would end at or before its start goes."""
     marks = sorted((int(c["at"]), str(c["name"])) for c in chapters)
     result = []
@@ -186,38 +219,32 @@ class Item:
 
     def __init__(self, entry):
         self.slug = entry["slug"]
-        folder = VIDEOS / "out" / self.slug
-        sidecar = read_json(folder / f"{self.slug}.youtube.json")
-        self.title = sidecar.get("title") or entry.get("title") or self.slug
-        self.seconds = sidecar.get("seconds") or entry.get("seconds") or 0
-        self.chapters = sidecar.get("chapters") or entry.get("chapters") or []
-
-        def file(key, default):
-            return VIDEOS / entry[key] if entry.get(key) else folder / default
-
-        self.movie = file("movie", f"{self.slug}.mp4")
-        self.captions = file("captions", f"{self.slug}.srt")
-        self.thumbnail = file("thumbnail", f"{self.slug}.thumbnail.png")
-        self.old = (entry.get("hosting") or {}).get("bunny")
+        self.themed = themed.exists(self.slug)
+        self.source = themed.fingerprint(self.slug) if self.themed else None
+        self.hosting = entry.get("hosting") or {}
+        self.live, self.next = self.hosting.get("bunny"), self.hosting.get("next")
         self.library = self.guid = None
+        self.replacing = False  # whether finishing it makes hosting.next the published one
         self.uploaded_at = None
-        self.encode_seconds = None
         self.notes, self.problems = [], []
+        self.describe(entry)
 
-    def missing(self):
-        return [str(p) for p in (self.movie, self.captions) if not p.exists()]
+    def describe(self, entry):
+        self.title = entry.get("title") or self.slug
+        self.seconds = entry.get("seconds") or 0
+        self.chapters = entry.get("chapters") or []
+        self.movie, self.captions, self.thumbnail = (
+            VIDEOS / (entry.get(key) or f"out/{self.slug}/{self.slug}{suffix}") for key, suffix in
+            (("movie", ".mp4"), ("captions", ".srt"), ("thumbnail", ".thumbnail.png")))
 
+    def changed(self):
+        """Whether what is published was made from something else than what is here. A video in
+        the original look has no fingerprint, so only --force replaces it."""
+        return self.themed and (self.live or {}).get("source") != self.source
 
-def delete_old(item):
-    """Deletes the Bunny video the catalog names for `item` (--force) and clears the entry."""
-    try:
-        call("DELETE", video_path(item.old["library"], item.old["video"]))
-        print(f"publish: {item.slug}: deleted the old Bunny video {item.old['video']}")
-    except BunnyError as error:
-        if "HTTP 404" not in str(error):
-            raise
-        print(f"publish: {item.slug}: the old Bunny video {item.old['video']} was already gone")
-    record_hosting(item.slug, None)
+    def use(self, ids):
+        self.library, self.guid = str(ids["library"]), ids["video"]
+        return self
 
 
 def add_captions(item):
@@ -233,21 +260,18 @@ def add_captions(item):
 
 
 def unfinished(item):
-    """For a video already on Bunny: True when it lacks its chapters or English captions there
-    (complete() adds them once it is encoded)."""
-    item.library, item.guid = str(item.old["library"]), item.old["video"]
+    """For a published video: True when it lacks its chapters or English captions on Bunny."""
     video = call("GET", video_path(item.library, item.guid))
     has_captions = any(c.get("srclang") == "en" for c in video.get("captions") or [])
     return not has_captions or (bool(item.chapters) and not video.get("chapters"))
 
 
 def upload(item, library):
-    """Creates the video, uploads the movie, records the hosting and adds the captions."""
-    item.library = library
+    """Creates the video, uploads the movie, records it as the next one and adds the captions."""
     created = call("POST", f"/library/{library}/videos", body={"title": item.title})
-    item.guid = created.get("guid")
-    if not item.guid:
+    if not created.get("guid"):
         raise BunnyError(f"create video returned no guid: {created}")
+    item.use({"library": library, "video": created["guid"]})
     size = item.movie.stat().st_size
     started = time.monotonic()
     try:
@@ -260,7 +284,11 @@ def upload(item, library):
             pass
         raise
     item.uploaded_at = time.monotonic()
-    record_hosting(item.slug, {"library": library, "video": item.guid})
+    item.replacing = True
+    ids = {"library": library, "video": item.guid}
+    if item.source:
+        ids["source"] = item.source
+    record_hosting(item.slug, start_next(ids))
     print(f"publish: {item.slug}: uploaded {size / 1e6:.1f} MB in "
           f"{item.uploaded_at - started:.0f} s as {item.guid}", flush=True)
     add_captions(item)
@@ -268,7 +296,7 @@ def upload(item, library):
 
 def complete(item, video):
     """After encoding: the captions if missing, the thumbnail, the chapters, then one read back
-    to confirm them."""
+    to confirm them. A new video with all of them becomes the published one."""
     path = video_path(item.library, item.guid)
     if not any(c.get("srclang") == "en" for c in video.get("captions") or []):
         item.problems = [p for p in item.problems if not p.startswith("captions:")]
@@ -301,6 +329,8 @@ def complete(item, video):
     item.notes.append(f"{final.get('length')} s, {final.get('width')}x{final.get('height')}, "
                       f"captions {captions}, {len(final.get('chapters') or [])} chapters, "
                       f"thumbnail {final.get('thumbnailFileName')}")
+    if item.replacing and not item.problems:
+        record_hosting(item.slug, publish_next)
 
 
 def sweep(pending):
@@ -318,14 +348,15 @@ def sweep(pending):
             complete(item, video)
             del pending[slug]
             if item.uploaded_at is not None:
-                item.encode_seconds = time.monotonic() - item.uploaded_at
-                print(f"publish: {slug}: encoded about {item.encode_seconds:.0f} s after its "
-                      "upload", flush=True)
+                print(f"publish: {slug}: encoded about "
+                      f"{time.monotonic() - item.uploaded_at:.0f} s after its upload", flush=True)
             print(f"publish: {slug}: completed"
                   + (f"; problems: {item.problems}" if item.problems else ""), flush=True)
         elif status in FAILED:
             messages = [m.get("message") for m in video.get("transcodingMessages") or []]
             item.problems.append(f"encoding {STATUS[status]}: {messages}")
+            if item.replacing:  # the next run uploads it again; the published one stays
+                record_hosting(slug, lambda hosting: retire(hosting, "next"))
             del pending[slug]
             print(f"publish: {slug}: encoding {STATUS[status]}: {messages}", flush=True)
         else:
@@ -333,48 +364,149 @@ def sweep(pending):
     return going
 
 
-def check(entries, only):
+def check(entries):
     for entry in entries:
-        slug = entry["slug"]
-        if only and slug not in only:
+        item, states = Item(entry), []
+        for name, ids in [("published", item.live), ("next", item.next),
+                          *(("replaced", ids) for ids in item.hosting.get("replaced", []))]:
+            if not ids:
+                continue
+            try:
+                video = call("GET", video_path(ids["library"], ids["video"]))
+            except BunnyError as error:
+                states.append(f"{name} {ids['video']}: {error}")
+                continue
+            captions = [c.get("srclang") for c in video.get("captions") or []]
+            states.append(f"{name} {ids['video']} {STATUS.get(video.get('status'))} "
+                          f"{video.get('encodeProgress')}%, {video.get('length')} s, captions "
+                          f"{captions}, {len(video.get('chapters') or [])} chapters")
+        if item.changed():
+            states.append("not what is here now: --changed publishes it")
+        print(f"{item.slug:24} "
+              + ("; ".join(states) or f"not on Bunny ({entry.get('status')})"))
+
+
+def live_page(slug):
+    """The docs site's page for a video as it is served now; "" when there is none."""
+    url = f"{SITE}/videos/{slug}/"
+    request = urllib.request.Request(url, headers={"User-Agent": "doctored-publish"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read().decode(errors="replace")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return ""
+        raise BunnyError(f"{url}: HTTP {error.code}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise BunnyError(f"{url}: {error}") from None
+
+
+def clean_up(entries, dry_run):
+    """Deletes each replaced video, once the live page embeds the published one and not it."""
+    kept = deleted = 0
+    for item in map(Item, entries):
+        replaced = item.hosting.get("replaced", [])
+        if not replaced:
             continue
-        bunny = (entry.get("hosting") or {}).get("bunny")
-        if not bunny:
-            print(f"{slug:24} not on Bunny ({entry.get('status')})")
-            continue
+        in_use = [ids["video"] for ids in (item.live, item.next) if ids]
         try:
-            video = call("GET", video_path(bunny["library"], bunny["video"]))
+            page = live_page(item.slug)
         except BunnyError as error:
-            print(f"{slug:24} {bunny['video']}: {error}")
+            print(f"publish: {item.slug}: kept, its page could not be read: {error}")
+            kept += len(replaced)
             continue
-        captions = [c.get("srclang") for c in video.get("captions") or []]
-        left = []
-        if "en" not in captions:
-            left.append("captions")
-        if Item(entry).chapters and not video.get("chapters"):
-            left.append("thumbnail and chapters")
-        if not left:
-            todo = "done"
-        elif video.get("status") == FINISHED:
-            todo = f"a plain run adds its {' and '.join(left)}"
-        elif video.get("status") in FAILED:
-            todo = f"encoding failed: --force --only {slug} uploads it again"
-        else:
-            todo = f"once encoded, a plain run adds its {' and '.join(left)}"
-        print(f"{slug:24} {bunny['video']} {STATUS.get(video.get('status'))} "
-              f"{video.get('encodeProgress')}%, {video.get('length')} s, captions {captions}, "
-              f"{len(video.get('chapters') or [])} chapters, thumbnail "
-              f"{video.get('thumbnailFileName')}: {todo}")
+        for old in replaced:
+            guid = old["video"]
+            if guid in in_use:
+                raise SystemExit(f"publish: {item.slug}: {guid} is listed both as replaced and "
+                                 f"in use; correct {CATALOG}")
+            if guid in page or (item.live and item.live["video"] not in page):
+                print(f"publish: {item.slug}: kept {guid}: the live page does not embed the new "
+                      "video yet, so deploy the docs site first")
+                kept += 1
+                continue
+            if dry_run:
+                print(f"publish: {item.slug}: would delete {guid}")
+                continue
+            try:
+                call("DELETE", video_path(old["library"], guid))
+            except BunnyError as error:
+                if "HTTP 404" not in str(error):
+                    print(f"publish: {item.slug}: kept {guid}: {error}")
+                    kept += 1
+                    continue
+
+            def forget(hosting, guid=guid):
+                left = [ids for ids in hosting.pop("replaced", []) if ids["video"] != guid]
+                if left:
+                    hosting["replaced"] = left
+            record_hosting(item.slug, forget)
+            print(f"publish: {item.slug}: deleted {guid}")
+            deleted += 1
+    print(f"publish: {deleted} replaced videos deleted, {kept} kept")
+    return 1 if kept else 0
+
+
+def choose(entries, changed, force):
+    """(to upload, to finish) of the catalog's videos."""
+    todo, resume = [], []
+    for entry in entries:
+        if entry.get("status") != "ready":
+            print(f"publish: {entry['slug']}: not uploaded, status {entry.get('status')!r}")
+            continue
+        item = Item(entry)
+        if force:
+            todo.append(item)
+        elif item.next and item.next.get("source") == item.source:
+            item.replacing = True
+            resume.append(item.use(item.next))
+        elif not item.live or (changed and item.changed()):
+            todo.append(item)
+        elif keychain(KEY_ACCOUNT) and not item.changed():
+            try:
+                if unfinished(item.use(item.live)):
+                    resume.append(item)
+            except BunnyError as error:
+                print(f"publish: {item.slug}: on Bunny, but {error}")
+    return todo, resume
+
+
+def needs_build(item, force):
+    return item.themed and (force or not themed.built(item.slug))
+
+
+def build(items, force):
+    """Builds the movies that are missing or out of date; answers the items that can go up."""
+    good = []
+    for item in items:
+        if needs_build(item, force):
+            print(f"publish: {item.slug}: building", flush=True)
+            log = Path(tempfile.gettempdir()) / f"publish-{item.slug}.log"
+            wrong = themed.build(item.slug, log)
+            if wrong:
+                item.problems.append(wrong)
+                print(f"publish: {item.slug}: FAILED {wrong}", flush=True)
+                continue
+        good.append(item)
+    return good
+
+
+def script(name, *arguments):
+    subprocess.run([sys.executable, str(HERE / name), *arguments], check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--changed", action="store_true",
+                        help="also replace the videos that changed since they were published")
     parser.add_argument("--only", nargs="+", metavar="SLUG", help="only these videos")
-    parser.add_argument("--dry-run", action="store_true", help="list what a run would do")
+    parser.add_argument("--dry-run", action="store_true", help="say what the run would do")
     parser.add_argument("--force", action="store_true",
-                        help="re-upload the --only videos already on Bunny")
+                        help="build and upload the --only videos again")
     parser.add_argument("--check", action="store_true",
                         help="list the catalog's videos with their state on Bunny")
+    parser.add_argument("--clean-up", action="store_true",
+                        help="delete replaced videos the live docs site no longer embeds")
     parser.add_argument("--wait", type=float, default=ENCODE_WAIT / 60, metavar="MINUTES",
                         help="how long to wait for encodes after the last upload (default "
                              f"{ENCODE_WAIT // 60}; 0 finishes only what Bunny has encoded)")
@@ -382,65 +514,68 @@ def main():
     if not CATALOG.exists():
         raise SystemExit(f"publish: no catalog at {CATALOG} (python3 scripts/demo-video/"
                          "catalog.py)")
-    entries = read_json(CATALOG).get("videos", [])
     only = set(args.only or [])
+
+    def chosen():
+        return [e for e in read_json(CATALOG).get("videos", []) if not only or e["slug"] in only]
+
+    entries = chosen()
     unknown = only - {e["slug"] for e in entries}
     if unknown:
         raise SystemExit(f"publish: not in the catalog: {', '.join(sorted(unknown))}")
     if args.force and not only:
-        raise SystemExit("publish: --force re-uploads only the videos --only names")
+        raise SystemExit("publish: --force uploads only the videos --only names")
+    if args.check or not args.dry_run:
+        need_key()
     if args.check:
-        return check(entries, only)
+        return check(entries)
+    if args.clean_up:
+        return clean_up(entries, args.dry_run)
 
-    library = library_id()
-    keychain(KEY_ACCOUNT)
-    todo, resume = [], []
-    for entry in entries:
-        if only and entry["slug"] not in only:
-            continue
-        if entry.get("status") != "ready":
-            print(f"publish: {entry['slug']}: not uploaded, status {entry.get('status')!r}")
-        elif (entry.get("hosting") or {}).get("bunny") and not args.force:
-            item = Item(entry)
-            try:
-                if unfinished(item):
-                    resume.append(item)
-            except BunnyError as error:
-                print(f"publish: {item.slug}: on Bunny, but {error}")
-        else:
-            todo.append(Item(entry))
-    broken = {item.slug: item.missing() for item in todo + resume if item.missing()}
+    library = library_id(read_json(CATALOG).get("videos", []))
+    todo, resume = choose(entries, args.changed, args.force)
+    silent = {i.slug: lines for i in todo if needs_build(i, args.force)
+              and (lines := themed.unvoiced(i.slug))}
+    if silent:
+        raise SystemExit("publish: these stories have lines nobody has voiced. Build each with "
+                         "the feature-video skill, which pays for them, and look at its frames:\n"
+                         + "\n".join(f"  {slug}: {len(lines)}, first {lines[0]!r}"
+                                     for slug, lines in silent.items()))
+    broken = {i.slug: gone for i in todo if not i.themed
+              and (gone := [str(p) for p in (i.movie, i.captions) if not p.exists()])}
     if broken:
         raise SystemExit(f"publish: files missing: {broken}")
     if args.dry_run:
-        print(f"publish: library {library}; the API key is in the Keychain")
+        print(f"publish: library {library}; the API key is "
+              + ("in the Keychain" if keychain(KEY_ACCOUNT) else
+                 "NOT in the Keychain, so videos already on Bunny were not looked at"))
         for item in todo:
-            print(f"publish: would {'delete ' + item.old['video'] + ', then ' if item.old else ''}"
-                  f"upload {item.slug} ({item.movie.stat().st_size / 1e6:.1f} MB) as "
-                  f"{item.title!r}, captions {item.captions.name}, thumbnail "
-                  f"{item.thumbnail.name if item.thumbnail.exists() else '(none)'}, "
-                  f"{len(item.chapters)} chapters")
+            print(f"publish: would {'build and ' if needs_build(item, args.force) else ''}upload "
+                  f"{item.slug} as {item.title!r}"
+                  + (f", to replace {item.live['video']}" if item.live else ""))
         for item in resume:
-            print(f"publish: would finish {item.slug} ({item.guid}) once Bunny has encoded "
-                  "it: thumbnail, chapters, and captions if missing")
+            print(f"publish: would finish {item.slug} ({item.guid}) once Bunny has encoded it")
         print(f"publish: {len(todo)} to upload, {len(resume)} to finish")
-        return
+        return 0
 
-    pending, done = {item.slug: item for item in resume}, list(resume)
+    done = resume + todo
+    todo = build(todo, args.force)
+    if any(item.themed for item in todo):
+        script("catalog.py")  # what is uploaded is described from the movie just built
+        fresh = {e["slug"]: e for e in chosen()}
+        for item in todo:
+            item.describe(fresh[item.slug])
+    pending = {item.slug: item for item in resume}
     for item in resume:
-        print(f"publish: {item.slug}: on Bunny without its chapters or captions; finishing it")
+        print(f"publish: {item.slug}: on Bunny but not finished; finishing it")
     for item in todo:
         try:
-            if item.old:
-                delete_old(item)
             upload(item, library)
         except BunnyError as error:
             item.problems.append(f"upload: {error}")
             print(f"publish: {item.slug}: FAILED {error}", flush=True)
-            done.append(item)
             continue
         pending[item.slug] = item
-        done.append(item)
         sweep(pending)
     sweep(pending)
     deadline = time.monotonic() + args.wait * 60
@@ -457,19 +592,22 @@ def main():
                 f"{len(p)} {state} (mean {sum(p) / len(p):.0f}%)" for state, p in states.items()),
                 flush=True)
     for item in pending.values():
-        item.problems.append(f"still encoding after {args.wait:g} min (a later plain run "
-                             "finishes it)")
+        item.problems.append(f"still encoding after {args.wait:g} min (the next run finishes it)")
 
     failed = [item for item in done if item.problems]
     for item in done:
         state = "FAILED" if item.problems else "ok"
         print(f"publish: {state} {item.slug} {item.guid or '-'}: "
               + "; ".join(item.problems + item.notes))
+    if len(failed) < len(done):
+        script("catalog.py")
+        script("pages.py", "--catalog", str(CATALOG))
+        print("publish: commit the catalog and the docs pages. Once the docs site is live with "
+              "them, --clean-up deletes the replaced videos")
     print(f"publish: {len(done) - len(failed)} published, {len(failed)} with problems"
-          + (f" ({', '.join(i.slug for i in failed)}; --force --only SLUG uploads one again)"
-             if failed else ""))
-    sys.exit(1 if failed else 0)
+          + (f" ({', '.join(i.slug for i in failed)}; run it again)" if failed else ""))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

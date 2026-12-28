@@ -8,11 +8,14 @@ movie, <slug>.mp4: build.py's report.json, the <slug>.youtube.json sidecar, the 
 the thumbnail and stills/contact.png when there is one. Joins each to its storyboard in
 scripts/demo-video/stories (title card, format, docs pages, photo) and the photo's row in
 photos/CREDITS.md, and writes catalog.json and CATALOG.md beside out/. Paths in both are
-relative to that folder.
+relative to that folder. A video made again with the feature-video skill (themed.py) is
+described by that movie and the files beside it, not by the ones in out/.
 
-Where a video is published is the owner's to fill in: each entry's `hosting`
-({"bunny": null, "youtube": null}) and `status` ("ready" for a new entry). A re-run keeps
-whatever those two hold in the catalog.json it replaces, and refreshes everything else.
+Movies are not kept, so a video whose movie is not on this Mac keeps the entry it had.
+
+Where a video is published is in each entry's `hosting` ({"bunny": null, "youtube": null}, which
+publish.py and the owner fill in) and `status` ("ready" for a new entry). A re-run keeps
+whatever those two hold in the catalog.json it replaces.
 """
 
 import fnmatch
@@ -22,6 +25,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+import themed
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -87,7 +92,8 @@ def relative(path):
 
 def entry(folder, story, credit_rows, previous):
     slug = folder.name
-    movie = folder / f"{slug}.mp4"
+    made = themed.details(slug) if themed.exists(slug) else None
+    movie = made["movie"] if made else folder / f"{slug}.mp4"
     report = read_json(folder / "report.json")
     youtube = read_json(folder / f"{slug}.youtube.json")
     module, board = story if story else (None, {})
@@ -102,7 +108,7 @@ def entry(folder, story, credit_rows, previous):
     photo = report.get("photo") or board.get("photo")
     card = board.get("title", {})
     old = previous.get(slug, {})
-    return {
+    entry = {
         "slug": slug,
         "title": youtube.get("title") or card.get("title") or slug,
         "feature": card.get("title"),
@@ -135,6 +141,12 @@ def entry(folder, story, credit_rows, previous):
         "hosting": old.get("hosting") or {"bunny": None, "youtube": None},
         "status": old.get("status") or "ready",
     }
+    if made:
+        entry.update({key: made[key] for key in ("title", "description", "chapters", "seconds",
+                                                 "codec", "size", "fps")},
+                     captions=relative(made["captions"]), thumbnail=relative(made["thumbnail"]),
+                     loudness=None)  # the report's is the original movie's
+    return entry
 
 
 def clock(seconds):
@@ -148,8 +160,7 @@ def markdown(videos, unbuilt):
     lines = ["# Doctored feature videos", "",
              "Written by `scripts/demo-video/catalog.py` from out/ and the storyboards; "
              "catalog.json holds the same entries. Paths are relative to this folder. "
-             "Hosting and status are the owner's to fill in (catalog.json), and a re-run "
-             "keeps them.", "",
+             "Hosting and status live in catalog.json, and a re-run keeps them.", "",
              "| Video | Format | Length | Docs pages | Movie | Status |",
              "|---|---|---|---|---|---|"]
     for v in videos:
@@ -190,18 +201,24 @@ def main():
     credit_rows = credits()
     catalog_path = VIDEOS / "catalog.json"
     previous = {v["slug"]: v for v in read_json(catalog_path).get("videos", [])}
-    videos = []
+    videos, fresh = [], []
     for folder in sorted(p for p in (VIDEOS / "out").glob("*") if p.is_dir()):
-        if not (folder / f"{folder.name}.mp4").exists():
-            continue  # a video still being made, or one whose take failed
-        videos.append(entry(folder, boards.get(folder.name), credit_rows, previous))
+        slug = folder.name
+        movie = themed.movie(slug) if themed.exists(slug) else folder / f"{slug}.mp4"
+        if movie.exists():
+            videos.append(entry(folder, boards.get(slug), credit_rows, previous))
+            fresh.append(slug)
+        elif slug in previous:
+            videos.append(previous[slug])
+        # Otherwise a video still being made, or one whose take failed.
     unbuilt = sorted(set(boards) - {v["slug"] for v in videos})
     with open(catalog_path, "w") as f:
         json.dump({"videos": videos, "storyboards_without_a_movie": unbuilt}, f, indent=1,
                   ensure_ascii=False)
     (VIDEOS / "CATALOG.md").write_text(markdown(videos, unbuilt))
-    print(f"catalog: {len(videos)} videos ({', '.join(v['slug'] for v in videos)}) in "
-          f"{catalog_path} and CATALOG.md")
+    print(f"catalog: {len(videos)} videos in {catalog_path} and CATALOG.md; {len(fresh)} refreshed "
+          f"({', '.join(fresh) or 'none'}), {len(videos) - len(fresh)} kept, their movies not on "
+          "this Mac")
 
 
 if __name__ == "__main__":

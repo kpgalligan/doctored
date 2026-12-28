@@ -34,12 +34,11 @@ moment, which is all the line says of it.
 
 Layer > New Fill Layer > Gradient… (EditorViewController+FillLayers.newGradientFillLayer,
 FillLayerSheetController, titled New Gradient Fill Layer) opens on Foreground -> Background,
-Linear, 90°, Scale 100 %; the dialog has no canvas preview, so the vignette shows at Apply. With a
+Linear, 90°, Scale 100 %; the canvas previews it as each row changes (e766b201), as it does Edit > Fill's. With a
 selection, Apply adds the layer above the active one and a mask from the selection, one undo step
 (commitNewFillLayer), named Gradient Fill. Its rows: the stop editor (Preset `gradient-preset`
 again), Style (`fill-layer-style`), Angle, Scale (`fill-layer-scale`), Smoothness, Reverse, Align
-with Layer; about 420 x 657 pt (the docs capture, 627 pt, predates the Preset row), inside the
-720 pt content. A radial fill's radius is the canvas's half extent along Angle (half the
+with Layer; about 420 x 626 pt, inside the 720 pt content. A radial fill's radius is the canvas's half extent along Angle (half the
 height at 90°), so Scale 150 % reaches 742 px from the centre, the side edges at 94 % of the ramp
 and only the corners at its full 80 %.
 
@@ -113,8 +112,8 @@ def beats(width, height):
         {
             "name": "Gradient stops",
             "zoom": False,  # the rail, the options bar, then a sheet: keep the whole window
-            "say": "Pick the Gradient tool, and click Edit for its stops. Choose the Dusk preset, "
-                   "and drag its pink stop.",
+            "say": "Pick the Gradient tool, and click Edit for its stops. Choose Dusk, a "
+                   "gradient saved earlier, and drag its pink stop.",
             "steps": [
                 {"cue": "Gradient tool", "lead": 0.3},
                 {"action": "click", "target": {"tool": "gradient"}, "glide": 0.9,
@@ -124,7 +123,7 @@ def beats(width, height):
                  "settle": 0.2},
                 {"action": "wait", "until": {"id": "gradient-preset"}, "timeout": 10,
                  "expect": 0.5, "settle": 0.3},
-                {"cue": "Dusk preset", "lead": 0.3},
+                {"cue": "Choose Dusk", "lead": 0.3},
                 {"action": "choose", "target": {"id": "gradient-preset"}, "item": "Dusk",
                  "glide": 0.7, "settle": 0.4, "chip": {"label": "PRESET", "text": "Dusk"}},
                 {"cue": "drag its pink stop", "lead": 0.3},
@@ -187,12 +186,12 @@ def beats(width, height):
         {
             "name": "A gradient fill layer",
             "zoom": False,  # the dialog, then the whole photo
-            # The 660 pt dialog reaches to 46 pt above the content's foot, so the caption bar
+            # The 626 pt dialog (660 when take 2 ran) reaches to near the content's foot, so the caption bar
             # covered Cancel and Apply (take 2): the line goes over the Layers panel's empty
             # lower half instead, clear of the photo and of the new layer's row.
             "caption": SIDE_CAPTION,
-            "say": "Invert it again, and add a gradient fill layer: the Vignette preset, Radial, "
-                   "at 150 percent. The selection becomes its mask.",
+            "say": "Invert it again, and add a gradient fill layer: Vignette, another saved "
+                   "gradient, Radial, at 150 percent. The selection becomes its mask.",
             "steps": [
                 # "Invert it again" opens the line, so the menu needs no cue.
                 {"action": "menu", "path": ["Select", "Invert Selection"], "settle": 0.4,
@@ -202,7 +201,7 @@ def beats(width, height):
                  "settle": 0.3},
                 {"action": "wait", "until": {"id": "fill-layer-style"}, "timeout": 10,
                  "expect": 0.5, "settle": 0.2},
-                {"cue": "Vignette preset", "lead": 0.3},
+                {"cue": "Vignette", "lead": 0.3},
                 {"action": "choose", "target": {"id": "gradient-preset"}, "item": "Vignette",
                  "glide": 0.7, "settle": 0.2, "chip": {"label": "PRESET", "text": "Vignette"}},
                 {"action": "choose", "target": {"id": "fill-layer-style"}, "item": "Radial",
@@ -214,7 +213,7 @@ def beats(width, height):
                 {"action": "key", "keys": "cmd+a", "settle": 0.1},
                 {"action": "type", "text": SCALE, "rate": 8, "settle": 0.2},
                 {"action": "key", "keys": "tab", "settle": 0.3},
-                # No canvas preview in the dialog: the vignette shows at Apply.
+                # The canvas already previews the vignette behind the dialog; Apply keeps it.
                 {"action": "click", "target": {"button": "Apply"}, "glide": 0.6, "settle": 0.4},
                 {"cue": "its mask", "lead": 0.3},
                 {"action": "move", "target": {"mask": "Gradient Fill"}, "glide": 0.8,
@@ -255,12 +254,12 @@ STORY = {
     "outro": {"say": "That's gradients and fills, in Doctored."},
     "youtube": {
         "title": "Gradients, Fill and gradient fill layers in Doctored",
-        "description": "A quick tip: the Gradient tool's Edit… button sets its stops (here a "
-                       "saved Dusk preset, with its pink stop dragged along the ramp), and a "
+        "description": "A quick tip: the Gradient tool's Edit… button sets its stops (here "
+                       "Dusk, a saved gradient, with its pink stop dragged along the ramp), and a "
                        "drag down the sky paints the ramp, fading out where the drag ends. Edit "
                        "> Fill fills a selection with a colour or a pattern: a white frame "
-                       "round the photo. Layer > New Fill Layer > Gradient keeps a radial "
-                       "vignette on its own layer, masked by the selection."
+                       "round the photo. Layer > New Fill Layer > Gradient keeps Vignette, "
+                       "another saved gradient, on its own layer, masked by the selection."
                        "\n\nPhoto: Andrew Ridley on Unsplash.",
         "tags": ["Doctored", "photo editing", "gradient tool", "gradient", "fill",
                  "fill layer", "vignette", "macOS"],
