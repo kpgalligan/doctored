@@ -364,10 +364,8 @@ def gate_a9(app, receipts):
     app.call('add_adjustment_layer', document_id=document, op='invert', name='Fx',
              layer=anchor, position='above')
     fx = index_of(app, document, 'Fx')
-    # A typed adjustment created without a selection carries no mask, so the
-    # gate gives it one: what is being measured is whether a LINKED mask
-    # follows the move, which is the byte op's rule.
-    app.call('add_layer_mask', document_id=document, layer=fx, kind='reveal_all')
+    # A new adjustment carries a reveal-all mask: what is being measured is
+    # whether a LINKED mask follows the move, which is the byte op's rule.
     properties = app.call('get_mask_properties', document_id=document, layer=fx)
     assert properties['linked'] is True, properties
     assert (int(properties['offset_x']), int(properties['offset_y'])) == (0, 0), properties

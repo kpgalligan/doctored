@@ -36,7 +36,7 @@ extension EditorViewController {
 
     func validateTransformAgainItem() -> Bool {
         transformSession == nil && document?.lastFreeTransform != nil
-            && (document?.canvasSelection != nil || canBeginDuplicateTransform())
+            && (document?.canvasSelection != nil || canBeginLayerTransform())
     }
 
     private func commitTransformAgain(duplicate: Bool) {
@@ -223,7 +223,7 @@ extension EditorViewController {
     ) -> Bool {
         guard !refuseOperationScope(.layerGeometry), let doc = document.doc else { return false }
         let set = doc.movingSet(document.selectedLayerIndices)
-        guard let primary = set.first, !doc.isHighDepth || set.count == 1 else {
+        guard let primary = set.first else {
             NSSound.beep()
             return false
         }
@@ -269,10 +269,6 @@ extension EditorViewController {
         guard !refuseOperationScope(.layerGeometry), let doc = document.doc else { return false }
         let originals = document.selectedLayerIndices
         let subtrees = MoveDuplicateLayers.subtrees(of: originals, in: doc)
-        if doc.isHighDepth, subtrees.count != 1 {
-            NSSound.beep()
-            return false
-        }
         guard !refuseLockedEdit(layers: subtrees, kind: DR_EDIT_POSITION) else { return false }
         let copy: DuplicateTransform
         do {

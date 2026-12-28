@@ -149,13 +149,18 @@ final class PrecisionAdjustmentSession {
         return try PrecisionCapturedEdit(capture.source, operation: operation)
     }
 
+    /// `revealing`: a `.create` with no selection takes a mask that reveals all, as the commit's
+    /// must; a preview leaves it out, because it changes no pixel.
     private static func compute(_ operation: PrecisionCapturedEdit, mode: AdjustmentSheetMode,
                                 width: Int, height: Int, nativeSelection: [UInt16]?, landing: Int,
+                                revealing: Bool,
                                 control: RasterJobControl) throws -> RasterPrecisionDocument? {
         guard var result = try operation.compute(control: control) else { return nil }
-        if case .create(let selection) = mode, let selection {
+        if case .create(let selection) = mode, selection != nil || revealing {
             guard !control.isCancelled else { throw JobCancelled() }
-            let buffer = try PrecisionScalarBuffer(samples: nativeSelection ?? selection.map { UInt16($0) * 257 }, width: width, height: height)
+            let samples = selection.map { bytes in nativeSelection ?? bytes.map { UInt16($0) * 257 } }
+                ?? [UInt16](repeating: .max, count: width * height)
+            let buffer = try PrecisionScalarBuffer(samples: samples, width: width, height: height)
             // The mask goes onto the record that was just INSERTED, which is
             // the slot rule's landing index — not `layer_count - 1`, which is
             // only the same thing when the insertion appended at the top.
@@ -191,11 +196,12 @@ final class PrecisionAdjustmentSession {
     }
 
     /// The coverage the Swift side holds across the exact stage — a
-    /// `.create` insertion's canvas-sized u16 mask when there is a selection.
+    /// `.create` insertion's canvas-sized u16 mask, the selection's or, with
+    /// `revealing`, one that reveals all.
     /// A destructive edit's coverage is its own `PrecisionScalarBuffer`
     /// payload, and its core plan already charges canvas×2 for it.
-    private var coverageLeaseBytes: UInt64 {
-        guard case .create(let selection) = mode, selection != nil else { return 0 }
+    private func coverageLeaseBytes(revealing: Bool) -> UInt64 {
+        guard case .create(let selection) = mode, selection != nil || revealing else { return 0 }
         return UInt64(capture.facade.width * capture.facade.height) * 2
     }
 
@@ -237,7 +243,7 @@ final class PrecisionAdjustmentSession {
             // The Swift-held coverage is a payload lease, counted by every
             // admission on every thread; the reservation holds only what the
             // worker's own stages charge, so it runs as their lease.
-            let leaseBytes = coverageLeaseBytes
+            let leaseBytes = coverageLeaseBytes(revealing: false)
             let coverage = leaseBytes > 0 ? try PrecisionEditPayload.admitted(bytes: leaseBytes) : nil
             let reservation = try SelectionWorkBudget.reservePreview(
                 bytes: edit.previewReservationBytes(display: display), outputBytes: 0)
@@ -261,7 +267,7 @@ final class PrecisionAdjustmentSession {
             let cmyk = capture.source.isCmyk
             return { withExtendedLifetime(coverage) { reservation.runAsOwnLease { token in
                 do {
-                    let result = try Self.compute(edit, mode: mode, width: width, height: height, nativeSelection: nativeSelection, landing: landing, control: token) ?? edit.source
+                    let result = try Self.compute(edit, mode: mode, width: width, height: height, nativeSelection: nativeSelection, landing: landing, revealing: false, control: token) ?? edit.source
                     guard !token.isCancelled else { return nil }
                     box?.reset()
                     // #1 phase 5: a CMYK candidate's ⌥ display is its ink at paper or at 100 %
@@ -437,12 +443,12 @@ final class PrecisionAdjustmentSession {
             BackgroundWork.waitForAnonymousOccupant()
             let edit = try operation(op: op, params: params)
             let mode = mode, width = capture.facade.width, height = capture.facade.height
-            let coverage = coverageLeaseBytes
+            let coverage = coverageLeaseBytes(revealing: true)
             let nativeSelection = coverage == 0 ? nil : capture.selection?.maskSamples16()
             let landing = landingIndex
             let result = try PrecisionCapturedWork.run(scratchEstimate: edit.scratchEstimate + coverage,
                 title: op.displayName) { token in
-                try Self.compute(edit, mode: mode, width: width, height: height, nativeSelection: nativeSelection, landing: landing, control: token)
+                try Self.compute(edit, mode: mode, width: width, height: height, nativeSelection: nativeSelection, landing: landing, revealing: true, control: token)
             }
             let meta = AdjustmentLayerPayload(op: op, params: params).json() ?? ""
             let record: [ActionStep]

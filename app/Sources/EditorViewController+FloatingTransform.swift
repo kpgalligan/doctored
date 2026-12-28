@@ -64,7 +64,7 @@ extension EditorViewController {
     }
 
     func validateFreeTransformCopyItem() -> Bool {
-        document?.canvasSelection != nil || canBeginDuplicateTransform()
+        document?.canvasSelection != nil || canBeginLayerTransform()
     }
 
     func beginFloatingTransform(_ document: ImageDocument, duplicate: Bool = false) {

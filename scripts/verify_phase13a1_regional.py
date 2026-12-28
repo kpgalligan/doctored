@@ -10,7 +10,7 @@ adjustment: `render(region)` at an interior window, the top-left edge, the
 bottom-right edge and 1×1 equals the crop of the full `render` (both
 `max_side: 4096`, decoded with `pixels.png_rgba`), and `preview_divisor: 3`
 equals top-left-cell sampling of the full render; R2 the same at depth 16 (the
-placed rasters are 16-bit PNGs). At 8 bits `add_adjustment_layer` adds a
+placed rasters are 16-bit PNGs). `add_adjustment_layer` adds a
 reveal-all mask, which since 13A-2a stays ENABLED (masks are admitted); R3 the
 committed float fixture `core/tests/fixtures/float_11f/scene.tiff` via
 `open_document` + `new_layer`:
@@ -145,10 +145,9 @@ def stacked(app, folder, depth):
              blend_mode='Multiply', opacity=0.6)
     adjustment = app.call('add_adjustment_layer', document_id=document, op='hue_saturation',
                           params={'hue': 35, 'saturation': 0.25}, name='Hue')
-    # At 8 bits `add_adjustment_layer` adds a mask (reveal_all). Since 13A-2a
-    # an enabled mask is admitted, so it stays ENABLED; the receipt records
-    # whether the layer carries one. A 16-bit adjustment layer is created
-    # without one.
+    # `add_adjustment_layer` adds a mask (reveal_all). Since 13A-2a an enabled
+    # mask is admitted, so it stays ENABLED; the receipt records whether the
+    # layer carries one.
     row = next(r for r in app.call('get_document', document_id=document)['layers']
                if r['index'] == adjustment['layer'])
     return document, bool(row.get('has_mask') or row.get('mask'))

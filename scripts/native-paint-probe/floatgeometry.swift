@@ -16,7 +16,7 @@ import AppKit
 // restores.
 
 /// A probe-built menu item, the shape AppKit hands `validateUserInterfaceItem`.
-private func geometryMenuItem(_ selector: Selector) -> NSMenuItem {
+func geometryMenuItem(_ selector: Selector) -> NSMenuItem {
     let item = NSMenuItem(title: "Item", action: selector, keyEquivalent: "")
     item.target = nil
     return item

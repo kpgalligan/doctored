@@ -31,9 +31,8 @@ extension AgentServer {
             guard let (p, enabled) = doc.maskEditBaseline(layer) else { throw ToolError(message: "The layer has no mask.") }
             return try jsonResult(p.report.merging(["layer": layer, "enabled": enabled, "storage": "u16"]) { first, _ in first })
         case "add_layer_mask":
-            // A vector mask with no raster mask beside it takes one.
-            guard !doc.layerHasMask(layer) || doc.vectorMask(layer).map({ !$0.hasRaster }) == true
-            else { throw ToolError(message: "The layer already has a mask.") }
+            // An existing mask is replaced, as at 8 bits; a vector mask with no raster mask
+            // beside it takes one.
             let mode = stringArg(a, "kind") ?? "reveal_all"
             guard ["reveal_all", "hide_all", "from_selection"].contains(mode) else {
                 throw ToolError(message: "16-bit masks support reveal_all, hide_all or from_selection.")

@@ -130,10 +130,11 @@ extension AgentServer {
                              anchor: target, position: position)
         }
         var result = try PrecisionCapturedEdit(capture.source, operation: operation).run(title: "Applying 16-bit \(op.displayName)")
-        if index == nil, let selection = capture.selection, let added = result {
+        // Every new adjustment layer has a mask: the selection's, else one that reveals all.
+        if index == nil, let added = result {
             try capture.requireCurrent(document)
             let data = try PrecisionStrokeCoverage.selection(width: capture.facade.width,
-                height: capture.facade.height, selection: selection)
+                height: capture.facade.height, selection: capture.selection)
             let info = try added.descriptor()
             let count = (info["layer_count"] as? NSNumber)?.intValue ?? 0
             guard count > landing else { throw ToolError(message: "The new adjustment has no valid layer index.") }
@@ -145,7 +146,13 @@ extension AgentServer {
         }
         let changed = try capture.publish(result, to: document,
             name: index == nil ? "New \(op.displayName) Layer" : "Edit \(op.displayName) Layer")
-        if index == nil, changed { document.activeLayerIndex = min(landing, document.doc.layerCount - 1) }
+        if index == nil, changed {
+            document.activeLayerIndex = min(landing, document.doc.layerCount - 1)
+            // As the 8-bit insertion: the edit's own notification went out before the active
+            // layer moved, and this one lands the UI's paint target on the new mask.
+            NotificationCenter.default.post(
+                name: .imageDocumentImageDidChange, object: document, userInfo: ["isLive": false])
+        }
         var reply: [String: Any] = [
             "ok": true, "changed": changed, "layer": index ?? document.activeLayerIndex,
             "op": op.rawValue, "position": position.rawValue,
@@ -154,7 +161,10 @@ extension AgentServer {
             "storage": capture.source.isCmyk ? "cmyka16_unorm" : "rgba16_unorm",
         ]
         // The name the added layer took, as the byte reply carries it.
-        if index == nil { reply["name"] = name ?? op.displayName }
+        if index == nil {
+            reply["name"] = name ?? op.displayName
+            reply["mask"] = capture.selection != nil ? "from_selection" : "reveal_all"
+        }
         return try jsonResult(reply)
     }
 }

@@ -65,36 +65,13 @@ extension EditorViewController {
             || viewOnlyActionPrefixes.contains { action.hasPrefix($0) }
     }
 
-    /// The four transform set-count checks: false when `action` is ⌘T, ⌥⌘T, Transform Again or
-    /// its ⌥ form with no selection over a set the high-depth session cannot take as one entry.
-    private func transformSetCountAllows(_ action: String, _ document: ImageDocument) -> Bool {
-        if action == "freeTransform:", document.canvasSelection == nil {
-            guard let doc = document.doc else { return false }
-            let set = doc.movingSet(document.selectedLayerIndices)
-            if set.count != 1 { return false }
-        }
-        // With no selection ⌥⌘T copies the originals' subtrees, which
-        // the 16-bit session admits as exactly one entry, as ⌘T does.
-        if action == "freeTransformCopy:", document.canvasSelection == nil {
-            guard let doc = document.doc else { return false }
-            if MoveDuplicateLayers.subtrees(of: document.selectedLayerIndices, in: doc).count != 1 {
-                return false
-            }
-        }
-        // Transform Again repeats over ⌘T's target, which the 16-bit
-        // session admits as exactly one entry; with ⌥ over the originals'
-        // subtrees, as ⌥⌘T does.
-        if action == "transformAgain:", document.canvasSelection == nil {
-            guard let doc = document.doc else { return false }
-            if doc.movingSet(document.selectedLayerIndices).count != 1 { return false }
-        }
-        if action == "transformAgainWithCopy:", document.canvasSelection == nil {
-            guard let doc = document.doc else { return false }
-            if MoveDuplicateLayers.subtrees(of: document.selectedLayerIndices, in: doc).count != 1 {
-                return false
-            }
-        }
-        return true
+    /// False when `action` is ⌥⌘T with no selection over originals whose subtrees are more than
+    /// one entry, which `beginDuplicateTransformSession` refuses in a typed document. ⌘T and both
+    /// Transform Again items take any set.
+    private func transformCopyCountAllows(_ action: String, _ document: ImageDocument) -> Bool {
+        guard action == "freeTransformCopy:", document.canvasSelection == nil else { return true }
+        guard let doc = document.doc else { return false }
+        return MoveDuplicateLayers.subtrees(of: document.selectedLayerIndices, in: doc).count == 1
     }
 
     /// Before the existing selector-specific enablement, so an unsupported
@@ -130,9 +107,9 @@ extension EditorViewController {
             if let allowed = validateBitDepthItem(item) { return allowed }
             let action = NSStringFromSelector(selector)
             if Self.isDepthIndependentAction(action) { return nil }
-            // Phase 4a: the transform set-count checks (since phase 4b-i ⌘T, ⌥⌘T, Transform Again
+            // Phase 4a: ⌥⌘T's one-entry check (since phase 4b-i ⌘T, ⌥⌘T, Transform Again
             // and Puppet and Perspective Warp with a selection transform the selected pixels).
-            if !transformSetCountAllows(action, document) { return false }
+            if !transformCopyCountAllows(action, document) { return false }
             // Phase 6b-ii: in Quick Mask, Fill…, its chords and Gaussian Blur edit the Quick
             // Mask's colour-free coverage (the high-depth rule below), as Gray's.
             if document.quickMaskActive, [
@@ -178,9 +155,9 @@ extension EditorViewController {
             let action = NSStringFromSelector(selector)
             if Self.isDepthIndependentAction(action) { return nil }
             let depth = document.doc?.grayDepth ?? 16
-            // Phase 4: the transform set-count checks, and in Quick Mask Fill…, its chords and
+            // Phase 4: ⌥⌘T's one-entry check, and in Quick Mask Fill…, its chords and
             // Gaussian Blur edit the Quick Mask's colour-free coverage (the high-depth rule below).
-            if !transformSetCountAllows(action, document) { return false }
+            if !transformCopyCountAllows(action, document) { return false }
             if document.quickMaskActive, [
                 "fillSelection:", "fillSelectionFromDeleteKey:", "fillWithForeground:",
                 "fillWithBackground:", "fillWithForegroundPreserving:",
@@ -225,7 +202,7 @@ extension EditorViewController {
         guard let document, document.doc?.isHighDepth == true, let selector = item.action else { return nil }
         let action = NSStringFromSelector(selector)
         if Self.isDepthIndependentAction(action) { return nil }
-        if !transformSetCountAllows(action, document) { return false }
+        if !transformCopyCountAllows(action, document) { return false }
         // In Quick Mask, Fill… and its five chords fill the Quick
         // Mask's native u16 coverage (`QuickMaskFill`), not document pixels,
         // so they answer through `validateFillItem` at 16 and 32 bits alike.
@@ -239,8 +216,8 @@ extension EditorViewController {
         ].contains(action) { return nil }
         // #1: a CMYK document's own closed whitelist (`CmykDocument.selectors`, and the tagged
         // adjustment items `CmykDocument.allowsTagged` admits), asked before every other 16-bit
-        // and float rule; below the four transform set-count checks (phase 4b), which hold for
-        // CMYK as they do at 16 bits, and Quick Mask's coverage edits.
+        // and float rule; below ⌥⌘T's one-entry check (phase 4b), which holds for
+        // CMYK as it does at 16 bits, and Quick Mask's coverage edits.
         if document.doc?.isCmyk == true {
             let depth = CmykAdjustFilter.depth(of: document.doc)
             // The adjustments batch: the Filter menu by `CmykAdjustFilter`'s table on a layer's
@@ -274,8 +251,8 @@ extension EditorViewController {
         // anything not named here is disabled rather than reaching an
         // operation the core would refuse.
         if document.doc?.isFloat == true {
-            // Without a selection these four are layer transforms,
-            // admitted with the set-count checks above. With one they
+            // Without a selection these four are layer transforms
+            // (⌥⌘T under the one-entry check above). With one they
             // transform the selected pixels (`beginFloatingTransform`,
             // `transformAgainSelectedPixels`): a layer's, a mask or
             // channel's u16 plane, and one colour plane of the layer's f32

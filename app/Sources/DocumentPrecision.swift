@@ -314,9 +314,10 @@ enum DocumentPrecision {
             }
             if document.quickMaskActive { return OperationScope.quickMaskRefusal }
             let index = integer(arguments["layer"]) ?? integer(arguments["index"]) ?? document.activeLayerIndex
-            if ["brush_stroke", "eraser_stroke"].contains(tool), doc.layerIsAdjustment(index), doc.layerHasMask(index) { return nil }
+            // They paint the layer's mask; the handler refuses one with no mask, naming it.
+            if ["brush_stroke", "eraser_stroke"].contains(tool), doc.layerIsAdjustment(index) { return nil }
             guard let info = doc.layerInfo(index), !info.isGroup, !doc.layerIsAdjustment(index) else {
-                return "\(tool) requires a raster layer in 16-bit mode."
+                return "\(tool) requires a raster layer."
             }
             if tool == "apply_filter", let operation = arguments["filter"] as? String,
                AdjustmentLayerOp(rawValue: operation == "adjust" ? "bcs" : operation) == nil,
@@ -674,7 +675,7 @@ enum DocumentPrecision {
             return nil // Shared scope validation below checks mask presence and RGBA target ownership.
         }
         guard !doc.layerIsGroup(layerIndex), !doc.layerIsAdjustment(layerIndex) else {
-            return "This operation requires a raster layer in 16-bit mode."
+            return "This operation requires a raster layer."
         }
         return nil
     }

@@ -377,7 +377,7 @@ def refusals(app, depth, folder):
     assert cursor(app, document) == start, 'a refusal leaves no step'
     # An adjustment layer above the picture, then both in a group.
     # At 16 bits the depth gate answers for both before the handler runs.
-    typed = 'liquify requires a raster layer in 16-bit mode.'
+    typed = 'liquify requires a raster layer.'
     app.call('add_adjustment_layer', document_id=document, op='invert', layer=0)
     seen['adjustment'] = app.refused('liquify', typed if depth == 16 else 'djustment layer',
                                      document_id=document, strokes=[good], layer=1)

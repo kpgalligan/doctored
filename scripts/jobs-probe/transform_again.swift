@@ -429,7 +429,7 @@ func verifyTransformAgainMemory() throws {
                 && other.lastFreeTransform == nil,
                 "closing the document it was committed in keeps the memory")
 
-    // 16 bits: the multi-layer gate.
+    // 16 bits: two selected layers validate as one does.
     let precision = try precisionFixture(width: 64, height: 48)
     defer { precision.close() }
     let precisionController = try editor(precision)
@@ -439,15 +439,15 @@ func verifyTransformAgainMemory() throws {
                           action: #selector(EditorViewController.transformAgain(_:)),
                           keyEquivalent: "")
     _ = try agentOK("set_selected_layers", precision, ["layers": [0, 1]])
-    try require(!precisionController.validateUserInterfaceItem(item),
-                "[16] two selected layers do not validate")
+    try require(precisionController.validateUserInterfaceItem(item),
+                "[16] two selected layers validate")
     _ = try agentOK("set_selected_layers", precision, ["layers": [0]])
     try require(precisionController.validateUserInterfaceItem(item), "[16] one layer validates")
     try verifyTransformAgainCanvasEdits()
     print("PASS: transform again memory — ⌘T, ⌥⌘T, a parallelogram, a true perspective (its "
         + "corners) and the MCP writers set it, Esc, an untouched ⌘T, undo and other edits keep "
-        + "it, transform_again repeats a distort_layer perspective, the 16-bit item needs one "
-        + "layer; the memory is the application's: a same-size document repeats "
+        + "it, transform_again repeats a distort_layer perspective, the 16-bit item takes one "
+        + "or two layers; the memory is the application's: a same-size document repeats "
         + "it, another size refuses naming both, a transform anywhere replaces it and closing "
         + "keeps it; undo, redo and History jumps never change it; Canvas Size, Image Size, "
         + "Crop and Rotate 90° make it unavailable and undoing them, or sizing back, restores "

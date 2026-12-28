@@ -343,6 +343,10 @@ do {
         ("transform again selected pixels", verifyTransformAgainSelectedPixels),
         ("transform again memory", verifyTransformAgainMemory),
         ("transform again perspective", verifyTransformAgainPerspective),
+        // Sets of layers at every depth, and a new adjustment layer's mask in every mode.
+        ("transform layer sets", verifyTransformLayerSets),
+        ("adjustment layer masks", verifyAdjustmentLayerMasks),
+        ("add layer mask replaces", verifyAddLayerMaskReplaces),
         ("precision artwork transform", verifyPrecisionArtworkTransform),
         ("perspective artwork set prompt", verifyPerspectiveArtworkSetPrompt),
         ("canvas geometry cancel", verifyCanvasGeometryCancel),

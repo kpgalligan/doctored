@@ -69,6 +69,12 @@ extension AgentServer {
                 + "(got \"\(got)\")")
     }
 
+    /// A stroke on an adjustment layer whose mask was removed.
+    static func unmaskedAdjustmentRefusal(_ layer: Int) -> String {
+        "Layer \(layer) is an adjustment layer, so strokes paint its MASK, and it has no mask. "
+            + "Add one with add_layer_mask."
+    }
+
     /// paintStroke's whole routing decision, lifted out of the frozen file:
     /// parses `target`, applies the ADJUSTMENT-LAYER forcing to PIXEL
     /// targets only (a `channel:` target is document state and is never
@@ -90,9 +96,7 @@ extension AgentServer {
         // forces it nor blocks it — the layer is not being painted at all.
         let forced = isAdjustment && !requested.isChannel
         if forced, document.doc?.layerHasMask(requestedLayer) != true {
-            throw ToolError(
-                message: "Layer \(requestedLayer) is an adjustment layer, so strokes paint "
-                    + "its MASK — but its mask was deleted. Add one with add_layer_mask.")
+            throw ToolError(message: Self.unmaskedAdjustmentRefusal(requestedLayer))
         }
         let target: PaintTarget = forced ? .mask : requested
         let layer: Int

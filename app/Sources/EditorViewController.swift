@@ -2712,12 +2712,7 @@ extension EditorViewController: NSUserInterfaceValidations {
         case #selector(transformAgain(_:)), #selector(transformAgainWithCopy(_:)):
             return validateTransformAgainItem()
         case #selector(freeTransform(_:)):
-            if document?.canvasSelection != nil { return true }
-            guard supportsOperationScope(.layerGeometry) else { return false }
-            // Needs a layer with pixels to transform.
-            let active = document?.activeLayerIndex ?? 0
-            guard let info = document?.doc?.layerInfo(active) else { return false }
-            return info.width > 0 && info.height > 0
+            return document?.canvasSelection != nil || canBeginLayerTransform()
         case #selector(reselect(_:)):
             return !canvas.quickMaskActive && (document?.canReselect ?? false)
         case #selector(toggleQuickMask(_:)):

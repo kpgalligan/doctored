@@ -132,8 +132,8 @@ enum FloatPaint {
         if document.quickMaskActive { return OperationScope.quickMaskRefusal }
         let index = DocumentPrecision.integer(arguments["layer"])
             ?? DocumentPrecision.integer(arguments["index"]) ?? document.activeLayerIndex
-        if ["brush_stroke", "eraser_stroke"].contains(tool), doc.layerIsAdjustment(index),
-           doc.layerHasMask(index) { return nil }
+        // They paint the layer's mask; the handler refuses one with no mask, naming it.
+        if ["brush_stroke", "eraser_stroke"].contains(tool), doc.layerIsAdjustment(index) { return nil }
         let kind = doc.layerIsGroup(index) ? "group" : doc.layerIsAdjustment(index) ? "adjustment" : "raster"
         do {
             let report = try RasterDocument.precisionCapability(

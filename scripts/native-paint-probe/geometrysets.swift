@@ -44,6 +44,9 @@ func geometrySetHandlesUI() throws -> [String: Any] {
                 target: editor.paintTarget, doc: source,
                 layerIndex: document.activeLayerIndex)
             editor.transformSampler = DR_FILTER_NEAREST
+            try require(editor.validateUserInterfaceItem(
+                geometryMenuItem(#selector(EditorViewController.freeTransform(_:)))),
+                "\(fixture) Free Transform is disabled at depth \(typed ? 16 : 8)")
             editor.freeTransform(nil); pump()
             guard let session = editor.transformSession else {
                 throw DoctoredCoreError(message: "\(fixture) Free Transform handles did not open: "

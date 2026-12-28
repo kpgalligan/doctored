@@ -20,7 +20,7 @@ import AppKit
 ///
 /// Open refuses, in order: an open session (beep), a float document, the
 /// layer-geometry scope, at 16 bits an originals' subtree set that is not
-/// exactly one entry (beep, ⌘T's 16-bit gate) and the originals' SUBTREE
+/// exactly one entry (beep) and the originals' SUBTREE
 /// Position block. It then duplicates the originals into a
 /// handle the document never holds and opens ⌘T's own session over the copies
 /// (plus the typed gesture at 16 bits, captured on the document). Return takes
@@ -76,13 +76,15 @@ extension EditorViewController {
         view.window?.makeFirstResponder(canvas)
     }
 
-    /// ⌘T's own no-selection validation: the layer-geometry scope and an
-    /// active layer with pixels.
-    func canBeginDuplicateTransform() -> Bool {
-        guard supportsOperationScope(.layerGeometry) else { return false }
-        let active = document?.activeLayerIndex ?? 0
-        guard let info = document?.doc?.layerInfo(active) else { return false }
-        return info.width > 0 && info.height > 0
+    /// ⌘T's, ⌥⌘T's and Transform Again's validation with no selection: the layer-geometry scope
+    /// and something to transform. A typed adjustment layer has no pixels of its own, so a typed
+    /// document asks for the box the session opens with, which counts its linked mask.
+    func canBeginLayerTransform() -> Bool {
+        guard supportsOperationScope(.layerGeometry), let document, let doc = document.doc,
+              let info = doc.layerInfo(document.activeLayerIndex) else { return false }
+        if info.width > 0, info.height > 0 { return true }
+        return doc.isHighDepth && transformPixelSourceRect(
+            doc, layers: doc.movingSet(document.selectedLayerIndices)) != nil
     }
 
     /// Return: ONE "Transform Copy" step over the base, then the copies

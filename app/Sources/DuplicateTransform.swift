@@ -32,8 +32,7 @@ import AppKit
 /// - Esc and an identity Return leave the document untouched and add no
 ///   step; the copies become the layer selection only after the edit
 ///   publishes;
-/// - at 16 bits the originals' subtree set must be exactly one entry, as
-///   ⌘T's 16-bit gate requires.
+/// - at 16 bits the originals' subtree set must be exactly one entry.
 struct DuplicateTransform {
     static let actionName = TransformSelectedPixels.duplicateActionName
 
