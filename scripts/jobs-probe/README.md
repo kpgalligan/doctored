@@ -2514,7 +2514,9 @@ Auto Tone, Auto Color and Auto Contrast, "levels" exactly the two Levels… (Ima
 "is" Image Size… then Inverse first. "palette duplicate titles" requires the two Levels… rows to
 read "Levels… — Adjustments" and "Levels… — New Adjustment Layer", the Auto rows to stay
 unqualified, and `displayTitles` to name the whole menu path where two shared titles also share
-their menu. "palette pointer" requires the table to own a mouse-moved tracking area (checked
+their menu. "palette repeated command" requires File ▸ Open Recent holding two Clear Menu
+items, as AppKit can leave it, to list one that Return runs, and two recent files of one name to
+stay two rows. "palette pointer" requires the table to own a mouse-moved tracking area (checked
 before any press, since a plain table's press runs its own tracking loop), synthesized moves to
 select rows 2 and 1, a typed reload and a move to the same point to keep row 0, a press and release
 on row 2 to run Auto Contrast, and a press on row 0 released on row 1 to run nothing.

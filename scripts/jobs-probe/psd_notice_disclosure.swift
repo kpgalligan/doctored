@@ -2,7 +2,8 @@ import AppKit
 import ObjectiveC
 
 // The PSD open notice's report (PSDImport.swift): the per-file lines in plain words first, and
-// the general importer limitations behind a disclosure that starts closed. Photoshop's own 16-bit
+// the general importer limitations behind a disclosure that starts closed, opened at its first
+// line. Photoshop's own 16-bit
 // fixture is opened through `ImageDocument.openPSD(at:)` with `NSAlert.runModal` intercepted
 // (the template is ui_cmyk_files.swift's); the case answers Cancel and reads the captured
 // accessory view by searching its subviews, so it names no view class.
@@ -28,9 +29,22 @@ func verifyPSDNoticeDisclosure() throws {
     }
     let previous = PSDImportRequest.mode
     var accessory: NSView?
+    var openedAt: (top: CGFloat, overflow: CGFloat)?
     let interceptor: @convention(block) (AnyObject) -> Int = { object in
         guard let alert = object as? NSAlert else { return NSApplication.ModalResponse.abort.rawValue }
         accessory = alert.accessoryView
+        // Shown for real, transparent and behind: giving the report the keyboard as the alert
+        // comes up is what scrolled it, so a view that is never shown would pass either way.
+        alert.layout()
+        alert.window.alphaValue = 0
+        alert.window.orderBack(nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        if let scroll = alert.accessoryView.map(noticeSubviews)?.compactMap({ $0 as? NSScrollView })
+            .first(where: { $0.accessibilityIdentifier() == "psd-report" }), let text = scroll.documentView {
+            let clip = scroll.contentView.bounds
+            openedAt = (clip.minY, text.frame.height - clip.height)
+        }
+        alert.window.orderOut(nil)
         let index = alert.buttons.firstIndex { $0.title == "Cancel" } ?? alert.buttons.count - 1
         return NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index
     }
@@ -53,6 +67,11 @@ func verifyPSDNoticeDisclosure() throws {
         .first(where: { $0.enclosingScrollView?.accessibilityIdentifier() == "psd-report" }) else {
         throw ProbeFailure(description: "\(tag) no report text in a \"psd-report\" scroll view")
     }
+    guard let openedAt else { throw ProbeFailure(description: "\(tag) the shown alert has no report") }
+    try require(openedAt.overflow > 0, "\(tag) the report fits, so nothing could scroll: \(openedAt)")
+    try require(openedAt.top == 0, "\(tag) the report opens \(openedAt.top) pt down, past its first line")
+    try require(text.acceptsFirstResponder == false || text.window?.isVisible == true,
+                "\(tag) the report takes the keyboard before its alert is on screen")
     let collapsed = text.string
     for wanted in ["Verified losses in this file", "Observed in this file",
                    "is a Photoshop Curves adjustment layer; layered import carries it"] {
@@ -77,5 +96,5 @@ func verifyPSDNoticeDisclosure() throws {
     disclosure.performClick(nil)
     try require(disclosure.state == .off, "\(tag) a second click leaves the disclosure open")
     try require(text.string == collapsed, "\(tag) closing did not restore the per-file lines: \(text.string)")
-    print("PASS \(tag) per-file lines first, no record code, general limits behind a closed disclosure")
+    print("PASS \(tag) opens at its first line, per-file lines first, no record code, general limits behind a closed disclosure")
 }
