@@ -156,4 +156,4 @@ assistant's helper is built on [Slaude](https://github.com/kpgalligan/Slaude)
 Apache-2.0 with its earlier contributions under MIT (both SDK notices are in
 `Acknowledgements.txt`), and a downloadable model shows its licence in
 Settings ▸ Models before it is downloaded.
-<!-- readme-swept-to: 3586e5e1e2639f80d4c51f52e5a2ffda6ccb91f9 -->
+<!-- readme-swept-to: 72ff9840529c6ca42e30b4f7c20a4e97197bf715 -->

@@ -905,7 +905,9 @@ The design record behind each area is in the repository's
   keeps, packet by packet — EXIF, XMP, IPTC and the container's own print
   resolution are each keep, drop, or the default (which follows "Strip capture
   metadata") — plus an optional author/copyright stamp written into the XMP
-  packet as `dc:creator`/`dc:rights`. Orientation is never a choice: the camera's rotation is baked
+  packet as `dc:creator`/`dc:rights`. An export preset can name a policy, which is
+  read when the preset is used; a preset whose policy has been deleted is refused,
+  never written without it. Orientation is never a choice: the camera's rotation is baked
   into the pixels at open, so every packet written states Orientation 1, and
   dropping the resolution needs EXIF and XMP dropped too, because each carries
   its own copy of the ppi
