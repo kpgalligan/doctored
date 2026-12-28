@@ -858,6 +858,7 @@ do {
         ("palette empty query", verifyPaletteEmptyQuery),
         ("palette ranking", verifyPaletteRanking),
         ("palette duplicate titles", verifyPaletteDuplicateTitles),
+        ("palette repeated command", verifyPaletteRepeatedCommand),
         ("palette pointer", verifyPalettePointer),
         ("palette recents", verifyPaletteRecents),
         ("navigator aspect layout", verifyNavigatorAspectLayout),

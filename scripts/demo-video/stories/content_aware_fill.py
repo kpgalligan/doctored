@@ -57,12 +57,14 @@ smeared the grain and broke the plank seams, which is why this photo was chosen.
 # The menu chip's bottom-left corner in 1080-line units: at the frame's foot, left of Cancel and
 # Apply and below the sheet's status line (take 1's chip at 1030 hid "Preparing…").
 MENU_CHIP = {"x": 96, "y": 1064}
-# The sheet's beats' captions: over the foot of the sheet's preview (about 820-900 of 1080:
+# The sheet's beats' captions: over the foot of the sheet's preview (about 710-790 of 1080:
 # the foreground concrete at Fit, the bowl below the kid at 100%), above the status line, the
 # width of the preview. The caption bar is translucent: take 1 put it over the hint paragraph,
 # and the two texts read as one jumble. The status line and the buttons are where the default
 # bar sits, and Apply's beat keeps the same place, clear of its COMPARE chip.
-SHEET_CAPTION = {"x": 0, "y": 320, "width": 1200}
+# 2026-12-27: the preview is 330 pt tall now and ends at about 774 of 1080, so the bar moved up
+# with it; at y 320 it touched Cancel and Apply.
+SHEET_CAPTION = {"x": 0, "y": 208, "width": 1200}
 # The kid and the board in one loop, clockwise from the top, 15-25 px clear of them.
 LASSO = [(2250, 1195), (2300, 1198), (2322, 1240), (2326, 1300), (2322, 1380), (2316, 1440),
          (2260, 1450), (2190, 1446), (2172, 1400), (2174, 1340), (2188, 1290), (2196, 1240),

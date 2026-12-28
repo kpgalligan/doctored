@@ -5,7 +5,7 @@ import AppKit
 /// choice's note — in a scrolling text view, and the importer's general limitations behind a
 /// disclosure below it that starts closed, so a person reads what this file loses first. Opening
 /// the disclosure appends the general limitations and scrolls to their heading; closing it
-/// restores the per-file text.
+/// restores the per-file text. The report opens at its first line (`PSDReportTextView`).
 final class PSDReportView: NSView {
     let textView: NSTextView
     let disclosure: NSButton
@@ -25,7 +25,7 @@ final class PSDReportView: NSView {
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
         scroll.setAccessibilityIdentifier("psd-report")
-        let text = NSTextView(frame: scroll.bounds)
+        let text = PSDReportTextView(frame: scroll.bounds)
         text.isEditable = false
         text.isSelectable = true
         text.font = DS.sans(12)
@@ -135,5 +135,15 @@ final class PSDReportView: NSView {
     static func generalLines(_ report: [String: Any]) -> [String] {
         let items = report["general_limitations"] as? [String] ?? []
         return ["", generalTitle] + items.map { "• " + $0 }
+    }
+}
+
+/// The report's text. An alert gives the keyboard to the first view that takes it as it comes up,
+/// and macOS then scrolls that view to its middle, which hid the report's first lines (its depth
+/// and size). So the text takes the keyboard only once its window is on screen: the alert opens at
+/// the top, and a click or Tab can still select and copy.
+private final class PSDReportTextView: NSTextView {
+    override var acceptsFirstResponder: Bool {
+        window?.isVisible == true && super.acceptsFirstResponder
     }
 }

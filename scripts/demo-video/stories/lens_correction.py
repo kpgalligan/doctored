@@ -1,5 +1,5 @@
 """Lens Correction on an alley whose walls lean in toward the top: Vertical stands them up
-against the sheet's grid, Scale fills the corners it empties, and Undo and Redo compare. A
+against the sheet's grid, Auto scale fills the corners it empties, and Undo and Redo compare. A
 short quick tip (issue #90).
 
 No explainer graphic: the sheet's own alignment grid shows what a true vertical is. The app beats
@@ -10,8 +10,8 @@ with a value that takes typing and the arrow keys (whole units, Angle tenths of 
 labelled "Distortion:", "Red/Cyan:", "Blue/Yellow:", "Vignette:", "Midpoint:", "Vertical:",
 "Horizontal:", "Angle:" and "Scale:" (each 180 pt, the signed ones over the words for their two
 ends; Vertical -100...100 from 0, about 1.1 units a point of knob travel; Scale 50...150 % from
-100, about 0.56 a point), then the Auto Scale checkbox (off when the sheet opens; ticked, it
-holds Scale at the fill), the Lens Profile pop-up (`lens-correction.profile`; this photo has no
+100, about 0.56 a point), then the "Auto scale" checkbox (`lens-correction.auto-scale`, off when the sheet opens; ticked,
+it holds Scale, disabled, at the smallest value with no empty edge), the Lens Profile pop-up (`lens-correction.profile`; this photo has no
 EXIF, so it reads None and the line under it "No lens profile."), the Show Grid checkbox (on
 whenever the sheet opens;
 LensGridOverlay.swift lays a square grid over the canvas, lines every max(W, H)/16 px out from
@@ -33,8 +33,10 @@ wedges up both sides from the middle; Scale must reach 114 % to fill them (115 a
 -45/116, -50/120 and -56/120 all render with no transparent pixel, so a slide that lands a few
 units off is still filled. At Scale 120 the corner stands at x about 645.
 
-Slides: Vertical travels about 45 pt (0 to -50) and Scale about 36 pt (100 to 120), both past the
-driver's 10 pt nudge (DV-18); black_white's 19-32 pt slides landed 5-7 units past their aims.
+Until 2026-12-27 the story dragged Scale to 120 by hand; Auto scale (c1dc1af2) now sets the fill
+itself, about 114 % at Vertical -50, so the Scale beat ticks it instead.
+
+Slides: Vertical travels about 45 pt (0 to -50), past the driver's 10 pt nudge (DV-18); black_white's 19-32 pt slides landed 5-7 units past their aims.
 
 Layout: the take records 1600 x 900 pt (`content`), as Black & White and Depth Blur do, at zoom
 0.5 (`view`): the corners the correction empties are transparent, and the take was recorded at
@@ -53,14 +55,13 @@ Canvas points are designed in the 2250 x 1500 photo's pixels and scaled to the p
 """
 
 # The left wall's corner, the line every beat traces: (foot, top) as the photo leans, after
-# Vertical -50 and after Scale 120.
+# Vertical -50 and after Auto scale (about 114 %).
 LEANING = ((687, 1290), (757, 40))
 UPRIGHT = ((724, 1230), (719, 40))
-SCALED = ((650, 1300), (645, 60))
+SCALED = ((666, 1300), (660, 60))
 GRID = ((703, 1250), (703, 60))   # the grid's third line left of centre, beside the corner
-WEDGE = (60, 1440)                # the bottom-left corner Vertical empties and Scale fills
+WEDGE = (60, 1440)                # the bottom-left corner Vertical empties and Auto scale fills
 VERTICAL = -50
-SCALE = 120
 # In the Layers panel's empty column (about x 1554-1920 of the 1920 frame at 1600 x 900 pt):
 # a 380 px box centred at x 1710, right of the photo's edge (about 1492) and below the
 # Background row (1080-line units from the frame's centre; export.py's SIDE_CAPTION is 420).
@@ -121,17 +122,17 @@ def beats(width, height):
             "tail": 1.4,
         },
         {
-            "name": "Scale",
+            "name": "Auto scale",
             "zoom": False,  # in the sheet
             "caption": SIDE_CAPTION,
-            "say": "That leaves empty corners at the bottom. Raise Scale to fill the frame.",
+            "say": "That leaves empty corners at the bottom. Tick Auto scale, and it fills the frame.",
             "steps": [
                 {"cue": "empty corners", "lead": 0.3},
                 {"action": "move", "target": {"canvas": at(WEDGE)}, "glide": 1.0, "settle": 0.3},
-                {"cue": "Raise Scale", "lead": 0.4},
-                {"action": "slide", "target": {"slider": "Scale:"}, "value": SCALE,
-                 "seconds": 1.0, "settle": 0.3},
-                {"cue": "fill the frame", "lead": 0.2},
+                {"cue": "Tick Auto scale", "lead": 0.4},
+                {"action": "click", "target": {"id": "lens-correction.auto-scale"},
+                 "state": True, "glide": 0.8, "settle": 0.4},
+                {"cue": "fills the frame", "lead": 0.2},
                 {"action": "move", "target": {"canvas": at(WEDGE)}, "glide": 1.0, "settle": 0.4},
             ],
             "tail": 2.0,  # hold the filled frame

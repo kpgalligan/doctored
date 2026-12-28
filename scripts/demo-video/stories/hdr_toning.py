@@ -48,22 +48,19 @@ toning and its display are one "HDR Toning" panel revealed past DocumentJobs.pan
 about 3.5 s before Undo.
 
 Slides (180 pt sliders, about 160 pt of knob travel): Detail 30 -> 120 is about 36 pt, Radius
-16 -> 105 about 28 pt (it lands near 95-100: the sliders track about 1.035 times the aim from
+16 -> 105 about 48 pt on its logarithmic track (it lands near 95-100: the sliders track about 1.035 times the aim from
 their centre, channel_mixer.py), Exposure +0.20 -> -0.5 about 11 pt, just past the driver's
 10 pt nudge (DV-18).
 
-Layout: take 1 (2026-12-06) logged the sheet at 420 x 989 pt on this 32-bit document, and
-1010 pt while Open Shadows' purpose line shows under the Preset row; in the 1728 x 972 pt
-content (the largest 16:9 window the built-in display holds) its OK row went 38 pt past the
-bottom edge, half cut off, and the OK click landed out of the picture. So the take records
-1728 x 1044 pt (`content`, taller than 16:9: the window frame is 1076 pt of the display's 1084
-visible), which the cut fits to 1080 lines with black at its sides (about 66 px each), and no
-beat zooms; at the default 720 pt the sheet would not fit (reported as dialog-too-tall). The
-centred sheet covers about x 654-1074 pt of the content, frame x 743-1177: the left facades
-show left of it and the right shop fronts right of it; the sky and the sun are under it until
-OK. Every canvas point a beat names is in those strips. Captions sit over the dark street at
-the bottom left (`SIDE_CAPTION`), and menu and key chips below the facades (`LOW_CHIP`), off
-the brick the beats point at and left of the sheet.
+Layout: the sheet has two columns since b1535e6b, about 812 x 570 pt with a look chosen on this
+32-bit document (it was 420 x 1010 pt, and the take a 1728 x 1044 pt window the cut pillarboxed).
+The take records 1800 x 1012 pt (`content`), the largest 16:9 window a 1920 x 1080 display holds
+under its menu bar, since the wide sheet needs room beside it. Centred, the sheet covers about x
+494-1306 pt, frame x 527-1393; the fitted photo spans about x 100-1420 pt, so the left facades
+show left of it and a strip of the right shop fronts right of it, and the sky and the sun are under
+it until OK. Every canvas point a beat names is in those strips. Captions sit over the dark street at
+the bottom left (`SIDE_CAPTION`), and menu and key chips at the top left, above the sheet's top edge
+(about frame y 236).
 
 Canvas points are designed in the 2689 x 1795 photo's pixels and scaled to the photo given.
 """
@@ -71,21 +68,19 @@ Canvas points are designed in the 2689 x 1795 photo's pixels and scaled to the p
 FACADE = (470, 330)    # the dark left facade, above the sign
 SIGN = (560, 600)      # the sign and balcony on the left facade
 BRICK = (700, 230)     # brick and windows high on the left facade
-SHOPS = (2420, 1000)   # the red-lit shop front at the right, in the sun's rays
-RIGHT = (2420, 560)    # the right facade above it
+SHOPS = (2600, 1000)   # the red-lit shop front at the right, in the sun's rays
+RIGHT = (2600, 560)    # the right facade above it
 SKY = (1450, 250)      # the clouds between the roofs, under the sheet until OK
 DETAIL = 120           # percent, from Default's (and Open Shadows') 30
 RADIUS_AIM = 105       # px, from 16; lands near 95-100
 EXPOSURE_AIM = -0.5    # stops, from Open Shadows' +0.20
-# Over the dark street at the bottom left, left of the sheet (its edge about x 743 of the
-# 1920 x 1080 frame): a 480 px box centred at x 430 (1080-line units from the frame's centre),
+# Over the dark street at the bottom left, left of the sheet (its edge about x 527 of the
+# 1920 x 1080 frame): a 380 px box centred at x 300 (1080-line units from the frame's centre),
 # below the sign.
-SIDE_CAPTION = {"x": -530, "y": 330, "width": 480}
-# Menu and key chips below the sign, above the captions (a chip's y is its foot, so it spans
-# about frame y 490-600): the default chip (x 96, y 190) sits on the facade the beats are
-# about. The menu chip, about 630 px wide, ends about 20 px left of the sheet (take 1's, from
-# x 135, covered the sheet's edge).
-LOW_CHIP = {"x": 96, "y": 600}
+SIDE_CAPTION = {"x": -660, "y": 330, "width": 380}
+# Menu and key chips at the top left, above the sheet's top edge (a chip's y is its foot): the
+# menu chip is about 630 px wide, so lower down it would cover the wide sheet's first column.
+TOP_CHIP = {"x": 96, "y": 190}
 
 
 def beats(width, height):
@@ -108,7 +103,7 @@ def beats(width, height):
                 {"action": "move", "target": {"canvas": at(SIGN)}, "glide": 0.9, "settle": 0.2},
                 {"cue": "HDR Toning.", "lead": 0.2},
                 {"action": "menu", "path": ["Image", "Adjustments", "HDR Toning…"],
-                 "settle": 0.3, "chip": LOW_CHIP},
+                 "settle": 0.3, "chip": TOP_CHIP},
                 {"action": "wait", "until": {"slider": "Detail:"}, "timeout": 10,
                  "expect": 0.5, "settle": 0.3},
                 # Off the sheet to the facade while the histogram and the first preview land.
@@ -183,11 +178,11 @@ def beats(width, height):
                 {"action": "move", "target": {"canvas": at(SKY)}, "glide": 1.0, "settle": 0.3},
                 {"cue": "Undo shows", "lead": 0.2},
                 {"action": "key", "keys": "cmd+z", "settle": 0.3,
-                 "chip": dict(LOW_CHIP, text="⌘Z  ·  Undo: as it was")},
+                 "chip": dict(TOP_CHIP, text="⌘Z  ·  Undo: as it was")},
                 {"action": "move", "target": {"canvas": at(SIGN)}, "glide": 1.0, "settle": 0.2},
                 {"cue": "Redo", "lead": 0.2},
                 {"action": "key", "keys": "cmd+shift+z", "settle": 1.0,
-                 "chip": dict(LOW_CHIP, text="⇧⌘Z  ·  Redo: toned")},
+                 "chip": dict(TOP_CHIP, text="⇧⌘Z  ·  Redo: toned")},
             ],
             "tail": 2.0,  # hold the toned street before the outro
         },
@@ -200,9 +195,8 @@ STORY = {
     "pages": ["hdr-toning"],  # the public-docs/screens pages it belongs on
     "photo": "sunset-street.jpg",
     "captions": True,
-    # The sheet is 420 x 989 pt on a 32-bit document, 1010 with a look's purpose line, so the
-    # content is taller than 16:9 and the cut pillarboxes it; see the docstring.
-    "content": [1728, 1044],
+    # Room beside the 812 pt wide sheet; see the docstring.
+    "content": [1800, 1012],
     # Run over MCP after the photo opens and before the recording starts (`setup`, DV-20):
     # the dialog's 32-bit form, with its Mode row.
     "setup": [{"tool": "convert_precision", "args": {"mode": "rgba32", "structure": "preserve"}}],

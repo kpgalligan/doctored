@@ -1,7 +1,7 @@
 import AppKit
 
-// "palette empty query", "palette ranking", "palette duplicate titles", "palette pointer" and
-// "palette recents": Tools ▸ Command Palette… over a probe main menu whose every item answers one
+// "palette empty query", "palette ranking", "palette duplicate titles", "palette repeated command",
+// "palette pointer" and "palette recents": Tools ▸ Command Palette… over a probe main menu whose every item answers one
 // recorder. The panel is shown at the normal level, transparent and off screen; a query is typed
 // by setting the field and calling `controlTextDidChange`, keys go through
 // `control(_:textView:doCommandBy:)`, rows are read from the table's own cells, and pointer events
@@ -14,6 +14,8 @@ private final class PaletteRecorder: NSObject {
     @objc func paletteRecord(_ sender: Any?) {
         ran.append(((sender as? NSMenuItem)?.representedObject as? String) ?? "?")
     }
+
+    @objc func clearRecentDocuments(_ sender: Any?) { ran.append("clear") }
 }
 
 private indirect enum PaletteEntry {
@@ -239,6 +241,38 @@ func verifyPaletteDuplicateTitles() throws {
     try require(shown == expected, "\(tag) displayTitles gives \(shown), not \(expected)")
     print("PASS: \(tag) \(levels); \(auto) unqualified; a shared menu gives the whole path: "
           + "\(shown.prefix(2))")
+}
+
+/// "palette repeated command": File ▸ Open Recent holding two Clear Menu items, as AppKit can leave
+/// it, lists one, and Return runs it; two recent files of one name stay two rows.
+func verifyPaletteRepeatedCommand() throws {
+    let tag = "[palette repeated command]"
+    let harness = try PaletteHarness(tag)
+    defer { harness.close() }
+    let recent = NSMenu(title: "Open Recent")
+    let file = #selector(PaletteRecorder.paletteRecord(_:))
+    let clear = #selector(PaletteRecorder.clearRecentDocuments(_:))
+    for (title, action) in [("sunset.jpg", file), ("sunset.jpg", file),
+                            ("Clear Menu", clear), ("Clear Menu", clear)] {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = harness.recorder
+        recent.addItem(item)
+    }
+    let parent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+    parent.submenu = recent
+    guard let fileMenu = NSApp.mainMenu?.item(withTitle: "File")?.submenu else {
+        throw ProbeFailure(description: "\(tag) the probe menu has no File menu")
+    }
+    fileMenu.addItem(parent)
+    harness.show()
+    harness.type("sunset")
+    try require(harness.rows.count == 2, "\(tag) two recent files of one name list \(harness.rows)")
+    harness.type("clear menu")
+    let rows = harness.rows
+    try require(rows.map(\.title) == ["Clear Menu"], "\(tag) two Clear Menu items list \(rows)")
+    harness.key(#selector(NSResponder.insertNewline(_:)))
+    try require(harness.recorder.ran == ["clear"], "\(tag) Return ran \(harness.recorder.ran)")
+    print("PASS: \(tag) two Clear Menu items are one row; two files of one name stay two")
 }
 
 /// "palette pointer": the table owns a mouse-moved tracking area; a move selects the row under the

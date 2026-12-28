@@ -58,10 +58,10 @@ the first sample's coverage takes about a second to appear.
 """
 
 SIZE = 760
-# The Color Range sheet was 686 pt tall in the 720 pt window when the take was recorded (about
-# 540 pt with Sampled Colors now), so its last rows and Apply sat where the captions do: its
-# beats put them right of the sheet (x 1377-1920 of the frame), over the Layers panel.
-SHEET_CAPTION = {"x": 690, "y": 300, "width": 440}
+# The Color Range sheet is 704 x 602 pt in the 1280 x 720 window (its previews grow with the
+# window), so its Apply sits where the captions do: its beats put them right of the sheet
+# (x 1488-1920 of the frame), over the Layers panel.
+SHEET_CAPTION = {"x": 744, "y": 300, "width": 380}
 # The sheet's previews: 250 x 188 pt each, the photo fitted inside (SelectionPreviewView).
 PREVIEW = (250, 188)
 

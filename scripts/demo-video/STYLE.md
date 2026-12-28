@@ -206,8 +206,7 @@ never executed.
   `"content"` (16:9 points, 1280 x 720 by default). The built-in display's widest 16:9 window is
   1728 x 972; a sheet taller than that takes a taller `content` (up to 1728 x 1052, the window's
   frame then filling the 1084 pt the display leaves under the menu bar), which the cut fits to
-  1080 lines with black at its sides, and every beat then takes `"zoom": False` and no `focus`
-  (`hdr_toning.py`: 1728 x 1044).
+  1080 lines with black at its sides, and every beat then takes `"zoom": False` and no `focus`.
 
 ## An MCP client in a terminal
 
@@ -264,8 +263,12 @@ than the default 720 pt (`taller_than_default`, whatever `content` the story set
 4. `python3 scripts/demo-video/catalog.py` adds it to `~/devel/doctored-videos/catalog.json`
    and `CATALOG.md`, and `python3 scripts/demo-video/pages.py` gives it a page on the docs site.
 5. `python3 scripts/demo-video/publish.py` uploads it to Bunny Stream with its captions, chapters
-   and thumbnail and records `hosting.bunny` (its docstring has the Keychain items); then
-   `pages.py` again, so its page embeds the player.
+   and thumbnail, records `hosting.bunny` and runs `pages.py`, so its page embeds the player (its
+   docstring has the Keychain item). `--changed` also replaces the videos whose script, scenes,
+   footage or voice changed, and `--clean-up` deletes the replaced ones once the docs site is
+   live without them. A video in `~/devel/doctored-videos/videos/` is published from there, built
+   first if its movie is missing. `python3 scripts/test_publish_videos.py` tests all of it
+   against a stand-in for Bunny.
 
 ## Background checks
 

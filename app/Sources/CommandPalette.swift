@@ -167,6 +167,10 @@ enum CommandPalette {
             // The palette itself is not one of its own rows: picking it from
             // the palette would re-open the palette that is already open.
             guard action != #selector(AppDelegate.showCommandPalette(_:)) else { continue }
+            // AppKit runs File ▸ Open Recent and can leave it with a second Clear Menu beside the
+            // app's own: one row. Only this command: two recent files of one name are two rows.
+            if action == #selector(NSDocumentController.clearRecentDocuments(_:)),
+                out.contains(where: { $0.action == action }) { continue }
             out.append(
                 CommandPaletteItem(
                     title: item.title, parents: parents, shortcut: shortcutText(for: item),

@@ -5,7 +5,7 @@ app beats follow Filters > Neural Filters > Depth Blur... (EditorViewController.
 DepthBlurSheet.swift): the depth model (Depth Anything V2 Small) and Vision's subject run once,
 as the "Estimating Depth" job (`DepthBlurRun.capture`), and then DepthBlurSheetController
 opens with Focus Subject on when Vision found a subject (`depth-blur-focus-subject`), the
-Blur Center thumbnail (RadialBlurCenterAccessory's well, which the focal point is picked in),
+Focal Point thumbnail (RadialBlurCenterAccessory's well, which the focal point is picked in),
 the eight sliders (`depth-blur-<key>`: focal_distance, focal_range, blur_strength, ...), Output
 Depth Map Only (`depth-blur-depth-only`), Output (`depth-blur-output`), Cancel and Apply. Every
 control previews on the canvas; picking a point turns Focus Subject off, and Focus Subject
@@ -119,7 +119,7 @@ def beats(width, height):
         {
             "name": "A focal point, then Apply",
             "zoom": False,  # in the sheet, then the whole photo once it closes
-            "say": "Click the city in Blur Center, and the focus moves there: now he goes soft. "
+            "say": "Click the city in Focal Point, and the focus moves there: now he goes soft. "
                    "Turn Focus Subject back on, and he's sharp again. Then Apply.",
             "steps": [
                 {"cue": "Click the city", "lead": 0.3},

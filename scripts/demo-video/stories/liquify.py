@@ -46,10 +46,10 @@ Take 3 is the cut: 100.5 s, history Initial State, Liquify.
 SIZE = 1000
 BRUSH = 235  # px: aimed past 220, as the Size knob lands short on a short drag (DV-18)
 BIG = 470    # px: the Twirl's brush, aimed past 460
-# The sheet is 605 pt tall in the 720 pt window, so its bottom edge sits at 969 of the video's
+# The sheet is 668 pt tall in the 720 pt window, so its bottom edge sits at 1017 of the video's
 # 1080 lines, and take 1's captions (910-990) covered its Cancel and Apply as the line said
 # "Apply". Below the sheet they cover only the dimmed status bar behind it.
-SHEET_CAPTION = {"y": 478}
+SHEET_CAPTION = {"y": 490}
 AWAY = [1080, 330]  # trees right of the pug: the pointer rests here so a result is not under it
 
 
