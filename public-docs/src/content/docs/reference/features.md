@@ -1752,8 +1752,7 @@ The design record behind each area is in the repository's
   lock on an original's subtree refuses; a text, shape or
   artwork copy takes ⌘T's own rules — at 8 bits one copy under an affine
   stays editable with no prompt, a true perspective or a set asks before
-  rasterizing, and at 16 bits the copies keep their artwork under an affine;
-  at 16 bits it takes one entry. Layer ▸
+  rasterizing, and at 16 bits the copies keep their artwork under an affine. Layer ▸
   Transform Again (⇧⌘T) repeats the last committed Free Transform
   verbatim — the same canvas-space matrix and pivot, so a 15° turn repeated
   becomes 30° about the same point — on ⌘T's target as one "Transform Again"

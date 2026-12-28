@@ -294,15 +294,17 @@ func verifyFreeTransformCopyLayers() throws {
             document.undoManager?.undo()
             try require(document.doc === withText, "\(tag) undo the authorized copy")
         } else {
-            // Two selected layers: the 16-bit gate opens nothing.
+            // Two selected layers: the session opens over both copies, and Esc leaves none.
             _ = try agentOK("new_layer", document, [:])
             guard let doc = document.doc, doc.layerCount == 2 else {
                 throw ProbeFailure(description: "\(tag) new_layer")
             }
             controller.setSelectedLayers(LayerSelection(primary: 1, others: [0, 1]))
             controller.freeTransformCopy(nil)
-            try require(controller.transformSession == nil && document.doc === doc,
-                        "\(tag) two selected layers open nothing at 16 bits")
+            try require(controller.transformSession?.layers.count == 2 && document.doc === doc,
+                        "\(tag) two selected layers open over two copies")
+            controller.endTransformSession()
+            try require(document.doc === doc, "\(tag) Esc leaves no copy")
 
             // A lone text layer's ⌥⌘T at 15° keeps the copy's artwork.
             _ = try agentOK("add_text_layer", document, ["text": "Probe", "x": 4, "y": 4])

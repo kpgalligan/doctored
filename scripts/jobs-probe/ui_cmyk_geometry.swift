@@ -2,7 +2,7 @@ import AppKit
 
 // The CMYK document's phase-4b in-process UI cases (#1): the geometry items of the Image, Edit,
 // Layer and Filter menus validate on a CMYK document, with Transform Selection since the channels
-// batch and Auto-Align and Reduce Noise from Stack too, ⌘T takes two layers, ⌥⌘T one, and the
+// batch and Auto-Align and Reduce Noise from Stack too, ⌘T and ⌥⌘T take two layers, and the
 // Move, Crop, Perspective Crop and Ruler tools are selectable; one ⌘T session on a CMYK layer
 // and one on its selected pixels each commit as a single undo step that keeps the document
 // CMYK. The CMYK profile is macOS's Generic CMYK Profile, read from the system.
@@ -57,17 +57,17 @@ func verifyCmykGeometryMenus() throws {
     for selector in ["distributeHorizontally:", "distributeVertically:"] {
         try require(uiValidates(controller, selector), "\(tag) \(selector) validates with three layers")
     }
-    // Two unrelated layers and no selection: ⌘T takes the set, ⌥⌘T one entry.
+    // Two unrelated layers and no selection: ⌘T and ⌥⌘T take the set.
     _ = try agentOK("deselect", document)
     _ = try agentOK("set_selected_layers", document, ["layers": [1, 2]])
     try require(uiValidates(controller, "freeTransform:"), "\(tag) ⌘T takes two layers with no selection")
-    try require(!uiValidates(controller, "freeTransformCopy:"), "\(tag) ⌥⌘T needs one entry with no selection")
+    try require(uiValidates(controller, "freeTransformCopy:"), "\(tag) ⌥⌘T takes two layers with no selection")
     for tool in [EditorTool.move, .crop, .perspectiveCrop, .ruler] {
         try require(DocumentPrecision.allows(tool, document: document),
                     "\(tag) \(tool.displayName) is selectable on CMYK")
     }
     print("PASS: \(tag) the geometry items and tools, Transform Selection, Auto-Align and Reduce "
-        + "Noise from Stack validate on CMYK; ⌘T takes two layers and ⌥⌘T one")
+        + "Noise from Stack validate on CMYK; ⌘T and ⌥⌘T take two layers")
 }
 
 /// The composite's alpha at canvas `(x, y)` (`sample_color`'s ink reply).

@@ -31,8 +31,7 @@ import AppKit
 ///   and a true perspective prompts first);
 /// - Esc and an identity Return leave the document untouched and add no
 ///   step; the copies become the layer selection only after the edit
-///   publishes;
-/// - at 16 bits the originals' subtree set must be exactly one entry.
+///   publishes.
 struct DuplicateTransform {
     static let actionName = TransformSelectedPixels.duplicateActionName
 

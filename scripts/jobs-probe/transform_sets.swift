@@ -1,6 +1,6 @@
 import AppKit
 
-// ⌘T, ⇧⌘T, ⌥⇧⌘T and the Ruler's Straighten Layer over a group, linked layers, several selected
+// ⌘T, ⌥⌘T, ⇧⌘T, ⌥⇧⌘T and the Ruler's Straighten Layer over a group, linked layers, several selected
 // layers and an adjustment layer (alone or beside a raster), with no selection: at every depth and in every colour mode each menu item validates, each
 // command is one step on the whole set, and each equals its MCP twin on the same layers.
 
@@ -62,7 +62,7 @@ func verifyTransformLayerSets() throws {
     }
     try require(problems.isEmpty, "\(problems.count) problems:\n  "
                 + problems.joined(separator: "\n  "))
-    print("PASS: transform layer sets — with no selection ⌘T, ⇧⌘T, ⌥⇧⌘T and Straighten Layer "
+    print("PASS: transform layer sets — with no selection ⌘T, ⌥⌘T, ⇧⌘T, ⌥⇧⌘T and Straighten Layer "
         + "validate on a group, linked layers, two selected layers and an adjustment layer, move the whole set in one "
         + "step and equal transform_layers, transform_again and straighten_layers, in "
         + kinds.joined(separator: ", "))
@@ -135,7 +135,7 @@ private func checkTransformSet(_ kind: String, _ set: String, tag: String,
     try require(document.doc === base && document.lastFreeTransform != nil, "the memory is set")
     _ = try agentOK("set_selected_layers", document, ["layers": roots])
 
-    for selector in ["freeTransform:", "transformAgain:", "transformAgainWithCopy:"]
+    for selector in ["freeTransform:", "freeTransformCopy:", "transformAgain:", "transformAgainWithCopy:"]
     where !uiValidates(controller, selector) { found.append("\(selector) is disabled") }
 
     try compare("⇧⌘T", step: RepeatableTransform.actionName, twin: "transform_again",
@@ -152,18 +152,23 @@ private func checkTransformSet(_ kind: String, _ set: String, tag: String,
         controller.straightenLayerWithRuler()
     }
 
-    // ⌘T last: its twin takes the matrix the session committed.
-    controller.freeTransform(nil)
-    controller.transformDegrees = 15
-    guard let session = controller.transformSession else {
-        found.append("⌘T opened no session")
-        return
-    }
-    let turned = session.transform.matrix
-    try compare("⌘T", step: "Transform Layer", twin: "transform_layers",
-                ["layers": roots, "sampler": sampler,
-                 "matrix": [turned.a, turned.b, turned.c, turned.d, turned.tx, turned.ty]
-                    .map(Double.init)]) {
-        if !controller.commitTransformSession() { found.append("⌘T did not commit: \(uiAlerts())") }
+    // ⌘T and ⌥⌘T last: their twin takes the matrix the session committed.
+    for copy in [false, true] {
+        let what = copy ? "⌥⌘T" : "⌘T"
+        if copy { controller.freeTransformCopy(nil) } else { controller.freeTransform(nil) }
+        controller.transformDegrees = 15
+        guard let session = controller.transformSession else {
+            found.append("\(what) opened no session")
+            continue
+        }
+        let turned = session.transform.matrix
+        var arguments: [String: Any] = [
+            "layers": roots, "sampler": sampler,
+            "matrix": [turned.a, turned.b, turned.c, turned.d, turned.tx, turned.ty].map(Double.init)]
+        if copy { arguments["duplicate"] = true }
+        try compare(what, step: copy ? DuplicateTransform.actionName : "Transform Layer",
+                    twin: "transform_layers", arguments) {
+            if !controller.commitTransformSession() { found.append("\(what) did not commit: \(uiAlerts())") }
+        }
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 
-// Opening a Transform Copy refuses an open session, float, the layer-geometry scope, at 16 bits a
-// subtree set other than one entry, the originals' SUBTREE Position block.
+// Opening a Transform Copy refuses an open session, the layer-geometry scope and the originals'
+// SUBTREE Position block.
 // `commitTransformSession` routes it first. A described copy takes ⌘T's rules over
 // `duplicate.source`: at 8 bits `describedPrimaryGate` (⌘T's and ⇧⌘T's primary block, over
 // `source`/`base` — one copy under an affine composes through `commitDescribedTransform(…, source:,
@@ -18,10 +18,8 @@ import AppKit
 /// controller half — open, validate, commit. The model and the decisions live
 /// in `DuplicateTransform.swift`.
 ///
-/// Open refuses, in order: an open session (beep), a float document, the
-/// layer-geometry scope, at 16 bits an originals' subtree set that is not
-/// exactly one entry (beep) and the originals' SUBTREE
-/// Position block. It then duplicates the originals into a
+/// Open refuses, in order: an open session (beep), the layer-geometry scope
+/// and the originals' SUBTREE Position block. It then duplicates the originals into a
 /// handle the document never holds and opens ⌘T's own session over the copies
 /// (plus the typed gesture at 16 bits, captured on the document). Return takes
 /// ⌘T's described rules over the copies and publishes ONE "Transform
@@ -37,10 +35,6 @@ extension EditorViewController {
         let originals = document.selectedLayerIndices
         let primary = document.activeLayerIndex
         let subtrees = MoveDuplicateLayers.subtrees(of: originals, in: doc)
-        if doc.isHighDepth, subtrees.count != 1 {
-            NSSound.beep()
-            return
-        }
         guard !refuseLockedEdit(layers: subtrees, kind: DR_EDIT_POSITION) else { return }
         let copy: DuplicateTransform
         do {
