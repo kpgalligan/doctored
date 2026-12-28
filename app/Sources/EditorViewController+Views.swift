@@ -47,6 +47,7 @@ extension EditorViewController {
         canvasHost.setFrameSize(host)
         if canvas.frameCenterRotation != 0 { canvas.frameCenterRotation = 0 }
         canvas.setFrameSize(canvasSize)
+        canvas.sizeMarchingAnts()
         canvas.setFrameOrigin(ViewRotation.canvasOrigin(canvas: canvasSize, host: host))
         if viewRotation != 0 { canvas.frameCenterRotation = CGFloat(viewRotation) }
         canvas.layer?.shadowPath = CGPath(rect: canvas.bounds, transform: nil)

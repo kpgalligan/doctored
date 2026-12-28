@@ -347,6 +347,7 @@ do {
         ("transform layer sets", verifyTransformLayerSets),
         ("adjustment layer masks", verifyAdjustmentLayerMasks),
         ("add layer mask replaces", verifyAddLayerMaskReplaces),
+        ("rotated view subviews", verifyRotatedViewSubviews),
         ("precision artwork transform", verifyPrecisionArtworkTransform),
         ("perspective artwork set prompt", verifyPerspectiveArtworkSetPrompt),
         ("canvas geometry cancel", verifyCanvasGeometryCancel),

@@ -204,7 +204,10 @@ extension ImageCanvasView {
             view = existing
         } else {
             view = MarchingAntsView(frame: bounds)
-            view.autoresizingMask = [.width, .height]
+            // A fixed size, which `sizeMarchingAnts` keeps at the canvas's. With a flexible one
+            // the layout engine resolves the frame through the canvas's rotation, and at 45° in
+            // a zoomed view the width comes out NaN, which stops the app.
+            view.autoresizingMask = []
             // Below every other subview, so a text session stays on top.
             addSubview(view, positioned: .below, relativeTo: nil)
             marchingAntsView = view
@@ -223,6 +226,12 @@ extension ImageCanvasView {
         let path = selection.marqueePath ?? NSBezierPath(rect: selection.bounds)
         view.configure(path: path.cgPath, elementCount: path.elementCount,
                        magnification: magnification)
+    }
+
+    /// The canvas took a new size (`layoutCanvasHost`, with the rotation off).
+    func sizeMarchingAnts() {
+        guard let view = marchingAntsView, view.frame != bounds else { return }
+        view.frame = bounds
     }
 
     /// Zoom changed: the dash and the line width are in screen points.
