@@ -275,7 +275,8 @@ The design record behind each area is in the repository's
 - **Workflow commands**: Layer Via Copy (⌘J) and Layer Via Cut (⇧⌘J) lift
   the selection into a new layer — on a group, an adjustment layer, a text /
   shape layer or with nothing selected, ⌘J duplicates instead,
-  so a re-editable layer is never silently rasterized; Merge Visible, Stamp
+  so a re-editable layer is never silently rasterized, and Layer Via Cut needs
+  a selection; Merge Visible, Stamp
   Visible (⇧⌥⌘E), and Arrange ▸ Bring to Front / Forward / Backward / To
   Back (⇧⌘] ⌘] ⌘[ ⇧⌘[), which move a layer among its siblings only. The Move
   tool's **Auto-Select** activates the layer — or its group — under the
@@ -3136,6 +3137,13 @@ The design record behind each area is in the repository's
   corner rounds to the nearest pixel, as everywhere else). A Select Objects
   coordinate written as a numeric string is refused by name when it replays
   under relative or anchor geometry.
+  A step is measured from the canvas as it was when that step was recorded, so
+  one after a Crop, Perspective Crop, Canvas Size, Rotate or cropping Straighten
+  Layer is measured from the result. Trim, Reveal All, Auto-Align Layers and
+  Auto-Blend Layers with align leave a canvas that depends on the picture, so a
+  recording keeps its size with the step (`canvas_after`); a relative or anchored
+  step after one without it, such as an earlier recording's, stops and names that
+  step. A recorded Layer ▸ Lock command changes only the lock it names.
   An action can also declare **parameters** — a name, a type and an optional
   default — that its steps reference; every way of playing one asks for them
   first, and a value that is missing or of the wrong type refuses the whole run
@@ -3147,10 +3155,14 @@ The design record behind each area is in the repository's
   per action, editable by hand; a file that will not parse is listed with the
   exact reason rather than dropped. An action that uses none of the newer
   constructs is still written in the older schema, so hand-edited files and
-  older builds keep reading it. **Package…** writes an action and the files it
-  uses (a placed image, a profile) into a `.draction` bundle, or with **Single
+  older builds keep reading it. **Duplicate Action** copies its parameters and
+  bundled files too. **Package…** writes an action and every file its steps read
+  (a placed image, a profile, a LUT, a replacement sky, one of your own skies)
+  into a `.draction` bundle, or with **Single
   zipped file** checked into one `.draction.zip` file, that can be handed to
-  somebody else; **Import…** installs either, files and all, and the paths in
+  somebody else. A missing file refuses. A step that names a style preset of your
+  own, or another library entry the bundle cannot hold, is named on the window's
+  status line as not included. **Import…** installs either, files and all, and the paths in
   the copy you keep are never touched. An imported step argument its tool does
   not declare (from an earlier build or another machine) is installed as written
   and named on the window's status line, and the step ignores it when it runs;

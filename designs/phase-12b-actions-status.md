@@ -175,6 +175,7 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
 - A step argument that names an entry of the user's own library is handled in `ActionAssets+Libraries.swift`:
   a bundle carries it (a user sky's image as `sky_path`; a pattern, a gradient, an HDR Toning preset written
   into the step) or lists it as `not_packaged` (style, export, proof and document presets, metadata policies).
+  Carrying a style preset is open: [#511](https://github.com/kpgalligan/doctored/issues/511).
 - 12C-1 lifted the per-entry contract to `../app/Sources/PreferenceLibrary.swift` for every preference
   library; repair stays RAW-only.
 
