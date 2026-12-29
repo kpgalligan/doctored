@@ -15,7 +15,8 @@ At 8 and 16 bits:
   times (1 - coverage). Each is one history step and undo restores. With no
   selection, a layer moved 100 px off the canvas is copied whole: after both
   layers move back, the copy's left 100 columns are the source's, not
-  transparent.
+  transparent. `layer_via_cut` with no selection is refused by name, on a
+  plain and on a text layer, and changes nothing.
 - GRADIENT: `gradient` with `blend_mode: "Multiply"` over a flat colour is
   the product of the two colours; `blend_mode: "Normal"` is the call with no
   `blend_mode`, sample for sample; `target: "mask"` with Multiply is refused
@@ -227,6 +228,16 @@ def via(app, depth):
         assert kept == before[x], ('the source came back whole', x, kept, before[x])
         assert copy == before[x], ('the copy holds the off-canvas columns', x, copy, before[x])
     seen['off_canvas_columns'] = 100
+
+    # No selection: a cut would empty the source, so it is refused.
+    app.call('add_text_layer', document_id=wide, text='Cut', x=4, y=2, size=12)
+    start = cursor(app, wide)
+    rows = layers(app, wide)
+    for layer in (0, len(rows) - 1):
+        said = app.client.call('layer_via_cut', fail=True, document_id=wide, layer=layer)
+        assert 'needs a selection' in said, said
+        assert cursor(app, wide) == start and layers(app, wide) == rows, (layer, said)
+    assert codes(app, wide, 0, 37, 10) == before[37], 'the refused cut left the source alone'
     return seen
 
 

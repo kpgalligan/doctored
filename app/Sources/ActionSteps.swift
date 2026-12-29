@@ -1812,16 +1812,15 @@ enum ActionCatalogFacts {
     /// there being a selection. The Actions window annotates these rows so a
     /// reader can see why a step behaved differently on another document.
     ///
-    /// It is not a pre-check. The four tools that genuinely REQUIRE a
+    /// It is not a pre-check. The five tools that genuinely REQUIRE a
     /// selection — `erase_selection`, `modify_selection`, `save_selection`,
-    /// `content_aware_fill` — and `stroke_selection` on a mask, colour plane
+    /// `content_aware_fill`, `layer_via_cut` — and `stroke_selection` on a mask, colour plane
     /// or alpha channel (with nothing selected it outlines a layer's own
     /// pixels) already throw their own in-band error with a better
     /// message than the player could invent, and that error becomes the
-    /// step's failure through the ordinary path. `layer_via_copy` and
-    /// `layer_via_cut` are here for the opposite reason: with no selection
-    /// they copy the WHOLE layer and say so in a note, so annotating them is
-    /// the only warning a reader gets.
+    /// step's failure through the ordinary path. `layer_via_copy` is here for
+    /// the opposite reason: with no selection it copies the WHOLE layer and
+    /// says so in a note, so annotating it is the only warning a reader gets.
     /// Built from every `.selectionSensitive` entry of the `<prefix>ToolFacts` tables (AgentServer+Registry.swift).
     static let selectionSensitive: Set<String> = AgentServer.tools(with: .selectionSensitive)
 

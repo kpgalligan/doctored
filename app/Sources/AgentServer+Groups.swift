@@ -636,6 +636,14 @@ extension AgentServer {
                 message: "Layer \(index) is an adjustment layer: it has no pixels of its own "
                     + "to copy. Use duplicate_layer instead.")
         }
+        // As the menu item, which needs a selection; `layer_via_copy` without
+        // one copies the whole layer.
+        guard !cut || document.canvasSelection != nil else {
+            throw ToolError(
+                message: "layer_via_cut needs a selection: with nothing selected it would move the "
+                    + "whole layer and leave layer \(index) empty. Make a selection first, or use "
+                    + "duplicate_layer or layer_via_copy to copy the whole layer.")
+        }
         let name = stringArg(a, "name") ?? ((doc.layerInfo(index)?.name ?? "Layer") + " copy")
         // One typed `layer_via` request at 16 bits and at 32-bit float
         // (PrecisionLayerVia.swift).

@@ -104,7 +104,7 @@ recordable Paste, and editable (text/shape/adjustment) payloads.
     feature; refused for a layers paste): the landed payload is written atomically as
     `<uuid>.drcb` under `ClipboardPayloadStore.directory` (`DR_CLIPBOARD_PAYLOADS_DIR`) and the step is `paste
     {payload_path, placement, name, layer}` (plus `profile: "preserve"`; no step carries `convert`);
-    `ActionAssets.table["paste"] = ["payload_path"]` packages it as `$asset`, the step is built before the edit
+    `package_action` packages its `payload_path` as `$asset`, the step is built before the edit
     publishes, and an `auto` or `at` paste (and a Paste
     in Place of an external image, or one that landed `relative_in_place`) records `placement: "at"` with the landed
     `x`/`y`. Steps recorded before Part B are saved-payload steps and replay unchanged. Since Part D such an `at`

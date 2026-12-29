@@ -290,6 +290,14 @@ def via(app, folder):
         undone = export32(app, document, folder / f'via-{tool}-undone.tiff')['samples']
         assert bits_equal(undone, base), f'undo restores the bits after {tool}'
         seen[tool] = dict(worst_alpha=worst, name=reply['name'])
+    # With nothing selected a cut would empty the source, so it is refused.
+    app.call('deselect', document_id=document)
+    start = cursor(app, document)
+    said = app.client.call('layer_via_cut', fail=True, document_id=document, layer=0)
+    assert 'needs a selection' in said, said
+    assert cursor(app, document) == start and len(f20_rows(app, document)) == 1, said
+    kept = export32(app, document, folder / 'via-refused.tiff')['samples']
+    assert bits_equal(kept, base), 'the refused cut left the source alone'
     return seen
 
 

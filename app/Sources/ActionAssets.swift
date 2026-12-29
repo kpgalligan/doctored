@@ -1,6 +1,7 @@
 import Foundation
 
-// `ActionAssets` owns the asset table and is the ONLY route from a literal path to a travelling
+// `ActionAssets` decides which files travel (every file argument `AgentPathGuard.toolPaths` declares
+// as read) and is the ONLY route from a literal path to a travelling
 // `$asset` (`package_action` -> `import_action`); packaging never modifies the library copy and
 // recording never rewrites a path.
 
@@ -28,31 +29,80 @@ import Foundation
 /// `logo-2.png` and its step alone is rewritten to that name; the SAME path
 /// used by two steps is one entry both point at.
 enum ActionAssets {
-    /// tool → the argument keys that name a file on disk.
-    ///
-    /// `quick_export.destination` is deliberately ABSENT: it is a per-machine
-    /// output FOLDER, not an input the action depends on, and copying it into
-    /// a bundle would be copying the user's Desktop. The 11A containment rule
-    /// says the same thing from the other side — a delivery writes where the
-    /// person running it chose.
-    static let table: [String: [String]] = [
-        "place_image": ["path"],
-        "add_live_photo_layer": ["path"],
-        // Only when the step actually names a file: `profile: "srgb"` carries
-        // a built-in by name and has no path at all.
-        "convert_profile": ["path"],
-        "assign_profile": ["path"],
-        // Phase 12G-2: a recorded paste's landed RZCB payload.
-        "paste": ["payload_path"],
+    /// One file a step reads: where its argument sits, and what it holds — a
+    /// literal path, or a symbol standing for one.
+    struct FileReference {
+        /// Through dictionaries, as `AgentPathGuard.PathArgument.keyPath`.
+        let keyPath: [String]
+        /// The element, when the argument is a list of paths.
+        let index: Int?
+        let value: Any
+        let builtinNames: Set<String>
+
+        /// `path`, `params.file`, `paths[1]` — as `AgentPathGuard` names it.
+        var label: String {
+            keyPath.joined(separator: ".") + (index.map { "[\($0)]" } ?? "")
+        }
+    }
+
+    /// The tools whose `path` is read only under `profile: "file"`; any other
+    /// choice carries a profile by name. `settings.profile_path` follows the
+    /// same rule in every export tool.
+    private static let profileFileTools: Set<String> = [
+        "convert_profile", "assign_profile", "convert_mode", "set_proof_setup", "render_proof",
     ]
 
-    /// The keys of `step` that name a file, after the per-tool condition.
-    static func assetKeys(for step: ActionStep) -> [String] {
-        guard let keys = table[step.tool] else { return [] }
-        if step.tool == "convert_profile" || step.tool == "assign_profile" {
-            guard (step.arguments["profile"] as? String) == "file" else { return [] }
+    /// Every file `step` reads, in declaration order.
+    ///
+    /// The arguments are the READ entries of `AgentPathGuard.toolPaths`, whose
+    /// completeness server start checks against the catalog, so a new file
+    /// argument travels without being listed here. A WRITE entry never does:
+    /// `quick_export.destination` is a per-machine output FOLDER, not an input
+    /// the action depends on, and copying it into a bundle would be copying
+    /// the user's Desktop.
+    static func fileReferences(in step: ActionStep) -> [FileReference] {
+        var found: [FileReference] = []
+        for entry in AgentPathGuard.toolPaths[step.tool] ?? [] where entry.access == .read {
+            guard let key = entry.keyPath.last else { continue }
+            var holder: [String: Any]? = step.arguments
+            for outer in entry.keyPath.dropLast() { holder = holder?[outer] as? [String: Any] }
+            guard let holder, let value = holder[key] else { continue }
+            if key == "profile_path" || profileFileTools.contains(step.tool) {
+                guard let choice = holder["profile"] else { continue }
+                if let name = choice as? String, name.lowercased() != "file" { continue }
+            }
+            func add(_ value: Any, index: Int?) {
+                if let path = value as? String {
+                    guard !path.isEmpty, !entry.builtinNames.contains(path) else { return }
+                } else if !ActionSymbol.looksLikeSymbol(value) {
+                    return
+                }
+                found.append(FileReference(keyPath: entry.keyPath, index: index, value: value,
+                                           builtinNames: entry.builtinNames))
+            }
+            if let list = value as? [Any] {
+                for (index, element) in list.enumerated() { add(element, index: index) }
+            } else {
+                add(value, index: nil)
+            }
         }
-        return keys.filter { step.arguments[$0] != nil }
+        return found
+    }
+
+    /// `value` with what sits at `keyPath` (and `index`) replaced by `new`.
+    private static func replacing(
+        _ value: Any, at keyPath: ArraySlice<String>, index: Int?, with new: Any
+    ) -> Any {
+        if let key = keyPath.first, var object = value as? [String: Any] {
+            object[key] = replacing(
+                object[key] as Any, at: keyPath.dropFirst(), index: index, with: new)
+            return object
+        }
+        if let index, var list = value as? [Any] {
+            list[index] = new
+            return list
+        }
+        return new
     }
 
     /// True for a name a `$asset` symbol may carry: ONE path component, no
@@ -203,22 +253,27 @@ enum ActionAssets {
         let library = ActionLibrary.assetsDirectory(forActionNamed: action.name)
         for index in rewritten.steps.indices {
             let step = rewritten.steps[index]
-            for key in assetKeys(for: step) {
+            for reference in fileReferences(in: step) {
                 let source: URL
-                switch step.arguments[key] {
-                case let literal as String where !literal.isEmpty:
+                if let literal = reference.value as? String {
                     source = URL(fileURLWithPath: (literal as NSString).expandingTildeInPath)
-                case let symbol as [String: Any]:
-                    guard case .success(.asset(let file)) = ActionSymbol.parse(symbol),
-                          let library = library
-                    else {
-                        throw Failure(
-                            "step \(index + 1): its \(key) is neither a path nor an asset this "
-                                + "action's library folder holds")
-                    }
+                } else if case .success(.asset(let file)) = ActionSymbol.parse(reference.value),
+                          let library {
                     source = library.appendingPathComponent(file)
-                default:
-                    continue
+                } else if case .success(.parameter(let name)) = ActionSymbol.parse(reference.value) {
+                    // Whoever runs the action supplies this file, so the symbol
+                    // stays — unless its default is a file of this Mac.
+                    let preset = action.parameters.first { $0.name == name }?.default as? String
+                    guard let preset, !preset.isEmpty,
+                          !reference.builtinNames.contains(preset) else { continue }
+                    throw Failure(
+                        "step \(index + 1): its \(reference.label) comes from the parameter "
+                            + "\"\(name)\", whose default \(preset) would not travel — remove "
+                            + "the default, or write the path into the step")
+                } else {
+                    throw Failure(
+                        "step \(index + 1): its \(reference.label) is neither a path nor an asset "
+                            + "this action's library folder holds")
                 }
                 guard FileManager.default.fileExists(atPath: source.path) else {
                     throw Failure(
@@ -234,7 +289,12 @@ enum ActionAssets {
                     byPath[source.path] = name
                     order.append(name)
                 }
-                rewritten.steps[index].arguments[key] = ["$asset": name]
+                let arguments = replacing(
+                    rewritten.steps[index].arguments, at: reference.keyPath[...],
+                    index: reference.index, with: ["$asset": name])
+                if let arguments = arguments as? [String: Any] {
+                    rewritten.steps[index].arguments = arguments
+                }
             }
         }
 
@@ -253,8 +313,11 @@ enum ActionAssets {
         do {
             try manager.createDirectory(at: assets, withIntermediateDirectories: true)
             for (path, name) in byPath {
+                // The file itself: `copyItem` would copy a symbolic link as a link,
+                // which names nothing on another Mac.
                 try manager.copyItem(
-                    at: URL(fileURLWithPath: path), to: assets.appendingPathComponent(name))
+                    at: URL(fileURLWithPath: path).resolvingSymlinksInPath(),
+                    to: assets.appendingPathComponent(name))
             }
             try rewritten.encoded().write(
                 to: bundle.appendingPathComponent("action.json"), options: [.atomic])

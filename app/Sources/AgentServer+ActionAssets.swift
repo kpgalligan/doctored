@@ -6,7 +6,7 @@ import AppKit
 /// `.draction.zip` file; `import_action` reads either.
 ///
 /// They mirror the Actions window's Package… and Import… buttons, and neither
-/// does any work of its own: `ActionAssets` owns the asset table, the
+/// does any work of its own: `ActionAssets` owns which files travel, the
 /// basename-collision rule, the copy and the rewrite, so the two buttons and
 /// the two tools cannot drift.
 ///
@@ -83,10 +83,10 @@ extension AgentServer {
             throw ToolError(message: "\(folder.path) is not a folder.")
         }
         for (index, step) in action.steps.enumerated() {
-            for key in ActionAssets.assetKeys(for: step) {
-                guard let path = step.arguments[key] as? String else { continue }
+            for reference in ActionAssets.fileReferences(in: step) {
+                guard let path = reference.value as? String else { continue }
                 try AgentPathGuard.shared.check(
-                    path, access: .read, argument: "steps[\(index)].\(key)")
+                    path, access: .read, argument: "steps[\(index)].\(reference.label)")
             }
         }
         do {

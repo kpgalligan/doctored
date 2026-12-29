@@ -75,8 +75,9 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   rewrites every `{"$param"}`, a remove is refused while a step uses it, a retype keeps a default that still
   matches (integer ↔ number when exact) or needs a new one.
 - **Asset bundles** (`ActionAssets`): `package_action` writes `<slug>.draction/{action.json, assets/}`,
-  rewriting file arguments (`place_image.path`, `add_live_photo_layer.path`, profile paths when
-  `profile == "file"`) to `$asset`; basename collisions become `logo-2.png`; a missing source refuses with no
+  rewriting every file argument a step reads (the `.read` entries of `AgentPathGuard.toolPaths`, nested keys
+  and lists included; a profile path only when `profile == "file"`) to `$asset`; a `$param` file argument
+  stays one, and refuses when its default is a path; basename collisions become `logo-2.png`; a missing source refuses with no
   partial bundle; packaging never modifies the library copy. `import_action` installs assets to
   `<stem>.assets/` keyed on the STORED file stem. Recording stays literal — packaging is the only route to
   `$asset`. `quick_export.destination` is NOT an asset (per-machine output folder). `format: "zip"` (the
@@ -165,7 +166,7 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   rather than claiming it has no coordinates.
 - An agent call whose handler resolves its target from a document MODE is pinned in the recorded step
   (`ActionRecorder.pinningModeDefaults`); a new such default goes there.
-- New file-naming arguments must be added to the `ActionAssets` table to travel in bundles.
+- A new file-naming argument is declared in `AgentPathGuard.toolPaths`; a `.read` one then travels in bundles.
 - 12C-1 lifted the per-entry contract to `../app/Sources/PreferenceLibrary.swift` for every preference
   library; repair stays RAW-only.
 

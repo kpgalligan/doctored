@@ -8,7 +8,8 @@ import AppKit
 ///
 /// The request is the byte `dr_doc_layer_via` at 16 bits. With a selection it
 /// carries the canvas-sized u16 coverage (`selection: true`); without one —
-/// which only the MCP tool can ask, because ⌘J with no selection duplicates —
+/// which only `layer_via_copy` can ask, because ⌘J with no selection duplicates
+/// and both cuts need one —
 /// it sends `selection: false` and no samples, and the core copies every
 /// layer pixel, on or off the canvas. Like the byte op it rasterizes: the new
 /// layer carries no description, style, mask or Blend If.
@@ -74,8 +75,9 @@ extension AgentServer {
     /// document (the reply's `storage` says which). Mirrors Layer
     /// ▸ Layer Via Copy (⌘J) / Via Cut (⇧⌘J) at 16 bits
     /// (`EditorViewController.precisionLayerVia`), and like the 8-bit handler
-    /// it does not route: with no selection the whole layer is copied
-    /// (`selection: false`), and the reply says so.
+    /// it does not route: with no selection `layer_via_copy` copies the whole
+    /// layer (`selection: false`), and the reply says so. `layerVia`
+    /// (AgentServer+Groups.swift) has already refused a cut without one.
     func precisionLayerVia(_ a: [String: Any], document: ImageDocument, layer: Int,
                            cut: Bool, name: String) throws -> String {
         let title = cut ? "Layer Via Cut" : "Layer Via Copy"

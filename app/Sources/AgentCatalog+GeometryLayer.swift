@@ -412,7 +412,8 @@ extension AgentServer {
             tool(
                 "layer_via_cut",
                 "Layer Via Copy that also CLEARS the selection from the source layer "
-                    + "(\u{21e7}\u{2318}J). Same rasterizing rules, and the source layer's "
+                    + "(\u{21e7}\u{2318}J). Refused with nothing selected. Same "
+                    + "rasterizing rules, and the source layer's "
                     + "own locks apply to the clear half — a pixel-locked source refuses "
                     + "the whole call. On a text or shape layer the description "
                     + "is dropped and the reply says so. Answers at every depth; in a "
