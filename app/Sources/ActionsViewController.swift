@@ -766,12 +766,13 @@ final class ActionsViewController: NSViewController, NSUserInterfaceValidations 
             initial: Self.defaultName(prefix: "\(action.name) copy")
         ) { [weak self] name in
             guard let self = self else { return }
-            // A copy is a NEW action: the stamps belong to the copy, not to
-            // the original it was taken from.
-            let copy = Action(
-                name: name, steps: action.steps, recordedCanvas: action.recordedCanvas,
-                raw: action.raw)
-            guard self.save(copy, outcome: "Duplicated as “\(name)”") else { return }
+            do {
+                try ActionLibrary.duplicate(action, as: name)
+            } catch {
+                self.present(failure: error.localizedDescription)
+                return
+            }
+            self.statusOverride = "Duplicated as “\(name)”"
             self.selectedKey = "action:" + name.lowercased()
             self.reload()
         }

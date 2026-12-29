@@ -462,18 +462,19 @@ extension Array where Element == ActionStep {
             note: "Layer ▸ Ungroup Layers")
     }
 
-    /// Layer ▸ Lock — the resulting lock SET, as the tool's `locks` array.
+    /// Layer ▸ Lock — the lock the command flipped, as the tool's `add` or
+    /// `remove`. Never the resulting set (`locks`): the command keeps every
+    /// other lock a layer holds, and a set would replace them.
     ///
-    /// `layers: true` is the multi-selection form: the menu item fans the
-    /// toggle out over the whole selection, and `set_layer_lock` now takes a
-    /// `layers` array, so what used to record a visible placeholder records
-    /// the real write over `{"$layers": "selected"}`.
-    static func setLayerLock(_ locks: [String], layers: Bool) -> [ActionStep] {
+    /// `layers: true` is the multi-selection form, over
+    /// `{"$layers": "selected"}`: the menu item flips the lock on the whole
+    /// selection.
+    static func setLayerLock(_ locks: [String], on: Bool, layers: Bool) -> [ActionStep] {
         step(
             "set_layer_lock",
-            layers
-                ? ["layers": ActionArgs.selectedLayers, "locks": locks]
-                : ["layer": ActionArgs.activeLayer, "locks": locks],
+            [layers ? "layers" : "layer":
+                layers ? ActionArgs.selectedLayers : ActionArgs.activeLayer,
+             on ? "add" : "remove": locks],
             note: "Layer ▸ Lock")
     }
 

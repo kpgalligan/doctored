@@ -460,6 +460,49 @@ enum ActionLibrary {
         postDidChange(changed: old)
     }
 
+    /// Saves a copy of `action` under `name`, with its bundled files; the
+    /// Actions window's Duplicate Action. A copy is a NEW action, so it takes
+    /// stamps of its own; everything else the file holds is kept.
+    ///
+    /// The files are copied before anything is replaced, so a copy that fails
+    /// leaves the library as it was. Over a taken name the assets folder is
+    /// replaced, as an import replaces it; over the action's own name the
+    /// folder is already the right one.
+    static func duplicate(_ action: Action, as name: String) throws {
+        var copy = action
+        copy.name = name
+        copy.created = nil
+        copy.modified = nil
+        let manager = FileManager.default
+        let from = assetsDirectory(forActionNamed: action.name)
+        var staged: URL?
+        if let from, manager.fileExists(atPath: from.path) {
+            let folder = directory.appendingPathComponent(
+                ".duplicate-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try manager.copyItem(at: from, to: folder)
+            } catch {
+                try? manager.removeItem(at: folder)
+                throw Failure(message: "could not copy the files of \"\(action.name)\": "
+                    + error.localizedDescription)
+            }
+            staged = folder
+        }
+        defer { if let staged { try? manager.removeItem(at: staged) } }
+        let file = try save(copy)
+        let to = assetsDirectory(forSlug: file.deletingPathExtension().lastPathComponent)
+        guard to.path != from?.path else { return }
+        do {
+            if manager.fileExists(atPath: to.path) { try manager.removeItem(at: to) }
+            if let staged { try manager.moveItem(at: staged, to: to) }
+        } catch {
+            throw Failure(message: "could not copy the files of \"\(action.name)\": "
+                + error.localizedDescription)
+        }
+        // `save` posted before the files were in place.
+        postDidChange(changed: file)
+    }
+
     // MARK: - Names on disk
 
     /// Where one action's `{"$asset": …}` files live: a sibling folder named

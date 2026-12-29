@@ -289,7 +289,8 @@ extension AgentServer {
                 ["index": index, "document_id": docID]),
             tool(
                 "set_layer_lock",
-                "Sets a layer's locks, replacing whatever it had. transparency freezes the "
+                "Sets a layer's locks: `locks` replaces whatever it had; `add` and `remove` "
+                    + "change only the locks they name. transparency freezes the "
                     + "ALPHA channel — every pixel keeps its alpha exactly: a transparent "
                     + "pixel stays empty, and on a semi-transparent one paint mixes in at its "
                     + "own opacity × coverage, not boosted by the kept "
@@ -304,9 +305,11 @@ extension AgentServer {
                     + "names the group to unlock. "
                     + "Locks never block delete, duplicate, reorder, group, rename, "
                     + "opacity, blend mode, visibility or styles. Pass `layers` instead of "
-                    + "`layer` to write the same set to several entries as ONE undo step — "
-                    + "what the Layer > Lock menu does over a multi-selection; an entry "
-                    + "that already carries exactly those locks is skipped. Answers at "
+                    + "`layer` to write several entries as ONE undo step. The Layer > Lock "
+                    + "menu adds or removes one lock on every selected layer; an entry "
+                    + "that already carries the asked locks is skipped. With add or remove "
+                    + "over several layers the reply lists each one's locks as layer_locks. "
+                    + "Answers at "
                     + "every depth: 16-bit and 32-bit float layers carry the same locks "
                     + "with the same meanings.",
                 [
@@ -322,10 +325,13 @@ extension AgentServer {
                             "type": "string",
                             "enum": ["transparency", "pixels", "position", "all", "none"],
                         ],
-                        "description": "The locks to set; [] or [\"none\"] unlocks.",
+                        "description": "The whole set; [] or [\"none\"] unlocks. Exclusive "
+                            + "with add and remove; one of the three is required.",
                     ],
+                    "add": lockNames("Locks to add, keeping the layer's others."),
+                    "remove": lockNames("Locks to remove, keeping the layer's others."),
                     "document_id": docID,
-                ], required: ["locks"]),
+                ]),
             tool(
                 "align_layers",
                 "Aligns the given layers' CONTENT bounds — content_x/y/width/height in "
@@ -507,4 +513,13 @@ extension AgentServer {
                 ], required: ["layers"]),
         ]
     }
+}
+
+/// A list of lock names, for `set_layer_lock`'s `add` and `remove`.
+private func lockNames(_ description: String) -> [String: Any] {
+    [
+        "type": "array",
+        "items": ["type": "string", "enum": ["transparency", "pixels", "position", "all"]],
+        "description": description,
+    ]
 }

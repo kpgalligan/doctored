@@ -528,32 +528,29 @@ extension AgentServer {
     /// layer or — since Phase 12B — a `layers` SET, which is what the menu
     /// item does over a multi-selection.
     ///
-    /// The set form writes the same lock set to every named entry as ONE undo
-    /// step, exactly as `applyToSelectedLayers` does: the menu toggles a bit
-    /// on each, and the tool states the whole resulting set.
+    /// `add` and `remove` are the menu's own edit — one lock flipped, every
+    /// other one kept — and what a recorded Lock command replays; `locks`
+    /// states the whole set. Several entries are ONE undo step, exactly as
+    /// `applyToSelectedLayers` makes them.
     func setLayerLock(_ a: [String: Any]) throws -> String {
         let document = try target(a)
         let indices = try structuralIndices(a, document)
-        guard let raw = a["locks"] as? [Any] else {
+        let set = try lockSet(a, "locks")
+        let add = try lockSet(a, "add"), remove = try lockSet(a, "remove")
+        let flips = add != nil || remove != nil
+        guard (set != nil) != flips else {
             throw ToolError(
-                message: "set_layer_lock requires locks: an array of "
-                    + "\"transparency\", \"pixels\", \"position\", \"all\" or \"none\"")
+                message: set == nil
+                    ? "set_layer_lock requires locks (the whole set), or add and remove (the "
+                        + "locks to change): arrays of \"transparency\", \"pixels\", "
+                        + "\"position\" or \"all\""
+                    : "Pass either locks (the whole set) or add and remove, not both.")
         }
-        var locks: LockFlags = []
-        for entry in raw {
-            switch (entry as? String)?.lowercased() {
-            case "none": locks = []
-            case "all": locks = .all
-            case let name?:
-                guard let flag = LockFlags.named.first(where: { $0.name == name })?.flag else {
-                    throw ToolError(
-                        message: "Unknown lock \"\(name)\" — use transparency, pixels, "
-                            + "position, all or none")
-                }
-                locks.formUnion(flag)
-            case nil:
-                throw ToolError(message: "locks must hold strings")
-            }
+        guard (add ?? []).isDisjoint(with: remove ?? []) else {
+            throw ToolError(message: "add and remove name the same lock.")
+        }
+        func wanted(_ held: LockFlags) -> LockFlags {
+            set ?? held.union(add ?? []).subtracting(remove ?? [])
         }
         guard try editStructure(document, "Lock Layer", renderNeutral: true, { start in
             // Folded over the whole set, so several entries are ONE undo
@@ -566,7 +563,8 @@ extension AgentServer {
             var current = start
             var changed = false
             for index in indices {
-                guard let next = try current.withLockFlags(index, locks) else { continue }
+                guard let next = try current.withLockFlags(
+                    index, wanted(current.lockFlags(index))) else { continue }
                 current = next
                 changed = true
             }
@@ -574,19 +572,60 @@ extension AgentServer {
         }) else {
             // Both spellings here too: a caller that passed `layer` reads
             // `layer` back from the no-op as well as from the success.
-            var fields: [String: Any] = ["layers": indices, "locks": locks.names]
+            var fields = lockReply(document, indices, set)
             if indices.count == 1, let index = indices.first { fields["layer"] = index }
             return try structureNoOp(
                 fields,
-                why: indices.count == 1
-                    ? "that layer already carries exactly those locks."
-                    : "every one of those layers already carries exactly those locks.")
+                why: flips
+                    ? "every lock named is already as asked."
+                    : indices.count == 1
+                        ? "that layer already carries exactly those locks."
+                        : "every one of those layers already carries exactly those locks.")
         }
-        var result: [String: Any] = ["ok": true, "locks": locks.names]
+        var result = lockReply(document, indices, set)
+        result["ok"] = true
         // Both spellings, so a caller that passed `layer` reads `layer` back.
         if indices.count == 1, let index = indices.first { result["layer"] = index }
-        result["layers"] = indices
         return try jsonResult(result)
+    }
+
+    /// One of `set_layer_lock`'s lists of lock names; nil when not passed.
+    /// "none" empties the whole set, so it goes with `locks` alone.
+    private func lockSet(_ a: [String: Any], _ key: String) throws -> LockFlags? {
+        guard let value = a[key], !(value is NSNull) else { return nil }
+        guard let raw = value as? [Any] else {
+            throw ToolError(message: "\(key) must be an array of lock names")
+        }
+        var locks: LockFlags = []
+        for entry in raw {
+            switch (entry as? String)?.lowercased() {
+            case "none" where key == "locks": locks = []
+            case "all": locks = .all
+            case let name?:
+                guard let flag = LockFlags.named.first(where: { $0.name == name })?.flag else {
+                    throw ToolError(
+                        message: "Unknown lock \"\(name)\" — use transparency, pixels, "
+                            + "position\(key == "locks" ? ", all or none" : " or all")")
+                }
+                locks.formUnion(flag)
+            case nil:
+                throw ToolError(message: "\(key) must hold strings")
+            }
+        }
+        return locks
+    }
+
+    /// The reply's `layers` and `locks`: the set written, one layer's locks
+    /// after `add`/`remove`, or — over several layers, which may differ — each
+    /// layer's as `layer_locks`.
+    private func lockReply(
+        _ document: ImageDocument, _ indices: [Int], _ set: LockFlags?
+    ) -> [String: Any] {
+        func held(_ index: Int) -> [String] { document.doc?.lockFlags(index).names ?? [] }
+        if let set { return ["layers": indices, "locks": set.names] }
+        if indices.count == 1 { return ["layers": indices, "locks": held(indices[0])] }
+        return ["layers": indices,
+                "layer_locks": indices.map { ["layer": $0, "locks": held($0)] as [String: Any] }]
     }
 
     // MARK: - Links

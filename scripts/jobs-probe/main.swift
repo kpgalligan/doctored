@@ -608,6 +608,10 @@ do {
         ("action parameter rows", verifyActionParameterRows),
         // Edit JSON and Import… on a step key its tool does not declare (action_undeclared_keys.swift).
         ("action undeclared keys", verifyActionUndeclaredKeys),
+        // Duplicate Action keeps parameters and bundled files (action_duplicate.swift).
+        ("duplicate action", verifyDuplicateAction),
+        // What Layer ▸ Lock records replays on any locks (action_lock_steps.swift).
+        ("lock steps", verifyLockSteps),
         ("fade sheet", verifyFadeSheets),
         // Image ▸ Mode ▸ Indexed Color… and Bitmap…'s sheets (indexed_bitmap_sheets.swift).
         ("indexed sheet palettes", verifyIndexedSheetPalettes),

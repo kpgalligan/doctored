@@ -144,20 +144,9 @@ extension EditorViewController {
         let name = flag == .all
             ? (on ? "Lock All" : "Unlock Layer")
             : (on ? "Lock \(flag.displayName)" : "Unlock \(flag.displayName)")
-        // The resulting lock SET of the primary entry, which is what
-        // `set_layer_lock` writes — the menu item toggles a bit, the tool
-        // states the whole set.
-        //
-        // A multi-selection records the REAL write now (Phase 12B): the tool
-        // takes a `layers` array, so the step is the same lock set over
-        // `{"$layers": "selected"}` instead of the visible placeholder this
-        // used to leave. The menu item fans the toggle out over the whole
-        // selection, and that is exactly what the step replays.
-        var primaryLocks = doc.lockFlags(document.activeLayerIndex)
-        if on { primaryLocks.formUnion(flag) } else { primaryLocks.subtract(flag) }
-        let names = primaryLocks.isEmpty ? ["none"] : primaryLocks.names
         let record: [ActionStep] = .setLayerLock(
-            names, layers: document.selectedLayerIndices.count > 1)
+            flag == .all ? ["all"] : flag.names, on: on,
+            layers: document.selectedLayerIndices.count > 1)
         document.applyToSelectedLayers(name, record: record, renderNeutral: true) { doc, idx in
             var locks = doc.lockFlags(idx)
             if on {

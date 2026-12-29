@@ -44,7 +44,10 @@ this file did not start is ever signalled.
   clip applies the entry that changes, reports the other in `skipped`, and ONE
   undo restores; a set whose entries ALL refuse is still refused naming both.
 - **P7 the lock no-op echo.** A repeated single-entry `set_layer_lock` answers
-  `changed: false` and echoes the `layer` it was given.
+  `changed: false` and echoes the `layer` it was given. `add` and `remove` flip
+  the named locks on several layers as one step and keep the others, the reply
+  listing each layer's; `locks` beside them, one lock in both, "none" in either
+  and none of the three are refused.
 - **P8 the write bound counts files.** A folder holding exactly 128 `.json`
   files, one of them a bad file, refuses a new preset by name as full and
   writes nothing — the library still LISTS rather than tipping over — and
@@ -356,8 +359,25 @@ def gate_p7(app, folder, receipts):
     assert again['changed'] is False, again
     assert again['layer'] == 1, again
     assert again['layers'] == [1], again
-    receipts[gate] = {'first': first, 'again': again}
-    print('PASS p7: a repeated single-entry lock echoes the layer it was given', flush=True)
+    both = {'document_id': document, 'layers': [0, 1]}
+    start = app.call('list_history', document_id=document)['cursor']
+    flipped = app.call('set_layer_lock', **both, add=['transparency'], remove=['pixels'])
+    assert flipped['layer_locks'] == [
+        {'layer': 0, 'locks': ['transparency']},
+        {'layer': 1, 'locks': ['transparency', 'position']}], flipped
+    assert app.call('list_history', document_id=document)['cursor'] == start + 1, 'one step'
+    same = app.call('set_layer_lock', **both, add=['transparency'])
+    assert same['changed'] is False and same['layer_locks'] == flipped['layer_locks'], same
+    one = app.call('set_layer_lock', document_id=document, layer=1, remove=['all'])
+    assert one['locks'] == [] and one['layer'] == 1, one
+    refusals = [app.client.call('set_layer_lock', fail=True, **both, **arguments)
+                for arguments in ({}, {'locks': [], 'add': ['pixels']},
+                                  {'add': ['all'], 'remove': ['pixels']}, {'add': ['none']})]
+    for said, want in zip(refusals, ('requires locks', 'not both', 'same lock', 'Unknown lock')):
+        assert want in said, (want, said)
+    receipts[gate] = {'first': first, 'again': again, 'flipped': flipped, 'refusals': refusals}
+    print('PASS p7: a repeated single-entry lock echoes the layer it was given; add and remove '
+          'flip the named locks alone', flush=True)
 
 
 def gate_p8(app, presets, receipts):

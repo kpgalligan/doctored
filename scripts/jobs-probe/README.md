@@ -1588,6 +1588,18 @@ argument "mode" (kept as written; a run ignores it)` and the library copy keeps
 imported actions are deleted. Red without the check: the two refusals and the
 import notice were absent; the other subcases pass either way.
 
+"duplicate action" (`action_duplicate.swift`) imports a bundle holding a
+parameterised step and a `$asset` step, runs the window's Duplicate Action and
+reads the copy's file back from disk: it declares the parameter, keeps the
+recorded canvas, holds the asset file and plays after the original is deleted.
+A copy over a taken name replaces that action's files; one over its own name
+keeps them. Red before the fix: the copy's file did not decode.
+
+"lock steps" (`action_lock_steps.swift`) records each Layer ▸ Lock command over
+one layer and over two whose locks differ, at 8 and 16 bits and in CMYK, and
+plays the step on those layers and on two holding other locks: each keeps every
+lock the command did not name. Red before the fix, over one layer as over two.
+
 "fade sheet" (`ui_fade.swift`, v1) runs Image ▸ Adjustments ▸ Invert at 8 and 16
 bits; Edit ▸ Fade… then validates titled "Fade Invert…"; at 16 bits a sheet
 cancelled with its Opacity field still editing, still held, keeps no preview
