@@ -1,6 +1,6 @@
 import AppKit
 
-// `ActionPlayer` carries a RUNNING recorded space advanced by `canvasAfter` only after a step
+// `ActionPlayer` carries a RUNNING recorded space (`ActionRecordedCanvas`) advanced only after a step
 // SUCCEEDS, and the resolution order is fixed — `$param`, then the geometry remap, then every other
 // symbol, then `document_id`.
 //
@@ -195,12 +195,12 @@ enum ActionPlayer {
         // The RUNNING recorded space: where a non-absolute step's arithmetic
         // measures from. It starts at the size the recording was made on and
         // advances past every canvas-changing step that SUCCEEDS
-        // (`ActionGeometry.canvasAfter`) — so an action whose first step is a
+        // (`ActionRecordedCanvas`) — so an action whose first step is a
         // crop remaps everything after it against the CROPPED size, which is
         // the space those coordinates were actually recorded in. A failed
         // step advances nothing: the canvas it would have produced does not
         // exist.
-        var recorded = action.recordedCanvas
+        var recorded = ActionRecordedCanvas(action.recordedCanvas)
 
         // A replay is never itself recorded — an action that recorded its own
         // playback would double every step the next time it ran.
@@ -243,7 +243,8 @@ enum ActionPlayer {
                         report.stoppedAt = index + 1
                         break
                     }
-                    let context = Context(action: action, values: values, recorded: recorded)
+                    let context = Context(
+                        action: action, values: values, recorded: recorded, index: index + 1)
                     let outcome: StepOutcome
                     switch history {
                     case .oneEntry:
@@ -332,7 +333,8 @@ enum ActionPlayer {
                 let outcome = runStep(
                     step, on: document, id: documentID, server: server,
                     context: Context(action: Action(name: undoName, steps: [step]),
-                                     values: [:], recorded: nil))
+                                     values: [:], recorded: ActionRecordedCanvas(nil),
+                                     index: 1))
                 if let reason = outcome.failure {
                     report.failures.append((step: 1, tool: step.tool, reason: reason))
                     report.stoppedAt = 1
@@ -389,11 +391,13 @@ enum ActionPlayer {
 
     /// Everything a step's arguments are resolved against that is not the
     /// document: which action it belongs to (for `$asset`'s folder), the
-    /// bound parameter values, and the running recorded space.
+    /// bound parameter values, the running recorded space and the step's
+    /// 1-based number.
     private struct Context {
         let action: Action
         let values: [String: Any]
-        let recorded: (width: Int, height: Int)?
+        let recorded: ActionRecordedCanvas
+        let index: Int
     }
 
     /// What one step did: why it failed, or — on success — the canvas the
@@ -401,7 +405,7 @@ enum ActionPlayer {
     /// the interactive prompt calls a failure.
     private struct StepOutcome {
         var failure: String?
-        var canvas: (width: Int, height: Int)?
+        var canvas: ActionRecordedCanvas?
         var kind: ActionStepFailureKind = .unavailable
         var object: String?
         var cause: String?
@@ -452,17 +456,16 @@ enum ActionPlayer {
         // The canvas this step would leave behind, measured on the arguments
         // the ACTION asked for — after `$param`, before the remap — because
         // that is what the recorded space is expressed in.
-        var next: (width: Int, height: Int)?
-        if let recorded = context.recorded {
-            next = ActionGeometry.canvasAfter(
-                tool: step.tool, arguments: arguments, from: recorded)
-        }
+        var next = context.recorded
+        next.advance(past: step, arguments: arguments, index: context.index,
+                     bitmap: document.doc?.isBitmap == true)
         // 2. The geometry remap.
         if step.geometry != .absolute {
-            guard let recorded = context.recorded, let doc = document.doc else {
-                return StepOutcome(
-                    failure: "this step's \(step.geometry.displayName) geometry needs both the "
-                        + "recorded canvas and the document's own size")
+            if let refusal = context.recorded.refusal(step.geometry) {
+                return StepOutcome(failure: refusal)
+            }
+            guard let recorded = context.recorded.size, let doc = document.doc else {
+                return StepOutcome(failure: "the document has no image")
             }
             // A saved-payload paste remaps by its payload's
             // size, read from the step's `.drcb` (a literal path or its

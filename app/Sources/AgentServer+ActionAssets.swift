@@ -92,10 +92,12 @@ extension AgentServer {
         do {
             let bundle = try ActionAssets.package(
                 action, to: folder, overwrite: boolArg(a, "overwrite") ?? false, format: format)
-            return try jsonResult([
+            var result: [String: Any] = [
                 "ok": true, "name": action.name, "path": bundle.url.path,
                 "assets": bundle.assets, "format": format.rawValue,
-            ])
+            ]
+            if !bundle.notPackaged.isEmpty { result["not_packaged"] = bundle.notPackaged }
+            return try jsonResult(result)
         } catch let error as ActionAssets.Failure {
             throw ToolError(message: error.message)
         }

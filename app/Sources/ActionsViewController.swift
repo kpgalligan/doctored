@@ -1291,6 +1291,16 @@ extension ActionsViewController: NSTableViewDataSource, NSTableViewDelegate, NSM
                     + "recorded_canvas in the JSON editor.")
             return
         }
+        // …and the canvas an earlier step left has to be known, or the step fails at every play.
+        var canvas = ActionRecordedCanvas(currentRecordedCanvas)
+        for (index, step) in subjectSteps.prefix(selected.index).enumerated() where step.enabled {
+            canvas.advance(past: step, arguments: step.arguments, index: index + 1, bitmap: false)
+        }
+        if let refusal = canvas.refusal(mode) {
+            present(failure: refusal.prefix(1).uppercased() + refusal.dropFirst()
+                + " in the JSON editor.")
+            return
+        }
         applyStepChange(selecting: selected.index) { steps in
             steps[selected.index].geometry = mode
             return true
@@ -1332,6 +1342,10 @@ extension ActionsViewController: NSTableViewDataSource, NSTableViewDelegate, NSM
                 ? "Packaged “\(action.name)” to \(bundle.url.lastPathComponent)"
                 : "Packaged “\(action.name)” with "
                     + "\(bundle.assets.count) asset\(bundle.assets.count == 1 ? "" : "s")"
+            if !bundle.notPackaged.isEmpty {
+                statusOverride? += " · not included: "
+                    + bundle.notPackaged.joined(separator: "; ")
+            }
             updateStatus()
         } catch let error as ActionAssets.Failure {
             present(failure: error.message)

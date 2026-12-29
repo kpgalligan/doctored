@@ -612,6 +612,8 @@ do {
         ("duplicate action", verifyDuplicateAction),
         // What Layer ▸ Lock records replays on any locks (action_lock_steps.swift).
         ("lock steps", verifyLockSteps),
+        // A relative step after a command that changes the canvas (action_canvas_steps.swift).
+        ("canvas steps", verifyCanvasSteps),
         ("fade sheet", verifyFadeSheets),
         // Image ▸ Mode ▸ Indexed Color… and Bitmap…'s sheets (indexed_bitmap_sheets.swift).
         ("indexed sheet palettes", verifyIndexedSheetPalettes),

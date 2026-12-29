@@ -85,6 +85,11 @@ struct ActionStep {
     /// carries the whole LUT, because the layer keeps no path to the .cube).
     /// Ignored on replay.
     var note: String?
+    /// The canvas this step left when it was recorded, on a step whose arguments do not give it
+    /// (Trim, Reveal All, Auto-Align): what a later relative or anchored step is measured from
+    /// (`ActionGeometry.canvasRecorded`). The file's `canvas_after`. A build that does not know the
+    /// key ignores it, so it does not raise the schema version.
+    var canvasAfter: (width: Int, height: Int)?
 
     init(
         tool: String, arguments: [String: Any] = [:], enabled: Bool = true,
@@ -153,6 +158,9 @@ struct ActionStep {
         // so omitting it keeps an unedited recording byte-identical.
         if geometry != .absolute { object["geometry"] = geometry.jsonObject }
         if let note = note { object["note"] = note }
+        if let canvas = canvasAfter {
+            object["canvas_after"] = ["width": canvas.width, "height": canvas.height]
+        }
         return object
     }
 
@@ -470,7 +478,7 @@ struct Action {
     /// It is reported on a size mismatch, and it is where a non-absolute
     /// step's remap arithmetic STARTS: the player carries a running recorded
     /// space from here, advancing it past every canvas-changing step
-    /// (`ActionGeometry.canvasAfter`). An absolute step still uses it for
+    /// (`ActionRecordedCanvas`). An absolute step still uses it for
     /// nothing but the warning.
     var recordedCanvas: (width: Int, height: Int)?
     /// The develop settings Batch opens camera RAW files with. Nil is "as
@@ -1106,10 +1114,23 @@ struct Action {
                 return .failure(ActionError("\(label): \(reason)"))
             }
         }
-        return .success(
-            ActionStep(
-                tool: tool, validated: arguments, enabled: enabled, onError: onError,
-                geometry: geometry, note: object["note"] as? String))
+        var step = ActionStep(
+            tool: tool, validated: arguments, enabled: enabled, onError: onError,
+            geometry: geometry, note: object["note"] as? String)
+        if let raw = object["canvas_after"], !(raw is NSNull) {
+            guard let size = raw as? [String: Any],
+                  let width = ActionJSON.number(size["width"]).flatMap({ Int(exactly: $0) }),
+                  let height = ActionJSON.number(size["height"]).flatMap({ Int(exactly: $0) }),
+                  width > 0, height > 0
+            else {
+                return .failure(
+                    ActionError(
+                        "\(label): canvas_after must be {\"width\", \"height\"}, two whole "
+                            + "numbers of at least 1"))
+            }
+            step.canvasAfter = (width, height)
+        }
+        return .success(step)
     }
 
     /// Every symbol-shaped value in `arguments`, and every number, checked at

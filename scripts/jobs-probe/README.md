@@ -1600,6 +1600,13 @@ one layer and over two whose locks differ, at 8 and 16 bits and in CMYK, and
 plays the step on those layers and on two holding other locks: each keeps every
 lock the command did not name. Red before the fix, over one layer as over two.
 
+"canvas steps" (`action_canvas_steps.swift`) records Crop, Perspective Crop,
+Straighten Layer with Crop, Trim and Reveal All as the app commits them, each
+with a selection after it, at 8 and 16 bits; the selection made relative and
+played on the picture as it was lands where it was recorded, and only Trim and
+Reveal All record the canvas they left. In the Actions window, Geometry on a
+step after a Trim without `canvas_after` refuses and names the Trim.
+
 "fade sheet" (`ui_fade.swift`, v1) runs Image ▸ Adjustments ▸ Invert at 8 and 16
 bits; Edit ▸ Fade… then validates titled "Fade Invert…"; at 16 bits a sheet
 cancelled with its Opacity field still editing, still held, keeps no preview

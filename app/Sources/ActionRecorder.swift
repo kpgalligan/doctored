@@ -279,7 +279,14 @@ final class ActionRecorder {
             }
         }
         noteCanvas(of: canvasDocument, size: canvasSize)
-        append(steps)
+        guard let document, let doc = document.doc else {
+            append(steps)
+            return
+        }
+        // The document holds the edit by now, so its size is the canvas the steps left.
+        append(ActionGeometry.canvasRecorded(
+            steps, from: canvasSize, left: (width: doc.width, height: doc.height),
+            bitmap: doc.isBitmap))
     }
 
     /// One named placeholder, unless the last step already is that one.
@@ -464,11 +471,12 @@ final class ActionRecorder {
     ///   at 8 and 16 bits), so the step says `"mask"`, as the UI's stroke
     ///   does. `"mask"` and `"channel:…"` record as called. The layer
     ///   is `layer`, else `index`, else the active one.
+    /// - `straighten_layers` with no `crop` crops on a Bitmap document, so the step says so.
     ///
     /// `document` is the one AFTER the call — the only one the recorder has.
-    /// That is sound because neither tool changes what is read here: a fill
-    /// leaves Quick Mask on or off, and a stroke neither reorders layers,
-    /// changes their kind nor moves the active one.
+    /// That is sound because none of these tools changes what is read here: a fill
+    /// leaves Quick Mask on or off, a stroke neither reorders layers, changes
+    /// their kind nor moves the active one, and Straighten keeps the mode.
     private static func pinningModeDefaults(
         _ tool: String, _ arguments: [String: Any], on document: ImageDocument?
     ) -> [String: Any] {
@@ -498,6 +506,10 @@ final class ActionRecorder {
                 ?? DocumentPrecision.integer(arguments["index"]) ?? document.activeLayerIndex
             guard doc.layerIsAdjustment(index) else { return arguments }
             pinned["target"] = "mask"
+        case "straighten_layers":
+            guard arguments["crop"] == nil, document.doc?.isBitmap == true
+            else { return arguments }
+            pinned["crop"] = true
         default:
             return arguments
         }

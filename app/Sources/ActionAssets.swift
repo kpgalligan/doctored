@@ -194,6 +194,14 @@ enum ActionAssets {
         bundleName(for: action) + ".zip"
     }
 
+    /// What packaging wrote: the bundle, its asset file names in the order they were added, and
+    /// the library entries its steps still name (`carryingLibraries`).
+    struct Packaged {
+        let url: URL
+        let assets: [String]
+        let notPackaged: [String]
+    }
+
     /// `package(_:to:overwrite:)` in either form. The zipped form packages the
     /// folder into a scratch directory first and zips it into place, so it
     /// shares every refusal and the asset table with the folder; the scratch
@@ -201,7 +209,7 @@ enum ActionAssets {
     /// a complete one.
     static func package(
         _ action: Action, to destination: URL, overwrite: Bool, format: BundleFormat
-    ) throws -> (url: URL, assets: [String]) {
+    ) throws -> Packaged {
         guard format == .zip else { return try package(action, to: destination, overwrite: overwrite) }
         let archive = destination.appendingPathComponent(zippedBundleName(for: action))
         if FileManager.default.fileExists(atPath: archive.path), !overwrite {
@@ -218,7 +226,7 @@ enum ActionAssets {
             throw Failure(error.localizedDescription)
         }
         DurableFile.persistDirectory(destination)
-        return (url: archive, assets: folder.assets)
+        return Packaged(url: archive, assets: folder.assets, notPackaged: folder.notPackaged)
     }
 
     /// A fresh, private folder for a zip's packing or unpacking.
@@ -234,22 +242,22 @@ enum ActionAssets {
     }
 
     /// Writes `<destination>/<slug>.draction/` holding `action.json` and an
-    /// `assets/` folder, and answers the bundle's URL and the asset file names
-    /// it wrote, in the order they were added.
+    /// `assets/` folder. What the steps take from this Mac's libraries is
+    /// written into the bundle's copy first (`carryingLibraries`).
     ///
     /// Nothing partial is left behind: every source file is resolved and
     /// checked BEFORE a directory is created, so a missing path refuses with
     /// that path in the message and no bundle appears.
     static func package(
         _ action: Action, to destination: URL, overwrite: Bool
-    ) throws -> (url: URL, assets: [String]) {
+    ) throws -> Packaged {
         // 1. Resolve every referenced file, refusing before anything is
         //    created. `sources` is keyed by the RESOLVED source path, which
         //    is what makes "the same file twice is one entry" true.
         var order: [String] = []
         var byPath: [String: String] = [:]
         var used: Set<String> = []
-        var rewritten = action
+        var (rewritten, notPackaged) = try carryingLibraries(action)
         let library = ActionLibrary.assetsDirectory(forActionNamed: action.name)
         for index in rewritten.steps.indices {
             let step = rewritten.steps[index]
@@ -328,7 +336,7 @@ enum ActionAssets {
             throw Failure("could not write \(bundle.lastPathComponent): \(error.localizedDescription)")
         }
         DurableFile.persistDirectory(destination)
-        return (url: bundle, assets: order)
+        return Packaged(url: bundle, assets: order, notPackaged: notPackaged)
     }
 
     /// `<stem>-<n>.<ext>` at the first free n ≥ 2, when two DIFFERENT sources

@@ -453,6 +453,8 @@ Detail belongs in the source file's own header comment.
 - `ActionParametersSheetController.swift` — asks for an action's declared parameters before it plays, one field per declaration pre-filled with its default; every Play path asks.
 - `ActionParameterEdits.swift` / `AgentServer+ActionParameters.swift` — add, rename, retype, default, describe, remove an action's parameters (`Action.applying`); MCP `edit_action_parameters`.
 - `ActionParametersEditorSheetController.swift` — the Actions window's Parameters… sheet: one row per declared parameter plus an add row, saved through `Action.applying`.
+- `ActionGeometry+Canvas.swift` — the canvas a recorded step was written on: `ActionRecordedCanvas`, `canvasAfter` per tool, and `canvasRecorded`, which writes a step's `canvas_after`.
+- `ActionAssets+Libraries.swift` — what a packaged action takes from this Mac's libraries: a user sky as its image, patterns and gradients written out, the names left behind.
 - `ActionGeometry+Retouch.swift` — the retouch steps' geometry kinds: an axis-less length (×√(sx·sy), clamped), red-eye discs, `source_mask`, Remove's `strokes`, a stroke's canonical dabs.
 - `DoctoredCore+Zip.swift` — `ZipArchive`, the zipped Action bundle's container: `dr_zip_pack_dir` and `dr_zip_unpack`.
 - `BatchWindowController.swift` — File ▸ Automate ▸ Batch…: one action over every image in a folder; one app-modal window, Setup then Run/Report.

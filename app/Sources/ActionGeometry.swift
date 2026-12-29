@@ -194,8 +194,8 @@ enum GeometryField {
 }
 
 /// The geometry-mode machinery: which arguments of which tools are
-/// coordinates, what a canvas-changing step does to the recorded space, and
-/// the remap itself.
+/// coordinates, and the remap itself. What a canvas-changing step does to the
+/// recorded space is `ActionGeometry+Canvas.swift`.
 ///
 /// **Why the table is explicit and small.** Remapping the wrong argument is
 /// silent — a `tolerance` scaled by 2 produces a picture nobody asked for and
@@ -406,50 +406,6 @@ enum ActionGeometry {
             return nativeStrokeRefusal(tool: tool, native)
         }
         return nil
-    }
-
-    /// The canvas the document has AFTER `tool` ran with these arguments,
-    /// given the space it ran in — nil for every tool that leaves the canvas
-    /// alone.
-    ///
-    /// This is what keeps a running recorded space honest: an action whose
-    /// first step is a crop puts every later coordinate in the CROPPED space,
-    /// so remapping them against the size the recording started at would be
-    /// wrong by exactly the crop. The player advances the space with this
-    /// after each step that SUCCEEDS.
-    ///
-    /// **The `from:` parameter is not decoration**: `rotate` swaps the two
-    /// numbers rather than naming them, so the answer cannot be read out of
-    /// the arguments alone.
-    static func canvasAfter(
-        tool: String, arguments: [String: Any], from space: (width: Int, height: Int)
-    ) -> (width: Int, height: Int)? {
-        switch tool {
-        case "crop", "image_size", "canvas_size":
-            guard let width = integer(arguments["width"]), let height = integer(arguments["height"]),
-                  width > 0, height > 0
-            else { return nil }
-            return (width: width, height: height)
-        case "rotate":
-            // Phase 12F-1b3: the CORE answers this, through the plan export
-            // that takes no document handle — so the quarter turns swap
-            // exactly as they always did, an identity leaves the space alone,
-            // and a FILTERED angle reports the EXPANDED canvas. A `degrees`
-            // that is neither a number nor a numeric string, and a plan whose
-            // canvas the core refused, both answer nil, which is what the
-            // player reads as "this step did not move the recorded space".
-            let raw = arguments["degrees"]
-            guard let degrees = (raw as? NSNumber)?.doubleValue
-                ?? (raw as? String).flatMap(Double.init)
-            else { return nil }
-            guard let plan = RasterDocument.canvasRotationPlan(
-                width: space.width, height: space.height, degrees: degrees),
-                plan.width > 0, plan.height > 0
-            else { return nil }
-            return (width: plan.width, height: plan.height)
-        default:
-            return nil
-        }
     }
 
     /// `arguments` with every coordinate this tool declares remapped from the
@@ -802,11 +758,6 @@ enum ActionGeometry {
     private static func wasInteger(_ number: NSNumber) -> Bool {
         let type = String(cString: number.objCType)
         return type != "d" && type != "f"
-    }
-
-    private static func integer(_ value: Any?) -> Int? {
-        guard let number = ActionJSON.number(value) else { return nil }
-        return Int(exactly: number.doubleValue.rounded())
     }
 }
 

@@ -9,6 +9,10 @@ against the Debug app.
 - **What stays**: a profile path under a built-in profile, a built-in profile's name, Quick Export's
   destination folder, and a `$param` file argument with no default. A `$param` whose default is a
   path refuses.
+- **Libraries**: one of the user's own skies travels as its image under `sky_path`, and as a
+  parameter's default it refuses; a sky id this Mac cannot place, a style preset of the user's own
+  and any other library name a step keeps are listed in `not_packaged`; a library pattern, gradient
+  and HDR Toning preset are written into the bundle's step; a built-in style is not listed.
 - **Same names, links, blocked files**: two files with one basename in one list become two assets; a
   symbolic link travels as the file it names; a nested argument naming a blocked file is refused by
   its label.
@@ -32,7 +36,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 os.environ.setdefault('DR_BACKGROUND', '1')
-from phase5_support import App  # noqa: E402
+from phase5_support import App, PRESET_DIRECTORIES  # noqa: E402
 from verify_phase1 import png  # noqa: E402
 
 RESULTS = []
@@ -200,6 +204,87 @@ def run(app, folder):
         assert 'steps[0].params.file' in said and 'SSH keys' in said, said
     check('one basename twice, a symbolic link and a blocked nested file', names)
 
+    def canvas(**extra):
+        doc = app.call('new_document', width=32, height=24, background='white',
+                       **extra)['document']['id']
+        app.call('gradient', document_id=doc, layer=0, x0=0, y0=0, x1=32, y1=0,
+                 start_color='#C03020', end_color='#2040D0')
+        return doc
+
+    def add_sky(name, data):
+        digest = hashlib.sha256(data).hexdigest()
+        library = app.folder / PRESET_DIRECTORIES['DR_SKIES_DIR']
+        (library / 'Images').mkdir(parents=True, exist_ok=True)
+        image = library / 'Images' / f'{digest}.png'
+        image.write_bytes(data)
+        key = hashlib.sha256(name.lower().encode()).hexdigest()
+        (library / f'{key}.json').write_text(json.dumps({
+            'schema_version': 1, 'name': name, 'image': image.name, 'width': 4, 'height': 2}))
+        return image
+
+    def skies():
+        png(folder / 'sunset.png', 4, 2, bytes([200, 90, 30, 255]) * 8)
+        image = add_sky('My Sunset', (folder / 'sunset.png').read_bytes())
+        assert [s['name'] for s in app.call('list_skies')['user_skies']] == ['My Sunset']
+        steps = step('sky_replacement', {'layer': 0, 'sky': 'my sunset', 'scale': 150})
+        save('Sky', steps)
+        reply, bundle, action = package('Sky')
+        assert reply['assets'] == [image.name] and 'not_packaged' not in reply, reply
+        assert (bundle / 'assets' / image.name).read_bytes() == image.read_bytes()
+        assert action['steps'][0]['arguments'] == {
+            'layer': 0, 'scale': 150, 'sky_path': {'$asset': image.name}}, action
+        kept = app.call('list_actions', name='Sky')
+        assert 'my sunset' in json.dumps(kept), 'the library copy changed'
+        imported = app.call('import_action', path=str(bundle), name='Sky Elsewhere')
+        assert imported['assets'] == [image.name] and 'missing_assets' not in imported, imported
+        save('Sky Parameter', step('sky_replacement', {'sky': {'$param': 'which'}}),
+             parameters=[{'name': 'which', 'type': 'string', 'default': 'My Sunset'}])
+        said = refused('Sky Parameter')
+        assert 'parameter "which"' in said and 'My Sunset' in said, said
+        # Without the downloadable library this name may be one of its ids.
+        save('Sky Id', step('sky_replacement', {'sky': 'some_library_id'}))
+        reply, _, action = package('Sky Id')
+        assert reply['assets'] == [] and action['steps'][0]['arguments'] == {
+            'sky': 'some_library_id'}, action
+        assert reply['not_packaged'] == ['step 1: the sky “some_library_id”'], reply
+        image.unlink()
+        said = refused('Sky')
+        assert str(image) in said and 'not there' in said, said
+    check("a sky of the user's own travels as its image", skies)
+
+    def libraries():
+        doc = canvas()
+        app.call('select_rect', document_id=doc, x=0, y=0, width=4, height=4)
+        app.call('define_pattern', document_id=doc, name='Weave')
+        app.call('save_gradient', name='Dusk', stops=[{'position': 0, 'color': '#102030'},
+                                                      {'position': 1, 'color': '#E08040'}])
+        app.call('deselect', document_id=doc)
+        app.call('new_layer', document_id=doc, name='Styled')
+        app.call('fill_selection', document_id=doc, color='#224466')
+        builtin = app.call('list_style_presets', include_style=True)['presets'][0]
+        app.call('apply_style_preset', document_id=doc, layers=[1], name=builtin['name'])
+        app.call('save_style_preset', document_id=doc, layer=1, name='Glow')
+        app.call('start_recording', discard=True)
+        app.call('apply_style_preset', document_id=doc, layers=[0], name='Glow')
+        recorded = app.call('stop_recording')['steps']
+        assert [s['arguments']['name'] for s in recorded] == ['Glow'], recorded
+        save('Libraries', recorded + step('apply_style_preset', {
+            'layers': [0], 'name': builtin['name'], 'group': builtin['group']})
+            + step('fill_selection', {'pattern': {'name': 'Weave'}})
+            + step('add_fill_layer', {'kind': 'gradient', 'gradient': {'stops': {'name': 'Dusk'}}})
+            + step('hdr_toning', {'preset': 'Soft'})
+            + step('quick_export', {'preset': 'Web', 'metadata_policy': 'Private'})
+            + step('fill_selection', {'pattern': {'name': 'Gone'}}))
+        reply, _, action = package('Libraries')
+        assert reply['not_packaged'] == [
+            'step 1: the style preset “Glow”', 'step 6: the preset “Web”',
+            'step 6: the metadata policy “Private”', 'step 7: the pattern “Gone”'], reply
+        steps = [s['arguments'] for s in action['steps']]
+        assert steps[2]['pattern']['rgba'] and steps[2]['pattern']['width'] == 4, steps[2]
+        assert [s['color'] for s in steps[3]['gradient']['stops']] == ['#102030', '#e08040'], steps[3]
+        assert 'preset' not in steps[4] and 'method' in steps[4], steps[4]
+    check('Library names: written into the step, or listed as not packaged', libraries)
+
     # ---- replay without the originals ----------------------------------
     originals = folder / 'originals'
     originals.mkdir()
@@ -217,13 +302,6 @@ def run(app, folder):
         ran = app.call('run_action', document_id=doc, name=name)
         assert ran.get('ok') is True, ran
         return ran
-
-    def canvas(**extra):
-        doc = app.call('new_document', width=32, height=24, background='white',
-                       **extra)['document']['id']
-        app.call('gradient', document_id=doc, layer=0, x0=0, y0=0, x1=32, y1=0,
-                 start_color='#C03020', end_color='#2040D0')
-        return doc
 
     def lookup():
         cube = originals / 'swap.cube'

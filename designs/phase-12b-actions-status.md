@@ -62,8 +62,13 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
   relative `brush_stroke` / `eraser_stroke` scales its size, which it did not before. Still refused by name:
   `quick_select`, `select_magnetic`, Liquify, the Puppet and Perspective Warps, the path tools, vector masks, the
   Object Finder, `warp_layer`, `quick_mask_stroke`, `remove_stroke` with `use_selection`.
-- **The recorded space is COMPUTED, not stored:** `ActionPlayer` starts at `recorded_canvas` and advances by
-  `ActionGeometry.canvasAfter` (crop / image_size / canvas_size / rotate 90) only after a step SUCCEEDS.
+- **The recorded space is COMPUTED where the arguments give it, and stored where they do not**
+  (`ActionGeometry+Canvas.swift`): `ActionPlayer` starts at `recorded_canvas` and advances only after a step
+  SUCCEEDS. `canvasAfter` computes crop, image_size, canvas_size, rotate, perspective_crop and a cropping
+  straighten_layers. trim, reveal_canvas, auto_align_layers and auto_blend_layers with align depend on the
+  picture, so the recorder writes the canvas they left as the step's `canvas_after`; it does so for any step
+  whose arguments do not give the canvas it left. A non-absolute step after one without it fails by name
+  (and the window's Geometry menu refuses), until a step whose arguments give the canvas. The key does not raise the schema.
   Resolution order: `$param` → geometry remap → other symbols → `document_id`.
 - **`NSNumber` 0/1 bridges to `Bool`** in Swift; every number guard goes through `ActionJSON.isBoolean` /
   `ActionJSON.number` (CoreFoundation type id). The naive `!(n is Bool)` silently skipped `x = 0`.
@@ -161,12 +166,15 @@ per-entry diagnosis/repair/migration for the RAW preset library. No document-for
 
 ## Consequences
 - New recordable tools with canvas-coordinate arguments must be added to `ActionGeometry.fields` (and
-  `canvasAfter` if they change the canvas) or they refuse non-absolute modes; a coordinate-carrying tool
+  `canvasAfter` if they change the canvas; `canvas_after` covers one that is missed when it is recorded) or they refuse non-absolute modes; a coordinate-carrying tool
   whose remapping is not qualified goes in `ActionGeometry.unqualified`, so its refusal names that
   rather than claiming it has no coordinates.
 - An agent call whose handler resolves its target from a document MODE is pinned in the recorded step
   (`ActionRecorder.pinningModeDefaults`); a new such default goes there.
 - A new file-naming argument is declared in `AgentPathGuard.toolPaths`; a `.read` one then travels in bundles.
+- A step argument that names an entry of the user's own library is handled in `ActionAssets+Libraries.swift`:
+  a bundle carries it (a user sky's image as `sky_path`; a pattern, a gradient, an HDR Toning preset written
+  into the step) or lists it as `not_packaged` (style, export, proof and document presets, metadata policies).
 - 12C-1 lifted the per-entry contract to `../app/Sources/PreferenceLibrary.swift` for every preference
   library; repair stays RAW-only.
 
