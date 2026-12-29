@@ -508,7 +508,8 @@ pub(crate) fn composite_layer_sample(
 /// raster layers, but gates differently: with no mask (or a disabled one)
 /// the adjustment reaches the WHOLE accumulator — an unmasked adjustment
 /// layer is canvas-wide regardless of its own pixel extent — while an
-/// enabled mask confines it (0 outside the mask's extent). Dissolve, which
+/// enabled mask confines it (0 outside the mask's extent, unless the mask's
+/// outside coverage is 255: [`walk_adjustment_coverage`]). Dissolve, which
 /// has no blend function, keeps its all-or-nothing dither: each pixel is
 /// fully adjusted with probability `k`, otherwise untouched.
 #[allow(clippy::too_many_arguments)]
@@ -558,7 +559,9 @@ fn composite_adjustment_into(
 /// (ax, ay), canvas_xy)` once per accumulator pixel whose `k = coverage *
 /// opacity` is above 0, row by row, polling `job` per row. With no enabled
 /// mask every pixel is covered (an unmasked adjustment is canvas-wide); an
-/// enabled mask confines it, 0 outside the mask's extent.
+/// enabled mask confines it to the layer's rectangle, or, at outside coverage
+/// 255, gates it everywhere: past the rectangle a pixel reads
+/// `Layer::effective_coverage_at`, so the layer covers a canvas that grew.
 pub(crate) fn walk_adjustment_coverage(
     acc_w: u32,
     acc_h: u32,
@@ -576,26 +579,42 @@ pub(crate) fn walk_adjustment_coverage(
     // layer; each row's span is read in place once (`GrayRaster::row`).
     let mx0 = (-rel_x).clamp(0, i64::from(lw));
     let mx1 = (i64::from(acc_w) - rel_x).clamp(0, i64::from(lw));
+    // The derived plane the pixels past the layer's rectangle read, `None`
+    // when the mask hides them all or the rectangle holds the accumulator.
+    let beyond = match (&layer.mask, &active_mask) {
+        (Some(raw), Some(_))
+            if layer.mask_reveals_outside()
+                && (rel_x > 0
+                    || rel_y > 0
+                    || rel_x + i64::from(lw) < i64::from(acc_w)
+                    || rel_y + i64::from(lh) < i64::from(acc_h)) =>
+        {
+            let job = job.checkpoints_only();
+            Some(layer.mask_properties.derived_with_job(raw, job)?)
+        }
+        _ => None,
+    };
     let mut mask_row = Vec::new();
     for ay in 0..i64::from(acc_h) {
         job.check()?;
         let ly = ay - rel_y;
+        let in_rows = ly >= 0 && ly < i64::from(lh);
         let mask = match &active_mask {
-            None => None,
             // The whole row is outside the mask's extent: coverage 0.
-            Some(_) if ly < 0 || ly >= i64::from(lh) => continue,
-            Some(m) => Some(m.row(ly as u32, mx0 as u32, mx1 as u32, &mut mask_row)),
+            Some(_) if !in_rows && beyond.is_none() => continue,
+            Some(m) if in_rows => Some(m.row(ly as u32, mx0 as u32, mx1 as u32, &mut mask_row)),
+            _ => None,
         };
         for ax in 0..i64::from(acc_w) {
-            let coverage = match mask {
-                None => 1.0,
-                Some(m) => {
-                    let lx = ax - rel_x;
-                    if lx < mx0 || lx >= mx1 {
-                        continue; // outside the mask's extent: coverage 0
-                    }
-                    f32::from(m[(lx - mx0) as usize]) / 255.0
+            let lx = ax - rel_x;
+            let coverage = match (mask, &beyond) {
+                (Some(m), _) if lx >= mx0 && lx < mx1 => f32::from(m[(lx - mx0) as usize]) / 255.0,
+                (_, Some((plane, pad))) => {
+                    let (x, y) = (ax + i64::from(origin.0), ay + i64::from(origin.1));
+                    f32::from(layer.effective_coverage_at(plane, *pad, x, y)) / 255.0
                 }
+                (Some(_), None) => continue, // outside the mask's extent: coverage 0
+                (None, None) => 1.0,
             };
             let k = coverage * opacity;
             if k <= 0.0 {

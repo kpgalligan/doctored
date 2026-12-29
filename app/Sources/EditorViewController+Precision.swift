@@ -469,7 +469,14 @@ extension EditorViewController {
                 // `.floatTool`.
                 "removeRedEye:",
             ]
-            if float.contains(action) || action.hasPrefix("newAdjustmentLayer") { return nil }
+            if float.contains(action) || action == "newAdjustmentLayerFromPhotoshopPreset:" { return nil }
+            // Layer ▸ New Adjustment Layer and the Layers panel's menu: the operations the core
+            // evaluates as a layer at 32 bits.
+            if action.hasPrefix("newAdjustmentLayer") {
+                let op = action == "newAdjustmentLayerOp:" ? AdjustmentMenuOrder.op(for: item.tag)?.rawValue
+                    : CmykAdjustFilter.legacySelectors[action]?.op
+                return op.map(FloatDocument.adjustmentOps.contains) == true ? nil : false
+            }
             // Image ▸ Adjustments applies the core's `*_apply`
             // ops to a layer's own pixels (`FloatDocument.destructiveOps`), and every
             // adjustment and Invert to a mask or alpha channel:

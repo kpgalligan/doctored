@@ -1600,6 +1600,11 @@ one layer and over two whose locks differ, at 8 and 16 bits and in CMYK, and
 plays the step on those layers and on two holding other locks: each keeps every
 lock the command did not name. Red before the fix, over one layer as over two.
 
+"adjustment layer items" (`adjustment_masks.swift`) validates every item of Layer ▸ New
+Adjustment Layer and of the Layers panel's adjustment menu in every kind of document: each is
+enabled exactly when `add_adjustment_layer` takes its operation, and an enabled item with no
+dialog adds the layer.
+
 "canvas steps" (`action_canvas_steps.swift`) records Crop, Perspective Crop,
 Straighten Layer with Crop, Trim and Reveal All as the app commits them, each
 with a selection after it, at 8 and 16 bits; the selection made relative and

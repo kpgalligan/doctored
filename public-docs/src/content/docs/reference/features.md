@@ -642,10 +642,9 @@ The design record behind each area is in the repository's
   Every adjustment layer is
   created with a layer mask gating where the adjustment applies — built from
   the selection when one exists, else revealing all — and brush and eraser
-  strokes on the layer paint that mask automatically. At 16 and 32 bits and
-  in the colour modes a mask that reveals all also reveals beyond the
-  canvas, so the layer covers an area Canvas Size adds later; at 8 bits it
-  stops at the old edge. It lands directly
+  strokes on the layer paint that mask automatically. A mask that reveals
+  all also reveals beyond the canvas, so the layer covers an area Canvas Size
+  adds later. It lands directly
   above the active layer, and `add_adjustment_layer` can put it anywhere
   instead: `position: "top"` at the top of the stack, `position:
   "into_group"` as the topmost child of a group named by `layer`. A new

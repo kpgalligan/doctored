@@ -346,6 +346,7 @@ do {
         // Sets of layers at every depth, and a new adjustment layer's mask in every mode.
         ("transform layer sets", verifyTransformLayerSets),
         ("adjustment layer masks", verifyAdjustmentLayerMasks),
+        ("adjustment layer items", verifyAdjustmentLayerItems),
         ("add layer mask replaces", verifyAddLayerMaskReplaces),
         ("rotated view subviews", verifyRotatedViewSubviews),
         ("precision artwork transform", verifyPrecisionArtworkTransform),

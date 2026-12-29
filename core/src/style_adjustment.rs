@@ -12,7 +12,8 @@
 //!   is the whole canvas, so an outside Stroke falls off it and nothing rings
 //!   a transparent hole. [`composite_styled_adjustment_into`] hands the
 //!   styled compositor a SHAPE layer — opaque over the canvas, or over the
-//!   layer's own rect carrying its mask and mask properties when the mask is
+//!   layer's own rect (the canvas again when the mask reveals outside it and
+//!   the canvas is larger) carrying its mask and mask properties when the mask is
 //!   enabled (`LayerRaster::filled`, so it costs no pixel plane) — and the
 //!   compositor renders the effects, the Blend If snapshot and a clip base's
 //!   footprint from it exactly as from a raster's pixels.
@@ -306,14 +307,22 @@ impl Adjusted<'_> {
 /// The SHAPE layer a styled adjustment composites as (module doc): opaque
 /// over the canvas, or over the layer's own rect carrying its mask and mask
 /// properties when the mask is enabled, so `Layer::active_mask` aligns it
-/// exactly as the unstyled path does. It keeps the adjustment layer's
+/// exactly as the unstyled path does. A mask with outside coverage 255 on a
+/// rect that does not hold the canvas is carried over the canvas instead, the
+/// unmasked shape's extent and the typed twin's. It keeps the adjustment layer's
 /// identity, mode, opacity, style, visibility and clip flag, and carries no
 /// meta. `render_scratch::projection_scratch_bytes` reads it too, to charge
 /// the style buffers this layer composites with.
 pub(crate) fn shape_layer(layer: &Layer, env: CompositeEnv<'_>) -> Layer {
     let masked = layer.mask_enabled && layer.mask.is_some();
-    let (offset, (w, h)) = if masked {
-        (layer.offset, layer.pixels.dimensions())
+    let (x, y) = (i64::from(layer.offset.0), i64::from(layer.offset.1));
+    let (lw, lh) = layer.pixels.dimensions();
+    let holds_canvas = x <= 0
+        && y <= 0
+        && x + i64::from(lw) >= i64::from(env.canvas.0)
+        && y + i64::from(lh) >= i64::from(env.canvas.1);
+    let (offset, (w, h)) = if masked && (holds_canvas || !layer.mask_reveals_outside()) {
+        (layer.offset, (lw, lh))
     } else {
         ((0, 0), env.canvas)
     };

@@ -13,7 +13,7 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_evaluation::dr_doc_set_evaluation;
 use doctored_core::ffi_group::dr_doc_group_layers;
-use doctored_core::ffi_mask::dr_doc_set_mask_properties;
+use doctored_core::ffi_mask::{dr_doc_set_mask, dr_doc_set_mask_properties};
 use doctored_core::ffi_scrub::*;
 use doctored_core::ffi_style::dr_doc_set_layer_style;
 use doctored_core::job_control::DrJobControl;
@@ -429,4 +429,16 @@ fn a_cancelled_tick_caches_nothing_and_the_next_builds() {
     assert_eq!(cache.counts(), ORDINARY, "a cancel counts nothing");
     assert!(cache.render(&doc) == flat(&doc));
     assert_eq!(cache.counts(), (1, 1, 0), "the next render builds");
+}
+
+#[test]
+fn a_mask_that_reveals_beyond_the_layer_scrubs_equal_to_the_ordinary_render() {
+    let _serial = serial();
+    // The adjustment layer is 2 x 2: the rest of the canvas is its mask's outside.
+    let doc = add_adjustment(document(), 0, &levels());
+    let mask = [255u8, 0, 90, 255];
+    let doc = doc.then(|d| unsafe { dr_doc_set_mask(d, 1, mask.as_ptr(), 2, 2, 0, 0, true, 255) });
+    let bare = flat(&with_opacity(Doc(unsafe { dr_doc_clone(doc.0) }), 1, 0.0));
+    assert!(flat(&doc)[4 * 1000..] != bare[4 * 1000..]);
+    assert_eq!(scrub(doc, 1, "outside 255"), FAST);
 }

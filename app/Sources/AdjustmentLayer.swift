@@ -250,6 +250,10 @@ extension RasterDocument {
             return described.addingLayerMask(
                 newIdx, kind: DR_MASK_FROM_SELECTION, selection: selection)
         }
-        return described.addingLayerMask(newIdx, kind: DR_MASK_REVEAL_ALL)
+        // Revealing outside the canvas too, so the layer still covers a canvas that grows and
+        // pixels that lie beyond it (`PrecisionPixelCommand.setAdjustmentMask` at other depths).
+        return described.settingLayerMask(
+            newIdx, coverage: [UInt8](repeating: 255, count: width * height), width: width,
+            height: height, x: 0, y: 0, linked: true, outsideCoverage: 255)
     }
 }

@@ -49,12 +49,9 @@
 //! renders the document's own projection and so stays one canvas-sized leaf
 //! at (0, 0) — which is what the byte op does too.
 //!
-//! One difference from the byte merge remains, in the MASKED ADJUSTMENT: a
-//! typed adjustment's mask gates the whole frame, reading its own
-//! `outside_coverage` beyond its plane, where the byte twin skips every pixel
-//! outside its mask plane (`doc::composite_adjustment_into`). The two agree
-//! wherever the mask plane reaches, and everywhere when `outside_coverage` is
-//! 0.
+//! A MASKED ADJUSTMENT gates the whole frame, reading its mask's
+//! `outside_coverage` beyond its plane, as the byte merge's does
+//! (`doc::walk_adjustment_coverage`).
 //!
 //! The structural half runs over `precision_structure_ops`' flat postorder list; the PIXEL half
 //! clones the members into a derived document through `rebuilt` and renders it through the ORDINARY

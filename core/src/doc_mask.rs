@@ -368,6 +368,14 @@ impl Layer {
         self.aligned_mask_with_job(job)
     }
 
+    /// Whether this layer has an enabled mask of outside coverage 255. An
+    /// ADJUSTMENT layer then reaches past its own rectangle
+    /// (`doc::walk_adjustment_coverage`, `doc_regional_tree`,
+    /// `doc_regional_run`, `style_adjustment::shape_layer`); a raster has no pixels there.
+    pub(crate) fn mask_reveals_outside(&self) -> bool {
+        self.mask.is_some() && self.mask_enabled && self.mask_properties.outside_coverage == 255
+    }
+
     /// Effective coverage aligned to any canvas rectangle. Ignores the enabled
     /// flag so Apply Mask and mask editing previews can inspect disabled masks.
     pub(crate) fn effective_mask_rect(

@@ -379,8 +379,9 @@ impl PrecisionDocument {
                 walk.scratch = walk
                     .scratch
                     .saturating_add((description.len() as u64).saturating_mul(64));
-                // A byte adjustment's MASK only covers its pixel extent
-                // (`doc::composite_adjustment_into`), so a masked one gets the
+                // A byte adjustment's MASK covers its pixel extent, and past it
+                // only at outside coverage 255 (`doc::composite_adjustment_into`),
+                // so a masked one gets the
                 // canvas-sized transparent plane a byte host creates; an
                 // unmasked one reads no extent and keeps 1×1.
                 let dims = if layer.mask.is_some() {

@@ -63,6 +63,8 @@ mod adjust_replace_color_tests;
 mod adjust_tone_tests;
 #[path = "adjust_vibrance_posterize_parity.rs"]
 mod adjust_vibrance_posterize_parity;
+#[path = "adjustment_mask_outside.rs"]
+mod adjustment_mask_outside;
 #[path = "adjustment_preset_files.rs"]
 mod adjustment_preset_files;
 #[path = "adjustment_repreparation.rs"]

@@ -880,6 +880,13 @@ final class LayersPanelViewController: NSViewController {
     /// Layer > New Adjustment Layer (same titles, same nil-target selectors,
     /// so the editor's validation covers both).
     @objc private func showNewAdjustmentMenu(_ sender: Any?) {
+        guard let button = adjustmentButton else { return }
+        newAdjustmentMenu().popUp(
+            positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    /// The menu itself, which the jobs probe reads.
+    func newAdjustmentMenu() -> NSMenu {
         let menu = NSMenu(title: "New Adjustment Layer")
         func add(_ title: String, _ action: Selector) {
             menu.addItem(NSMenuItem(title: title, action: action, keyEquivalent: ""))
@@ -908,9 +915,7 @@ final class LayersPanelViewController: NSViewController {
         add("Invert", #selector(EditorViewController.newAdjustmentLayerInvert(_:)))
         add("Grayscale", #selector(EditorViewController.newAdjustmentLayerGrayscale(_:)))
         add("Sepia", #selector(EditorViewController.newAdjustmentLayerSepia(_:)))
-        guard let button = adjustmentButton else { return }
-        menu.popUp(
-            positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+        return menu
     }
 
     // MARK: - Header actions
