@@ -8,10 +8,6 @@
 // untouched) every paint path at 8, 16 and 32 bits routes through.
 namespace doctored.blend
 
-pub extern service Host {
-    fn blend(kind: u64, cb: [f32], cs: [f32], mut out: [f32]) -> i32 = "drb_host_blend";
-}
-
 /// Rec. 709 luma coefficients (`core/src/blend.rs` keeps the copy unported Rust reads).
 const LUMA_R: f32 = 0.2126f32
 const LUMA_G: f32 = 0.7152f32
@@ -120,9 +116,9 @@ pub fn BlendMode.from_c(value: i32) -> Option<BlendMode> {
 
 fn b_normal(_cb: f32, cs: f32) -> f32 { cs }
 
-fn b_multiply(cb: f32, cs: f32) -> f32 { cb * cs }
+pub fn b_multiply(cb: f32, cs: f32) -> f32 { cb * cs }
 
-fn b_screen(cb: f32, cs: f32) -> f32 { cb + cs - cb * cs }
+pub fn b_screen(cb: f32, cs: f32) -> f32 { cb + cs - cb * cs }
 
 fn b_hard_light(cb: f32, cs: f32) -> f32 {
     if cs <= 0.5 { 2.0 * cb * cs } else { 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs) }
@@ -130,31 +126,31 @@ fn b_hard_light(cb: f32, cs: f32) -> f32 {
 
 fn b_overlay(cb: f32, cs: f32) -> f32 { b_hard_light(cs, cb) }
 
-fn b_darken(cb: f32, cs: f32) -> f32 { std.f32.min(cb, cs) }
+fn b_darken(cb: f32, cs: f32) -> f32 { doctored.float.min32(cb, cs) }
 
-fn b_lighten(cb: f32, cs: f32) -> f32 { std.f32.max(cb, cs) }
+fn b_lighten(cb: f32, cs: f32) -> f32 { doctored.float.max32(cb, cs) }
 
 fn b_difference(cb: f32, cs: f32) -> f32 { (cb - cs).abs() }
 
 fn b_exclusion(cb: f32, cs: f32) -> f32 { cb + cs - 2.0 * cb * cs }
 
-fn b_color_dodge(cb: f32, cs: f32) -> f32 {
+pub fn b_color_dodge(cb: f32, cs: f32) -> f32 {
     if cb == 0.0 {
         0.0
     } else if cs == 1.0 {
         1.0
     } else {
-        std.f32.min(cb / (1.0 - cs), 1.0)
+        doctored.float.min32(cb / (1.0 - cs), 1.0)
     }
 }
 
-fn b_color_burn(cb: f32, cs: f32) -> f32 {
+pub fn b_color_burn(cb: f32, cs: f32) -> f32 {
     if cb == 1.0 {
         1.0
     } else if cs == 0.0 {
         0.0
     } else {
-        1.0 - std.f32.min((1.0 - cb) / cs, 1.0)
+        1.0 - doctored.float.min32((1.0 - cb) / cs, 1.0)
     }
 }
 
@@ -170,13 +166,13 @@ fn b_soft_light(cb: f32, cs: f32) -> f32 {
     }
 }
 
-fn b_addition(cb: f32, cs: f32) -> f32 { std.f32.min(cb + cs, 1.0) }
+pub fn b_addition(cb: f32, cs: f32) -> f32 { doctored.float.min32(cb + cs, 1.0) }
 
-fn b_subtract(cb: f32, cs: f32) -> f32 { std.f32.max(cb - cs, 0.0) }
+fn b_subtract(cb: f32, cs: f32) -> f32 { doctored.float.max32(cb - cs, 0.0) }
 
-fn b_linear_burn(cb: f32, cs: f32) -> f32 { std.f32.max(cb + cs - 1.0, 0.0) }
+pub fn b_linear_burn(cb: f32, cs: f32) -> f32 { doctored.float.max32(cb + cs - 1.0, 0.0) }
 
-fn b_vivid_light(cb: f32, cs: f32) -> f32 {
+pub fn b_vivid_light(cb: f32, cs: f32) -> f32 {
     // Photoshop's halves test the SOURCE's ends first: a black source is
     // Burn(cb, 0) = 0 even over white, a white one Dodge(cb, 1) = 1 even
     // over black, where the stand-alone W3C Color Burn / Color Dodge test the
@@ -190,10 +186,10 @@ fn b_vivid_light(cb: f32, cs: f32) -> f32 {
     if cs <= 0.5 { b_color_burn(cb, 2.0 * cs) } else { b_color_dodge(cb, 2.0 * cs - 1.0) }
 }
 
-fn b_linear_light(cb: f32, cs: f32) -> f32 { std.f32.clamp(cb + 2.0 * cs - 1.0, 0.0, 1.0) }
+pub fn b_linear_light(cb: f32, cs: f32) -> f32 { std.f32.clamp(cb + 2.0 * cs - 1.0, 0.0, 1.0) }
 
 fn b_pin_light(cb: f32, cs: f32) -> f32 {
-    if cs <= 0.5 { std.f32.min(cb, 2.0 * cs) } else { std.f32.max(cb, 2.0 * cs - 1.0) }
+    if cs <= 0.5 { doctored.float.min32(cb, 2.0 * cs) } else { doctored.float.max32(cb, 2.0 * cs - 1.0) }
 }
 
 /// Hard Mix's exact tie `cb + cs = 1`: within 2⁻²², a few f32 ulps of 1, so
@@ -201,7 +197,7 @@ fn b_pin_light(cb: f32, cs: f32) -> f32 {
 /// nearest 16-bit non-tie (1/65535 away) stays outside.
 const HARD_MIX_TIE: f32 = 1.0 / 4194304.0
 
-fn b_hard_mix(cb: f32, cs: f32) -> f32 {
+pub fn b_hard_mix(cb: f32, cs: f32) -> f32 {
     // Photoshop 26.10.0 breaks the exact tie by order: 1 where the backdrop
     // is the lighter by more than one 15-bit step (`cb − cs > 1/32768`), else
     // 0 — so 16-bit 32767 / 32768, one 15-bit value, reads 0
@@ -221,7 +217,7 @@ fn b_divide(cb: f32, cs: f32) -> f32 {
     if cs == 0.0 {
         if cb == 0.0 { 0.0 } else { 1.0 }
     } else {
-        std.f32.min(cb / cs, 1.0)
+        doctored.float.min32(cb / cs, 1.0)
     }
 }
 
@@ -230,9 +226,9 @@ fn b_divide(cb: f32, cs: f32) -> f32 {
 
 pub fn lum(c: [f32; 3]) -> f32 { 0.3f32 * c[0] + 0.59f32 * c[1] + 0.11f32 * c[2] }
 
-fn min3(c: [f32; 3]) -> f32 { std.f32.min(std.f32.min(c[0], c[1]), c[2]) }
+fn min3(c: [f32; 3]) -> f32 { doctored.float.min32(doctored.float.min32(c[0], c[1]), c[2]) }
 
-fn max3(c: [f32; 3]) -> f32 { std.f32.max(std.f32.max(c[0], c[1]), c[2]) }
+fn max3(c: [f32; 3]) -> f32 { doctored.float.max32(doctored.float.max32(c[0], c[1]), c[2]) }
 
 /// Which branches of `clip_color_within` fired: `low` when the triple's
 /// minimum was below 0, `high` when its maximum was above the ceiling. Black
@@ -346,7 +342,7 @@ fn lum8(c: [f32; 3]) -> u32 { lum_fixed([code8(c[0]), code8(c[1]), code8(c[2])])
 /// 127.5 codes; a recorded take measured the code form on every 8-bit tile
 /// (`psd_appearance_578_take.py` takes 1 and 2, where the float form missed
 /// a clip tile by 2 codes). At 16 bits the master matched.
-fn b_linear_light8(cb: f32, cs: f32) -> f32 {
+pub fn b_linear_light8(cb: f32, cs: f32) -> f32 {
     let b = code8(cb)
     let s = code8(cs)
     unit8(std.num.min((b + 2 * s).saturating_sub(256), 255))
@@ -376,7 +372,7 @@ fn b_divide8(cb: f32, cs: f32) -> f32 {
 /// every 8-bit sample, where the float form is up to 2 codes off. Lab's 8-bit
 /// Vivid Light is a separate measured form (`lab_blend::vivid_int8`,
 /// truncated).
-fn b_vivid_light8(cb: f32, cs: f32) -> f32 {
+pub fn b_vivid_light8(cb: f32, cs: f32) -> f32 {
     let b = code8(cb)
     let s = code8(cs)
     if s == 0 { return 0.0 }
@@ -404,14 +400,12 @@ fn b_lighter_color8(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { if lum8(cs) > lum8
 
 /// How a blend mode participates in compositing: per-channel `B(cb, cs)`,
 /// whole-RGB-triple `B(Cb, Cs)`, or the Dissolve dither (which replaces the
-/// compositing formula entirely). `Host` is a function still in Rust (the float and Lab
-/// variants), called back for each pixel; it goes when those modules are ported.
+/// compositing formula entirely).
 @derive(Copy)
 pub enum BlendKind {
     Separable(fn(f32, f32) -> f32)
     NonSeparable(fn([f32; 3], [f32; 3]) -> [f32; 3])
     Dissolve
-    Host(u64)
 }
 
 /// `B(Cb, Cs) = Cb`: the paint-only Behind mode (`paint_mode`). Put into the
@@ -419,11 +413,11 @@ pub enum BlendKind {
 /// sa(1 − ab)Cs + ab·Cb` with `ao = ab + sa(1 − ab)` — destination-over, the
 /// paint landing only where the backdrop is transparent. Not a `BlendMode`:
 /// no layer can carry it.
-fn b_behind(cb: f32, _cs: f32) -> f32 { cb }
+pub fn b_behind(cb: f32, _cs: f32) -> f32 { cb }
 
 /// The blend behavior for a mode (data table, resolved once per layer rather
 /// than per pixel).
-fn blend_kind(mode: BlendMode) -> BlendKind {
+pub fn blend_kind(mode: BlendMode) -> BlendKind {
     match mode {
         .Normal => .Separable(b_normal),
         .Multiply => .Separable(b_multiply),
@@ -471,7 +465,7 @@ fn blend_kind(mode: BlendMode) -> BlendKind {
 /// Stroke, the blended overlay) takes it too, since it lands what a layer in
 /// that mode would flatten to; gradients, Fade and effect inks keep
 /// `blend_kind`.
-fn blend_kind_byte(mode: BlendMode, encoded: bool) -> BlendKind {
+pub fn blend_kind_byte(mode: BlendMode, encoded: bool) -> BlendKind {
     match mode {
         .DarkerColor if encoded => .NonSeparable(b_darker_color8),
         .LighterColor if encoded => .NonSeparable(b_lighter_color8),
@@ -528,7 +522,7 @@ pub fn composite_source_into(
     sa: f32,
     kind: BlendKind,
     canvas_xy: (i64, i64),
-) needs { Host } {
+) {
     let bg = acc[ai]
     let cb: [f32; 3] = [bg[0], bg[1], bg[2]]
     let blended: [f32; 3] = match kind {
@@ -540,18 +534,8 @@ pub fn composite_source_into(
         },
         .Separable(f) => [f(bg[0], cs[0]), f(bg[1], cs[1]), f(bg[2], cs[2])],
         .NonSeparable(f) => f(cb, cs),
-        .Host(function) => host_blend(function, cb, cs),
     }
     composite_blended(mut acc[ai], cs, blended, sa)
-}
-
-/// A blend function still in Rust. The host answers 0 when it panicked, and this call traps, so
-/// the panic goes on as one on the Rust side.
-fn host_blend(function: u64, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] needs { Host } {
-    let out: [f32; 3] = [0.0, 0.0, 0.0]
-    let answer = Host.blend(function, cb, cs, mut out)
-    assert answer == 1
-    out
 }
 
 /// The W3C compositing step over ANY channel count, once the blend function
@@ -617,7 +601,7 @@ pub fn composite_source_frozen(
     sa: f32,
     kind: BlendKind,
     canvas_xy: (i64, i64),
-) needs { Host } {
+) {
     let ab = px[0][3]
     if ab <= 0.0 { return }
     if ab >= 1.0 {
@@ -644,7 +628,7 @@ pub fn composite_buffer_into(
     kind: BlendKind,
     opacity: f32,
     job: doctored.job.JobContext,
-) needs { Host, doctored.job.Host } fails { doctored.job.Cancelled } {
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
     for ay in 0..acc_h.to_i64() {
         job.check()?
         for ax in 0..acc_w.to_i64() {

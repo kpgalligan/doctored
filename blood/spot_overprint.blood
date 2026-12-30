@@ -1,0 +1,146 @@
+// The spot-channel OVERPRINT, ported from `core/src/spot_overprint.rs`, whose module doc gives the
+// rule, the encodings each arm reads and the CMYK arm's two passes. The lengths were checked there.
+namespace doctored.spot_overprint
+
+/// The CMYK arm (module doc): straight CMYKA16 `pixels` (ink codes, 65535 =
+/// full ink), one u16 coverage sample a pixel, `ink` the spot ink's C, M, Y
+/// and K in `[0, 1]`. Every plate and the alpha are rounded back to codes.
+@export("drb_overprint_cmyka16")
+pub fn overprint_cmyka16(
+    mut pixels: [[u16; 5]],
+    coverage: [u16],
+    given_ink: [f32],
+    given_solidity: f32,
+) -> i32 {
+    let solidity = unit(given_solidity)
+    let colour: [f32; 3] = [
+        1.0 - unit(given_ink[0]),
+        1.0 - unit(given_ink[1]),
+        1.0 - unit(given_ink[2]),
+    ]
+    let paper = 1.0 - unit(given_ink[3])
+    let key: [f32; 3] = [paper, paper, paper]
+    for i in 0..std.num.min(pixels.len(), coverage.len()) {
+        let w = coverage[i].to_f32() / 65535.0
+        if w <= 0.0 { continue }
+        let px = pixels[i]
+        let alpha = px[4].to_f32() / 65535.0
+        let plates: [f32; 4] = [light(px[0]), light(px[1]), light(px[2]), alpha]
+        blend_pixel(mut plates, colour, solidity, w)
+        let k = light(px[3])
+        let black: [f32; 4] = [k, k, k, alpha]
+        blend_pixel(mut black, key, solidity, w)
+        pixels[i] = [
+            code16(1.0 - plates[0]),
+            code16(1.0 - plates[1]),
+            code16(1.0 - plates[2]),
+            code16(1.0 - black[0]),
+            code16(plates[3]),
+        ]
+    }
+    1
+}
+
+/// An ink code as its plate's `L`.
+fn light(v: u16) -> f32 { 1.0 - v.to_f32() / 65535.0 }
+
+fn code8(v: f32) -> u8 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+
+fn code16(v: f32) -> u16 { (std.f32.clamp(v, 0.0, 1.0) * 65535.0).round().to_u16() }
+
+/// A unit value as given, clamped into `[0, 1]`; not finite reads as 0.
+fn unit(v: f32) -> f32 { if v.is_finite() { std.f32.clamp(v, 0.0, 1.0) } else { 0.0 } }
+
+/// The one step on one straight pixel of unit values (`dst`, colour then
+/// alpha): the ink at weight `w` > 0, its blend Solidity's mix of Multiply
+/// toward the ink. `ink` and `solidity` are already in `[0, 1]`.
+fn blend_pixel(mut dst: [f32; 4], ink: [f32; 3], solidity: f32, w: f32) {
+    // Solidity mixes the Multiply result toward the ink itself (Normal):
+    // 0 % shows the colour beneath through the ink, 100 % covers it.
+    let blended: [f32; 3] = [
+        mix(dst[0], ink[0], solidity),
+        mix(dst[1], ink[1], solidity),
+        mix(dst[2], ink[2], solidity),
+    ]
+    doctored.blend.composite_blended(mut dst, ink, blended, w)
+}
+
+fn mix(cb: f32, ink: f32, solidity: f32) -> f32 {
+    (1.0 - solidity) * doctored.blend.b_multiply(cb, ink) + solidity * ink
+}
+
+// The RGBA arms, one per sample type: `max` in the module doc is the sample's full scale. Each
+// answers 1; a trap answers 0.
+
+/// Straight RGBA8 `composite` pixels, `coverage` one byte a pixel.
+@export("drb_overprint_rgba8")
+pub fn overprint_rgba8(
+    mut composite: [[u8; 4]],
+    coverage: [u8],
+    given_ink: [f32],
+    given_solidity: f32,
+) -> i32 {
+    let solidity = unit(given_solidity)
+    let ink: [f32; 3] = [unit(given_ink[0]), unit(given_ink[1]), unit(given_ink[2])]
+    for i in 0..std.num.min(composite.len(), coverage.len()) {
+        let w = coverage[i].to_f32() / 255.0
+        if w <= 0.0 { continue }
+        let px = composite[i]
+        let dst: [f32; 4] = [
+            px[0].to_f32() / 255.0,
+            px[1].to_f32() / 255.0,
+            px[2].to_f32() / 255.0,
+            px[3].to_f32() / 255.0,
+        ]
+        blend_pixel(mut dst, ink, solidity, w)
+        composite[i] = [code8(dst[0]), code8(dst[1]), code8(dst[2]), code8(dst[3])]
+    }
+    1
+}
+
+/// Straight RGBA16 pixels and one u16 coverage sample a pixel.
+@export("drb_overprint_rgba16")
+pub fn overprint_rgba16(
+    mut composite: [[u16; 4]],
+    coverage: [u16],
+    given_ink: [f32],
+    given_solidity: f32,
+) -> i32 {
+    let solidity = unit(given_solidity)
+    let ink: [f32; 3] = [unit(given_ink[0]), unit(given_ink[1]), unit(given_ink[2])]
+    for i in 0..std.num.min(composite.len(), coverage.len()) {
+        let w = coverage[i].to_f32() / 65535.0
+        if w <= 0.0 { continue }
+        let px = composite[i]
+        let dst: [f32; 4] = [
+            px[0].to_f32() / 65535.0,
+            px[1].to_f32() / 65535.0,
+            px[2].to_f32() / 65535.0,
+            px[3].to_f32() / 65535.0,
+        ]
+        blend_pixel(mut dst, ink, solidity, w)
+        composite[i] = [code16(dst[0]), code16(dst[1]), code16(dst[2]), code16(dst[3])]
+    }
+    1
+}
+
+/// Straight f32 RGBA pixels, `v` read as itself and written NOT clamped, with one u16 coverage
+/// sample a pixel.
+@export("drb_overprint_rgba32f")
+pub fn overprint_rgba32f(
+    mut composite: [[f32; 4]],
+    coverage: [u16],
+    given_ink: [f32],
+    given_solidity: f32,
+) -> i32 {
+    let solidity = unit(given_solidity)
+    let ink: [f32; 3] = [unit(given_ink[0]), unit(given_ink[1]), unit(given_ink[2])]
+    for i in 0..std.num.min(composite.len(), coverage.len()) {
+        let w = coverage[i].to_f32() / 65535.0
+        if w <= 0.0 { continue }
+        let dst = composite[i]
+        blend_pixel(mut dst, ink, solidity, w)
+        composite[i] = dst
+    }
+    1
+}

@@ -59,3 +59,8 @@ pub fn array_slots(width: f32, height: f32, depth: f32, mut out: [f32]) -> i32 {
     for i in 0..9 { out[i] = slots[i] }
     1
 }
+
+/// The larger of `x` and a constant, by `std`: NaN in a release build for a signaling NaN.
+/// Correct is 0.5.
+@export("drb_canary_max_constant")
+pub fn max_constant(x: f32) -> f32 { std.f32.max(x, 0.5) }

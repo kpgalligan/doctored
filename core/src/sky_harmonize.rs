@@ -59,7 +59,7 @@
 
 use serde_json::Value;
 
-use crate::blend::{blend_kind, BlendKind, BlendMode, Separable, LUMA_B, LUMA_G, LUMA_R};
+use crate::blend::{blend_kind, BlendKind, BlendMode, KEEP_BACKDROP, LUMA_B, LUMA_G, LUMA_R};
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
 use crate::precision_selection_refine::refine;
@@ -569,7 +569,7 @@ pub(crate) fn pixel(
     }) {
         BlendKind::Separable(b) => b,
         // Multiply and Screen are separable (`blend::blend_kind`).
-        _ => Separable::Rust(|cb, _| cb),
+        _ => KEEP_BACKDROP,
     };
     let color = crate::opacity_byte::quantized(p.color_adjustment / 100.0) * COLOR_TRANSFER;
     let lighting = crate::opacity_byte::quantized(p.lighting / 100.0);

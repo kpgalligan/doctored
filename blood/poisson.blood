@@ -455,7 +455,7 @@ fn precision_refine(levels: [Level], mut u: [f32], control: doctored.job.JobCont
         for i in 0..r.len() {
             control.every(i)?
             if !r[i].is_finite() { fail NonfiniteResidual { at: i } }
-            worst = std.f32.max(worst, r[i].abs())
+            worst = doctored.float.max32(worst, r[i].abs())
         }
         if worst <= 1.0 / 16.0 { return }
         if cycle < 32 { let _ = vcycle(levels, 0, mut u, [], control)? }
@@ -475,7 +475,7 @@ pub fn precision_sweep_budget(pixels: u64) -> u64 { sweep_budget(pixels).saturat
 fn boundary_scale(level: Level) -> f32 {
     let scale: f32 = 1.0
     for i in 0..level.kind.len() {
-        if level.kind[i] == .Boundary { scale = std.f32.max(scale, level.b[i].abs()) }
+        if level.kind[i] == .Boundary { scale = doctored.float.max32(scale, level.b[i].abs()) }
     }
     scale
 }
@@ -684,7 +684,7 @@ fn omega_for(area: u64, perimeter: u64, max_diameter: u64) -> f32 needs { doctor
         std.num.clamp(4 * area / perimeter, 2, ceiling)
     }
     let rho = doctored.libm.Libm.cosf(std.f32.PI / (diameter.to_f32() + 1.0))
-    let omega = 2.0 / (1.0 + std.f32.max(1.0 - rho * rho, 0.0).sqrt())
+    let omega = 2.0 / (1.0 + doctored.float.max32(1.0 - rho * rho, 0.0).sqrt())
     std.f32.clamp(omega, OMEGA_LOW, OMEGA_HIGH)
 }
 
@@ -958,7 +958,7 @@ fn vcycle(
     let r = Vec.filled<f32>(levels[level].w * levels[level].h, 0.0)
     residual(levels[level], u, rhs, mut r, control)?
     let worst: f32 = 0.0
-    for v in r { worst = std.f32.max(worst, v.abs()) }
+    for v in r { worst = doctored.float.max32(worst, v.abs()) }
     let coarse_rhs = restrict_residual(levels[level], r, levels[level + 1], control)?
     let error = Vec.filled<f32>(levels[level + 1].w * levels[level + 1].h, 0.0)
     let _ = vcycle(levels, level + 1, mut error, coarse_rhs, control)?

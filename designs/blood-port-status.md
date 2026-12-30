@@ -65,14 +65,28 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
   compositing 1 MP 1.00 to 1.15, a million-unknown heal 1.08. One called for each pixel pays for the
   crossing, about 14 ns: compositing 2.0 to 6.4, Levels 2.1 (16-bit) and 3.5 (8-bit). Those crossings
   go when the loops around them are ported.
-- The float and Lab blend variants are Rust still, so a Blood compositing step calls them back for
-  each pixel. Phase 3 should port `blend_float.rs` and `lab_blend.rs` first.
+
+## Phase 3
+
+By family, each batch gated, committed and pushed on its own: 222 kernel modules
+(`KERNEL_MODULES` in `scripts/check_layers.py`), of which 12 are ported.
+
+- 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
+  `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
+  Tested: `core/tests/blood_composite.rs`, `make gate`, and the spot-channel, CMYK adjust and
+  retouch, Fade, per-channel Blend If and Lab drives on the Release app (Lab without the three
+  checks that need the model fixtures).
+- The loops that call these for each pixel are mostly in document modules (`doc.rs`,
+  `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
+- Next: the adjustments, then brush, align, matting, sampling, style and the rest.
 
 ## Open, upstream
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
   Phase 5 needs an answer, since Blood would then own document pixels.
 - Blood 0.0.26 refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
+- A release build's `max` or `min` against a constant answers NaN for a signaling NaN; the port calls
+  `blood/float.blood`, and `blood_boundary.rs` has the canary.
 - Two compiler faults with workarounds:
   [#535](https://github.com/anomalyco/blood/issues/535) and
   [#1770](https://github.com/anomalyco/blood/issues/1770).

@@ -1,15 +1,16 @@
-//! `blood/blend.blood` against the Rust it replaced (`common/blend_oracle.rs`), bit for bit: every
+//! `blood/blend.blood` against the Rust it replaced (`common/blend_oracle.rs`), and `blend_float.blood`
+//! and `lab_blend.blood` against theirs, bit for bit: every
 //! blend function over every pair of 8-bit codes and every pair of edge values, and every kernel
 //! over seeded pixels that mix codes, real values and edges. Any NaN equals any other
 //! (`random_bits::bit`).
 
-use std::panic::catch_unwind;
-
 use doctored_core::blood::probe::blend as live;
-use doctored_core::blood::probe::blend::{BlendKind, BlendMode, NonSeparable, Separable};
+use doctored_core::blood::probe::blend::{BlendKind, BlendMode, Table};
 use doctored_core::job_control::DrJobControl;
 
+use crate::blend_float_oracle::{blend_kind_at, effect_blend_kind_at};
 use crate::blend_oracle as oracle;
+use crate::lab_blend_replaced_oracle::{lab_blend_kind, LabGrid};
 use crate::random_bits::{bit, bits, Random, EDGES};
 
 fn modes() -> impl Iterator<Item = BlendMode> {
@@ -35,6 +36,15 @@ fn kinds() -> Vec<(String, BlendKind, oracle::BlendKind)> {
             live::blend_kind_byte(mode, false),
             oracle::blend_kind_byte(mode, false),
         ));
+        for (table, reference) in [
+            (Table::Float, blend_kind_at(mode, true)),
+            (Table::Effect, effect_blend_kind_at(mode, true)),
+            (Table::Lab8, lab_blend_kind(mode, LabGrid::Eight)),
+            (Table::Lab16, lab_blend_kind(mode, LabGrid::Sixteen)),
+        ] {
+            let name = format!("{mode:?} table {}", table as i32);
+            kinds.push((name, BlendKind::of(mode, table), reference));
+        }
     }
     kinds
 }
@@ -299,52 +309,4 @@ fn a_cancelled_buffer_answers_the_cancel() {
         .copied()
         .map(bits)
         .eq(before.iter().copied().map(bits)));
-}
-
-/// The float and Lab variants are Rust still: a Blood kernel calls them back for each pixel.
-#[test]
-fn a_function_still_in_rust_blends_the_same_through_a_blood_kernel() {
-    fn average(cb: f32, cs: f32) -> f32 {
-        (cb + cs) * 0.5
-    }
-    fn swap(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
-        [cs[2], cb[0], cs[1]]
-    }
-    let mut random = Random(10);
-    let pairs = [
-        (
-            BlendKind::Separable(Separable::Rust(average)),
-            oracle::BlendKind::Separable(average),
-        ),
-        (
-            BlendKind::NonSeparable(NonSeparable::Rust(swap)),
-            oracle::BlendKind::NonSeparable(swap),
-        ),
-    ];
-    for (kind, reference) in pairs {
-        for _ in 0..20_000 {
-            let (px, cs) = (random.components::<4>(), random.components::<3>());
-            let sa = random.component();
-            let (mut got, mut want) = ([px], [px]);
-            live::composite_source_into(&mut got, 0, cs, sa, kind, (0, 0));
-            oracle::composite_source_into(&mut want, 0, cs, sa, reference, (0, 0));
-            assert_eq!(got.map(bits), want.map(bits), "{px:?} {cs:?} {sa:?}");
-        }
-    }
-}
-
-#[test]
-fn a_panic_in_a_function_still_in_rust_comes_back_as_one() {
-    fn refuse(_: f32, _: f32) -> f32 {
-        panic!("no");
-    }
-    let kind = BlendKind::Separable(Separable::Rust(refuse));
-    let blend = |kind| {
-        let mut acc = [[0.5; 4]];
-        live::composite_source_into(&mut acc, 0, [0.5; 3], 0.5, kind, (0, 0));
-        acc
-    };
-    assert!(catch_unwind(|| blend(kind)).is_err());
-    let next = blend(live::blend_kind(BlendMode::Normal));
-    assert_eq!(next, [[0.5, 0.5, 0.5, 0.75]]);
 }

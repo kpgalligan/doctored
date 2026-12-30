@@ -1,0 +1,360 @@
+// The CMYK document's compositing, ported from `core/src/cmyk_composite.rs`, whose module doc gives
+// the formula on ink, the paper and each blend mode's form.
+namespace doctored.cmyk_composite
+
+// One straight CMYKA sample in [0, 1] is `[f32; 5]`: C, M, Y, K, A.
+
+/// A u16 component in [0, 1].
+pub fn unit(value: u16) -> f32 { value.to_f32() / 65535.0 }
+
+/// A [0, 1] component as u16, `round(v · 65535)` after the clamp.
+pub fn code(value: f32) -> u16 { (std.f32.clamp(value, 0.0, 1.0) * 65535.0).round().to_u16() }
+
+/// `run` (straight CMYKA16) over `acc[at..]` at `opacity`, Normal
+/// (module doc). A source sample with no effective alpha leaves the
+/// accumulator untouched.
+pub fn over_row(mut acc: [[f32; 5]], at: u64, run: [[u16; 5]], opacity: f32) {
+    for i in 0..run.len() {
+        let src = run[i]
+        let sa = unit(src[4]) * opacity
+        over(mut acc[at + i], [unit(src[0]), unit(src[1]), unit(src[2]), unit(src[3])], sa)
+    }
+}
+
+/// Straight ink `src` over the straight sample `dst` at effective alpha
+/// `sa`, Normal: the module doc's reduction of `blend.composite_source_into`
+/// (its master) on the four inks. `sa <= 0` leaves `dst` untouched.
+pub fn over(mut dst: [f32; 5], src: [f32; 4], sa: f32) {
+    if sa <= 0.0 { return }
+    let ab = dst[4]
+    let ao = sa + ab * (1.0 - sa)
+    for c in 0..4 { dst[c] = (sa * src[c] + (1.0 - sa) * ab * dst[c]) / ao }
+    dst[4] = ao
+}
+
+/// An adjustment record's step on one composited sample: `acc`'s ink moves
+/// toward `adjusted` by `k` (opacity × mask), alpha kept —
+/// `blend.mix_adjusted_rgb` (its master) on the four inks, full strength
+/// copying `adjusted` verbatim as it does.
+pub fn tone_mix(mut acc: [f32; 5], adjusted: [f32; 4], k: f32) {
+    if k >= 1.0 {
+        for c in 0..4 { acc[c] = adjusted[c] }
+        return
+    }
+    for c in 0..4 { acc[c] += (adjusted[c] - acc[c]) * k }
+}
+
+/// A straight composite sample flattened onto paper (module doc): ink × α,
+/// alpha 1.
+pub fn on_paper(pixel: [f32; 5]) -> [f32; 4] {
+    let a = std.f32.clamp(pixel[4], 0.0, 1.0)
+    [pixel[0] * a, pixel[1] * a, pixel[2] * a, pixel[3] * a]
+}
+
+/// The straight composite sample as stored codes.
+pub fn codes(pixel: [f32; 5]) -> [u16; 5] {
+    [code(pixel[0]), code(pixel[1]), code(pixel[2]), code(pixel[3]), code(pixel[4])]
+}
+
+/// The selection an ink plate loads (Select ▸ Load Selection, Ctrl-click on
+/// the plate): its STORED domain `1 − ink`, `65535 − sample[plate]`, plate
+/// C 0 … K 3 — exact against Photoshop 26.10.0 on every pixel of every
+/// plate (`scripts/photoshop-probe/cmyk_channels_take.py`, take1).
+pub fn plate_coverage(sample: [u16; 5], plate: u64) -> u16 { 65535 - sample[plate] }
+
+/// The weight difference `ink_blended`'s Darker/Lighter Color pick reads
+/// as a tie.
+const PICK_TIE: f32 = 1e-6f32
+
+/// The stored domain `L = 1 − ink` of a sample's four inks.
+fn paper(ink: [f32; 4]) -> [f32; 4] { [1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2], 1.0 - ink[3]] }
+
+/// A sample's weight in the Darker/Lighter Color pick.
+fn weight(ink: [f32; 4]) -> f32 {
+    let l = paper(ink)
+    doctored.blend.lum([l[0], l[1], l[2]]) * l[3]
+}
+
+/// `B(Cb, Cs)` of `mode` on ink (module doc): the blended ink the W3C step
+/// mixes in. Normal answers `cs`; Dissolve, which has no blend function,
+/// answers `cs` too (its callers branch first).
+pub fn ink_blended(mode: doctored.blend.BlendMode, cb: [f32; 4], cs: [f32; 4]) -> [f32; 4] {
+    if mode is .Normal | .Dissolve | .PassThrough { return cs }
+    // A whole-sample pick: the four plates move together, by the CMY
+    // luminosity of `L` scaled by the K plate's `L`.
+    if mode is .DarkerColor | .LighterColor {
+        let b = weight(cb)
+        let s = weight(cs)
+        // A tie keeps the backdrop. A neutral CMY grey and the K of the
+        // same value tie EXACTLY (both weigh `L`), which f32 rounding of
+        // the 0.3/0.59/0.11 sum must not break, so a difference within
+        // PICK_TIE — far below one 16-bit code's 1.5e-5 — is a tie
+        // (Photoshop take1 keeps the backdrop there).
+        let source = if mode == .DarkerColor { s < b - PICK_TIE } else { s > b + PICK_TIE }
+        return if source { cs } else { cb }
+    }
+    match doctored.blend.blend_kind(mode) {
+        .Separable(f) => [
+            1.0 - f(1.0 - cb[0], 1.0 - cs[0]),
+            1.0 - f(1.0 - cb[1], 1.0 - cs[1]),
+            1.0 - f(1.0 - cb[2], 1.0 - cs[2]),
+            1.0 - f(1.0 - cb[3], 1.0 - cs[3]),
+        ],
+        .NonSeparable(f) => {
+            let lb = paper(cb)
+            let ls = paper(cs)
+            let out = f([lb[0], lb[1], lb[2]], [ls[0], ls[1], ls[2]])
+            let k = if mode == .Luminosity { cs[3] } else { cb[3] }
+            [1.0 - out[0], 1.0 - out[1], 1.0 - out[2], k]
+        },
+        .Dissolve => cs,
+    }
+}
+
+/// Straight ink `src` over `dst` at effective alpha `sa` through `mode`
+/// (module doc): Normal is `over` verbatim, Dissolve shows `src` opaque
+/// where `dissolve_threshold(xy) < sa`, every other mode is
+/// `blend.composite_blended` with `ink_blended`. `sa <= 0` leaves `dst`
+/// untouched.
+pub fn over_mode(
+    mut dst: [f32; 5],
+    src: [f32; 4],
+    sa: f32,
+    mode: doctored.blend.BlendMode,
+    xy: (i64, i64),
+) {
+    if sa <= 0.0 { return }
+    match mode {
+        .Normal | .PassThrough => over(mut dst, src, sa),
+        .Dissolve => {
+            if doctored.blend.dissolve_threshold(xy.0, xy.1) < sa {
+                dst = [src[0], src[1], src[2], src[3], 1.0]
+            }
+        },
+        _ => {
+            let blended = ink_blended(mode, [dst[0], dst[1], dst[2], dst[3]], src)
+            doctored.blend.composite_blended(mut dst, src, blended, sa)
+        },
+    }
+}
+
+/// `over_mode` with `dst`'s alpha FROZEN — Preserve Transparency and a
+/// transparency lock — `blend.composite_source_frozen`'s rule (its master)
+/// on the inks: a pixel at alpha 0 is
+/// untouched, an opaque one takes the plain moded over, and a
+/// semi-transparent one takes the moded over run against the same ink seen
+/// at alpha 1, keeping its own alpha.
+pub fn over_mode_frozen(
+    mut dst: [f32; 5],
+    src: [f32; 4],
+    sa: f32,
+    mode: doctored.blend.BlendMode,
+    xy: (i64, i64),
+) {
+    let ab = dst[4]
+    if ab <= 0.0 { return }
+    if sa <= 0.0 { return }
+    if ab >= 1.0 {
+        over_mode(mut dst, src, sa, mode, xy)
+        return
+    }
+    let seen: [f32; 5] = [dst[0], dst[1], dst[2], dst[3], 1.0]
+    over_mode(mut seen, src, sa, mode, xy)
+    for c in 0..4 { dst[c] = seen[c] }
+}
+
+/// A transparency lock's frozen sample: `after`'s inks at `before`'s alpha,
+/// or `before` whole where either alpha is 0 — `PrecisionDocument::
+/// restoring_alpha`'s per-pixel rule (precision_lock.rs, the master copy) on
+/// CMYKA16. A pixel `before` holds at zero alpha is not part of the picture,
+/// and one the edit drove to zero lost its ink as it went, so both get their
+/// ink back with their alpha.
+pub fn frozen_sample(before: [u16; 5], after: [u16; 5]) -> [u16; 5] {
+    if before[4] == 0 || after[4] == 0 {
+        before
+    } else {
+        [after[0], after[1], after[2], after[3], before[4]]
+    }
+}
+
+/// A Pass Through group's gate on one sample: `dst` moves to `evaluated`
+/// (the children's result over a copy of it) by `t` = opacity × mask —
+/// `blend.gate_planes` (the master `gate_source_into`'s arithmetic) on the
+/// four inks.
+pub fn gate(mut dst: [f32; 5], evaluated: [f32; 5], t: f32) {
+    doctored.blend.gate_planes(mut dst, evaluated, t)
+}
+
+/// A MODED adjustment record's step (`precision_render`'s
+/// `adjust_backdrop_sample16` rule on ink): the adjusted ink is pushed
+/// through `mode` as the source against the backdrop, then mixed back by
+/// `k` through `tone_mix`; alpha never changes. Normal is `tone_mix`
+/// verbatim; Dissolve copies `adjusted` where `dissolve_threshold(xy) < k`.
+pub fn tone_mix_mode(
+    mut acc: [f32; 5],
+    adjusted: [f32; 4],
+    k: f32,
+    mode: doctored.blend.BlendMode,
+    xy: (i64, i64),
+) {
+    match mode {
+        .Normal | .PassThrough => tone_mix(mut acc, adjusted, k),
+        .Dissolve => {
+            if doctored.blend.dissolve_threshold(xy.0, xy.1) < k {
+                for c in 0..4 { acc[c] = adjusted[c] }
+            }
+        },
+        _ => {
+            let effective = ink_blended(mode, [acc[0], acc[1], acc[2], acc[3]], adjusted)
+            tone_mix(mut acc, effective, k)
+        },
+    }
+}
+
+/// Edit ▸ Fade on one CMYK sample — `fade.fade_pixel` (the master) on the
+/// four inks: `before` is the state before the faded step, `after` its
+/// result. Where both are transparent, or nothing moved and `weight` is 0,
+/// `after` verbatim. Else `E` = `after` (Normal) or `after` composited over
+/// `before` through `mode` by `over_mode` (a transparent `after` gives
+/// `before`); `E′` = `after` gated toward `E` by `weight` (`gate`); the
+/// result `before` gated toward `E′` by `opacity`, alpha `after`'s when
+/// frozen.
+pub fn fade_ink(
+    before: [f32; 5],
+    after: [f32; 5],
+    mode: doctored.blend.BlendMode,
+    weight: f32,
+    opacity: f32,
+    frozen_alpha: bool,
+    xy: (i64, i64),
+) -> [f32; 5] {
+    if before[4] <= 0.0 && after[4] <= 0.0 { return after }
+    if weight <= 0.0 && before == after { return after }
+    let target = match mode {
+        .Normal => after,
+        _ if after[4] <= 0.0 => before,
+        _ => {
+            let acc = before
+            let ink: [f32; 4] = [after[0], after[1], after[2], after[3]]
+            over_mode(mut acc, ink, after[4], mode, xy)
+            acc
+        },
+    }
+    let weighted = after
+    gate(mut weighted, target, weight)
+    let out = before
+    gate(mut out, weighted, opacity)
+    if frozen_alpha { out[4] = after[4] }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_composite.rs`. Each answers 1; a trap answers 0. A pixel edited in place is a
+// slice of one sample; a mode is its `BlendMode` value.
+
+fn four(v: [f32]) -> [f32; 4] { [v[0], v[1], v[2], v[3]] }
+
+@export("drb_cmyk_unit")
+pub fn export_unit(value: u16, mut out: f32) -> i32 {
+    out = unit(value)
+    1
+}
+
+@export("drb_cmyk_code")
+pub fn export_code(value: f32, mut out: u16) -> i32 {
+    out = code(value)
+    1
+}
+
+@export("drb_cmyk_over_row")
+pub fn export_over_row(mut acc: [[f32; 5]], at: u64, run: [[u16; 5]], opacity: f32) -> i32 {
+    over_row(mut acc, at, run, opacity)
+    1
+}
+
+@export("drb_cmyk_over")
+pub fn export_over(mut dst: [[f32; 5]], src: [f32], sa: f32) -> i32 {
+    over(mut dst[0], four(src), sa)
+    1
+}
+
+@export("drb_cmyk_on_paper")
+pub fn export_on_paper(pixel: [[f32; 5]], mut out: [f32]) -> i32 {
+    let flat = on_paper(pixel[0])
+    for c in 0..4 { out[c] = flat[c] }
+    1
+}
+
+@export("drb_cmyk_codes")
+pub fn export_codes(pixel: [[f32; 5]], mut out: [[u16; 5]]) -> i32 {
+    out[0] = codes(pixel[0])
+    1
+}
+
+@export("drb_cmyk_plate_coverage")
+pub fn export_plate_coverage(sample: [[u16; 5]], plate: u64, mut out: u16) -> i32 {
+    out = plate_coverage(sample[0], plate)
+    1
+}
+
+/// `frozen` keeps `dst`'s alpha (`over_mode_frozen`).
+@export("drb_cmyk_over_mode")
+pub fn export_over_mode(
+    mut dst: [[f32; 5]],
+    src: [f32],
+    sa: f32,
+    mode: i32,
+    x: i64,
+    y: i64,
+    frozen: bool,
+) -> i32 {
+    let blend_mode = doctored.blend.mode_from(mode)
+    if frozen {
+        over_mode_frozen(mut dst[0], four(src), sa, blend_mode, (x, y))
+    } else {
+        over_mode(mut dst[0], four(src), sa, blend_mode, (x, y))
+    }
+    1
+}
+
+@export("drb_cmyk_frozen_sample")
+pub fn export_frozen_sample(before: [[u16; 5]], after: [[u16; 5]], mut out: [[u16; 5]]) -> i32 {
+    out[0] = frozen_sample(before[0], after[0])
+    1
+}
+
+@export("drb_cmyk_gate")
+pub fn export_gate(mut dst: [[f32; 5]], evaluated: [[f32; 5]], t: f32) -> i32 {
+    gate(mut dst[0], evaluated[0], t)
+    1
+}
+
+@export("drb_cmyk_tone_mix_mode")
+pub fn export_tone_mix_mode(
+    mut acc: [[f32; 5]],
+    adjusted: [f32],
+    k: f32,
+    mode: i32,
+    x: i64,
+    y: i64,
+) -> i32 {
+    tone_mix_mode(mut acc[0], four(adjusted), k, doctored.blend.mode_from(mode), (x, y))
+    1
+}
+
+@export("drb_cmyk_fade_ink")
+pub fn export_fade_ink(
+    before: [[f32; 5]],
+    after: [[f32; 5]],
+    mode: i32,
+    weight: f32,
+    opacity: f32,
+    frozen_alpha: bool,
+    x: i64,
+    y: i64,
+    mut out: [[f32; 5]],
+) -> i32 {
+    let blend_mode = doctored.blend.mode_from(mode)
+    out[0] = fade_ink(before[0], after[0], blend_mode, weight, opacity, frozen_alpha, (x, y))
+    1
+}

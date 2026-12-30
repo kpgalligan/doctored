@@ -1,0 +1,77 @@
+// Edit ▸ Fade's per-pixel blend, ported from `core/src/fade.rs`, whose module doc states the rule
+// step by step.
+namespace doctored.fade
+
+/// How the mode turns `after` into the faded target: Normal replaces, every
+/// other mode composites through its kind.
+@derive(Copy)
+pub enum FadeBlend {
+    Replace
+    Mode(doctored.blend.BlendKind)
+}
+
+/// One faded pixel, straight RGBA in unit range (colour may exceed it at
+/// float). `weight` and `opacity` are in [0, 1]; `canvas_xy` keeps
+/// Dissolve's dither canvas-absolute. The module doc states the rule.
+pub fn fade_pixel(
+    before: [f32; 4],
+    after: [f32; 4],
+    blend: FadeBlend,
+    weight: f32,
+    opacity: f32,
+    frozen_alpha: bool,
+    canvas_xy: (i64, i64),
+) -> [f32; 4] {
+    if before[3] <= 0.0 && after[3] <= 0.0 { return after }
+    // An unchanged pixel the step did not touch stays bit for bit: the lerp
+    // of a value with itself can round one ulp away at f32.
+    if weight <= 0.0 && before == after { return after }
+    let target = match blend {
+        .Replace => after,
+        // A transparent source composites to the backdrop unchanged.
+        .Mode(_) if after[3] <= 0.0 => before,
+        .Mode(kind) => {
+            let acc: [[f32; 4]; 1] = [before]
+            let cs: [f32; 3] = [after[0], after[1], after[2]]
+            doctored.blend.composite_source_into(mut acc, 0, cs, after[3], kind, canvas_xy)
+            acc[0]
+        },
+    }
+    let weighted = after
+    doctored.blend.gate_planes(mut weighted, target, weight)
+    let out = before
+    doctored.blend.gate_planes(mut out, weighted, opacity)
+    if frozen_alpha { out[3] = after[3] }
+    out
+}
+
+/// For `core/src/fade.rs`. `code` is the mode's (`blend_exports.blood`), or −1 for Replace.
+@export("drb_fade_pixel")
+pub fn export_fade_pixel(
+    before: [f32],
+    after: [f32],
+    code: i32,
+    weight: f32,
+    opacity: f32,
+    frozen_alpha: bool,
+    x: i64,
+    y: i64,
+    mut out: [f32],
+) -> i32 {
+    let blend: FadeBlend = if code < 0 {
+        .Replace
+    } else {
+        .Mode(doctored.blend.kind_from(code))
+    }
+    let faded = fade_pixel(
+        [before[0], before[1], before[2], before[3]],
+        [after[0], after[1], after[2], after[3]],
+        blend,
+        weight,
+        opacity,
+        frozen_alpha,
+        (x, y),
+    )
+    for c in 0..4 { out[c] = faded[c] }
+    1
+}

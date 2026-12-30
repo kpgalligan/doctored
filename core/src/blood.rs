@@ -12,7 +12,6 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::adjust_color_balance::Toe;
 use crate::adjust_levels::{Codes8, LevelsStage};
-use crate::blend::BlendKind;
 use crate::job_control::JobContext;
 
 /// The export finished.
@@ -75,8 +74,8 @@ exports! {
     fn brush_overlay = drb_brush_overlay(
         slice coverage: u16, slice inks: u8, slice selection: u8, edit out: u8);
 
-    // `blood/blend_exports.blood`, for `blend`. A blend function crosses as `code` and `function`
-    // (`blend::crossing`).
+    // `blood/blend_exports.blood`, for `blend`. A blend function crosses as `code`
+    // (`blend::Table`).
     fn blend_class = drb_blend_class(val code: i32, out class: i32);
     fn blend_separable = drb_blend_separable(val code: i32, val cb: f32, val cs: f32, out out: f32);
     fn blend_nonseparable = drb_blend_nonseparable(
@@ -91,23 +90,72 @@ exports! {
     fn dissolve_threshold = drb_dissolve_threshold(val x: i64, val y: i64, out out: f32);
     fn composite_source_into = drb_composite_source_into(
         edit acc: [f32; 4], val ai: usize, slice cs: f32, val sa: f32,
-        val code: i32, val function: u64, val x: i64, val y: i64);
+        val code: i32, val x: i64, val y: i64);
     fn composite_blended = drb_composite_blended(
         edit dst: f32, slice cs: f32, slice blended: f32, val sa: f32);
     fn composite_blended_split = drb_composite_blended_split(
         edit dst: f32, slice cs: f32, slice blended: f32, val sa_bare: f32, val sa_over: f32);
     fn composite_source_frozen = drb_composite_source_frozen(
         edit px: [f32; 4], slice cs: f32, val sa: f32,
-        val code: i32, val function: u64, val x: i64, val y: i64);
+        val code: i32, val x: i64, val y: i64);
     fn composite_buffer_into = drb_composite_buffer_into(
         edit acc: [f32; 4], slice buf: [f32; 4], val acc_w: u32, val acc_h: u32,
-        val origin_x: i32, val origin_y: i32, val code: i32, val function: u64,
+        val origin_x: i32, val origin_y: i32, val code: i32,
         val opacity: f32, val job: u64);
     fn source_over_rgba8 = drb_source_over_rgba8(edit dp: u8, slice scp: f32, val sa: f32);
     fn paint_pixel = drb_paint_pixel(edit dp: u8, slice sp: u8, val erase: bool, val a: f32);
     fn erase_alpha = drb_erase_alpha(val destination: f32, val coverage: f32, out out: f32);
     fn mix_adjusted_rgb = drb_mix_adjusted_rgb(edit out: f32, slice effective: f32, val k: f32);
     fn gate_planes = drb_gate_planes(edit out: f32, slice evaluated: f32, val t: f32);
+
+    // `blood/blend_fill.blood`, `blood/fade.blood`, `blood/opacity_byte.blood`, `blood/clip_unit.blood`.
+    fn fill_is_special = drb_fill_is_special(val code: i32, val fill: f32, out found: bool);
+    fn fill_composite = drb_fill_composite(
+        val code: i32, val fill: f32, edit dst: f32, slice cs: f32, val sa: f32);
+    fn fade_pixel = drb_fade_pixel(
+        slice before: f32, slice after: f32, val code: i32, val weight: f32, val opacity: f32,
+        val frozen_alpha: bool, val x: i64, val y: i64, edit out: f32);
+    fn opacity_code = drb_opacity_code(val unit: f32, out out: u8);
+    fn opacity_composite = drb_opacity_composite(val unit: f32, val float: bool, out out: f32);
+    fn opacity_joint = drb_opacity_joint(
+        val fill: f32, val opacity: f32, val float: bool, out out: f32);
+    fn clip_alpha = drb_clip_alpha(val alpha: f32, val footprint: f32, val step: i32, out out: f32);
+    fn clip_unit_fill = drb_clip_unit_fill(
+        val fill: f32, val opened: bool, out fill_in: f32, out fill_out: f32);
+    fn clip_pass = drb_clip_pass(
+        edit buf: f32, val channels: usize, slice footprint: f32, val step: i32);
+
+    // `blood/cmyk_composite.blood`. A single sample is a slice of one.
+    fn cmyk_unit = drb_cmyk_unit(val value: u16, out out: f32);
+    fn cmyk_code = drb_cmyk_code(val value: f32, out out: u16);
+    fn cmyk_over_row = drb_cmyk_over_row(
+        edit acc: [f32; 5], val at: usize, slice run: [u16; 5], val opacity: f32);
+    fn cmyk_over = drb_cmyk_over(edit dst: [f32; 5], slice src: f32, val sa: f32);
+    fn cmyk_on_paper = drb_cmyk_on_paper(slice pixel: [f32; 5], edit out: f32);
+    fn cmyk_codes = drb_cmyk_codes(slice pixel: [f32; 5], edit out: [u16; 5]);
+    fn cmyk_plate_coverage = drb_cmyk_plate_coverage(
+        slice sample: [u16; 5], val plate: usize, out out: u16);
+    fn cmyk_over_mode = drb_cmyk_over_mode(
+        edit dst: [f32; 5], slice src: f32, val sa: f32, val mode: i32, val x: i64, val y: i64,
+        val frozen: bool);
+    fn cmyk_frozen_sample = drb_cmyk_frozen_sample(
+        slice before: [u16; 5], slice after: [u16; 5], edit out: [u16; 5]);
+    fn cmyk_gate = drb_cmyk_gate(edit dst: [f32; 5], slice evaluated: [f32; 5], val t: f32);
+    fn cmyk_tone_mix_mode = drb_cmyk_tone_mix_mode(
+        edit acc: [f32; 5], slice adjusted: f32, val k: f32, val mode: i32, val x: i64, val y: i64);
+    fn cmyk_fade_ink = drb_cmyk_fade_ink(
+        slice before: [f32; 5], slice after: [f32; 5], val mode: i32, val weight: f32,
+        val opacity: f32, val frozen_alpha: bool, val x: i64, val y: i64, edit out: [f32; 5]);
+
+    // `blood/spot_overprint.blood`.
+    fn overprint_rgba8 = drb_overprint_rgba8(
+        edit composite: [u8; 4], slice coverage: u8, slice ink: f32, val solidity: f32);
+    fn overprint_rgba16 = drb_overprint_rgba16(
+        edit composite: [u16; 4], slice coverage: u16, slice ink: f32, val solidity: f32);
+    fn overprint_rgba32f = drb_overprint_rgba32f(
+        edit composite: [f32; 4], slice coverage: u16, slice ink: f32, val solidity: f32);
+    fn overprint_cmyka16 = drb_overprint_cmyka16(
+        edit pixels: [u16; 5], slice coverage: u16, slice ink: f32, val solidity: f32);
 
     // `blood/adjust_color_balance.blood` and `blood/adjust_levels.blood`. `found` says whether the
     // first of `toe`, `stage` or `out` was written.
@@ -180,34 +228,6 @@ extern "C" fn drb_host_checkpoint(context: u64, _done: u64) -> i32 {
     catch_unwind(AssertUnwindSafe(|| i32::from(context.check().is_ok()))).unwrap_or(0)
 }
 
-/// A blend function still in Rust, for a kernel in Blood: 1, or 0 when it panicked. `kind` is the
-/// `&BlendKind` `blend::crossing` passed as an integer.
-#[no_mangle]
-unsafe extern "C" fn drb_host_blend(
-    kind: u64,
-    cb: *const f32,
-    cb_len: usize,
-    cs: *const f32,
-    cs_len: usize,
-    out: *mut f32,
-    out_len: usize,
-) -> i32 {
-    if (cb_len, cs_len, out_len) != (3, 3, 3) {
-        return 0;
-    }
-    // SAFETY: `kind` is a reference that outlives the Blood call, and the lengths were checked.
-    let (kind, cb, cs) = unsafe {
-        let kind = *(kind as usize as *const BlendKind);
-        (kind, *cb.cast::<[f32; 3]>(), *cs.cast::<[f32; 3]>())
-    };
-    let Ok(blended) = catch_unwind(AssertUnwindSafe(|| kind.blended(cb, cs))) else {
-        return 0;
-    };
-    // SAFETY: as above; `out` is Blood's own array, which nothing else holds.
-    unsafe { *out.cast::<[f32; 3]>() = blended };
-    1
-}
-
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
 #[doc(hidden)]
@@ -229,6 +249,7 @@ pub mod probe {
         fn drb_canary_annotated_literal() -> u32;
         fn drb_canary_suffixed_literal() -> u32;
         fn drb_canary_either_not_positive(w: f32, h: f32) -> i32;
+        fn drb_canary_max_constant(x: f32) -> f32;
     }
 
     /// Allocates `bytes` in Blood, and traps while they are held when `trap` is set.
@@ -309,6 +330,22 @@ pub mod probe {
         }
     }
 
+    /// The compositing kernels beside `blend`, for `core/tests/blood_composite.rs`.
+    pub mod composite {
+        pub use crate::blend_fill::*;
+        pub use crate::fade::*;
+        pub use crate::lab_blend::*;
+        pub mod clip_unit {
+            pub use crate::clip_unit::*;
+        }
+        pub mod cmyk {
+            pub use crate::cmyk_composite::*;
+        }
+        pub mod opacity {
+            pub use crate::opacity_byte::*;
+        }
+    }
+
     /// `adjust_levels`' kernels and its toe, for `core/tests/blood_levels.rs`.
     pub mod levels {
         pub use crate::adjust_color_balance::Toe;
@@ -352,6 +389,12 @@ pub mod probe {
     pub fn either_not_positive(w: f32, h: f32) -> bool {
         // SAFETY: scalars only.
         unsafe { drb_canary_either_not_positive(w, h) == 1 }
+    }
+
+    /// `max(x, 0.5)` by Blood's `std`.
+    pub fn max_constant(x: f32) -> f32 {
+        // SAFETY: scalars only.
+        unsafe { drb_canary_max_constant(x) }
     }
 
     /// Nine slots of one array literal, three of them computed.

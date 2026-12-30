@@ -24,13 +24,17 @@
 //!    and weight 0 leaves the plain opacity lerp.
 //!
 //! Under a transparency lock the result keeps `after`'s alpha.
-use crate::blend::{composite_source_into, gate_source_into, BlendKind, BlendMode};
+//!
+//! The kernel is Blood's (`blood/fade.blood`, under the same names); this module is its Rust
+//! face.
+
+use crate::blend::{BlendKind, BlendMode};
 use crate::blend_float::blend_kind_at;
 
 /// How the mode turns `after` into the faded target: Normal replaces, every
 /// other mode composites through its kind.
 #[derive(Clone, Copy)]
-pub(crate) enum FadeBlend {
+pub enum FadeBlend {
     Replace,
     Mode(BlendKind),
 }
@@ -39,7 +43,7 @@ pub(crate) enum FadeBlend {
 /// float variants when `float`). `None` for Pass Through, which is a group's
 /// declaration and blends nothing. Whether a float document admits the mode
 /// is the adapter's question (`float_document::admitted_blend`).
-pub(crate) fn fade_blend(mode: BlendMode, float: bool) -> Option<FadeBlend> {
+pub fn fade_blend(mode: BlendMode, float: bool) -> Option<FadeBlend> {
     match mode {
         BlendMode::PassThrough => None,
         BlendMode::Normal => Some(FadeBlend::Replace),
@@ -50,7 +54,7 @@ pub(crate) fn fade_blend(mode: BlendMode, float: bool) -> Option<FadeBlend> {
 /// One faded pixel, straight RGBA in unit range (colour may exceed it at
 /// float). `weight` and `opacity` are in [0, 1]; `canvas_xy` keeps
 /// Dissolve's dither canvas-absolute. The module doc states the rule.
-pub(crate) fn fade_pixel(
+pub fn fade_pixel(
     before: [f32; 4],
     after: [f32; 4],
     blend: &FadeBlend,
@@ -59,37 +63,22 @@ pub(crate) fn fade_pixel(
     frozen_alpha: bool,
     canvas_xy: (i64, i64),
 ) -> [f32; 4] {
-    if before[3] <= 0.0 && after[3] <= 0.0 {
-        return after;
-    }
-    // An unchanged pixel the step did not touch stays bit for bit: the lerp
-    // of a value with itself can round one ulp away at f32.
-    if weight <= 0.0 && before == after {
-        return after;
-    }
-    let target = match blend {
-        FadeBlend::Replace => after,
-        // A transparent source composites to the backdrop unchanged.
-        FadeBlend::Mode(_) if after[3] <= 0.0 => before,
-        FadeBlend::Mode(kind) => {
-            let mut acc = [before];
-            composite_source_into(
-                &mut acc,
-                0,
-                [after[0], after[1], after[2]],
-                after[3],
-                *kind,
-                canvas_xy,
-            );
-            acc[0]
-        }
+    let code = match blend {
+        FadeBlend::Replace => -1,
+        FadeBlend::Mode(kind) => kind.code(),
     };
-    let mut weighted = after;
-    gate_source_into(&mut weighted, target, weight);
-    let mut out = before;
-    gate_source_into(&mut out, weighted, opacity);
-    if frozen_alpha {
-        out[3] = after[3];
-    }
+    let (x, y) = canvas_xy;
+    let mut out = [0.0; 4];
+    crate::blood::fade_pixel(
+        &before,
+        &after,
+        code,
+        weight,
+        opacity,
+        frozen_alpha,
+        x,
+        y,
+        &mut out,
+    );
     out
 }

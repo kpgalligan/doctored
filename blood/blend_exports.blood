@@ -1,37 +1,66 @@
 // `blend` for the Rust core (`core/src/blend.rs`). Each answers 1 (`composite_buffer_into` 2 when
 // cancelled); a trap answers 0.
 //
-// A kind crosses as `code` and `function`. `function` is 0, or a Rust blend function's address for
-// `drb_host_blend`. `code` is a `BlendMode` value, plus 32 for its 8-bit variant; 28 is Behind.
+// A kind crosses as a code: a `BlendMode` value (28 is Behind), plus at most one of the flags below
+// for the table it is read from.
 namespace doctored.blend
 
 const BEHIND: i32 = 28
+/// `blend_kind_byte`'s table with `encoded`.
 const BYTE: i32 = 32
+/// `blend_float`'s table.
+const FLOAT: i32 = 64
+/// `blend_float`'s table for a layer effect.
+const EFFECT: i32 = 128
+/// `lab_blend`'s tables, on the 8-bit and the 16-bit grid.
+const LAB8: i32 = 256
+const LAB16: i32 = 512
 
-fn kind_from(code: i32, function: u64) -> BlendKind {
-    if function != 0 { return .Host(function) }
+/// The kind of `code`, for this module's exports and its siblings'; an unknown one traps.
+pub fn kind_from(code: i32) -> BlendKind {
     if code == BEHIND { return .Separable(b_behind) }
+    let mode = mode_from(code)
+    if code & BYTE != 0 { return blend_kind_byte(mode, true) }
+    if code & FLOAT != 0 { return doctored.blend_float.blend_kind_at(mode, true) }
+    if code & EFFECT != 0 { return doctored.blend_float.effect_blend_kind_at(mode, true) }
+    if grid_from(code) is .Some(grid) { return doctored.lab_blend.lab_blend_kind(mode, grid) }
+    blend_kind(mode)
+}
+
+/// The mode of `code`, its flags aside.
+pub fn mode_from(code: i32) -> BlendMode {
     let known = BlendMode.from_c(code & (BYTE - 1))
     assert known.is_some()
-    let mode = known ?? .Normal
-    if code & BYTE != 0 { blend_kind_byte(mode, true) } else { blend_kind(mode) }
+    known ?? .Normal
 }
+
+/// The Lab grid `code` names, if any.
+pub fn grid_from(code: i32) -> Option<doctored.lab_blend.LabGrid> {
+    if code & LAB8 != 0 { return .Some(.Eight) }
+    if code & LAB16 != 0 { return .Some(.Sixteen) }
+    .None
+}
+
+/// Whether `code` is read in a 32-bit float scene.
+pub fn is_float(code: i32) -> bool { code & FLOAT != 0 }
+
+/// Whether `code` reads the byte table with `encoded`.
+pub fn is_byte(code: i32) -> bool { code & BYTE != 0 }
 
 /// `class`: 0 separable, 1 non-separable, 2 Dissolve.
 @export("drb_blend_class")
 pub fn export_class(code: i32, mut class: i32) -> i32 {
-    class = match kind_from(code, 0) {
+    class = match kind_from(code) {
         .Separable(_) => 0,
         .NonSeparable(_) => 1,
         .Dissolve => 2,
-        .Host(_) => 3,
     }
     1
 }
 
 @export("drb_blend_separable")
 pub fn export_separable(code: i32, cb: f32, cs: f32, mut out: f32) -> i32 {
-    let .Separable(f) = kind_from(code, 0) else {
+    let .Separable(f) = kind_from(code) else {
         assert false
         return 0
     }
@@ -39,13 +68,13 @@ pub fn export_separable(code: i32, cb: f32, cs: f32, mut out: f32) -> i32 {
     1
 }
 
-fn triple(c: [f32]) -> [f32; 3] { [c[0], c[1], c[2]] }
+pub fn triple(c: [f32]) -> [f32; 3] { [c[0], c[1], c[2]] }
 
-fn put(c: [f32; 3], mut out: [f32]) { for i in 0..3 { out[i] = c[i] } }
+pub fn put(c: [f32; 3], mut out: [f32]) { for i in 0..3 { out[i] = c[i] } }
 
 @export("drb_blend_nonseparable")
 pub fn export_nonseparable(code: i32, cb: [f32], cs: [f32], mut out: [f32]) -> i32 {
-    let .NonSeparable(f) = kind_from(code, 0) else {
+    let .NonSeparable(f) = kind_from(code) else {
         assert false
         return 0
     }
@@ -109,11 +138,10 @@ pub fn export_source_into(
     cs: [f32],
     sa: f32,
     code: i32,
-    function: u64,
     x: i64,
     y: i64,
-) -> i32 needs { Host } {
-    composite_source_into(mut acc, ai, triple(cs), sa, kind_from(code, function), (x, y))
+) -> i32 {
+    composite_source_into(mut acc, ai, triple(cs), sa, kind_from(code), (x, y))
     1
 }
 
@@ -141,11 +169,10 @@ pub fn export_source_frozen(
     cs: [f32],
     sa: f32,
     code: i32,
-    function: u64,
     x: i64,
     y: i64,
-) -> i32 needs { Host } {
-    composite_source_frozen(mut px, triple(cs), sa, kind_from(code, function), (x, y))
+) -> i32 {
+    composite_source_frozen(mut px, triple(cs), sa, kind_from(code), (x, y))
     1
 }
 
@@ -158,11 +185,10 @@ pub fn export_buffer_into(
     origin_x: i32,
     origin_y: i32,
     code: i32,
-    function: u64,
     opacity: f32,
     job: u64,
-) -> i32 needs { Host, doctored.job.Host } {
-    let kind = kind_from(code, function)
+) -> i32 needs { doctored.job.Host } {
+    let kind = kind_from(code)
     let context = doctored.job.JobContext { host: job }
     composite_buffer_into(
         mut acc,

@@ -10,7 +10,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 ## Rules
 
 - **Pixels match the Rust kernel bit for bit.** The replaced Rust moves to
-  `core/tests/common/<module>_oracle.rs` and a core test compares the two over every input it can
+  `core/tests/common/<module>_oracle.rs` (`<module>_replaced_oracle.rs` where an independent oracle
+  already has that name; never write over one) and a core test compares the two over every input it can
   enumerate. A difference stops the work until the owner decides; no tolerance is added. Decided:
   any NaN equals any other NaN; every number, zeros' signs included, matches.
 - **One live implementation.** The Rust module becomes a thin adapter over the Blood export.
@@ -28,11 +29,14 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust
   calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`.
-- **A function still in Rust that a Blood kernel needs** is called back (`drb_host_blend`), so the
-  kernel has one implementation; the callback goes when that function is ported.
+- **A function as an argument crosses as a code** Blood looks up (`blend_exports.blood`'s `kind_from`),
+  never as a pointer, so a kernel runs whole on one side. Port what a kernel calls before it.
+- **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
+  the code move to Blood.
 - **Constants**: an f32 literal takes its `f32` suffix (an annotated one can round wrong, issue 535)
   and an f16 constant is written as raw bits. A comparison that can meet a signaling NaN is not
-  joined to another with `||` (issue 1770).
+  joined to another with `||` (issue 1770). The smaller or larger of two floats is
+  `doctored.float.min32` and its siblings, never `std`'s.
 - **Port, do not rewrite.** A module keeps the Rust's structure, names, order of operations and
   comments wherever Blood can express them; only what the language lacks (`dyn`, stored closures,
   type aliases) changes shape. There is no speed limit on this branch: a slower port is noted in the

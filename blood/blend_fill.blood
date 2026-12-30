@@ -1,0 +1,152 @@
+// Fill on six of the "special eight" modes, ported from `core/src/blend_fill.rs`, whose module doc
+// gives the rule (form Fb), the neutrals and what each was measured by.
+//
+// The separable kernels are `blend`'s, the master; this module only moves the source and splits
+// the composite.
+namespace doctored.blend_fill
+
+/// One pixel pass's special Fill (module doc).
+@derive(Copy)
+pub struct FillBlend {
+    /// `B(cb, n + fill · (cs − n))`: `(cb, cs, fill)`. RGB's five run per
+    /// channel; a Lab document's (`lab_blend`) fold the triple.
+    pub f: fn([f32; 3], [f32; 3], f32) -> [f32; 3]
+    /// The layer's Fill, in (0, 1).
+    pub fill: f32
+    /// Form Fb (`composite_blended_split`); false is the plain W3C step.
+    pub split: bool
+}
+
+fn color_burn(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_color_burn(cb[k], 1.0 + fill * (cs[k] - 1.0)) }
+    out
+}
+
+fn linear_burn(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_linear_burn(cb[k], 1.0 + fill * (cs[k] - 1.0)) }
+    out
+}
+
+fn color_dodge(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_color_dodge(cb[k], fill * cs[k]) }
+    out
+}
+
+fn linear_dodge(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_addition(cb[k], fill * cs[k]) }
+    out
+}
+
+fn vivid_light(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_vivid_light(cb[k], 0.5 + fill * (cs[k] - 0.5)) }
+    out
+}
+
+fn linear_light(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = doctored.blend.b_linear_light(cb[k], 0.5 + fill * (cs[k] - 0.5)) }
+    out
+}
+
+/// Code 128 as a straight component: the neutral of the 8-bit code kinds.
+const NEUTRAL8: f32 = 128.0 / 255.0
+
+fn vivid_light8(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 {
+        out[k] = doctored.blend.b_vivid_light8(cb[k], NEUTRAL8 + fill * (cs[k] - NEUTRAL8))
+    }
+    out
+}
+
+fn linear_light8(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 {
+        out[k] = doctored.blend.b_linear_light8(cb[k], NEUTRAL8 + fill * (cs[k] - NEUTRAL8))
+    }
+    out
+}
+
+/// The special Fill of `mode` at `fill`: `Some` only for the six modes of
+/// the module doc at a Fill below 1 in a scene that is not 32-bit float.
+pub fn fill_blend(mode: doctored.blend.BlendMode, fill: f32, float: bool) -> Option<FillBlend> {
+    if float || fill.is_nan() { return .None }
+    if fill >= 1.0 { return .None }
+    let f: fn([f32; 3], [f32; 3], f32) -> [f32; 3] = match mode {
+        .ColorBurn => color_burn,
+        .LinearBurn => linear_burn,
+        .ColorDodge => color_dodge,
+        .Addition => linear_dodge,
+        .VividLight => vivid_light,
+        .LinearLight => linear_light,
+        _ => return .None,
+    }
+    .Some(FillBlend { f, fill, split: true })
+}
+
+/// The byte pixel pass's special Fill: `encoded` (no linear-light transfer)
+/// gives Vivid Light and Linear Light their code kinds on `128/255 + fill ·
+/// (cs − 128/255)`; everything else, and `!encoded`, is
+/// `fill_blend(mode, fill, false)`.
+pub fn fill_blend_byte(
+    mode: doctored.blend.BlendMode,
+    fill: f32,
+    encoded: bool,
+) -> Option<FillBlend> {
+    let .Some(special) = fill_blend(mode, fill, false) else { return .None }
+    if !encoded { return .Some(special) }
+    let f: fn([f32; 3], [f32; 3], f32) -> [f32; 3] = match mode {
+        .VividLight => vivid_light8,
+        .LinearLight => linear_light8,
+        _ => return .Some(special),
+    }
+    .Some(FillBlend { f, fill: special.fill, split: special.split })
+}
+
+/// One source pixel `cs` at `sa` (alpha × coverage × weight × opacity,
+/// WITHOUT the Fill) onto the straight pixel `dst` (`[r, g, b, a]`).
+fn FillBlend.composite(special: FillBlend, mut dst: [f32], cs: [f32; 3], sa: f32) {
+    let f = special.f
+    let blended = f([dst[0], dst[1], dst[2]], cs, special.fill)
+    if special.split {
+        doctored.blend.composite_blended_split(mut dst, cs, blended, sa * special.fill, sa)
+    } else {
+        doctored.blend.composite_blended(mut dst, cs, blended, sa)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/blend_fill.rs`. Each answers 1; a trap answers 0. A Fill crosses as its mode's code
+// (`blend_exports.blood`), read from the plain, the byte, the float or a Lab table, and its value.
+
+fn special_from(code: i32, fill: f32) -> Option<FillBlend> {
+    let mode = doctored.blend.mode_from(code)
+    if doctored.blend.grid_from(code) is .Some(grid) {
+        return doctored.lab_blend.lab_fill_blend(mode, fill, grid)
+    }
+    if doctored.blend.is_float(code) { return fill_blend(mode, fill, true) }
+    fill_blend_byte(mode, fill, doctored.blend.is_byte(code))
+}
+
+/// `found`: whether this Fill is a special one.
+@export("drb_fill_is_special")
+pub fn export_is_special(code: i32, fill: f32, mut found: bool) -> i32 {
+    found = special_from(code, fill).is_some()
+    1
+}
+
+/// Traps on a Fill `drb_fill_is_special` refused.
+@export("drb_fill_composite")
+pub fn export_composite(code: i32, fill: f32, mut dst: [f32], cs: [f32], sa: f32) -> i32 {
+    let special = special_from(code, fill)
+    assert special.is_some()
+    if special is .Some(special_fill) {
+        special_fill.composite(mut dst, doctored.blend.triple(cs), sa)
+    }
+    1
+}

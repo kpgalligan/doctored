@@ -13,8 +13,8 @@
 //!
 //! The math is Blood's (`blood/blend.blood`, under the same names, with each rule's reasons and
 //! measurements); this module is its Rust face. What stays here is the mode as documents hold it
-//! ([`BlendMode`]), the constants unported kernels read, and [`Separable`] / [`NonSeparable`],
-//! which carry a blend function still in Rust (the float and Lab variants) into a Blood kernel.
+//! ([`BlendMode`]), the constants unported kernels read, and [`BlendKind`], a blend function by the
+//! code Blood knows it by.
 
 use crate::blood;
 use crate::job_control::{JobContext, CANCELLED};
@@ -153,51 +153,52 @@ impl BlendMode {
 
 // --------------------------------------------------------- blend functions --
 
-/// Added to a mode's value for its 8-bit variant (`blood/blend_exports.blood`).
-const BYTE: i32 = 32;
-
-/// A per-channel blend function `B(cb, cs)`: Blood's, by its code, or one still in Rust.
+/// The tables a mode's function is read from, added to its value to make the code
+/// `blood/blend_exports.blood` reads: the 8-bit document's, the 32-bit float scene's, a float layer
+/// effect's, and a Lab document's on each grid.
 #[derive(Clone, Copy)]
-pub enum Separable {
-    Blood(i32),
-    Rust(fn(f32, f32) -> f32),
+#[repr(i32)]
+pub enum Table {
+    Plain = 0,
+    Byte = 32,
+    Float = 64,
+    Effect = 128,
+    Lab8 = 256,
+    Lab16 = 512,
 }
 
-impl Separable {
-    pub fn at(self, cb: f32, cs: f32) -> f32 {
-        match self {
-            Separable::Blood(code) => {
-                let mut out = 0.0;
-                blood::blend_separable(code, cb, cs, &mut out);
-                out
-            }
-            Separable::Rust(f) => f(cb, cs),
-        }
+impl Table {
+    pub fn code(self, mode: BlendMode) -> i32 {
+        mode.to_c() | self as i32
     }
 }
 
-/// A whole-RGB-triple blend function `B(Cb, Cs)`, as [`Separable`].
+/// A per-channel blend function `B(cb, cs)`, by its code.
 #[derive(Clone, Copy)]
-pub enum NonSeparable {
-    Blood(i32),
-    Rust(fn([f32; 3], [f32; 3]) -> [f32; 3]),
+pub struct Separable(i32);
+
+impl Separable {
+    pub fn at(self, cb: f32, cs: f32) -> f32 {
+        let mut out = 0.0;
+        blood::blend_separable(self.0, cb, cs, &mut out);
+        out
+    }
 }
+
+/// A whole-RGB-triple blend function `B(Cb, Cs)`, by its code.
+#[derive(Clone, Copy)]
+pub struct NonSeparable(i32);
 
 impl NonSeparable {
     pub fn at(self, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
-        match self {
-            NonSeparable::Blood(code) => {
-                let mut out = [0.0; 3];
-                blood::blend_nonseparable(code, &cb, &cs, &mut out);
-                out
-            }
-            NonSeparable::Rust(f) => f(cb, cs),
-        }
+        let mut out = [0.0; 3];
+        blood::blend_nonseparable(self.0, &cb, &cs, &mut out);
+        out
     }
 }
 
 fn separable(mode: BlendMode, cb: f32, cs: f32) -> f32 {
-    Separable::Blood(mode.to_c()).at(cb, cs)
+    Separable(mode.to_c()).at(cb, cs)
 }
 
 pub fn b_multiply(cb: f32, cs: f32) -> f32 {
@@ -238,14 +239,14 @@ pub fn b_hard_mix(cb: f32, cs: f32) -> f32 {
 
 /// The 8-bit variant of [`b_linear_light`]: `b + 2s − 256` on the two codes, clamped.
 pub fn b_linear_light8(cb: f32, cs: f32) -> f32 {
-    Separable::Blood(BlendMode::LinearLight.to_c() | BYTE).at(cb, cs)
+    Separable(Table::Byte.code(BlendMode::LinearLight)).at(cb, cs)
 }
 
 /// The 8-bit variant of [`b_vivid_light`], on the two codes. Lab's 8-bit
 /// Vivid Light is a separate measured form (`lab_blend::vivid_int8`,
 /// truncated).
 pub fn b_vivid_light8(cb: f32, cs: f32) -> f32 {
-    Separable::Blood(BlendMode::VividLight.to_c() | BYTE).at(cb, cs)
+    Separable(Table::Byte.code(BlendMode::VividLight)).at(cb, cs)
 }
 
 /// The W3C non-separable machinery's luminosity, on the spec's 0.3/0.59/0.11 weights.
@@ -317,46 +318,39 @@ impl BlendKind {
         let mut class = 0;
         blood::blend_class(code, &mut class);
         match class {
-            0 => BlendKind::Separable(Separable::Blood(code)),
-            1 => BlendKind::NonSeparable(NonSeparable::Blood(code)),
+            0 => BlendKind::Separable(Separable(code)),
+            1 => BlendKind::NonSeparable(NonSeparable(code)),
             _ => BlendKind::Dissolve,
         }
     }
 
-    /// `B(Cb, Cs)` of a triple, for a Blood kernel that calls back; Dissolve has none and answers
-    /// the source.
-    pub(crate) fn blended(self, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    /// `mode`'s kind in `table`.
+    pub fn of(mode: BlendMode, table: Table) -> Self {
+        BlendKind::from_code(table.code(mode))
+    }
+
+    /// The code a Blood kernel takes the kind by.
+    pub(crate) fn code(self) -> i32 {
         match self {
-            BlendKind::Separable(f) => std::array::from_fn(|c| f.at(cb[c], cs[c])),
-            BlendKind::NonSeparable(f) => f.at(cb, cs),
-            BlendKind::Dissolve => cs,
+            BlendKind::Separable(Separable(code)) | BlendKind::NonSeparable(NonSeparable(code)) => {
+                code
+            }
+            BlendKind::Dissolve => BlendMode::Dissolve.to_c(),
         }
     }
 }
 
-/// `kind` as a Blood kernel takes it: Blood's code and 0, or 0 and the address
-/// `blood::drb_host_blend` calls a Rust function through, good while `kind` is borrowed.
-fn crossing(kind: &BlendKind) -> (i32, u64) {
-    match kind {
-        BlendKind::Separable(Separable::Blood(code))
-        | BlendKind::NonSeparable(NonSeparable::Blood(code)) => (*code, 0),
-        BlendKind::Dissolve => (BlendMode::Dissolve.to_c(), 0),
-        BlendKind::Separable(Separable::Rust(_))
-        | BlendKind::NonSeparable(NonSeparable::Rust(_)) => {
-            (0, std::ptr::from_ref(kind) as usize as u64)
-        }
-    }
-}
+/// The Behind mode's function, `B(cb, cs) = cb`.
+pub const KEEP_BACKDROP: Separable = Separable(crate::paint_mode::BEHIND_CODE);
 
 /// `B(Cb, Cs) = Cb`, the kind of the paint-only Behind mode (`paint_mode`): in the W3C step it is
 /// destination-over. Not a `BlendMode`: no layer can carry it.
-pub const BEHIND: BlendKind =
-    BlendKind::Separable(Separable::Blood(crate::paint_mode::BEHIND_CODE));
+pub const BEHIND: BlendKind = BlendKind::Separable(KEEP_BACKDROP);
 
 /// The blend behavior for a mode (Blood's table, resolved once per layer rather
 /// than per pixel).
 pub fn blend_kind(mode: BlendMode) -> BlendKind {
-    BlendKind::from_code(mode.to_c())
+    BlendKind::of(mode, Table::Plain)
 }
 
 /// The kind a layer's blend composites with in an 8-bit RGB document: with
@@ -368,7 +362,7 @@ pub fn blend_kind(mode: BlendMode) -> BlendKind {
 /// that mode would flatten to; gradients, Fade and effect inks keep
 /// [`blend_kind`].
 pub fn blend_kind_byte(mode: BlendMode, encoded: bool) -> BlendKind {
-    BlendKind::from_code(mode.to_c() | if encoded { BYTE } else { 0 })
+    BlendKind::of(mode, if encoded { Table::Byte } else { Table::Plain })
 }
 
 /// Deterministic Dissolve threshold for a canvas position, in [0, 1).
@@ -401,9 +395,8 @@ pub fn composite_source_into(
     kind: BlendKind,
     canvas_xy: (i64, i64),
 ) {
-    let (code, function) = crossing(&kind);
     let (x, y) = canvas_xy;
-    blood::composite_source_into(acc, ai, &cs, sa, code, function, x, y);
+    blood::composite_source_into(acc, ai, &cs, sa, kind.code(), x, y);
 }
 
 /// The W3C compositing step over ANY channel count, once the blend function
@@ -439,10 +432,9 @@ pub fn composite_source_frozen(
     kind: BlendKind,
     canvas_xy: (i64, i64),
 ) {
-    let (code, function) = crossing(&kind);
     let (x, y) = canvas_xy;
     let px = std::slice::from_mut(px);
-    blood::composite_source_frozen(px, &cs, sa, code, function, x, y);
+    blood::composite_source_frozen(px, &cs, sa, kind.code(), x, y);
 }
 
 /// Composites an accumulator-ALIGNED straight f32 buffer (same size, same
@@ -462,11 +454,10 @@ pub(crate) fn composite_buffer_into(
     opacity: f32,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let (code, function) = crossing(&kind);
     let (x, y) = origin;
     let job = blood::host(&job);
     let answer =
-        blood::composite_buffer_into(acc, buf, acc_w, acc_h, x, y, code, function, opacity, job);
+        blood::composite_buffer_into(acc, buf, acc_w, acc_h, x, y, kind.code(), opacity, job);
     if answer == blood::CANCELLED {
         return Err(CANCELLED.into());
     }

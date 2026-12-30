@@ -3,10 +3,18 @@
 
 #[path = "common/adjust_levels_oracle.rs"]
 mod adjust_levels_oracle;
+#[path = "common/blend_fill_oracle.rs"]
+mod blend_fill_oracle;
+#[path = "common/blend_float_oracle.rs"]
+mod blend_float_oracle;
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
 #[path = "common/bw_tint8_reference.rs"]
 mod bw_tint8_reference;
+#[path = "common/clip_unit_oracle.rs"]
+mod clip_unit_oracle;
+#[path = "common/cmyk_composite_oracle.rs"]
+mod cmyk_composite_oracle;
 #[path = "common/cmyk_fixture.rs"]
 mod cmyk_fixture;
 #[path = "common/cmyk_geometry_fixture.rs"]
@@ -16,6 +24,8 @@ mod cmyk_structure_fixture;
 #[path = "common/cmyk_style_fixture.rs"]
 mod cmyk_style_fixture;
 mod common;
+#[path = "common/fade_oracle.rs"]
+mod fade_oracle;
 #[path = "common/float_fixture.rs"]
 mod float_fixture;
 #[path = "common/icc_lut_builders.rs"]
@@ -24,14 +34,20 @@ mod icc_lut_builders;
 mod identify_578;
 #[path = "common/identity.rs"]
 mod identity;
+#[path = "common/lab_blend_replaced_oracle.rs"]
+mod lab_blend_replaced_oracle;
 #[path = "common/linear_oracle.rs"]
 mod linear_oracle;
+#[path = "common/opacity_byte_oracle.rs"]
+mod opacity_byte_oracle;
 #[path = "common/poisson_oracle.rs"]
 mod poisson_oracle;
 #[path = "common/psd_descriptor_fixture.rs"]
 mod psd_descriptor_fixture;
 #[path = "common/random_bits.rs"]
 mod random_bits;
+#[path = "common/spot_overprint_oracle.rs"]
+mod spot_overprint_oracle;
 #[path = "common/vibrance_reference.rs"]
 mod vibrance_reference;
 
@@ -85,6 +101,8 @@ mod blend_if_gray_parity;
 mod blend_if_multichannel;
 #[path = "blood_blend.rs"]
 mod blood_blend;
+#[path = "blood_composite.rs"]
+mod blood_composite;
 #[path = "blood_levels.rs"]
 mod blood_levels;
 #[path = "blood_poisson.rs"]

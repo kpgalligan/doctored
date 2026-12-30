@@ -1,0 +1,73 @@
+// A clip unit's alpha steps and its Fill, ported from `core/src/clip_unit.rs`, whose module doc
+// gives the rule and what it was measured by.
+namespace doctored.clip_unit
+
+/// One step of the rule (module doc).
+@derive(Copy, Eq)
+pub enum ClipStep {
+    Open
+    Settle
+    Close
+}
+
+/// `f` = the unit's footprint (base alpha × mask, no Fill or Blend If weight).
+/// Open: a → min(a / f, 1), 0 where f ≤ 0 · Settle: r → r.clamp(0, 1), 0
+/// where f ≤ 0 · Close: r → f · r.
+pub fn clip_alpha(alpha: f32, footprint: f32, step: ClipStep) -> f32 {
+    match step {
+        .Open if footprint <= 0.0 => 0.0,
+        .Open => doctored.float.min32(alpha / footprint, 1.0),
+        .Settle if footprint <= 0.0 => 0.0,
+        .Settle => std.f32.clamp(alpha, 0.0, 1.0),
+        .Close => doctored.float.max32(footprint, 0.0) * alpha,
+    }
+}
+
+/// CL3 (module doc): `(fill_in, fill_out)`, the Fill the base's pixels enter
+/// the unit with and the Fill the finished unit lands with. `opened` = the
+/// unit has a visible member over a pixel base, never over an adjustment's
+/// frame (or, routed, its grouped interiors moved in): `(1, fill)`; else
+/// `(fill, 1)`. `fill` is the value the composite already
+/// reads (`opacity_byte.composite`), so a direct landing weighs
+/// `joint(fill_out, opacity)` and a routed one `q = fill_out · min(1, U.a /
+/// s)`.
+pub fn unit_fill(fill: f32, opened: bool) -> (f32, f32) {
+    if opened { (1.0, fill) } else { (fill, 1.0) }
+}
+
+/// `clip_alpha` on the last channel of each straight pixel of `channels`
+/// (4 for RGB, 5 for ink), `footprint` per pixel in the same order.
+pub fn clip_pass(mut buf: [f32], channels: u64, footprint: [f32], step: ClipStep) {
+    let pixels = std.num.min(buf.len() / channels, footprint.len())
+    for i in 0..pixels {
+        let at = i * channels + channels - 1
+        buf[at] = clip_alpha(buf[at], footprint[i], step)
+    }
+}
+
+// For `core/src/clip_unit.rs`. Each answers 1; a trap answers 0. A step is 0 Open, 1 Settle, 2 Close.
+
+fn step_from(step: i32) -> ClipStep {
+    assert step >= 0 && step <= 2
+    if step == 0 { .Open } else if step == 1 { .Settle } else { .Close }
+}
+
+@export("drb_clip_alpha")
+pub fn export_clip_alpha(alpha: f32, footprint: f32, step: i32, mut out: f32) -> i32 {
+    out = clip_alpha(alpha, footprint, step_from(step))
+    1
+}
+
+@export("drb_clip_unit_fill")
+pub fn export_unit_fill(fill: f32, opened: bool, mut fill_in: f32, mut fill_out: f32) -> i32 {
+    let pair = unit_fill(fill, opened)
+    fill_in = pair.0
+    fill_out = pair.1
+    1
+}
+
+@export("drb_clip_pass")
+pub fn export_clip_pass(mut buf: [f32], channels: u64, footprint: [f32], step: i32) -> i32 {
+    clip_pass(mut buf, channels, footprint, step_from(step))
+    1
+}

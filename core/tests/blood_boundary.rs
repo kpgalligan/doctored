@@ -242,3 +242,15 @@ fn canary_a_signaling_nan_hides_the_second_comparison() {
         "fixed upstream: drop the NaN rule"
     );
 }
+
+/// OPEN (Blood 0.0.26): a release build's `max` against a constant answers NaN for a signaling NaN,
+/// where a NaN should lose to the number. A quiet NaN is right.
+#[test]
+fn canary_a_signaling_nan_beats_a_constant() {
+    let (signaling, quiet) = (f32::from_bits(0x7f80_0001), f32::from_bits(0x7fc0_0000));
+    assert_eq!(probe::max_constant(quiet), 0.5);
+    assert!(
+        probe::max_constant(signaling).is_nan(),
+        "fixed upstream: blood/float.blood can go"
+    );
+}

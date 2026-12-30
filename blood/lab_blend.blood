@@ -1,0 +1,209 @@
+// The Lab arms of the one compositor, ported from `core/src/lab_blend.rs`, whose module doc gives
+// the stored unit codes, each mode's arm and the take that decided it.
+namespace doctored.lab_blend
+
+/// The grid a Lab document stores: its declared depth. Vivid Light and Hard
+/// Mix depend on it (module doc).
+@derive(Copy, Eq)
+pub enum LabGrid {
+    Eight
+    Sixteen
+}
+
+/// The unit code of a\* = b\* = 0.
+const NEUTRAL_AB: f32 = 128.0 / 255.0
+
+/// A chroma magnitude below this many a\* units is neutral (0). The finest
+/// stored a\* step is 255/65535 ≈ 0.0039 units, and a neutral code read back
+/// through f32 lands within ~1e-5 of 0; 1e-3 sits between the two, so the
+/// test is exact arithmetic on the stored codes.
+const NEUTRAL_CHROMA: f32 = 1.0e-3f32
+
+/// a\* (or b\*) of a unit code.
+fn star(u: f32) -> f32 { 255.0 * u - 128.0 }
+
+/// The unit code of a\* (or b\*), clipped to −128…127.
+fn unit(a: f32) -> f32 { (std.f32.clamp(a, -128.0, 127.0) + 128.0) / 255.0 }
+
+/// Multiply's and Screen's a\*/b\* (C5).
+fn chroma_c5(b: f32, s: f32) -> f32 {
+    let p = star(b)
+    let q = star(s)
+    unit(p + q - p.abs() * q / 128.0)
+}
+
+/// Linear Burn's and Linear Dodge's a\*/b\* (C2b): the plain sum.
+fn chroma_sum(b: f32, s: f32) -> f32 { unit(star(b) + star(s)) }
+
+/// `b_vivid_light`'s halves without their clamp (C4's unclamped form): the
+/// source's ends first, as the master.
+fn vivid_unclamped(b: f32, s: f32) -> f32 {
+    if s == 0.0 { return 0.0 }
+    if s == 1.0 { return 1.0 }
+    if s <= 0.5 { 1.0 - (1.0 - b) / (2.0 * s) } else { b / (2.0 - 2.0 * s) }
+}
+
+/// Vivid Light's a\*/b\* at 16 bits (C4): y = ½ − a\*/256, a\* = −256·(B − ½).
+fn chroma_vivid16(b: f32, s: f32) -> f32 {
+    let yb = 0.5 - star(b) / 256.0
+    let ys = 0.5 - star(s) / 256.0
+    unit(-256.0 * (vivid_unclamped(yb, ys) - 0.5))
+}
+
+/// Hard Mix's a\*/b\* at 16 bits (C2a): `b_hard_mix` on y = ½ + a\*/255.
+fn chroma_hard_mix16(b: f32, s: f32) -> f32 {
+    let yb = 0.5 + star(b) / 255.0
+    let ys = 0.5 + star(s) / 255.0
+    unit(255.0 * (doctored.blend.b_hard_mix(yb, ys) - 0.5))
+}
+
+/// A unit sample as its 8-bit code.
+fn code8(u: f32) -> i32 { (255.0 * std.f32.clamp(u, 0.0, 1.0) + 0.5).floor().to_i32() }
+
+/// `b_vivid_light` on 8-bit codes, its result truncated to an integer code
+/// (VL-INT8): the burn half 255 − ⌈255·(255 − b)/(2s)⌉ floored at 0, the
+/// dodge half ⌊255·b/(510 − 2s)⌋ capped at 255, the source's ends first.
+fn vivid_int8(b: i32, s: i32) -> i32 {
+    if s == 0 { return 0 }
+    if s == 255 { return 255 }
+    if s <= 127 {
+        let d = 2 * s
+        std.num.max(255 - (255 * (255 - b) + d - 1) / d, 0)
+    } else {
+        std.num.min(255 * b / (510 - 2 * s), 255)
+    }
+}
+
+fn lab_multiply(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [doctored.blend.b_multiply(cb[0], cs[0]), chroma_c5(cb[1], cs[1]), chroma_c5(cb[2], cs[2])]
+}
+
+fn lab_screen(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [doctored.blend.b_screen(cb[0], cs[0]), chroma_c5(cb[1], cs[1]), chroma_c5(cb[2], cs[2])]
+}
+
+fn lab_linear_burn(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [doctored.blend.b_linear_burn(cb[0], cs[0]), chroma_sum(cb[1], cs[1]), chroma_sum(cb[2], cs[2])]
+}
+
+fn lab_linear_dodge(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [doctored.blend.b_addition(cb[0], cs[0]), chroma_sum(cb[1], cs[1]), chroma_sum(cb[2], cs[2])]
+}
+
+fn lab_vivid_light8(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = vivid_int8(code8(cb[k]), code8(cs[k])).to_f32() / 255.0 }
+    out
+}
+
+fn lab_vivid_light16(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [
+        doctored.blend.b_vivid_light(cb[0], cs[0]),
+        chroma_vivid16(cb[1], cs[1]),
+        chroma_vivid16(cb[2], cs[2]),
+    ]
+}
+
+fn lab_hard_mix16(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    [
+        doctored.blend.b_hard_mix(cb[0], cs[0]),
+        chroma_hard_mix16(cb[1], cs[1]),
+        chroma_hard_mix16(cb[2], cs[2]),
+    ]
+}
+
+fn lab_darker_color(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { if cs[0] < cb[0] { cs } else { cb } }
+
+fn lab_lighter_color(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { if cs[0] > cb[0] { cs } else { cb } }
+
+/// (a\*, b\*, max(|a\*|, |b\*|)) of a sample, the magnitude 0 when neutral.
+fn chebyshev(c: [f32; 3]) -> (f32, f32, f32) {
+    let a = star(c[1])
+    let b = star(c[2])
+    let m = doctored.float.max32(a.abs(), b.abs())
+    (a, b, if m < NEUTRAL_CHROMA { 0.0 } else { m })
+}
+
+fn lab_hue(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    let mb = chebyshev(cb).2
+    let (a, b, ms) = chebyshev(cs)
+    let k = if ms > 0.0 { mb / ms } else { 0.0 }
+    [cb[0], unit(a * k), unit(b * k)]
+}
+
+fn lab_saturation(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    let (a, b, mb) = chebyshev(cb)
+    let ms = chebyshev(cs).2
+    let k = if mb > 0.0 { ms / mb } else { 0.0 }
+    [cb[0], unit(a * k), unit(b * k)]
+}
+
+fn lab_color(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { [cb[0], cs[1], cs[2]] }
+
+fn lab_luminosity(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { [cs[0], cb[1], cb[2]] }
+
+/// The blend behaviour of `mode` in a Lab document on `grid` (module doc):
+/// a Lab arm where the take's verdict is not C0, else `blend.blend_kind`.
+pub fn lab_blend_kind(mode: doctored.blend.BlendMode, grid: LabGrid) -> doctored.blend.BlendKind {
+    match mode {
+        .Multiply => .NonSeparable(lab_multiply),
+        .Screen => .NonSeparable(lab_screen),
+        .LinearBurn => .NonSeparable(lab_linear_burn),
+        .Addition => .NonSeparable(lab_linear_dodge),
+        .VividLight if grid == .Eight => .NonSeparable(lab_vivid_light8),
+        .VividLight => .NonSeparable(lab_vivid_light16),
+        .HardMix if grid == .Sixteen => .NonSeparable(lab_hard_mix16),
+        .DarkerColor => .NonSeparable(lab_darker_color),
+        .LighterColor => .NonSeparable(lab_lighter_color),
+        .Hue => .NonSeparable(lab_hue),
+        .Saturation => .NonSeparable(lab_saturation),
+        .Color => .NonSeparable(lab_color),
+        .Luminosity => .NonSeparable(lab_luminosity),
+        _ => doctored.blend.blend_kind(mode),
+    }
+}
+
+/// `cs` folded toward the neutral `n` by the Fill (form Fb's source, as
+/// `blend_fill`'s): `n + fill·(cs − n)` per code.
+fn fold(cs: [f32; 3], n: [f32; 3], fill: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { out[k] = n[k] + fill * (cs[k] - n[k]) }
+    out
+}
+
+fn fill_linear_burn(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    lab_linear_burn(cb, fold(cs, [1.0, NEUTRAL_AB, NEUTRAL_AB], fill))
+}
+
+fn fill_linear_dodge(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    lab_linear_dodge(cb, fold(cs, [0.0, NEUTRAL_AB, NEUTRAL_AB], fill))
+}
+
+fn fill_vivid_light8(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    lab_vivid_light8(cb, fold(cs, [0.5, NEUTRAL_AB, NEUTRAL_AB], fill))
+}
+
+fn fill_vivid_light16(cb: [f32; 3], cs: [f32; 3], fill: f32) -> [f32; 3] {
+    lab_vivid_light16(cb, fold(cs, [0.5, NEUTRAL_AB, NEUTRAL_AB], fill))
+}
+
+/// A Lab layer's special Fill: Linear Burn, Linear Dodge (Add) and Vivid
+/// Light fold the source toward the neutral colour (L\* 100, 0 and 50, a\* =
+/// b\* = 0) and composite by form Fb (`blend_fill`'s split); every other
+/// mode's Fill is the plain alpha factor (`None`), Soft Light's as measured.
+pub fn lab_fill_blend(
+    mode: doctored.blend.BlendMode,
+    fill: f32,
+    grid: LabGrid,
+) -> Option<doctored.blend_fill.FillBlend> {
+    if fill.is_nan() { return .None }
+    if fill >= 1.0 { return .None }
+    let f: fn([f32; 3], [f32; 3], f32) -> [f32; 3] = match mode {
+        .LinearBurn => fill_linear_burn,
+        .Addition => fill_linear_dodge,
+        .VividLight if grid == .Eight => fill_vivid_light8,
+        .VividLight => fill_vivid_light16,
+        _ => return .None,
+    }
+    .Some(doctored.blend_fill.FillBlend { f, fill, split: true })
+}

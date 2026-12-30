@@ -1,0 +1,39 @@
+// The smaller and the larger of two floats, as Rust's `min` and `max`: a NaN loses to a number.
+// `std`'s are written the same, but Blood 0.0.26's release build answers NaN for a signaling NaN
+// beside a constant (`boundary.blood` has the canary), so the port calls these.
+namespace doctored.float
+
+// On the bits: a comparison here would be folded back into the instruction that gets it wrong.
+@inline(always)
+fn nan32(x: f32) -> bool { (x.to_bits() & 0x7fff_ffff) > 0x7f80_0000 }
+
+@inline(always)
+fn nan64(x: f64) -> bool { (x.to_bits() & 0x7fff_ffff_ffff_ffff) > 0x7ff0_0000_0000_0000 }
+
+@inline(always)
+pub fn max32(a: f32, b: f32) -> f32 {
+    if nan32(a) { return b }
+    if nan32(b) { return a }
+    std.f32.max(a, b)
+}
+
+@inline(always)
+pub fn min32(a: f32, b: f32) -> f32 {
+    if nan32(a) { return b }
+    if nan32(b) { return a }
+    std.f32.min(a, b)
+}
+
+@inline(always)
+pub fn max64(a: f64, b: f64) -> f64 {
+    if nan64(a) { return b }
+    if nan64(b) { return a }
+    std.f64.max(a, b)
+}
+
+@inline(always)
+pub fn min64(a: f64, b: f64) -> f64 {
+    if nan64(a) { return b }
+    if nan64(b) { return a }
+    std.f64.min(a, b)
+}
