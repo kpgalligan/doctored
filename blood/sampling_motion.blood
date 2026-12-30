@@ -1,0 +1,62 @@
+// Motion Blur, ported from `core/src/sampling_motion.rs`, whose module doc has where the samples stand.
+// Its plan is there.
+namespace doctored.sampling_motion
+
+/// The plane: the premultiplied mean of `distance + 1` bilinear samples along the line at `angle`
+/// degrees through each pixel (below
+/// `range.alpha_floor()` of alpha it is transparent black, `ops_spatial::box_plane`'s
+/// floor: half a 16-bit code at 8 and 16 bits, 2^-24 in a float layer).
+/// `ops_spatial`'s Box Blur combine turns it back to straight samples. A
+/// float layer places and weighs each sample in binary64
+/// (`sampling_radial.corners_exact`, which says why); 8 and 16 bits keep f32.
+pub fn motion_plane(
+    w: u64,
+    h: u64,
+    angle: f64,
+    distance: u32,
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let turn = doctored.libm.Libm.sin_cos(doctored.float.radians64(angle))
+    let count = distance.to_u64() + 1
+    let half = distance.to_f64() / 2.0
+    let steps: Vec<[f64; 2]> = Vec.with_capacity(count)
+    for k in 0..count {
+        let t = k.to_f64() - half
+        steps.push([t * turn.cos, -t * turn.sin])
+    }
+    let path = doctored.sampling_radial.Path.over(w, h, true, range)
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            job.every(y * w + x)?
+            path.clear()
+            for s in steps { path.lay(x.to_f64() + 0.5 + s[0], y.to_f64() + 0.5 + s[1]) }
+            out[y * w + x] = path.mean(count, range.alpha_floor(), read)?
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// For `core/src/sampling_motion.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_motion_plane")
+pub fn export_plane(
+    w: u64,
+    h: u64,
+    angle: f64,
+    distance: u32,
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        motion_plane(w, h, angle, distance, range[0], mut out, host, { at, mut samples =>
+            doctored.source.pixels_at(context, at, mut samples)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

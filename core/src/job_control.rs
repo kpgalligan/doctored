@@ -327,6 +327,17 @@ impl<'a> JobContext<'a> {
             control.report(self.start + (self.end - self.start) * fraction, stage);
         }
     }
+    /// Where on the job's length this context's reports land, for a Blood kernel that narrows it
+    /// itself (`blood/job.blood`'s `range`) and reports through [`Self::report_at_unchecked`].
+    pub(crate) fn span(self) -> (f64, f64) {
+        (self.start, self.end)
+    }
+    /// [`Self::report_unchecked`] at a place on the job's whole length.
+    pub(crate) fn report_at_unchecked(self, progress: f64, stage: u32) {
+        if let Some(control) = self.control {
+            control.report(progress, stage);
+        }
+    }
     pub(crate) fn range(self, start: f64, end: f64) -> Self {
         Self {
             control: self.control,

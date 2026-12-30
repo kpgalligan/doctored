@@ -180,7 +180,7 @@ pub(crate) fn input<T: Unorm>(
         (side, side),
         Kernel::Bilinear,
         |i| lightness(&src[i], model) as f32,
-        |acc, value, weight| acc[0] += value * weight,
+        |acc: &mut [f32; 1], value: f32, weight: f32| acc[0] += value * weight,
         |acc| acc[0],
         |i, value| lightnesses[i] = value,
         true,

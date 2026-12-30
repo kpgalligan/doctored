@@ -1,0 +1,217 @@
+// Lens Blur's and Tilt-Shift's disc mean, ported from `core/src/sampling_disc.rs`, whose module doc
+// has the disc, its row spans, the weights and the fractional radius. Its plan is there.
+namespace doctored.sampling_disc
+
+/// How far above 1 a pixel at full highlight weighs at Brightness 100: nine
+/// times an ordinary pixel, so a specular point a few pixels wide still shows
+/// as a disc after it is spread over a radius-15 disc of ~700 pixels, while
+/// Brightness 0 is exactly the unweighted mean. Our own shaping, not a fit.
+const LENS_HIGHLIGHT_GAIN: f64 = 8.0
+
+/// The summed weight below which a disc has nothing to average (module doc):
+/// far below one pixel at full weight, and far above the rounding a prefix
+/// difference of exact zeros could leave.
+const HELD_WEIGHT_FLOOR: f64 = 1e-6
+
+/// How each source pixel weighs in the disc mean (module doc).
+@derive(Copy)
+pub enum DiscWeight {
+    /// Every pixel 1: the plain disc mean.
+    Even
+    /// Lens Blur's specular highlights: `brightness` 0..=100, `threshold` in
+    /// 8-bit levels 0..=255.
+    Highlight { brightness: f64, threshold: f64 }
+    /// The caller's weight for each pixel, clamped to 0…1 (NaN weighs 0).
+    Held
+}
+
+/// The weight of a premultiplied sample `p`; `held` is the caller's for it.
+fn weigh(weight: DiscWeight, p: [f32; 4], held: f64) -> f64 {
+    match weight {
+        .Even => 1.0,
+        .Highlight { brightness, threshold } => {
+            let y = doctored.blend.LUMA_R.to_f64() * p[0].to_f64()
+                + doctored.blend.LUMA_G.to_f64() * p[1].to_f64()
+                + doctored.blend.LUMA_B.to_f64() * p[2].to_f64()
+            let t = threshold / 255.0
+            let ramp = (y - t) / doctored.float.max64(1.0 - t, 1.0 / 255.0)
+            1.0 + brightness / 100.0 * LENS_HIGHLIGHT_GAIN * std.f64.clamp(ramp, 0.0, 1.0)
+        }
+        // A NaN weighs 0 rather than poisoning the rest of its row's
+        // prefix sums.
+        .Held => if held.is_nan() { 0.0 } else { std.f64.clamp(held, 0.0, 1.0) },
+    }
+}
+
+/// `spans[r·rows + (dy + R)]` is the half-width of row dy of D_r (unused, 0,
+/// where |dy| > r). The argument of the root is an integer plus ¼, never a
+/// perfect square, so the correctly rounded root floors exactly.
+fn fill_spans(mut spans: [u32], reach: u64) {
+    let rows = 2 * reach + 1
+    for r in 0..=reach {
+        let limit = (r.to_f64() + 0.5) * (r.to_f64() + 0.5)
+        for row in 0..rows {
+            let dy = row.to_i64() - reach.to_i64()
+            spans[r * rows + row] = if dy.abs() > r.to_i64() {
+                0
+            } else {
+                (limit - (dy * dy).to_f64()).sqrt().floor().to_u32()
+            }
+        }
+    }
+}
+
+/// The plane: at each pixel the weighted premultiplied mean over the disc of
+/// that pixel's radius (`radii(start, mut out)`, clamped to `0..=reach`; a non-finite radius
+/// is 0), below `alpha_floor` of alpha transparent black (`ops_spatial::box_plane`'s
+/// floor: half a 16-bit code at 8 and 16 bits, 2^-24 in a float layer). `weight` is each source
+/// pixel's, `held(start, mut out)` the caller's. `ops_spatial`'s Box Blur combine turns the result
+/// back to straight samples.
+///
+/// In a float layer the highlight weight keeps its formula on the stored
+/// LINEAR luma with `t = threshold / 255`: the ramp is clamped to 0…1, so a
+/// pixel above white takes the full weight at any threshold, which is the
+/// point of the control (the brightest lights bloom into discs), and a
+/// threshold of 255 still means "white and above".
+///
+/// `spans` holds `(reach + 1)` rows of `2·reach + 1`, `ring` `2·reach + 1` rows of
+/// `w + 2·reach + 1` prefix sums: the four weighted premultiplied channels, then the
+/// weight.
+pub fn disc_plane(
+    w: u64,
+    h: u64,
+    reach: u64,
+    weight: DiscWeight,
+    alpha_floor: f64,
+    mut spans: [u32],
+    mut ring: [[f64; 5]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    radii: (u64, mut [f64]) -> () fails E,
+    held: (u64, mut [f64]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let rows = 2 * reach + 1
+    let stride = w + 2 * reach + 1
+    fill_spans(mut spans, reach)
+    let line: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let numbers: Vec<f64> = Vec.filled(w, 0.0)
+    let loaded: u64 = 0
+    for y in 0..h {
+        job.check()?
+        // Source rows up to y + R, each built once into its ring slot.
+        while loaded <= std.num.min(y + reach, h - 1) {
+            let slot = (loaded % rows) * stride
+            read(loaded * w, mut line)?
+            if weight is .Held { held(loaded * w, mut numbers)? }
+            let running: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+            ring[slot] = running
+            for j in 0..stride - 1 {
+                let x = std.num.min(std.u64.saturating_sub(j, reach), w - 1)
+                let p = doctored.filter_kernels.premultiplied(line[x])
+                let k = weigh(weight, p, numbers[x])
+                for c in 0..4 { running[c] += k * p[c].to_f64() }
+                running[4] += k
+                ring[slot + j + 1] = running
+            }
+            loaded += 1
+        }
+        read(y * w, mut line)?
+        radii(y * w, mut numbers)?
+        for x in 0..w {
+            job.every(y * w + x)?
+            let rho: f64 = if numbers[x].is_finite() {
+                std.f64.clamp(numbers[x], 0.0, reach.to_f64())
+            } else {
+                0.0
+            }
+            let lower = rho.floor()
+            let t = rho - lower
+            let r = lower.to_u64()
+            let mean = disc(line[x], ring, spans, reach, stride, [x, y, h], r)
+            if t > 0.0 {
+                let upper = disc(line[x], ring, spans, reach, stride, [x, y, h], r + 1)
+                for c in 0..4 { mean[c] += t * (upper[c] - mean[c]) }
+            }
+            out[y * w + x] = if mean[3] < alpha_floor {
+                [0.0, 0.0, 0.0, 0.0]
+            } else {
+                doctored.sampling_gaussian.narrow(mean)
+            }
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// The mean over the disc of radius `r` at column `place[0]` of row `place[1]` of `place[2]`, whose
+/// own straight sample is `centre`.
+fn disc(
+    centre: [f32; 4],
+    ring: [[f64; 5]],
+    spans: [u32],
+    reach: u64,
+    stride: u64,
+    place: [u64; 3],
+    r: u64,
+) -> [f64; 4] {
+    let own = doctored.sampling_gaussian.widen(doctored.filter_kernels.premultiplied(centre))
+    if r == 0 { return own }
+    let rows = 2 * reach + 1
+    let acc: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for row in reach - r..=reach + r {
+        let source = std.num.min(std.u64.saturating_sub(place[1] + row, reach), place[2] - 1)
+        let hw = spans[r * rows + row].to_u64()
+        let at = (source % rows) * stride + place[0] + reach
+        let low = ring[at - hw]
+        let high = ring[at + hw + 1]
+        for c in 0..5 { acc[c] += high[c] - low[c] }
+    }
+    if acc[4] < HELD_WEIGHT_FLOOR { return own }
+    [acc[0] / acc[4], acc[1] / acc[4], acc[2] / acc[4], acc[3] / acc[4]]
+}
+
+/// For `core/src/sampling_disc.rs`. `weight` is 0 Even, 1 Highlight (`brightness`, `threshold`) or
+/// 2 Held; `contexts` are the hosts of the pixels, the radii and the held weights. Answers 1, or 2
+/// when cancelled; a trap answers 0.
+@export("drb_disc_plane")
+pub fn export_plane(
+    w: u64,
+    h: u64,
+    reach: u64,
+    weight: i32,
+    brightness: f64,
+    threshold: f64,
+    alpha_floor: f64,
+    mut spans: [u32],
+    mut ring: [[f64; 5]],
+    mut out: [[f32; 4]],
+    contexts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    assert weight >= 0 && weight < 3
+    let of: DiscWeight = if weight == 0 {
+        .Even
+    } else if weight == 1 {
+        .Highlight { brightness, threshold }
+    } else {
+        .Held
+    }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        disc_plane(
+            w,
+            h,
+            reach,
+            of,
+            alpha_floor,
+            mut spans,
+            mut ring,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(contexts[0], start, mut row)? },
+            { start, mut row => doctored.source.values(contexts[1], start, mut row)? },
+            { start, mut row => doctored.source.values(contexts[2], start, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

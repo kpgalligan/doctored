@@ -21,10 +21,15 @@
 //! their box centres on the kernel's grid; its body is `box_reduced_rows` (row
 //! runs covering `[0, w)`, `box_reduced_rgba`'s contract) and `box_reduced` the one-run-per-row
 //! wrapper, its bytes pinned by SHA-256 against the pre-split pass.
+//!
+//! The box mean is Blood's (`blood/thumbnail_reduce.blood`), which takes a row at a time as bytes.
+//! [`gray_resized`] is the `image` crate's.
 
 use image::imageops::{self, FilterType};
 use image::{GrayImage, RgbaImage};
 
+use crate::blood;
+use crate::blood_host::{Hosted, Runs};
 use crate::doc_plane::gray_image;
 use crate::job_control::JobContext;
 use crate::precision_image::reserved_vec;
@@ -36,16 +41,10 @@ use crate::precision_image::reserved_vec;
 /// edge; `n / m >= 2`, so it never reaches a third box). The ONE statement
 /// of the equal-area split, read by [`box_reduced`] and
 /// `layer_thumbnail::box_reduced_rgba`.
-pub(crate) fn area_split(s: u32, n: u32, m: u32) -> (usize, f64, f64) {
-    let (s, n, m) = (u64::from(s), u64::from(n), u64::from(m));
-    let b = s * m / n;
-    let edge = (b + 1) * n;
-    if (s + 1) * m <= edge {
-        (b as usize, 1.0, 0.0)
-    } else {
-        let inside = (edge - s * m) as f64 / m as f64;
-        (b as usize, inside, 1.0 - inside)
-    }
+pub fn area_split(s: u32, n: u32, m: u32) -> (usize, f64, f64) {
+    let (mut index, mut inside, mut spill) = (0, 0.0, 0.0);
+    blood::area_split(s, n, m, &mut index, &mut inside, &mut spill);
+    (index, inside, spill)
 }
 
 /// `plane` reduced by about the whole-number factor `k` in both axes, each
@@ -146,64 +145,21 @@ pub(crate) fn box_reduced_rows<'a, T: Copy + 'a, R: Iterator<Item = (u32, &'a [T
     }
     let (sw, sh) = (w / k, h / k);
     let mut out = reserved_vec((sw as usize) * (sh as usize))?;
-    // The current band's accumulators and the next band's (which a row
-    // straddling the band edge already feeds), area-weighted, f64 because
-    // one box may cover most of the plane.
-    let mut current: Vec<f64> = reserved_vec(sw as usize)?;
-    current.resize(sw as usize, 0.0);
-    let mut next: Vec<f64> = reserved_vec(sw as usize)?;
-    next.resize(sw as usize, 0.0);
-    let area = f64::from(w) * f64::from(h) / (f64::from(sw) * f64::from(sh));
-    let emit = |sums: &mut Vec<f64>, out: &mut Vec<u8>| {
-        for acc in sums.iter_mut() {
-            out.push((*acc / area).round().clamp(0.0, 255.0) as u8);
-            *acc = 0.0;
-        }
-    };
-    let mut band = 0usize;
-    for y in 0..h {
-        job.check()?;
-        let (by, row_in, row_out) = area_split(y, h, sh);
-        while band < by {
-            emit(&mut current, &mut out);
-            std::mem::swap(&mut current, &mut next);
-            band += 1;
-        }
-        for (x0, run) in row(y) {
-            let mut x = x0;
-            let mut rest = run;
-            while !rest.is_empty() {
-                let (bx, col_in, col_out) = area_split(x, w, sw);
-                if col_out == 0.0 {
-                    // Every whole sample of box `bx` from `x` to its edge
-                    // (or the run's end), as one integer slice sum.
-                    let end = (u64::from(bx as u32 + 1) * u64::from(w) / u64::from(sw)) as u32;
-                    let take = ((end - x) as usize).min(rest.len()).max(1);
-                    let (cell, tail) = rest.split_at(take);
-                    let sum: u64 = cell.iter().map(|&v| u64::from(value(v))).sum();
-                    let sum = sum as f64;
-                    current[bx] += sum * row_in;
-                    if row_out > 0.0 {
-                        next[bx] += sum * row_out;
-                    }
-                    x += take as u32;
-                    rest = tail;
-                } else {
-                    // The one sample straddling the edge, shared by area.
-                    let v = f64::from(value(rest[0]));
-                    current[bx] += v * row_in * col_in;
-                    current[bx + 1] += v * row_in * col_out;
-                    if row_out > 0.0 {
-                        next[bx] += v * row_out * col_in;
-                        next[bx + 1] += v * row_out * col_out;
-                    }
-                    x += 1;
-                    rest = &rest[1..];
-                }
+    out.resize((sw as usize) * (sh as usize), 0);
+    let runs = |y: u32, values: &mut [u8], ends: &mut [u32]| {
+        let mut count = 0;
+        for (x, run) in row(y).filter(|(_, run)| !run.is_empty()) {
+            for (value_at, &v) in values[x as usize..].iter_mut().zip(run) {
+                *value_at = value(v);
             }
+            ends[count] = x + run.len() as u32;
+            count += 1;
         }
-    }
-    emit(&mut current, &mut out);
+        count
+    };
+    let host = Hosted::<Runs>::new(&runs);
+    let answer = blood::box_reduced(w, h, k, &mut out, host.context(), blood::host(&job));
+    host.settle(answer)?;
     Ok(Some((out, sw, sh)))
 }
 

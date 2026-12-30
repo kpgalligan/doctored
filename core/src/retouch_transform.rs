@@ -36,7 +36,7 @@ pub(crate) fn transform<T: Unorm>(
         dimensions,
         matrix,
         [T::default(); 4],
-        |acc, p, w| sampling::accumulate_unorm(acc, &p, w),
+        sampling::Stored,
         sampling::straight_unorm,
         job,
     )
@@ -60,7 +60,7 @@ pub(crate) fn transform_extended(
         dimensions,
         matrix,
         [0.0; 4],
-        |acc, p, w| sampling::accumulate_extended(acc, &p, w),
+        sampling::Extended,
         |acc| sampling::straight_extended(acc, &range),
         job,
     )
@@ -108,9 +108,9 @@ pub(crate) fn tap_rect(
     }
     let map = source_map(matrix);
     let at = |i: i64, j: i64| {
-        let (nu, nv, _) = map.row_start(j as u32);
+        let [nu, nv, _] = map.row_start(j as u32);
         let i = i as f64;
-        (nu + map.step.0 * i, nv + map.step.1 * i)
+        (nu + map.step[0] * i, nv + map.step[1] * i)
     };
     let (mut umin, mut umax, mut vmin, mut vmax) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
     for (i, j) in [(x0, y0), (x1 - 1, y0), (x0, y1 - 1), (x1 - 1, y1 - 1)] {
@@ -168,7 +168,7 @@ pub(crate) fn transform_rect<T: Unorm>(
         matrix,
         frame,
         [T::default(); 4],
-        |acc, p, w| sampling::accumulate_unorm(acc, &p, w),
+        sampling::Stored,
         sampling::straight_unorm,
         job,
     )
@@ -192,7 +192,7 @@ pub(crate) fn transform_rect_extended(
         matrix,
         frame,
         [0.0; 4],
-        |acc, p, w| sampling::accumulate_extended(acc, &p, w),
+        sampling::Extended,
         |acc| sampling::straight_extended(acc, &range),
         job,
     )
@@ -215,7 +215,7 @@ fn resampled_rect<P: Copy>(
     matrix: &[f64; 6],
     (x0, y0, x1, y1): CanvasRect,
     blank: P,
-    accumulate: impl Fn(&mut [f32; 4], P, f32),
+    accumulate: impl sampling::Accumulate<P, 4>,
     finish: impl Fn([f32; 4]) -> P,
     job: JobContext<'_>,
 ) -> Result<Vec<P>, String> {
@@ -273,7 +273,7 @@ fn resampled<P: Copy>(
     dimensions: (u32, u32),
     matrix: &[f64; 6],
     blank: P,
-    accumulate: impl Fn(&mut [f32; 4], P, f32),
+    accumulate: impl sampling::Accumulate<P, 4>,
     finish: impl Fn([f32; 4]) -> P,
     job: JobContext<'_>,
 ) -> Result<Vec<P>, String> {

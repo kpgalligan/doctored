@@ -6,7 +6,7 @@
 //! The rule is the projection's: only what enters the accumulator is
 //! decoded. Each tap's stored RGB is decoded through the document's transfer
 //! ([`LinearCodes::linear`]) and accumulated premultiplied by its coverage
-//! through the existing extended adapter (`sampling::accumulate_extended`,
+//! through the existing extended adapter (`sampling::Extended`,
 //! the master; `accumulate_extended_f64` in the warp's binary64 walk), so no
 //! tap arithmetic is new. The finish unpremultiplies and clamps to [0, 1]
 //! through `sampling::straight_extended` with the unit range — a code-domain
@@ -28,13 +28,14 @@
 //! accumulated, and the clamped, unpremultiplied result is encoded once,
 //! to the value the storage's own single quantize turns into the encoder's
 //! code.
+//!
+//! The accumulation and the finish are Blood's (`sampling`'s, and `blood/sampling_linear.blood`); the
+//! decode before and the encode after them are the document's transfer tables, called here.
 
 use image::imageops::FilterType;
 use image::{Rgba, RgbaImage};
 
-use crate::sampling::{
-    accumulate_extended, resize_into, straight_extended, ColorRange, Kernel, Unorm,
-};
+use crate::sampling::{resize_into, Accumulate, Extended, Kernel, Stored, Unorm};
 
 /// The decode and encode a linear-light resample runs through: a document's
 /// transfer tables at its storage depth (`ByteTransfer` for `u8`,
@@ -58,30 +59,37 @@ pub(crate) trait LinearUnit {
     fn encoded(&self, linear: [f32; 3]) -> [f32; 3];
 }
 
-/// The bounds a linear-light finish clamps to: the storage's own [0, 1].
-const UNIT: ColorRange = ColorRange {
-    min: [0.0; 3],
-    max: [1.0; 3],
-};
-
 /// One stored pixel as straight linear RGB with unit alpha.
 fn linear_sample<T: Unorm>(px: [T; 4], codes: &(impl LinearCodes<T> + ?Sized)) -> [f32; 4] {
     let rgb = codes.linear([px[0], px[1], px[2]]);
     [rgb[0], rgb[1], rgb[2], px[3].raw() / T::MAX]
 }
 
-/// Adds one stored pixel, decoded, to a premultiplied linear accumulator
-/// (`acc` in unit scale, alpha included).
-pub(crate) fn accumulate_linear<T: Unorm>(
-    acc: &mut [f32; 4],
-    px: [T; 4],
-    weight: f32,
-    codes: &(impl LinearCodes<T> + ?Sized),
-) {
-    accumulate_extended(acc, &linear_sample(px, codes), weight);
+/// The taps of a linear-light walk: each stored pixel, decoded, joins a premultiplied linear
+/// accumulator (unit scale, alpha included).
+pub(crate) struct Linear<'a, L: ?Sized>(pub(crate) &'a L);
+
+impl<T: Unorm, L: LinearCodes<T> + ?Sized> Accumulate<[T; 4], 4> for Linear<'_, L> {
+    fn taps(&self, samples: &[[T; 4]], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        let decoded: Vec<_> = samples.iter().map(|&p| linear_sample(p, self.0)).collect();
+        Extended.taps(&decoded, ends, weights, acc);
+    }
 }
 
-/// [`accumulate_linear`] in the binary64 accumulator `warp_into` hands its
+/// The taps of a walk over a document's stored pixels: linear light under its transfer, the codes
+/// themselves without one.
+pub(crate) struct Codes<'a, L: ?Sized>(pub(crate) Option<&'a L>);
+
+impl<T: Unorm, L: LinearCodes<T> + ?Sized> Accumulate<[T; 4], 4> for Codes<'_, L> {
+    fn taps(&self, samples: &[[T; 4]], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        match self.0 {
+            None => Stored.taps(samples, ends, weights, acc),
+            Some(codes) => Linear(codes).taps(samples, ends, weights, acc),
+        }
+    }
+}
+
+/// [`Linear`]'s tap in the binary64 accumulator `warp_into` hands its
 /// adapters (`precision_warp::accumulate_extended_f64`, the master).
 pub(crate) fn accumulate_linear_f64<T: Unorm>(
     acc: &mut [f64; 4],
@@ -97,12 +105,12 @@ pub(crate) fn straight_linear<T: Unorm>(
     acc: [f32; 4],
     codes: &(impl LinearCodes<T> + ?Sized),
 ) -> [T; 4] {
-    let straight = straight_extended(acc, &UNIT);
-    let alpha = T::quantize(straight[3] * T::MAX);
+    let mut linear = [0.0; 3];
+    let alpha = T::straight_linear(&acc, &mut linear);
     if alpha == T::default() {
         return [T::default(); 4];
     }
-    let rgb = codes.codes([straight[0], straight[1], straight[2]]);
+    let rgb = codes.codes(linear);
     [rgb[0], rgb[1], rgb[2], alpha]
 }
 
@@ -149,7 +157,7 @@ pub(crate) fn resize(
             src.get_pixel(i as u32 % src.width(), i as u32 / src.width())
                 .0
         },
-        |acc, sample, weight| accumulate_linear(acc, sample, weight, codes),
+        Linear(codes),
         |acc| straight_linear(acc, codes),
         |i, sample| out.put_pixel(i as u32 % w, i as u32 / w, Rgba(sample)),
         false,

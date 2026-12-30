@@ -32,22 +32,56 @@
 //! `new` and `box_sum` are the `window` forms at `(r, r)`, bit for bit.
 //! [`box_pair`] is that two-pass box, shared by the inner glow's law and the
 //! Smooth bevels' (`style_bevel_smooth`, #2).
+//!
+//! The sums are Blood's (`blood/sampling_box.blood`); the rings are allocated here.
+use crate::blood;
+use crate::blood_host::{Hosted, Values};
 use crate::job_control::JobContext;
 use crate::precision_image::reserved_vec;
 
-/// A streamed clamped-edge box sum over a `w × h` scalar field, reading
-/// `before` samples behind and `after` ahead on each axis (`r`, `r` for the
-/// symmetric box of radius `r`).
-pub(crate) struct BoxRows {
+/// Where a stream stands, as Blood keeps it.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Rows {
     w: usize,
     h: usize,
     before: usize,
     after: usize,
     slots: usize,
-    ring: Vec<f64>,
-    column: Vec<f64>,
     pushed: usize,
     emitted: usize,
+}
+
+/// A stream's answer as a result: Blood's `Refused` past the statuses every kernel has.
+fn checked(answer: i32) -> Result<(), String> {
+    match answer {
+        3 => Err("box sum received more rows than its plane holds".into()),
+        4 => Err("box sum row pushed before the row it replaces was emitted".into()),
+        5 => Err("box sum row emitted before its input rows".into()),
+        _ => blood::finished(answer),
+    }
+}
+
+fn zeros(len: usize) -> Result<Vec<f64>, String> {
+    let mut out: Vec<f64> = reserved_vec(len)?;
+    out.resize(len, 0.0);
+    Ok(out)
+}
+
+/// [`checked`] of a kernel that read through `host`.
+fn settled(host: Hosted<Values>, answer: i32) -> Result<(), String> {
+    checked(host.settle(answer)?)
+}
+
+/// A streamed clamped-edge box sum over a `w × h` scalar field, reading
+/// `before` samples behind and `after` ahead on each axis (`r`, `r` for the
+/// symmetric box of radius `r`).
+pub(crate) struct BoxRows {
+    rows: Rows,
+    ring: Vec<f64>,
+    column: Vec<f64>,
+    /// The input row being pushed.
+    line: Vec<f64>,
 }
 
 impl BoxRows {
@@ -62,28 +96,22 @@ impl BoxRows {
         if w == 0 || h == 0 {
             return Err("box sum needs a non-empty plane".into());
         }
-        let slots = before.saturating_add(after).saturating_add(2).min(h);
-        let len = slots
+        let mut rows = Rows::default();
+        blood::box_window(w, h, before, after, &mut rows);
+        let len = rows
+            .slots
             .checked_mul(w)
             .ok_or("could not allocate precision output")?;
-        let mut ring: Vec<f64> = reserved_vec(len)?;
-        ring.resize(len, 0.0);
-        let mut column: Vec<f64> = reserved_vec(w)?;
-        column.resize(w, 0.0);
         Ok(Self {
-            w,
-            h,
-            before,
-            after,
-            slots,
-            ring,
-            column,
-            pushed: 0,
-            emitted: 0,
+            rows,
+            ring: zeros(len)?,
+            column: zeros(w)?,
+            line: zeros(w)?,
         })
     }
 
-    /// What `new` allocates: `(min(2r+2, h) + 1)·w·8`, saturating.
+    /// What `new` allocates: `(min(2r+2, h) + 1)·w·8`, saturating. The row being pushed, `w·8` more,
+    /// is the plans' bookkeeping.
     pub(crate) fn bytes(w: u64, h: u64, r: u64) -> u64 {
         r.saturating_mul(2)
             .saturating_add(2)
@@ -96,16 +124,9 @@ impl BoxRows {
     /// Whether the next output row can be emitted: every input row it reads
     /// (through `min(y + after, h − 1)`) is in.
     pub(crate) fn ready(&self) -> bool {
-        self.emitted < self.h && self.pushed > (self.emitted + self.after).min(self.h - 1)
-    }
-
-    /// The lowest input row the next emission reads.
-    fn lowest_needed(&self) -> usize {
-        if self.emitted == 0 {
-            0
-        } else {
-            (self.emitted - 1).saturating_sub(self.before)
-        }
+        let mut out = false;
+        blood::box_ready(std::slice::from_ref(&self.rows), &mut out);
+        out
     }
 
     /// Horizontal sum of input row `pushed`; `read` takes the ABSOLUTE index
@@ -115,62 +136,30 @@ impl BoxRows {
         read: impl Fn(usize) -> f64,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        if self.pushed >= self.h {
-            return Err("box sum received more rows than its plane holds".into());
+        let row = self.rows.pushed * self.rows.w;
+        if self.rows.pushed < self.rows.h {
+            for (x, value) in self.line.iter_mut().enumerate() {
+                *value = read(row + x);
+            }
         }
-        if self.pushed >= self.slots
-            && self.emitted < self.h
-            && self.pushed - self.slots >= self.lowest_needed()
-        {
-            return Err("box sum row pushed before the row it replaces was emitted".into());
-        }
-        job.check()?;
-        let (w, wi) = (self.w, self.w as i64);
-        let (bi, ai) = (self.before as i64, self.after as i64);
-        let row = self.pushed * w;
-        let slot = (self.pushed % self.slots) * w;
-        let out = &mut self.ring[slot..slot + w];
-        let mut acc = 0.0;
-        for dx in -bi..=ai {
-            acc += read(row + dx.clamp(0, wi - 1) as usize);
-        }
-        out[0] = acc;
-        for (x, value) in out.iter_mut().enumerate().skip(1) {
-            job.every(x)?;
-            let xi = x as i64;
-            acc -= read(row + (xi - 1 - bi).clamp(0, wi - 1) as usize);
-            acc += read(row + (xi + ai).clamp(0, wi - 1) as usize);
-            *value = acc;
-        }
-        self.pushed += 1;
-        Ok(())
+        let host = blood::host(&job);
+        checked(blood::box_push(
+            &mut self.rows,
+            &self.line,
+            &mut self.ring,
+            host,
+        ))
     }
 
     /// Output row `emitted`: the running column, valid until the next call.
     pub(crate) fn emit(&mut self, job: JobContext<'_>) -> Result<&[f64], String> {
-        if !self.ready() {
-            return Err("box sum row emitted before its input rows".into());
-        }
-        job.check()?;
-        let (w, hi) = (self.w, self.h as i64);
-        let (bi, ai) = (self.before as i64, self.after as i64);
-        let slot = |row: usize| (row % self.slots) * w;
-        let y = self.emitted;
-        if y == 0 {
-            for dy in -bi..=ai {
-                let at = slot(dy.clamp(0, hi - 1) as usize);
-                for (x, value) in self.column.iter_mut().enumerate() {
-                    *value += self.ring[at + x];
-                }
-            }
-        } else {
-            let drop = slot((y as i64 - 1 - bi).clamp(0, hi - 1) as usize);
-            let add = slot((y as i64 + ai).clamp(0, hi - 1) as usize);
-            for (x, value) in self.column.iter_mut().enumerate() {
-                *value += self.ring[add + x] - self.ring[drop + x];
-            }
-        }
-        self.emitted += 1;
+        let host = blood::host(&job);
+        checked(blood::box_emit(
+            &mut self.rows,
+            &self.ring,
+            &mut self.column,
+            host,
+        ))?;
         Ok(&self.column)
     }
 }
@@ -196,34 +185,29 @@ pub(crate) fn box_sum_window(
     after: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<f64>, String> {
-    window_rows(read, w, h, before, after, job, false)
+    let mut rows = BoxRows::window(w, h, before, after)?;
+    let mut out = zeros(w * h)?;
+    let field = field(read);
+    let host = Hosted::<Values>::new(&field);
+    let answer = blood::box_sum(
+        std::slice::from_ref(&rows.rows),
+        &mut rows.ring,
+        &mut rows.column,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    settled(host, answer)?;
+    Ok(out)
 }
 
-/// [`box_sum_window`]'s loop; with `report`, each emitted row also reports
-/// `rows / h` on `job`'s range at stage 6 ([`box_pair`]'s passes).
-fn window_rows(
-    read: impl Fn(usize) -> f64,
-    w: usize,
-    h: usize,
-    before: usize,
-    after: usize,
-    job: JobContext<'_>,
-    report: bool,
-) -> Result<Vec<f64>, String> {
-    let mut rows = BoxRows::window(w, h, before, after)?;
-    let mut out: Vec<f64> = reserved_vec(w * h)?;
-    let mut emitted = 0usize;
-    for _ in 0..h {
-        rows.push(&read, job)?;
-        while rows.ready() {
-            out.extend_from_slice(rows.emit(job)?);
-            emitted += 1;
-            if report {
-                job.report(emitted as f64 / h as f64, 6)?;
-            }
+/// `read` a row at a time.
+fn field(read: impl Fn(usize) -> f64) -> impl Fn(usize, &mut [f64]) {
+    move |start, out| {
+        for (i, value) in out.iter_mut().enumerate() {
+            *value = read(start + i);
         }
     }
-    Ok(out)
 }
 
 /// Two passes of a `width`-wide box over `read(i)` (`i` the absolute index
@@ -243,18 +227,25 @@ pub(crate) fn box_pair(
     width: u32,
     job: JobContext<'_>,
 ) -> Result<Vec<f64>, String> {
-    let half = (width / 2) as usize;
-    let (first, second) = if width % 2 == 1 {
-        ((half, half), (half, half))
-    } else {
-        ((half, half - 1), (half - 1, half))
-    };
-    let area = f64::from(width) * f64::from(width);
-    let (a, b) = (job.range(0.0, 0.5), job.range(0.5, 1.0));
-    let mut pass = window_rows(read, w, h, first.0, first.1, a, true)?;
-    pass.iter_mut().for_each(|v| *v /= area);
-    job.check()?;
-    let mut out = window_rows(|i| pass[i], w, h, second.0, second.1, b, true)?;
-    out.iter_mut().for_each(|v| *v /= area);
+    if w == 0 || h == 0 {
+        return Err("box sum needs a non-empty plane".into());
+    }
+    let mut ring = zeros((width as usize + 1).min(h) * w)?;
+    let mut column = zeros(w)?;
+    let (mut pass, mut out) = (zeros(w * h)?, zeros(w * h)?);
+    let field = field(read);
+    let host = Hosted::<Values>::new(&field);
+    let answer = blood::box_pair(
+        w,
+        h,
+        width,
+        &mut ring,
+        &mut column,
+        &mut pass,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    settled(host, answer)?;
     Ok(out)
 }

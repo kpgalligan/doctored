@@ -63,7 +63,7 @@ use crate::sampling::{map_into, Kernel, Unorm};
 use crate::sampling_linear::LinearUnit;
 use image::RgbaImage;
 use serde_json::{Map, Value};
-use std::cell::Cell;
+use std::cell::RefCell;
 
 /// The most nodes a field keeps along its longer side. 2048 is the workspace
 /// proxy's longest side too, so a proxy pixel never falls between two nodes of
@@ -760,9 +760,9 @@ impl LiquifyField {
         // nobody can see (`ops_spatial::box_plane`'s floor). A float layer's
         // floor is 2^-24 (`SampleRange::alpha_floor`).
         let floor = range.alpha_floor();
-        // Set by the map for the pixel being walked and read by the write
-        // that follows it: `map_into` calls them in that order, pixel by pixel.
-        let untouched = Cell::new(false);
+        // Set by the map for each pixel of a row's batch and read by the writes
+        // that follow it: `map_into` calls them in that order, never across a row.
+        let untouched = RefCell::new(vec![false; rw as usize]);
         map_into(
             source,
             (rw, rh),
@@ -770,8 +770,9 @@ impl LiquifyField {
             |x, y, _| {
                 let centre = [f64::from(rx) + x, f64::from(ry) + y];
                 let d = self.displacement_at([centre[0] * scale[0], centre[1] * scale[1]]);
-                untouched.set(d == [0.0; 2]);
-                if untouched.get() {
+                let still = d == [0.0; 2];
+                untouched.borrow_mut()[x as usize] = still;
+                if still {
                     return Ok(centre);
                 }
                 // Clamped to the pixel centres, so a point beyond the picture
@@ -808,8 +809,8 @@ impl LiquifyField {
                 [rgb[0], rgb[1], rgb[2], (acc[3] / acc[4]).min(1.0) as f32]
             },
             |i, value| {
-                out[i] = if untouched.get() {
-                    let (x, y) = (i % rw as usize, i / rw as usize);
+                let (x, y) = (i % rw as usize, i / rw as usize);
+                out[i] = if untouched.borrow()[x] {
                     read((ry as usize + y) * sw as usize + rx as usize + x)
                 } else {
                     value

@@ -1,0 +1,59 @@
+// The gray a swatch becomes on ONE colour channel of a layer, ported from `core/src/plane_swatch.rs`,
+// whose module doc has the rule at each depth and what measured it.
+namespace doctored.plane_swatch
+
+/// The code Fill and Stroke write into one colour channel of an 8-bit layer:
+/// `⌊(30 r + 59 g + 11 b + 50) / 100⌋` over the swatch's 8-bit codes, the
+/// 30/59/11 luma rounded half up in whole numbers (a tie is unmeasured).
+pub fn plane_ink_u8(swatch: [u8; 3]) -> u8 {
+    let w = doctored.blend.LUM100
+    let sum = w[0] * swatch[0].to_u32() + w[1] * swatch[1].to_u32() + w[2] * swatch[2].to_u32()
+    ((sum + 50) / 100).to_u8()
+}
+
+/// The sample Fill and Stroke write into one colour channel of a 16-bit
+/// layer: `plane_fill_value` of the swatch's unit components, unrounded
+/// until the one quantization to a 16-bit code.
+pub fn plane_ink_u16(rgb: [f64; 3]) -> u16 {
+    let value = plane_fill_value([rgb[0].to_f32(), rgb[1].to_f32(), rgb[2].to_f32()]).to_f64()
+    (std.f64.clamp(value, 0.0, 1.0) * 65535.0).round().to_u16()
+}
+
+/// The vacated value of a Red, Green or Blue channel, in the document's unit
+/// range (0…1): `plane_ink_u8` of the background swatch's 8-bit codes, over
+/// 255. The same at 8, 16 and 32 bits.
+pub fn color_plane_hole(swatch: [u8; 3]) -> f32 { plane_ink_u8(swatch).to_f32() / 255.0 }
+
+/// The value Fill and Stroke write into ONE colour channel of a 32-bit float
+/// layer: `0.30 r + 0.59 g + 0.11 b` over the ink's components,
+/// unquantized and unconverted — `blend.lum`.
+/// `rgb` is the swatch's document-encoded components, or linear light for an
+/// above-white foreground.
+pub fn plane_fill_value(rgb: [f32; 3]) -> f32 { doctored.blend.lum(rgb) }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/plane_swatch.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_plane_ink_u8")
+pub fn export_ink_u8(swatch: [u8], mut out: u8) -> i32 {
+    out = plane_ink_u8([swatch[0], swatch[1], swatch[2]])
+    1
+}
+
+@export("drb_plane_ink_u16")
+pub fn export_ink_u16(rgb: [f64], mut out: u16) -> i32 {
+    out = plane_ink_u16([rgb[0], rgb[1], rgb[2]])
+    1
+}
+
+@export("drb_color_plane_hole")
+pub fn export_hole(swatch: [u8], mut out: f32) -> i32 {
+    out = color_plane_hole([swatch[0], swatch[1], swatch[2]])
+    1
+}
+
+@export("drb_plane_fill_value")
+pub fn export_fill_value(rgb: [f32], mut out: f32) -> i32 {
+    out = plane_fill_value(doctored.blend.triple(rgb))
+    1
+}

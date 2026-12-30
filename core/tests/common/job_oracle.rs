@@ -25,14 +25,35 @@ impl Job {
     }
 }
 
+/// A job and the part of its length reports land in.
 #[derive(Clone, Copy)]
-pub struct JobContext<'a>(pub &'a Job);
+pub struct JobContext<'a> {
+    job: &'a Job,
+    start: f64,
+    end: f64,
+}
 
-impl JobContext<'_> {
+impl<'a> JobContext<'a> {
+    pub fn new(job: &'a Job) -> Self {
+        JobContext {
+            job,
+            start: 0.0,
+            end: 1.0,
+        }
+    }
+
+    pub fn range(self, start: f64, end: f64) -> Self {
+        JobContext {
+            job: self.job,
+            start: self.start + (self.end - self.start) * start,
+            end: self.start + (self.end - self.start) * end,
+        }
+    }
+
     pub fn check(self) -> Result<(), String> {
-        let seen = self.0.seen.get() + 1;
-        self.0.seen.set(seen);
-        if self.0.refuse_at != 0 && seen >= self.0.refuse_at {
+        let seen = self.job.seen.get() + 1;
+        self.job.seen.set(seen);
+        if self.job.refuse_at != 0 && seen >= self.job.refuse_at {
             return Err("operation cancelled".into());
         }
         Ok(())
@@ -47,11 +68,12 @@ impl JobContext<'_> {
 
     pub fn report(self, fraction: f64, stage: u32) -> Result<(), String> {
         self.check()?;
-        let mut reports = self.0.reports.borrow_mut();
+        let mut reports = self.job.reports.borrow_mut();
+        let fraction = self.start + (self.end - self.start) * fraction;
         let progress = f64::from((fraction.clamp(0.0, 1.0) * 1_000_000.0) as u32) / 1_000_000.0;
         let last = reports.last().map_or(0.0, |r| r.progress);
         reports.push(Report {
-            checkpoints: self.0.seen.get(),
+            checkpoints: self.job.seen.get(),
             progress: progress.max(last),
             stage,
         });

@@ -16,7 +16,13 @@
 //! negative lobe's ringing never leaves it. That clamp is a REPAIR, the one
 //! exception to 11F's "edit output refuses, never repairs" rule; it is named
 //! in `float_document`'s module doc.
+//!
+//! The arithmetic is Blood's (`blood/sampling.blood`): the accumulators and their finish, the kernels,
+//! the resize weights and the fields' resize. What stays here is the traits the callers' sample
+//! types go by, and the byte resize and blur around the `image` crate's kernels.
 
+use crate::blood;
+use crate::blood_host::Pixels;
 use crate::job_control::JobContext;
 use image::imageops::{self, FilterType};
 use image::{GenericImageView, Rgba, RgbaImage};
@@ -31,6 +37,11 @@ pub(crate) trait Unorm: Copy + Default + PartialEq {
     const MAX: f32;
     fn raw(self) -> f32;
     fn quantize(value: f32) -> Self;
+    /// Blood's `accumulate_taps` and `straight` of this sample type, over flat planes.
+    fn accumulate(samples: &[Self], ends: &[usize], weights: &[f32], acc: &mut [f32]);
+    fn straight(acc: &[f32], out: &mut [Self]);
+    /// `sampling_linear`'s finish: the colour in linear light, and the alpha as a code.
+    fn straight_linear(acc: &[f32; 4], linear: &mut [f32; 3]) -> Self;
 }
 impl Unorm for u8 {
     const MAX: f32 = 255.0;
@@ -40,6 +51,17 @@ impl Unorm for u8 {
     fn quantize(value: f32) -> Self {
         quantize_coverage(value)
     }
+    fn accumulate(samples: &[Self], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        blood::accumulate_u8(samples, ends, weights, acc);
+    }
+    fn straight(acc: &[f32], out: &mut [Self]) {
+        blood::straight_u8(acc, out);
+    }
+    fn straight_linear(acc: &[f32; 4], linear: &mut [f32; 3]) -> Self {
+        let mut alpha = 0;
+        blood::straight_linear_u8(acc, linear, &mut alpha);
+        alpha
+    }
 }
 impl Unorm for u16 {
     const MAX: f32 = 65535.0;
@@ -47,7 +69,20 @@ impl Unorm for u16 {
         f32::from(self)
     }
     fn quantize(value: f32) -> Self {
-        value.clamp(0.0, 65535.0).round() as u16
+        let mut out = 0;
+        blood::quantize_u16(value, &mut out);
+        out
+    }
+    fn accumulate(samples: &[Self], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        blood::accumulate_u16(samples, ends, weights, acc);
+    }
+    fn straight(acc: &[f32], out: &mut [Self]) {
+        blood::straight_u16(acc, out);
+    }
+    fn straight_linear(acc: &[f32; 4], linear: &mut [f32; 3]) -> Self {
+        let mut alpha = 0;
+        blood::straight_linear_u16(acc, linear, &mut alpha);
+        alpha
     }
 }
 
@@ -56,7 +91,9 @@ pub(crate) const MAX_TAPS: usize = 6;
 
 /// Quantizes alpha/coverage identically for RGBA and single-channel masks.
 pub(crate) fn quantize_coverage(acc: f32) -> u8 {
-    acc.clamp(0.0, 255.0).round() as u8
+    let mut out = 0;
+    blood::quantize_u8(acc, &mut out);
+    out
 }
 
 /// Adds a weighted straight pixel in premultiplied space. The multiplication
@@ -66,24 +103,47 @@ pub(crate) fn accumulate(acc: &mut [f32; 4], src: &[u8], weight: f32) {
 }
 
 pub(crate) fn accumulate_unorm<T: Unorm>(acc: &mut [f32; 4], src: &[T], weight: f32) {
-    accumulate_planes::<T, 4>(acc, src, weight);
+    T::accumulate(&src[..4], &[1], &[weight], acc);
 }
 
-/// [`accumulate_unorm`] over any number of planes, alpha LAST (`C − 1`):
-/// every colour plane is premultiplied by that alpha with the same
-/// operations in the same order, so C = 4 is RGBA's arithmetic bit for bit
-/// and C = 5 is a CMYK document's straight CMYKA16 ink (#1 phase 4b).
-pub(crate) fn accumulate_planes<T: Unorm, const C: usize>(
-    acc: &mut [f32; C],
-    src: &[T],
-    weight: f32,
-) {
-    let a = src[C - 1].raw();
-    let pm = weight * a * (1.0 / T::MAX);
-    for c in 0..C - 1 {
-        acc[c] += pm * src[c].raw();
+/// How a walk's taps join their pixel's accumulator. A closure adds one tap at a time; the
+/// implementations below hand Blood a whole batch.
+pub(crate) trait Accumulate<P, const C: usize> {
+    /// Adds the tapped `samples` to `acc`: accumulator `k`'s are `ends[k - 1]..ends[k]`.
+    fn taps(&self, samples: &[P], ends: &[usize], weights: &[f32], acc: &mut [f32]);
+}
+
+impl<P: Copy, F: Fn(&mut [f32; C], P, f32), const C: usize> Accumulate<P, C> for F {
+    fn taps(&self, samples: &[P], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        let mut from = 0;
+        for (acc, &end) in acc.as_chunks_mut::<C>().0.iter_mut().zip(ends) {
+            for (&sample, &weight) in samples[from..end].iter().zip(&weights[from..end]) {
+                self(acc, sample, weight);
+            }
+            from = end;
+        }
     }
-    acc[C - 1] += weight * a;
+}
+
+/// Straight stored samples, premultiplied by their alpha plane (the last, `C − 1`): C = 4 is RGBA
+/// and C = 5 a CMYK document's straight CMYKA16 ink (#1 phase 4b), the same operations in the same
+/// order.
+pub(crate) struct Stored;
+
+impl<T: Unorm, const C: usize> Accumulate<[T; C], C> for Stored {
+    fn taps(&self, samples: &[[T; C]], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        T::accumulate(samples.as_flattened(), ends, weights, acc);
+    }
+}
+
+/// The extended f32 twin of [`Stored`]: the same premultiplied
+/// accumulation over straight coverage in [0, 1], with no storage scale.
+pub(crate) struct Extended;
+
+impl Accumulate<[f32; 4], 4> for Extended {
+    fn taps(&self, samples: &[[f32; 4]], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        blood::accumulate_extended(samples, ends, weights, acc);
+    }
 }
 
 /// Returns straight RGBA8, dividing by RAW alpha before clamping. Dividing
@@ -101,35 +161,27 @@ pub(crate) fn straight_unorm<T: Unorm>(acc: [f32; 4]) -> [T; 4] {
 /// plane divides by the RAW accumulated alpha before clamping, as RGBA does
 /// (C = 4 is that arithmetic bit for bit; C = 5 is CMYKA16, #1 phase 4b).
 pub(crate) fn straight_planes<T: Unorm, const C: usize>(acc: [f32; C]) -> [T; C] {
-    let alpha = T::quantize(acc[C - 1]);
-    if alpha == T::default() {
-        return [T::default(); C];
-    }
-    let scale = T::MAX / acc[C - 1];
-    let mut out = [alpha; C];
-    for c in 0..C - 1 {
-        out[c] = T::quantize(acc[c] * scale);
-    }
+    let mut out = [T::default(); C];
+    T::straight(&acc, &mut out);
     out
 }
 
 /// Per-channel RGB bounds of a float layer's visible pixels (alpha > 0).
 /// Filtered float output is clamped into it so ringing never leaves the
 /// source's own range; see the module doc.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ColorRange {
     pub(crate) min: [f32; 3],
     pub(crate) max: [f32; 3],
 }
 
-/// The extended f32 twin of [`accumulate_unorm`]: the same premultiplied
-/// accumulation over straight coverage in [0, 1], with no storage scale.
-pub(crate) fn accumulate_extended(acc: &mut [f32; 4], src: &[f32; 4], weight: f32) {
-    let pm = weight * src[3];
-    for c in 0..3 {
-        acc[c] += pm * src[c];
-    }
-    acc[3] += weight * src[3];
+impl ColorRange {
+    /// 0 to 1 in every channel.
+    pub(crate) const UNIT: ColorRange = ColorRange {
+        min: [0.0; 3],
+        max: [1.0; 3],
+    };
 }
 
 /// D2: an extended f32 geometry output alpha below 2^-24 becomes fully
@@ -149,19 +201,14 @@ pub(crate) const EXTENDED_ALPHA_FLOOR: f32 = 1.0 / 16_777_216.0;
 /// to transparent; RGB is clamped to `range` rather than to a code range,
 /// and overshooting alpha is clamped to full coverage.
 pub(crate) fn straight_extended(acc: [f32; 4], range: &ColorRange) -> [f32; 4] {
-    if acc[3].is_nan() || acc[3] < EXTENDED_ALPHA_FLOOR {
-        return [0.0; 4];
-    }
-    [
-        (acc[0] / acc[3]).clamp(range.min[0], range.max[0]),
-        (acc[1] / acc[3]).clamp(range.min[1], range.max[1]),
-        (acc[2] / acc[3]).clamp(range.min[2], range.max[2]),
-        acc[3].min(1.0),
-    ]
+    let mut out = [0.0; 4];
+    blood::straight_extended(&acc, std::slice::from_ref(range), &mut out);
+    out
 }
 
 /// The shared separable interpolation kernels. Transforms normalize their
 /// full support; resize normalizes the source-clipped, scale-aware support.
+/// Blood knows each by its place here.
 #[derive(Clone, Copy)]
 pub(crate) enum Kernel {
     /// Triangle filter, 2x2 taps.
@@ -172,39 +219,6 @@ pub(crate) enum Kernel {
     Lanczos3,
     /// Gaussian resampling (not exposed by the transform FFI).
     Gaussian,
-}
-
-// Both arithmetic specializations expand the same polynomial/window formula.
-macro_rules! kernel_weight {
-    ($kind:expr, $t:expr, $pi:expr) => {{
-        let x = ($t).abs();
-        match $kind {
-            Kernel::Bilinear => (1.0 - x).max(0.0),
-            Kernel::Bicubic => {
-                // Catmull-Rom (Mitchell with B = 0, C = 0.5): interpolating,
-                // so an exact hit reproduces the source sample.
-                if x < 1.0 {
-                    ((1.5 * x - 2.5) * x) * x + 1.0
-                } else if x < 2.0 {
-                    ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0
-                } else {
-                    0.0
-                }
-            }
-            Kernel::Gaussian => (-2.0 * x * x).exp(),
-            Kernel::Lanczos3 => {
-                // sinc(x) * sinc(x/3), written to avoid 0/0 at the centre.
-                if x < 1e-6 {
-                    1.0
-                } else if x < 3.0 {
-                    let px = $pi * x;
-                    3.0 * px.sin() * (px / 3.0).sin() / (px * px)
-                } else {
-                    0.0
-                }
-            }
-        }
-    }};
 }
 
 impl Kernel {
@@ -221,90 +235,20 @@ impl Kernel {
         2 * self.radius() as usize
     }
 
-    pub(crate) fn weight(self, t: f32) -> f32 {
-        kernel_weight!(self, t, std::f32::consts::PI)
-    }
-    fn weight_precise(self, t: f64) -> f64 {
-        kernel_weight!(self, t, std::f64::consts::PI)
-    }
-
     /// Fills `out[..taps]` with the normalized tap weights for the continuous
     /// source coordinate `s` (pixel `k` covers `[k, k+1)`), returning the
     /// index of the first tap.
     pub(crate) fn weights(self, s: f64, out: &mut [f32; MAX_TAPS]) -> i64 {
-        self.normalized_weights(s, out, |distance| self.weight(distance as f32))
-    }
-    pub(crate) fn weights_precise(self, s: f64, out: &mut [f32; MAX_TAPS]) -> i64 {
-        let mut precise = [0.0_f64; MAX_TAPS];
-        let first =
-            self.normalized_weights(s, &mut precise, |distance| self.weight_precise(distance));
-        for (output, value) in out.iter_mut().zip(precise) {
-            *output = value as f32;
-        }
+        let mut first = 0;
+        blood::kernel_weights(self as i32, false, s, out, &mut first);
         first
     }
     /// Binary64 tap normalization for a retained warp's final resample.
     pub(crate) fn weights_f64(self, s: f64, out: &mut [f64; MAX_TAPS]) -> i64 {
-        self.normalized_weights(s, out, |distance| self.weight_precise(distance))
+        let mut first = 0;
+        blood::kernel_weights_f64(self as i32, s, out, &mut first);
+        first
     }
-    fn normalized_weights<N>(
-        self,
-        s: f64,
-        out: &mut [N; MAX_TAPS],
-        evaluate: impl Fn(f64) -> N,
-    ) -> i64
-    where
-        N: Copy + Default + PartialEq + From<u8> + std::ops::AddAssign + std::ops::DivAssign,
-    {
-        // Index space: integers are pixel CENTRES.
-        let p = s - 0.5;
-        let base = p.floor();
-        let lead = self.radius() - 1;
-        let mut sum = N::default();
-        for (t, w) in out.iter_mut().enumerate().take(self.taps()) {
-            *w = evaluate(p - (base + t as f64 - lead as f64));
-            sum += *w;
-        }
-        if sum != N::default() && sum != N::from(1) {
-            for w in out.iter_mut().take(self.taps()) {
-                *w /= sum;
-            }
-        }
-        // `as` saturates, so an absurd coordinate simply lands out of bounds.
-        (base as i64).saturating_sub(lead)
-    }
-}
-
-/// Source-clipped, normalized resize weights. Unlike transform taps the
-/// support widens on reduction to anti-alias details smaller than a pixel.
-/// Clipping before normalization preserves resize's established border rule.
-pub(super) fn resize_weights(
-    kernel: Kernel,
-    source: u32,
-    target: u32,
-    index: u32,
-    weights: &mut Vec<f32>,
-    job: crate::job_control::JobContext<'_>,
-) -> Result<u32, String> {
-    let ratio = source as f32 / target as f32;
-    let scale = ratio.max(1.0);
-    let center = (index as f32 + 0.5) * ratio;
-    let support = kernel.radius() as f32 * scale;
-    let first = ((center - support).floor() as i64).clamp(0, i64::from(source) - 1) as u32;
-    let end =
-        ((center + support).ceil() as i64).clamp(i64::from(first) + 1, i64::from(source)) as u32;
-    weights.clear();
-    let mut sum = 0.0;
-    for i in first..end {
-        job.every(i as usize)?;
-        let weight = kernel.weight((i as f32 - (center - 0.5)) / scale);
-        weights.push(weight);
-        sum += weight;
-    }
-    for weight in weights {
-        *weight /= sum;
-    }
-    Ok(first)
 }
 
 /// Resize independent floating-point fields using the same normalized triangle
@@ -318,21 +262,16 @@ pub(crate) fn resize_fields<const C: usize>(
     job: crate::job_control::JobContext<'_>,
 ) -> Result<Vec<[f32; C]>, String> {
     let mut out = vec![[0.0; C]; target_size.0 as usize * target_size.1 as usize];
-    resize_into(
-        source_size,
-        target_size,
-        Kernel::Bilinear,
-        |i| source[i],
-        |acc, sample, weight| {
-            for c in 0..C {
-                acc[c] += sample[c] * weight;
-            }
-        },
-        |sample| sample,
-        |i, sample| out[i] = sample,
-        false,
-        job,
-    )?;
+    let mut intermediate = vec![0.0; source_size.0 as usize * target_size.1 as usize * C];
+    let sizes = [source_size.0, source_size.1, target_size.0, target_size.1];
+    blood::finished(blood::resize_fields(
+        source.as_flattened(),
+        C,
+        &sizes,
+        &mut intermediate,
+        out.as_flattened_mut(),
+        blood::host(&job),
+    ))?;
     Ok(out)
 }
 
@@ -362,7 +301,7 @@ pub(crate) fn resize(src: &RgbaImage, w: u32, h: u32, filter: FilterType) -> Rgb
             src.get_pixel(i as u32 % src.width(), i as u32 / src.width())
                 .0
         },
-        |acc, sample, weight| accumulate(acc, &sample, weight),
+        Stored,
         straight,
         |i, sample| out.put_pixel(i as u32 % w, i as u32 / w, Rgba(sample)),
         false,
@@ -370,6 +309,20 @@ pub(crate) fn resize(src: &RgbaImage, w: u32, h: u32, filter: FilterType) -> Rgb
     )
     .expect("uncancellable resize");
     out
+}
+
+/// Straight RGBA8 as the unit-scale premultiplied pixels the byte Gaussians read.
+struct PremultipliedBytes<'a>(&'a [u8]);
+
+impl Pixels for PremultipliedBytes<'_> {
+    fn run(&self, start: usize, out: &mut [[f32; 4]]) {
+        blood::premultiply_bytes(&self.0[start * 4..(start + out.len()) * 4], out);
+    }
+    fn at(&self, at: &[usize], out: &mut [[f32; 4]]) {
+        for (p, &i) in out.iter_mut().zip(at) {
+            self.run(i, std::slice::from_mut(p));
+        }
+    }
 }
 
 /// Reads premultiplied float pixels of rows `top..top + rows` without
@@ -427,26 +380,18 @@ pub(crate) fn blur(src: &RgbaImage, sigma: f32, job: JobContext<'_>) -> Result<R
     if w == 0 || h == 0 {
         // Nothing to filter; the image crate answers the same empty image.
     } else if sigma >= crate::sampling_gaussian_fast::LEGACY_FAST_SIGMA {
-        let raw = src.as_raw();
-        let read = |i: usize| {
-            let mut acc = [0.0; 4];
-            accumulate(&mut acc, &raw[i * 4..i * 4 + 4], 1.0);
-            acc.map(|v| v / 255.0)
-        };
+        let read = PremultipliedBytes(src.as_raw());
         for start in (0..h).step_by(BAND_ROWS as usize) {
             let end = (start + BAND_ROWS).min(h);
-            let low = crate::sampling_gaussian_fast::band(
+            let low = crate::sampling_gaussian_fast::band_of(
                 (w, h),
                 f64::from(sigma),
                 start..end,
-                read,
+                &read,
                 job.range(f64::from(start) / total, f64::from(end) / total),
             )?;
             let base = start as usize * width * 4;
-            for (i, p) in low.iter().enumerate() {
-                out[base + i * 4..base + i * 4 + 4]
-                    .copy_from_slice(&straight(p.map(|v| v * 255.0)));
-            }
+            blood::straight_bytes(&low, &mut out[base..base + low.len() * 4]);
         }
     } else {
         let opaque = src.pixels().all(|p| p[3] == 255);
@@ -553,28 +498,20 @@ pub(crate) fn fitted_blur(
     let mut out: Vec<u8> = crate::precision_image::reserved_vec(src.as_raw().len())?;
     out.resize(src.as_raw().len(), 0);
     let total = f64::from(h.max(1));
-    let raw = src.as_raw();
-    let read = |i: usize| {
-        let mut acc = [0.0; 4];
-        accumulate(&mut acc, &raw[i * 4..i * 4 + 4], 1.0);
-        acc.map(|v| v / 255.0)
-    };
+    let read = PremultipliedBytes(src.as_raw());
     if w > 0 && h > 0 {
         for start in (0..h).step_by(BAND_ROWS as usize) {
             let end = (start + BAND_ROWS).min(h);
-            let low = filter::band(
+            let low = filter::band_of(
                 (w, h),
                 f64::from(radius),
                 start..end,
                 &crate::filter_kernels::SampleRange::Unit,
-                read,
+                &read,
                 job.range(f64::from(start) / total, f64::from(end) / total),
             )?;
             let base = start as usize * width * 4;
-            for (i, p) in low.iter().enumerate() {
-                out[base + i * 4..base + i * 4 + 4]
-                    .copy_from_slice(&straight(p.map(|v| v * 255.0)));
-            }
+            blood::straight_bytes(&low, &mut out[base..base + low.len() * 4]);
         }
     }
     RgbaImage::from_raw(w, h, out).ok_or_else(|| "invalid blurred image dimensions".into())

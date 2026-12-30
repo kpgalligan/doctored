@@ -1,0 +1,40 @@
+namespace doctored.sampling
+
+test "a stored pixel comes back from its own premultiplied sum" {
+    let codes: [u8; 4] = [200, 13, 0, 91]
+    let acc: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    accumulate(mut acc, codes, 1.0)
+    let out: [u8; 4] = [1, 1, 1, 1]
+    straight(acc, mut out)
+    for c in 0..4 { assert out[c] == codes[c] }
+    // Alpha that rounds to no code leaves no colour behind.
+    let faint: [f32; 4] = [80.0, 80.0, 80.0, 0.4]
+    straight(faint, mut out)
+    for c in 0..4 { assert out[c] == 0 }
+}
+
+test "five planes are premultiplied by the last" {
+    let ink: [u16; 5] = [65535, 32768, 7, 0, 21845]
+    let acc: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    accumulate(mut acc, ink, 0.25)
+    accumulate(mut acc, ink, 0.75)
+    let out: [u16; 5] = [0, 0, 0, 0, 0]
+    straight(acc, mut out)
+    for c in 0..5 { assert out[c] == ink[c] }
+}
+
+test "an extended pixel below the floor is clear, and a NaN with it" {
+    let range = ColorRange { min: [0.0, 0.0, 0.0], max: [9.0, 9.0, 9.0] }
+    assert straight_extended([1.0, 1.0, 1.0, 1e-8f32], range)[0] == 0.0
+    let nan = std.f32.from_bits(0x7fc0_0000)
+    assert straight_extended([1.0, 1.0, 1.0, nan], range)[3] == 0.0
+    let over = straight_extended([4.0, 40.0, -2.0, 2.0], range)
+    assert over[0] == 2.0 && over[1] == 9.0 && over[2] == 0.0 && over[3] == 1.0
+}
+
+test "a kernel reads as many taps as its support is wide" {
+    for code in 0..4 {
+        let kernel = Kernel.from_code(code.to_i32())
+        assert kernel.taps() == 2 * kernel.radius().to_u64() && kernel.taps() <= MAX_TAPS
+    }
+}

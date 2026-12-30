@@ -1,0 +1,89 @@
+//! The Blood port's own tests from its batch 3e on: ported kernels against the Rust they replaced
+//! (`blood_*`), as one binary. The earlier ones are in `suite_style_adjust` and `suite_regional`.
+#![allow(clippy::duplicate_mod)]
+
+#[allow(dead_code)]
+#[path = "common/blend_float_oracle.rs"]
+mod blend_float_oracle;
+#[allow(dead_code)]
+#[path = "common/blend_oracle.rs"]
+mod blend_oracle;
+#[allow(dead_code)]
+#[path = "common/filter_kernels_oracle.rs"]
+mod filter_kernels_oracle;
+#[allow(dead_code)]
+#[path = "common/gaussian_blur_filter_oracle.rs"]
+mod gaussian_blur_filter_oracle;
+#[allow(dead_code)]
+#[path = "common/gaussian_plane_oracle.rs"]
+mod gaussian_plane_oracle;
+#[allow(dead_code)]
+#[path = "common/job_oracle.rs"]
+mod job_oracle;
+#[allow(dead_code)]
+#[path = "common/kernel_parity.rs"]
+mod kernel_parity;
+#[allow(dead_code)]
+#[path = "common/layer_detail_oracle.rs"]
+mod layer_detail_oracle;
+#[allow(dead_code)]
+#[path = "common/plane_blur_oracle.rs"]
+mod plane_blur_oracle;
+#[allow(dead_code)]
+#[path = "common/plane_scale_offset_oracle.rs"]
+mod plane_scale_offset_oracle;
+#[allow(dead_code)]
+#[path = "common/plane_swatch_oracle.rs"]
+mod plane_swatch_oracle;
+#[allow(dead_code)]
+#[path = "common/random_bits.rs"]
+mod random_bits;
+#[allow(dead_code)]
+#[path = "common/rng_oracle.rs"]
+mod rng_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_box_oracle.rs"]
+mod sampling_box_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_disc_oracle.rs"]
+mod sampling_disc_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_gaussian_fast_oracle.rs"]
+mod sampling_gaussian_fast_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_gaussian_oracle.rs"]
+mod sampling_gaussian_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_gaussian_replaced_oracle.rs"]
+mod sampling_gaussian_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_linear_oracle.rs"]
+mod sampling_linear_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_motion_oracle.rs"]
+mod sampling_motion_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_offset_oracle.rs"]
+mod sampling_offset_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_oracle.rs"]
+mod sampling_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_radial_oracle.rs"]
+mod sampling_radial_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_rank_oracle.rs"]
+mod sampling_rank_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_walk_oracle.rs"]
+mod sampling_walk_oracle;
+#[allow(dead_code)]
+#[path = "common/thumbnail_reduce_oracle.rs"]
+mod thumbnail_reduce_oracle;
+
+#[path = "blood_gaussian.rs"]
+mod blood_gaussian;
+#[path = "blood_sampling.rs"]
+mod blood_sampling;
+#[path = "blood_spatial.rs"]
+mod blood_spatial;

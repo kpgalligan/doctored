@@ -15,7 +15,7 @@
 
 use image::RgbaImage;
 
-use crate::blend::{composite_source_into, BlendKind, BlendMode, LUMA_B, LUMA_G, LUMA_R};
+use crate::blend::{BlendKind, BlendMode, LUMA_B, LUMA_G, LUMA_R};
 use crate::doc::{DrDocument, Layer};
 use crate::doc_lock::EditKind;
 use crate::doc_paint::overlay_rect;
@@ -447,9 +447,20 @@ pub(crate) fn blend_triple(
     kind: BlendKind,
     xy: (i64, i64),
 ) -> [f32; 3] {
-    let mut acc = [[b[0], b[1], b[2], 1.0]];
-    composite_source_into(&mut acc, 0, s, opacity, kind, xy);
-    [acc[0][0], acc[0][1], acc[0][2]]
+    let mut out = [0.0; 3];
+    crate::blood::plane_blend_triple(
+        0,
+        kind.code(),
+        1.0,
+        0.0,
+        &b,
+        &s,
+        opacity,
+        xy.0,
+        xy.1,
+        &mut out,
+    );
+    out
 }
 
 /// A blended unit value back as a byte.

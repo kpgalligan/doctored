@@ -1,0 +1,58 @@
+// What a kernel reads from its host as it goes, and how it reads it.
+//
+// A kernel in this package takes its pixels through a closure, `read(start, mut out)`: the run of
+// pixels at row-major indices `start..start + out.len()`, asked for a row at a time. One that jumps
+// about takes `read(at, mut out)`, the pixels at the indices `at`, asked for a pixel's worth or a
+// batch of them. A kernel that already holds its pixels passes a closure over the slice; the export for Rust
+// passes one of the functions below, which asks the Rust closure `core/src/blood_host.rs` holds. The
+// closure may fail, and its failure is the kernel's.
+namespace doctored.source
+
+/// `context` is a `Hosted` of `core/src/blood_host.rs`, as an integer. Each answers 0 when the host
+/// refused or panicked; it keeps why, and the kernel stops.
+pub extern service Source {
+    /// The pixels `start..start + out.len()`.
+    fn pixels(context: u64, start: u64, mut out: [[f32; 4]]) -> i32 = "drb_host_pixels";
+    /// The pixels `at`, one for each of `out`.
+    fn pixels_at(context: u64, at: [u64], mut out: [[f32; 4]]) -> i32 = "drb_host_pixels_at";
+    /// The values `start..start + out.len()` of a scalar field.
+    fn values(context: u64, start: u64, mut out: [f64]) -> i32 = "drb_host_values";
+    /// Row `y` of a plane as bytes, in runs that end at `ends`; `count` is how many.
+    fn runs(context: u64, y: u32, mut out: [u8], mut ends: [u32], mut count: u64) -> i32
+        = "drb_host_runs";
+    /// The source positions of destination pixels `x..x + out.len()` of row `y`.
+    fn places(context: u64, x: u32, y: u32, mut out: [[f64; 2]]) -> i32 = "drb_host_places";
+    /// `sampling_walk`'s `gather`, `put` and `copy`, in either precision.
+    fn gather32(context: u64, taps: [u64], ends: [u64], weights: [f32], mut acc: [f32]) -> i32
+        = "drb_host_gather32";
+    fn put32(context: u64, to: [u64], acc: [f32]) -> i32 = "drb_host_put32";
+    fn copy(context: u64, to: [u64], from: [u64]) -> i32 = "drb_host_copy";
+    fn gather64(context: u64, taps: [u64], ends: [u64], weights: [f64], mut acc: [f64]) -> i32
+        = "drb_host_gather64";
+    fn put64(context: u64, to: [u64], acc: [f64]) -> i32 = "drb_host_put64";
+    /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
+    fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
+}
+
+/// The kernel's stop when the host answered 0.
+pub fn answered(answer: i32) fails { doctored.job.Cancelled } {
+    if answer == 0 { fail doctored.job.Cancelled {} }
+}
+
+pub fn pixels(context: u64, start: u64, mut out: [[f32; 4]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.pixels(context, start, mut out))?
+}
+
+pub fn pixels_at(context: u64, at: [u64], mut out: [[f32; 4]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.pixels_at(context, at, mut out))?
+}
+
+pub fn values(context: u64, start: u64, mut out: [f64]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.values(context, start, mut out))?
+}

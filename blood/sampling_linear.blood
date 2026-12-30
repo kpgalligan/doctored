@@ -1,0 +1,30 @@
+// The finish of a premultiplied LINEAR-LIGHT resample, ported from `core/src/sampling_linear.rs`, whose
+// module doc has the rule. The decode before it and the encode after it are the document's own
+// transfer tables, which are Rust: the caller decodes each tap and accumulates it through
+// `sampling.accumulate_extended`, and encodes the colour this answers.
+namespace doctored.sampling_linear
+
+/// The accumulator as linear RGB in [0, 1], the storage's own bounds, and its alpha as a stored
+/// code; an alpha that rounds to zero is transparent black, and nothing is left to encode.
+pub fn straight<T: doctored.sampling.Unorm + Copy + std.Eq>(acc: [f32; 4]) -> ([f32; 3], T) {
+    let p = doctored.sampling.straight_extended(acc, doctored.filter_kernels.UNIT.visible)
+    let full = doctored.sampling.Unorm.full<T>()
+    ([p[0], p[1], p[2]], doctored.sampling.Unorm.quantize<T>(p[3] * full))
+}
+
+/// `straight` for `core/src/sampling_linear.rs`. Each answers 1; a trap answers 0.
+@export("drb_straight_linear_u8")
+pub fn export_straight_u8(acc: [f32], mut linear: [f32], mut alpha: u8) -> i32 {
+    let p = straight<u8>([acc[0], acc[1], acc[2], acc[3]])
+    for c in 0..3 { linear[c] = p.0[c] }
+    alpha = p.1
+    1
+}
+
+@export("drb_straight_linear_u16")
+pub fn export_straight_u16(acc: [f32], mut linear: [f32], mut alpha: u16) -> i32 {
+    let p = straight<u16>([acc[0], acc[1], acc[2], acc[3]])
+    for c in 0..3 { linear[c] = p.0[c] }
+    alpha = p.1
+    1
+}

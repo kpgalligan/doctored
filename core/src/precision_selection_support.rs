@@ -25,7 +25,7 @@
 //!   The argument is the kernel's, not the sample type's: the BYTE feather
 //!   and smooth (`doc_select::feather_mask_with_context`, 8-bit Select ▸
 //!   Modify and Refine) run the same `support`, `gaussian_reach`, `window`
-//!   and `crop` over u8 coverage, where `Scalar::from_filtered(0.0)` is 0 too.
+//!   and `crop` over u8 coverage, where a filtered 0 is 0 too.
 //! * Grow / Shrink / Border (needs the f64 envelope in `doc_select::edt_1d`).
 //!   Membership is `sample >= 32768`, so every inside pixel lies in the
 //!   support. A window pixel's nearest inside pixel is therefore in the crop,

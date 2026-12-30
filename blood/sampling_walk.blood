@@ -1,0 +1,355 @@
+// The shared spatial walks, ported from `core/src/sampling_walk.rs`. Storage adapters supply
+// premultiplication and final quantization; coordinates, tap order, weights and edge policy have one
+// home, here.
+//
+// A walk tells its caller which source pixels to weigh, a batch of destination pixels at a time and
+// never across a row: `gather(taps, ends, weights, mut acc)` adds destination pixel `k`'s taps,
+// `ends[k - 1]..ends[k]` of `taps` and `weights` in that order, to its accumulator, `acc`'s `k`-th
+// `planes` values, which start at 0; `put(to, acc)` finishes the accumulators and writes them at the
+// destination indices `to`; `copy(to, from)` moves pixels as they are. The host's are Rust closures.
+namespace doctored.sampling_walk
+
+/// Destination pixels in a batch. It divides the job's poll interval, so every poll comes before
+/// the batch it would have interrupted, and holds the widest kernel's 36 taps a pixel in cache.
+const BATCH: u64 = 64
+
+/// How `resample` samples and reports.
+@derive(Copy)
+pub struct Sampling {
+    /// `None` is point sampling.
+    pub kernel: Option<doctored.sampling.Kernel>
+    /// Weights computed in binary64.
+    pub precise: bool
+    /// Report each row, `(j + 1)/dh` at stage 6.
+    pub reports: bool
+}
+
+/// Shared binary64 tap walk for persisted warps and RAW source maps. `places(x, y, mut out)` gives
+/// the source positions of the centres of destination pixels `x..x + out.len()` of row `y`.
+/// Transparent outside the source; reports each row at stage 6.
+pub fn map(
+    source: [u32; 2],
+    destination: [u32; 2],
+    kernel: doctored.sampling.Kernel,
+    planes: u64,
+    job: doctored.job.JobContext,
+    places: (u32, u32, mut [[f64; 2]]) -> () fails E,
+    gather: ([u64], [u64], [f64], mut [f64]) -> () fails E,
+    put: ([u64], [f64]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let count = kernel.taps()
+    let sw = source[0].to_i64()
+    let sh = source[1].to_i64()
+    let dw = destination[0].to_u64()
+    let wx: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let wy: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let at: Vec<[f64; 2]> = Vec.filled(BATCH, [0.0, 0.0])
+    let to: Vec<u64> = Vec.with_capacity(BATCH)
+    let ends: Vec<u64> = Vec.with_capacity(BATCH)
+    let taps: Vec<u64> = Vec.with_capacity(BATCH * count * count)
+    let weights: Vec<f64> = Vec.with_capacity(BATCH * count * count)
+    let acc: Vec<f64> = Vec.filled(BATCH * planes, 0.0)
+    for y in 0..destination[1] {
+        job.check()?
+        let x: u64 = 0
+        while x < dw {
+            job.every(x)?
+            let n = std.num.min(BATCH, dw - x)
+            places(x.to_u32(), y, mut at.items.slice_mut(0, n))?
+            to.clear()
+            ends.clear()
+            taps.clear()
+            weights.clear()
+            for k in 0..n {
+                let x0 = kernel.weights_f64(at[k][0], mut wx)
+                let y0 = kernel.weights_f64(at[k][1], mut wy)
+                for ty in 0..count {
+                    let iy = y0.wrapping_add(ty.to_i64())
+                    if wy[ty] == 0.0 || iy < 0 || iy >= sh { continue }
+                    for tx in 0..count {
+                        let ix = x0.wrapping_add(tx.to_i64())
+                        if wx[tx] == 0.0 || ix < 0 || ix >= sw { continue }
+                        taps.push((iy * sw + ix).to_u64())
+                        weights.push(wy[ty] * wx[tx])
+                    }
+                }
+                to.push(y.to_u64() * dw + x + k)
+                ends.push(taps.len())
+            }
+            for v in mut acc { v = 0.0 }
+            gather(taps, ends, weights, mut acc.items.slice_mut(0, n * planes))?
+            put(to, acc[0..n * planes])?
+            x += n
+        }
+        job.report((y + 1).to_f64() / destination[1].to_f64(), 6)?
+    }
+}
+
+/// Rows `rows[0]..rows[1]` of the transform's walk: each destination pixel centre through
+/// `source_map`, transparent outside the source and beyond the horizon, which is to say left as it is.
+/// A row computes identically whatever range it is walked in.
+pub fn resample(
+    source: [u32; 2],
+    destination: [u32; 2],
+    rows: [u32; 2],
+    source_map: doctored.doc_transform.SourceMap,
+    how: Sampling,
+    planes: u64,
+    job: doctored.job.JobContext,
+    copy: ([u64], [u64]) -> () fails E,
+    gather: ([u64], [u64], [f32], mut [f32]) -> () fails E,
+    put: ([u64], [f32]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let sw = source[0].to_i64()
+    let sh = source[1].to_i64()
+    let dw = destination[0].to_u64()
+    let wx: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let wy: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let to: Vec<u64> = Vec.with_capacity(BATCH)
+    let ends: Vec<u64> = Vec.with_capacity(BATCH)
+    let taps: Vec<u64> = Vec.with_capacity(BATCH * 36)
+    let weights: Vec<f32> = Vec.with_capacity(BATCH * 36)
+    let acc: Vec<f32> = Vec.filled(BATCH * planes, 0.0)
+    for j in rows[0]..rows[1] {
+        job.check()?
+        let n = source_map.row_start(j)
+        for i in 0..dw {
+            job.every(i)?
+            let u = n[0] / n[2]
+            let v = n[1] / n[2]
+            if doctored.doc_transform.visible(u, v, n[2]) {
+                let di = j.to_u64() * dw + i
+                if how.kernel is .Some(kernel) {
+                    let count = kernel.taps()
+                    let x0 = if how.precise {
+                        kernel.weights_precise(u, mut wx)
+                    } else {
+                        kernel.weights(u, mut wx)
+                    }
+                    let y0 = if how.precise {
+                        kernel.weights_precise(v, mut wy)
+                    } else {
+                        kernel.weights(v, mut wy)
+                    }
+                    for ty in 0..count {
+                        let sy = y0 + ty.to_i64()
+                        if wy[ty] == 0.0 || sy < 0 || sy >= sh { continue }
+                        for tx in 0..count {
+                            let sx = x0 + tx.to_i64()
+                            if wx[tx] == 0.0 || sx < 0 || sx >= sw { continue }
+                            taps.push((sy * sw + sx).to_u64())
+                            weights.push(wy[ty] * wx[tx])
+                        }
+                    }
+                    to.push(di)
+                    ends.push(taps.len())
+                } else {
+                    let near = doctored.doc_transform.covering_pixel(u, v, source[0], source[1])
+                    if near is .Some(si) {
+                        to.push(di)
+                        taps.push(si)
+                    }
+                }
+            }
+            for c in 0..3 { n[c] += source_map.step[c] }
+            if to.len() == BATCH || (i + 1 == dw && to.len() > 0) {
+                if how.kernel.is_some() {
+                    for value in mut acc { value = 0.0 }
+                    gather(taps, ends, weights, mut acc.items.slice_mut(0, to.len() * planes))?
+                    put(to, acc[0..to.len() * planes])?
+                } else {
+                    copy(to, taps)?
+                }
+                to.clear()
+                ends.clear()
+                taps.clear()
+                weights.clear()
+            }
+        }
+        if how.reports { job.report((j + 1).to_f64() / destination[1].to_f64(), 6)? }
+    }
+}
+
+/// The separable resize: the columns first, into `intermediate` (`planes` values for each of the
+/// source's width by the target's height, lent as zeros), then the rows. `reports`: the first pass
+/// over 0..1/2, the second over 1/2..1, at stage 6.
+pub fn resize(
+    source: [u32; 2],
+    destination: [u32; 2],
+    kernel: doctored.sampling.Kernel,
+    planes: u64,
+    mut intermediate: [f32],
+    reports: bool,
+    job: doctored.job.JobContext,
+    gather: ([u64], [u64], [f32], mut [f32]) -> () fails E,
+    put: ([u64], [f32]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let sw = source[0].to_u64()
+    let w = destination[0].to_u64()
+    let h = destination[1].to_u64()
+    let weights: Vec<f32> = []
+    let ends: Vec<u64> = Vec.with_capacity(BATCH)
+    let taps: Vec<u64> = []
+    let shares: Vec<f32> = []
+    for y in 0..h {
+        job.check()?
+        let first = doctored.sampling.resize_weights(
+            kernel,
+            source[1],
+            destination[1],
+            y.to_u32(),
+            mut weights,
+            job,
+        )?.to_u64()
+        // A column's taps are many on a deep reduction, so a batch is then fewer columns.
+        let columns = std.num.max(std.num.min(BATCH, BATCH * 36 / weights.len()), 1)
+        for x in 0..sw {
+            job.every(x)?
+            for tap in 0..weights.len() {
+                job.every(tap)?
+                taps.push((first + tap) * sw + x)
+                shares.push(weights[tap])
+            }
+            ends.push(taps.len())
+            if ends.len() == columns || x + 1 == sw {
+                let from = (y * sw + x + 1 - ends.len()) * planes
+                let to = (y * sw + x + 1) * planes
+                gather(taps, ends, shares, mut intermediate[from..to])?
+                ends.clear()
+                taps.clear()
+                shares.clear()
+            }
+        }
+        if reports { job.report(0.5 * (y + 1).to_f64() / h.to_f64(), 6)? }
+    }
+    let to: Vec<u64> = Vec.with_capacity(BATCH)
+    let acc: Vec<f32> = Vec.filled(BATCH * planes, 0.0)
+    for x in 0..w {
+        job.check()?
+        let first = doctored.sampling.resize_weights(
+            kernel,
+            source[0],
+            destination[0],
+            x.to_u32(),
+            mut weights,
+            job,
+        )?.to_u64()
+        for y in 0..h {
+            job.every(y)?
+            let base = to.len() * planes
+            for c in 0..planes { acc[base + c] = 0.0 }
+            for tap in 0..weights.len() {
+                job.every(tap)?
+                let sample = (y * sw + first + tap) * planes
+                for c in 0..planes { acc[base + c] += intermediate[sample + c] * weights[tap] }
+            }
+            to.push(y * w + x)
+            if to.len() == BATCH || y + 1 == h {
+                put(to, acc[0..to.len() * planes])?
+                to.clear()
+            }
+        }
+        if reports { job.report(0.5 + 0.5 * (x + 1).to_f64() / w.to_f64(), 6)? }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_walk.rs`. `sizes` are the source's width and height, then the
+// destination's; `context` answers `places`, `copy`, `gather` and `put`. Each answers 1, or 2 when
+// cancelled or refused by a callback; a trap answers 0.
+
+@export("drb_walk_map")
+pub fn export_map(sizes: [u32], kernel: i32, planes: u64, context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        map(
+            [sizes[0], sizes[1]],
+            [sizes[2], sizes[3]],
+            doctored.sampling.Kernel.from_code(kernel),
+            planes,
+            doctored.job.JobContext { host: job },
+            { x, y, mut out => {
+                doctored.source.answered(doctored.source.Source.places(context, x, y, mut out))?
+            } },
+            { taps, ends, weights, mut acc => doctored.source.answered(
+                doctored.source.Source.gather64(context, taps, ends, weights, mut acc),
+            )? },
+            { to, acc => doctored.source.answered(
+                doctored.source.Source.put64(context, to, acc),
+            )? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `kernel` is −1 for point sampling; `flags` bit 0 is `precise`, bit 1 `reports`.
+@export("drb_walk_resample")
+pub fn export_resample(
+    sizes: [u32],
+    rows: [u32],
+    source_map: [doctored.doc_transform.SourceMap],
+    kernel: i32,
+    flags: u32,
+    planes: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let of: Option<doctored.sampling.Kernel> = if kernel < 0 {
+        .None
+    } else {
+        .Some(doctored.sampling.Kernel.from_code(kernel))
+    }
+    let how = Sampling { kernel: of, precise: flags & 1 != 0, reports: flags & 2 != 0 }
+    try {
+        resample(
+            [sizes[0], sizes[1]],
+            [sizes[2], sizes[3]],
+            [rows[0], rows[1]],
+            source_map[0],
+            how,
+            planes,
+            doctored.job.JobContext { host: job },
+            { to, from => doctored.source.answered(
+                doctored.source.Source.copy(context, to, from),
+            )? },
+            { taps, ends, weights, mut acc => doctored.source.answered(
+                doctored.source.Source.gather32(context, taps, ends, weights, mut acc),
+            )? },
+            { to, acc => doctored.source.answered(
+                doctored.source.Source.put32(context, to, acc),
+            )? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_walk_resize")
+pub fn export_resize(
+    sizes: [u32],
+    kernel: i32,
+    planes: u64,
+    mut intermediate: [f32],
+    reports: bool,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    try {
+        resize(
+            [sizes[0], sizes[1]],
+            [sizes[2], sizes[3]],
+            doctored.sampling.Kernel.from_code(kernel),
+            planes,
+            mut intermediate,
+            reports,
+            doctored.job.JobContext { host: job },
+            { taps, ends, weights, mut acc => doctored.source.answered(
+                doctored.source.Source.gather32(context, taps, ends, weights, mut acc),
+            )? },
+            { to, acc => doctored.source.answered(
+                doctored.source.Source.put32(context, to, acc),
+            )? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -15,7 +15,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   enumerate. A difference stops the work until the owner decides; no tolerance is added. Decided:
   any NaN equals any other NaN; every number, zeros' signs included, matches.
 - **One live implementation.** The Rust module becomes a thin adapter over the Blood export.
-- **The boundary is `core/src/blood.rs` alone.** Exports are `drb_<name>`, take slices and numbers,
+- **The boundary is `core/src/blood.rs`, with the readers a kernel calls back in `core/src/blood_host.rs`.** Exports are `drb_<name>`, take slices and numbers,
   and answer a nonzero status (1 done, 2 cancelled, more where a kernel has its own refusals); a
   result goes out through a `mut` argument. Rust declares one as a line of the `exports!` table. A
   trap answers 0, which `blood::status` turns into a panic, so the FFI answers "internal error" as
@@ -25,6 +25,21 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   owned (anomalyco/blood issue 950). Working memory the Rust kernel allocated (`poisson`'s grids) is
   allocated in Blood the same way. Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
   owned `Image`); a struct both sides hold is `@repr(C)` here and `#[repr(C)]` there.
+- **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run
+  from an index, or for scattered samples `([u64], mut …)`, a pixel's worth at once; never one sample.
+  A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
+  Rust side wraps its closure in `blood_host::Hosted` and settles the answer with it, so its error or
+  panic comes back as it was. Rust's threads stay Rust's: a kernel takes one band or tile.
+- **Buffers of a whole plane, a ring or a window are lent** where Rust had a message for a failed allocation;
+  a kernel allocates its own rows, and what Rust took with `vec!`.
+- **Generic samples**: a function over stored samples is generic over a trait of plain conversions
+  (`sampling.Unorm`: u8, u16; `gaussian_plane.Scalar`: u8, f32), a pixel is a slice of its planes
+  with alpha last, and an f32 layer has an `extended` twin. An export names its type (`_u8`). Traits
+  are pure and there are no const generics; a generic function that hands one slice to a closure and
+  another back to its caller may be refused as a borrow, and is then written once for each type.
+- **A binary64 answer an f32 or a byte hides** is tested where rounding is all that is left: an opaque ramp
+  through 0 (`core/tests/common/kernel_parity.rs`), or an export of the sums.
+- The port's tests from batch 3e on are mounted in `core/tests/suite_blood.rs`.
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`

@@ -31,10 +31,10 @@ use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage, PrecisionStorage};
 use crate::precision_mask::PrecisionPlane;
 use crate::sampling::{
-    accumulate_extended, accumulate_planes, accumulate_unorm, resample_into, resample_rows_into,
-    resize_into, straight_extended, straight_planes, straight_unorm, ColorRange, Kernel, Unorm,
+    resample_into, resample_rows_into, resize_into, straight_extended, straight_planes,
+    straight_unorm, ColorRange, Extended, Kernel, Stored, Unorm,
 };
-use crate::sampling_linear::{accumulate_linear, straight_linear, LinearCodes};
+use crate::sampling_linear::{straight_linear, Codes, Linear, LinearCodes};
 use crate::tile_store::{TilePlane, TILE_EDGE};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -183,7 +183,7 @@ pub(crate) fn transform_image(
             map,
             filter.sampler(),
             |i| samples[i],
-            |acc, pixel, weight| accumulate_extended(acc, &pixel, weight),
+            Extended,
             |acc| straight_extended(acc, &range),
             |i, pixel| output[i] = pixel,
             true,
@@ -198,10 +198,6 @@ pub(crate) fn transform_image(
     let (w, h) = destination;
     // The u16 tap adapters: the stored codes, or a linear-light document's
     // decoded premultiplied linear components (`sampling_linear`).
-    let accumulate = |acc: &mut [f32; 4], pixel: [u16; 4], weight: f32| match transfer {
-        None => accumulate_unorm(acc, &pixel, weight),
-        Some(codes) => accumulate_linear(acc, pixel, weight, codes),
-    };
     let finish = |acc: [f32; 4]| match transfer {
         None => straight_unorm(acc),
         Some(codes) => straight_linear(acc, codes),
@@ -220,7 +216,7 @@ pub(crate) fn transform_image(
                     map,
                     filter.sampler(),
                     |_| value,
-                    accumulate,
+                    Codes(transfer),
                     finish,
                     |i, pixel| row[i - start] = pixel,
                     true,
@@ -240,7 +236,7 @@ pub(crate) fn transform_image(
         map,
         filter.sampler(),
         |i| samples[i],
-        accumulate,
+        Codes(transfer),
         finish,
         |i, pixel| output[i] = pixel,
         true,
@@ -252,7 +248,7 @@ pub(crate) fn transform_image(
 
 /// [`transform_image`]'s CMYK twin (#1 phase 4b): the same walk
 /// (`resample_into`, its master) over straight CMYKA16 with the five-plane
-/// premultiplied adapter (`accumulate_planes` / `straight_planes`, C = 5,
+/// premultiplied adapter (`Stored` / `straight_planes`, C = 5,
 /// alpha last), so each ink plane is exactly what the RGBA16 walk makes of a
 /// colour plane under the same alpha. `Nearest` is `write(di, read(si))`, a
 /// bit-for-bit permutation. The source's contiguous copy
@@ -274,7 +270,7 @@ pub(crate) fn transform_cmyk(
         map,
         filter.sampler(),
         |i| samples[i],
-        |acc: &mut [f32; 5], pixel: CmykSample, weight| accumulate_planes(acc, &pixel, weight),
+        Stored,
         straight_planes,
         |i, pixel| output[i] = pixel,
         true,
@@ -312,7 +308,7 @@ pub(crate) fn transform_plane_outside(
         map,
         filter.sampler(),
         |i| samples[i],
-        |acc: &mut [f32; 1], pixel, weight| {
+        |acc: &mut [f32; 1], pixel: u16, weight: f32| {
             acc[0] += weight * (f32::from(pixel) - f32::from(outside))
         },
         |acc| u16::quantize(acc[0] + f32::from(outside)),
@@ -376,7 +372,7 @@ pub(crate) fn resize_image(
                 (w, h),
                 kernel,
                 |i| pixels[i],
-                |acc, pixel, weight| accumulate_extended(acc, &pixel, weight),
+                Extended,
                 |acc| straight_extended(acc, &range),
                 |i, pixel| out[i] = pixel,
                 true,
@@ -397,7 +393,7 @@ pub(crate) fn resize_image(
             (w, h),
             kernel,
             |i| pixels[i],
-            |acc, pixel, weight| accumulate_unorm(acc, &pixel, weight),
+            Stored,
             straight_unorm,
             |i, pixel| out[i] = pixel,
             true,
@@ -408,7 +404,7 @@ pub(crate) fn resize_image(
             (w, h),
             kernel,
             |i| pixels[i],
-            |acc, pixel, weight| accumulate_linear(acc, pixel, weight, codes),
+            Linear(codes),
             |acc| straight_linear(acc, codes),
             |i, pixel| out[i] = pixel,
             true,
@@ -440,7 +436,7 @@ pub(crate) fn resize_cmyk(
             (w, h),
             kernel,
             |i| pixels[i],
-            |acc: &mut [f32; 5], pixel: CmykSample, weight| accumulate_planes(acc, &pixel, weight),
+            Stored,
             straight_planes,
             |i, pixel| out[i] = pixel,
             true,
@@ -471,7 +467,7 @@ pub(crate) fn resize_plane(
             (w, h),
             kernel,
             |i| samples[i],
-            |acc: &mut [f32; 1], pixel, weight| acc[0] += f32::from(pixel) * weight,
+            |acc: &mut [f32; 1], pixel: u16, weight: f32| acc[0] += f32::from(pixel) * weight,
             |acc| u16::quantize(acc[0]),
             |i, pixel| out[i] = pixel,
             true,

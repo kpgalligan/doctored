@@ -1,0 +1,294 @@
+//! What a Blood kernel asks of Rust while it runs (`blood/source.blood`): the pixels, values, rows
+//! and positions it reads through a caller's closure, and the taps of the spatial walks.
+//!
+//! The caller wraps its closures in a type with the trait for what the kernel asks ([`Pixels`],
+//! [`Values`], …), puts that in a [`Hosted`], hands the kernel [`Hosted::context`] as an integer,
+//! and settles the kernel's answer with [`Hosted::settle`]. A closure that refuses or panics stops
+//! the kernel, which frees what it holds and answers `CANCELLED`; `settle` then answers the closure's
+//! own error, or resumes its panic, so neither unwinds through Blood's frames. A kernel
+//! asks for a row or a batch at a time, never for one sample.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
+use crate::blood::CANCELLED;
+use crate::job_control;
+
+/// Pixels by row-major index.
+pub(crate) trait Pixels {
+    /// The pixels `start..start + out.len()`.
+    fn run(&self, start: usize, out: &mut [[f32; 4]]);
+    /// The pixels `at`.
+    fn at(&self, at: &[usize], out: &mut [[f32; 4]]);
+}
+
+/// [`Pixels`] of a closure over one index.
+pub(crate) struct Read<F>(pub(crate) F);
+
+impl<F: Fn(usize) -> [f32; 4]> Pixels for Read<F> {
+    fn run(&self, start: usize, out: &mut [[f32; 4]]) {
+        for (i, p) in out.iter_mut().enumerate() {
+            *p = (self.0)(start + i);
+        }
+    }
+    fn at(&self, at: &[usize], out: &mut [[f32; 4]]) {
+        for (p, &i) in out.iter_mut().zip(at) {
+            *p = (self.0)(i);
+        }
+    }
+}
+
+/// A scalar field's values `start..start + out.len()`.
+pub(crate) type Values<'a> = dyn Fn(usize, &mut [f64]) + 'a;
+
+/// Row `y` as bytes, in runs that end at the second slice's first values; answers how many.
+pub(crate) type Runs<'a> = dyn Fn(u32, &mut [u8], &mut [u32]) -> usize + 'a;
+
+/// The closures of a spatial walk in the precision `W` (`blood/sampling_walk.blood` says when each
+/// is asked).
+pub(crate) trait Walk<W> {
+    /// The source positions of destination pixels `x..x + out.len()` of row `y`.
+    fn places(&self, _x: u32, _y: u32, _out: &mut [[f64; 2]]) -> Result<(), String> {
+        unreachable!("this walk has a map of its own")
+    }
+    /// Copies source pixels `from` to destination pixels `to`.
+    fn copy(&self, _to: &[usize], _from: &[usize]) {
+        unreachable!("this walk weighs every pixel")
+    }
+    /// Adds each accumulator's taps, `ends[k - 1]..ends[k]` of `taps` and `weights`.
+    fn gather(&self, taps: &[usize], ends: &[usize], weights: &[W], acc: &mut [W]);
+    /// Finishes the accumulators into the destination pixels `to`.
+    fn put(&self, to: &[usize], acc: &[W]);
+}
+
+enum Failure {
+    Refused(String),
+    Panicked(Box<dyn Any + Send>),
+}
+
+/// A kernel's callbacks for one call, and what stopped them.
+pub(crate) struct Hosted<'a, T: ?Sized> {
+    calls: &'a T,
+    failure: RefCell<Option<Failure>>,
+}
+
+impl<'a, T: ?Sized> Hosted<'a, T> {
+    pub(crate) fn new(calls: &'a T) -> Self {
+        Hosted {
+            calls,
+            failure: RefCell::new(None),
+        }
+    }
+
+    /// The integer the kernel hands back; it is good while `self` is.
+    pub(crate) fn context(&self) -> u64 {
+        std::ptr::from_ref(self) as usize as u64
+    }
+
+    /// The kernel's `answer` as a result: `Ok` of a status that is not `CANCELLED`.
+    pub(crate) fn settle(self, answer: i32) -> Result<i32, String> {
+        match self.failure.into_inner() {
+            Some(Failure::Panicked(payload)) => resume_unwind(payload),
+            Some(Failure::Refused(why)) => Err(why),
+            None if answer == CANCELLED => Err(job_control::CANCELLED.into()),
+            None => Ok(answer),
+        }
+    }
+
+    /// What a closure refused with, for a kernel that has more than one `Hosted`; resumes a panic.
+    pub(crate) fn failed(self) -> Option<String> {
+        match self.failure.into_inner()? {
+            Failure::Panicked(payload) => resume_unwind(payload),
+            Failure::Refused(why) => Some(why),
+        }
+    }
+
+    fn call(&self, work: impl FnOnce(&T) -> Result<(), String>) -> i32 {
+        let failure = match catch_unwind(AssertUnwindSafe(|| work(self.calls))) {
+            Ok(Ok(())) => return 1,
+            Ok(Err(why)) => Failure::Refused(why),
+            Err(payload) => Failure::Panicked(payload),
+        };
+        *self.failure.borrow_mut() = Some(failure);
+        0
+    }
+}
+
+/// A slice Blood lends for the call; an empty one may have no address.
+///
+/// # Safety
+/// `at` is NULL or `len` readable values that outlive the call.
+unsafe fn lent<'a, T>(at: *const T, len: usize) -> &'a [T] {
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(at, len) }
+    }
+}
+
+/// [`lent`], to write.
+///
+/// # Safety
+/// As [`lent`]'s, and nothing else reaches the values during the call.
+unsafe fn lent_mut<'a, T>(at: *mut T, len: usize) -> &'a mut [T] {
+    if len == 0 {
+        &mut []
+    } else {
+        unsafe { std::slice::from_raw_parts_mut(at, len) }
+    }
+}
+
+/// The `Hosted` behind a context.
+///
+/// # Safety
+/// `context` came from [`Hosted::context`] of a `Hosted<T>` that outlives the call.
+unsafe fn hosted<'a, 'b: 'a, T: ?Sized + 'b>(context: u64) -> &'a Hosted<'b, T> {
+    unsafe { &*(context as usize as *const Hosted<T>) }
+}
+
+// Each of these is `blood/source.blood`'s service function of the same name; it answers 1, or 0 when
+// the closure refused or panicked. SAFETY, for all: only this crate makes the contexts, each kernel is
+// handed the kind its exports name (`blood::exports!`'s callers), and Blood lends each slice for the
+// call alone, the mutable ones disjoint from the rest.
+
+#[no_mangle]
+extern "C" fn drb_host_pixels(context: u64, start: u64, out: *mut [f32; 4], len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<dyn Pixels>(context), lent_mut(out, len)) };
+    host.call(|read| {
+        read.run(start as usize, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_pixels_at(
+    context: u64,
+    at: *const usize,
+    count: usize,
+    out: *mut [f32; 4],
+    len: usize,
+) -> i32 {
+    let host = unsafe { hosted::<dyn Pixels>(context) };
+    let (at, out) = unsafe { (lent(at, count), lent_mut(out, len)) };
+    host.call(|read| {
+        read.at(at, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_values(context: u64, start: u64, out: *mut f64, len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<Values>(context), lent_mut(out, len)) };
+    host.call(|read| {
+        read(start as usize, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_runs(
+    context: u64,
+    y: u32,
+    out: *mut u8,
+    len: usize,
+    ends: *mut u32,
+    most: usize,
+    count: &mut u64,
+) -> i32 {
+    let host = unsafe { hosted::<Runs>(context) };
+    let (out, ends) = unsafe { (lent_mut(out, len), lent_mut(ends, most)) };
+    host.call(|row| {
+        *count = row(y, out, ends) as u64;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_places(context: u64, x: u32, y: u32, out: *mut [f64; 2], len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<dyn Walk<f64>>(context), lent_mut(out, len)) };
+    host.call(|walk| walk.places(x, y, out))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_copy(
+    context: u64,
+    to: *const usize,
+    count: usize,
+    from: *const usize,
+    len: usize,
+) -> i32 {
+    let host = unsafe { hosted::<dyn Walk<f32>>(context) };
+    let (to, from) = unsafe { (lent(to, count), lent(from, len)) };
+    host.call(|walk| {
+        walk.copy(to, from);
+        Ok(())
+    })
+}
+
+/// [`Walk::gather`] and [`Walk::put`] in one precision.
+macro_rules! walk_calls {
+    ($gather:ident, $put:ident, $weight:ty) => {
+        #[no_mangle]
+        extern "C" fn $gather(
+            context: u64,
+            taps: *const usize,
+            count: usize,
+            ends: *const usize,
+            pixels: usize,
+            weights: *const $weight,
+            weighed: usize,
+            acc: *mut $weight,
+            len: usize,
+        ) -> i32 {
+            let host = unsafe { hosted::<dyn Walk<$weight>>(context) };
+            let (taps, ends) = unsafe { (lent(taps, count), lent(ends, pixels)) };
+            let (weights, acc) = unsafe { (lent(weights, weighed), lent_mut(acc, len)) };
+            host.call(|walk| {
+                walk.gather(taps, ends, weights, acc);
+                Ok(())
+            })
+        }
+
+        #[no_mangle]
+        extern "C" fn $put(
+            context: u64,
+            to: *const usize,
+            count: usize,
+            acc: *const $weight,
+            len: usize,
+        ) -> i32 {
+            let host = unsafe { hosted::<dyn Walk<$weight>>(context) };
+            let (to, acc) = unsafe { (lent(to, count), lent(acc, len)) };
+            host.call(|walk| {
+                walk.put(to, acc);
+                Ok(())
+            })
+        }
+    };
+}
+
+walk_calls!(drb_host_gather32, drb_host_put32, f32);
+walk_calls!(drb_host_gather64, drb_host_put64, f64);
+
+/// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are the
+/// source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.
+#[no_mangle]
+extern "C" fn drb_host_resize8(
+    source: *const u8,
+    count: usize,
+    sizes: *const u32,
+    four: usize,
+    out: *mut u8,
+    len: usize,
+) -> i32 {
+    let (source, sizes) = unsafe { (lent(source, count), lent(sizes, four)) };
+    let out = unsafe { lent_mut(out, len) };
+    let resized = catch_unwind(AssertUnwindSafe(|| {
+        let image = image::ImageBuffer::<image::Luma<u8>, _>::from_raw(sizes[0], sizes[1], source)?;
+        let triangle = image::imageops::FilterType::Triangle;
+        let small = image::imageops::resize(&image, sizes[2], sizes[3], triangle).into_raw();
+        (small.len() == out.len()).then(|| out.copy_from_slice(&small))
+    }));
+    i32::from(matches!(resized, Ok(Some(()))))
+}

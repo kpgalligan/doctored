@@ -1,0 +1,154 @@
+// One multiresolution scalar blur schedule, ported from `core/src/plane_blur.rs`: legacy byte styles
+// and typed masks. Byte resizes retain the `image` crate's established rounding, which the host
+// runs; float fields use the cancellable triangle resampler with no quantization. Its plans are there.
+namespace doctored.plane_blur
+
+/// Rows are copied this many samples at a time, a poll before each.
+const RUN: u64 = 4096
+
+/// Copies `w` × `h` samples between planes of widths `from_width` and `to_width`.
+fn copy_rows<T: Copy>(
+    source: [T],
+    from_width: u64,
+    mut out: [T],
+    to_width: u64,
+    w: u64,
+    h: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for y in 0..h {
+        job.check()?
+        let start: u64 = 0
+        while start < w {
+            job.check()?
+            let end = std.num.min(start + RUN, w)
+            for x in start..end { out[y * to_width + x] = source[y * from_width + x] }
+            start = end
+        }
+    }
+}
+
+/// The reduced copy a blur runs on.
+@derive(Copy)
+struct Reduction {
+    /// Its width and height.
+    small: [u32; 2]
+    /// The plane's, extended to a multiple of the factor.
+    full: [u32; 2]
+    /// The feather radius there.
+    radius: f32
+}
+
+/// Nothing to blur: a sigma that is not above 0, or a plane of another size.
+fn is_idle(len: u64, w: u32, h: u32, sigma: f32) -> bool {
+    !(sigma > 0.0) || w == 0 || h == 0 || len != w.to_u64() * h.to_u64()
+}
+
+/// `None` where the blur runs directly on the plane.
+fn reduction(w: u32, h: u32, sigma: f32) -> Option<Reduction> {
+    let factor = doctored.style_plane_ops.downsample_factor(sigma)
+    if factor == 1 { return .None }
+    let small: [u32; 2] = [(w - 1) / factor + 1, (h - 1) / factor + 1]
+    let actual = doctored.style_plane_ops.reduced_sigma(sigma, factor)
+    .Some(Reduction {
+        small,
+        full: [small[0] * factor, small[1] * factor],
+        radius: doctored.style_plane_ops.feather_radius(actual),
+    })
+}
+
+fn area(size: [u32; 2]) -> u64 { size[0].to_u64() * size[1].to_u64() }
+
+/// The byte blur, in place, polling `job`: the byte twin of `floats`, step for step but for the
+/// resize.
+pub fn bytes(mut plane: [u8], w: u32, h: u32, sigma: f32, job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if is_idle(plane.len(), w, h, sigma) { return }
+    let .Some(to) = reduction(w, h, sigma) else {
+        let radius = doctored.style_plane_ops.feather_radius(sigma)
+        doctored.gaussian_plane.feather(mut plane, w, h, radius, job)?
+        return
+    }
+    let across = to.full[0].to_u64()
+    let extended: Vec<u8> = Vec.filled(area(to.full), 0)
+    copy_rows(plane, w.to_u64(), mut extended, across, w.to_u64(), h.to_u64(), job)?
+    let reduced: Vec<u8> = Vec.filled(area(to.small), 0)
+    resize_bytes(extended, to.full, to.small, mut reduced, job)?
+    doctored.gaussian_plane.feather(mut reduced, to.small[0], to.small[1], to.radius, job)?
+    resize_bytes(reduced, to.small, to.full, mut extended, job)?
+    copy_rows(extended, across, mut plane, w.to_u64(), w.to_u64(), h.to_u64(), job)?
+    job.check()?
+}
+
+fn resize_bytes(
+    source: [u8],
+    from: [u32; 2],
+    to: [u32; 2],
+    mut out: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.source.Source } fails { doctored.job.Cancelled } {
+    job.check()?
+    let sizes: [u32; 4] = [from[0], from[1], to[0], to[1]]
+    doctored.source.answered(doctored.source.Source.resize8(source, sizes, mut out))?
+    job.check()?
+}
+
+/// The float blur, in place.
+pub fn floats(mut plane: [f32], w: u32, h: u32, sigma: f32, job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if is_idle(plane.len(), w, h, sigma) { return }
+    let .Some(to) = reduction(w, h, sigma) else {
+        let radius = doctored.style_plane_ops.feather_radius(sigma)
+        doctored.gaussian_plane.feather(mut plane, w, h, radius, job)?
+        return
+    }
+    let across = to.full[0].to_u64()
+    let extended: Vec<f32> = Vec.filled(area(to.full), 0.0)
+    copy_rows(plane, w.to_u64(), mut extended, across, w.to_u64(), h.to_u64(), job)?
+    let reduced: Vec<f32> = Vec.filled(area(to.small), 0.0)
+    resize_floats(extended, to.full, to.small, mut reduced, job)?
+    doctored.gaussian_plane.feather(mut reduced, to.small[0], to.small[1], to.radius, job)?
+    resize_floats(reduced, to.small, to.full, mut extended, job)?
+    copy_rows(extended, across, mut plane, w.to_u64(), w.to_u64(), h.to_u64(), job)?
+    job.check()?
+}
+
+fn resize_floats(
+    source: [f32],
+    from: [u32; 2],
+    to: [u32; 2],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let between: Vec<f32> = Vec.filled(from[0].to_u64() * to[1].to_u64(), 0.0)
+    doctored.sampling.resize_fields(source, 1, from, to, mut between, mut out, job)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/plane_blur.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_plane_blur_u8")
+pub fn export_bytes(mut plane: [u8], w: u32, h: u32, sigma: f32, job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        bytes(mut plane, w, h, sigma, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_plane_blur_f32")
+pub fn export_floats(mut plane: [f32], w: u32, h: u32, sigma: f32, job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        floats(mut plane, w, h, sigma, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

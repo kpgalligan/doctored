@@ -26,8 +26,8 @@ use crate::doc_evaluation::ByteTransfer;
 use crate::doc_lock::EditKind;
 use crate::job_control::JobContext;
 use crate::reference_point::ReferenceOp;
-use crate::sampling::{accumulate, quantize_coverage, straight, Kernel};
-use crate::sampling_linear::{accumulate_linear, straight_linear};
+use crate::sampling::{quantize_coverage, straight, Kernel, Stored};
+use crate::sampling_linear::{straight_linear, Linear};
 use crate::style::scaled_style;
 
 /// Smallest determinant magnitude that still counts as invertible. Anything
@@ -247,13 +247,17 @@ impl Sampler {
 /// vanishing line, where the inverse map flips to the mirror image behind
 /// it) and samples as fully transparent; an affine map's constant 1 can
 /// never trip that.
+///
+/// The walks step it in Blood (`blood/doc_transform.blood`), which also holds the guard on a
+/// coordinate and the nearest sample's index.
+#[repr(C)]
 pub(crate) struct SourceMap {
     /// Per-destination-column step of `(nu, nv, nw)`.
-    pub(crate) step: (f64, f64, f64),
+    pub(crate) step: [f64; 3],
     /// Per-destination-row step.
-    row: (f64, f64, f64),
+    row: [f64; 3],
     /// The values at destination pixel (0, 0)'s centre.
-    origin: (f64, f64, f64),
+    origin: [f64; 3],
 }
 
 impl SourceMap {
@@ -263,9 +267,9 @@ impl SourceMap {
             f64::from(dest_origin.1) + 0.5,
         );
         SourceMap {
-            step: (inv.a, inv.b, 0.0),
-            row: (inv.c, inv.d, 0.0),
-            origin: (u0 - f64::from(offset.0), v0 - f64::from(offset.1), 1.0),
+            step: [inv.a, inv.b, 0.0],
+            row: [inv.c, inv.d, 0.0],
+            origin: [u0 - f64::from(offset.0), v0 - f64::from(offset.1), 1.0],
         }
     }
 
@@ -284,46 +288,17 @@ impl SourceMap {
         let at = |r: usize| g[3 * r] * x0 + g[3 * r + 1] * y0 + g[3 * r + 2];
         let (nu0, nv0, nw0) = (at(0), at(1), at(2));
         SourceMap {
-            step: (g[0] - ox * g[6], g[3] - oy * g[6], g[6]),
-            row: (g[1] - ox * g[7], g[4] - oy * g[7], g[7]),
-            origin: (nu0 - ox * nw0, nv0 - oy * nw0, nw0),
+            step: [g[0] - ox * g[6], g[3] - oy * g[6], g[6]],
+            row: [g[1] - ox * g[7], g[4] - oy * g[7], g[7]],
+            origin: [nu0 - ox * nw0, nv0 - oy * nw0, nw0],
         }
     }
 
-    pub(crate) fn row_start(&self, j: u32) -> (f64, f64, f64) {
-        (
-            self.origin.0 + self.row.0 * f64::from(j),
-            self.origin.1 + self.row.1 * f64::from(j),
-            self.origin.2 + self.row.2 * f64::from(j),
-        )
+    pub(crate) fn row_start(&self, j: u32) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        crate::blood::source_map_row_start(std::slice::from_ref(self), j, &mut out);
+        out
     }
-}
-
-/// Coordinates a source lookup may proceed with. A destination pixel whose
-/// denominator is not strictly positive lies on or beyond the horizon and is
-/// transparent by definition; one whose coordinates are wilder than any
-/// layer can be (the pixel budget caps a side at 1e8) samples nothing
-/// anyway, and skipping it keeps the huge values out of the tap index
-/// arithmetic, whose `as`-saturation shields the CAST but whose subsequent
-/// small additions must not be handed an already-saturated i64. NaN (from a
-/// horizon-adjacent divide) fails the `<=` comparisons and is skipped too.
-/// An affine map keeps `nw ≡ 1`, so the horizon half never trips for it;
-/// the coordinate bound CAN trip on an accepted affine (a near-singular
-/// anisotropic scale, det just over 1e-9, throws inverse coordinates past
-/// 1e9), but every such coordinate sits at least an order of magnitude
-/// outside any possible source and sampled as transparent before this
-/// guard existed — affine results are unchanged either way.
-pub(crate) fn visible(u: f64, v: f64, nw: f64) -> bool {
-    nw > 0.0 && u.abs() <= 1e9 && v.abs() <= 1e9
-}
-
-/// Index of the source pixel covering `(u, v)`, or `None` outside the source.
-pub(crate) fn covering_pixel(u: f64, v: f64, w: u32, h: u32) -> Option<usize> {
-    let (x, y) = (u.floor(), v.floor());
-    if x < 0.0 || y < 0.0 || x >= f64::from(w) || y >= f64::from(h) {
-        return None;
-    }
-    Some(y as usize * w as usize + x as usize)
 }
 
 /// Inverse-maps `src` onto the destination extent, interpolating in
@@ -377,7 +352,7 @@ pub(crate) fn resample_rgba_with_context(
             map,
             sampler,
             read,
-            |acc, px, weight| accumulate(acc, &px, weight),
+            Stored,
             straight,
             write,
             report_progress,
@@ -390,7 +365,7 @@ pub(crate) fn resample_rgba_with_context(
             map,
             sampler,
             read,
-            |acc, px, weight| accumulate_linear(acc, px, weight, codes),
+            Linear(codes),
             |acc| straight_linear(acc, codes),
             write,
             report_progress,
@@ -433,7 +408,9 @@ pub(crate) fn resample_mask_outside(
         map,
         sampler,
         |i| raw[i],
-        |acc: &mut [f32; 1], px, weight| acc[0] += weight * (f32::from(px) - f32::from(outside)),
+        |acc: &mut [f32; 1], px: u8, weight: f32| {
+            acc[0] += weight * (f32::from(px) - f32::from(outside))
+        },
         |acc| quantize_coverage(acc[0] + f32::from(outside)),
         |i, px| dst[i] = px,
         false,

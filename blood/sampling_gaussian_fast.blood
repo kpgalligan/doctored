@@ -1,0 +1,364 @@
+// The radius-independent Gaussian, ported from `core/src/sampling_gaussian_fast.rs`, whose module doc
+// has the choice of filter, its measurements and who runs it. Its plan is there.
+//
+// The line filter is Deriche's 4th-order recursive Gaussian (INRIA RR-1893,
+// 1993): a causal and an anticausal recursion run in parallel over the same
+// input and summed. Every edge is exact clamp-to-edge. A recursion's state at an end is its
+// steady state for that end sample repeated forever, which is what an
+// infinitely clamped line feeds it. The parallel form needs no
+// Triggs–Sdika correction, because both halves read the input, never each
+// other's output.
+namespace doctored.sampling_gaussian_fast
+
+/// Rows per band and per tile (`selected_filter::BAND_ROWS`, the same number for the Rust callers).
+pub const BAND_ROWS: u64 = 128
+
+/// A term of the fit: cosine weight, sine weight, decay, frequency.
+@derive(Copy)
+struct Term {
+    cosine: f64
+    sine: f64
+    decay: f64
+    frequency: f64
+}
+
+/// Deriche's 1993 4th-order fit to exp(−x²/2σ²) at σ = 1:
+/// `(a0 cos(w0 x) + a1 sin(w0 x)) e^{−b0 x} + (c0 cos(w1 x) + c1 sin(w1 x)) e^{−b1 x}`.
+const TERMS: [Term; 2] = [
+    Term { cosine: 1.680, sine: 3.735, decay: 1.783, frequency: 0.6318 },
+    Term { cosine: -0.6803, sine: -0.2598, decay: 1.723, frequency: 1.997 },
+]
+
+/// Rows each window reaches beyond its tile; the window's inner edge is
+/// replicated.
+pub fn halo(sigma: f64) -> u64 { ((4.0 * sigma).ceil() + 4.0).to_u32().to_u64() }
+
+@derive(Copy)
+struct Complex {
+    re: f64
+    im: f64
+}
+
+const ZERO: Complex = Complex { re: 0.0, im: 0.0 }
+
+fn Complex.mul(a: Complex, o: Complex) -> Complex {
+    Complex { re: a.re * o.re - a.im * o.im, im: a.re * o.im + a.im * o.re }
+}
+
+fn Complex.add(a: Complex, o: Complex) -> Complex { Complex { re: a.re + o.re, im: a.im + o.im } }
+
+fn Complex.div(a: Complex, o: Complex) -> Complex {
+    let d = o.re * o.re + o.im * o.im
+    Complex { re: (a.re * o.re + a.im * o.im) / d, im: (a.im * o.re - a.re * o.im) / d }
+}
+
+/// `poly`, of `len` terms, times `1 − p·z⁻¹`.
+fn times(poly: [Complex; 5], len: u64, p: Complex) -> [Complex; 5] {
+    let out: [Complex; 5] = [ZERO, ZERO, ZERO, ZERO, ZERO]
+    for i in 0..len {
+        out[i] = out[i].add(poly[i])
+        out[i + 1] = out[i + 1].add(poly[i].mul(Complex { re: -p.re, im: -p.im }))
+    }
+    out
+}
+
+/// The recursion: causal `y⁺[i] = Σ n_k x[i−k] − Σ d_k y⁺[i−k]`, anticausal
+/// `y⁻[i] = Σ m_k x[i+k] − Σ d_k y⁻[i+k]`, normalized to unit DC gain;
+/// `causal_gain` / `anticausal_gain` are each half's steady state per unit of
+/// a constant input.
+pub struct Deriche {
+    n: [f64; 4]
+    m: [f64; 4]
+    d: [f64; 4]
+    causal_gain: f64
+    anticausal_gain: f64
+}
+
+pub fn Deriche.of_sigma(s: f64) -> Deriche needs { doctored.libm.Libm } {
+    // The causal impulse response is Σ r_j p_j^i over four complex poles
+    // (two conjugate pairs), so H⁺ = N/D with D = Π(1 − p_j z⁻¹).
+    let poles: [Complex; 4] = [ZERO, ZERO, ZERO, ZERO]
+    let residues: [Complex; 4] = [ZERO, ZERO, ZERO, ZERO]
+    let distance: [Complex; 4] = [ZERO, ZERO, ZERO, ZERO]
+    for t in 0..2 {
+        let term = TERMS[t]
+        let e = doctored.libm.Libm.exp(-term.decay / s)
+        let theta = term.frequency / s
+        let half = doctored.libm.Libm.sin(theta / 2.0)
+        let turn = doctored.libm.Libm.sin_cos(theta)
+        for k in 0..2 {
+            let sign: f64 = if k == 0 { 1.0 } else { -1.0 }
+            let j = 2 * t + k
+            poles[j] = Complex { re: e * turn.cos, im: sign * e * turn.sin }
+            residues[j] = Complex { re: term.cosine / 2.0, im: -sign * term.sine / 2.0 }
+            // 1 − p without cancellation: the DC gain divides by it, and
+            // at large σ the pole is within 1e-3 of 1.
+            distance[j] = Complex {
+                re: -doctored.libm.Libm.expm1(-term.decay / s) + e * 2.0 * half * half,
+                im: -sign * e * turn.sin,
+            }
+        }
+    }
+    let one = Complex { re: 1.0, im: 0.0 }
+    let denominator: [Complex; 5] = [one, ZERO, ZERO, ZERO, ZERO]
+    for k in 0..4 { denominator = times(denominator, k + 1, poles[k]) }
+    let numerator: [Complex; 4] = [ZERO, ZERO, ZERO, ZERO]
+    let gain = ZERO
+    for j in 0..4 {
+        let term: [Complex; 5] = [residues[j], ZERO, ZERO, ZERO, ZERO]
+        let len: u64 = 1
+        for k in 0..4 {
+            if k == j { continue }
+            term = times(term, len, poles[k])
+            len += 1
+        }
+        for i in 0..4 { numerator[i] = numerator[i].add(term[i]) }
+        gain = gain.add(residues[j].div(distance[j]))
+    }
+    // The whole kernel is the causal half plus its mirror without the
+    // shared centre tap.
+    let scale = 1.0 / (2.0 * gain.re - numerator[0].re)
+    let n: [f64; 4] = [
+        numerator[0].re * scale,
+        numerator[1].re * scale,
+        numerator[2].re * scale,
+        numerator[3].re * scale,
+    ]
+    let d: [f64; 4] = [denominator[1].re, denominator[2].re, denominator[3].re, denominator[4].re]
+    Deriche {
+        n,
+        m: [n[1] - d[0] * n[0], n[2] - d[1] * n[0], n[3] - d[2] * n[0], -d[3] * n[0]],
+        d,
+        causal_gain: gain.re * scale,
+        anticausal_gain: gain.re * scale - n[0],
+    }
+}
+
+/// One step of either half: `a·x − d·y` over the four samples behind (or ahead).
+@inline(always)
+fn step(
+    a: [f64; 4],
+    d: [f64; 4],
+    xs: [[f64; 4]; 4],
+    ys: [[f64; 4]; 4],
+) -> [f64; 4] {
+    let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for c in 0..4 {
+        v[c] = a[0] * xs[0][c] + a[1] * xs[1][c] + a[2] * xs[2][c] + a[3] * xs[3][c]
+            - d[0] * ys[0][c]
+            - d[1] * ys[1][c]
+            - d[2] * ys[2][c]
+            - d[3] * ys[3][c]
+    }
+    v
+}
+
+fn scaled(v: [f64; 4], k: f64) -> [f64; 4] { [v[0] * k, v[1] * k, v[2] * k, v[3] * k] }
+
+/// One row into `y` from `x` (as many samples, at least one).
+fn Deriche.row(filter: Deriche, x: [[f32; 4]], mut y: [[f64; 4]]) {
+    let last = x.len() - 1
+    let first = doctored.sampling_gaussian.widen(x[0])
+    let xs: [[f64; 4]; 4] = [first, first, first, first]
+    let start = scaled(first, filter.causal_gain)
+    let ys: [[f64; 4]; 4] = [start, start, start, start]
+    for i in 0..=last {
+        xs = [doctored.sampling_gaussian.widen(x[i]), xs[0], xs[1], xs[2]]
+        let v = step(filter.n, filter.d, xs, ys)
+        ys = [v, ys[0], ys[1], ys[2]]
+        y[i] = v
+    }
+    let end = doctored.sampling_gaussian.widen(x[last])
+    xs = [end, end, end, end]
+    let stop = scaled(end, filter.anticausal_gain)
+    ys = [stop, stop, stop, stop]
+    let i = x.len()
+    while i > 0 {
+        i -= 1
+        let v = step(filter.m, filter.d, xs, ys)
+        xs = [doctored.sampling_gaussian.widen(x[i]), xs[0], xs[1], xs[2]]
+        ys = [v, ys[0], ys[1], ys[2]]
+        for c in 0..4 { y[i][c] += v[c] }
+    }
+}
+
+/// A filtered sample clamped to a valid premultiplied one: alpha
+/// in [0, 1], colour in [0, alpha].
+pub fn valid(sum: [f64; 4]) -> [f32; 4] {
+    // A NaN fails `> 0` and the larger of two drops it, so it lands on 0.
+    let a = sum[3].to_f32()
+    let alpha: f32 = if a > 0.0 { doctored.float.min32(a, 1.0) } else { 0.0 }
+    let out: [f32; 4] = [0.0, 0.0, 0.0, alpha]
+    for c in 0..3 {
+        out[c] = doctored.float.min32(doctored.float.max32(sum[c].to_f32(), 0.0), alpha)
+    }
+    out
+}
+
+/// Premultiplied, unit-scale rows `r0..r1` (`r0 % BAND_ROWS == 0`, `r0 < r1 ≤ h`) of
+/// the fast Gaussian over the plane `read` gives (premultiplied unit-scale
+/// f32, row-major index). Each `BAND_ROWS` tile is computed from its own
+/// window of ±halo rows: the image edge is exactly clamped and the window's inner edge is
+/// replicated. Each tile depends only on its own window, so any aligned range is bit-identical to
+/// the same rows of `0..h`. The
+/// horizontal pass covers every window row. The vertical
+/// pass walks rows with per-column state, never gathering a strided column.
+/// Line math is binary64 and storage f32. Every sample is `valid`. Progress is reported 0..1 over
+/// its own rows. `win` holds a window, min(h, `BAND_ROWS` + 2·halo) rows.
+pub fn band(
+    w: u64,
+    h: u64,
+    sigma: f64,
+    r0: u64,
+    r1: u64,
+    mut win: [[f32; 4]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let filter = Deriche.of_sigma(sigma)
+    let reach = halo(sigma)
+    let empty: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let x: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let y: Vec<[f64; 4]> = Vec.filled(w, empty)
+    let state: Vec<[f64; 4]> = Vec.filled(4 * w, empty)
+    let t0 = r0
+    while t0 < r1 {
+        // The window comes from the whole tile, whatever `r1` is; only
+        // the rows written are clipped to it.
+        let tile_end = std.num.min(t0 + BAND_ROWS, h)
+        let t1 = std.num.min(tile_end, r1)
+        let top = std.u64.saturating_sub(t0, reach)
+        let n = std.num.min(tile_end + reach, h) - top
+        // Horizontal, every window row.
+        for r in 0..n {
+            job.check()?
+            read((top + r) * w, mut x)?
+            filter.row(x, mut y)
+            for i in 0..w { win[r * w + i] = doctored.sampling_gaussian.narrow(y[i]) }
+        }
+        let lo = t0 - top
+        let hi = t1 - top
+        // Vertical causal half: rows top..t1, the tile's rows kept in `out`.
+        for k in 0..4 {
+            for c in 0..w {
+                let p = doctored.sampling_gaussian.widen(win[c])
+                state[k * w + c] = scaled(p, filter.causal_gain)
+            }
+        }
+        for r in 0..hi {
+            job.check()?
+            // Row r's slot is r mod 4 (holding row r − 4 until it is
+            // overwritten), after rows r − 1, r − 2, r − 3.
+            let rows: [u64; 4] = [
+                r * w,
+                std.u64.saturating_sub(r, 1) * w,
+                std.u64.saturating_sub(r, 2) * w,
+                std.u64.saturating_sub(r, 3) * w,
+            ]
+            let slots: [u64; 4] = [(r + 3) % 4 * w, (r + 2) % 4 * w, (r + 1) % 4 * w, r % 4 * w]
+            column_step(filter.n, filter.d, win, rows, slots, mut state)
+            if r >= lo {
+                let row = (t0 - r0 + r - lo) * w
+                for c in 0..w { out[row + c] = doctored.sampling_gaussian.narrow(state[slots[3] + c]) }
+            }
+        }
+        // Vertical anticausal half: rows bottom−1 down to t0, summed and
+        // clamped into the tile.
+        for k in 0..4 {
+            for c in 0..w {
+                let p = doctored.sampling_gaussian.widen(win[(n - 1) * w + c])
+                state[k * w + c] = scaled(p, filter.anticausal_gain)
+            }
+        }
+        let r = n
+        while r > lo {
+            r -= 1
+            job.check()?
+            // Row r's slot is r mod 4 (holding row r + 4), after
+            // rows r + 1, r + 2, r + 3.
+            let rows: [u64; 4] = [
+                std.num.min(r + 1, n - 1) * w,
+                std.num.min(r + 2, n - 1) * w,
+                std.num.min(r + 3, n - 1) * w,
+                std.num.min(r + 4, n - 1) * w,
+            ]
+            let slots: [u64; 4] = [(r + 1) % 4 * w, (r + 2) % 4 * w, (r + 3) % 4 * w, r % 4 * w]
+            column_step(filter.m, filter.d, win, rows, slots, mut state)
+            if r < hi {
+                let row = (t0 - r0 + r - lo) * w
+                for c in 0..w {
+                    let sum = state[slots[3] + c]
+                    for k in 0..4 { sum[k] = out[row + c][k].to_f64() + sum[k] }
+                    out[row + c] = valid(sum)
+                }
+            }
+        }
+        job.report((t1 - r0).to_f64() / (r1 - r0).to_f64(), 6)?
+        t0 += BAND_ROWS
+    }
+}
+
+/// `step` over a whole row: input rows at `rows` of `win`, and output rows at `slots` of `state`,
+/// nearest first; the last slot, the oldest, is overwritten.
+fn column_step(
+    a: [f64; 4],
+    d: [f64; 4],
+    win: [[f32; 4]],
+    rows: [u64; 4],
+    slots: [u64; 4],
+    mut state: [[f64; 4]],
+) {
+    for c in 0..state.len() / 4 {
+        let xs: [[f64; 4]; 4] = [
+            doctored.sampling_gaussian.widen(win[rows[0] + c]),
+            doctored.sampling_gaussian.widen(win[rows[1] + c]),
+            doctored.sampling_gaussian.widen(win[rows[2] + c]),
+            doctored.sampling_gaussian.widen(win[rows[3] + c]),
+        ]
+        let ys: [[f64; 4]; 4] = [
+            state[slots[0] + c],
+            state[slots[1] + c],
+            state[slots[2] + c],
+            state[slots[3] + c],
+        ]
+        state[slots[3] + c] = step(a, d, xs, ys)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_gaussian_fast.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `frame` is the plane's width and height and the band's two rows.
+@export("drb_fast_gaussian_band")
+pub fn export_band(
+    frame: [u64],
+    sigma: f64,
+    mut win: [[f32; 4]],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        band(frame[0], frame[1], sigma, frame[2], frame[3], mut win, mut out, host, {
+            start, mut row => doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The recursion of a σ, for the test that holds it to the Rust it replaced: `n`, `m`, `d` and the
+/// two gains.
+@export("drb_deriche")
+pub fn export_deriche(sigma: f64, mut out: [f64]) -> i32 needs { doctored.libm.Libm } {
+    let filter = Deriche.of_sigma(sigma)
+    for k in 0..4 {
+        out[k] = filter.n[k]
+        out[4 + k] = filter.m[k]
+        out[8 + k] = filter.d[k]
+    }
+    out[12] = filter.causal_gain
+    out[13] = filter.anticausal_gain
+    1
+}

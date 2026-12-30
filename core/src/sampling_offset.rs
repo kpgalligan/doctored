@@ -16,6 +16,10 @@
 //! Offset: exact sample moves within the frame, edges Transparent `[0,0,0,0]`, `Fill(f)`
 //! `[f,f,f,1]` (the host resolves Set to Background), Repeat (clamp) and Wrap (`rem_euclid`),
 //! offsets bounded only by ±`MAX_PIXELS`; both 0 is the identity.
+//!
+//! The move is Blood's (`blood/sampling_offset.blood`); the plan is here.
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read};
 use crate::job_control::JobContext;
 use crate::ops_spatial::{frame_or_plane, Frame};
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
@@ -55,44 +59,6 @@ pub(crate) fn offset_plan(
     Ok((n * 16 + 2 * BOOKKEEPING_BYTES, work))
 }
 
-/// The plane index pixel `(x, y)` reads, or `None` for an edge fill. A frame
-/// outside the plane is treated as the whole plane (`offset_plan` refuses it).
-pub(crate) fn offset_source(
-    x: u32,
-    y: u32,
-    dimensions: (u32, u32),
-    horizontal: i64,
-    vertical: i64,
-    edge: OffsetEdge,
-    frame: Option<Frame>,
-) -> Option<usize> {
-    let f = frame_or_plane(frame, dimensions).unwrap_or(Frame {
-        x: 0,
-        y: 0,
-        width: dimensions.0,
-        height: dimensions.1,
-    });
-    let index = |x: i64, y: i64| y as usize * dimensions.0 as usize + x as usize;
-    let (fx, fy) = (i64::from(f.x), i64::from(f.y));
-    let (fw, fh) = (i64::from(f.width), i64::from(f.height));
-    let (x, y) = (i64::from(x), i64::from(y));
-    if x < fx || y < fy || x >= fx + fw || y >= fy + fh {
-        return Some(index(x, y));
-    }
-    let (sx, sy) = (x - horizontal, y - vertical);
-    if sx >= fx && sy >= fy && sx < fx + fw && sy < fy + fh {
-        return Some(index(sx, sy));
-    }
-    match edge {
-        OffsetEdge::Repeat => Some(index(sx.clamp(fx, fx + fw - 1), sy.clamp(fy, fy + fh - 1))),
-        OffsetEdge::Wrap => Some(index(
-            fx + (sx - fx).rem_euclid(fw),
-            fy + (sy - fy).rem_euclid(fh),
-        )),
-        OffsetEdge::Transparent | OffsetEdge::Fill(_) => None,
-    }
-}
-
 /// The plane: each pixel's straight source sample, or the edge fill.
 pub(crate) fn offset_plane(
     read: impl Fn(usize) -> [f32; 4],
@@ -103,24 +69,29 @@ pub(crate) fn offset_plane(
     frame: Option<Frame>,
     job: JobContext<'_>,
 ) -> Result<Vec<[f32; 4]>, String> {
-    frame_or_plane(frame, dimensions)?;
-    let (w, h) = dimensions;
-    let fill = match edge {
-        OffsetEdge::Fill(v) => [v, v, v, 1.0],
-        _ => [0.0; 4],
+    let f = frame_or_plane(frame, dimensions)?;
+    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
+    let (code, fill) = match edge {
+        OffsetEdge::Transparent => (0, 0.0),
+        OffsetEdge::Fill(v) => (1, v),
+        OffsetEdge::Repeat => (2, 0.0),
+        OffsetEdge::Wrap => (3, 0.0),
     };
-    let mut out = reserved_vec(w as usize * h as usize)?;
-    let mut i = 0_usize;
-    for y in 0..h {
-        job.check()?;
-        for x in 0..w {
-            job.every(i)?;
-            i += 1;
-            out.push(
-                offset_source(x, y, dimensions, horizontal, vertical, edge, frame)
-                    .map_or(fill, &read),
-            );
-        }
-    }
+    let mut out = reserved_vec(w * h)?;
+    out.resize(w * h, [0.0; 4]);
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::offset_plane(
+        w,
+        h,
+        &[horizontal, vertical],
+        code,
+        fill,
+        &[f.x, f.y, f.width, f.height],
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(out)
 }

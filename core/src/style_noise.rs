@@ -60,7 +60,7 @@ use crate::rng::SplitMix64;
 /// The fixed stream the grain is drawn from. Fixed rather than a parameter
 /// because the grain is a look, not a choice: the same layer and settings
 /// always give the same grain, so an Action replays exactly (the precedent
-/// is `sampling_radial::RADIAL_DRAFT_SEED`). The bytes spell "RZ NOISE".
+/// is `RADIAL_DRAFT_SEED`, `blood/sampling_radial.blood`). The bytes spell "RZ NOISE".
 pub(crate) const NOISE_SEED: u64 = 0x525A_204E_4F49_5345;
 
 /// `A`: the coverage's fall per unit of noise (module doc, take 2's ADD: 0).

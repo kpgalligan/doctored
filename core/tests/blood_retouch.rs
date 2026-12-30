@@ -154,7 +154,7 @@ fn a_coverage_plane_reads_the_same() {
             retouch_coverage_oracle::CoveragePlane::new(chosen, rect, canvas).expect("fits");
         let Some(bbox) = got.bbox() else { continue };
         let job = Job::default();
-        let context = JobContext(&job);
+        let context = JobContext::new(&job);
         let expected = retouch_coverage_oracle::selection_domain(want, chosen_want, bbox, context);
         let (answer, control) = controlled(0, |control| {
             live::selection_domain(got, chosen_got, bbox, control)
@@ -177,7 +177,7 @@ fn a_large_selection_domain_polls_and_stops_the_same() {
             plane(stroke),
             plane(chosen),
             rect,
-            JobContext(&job),
+            JobContext::new(&job),
         );
         let (answer, control) = controlled(cancel, |control| {
             let plane = |s| live::CoveragePlane::new(s, rect, canvas).expect("fits");
@@ -247,7 +247,7 @@ fn targets(seed: u64, round: usize, cancel: u64) -> u64 {
         KINDS[kind]
     );
     let job = Job::refusing(cancel);
-    let context = JobContext(&job);
+    let context = JobContext::new(&job);
     let expected =
         retouch_brush_oracle::targets_in(KINDS[kind], vibrancy, (w, h), extended, read, context);
     let (answer, control) = controlled(cancel, |control| {
@@ -387,7 +387,7 @@ fn smudge(seed: u64, round: usize, cancel: u64) -> u64 {
     );
     let job = Job::refusing(cancel);
     let mut expected = field.clone();
-    let context = JobContext(&job);
+    let context = JobContext::new(&job);
     let wanted =
         retouch_smudge_oracle::smudge(&mut expected, rect, &want, &list, strength, weight, context);
     let mut moved = field;

@@ -1,0 +1,23 @@
+// The detail of a frequency-separation pair, ported from `core/src/layer_detail.rs`, whose module doc has
+// the two forms and their bounds. The decoded form is `plane_scale_offset`'s Subtract at scale 2 and
+// offset ½ between the document's own decode and encode, which are Rust, so it is put together there.
+namespace doctored.layer_detail
+
+/// One float pixel's detail (module doc, `# Difference`): `t − s` per colour
+/// component through `subtract`, the float compositor's own, `t`'s alpha kept.
+pub fn difference(subtract: fn(f32, f32) -> f32, t: [f32; 4], s: [f32; 4]) -> [f32; 4] {
+    [subtract(t[0], s[0]), subtract(t[1], s[1]), subtract(t[2], s[2]), t[3]]
+}
+
+/// For `core/src/layer_detail.rs`; `code` is the subtract's (`blend_exports.blood`). Answers 1; a trap
+/// answers 0.
+@export("drb_layer_difference")
+pub fn export_difference(code: i32, t: [f32], s: [f32], mut out: [f32]) -> i32 {
+    let .Separable(subtract) = doctored.blend.kind_from(code) else {
+        assert false
+        return 0
+    }
+    let p = difference(subtract, [t[0], t[1], t[2], t[3]], [s[0], s[1], s[2], s[3]])
+    for c in 0..4 { out[c] = p[c] }
+    1
+}

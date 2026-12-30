@@ -9,7 +9,7 @@
 //!
 //! Units are the planes' own unit interval: `scale` in [1, 2], `offset` in
 //! [−1, 1] (the app's −255…255 levels divided by 255 at every depth). The
-//! identity pair (1, 0) never reaches [`ScaledArithmetic`]: at that pair the
+//! identity pair (1, 0) never runs it: at that pair the
 //! formula IS the table's Addition and Subtract (both operands are in 0…1, so
 //! `clamp` and `min`/`max` agree), and [`PlaneBlend::new`] keeps the table
 //! for it, so every result the plane blenders gave before is bit-identical.
@@ -18,35 +18,19 @@
 //! The fade is the compositor's own W3C step (`blend::composite_blended`)
 //! over an opaque backdrop, exactly as `doc_plane::blend_triple` runs it for
 //! the table, so there is one copy of "blend, then fade by opacity".
-use crate::blend::{blend_kind, composite_blended, BlendKind, BlendMode};
-
-/// The scale's closed range. Below 1 the sum would be amplified, which no
-/// caller asks for; 2 is the most a sum of two unit values ever needs.
-const SCALE_RANGE: std::ops::RangeInclusive<f32> = 1.0..=2.0;
-/// The offset's closed range in plane units (±255 levels at 8 bits).
-const OFFSET_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
-
-/// Add or Subtract with a non-identity scale and offset.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ScaledArithmetic {
-    subtract: bool,
-    scale: f32,
-    offset: f32,
-}
-
-impl ScaledArithmetic {
-    /// `clamp((b ± s) / scale + offset, 0, 1)` for one component.
-    fn component(self, b: f32, s: f32) -> f32 {
-        let sum = if self.subtract { b - s } else { b + s };
-        (sum / self.scale + self.offset).clamp(0.0, 1.0)
-    }
-}
+//!
+//! The formula and the ranges are Blood's (`blood/plane_scale_offset.blood`).
+use crate::blend::BlendMode;
+use crate::blood;
 
 /// The blend one plane pixel runs: the table, or Add/Subtract scaled.
 #[derive(Clone, Copy)]
-pub(crate) enum PlaneBlend {
-    Table(BlendKind),
-    Scaled(ScaledArithmetic),
+pub(crate) struct PlaneBlend {
+    mode: BlendMode,
+    /// 0 the table, 1 a scaled Addition, 2 a scaled Subtract.
+    scaled: i32,
+    scale: f32,
+    offset: f32,
 }
 
 impl PlaneBlend {
@@ -54,39 +38,36 @@ impl PlaneBlend {
     /// non-finite or out-of-range value, or a non-identity pair with any mode
     /// but Addition and Subtract. The identity pair keeps the table.
     pub(crate) fn new(mode: BlendMode, scale: f32, offset: f32) -> Result<Self, &'static str> {
-        if !scale.is_finite() || !SCALE_RANGE.contains(&scale) {
-            return Err("plane blend scale must be finite in [1,2]");
+        let mut scaled = 0;
+        match blood::plane_blend_new(mode.to_c(), scale, offset, &mut scaled) {
+            3 => Err("plane blend scale must be finite in [1,2]"),
+            4 => Err("plane blend offset must be finite in [-1,1]"),
+            5 => Err("plane blend scale and offset apply to Add and Subtract only"),
+            _ => Ok(Self {
+                mode,
+                scaled,
+                scale,
+                offset,
+            }),
         }
-        if !offset.is_finite() || !OFFSET_RANGE.contains(&offset) {
-            return Err("plane blend offset must be finite in [-1,1]");
-        }
-        if scale == 1.0 && offset == 0.0 {
-            return Ok(Self::Table(blend_kind(mode)));
-        }
-        let subtract = match mode {
-            BlendMode::Addition => false,
-            BlendMode::Subtract => true,
-            _ => return Err("plane blend scale and offset apply to Add and Subtract only"),
-        };
-        Ok(Self::Scaled(ScaledArithmetic {
-            subtract,
-            scale,
-            offset,
-        }))
     }
 
     /// One pixel: the (already inverted) operands as unit triples, blended
-    /// and faded by `opacity` over an opaque backdrop. The table goes through
-    /// `doc_plane::blend_triple` (Dissolve's dither at `xy` included).
+    /// and faded by `opacity` over an opaque backdrop. Dissolve dithers at `xy`.
     pub(crate) fn triple(self, b: [f32; 3], s: [f32; 3], opacity: f32, xy: (i64, i64)) -> [f32; 3] {
-        match self {
-            Self::Table(kind) => crate::doc_plane::blend_triple(b, s, opacity, kind, xy),
-            Self::Scaled(arithmetic) => {
-                let blended: [f32; 3] = std::array::from_fn(|c| arithmetic.component(b[c], s[c]));
-                let mut acc = [b[0], b[1], b[2], 1.0];
-                composite_blended(&mut acc, &s, &blended, opacity);
-                [acc[0], acc[1], acc[2]]
-            }
-        }
+        let mut out = [0.0; 3];
+        blood::plane_blend_triple(
+            self.scaled,
+            self.mode.to_c(),
+            self.scale,
+            self.offset,
+            &b,
+            &s,
+            opacity,
+            xy.0,
+            xy.1,
+            &mut out,
+        );
+        out
     }
 }

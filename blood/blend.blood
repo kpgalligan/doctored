@@ -224,6 +224,14 @@ fn b_divide(cb: f32, cs: f32) -> f32 {
 // W3C non-separable blend machinery (compositing-1 spec pseudocode) operating
 // on RGB triples in [0, 1]. Lum uses the spec's 0.3/0.59/0.11 weights.
 
+/// `lum`'s weights in hundredths — `lum` is the master
+/// copy; this is the same triple as whole numbers, for the one caller that
+/// rounds the luma of 8-bit codes to a code (`plane_swatch.plane_ink_u8`):
+/// integer weights make that rounding exact, where the f32 sum of a `.5` luma
+/// could land on either side. `adjust_math.threshold`'s continuous form
+/// sums over them in f64, so a grey's luma is the grey itself.
+pub const LUM100: [u32; 3] = [30, 59, 11]
+
 pub fn lum(c: [f32; 3]) -> f32 { 0.3f32 * c[0] + 0.59f32 * c[1] + 0.11f32 * c[2] }
 
 fn min3(c: [f32; 3]) -> f32 { doctored.float.min32(doctored.float.min32(c[0], c[1]), c[2]) }

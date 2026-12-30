@@ -23,30 +23,36 @@
 //!
 //! None of these is weighted by the pixel's own transparency (`soft8`,
 //! `soft16` `written`, as 32 bits' `soft`).
+//!
+//! The four are Blood's (`blood/plane_swatch.blood`).
 
-use crate::blend::LUM100;
+use crate::blood;
 
 /// The code Fill and Stroke write into one colour channel of an 8-bit layer:
 /// `⌊(30 r + 59 g + 11 b + 50) / 100⌋` over the swatch's 8-bit codes, the
 /// 30/59/11 luma rounded half up in whole numbers (a tie is unmeasured).
-pub(crate) fn plane_ink_u8(swatch: [u8; 3]) -> u8 {
-    let [r, g, b] = swatch.map(u32::from);
-    ((LUM100[0] * r + LUM100[1] * g + LUM100[2] * b + 50) / 100) as u8
+pub fn plane_ink_u8(swatch: [u8; 3]) -> u8 {
+    let mut out = 0;
+    blood::plane_ink_u8(&swatch, &mut out);
+    out
 }
 
 /// The sample Fill and Stroke write into one colour channel of a 16-bit
 /// layer: [`plane_fill_value`] of the swatch's unit components, unrounded
 /// until the one quantization to a 16-bit code.
-pub(crate) fn plane_ink_u16(rgb: [f64; 3]) -> u16 {
-    let value = f64::from(plane_fill_value(rgb.map(|c| c as f32)));
-    (value.clamp(0.0, 1.0) * 65535.0).round() as u16
+pub fn plane_ink_u16(rgb: [f64; 3]) -> u16 {
+    let mut out = 0;
+    blood::plane_ink_u16(&rgb, &mut out);
+    out
 }
 
 /// The vacated value of a Red, Green or Blue channel, in the document's unit
 /// range (0…1): [`plane_ink_u8`] of the background swatch's 8-bit codes, over
 /// 255. The same at 8, 16 and 32 bits.
-pub(crate) fn color_plane_hole(swatch: [u8; 3]) -> f32 {
-    f32::from(plane_ink_u8(swatch)) / 255.0
+pub fn color_plane_hole(swatch: [u8; 3]) -> f32 {
+    let mut out = 0.0;
+    blood::color_plane_hole(&swatch, &mut out);
+    out
 }
 
 /// The value Fill and Stroke write into ONE colour channel of a 32-bit float
@@ -58,6 +64,8 @@ pub(crate) fn color_plane_hole(swatch: [u8; 3]) -> f32 {
 /// `rgb` is the swatch's document-encoded components, or linear light for an
 /// above-white foreground (the take's `hdr` verdict `lin`: (4, 0.5, 0.25)
 /// writes 1.5225).
-pub(crate) fn plane_fill_value(rgb: [f32; 3]) -> f32 {
-    crate::blend::lum(rgb)
+pub fn plane_fill_value(rgb: [f32; 3]) -> f32 {
+    let mut out = 0.0;
+    blood::plane_fill_value(&rgb, &mut out);
+    out
 }

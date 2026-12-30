@@ -74,8 +74,6 @@ const CHROMA_SLOPE_LIMIT: f64 = 4.0;
 const WR: f64 = LUMA_R as f64;
 const WG: f64 = LUMA_G as f64;
 const WB: f64 = LUMA_B as f64;
-const KR: f64 = WR / WG;
-const KB: f64 = WB / WG;
 
 /// `(luminance radius, chroma radius)` in whole source pixels.
 pub(crate) fn radii(sigma: f64) -> (usize, usize) {
@@ -101,21 +99,10 @@ pub(crate) fn opponent(sample: [f32; 4]) -> (f64, f64, f64) {
 }
 
 /// The inverse, applied to a DELTA and added to the untouched RGB rather than
-/// round-tripped. `M^-1(M x)` returns `x` only to a few ulp, so mapping the
-/// delta makes a zero correction bitwise identity with no special case. It also
-/// makes a chroma-only correction leave luminance exactly unchanged:
-/// `WR*dv + WG*(-KR*dv - KB*du) + WB*du` is identically zero.
-///
-/// Each component is finished with `range.color`, clamped to 0…1 at `Unit`
-/// (the 8- and 16-bit expression, bit for bit) and kept as
+/// round-tripped (`blood/sampling_denoise.blood` says why). Each component is finished with
+/// `range.color`: clamped to 0…1 at `Unit`, kept as
 /// computed at `Extended`, where the float route runs Reduce Noise and
 /// Presence on the layer's display-encoded copy (`display_encoding`).
-///
-/// Reduce Noise at 32 bits: the guided filter, its Luminance level and the
-/// Preserve Details / Colour Noise mix read the ENCODED copy, so they mean
-/// at every value inside 0…1 what they mean at 16 bits; a value above white
-/// is smoothed in code (the encoding's logarithm, equal steps for equal
-/// ratios of light) and decoded back, never clamped to white.
 pub(crate) fn applied_in(
     source: [f32; 4],
     dy: f64,
@@ -123,12 +110,9 @@ pub(crate) fn applied_in(
     dv: f64,
     range: &SampleRange,
 ) -> [f32; 4] {
-    [
-        range.color(f64::from(source[0]) + dy + dv) as f32,
-        range.color(f64::from(source[1]) + dy - KR * dv - KB * du) as f32,
-        range.color(f64::from(source[2]) + dy + du) as f32,
-        source[3],
-    ]
+    let mut out = [0.0; 4];
+    crate::blood::denoise_applied(&source, &[dy, du, dv], &range.record(), &mut out);
+    out
 }
 
 /// Which halves a set of parameters actually runs. A half that is off computes

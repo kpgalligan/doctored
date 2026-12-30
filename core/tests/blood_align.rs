@@ -356,7 +356,7 @@ fn the_vignette_fit_matches() {
         let text = format!("{case}: {:?}", stack.rects);
         let run = |at: u64| {
             let job = Job::refusing(at);
-            let want = align_vignette_oracle::fit(&frames_want, read, JobContext(&job));
+            let want = align_vignette_oracle::fit(&frames_want, read, JobContext::new(&job));
             let (got, control) = controlled(at, |c| live::fit_vignette(&frames, read, c));
             same_job(&control, &job, &format!("{text} at {at}"));
             let bits = |c: f64, g: f64, n: u64| (bit64(c), bit64(g), n);
@@ -427,7 +427,7 @@ fn the_vignettes_objective_matches() {
             let a = -15.0 / 16.0 + unit(&mut random) * 31.0 / 16.0;
             let job = Job::default();
             let want = system.as_ref().ok().map(|s| {
-                s.objective(&oracle, a, JobContext(&job))
+                s.objective(&oracle, a, JobContext::new(&job))
                     .expect("no cancel")
             });
             assert_eq!(
@@ -466,7 +466,8 @@ fn the_distortion_fit_matches() {
         let text = format!("{case}: {:?} {lens}", stack.rects);
         let run = |at: u64| {
             let job = Job::refusing(at);
-            let want = align_distortion_oracle::fit(&frames_want, &anchors, read, JobContext(&job));
+            let want =
+                align_distortion_oracle::fit(&frames_want, &anchors, read, JobContext::new(&job));
             let (got, control) =
                 controlled(at, |c| live::fit_distortion(&frames, &anchors, read, c));
             same_job(&control, &job, &format!("{text} at {at}"));

@@ -4,8 +4,7 @@
 //! source-over/erase pixel primitives. `doc` drives these from its
 //! projection; `ops` and `doc_select` route their per-pixel paint math
 //! through the primitives here so every paint path shares one
-//! implementation. Also home to the Rec. 709 luma coefficients and to `lum`'s
-//! 30/59/11 weights in hundredths (`LUM100`).
+//! implementation. Also home to the Rec. 709 luma coefficients.
 //!
 //! `composite_source_frozen`, THE frozen-alpha rule (Preserve Transparency / Lock Transparency,
 //! `lerp(Cb, B(Cb, Cs), sa)` on a semi-transparent pixel with its alpha kept, alpha 0
@@ -34,14 +33,6 @@ pub fn luma_code(p: [u16; 4]) -> u16 {
     blood::luma_code(&p, &mut out);
     out
 }
-
-/// [`lum`]'s 0.30 / 0.59 / 0.11 weights in hundredths — `lum` is the master
-/// copy; this is the same triple as whole numbers, for the one caller that
-/// rounds the luma of 8-bit codes to a code (`plane_swatch::plane_ink_u8`):
-/// integer weights make that rounding exact, where the f32 sum of a `.5` luma
-/// could land on either side. `adjust_math::threshold`'s continuous form
-/// sums over them in f64, so a grey's luma is the grey itself.
-pub(crate) const LUM100: [u32; 3] = [30, 59, 11];
 
 /// The 30/59/11 luma of one pixel's codes on an integer grid, rounded half
 /// up to that grid: `(9830 r + 19334 g + 3604 b + 16384) >> 15`. 8-bit codes
@@ -182,6 +173,9 @@ impl Separable {
         let mut out = 0.0;
         blood::blend_separable(self.0, cb, cs, &mut out);
         out
+    }
+    pub(crate) fn code(self) -> i32 {
+        self.0
     }
 }
 

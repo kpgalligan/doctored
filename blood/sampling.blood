@@ -1,0 +1,496 @@
+// The shared encoded-colour, premultiplied f32 sampling, ported from `core/src/sampling.rs`, whose
+// module doc has the alpha and range rules. The walks are `sampling_walk.blood`.
+//
+// SAMPLE TYPES. Arithmetic over stored samples is generic over `Unorm`, u8 or u16; a 32-bit float
+// layer has the `extended` twin of each. A pixel is a slice of its planes, alpha last, so four planes
+// are RGBA and five a CMYK document's ink. An export names its type (`drb_accumulate_u8`).
+namespace doctored.sampling
+
+/// Storage specialization only: all weighted sampling keeps the same f32
+/// arithmetic. Byte callers keep their historical 0..255 accumulator units.
+pub trait Unorm {
+    fn full() -> f32;
+    fn raw(v: Self) -> f32;
+    fn quantize(value: f32) -> Self;
+}
+
+impl Unorm for u8 {
+    fn full() -> f32 { 255.0 }
+    fn raw(v: u8) -> f32 { v.to_f32() }
+    fn quantize(value: f32) -> u8 { quantize_coverage(value) }
+}
+
+impl Unorm for u16 {
+    fn full() -> f32 { 65535.0 }
+    fn raw(v: u16) -> f32 { v.to_f32() }
+    fn quantize(value: f32) -> u16 { std.f32.clamp(value, 0.0, 65535.0).round().to_u16() }
+}
+
+/// Widest fixed transform support: Lanczos3 takes six taps per axis.
+pub const MAX_TAPS: u64 = 6
+
+/// Quantizes alpha/coverage identically for RGBA and single-channel masks.
+pub fn quantize_coverage(acc: f32) -> u8 { std.f32.clamp(acc, 0.0, 255.0).round().to_u8() }
+
+/// Adds a weighted straight pixel in premultiplied space, any number of planes, alpha LAST: every
+/// colour plane is premultiplied by that alpha with the same operations in the same order. The
+/// multiplication order preserves the existing transform arithmetic exactly.
+pub fn accumulate<T: Unorm + Copy>(mut acc: [f32], src: [T], weight: f32) {
+    let alpha = acc.len() - 1
+    let a = src[alpha].raw()
+    let pm = weight * a * (1.0 / Unorm.full<T>())
+    for c in 0..alpha { acc[c] += pm * src[c].raw() }
+    acc[alpha] += weight * a
+}
+
+/// The straight pixel, any number of planes, alpha LAST. Each colour plane divides by the RAW
+/// accumulated alpha before clamping: dividing by the alpha byte would shift color wherever a
+/// negative-lobe kernel overshoots. Sub-code alpha that rounds to zero has no surviving color.
+pub fn straight<T: Unorm + Copy + std.Eq>(acc: [f32], mut out: [T]) {
+    let last = acc.len() - 1
+    let alpha = Unorm.quantize<T>(acc[last])
+    let none = Unorm.quantize<T>(0.0)
+    for c in 0..=last { out[c] = alpha }
+    if alpha == none { return }
+    let scale = Unorm.full<T>() / acc[last]
+    for c in 0..last { out[c] = Unorm.quantize<T>(acc[c] * scale) }
+}
+
+/// Per-channel RGB bounds of a float layer's visible pixels (alpha > 0).
+/// Filtered float output is clamped into it so ringing never leaves the
+/// source's own range.
+@repr(C) @derive(Copy)
+pub struct ColorRange {
+    pub min: [f32; 3]
+    pub max: [f32; 3]
+}
+
+/// The extended f32 twin of `accumulate`: the same premultiplied
+/// accumulation over straight coverage in [0, 1], with no storage scale.
+pub fn accumulate_extended(mut acc: [f32], src: [f32; 4], weight: f32) {
+    let pm = weight * src[3]
+    for c in 0..3 { acc[c] += pm * src[c] }
+    acc[3] += weight * src[3]
+}
+
+/// D2: an extended f32 geometry output alpha below 2^-24 becomes fully
+/// transparent (alpha 0, RGB 0); `core/src/sampling.rs` has the same number and why.
+pub const EXTENDED_ALPHA_FLOOR: f32 = 1.0f32 / 16_777_216.0f32
+
+/// The extended f32 twin of `straight`, the master copy: RGB divides
+/// by the RAW accumulated alpha before clamping. Where UNORM rounds sub-code
+/// alpha to zero, f32 drops alpha below `EXTENDED_ALPHA_FLOOR` (and a NaN)
+/// to transparent; RGB is clamped to `range` rather than to a code range,
+/// and overshooting alpha is clamped to full coverage.
+pub fn straight_extended(acc: [f32; 4], range: ColorRange) -> [f32; 4] {
+    if !(acc[3] >= EXTENDED_ALPHA_FLOOR) { return [0.0, 0.0, 0.0, 0.0] }
+    [
+        std.f32.clamp(acc[0] / acc[3], range.min[0], range.max[0]),
+        std.f32.clamp(acc[1] / acc[3], range.min[1], range.max[1]),
+        std.f32.clamp(acc[2] / acc[3], range.min[2], range.max[2]),
+        doctored.float.min32(acc[3], 1.0),
+    ]
+}
+
+/// The shared separable interpolation kernels. Transforms normalize their
+/// full support; resize normalizes the source-clipped, scale-aware support.
+@derive(Copy, Eq)
+pub enum Kernel {
+    /// Triangle filter, 2x2 taps.
+    Bilinear
+    /// Catmull-Rom bicubic, 4x4 taps.
+    Bicubic
+    /// Lanczos, 6x6 taps.
+    Lanczos3
+    /// Gaussian resampling (not exposed by the transform FFI).
+    Gaussian
+}
+
+/// The kernel of `code` (`sampling::Kernel`'s order); an unknown one traps.
+pub fn Kernel.from_code(code: i32) -> Kernel {
+    if code == 0 { return .Bilinear }
+    if code == 1 { return .Bicubic }
+    if code == 2 { return .Lanczos3 }
+    assert code == 3
+    .Gaussian
+}
+
+/// Half-width of the support, in source pixels.
+pub fn Kernel.radius(kernel: Kernel) -> i64 {
+    match kernel {
+        .Bilinear => 1,
+        .Bicubic => 2,
+        .Lanczos3 | .Gaussian => 3,
+    }
+}
+
+pub fn Kernel.taps(kernel: Kernel) -> u64 { 2 * kernel.radius().to_u64() }
+
+pub fn Kernel.weight(kernel: Kernel, t: f32) -> f32 needs { doctored.libm.Libm } {
+    let x = t.abs()
+    match kernel {
+        .Bilinear => doctored.float.max32(1.0 - x, 0.0),
+        // Catmull-Rom (Mitchell with B = 0, C = 0.5): interpolating,
+        // so an exact hit reproduces the source sample.
+        .Bicubic => if x < 1.0 {
+            ((1.5 * x - 2.5) * x) * x + 1.0
+        } else if x < 2.0 {
+            ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0
+        } else {
+            0.0
+        },
+        .Gaussian => doctored.libm.Libm.expf(-2.0 * x * x),
+        // sinc(x) * sinc(x/3), written to avoid 0/0 at the centre.
+        .Lanczos3 => if x < 1e-6f32 {
+            1.0
+        } else if x < 3.0 {
+            let px = std.f32.PI * x
+            3.0 * doctored.libm.Libm.sinf(px) * doctored.libm.Libm.sinf(px / 3.0) / (px * px)
+        } else {
+            0.0
+        },
+    }
+}
+
+/// `weight` in f64: the same formula.
+pub fn Kernel.weight_precise(kernel: Kernel, t: f64) -> f64 needs { doctored.libm.Libm } {
+    let x = t.abs()
+    match kernel {
+        .Bilinear => doctored.float.max64(1.0 - x, 0.0),
+        .Bicubic => if x < 1.0 {
+            ((1.5 * x - 2.5) * x) * x + 1.0
+        } else if x < 2.0 {
+            ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0
+        } else {
+            0.0
+        },
+        .Gaussian => doctored.libm.Libm.exp(-2.0 * x * x),
+        .Lanczos3 => if x < 1e-6 {
+            1.0
+        } else if x < 3.0 {
+            let px = std.f64.PI * x
+            3.0 * doctored.libm.Libm.sin(px) * doctored.libm.Libm.sin(px / 3.0) / (px * px)
+        } else {
+            0.0
+        },
+    }
+}
+
+/// The first of a kernel's taps at the index-space coordinate whose floor is `base`; a cast
+/// saturates, so an absurd coordinate simply lands out of bounds.
+fn first_tap(kernel: Kernel, base: f64) -> i64 {
+    std.i64.saturating_sub(base.to_i64(), kernel.radius() - 1)
+}
+
+/// Tap `t`'s distance from the coordinate `p`, whose floor is `base`.
+fn tap_distance(kernel: Kernel, p: f64, base: f64, t: u64) -> f64 {
+    p - (base + t.to_f64() - (kernel.radius() - 1).to_f64())
+}
+
+/// Fills `out`'s first `taps` with the normalized tap weights for the continuous
+/// source coordinate `s` (pixel `k` covers `[k, k+1)`), returning the
+/// index of the first tap.
+pub fn Kernel.weights(kernel: Kernel, s: f64, mut out: [f32; 6]) -> i64
+    needs { doctored.libm.Libm }
+{
+    // Index space: integers are pixel CENTRES.
+    let p = s - 0.5
+    let base = p.floor()
+    let taps = kernel.taps()
+    let sum: f32 = 0.0
+    for t in 0..taps {
+        out[t] = kernel.weight(tap_distance(kernel, p, base, t).to_f32())
+        sum += out[t]
+    }
+    if sum != 0.0 && sum != 1.0 {
+        for t in 0..taps { out[t] /= sum }
+    }
+    first_tap(kernel, base)
+}
+
+/// `weights` computed and normalized in binary64: a retained warp's final resample.
+pub fn Kernel.weights_f64(kernel: Kernel, s: f64, mut out: [f64; 6]) -> i64
+    needs { doctored.libm.Libm }
+{
+    let p = s - 0.5
+    let base = p.floor()
+    let taps = kernel.taps()
+    let sum: f64 = 0.0
+    for t in 0..taps {
+        out[t] = kernel.weight_precise(tap_distance(kernel, p, base, t))
+        sum += out[t]
+    }
+    if sum != 0.0 && sum != 1.0 {
+        for t in 0..taps { out[t] /= sum }
+    }
+    first_tap(kernel, base)
+}
+
+/// `weights_f64`, each weight then rounded to f32.
+pub fn Kernel.weights_precise(kernel: Kernel, s: f64, mut out: [f32; 6]) -> i64
+    needs { doctored.libm.Libm }
+{
+    let precise: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let first = kernel.weights_f64(s, mut precise)
+    for t in 0..MAX_TAPS { out[t] = precise[t].to_f32() }
+    first
+}
+
+/// Source-clipped, normalized resize weights. Unlike transform taps the
+/// support widens on reduction to anti-alias details smaller than a pixel.
+/// Clipping before normalization preserves resize's established border rule. Answers the first
+/// source sample; `weights` is refilled.
+pub fn resize_weights(
+    kernel: Kernel,
+    source: u32,
+    target: u32,
+    index: u32,
+    mut weights: Vec<f32>,
+    job: doctored.job.JobContext,
+) -> u32 needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let ratio = source.to_f32() / target.to_f32()
+    let scale = doctored.float.max32(ratio, 1.0)
+    let center = (index.to_f32() + 0.5) * ratio
+    let support = kernel.radius().to_f32() * scale
+    let first = std.num.clamp((center - support).floor().to_i64(), 0, source.to_i64() - 1)
+    let end = std.num.clamp((center + support).ceil().to_i64(), first + 1, source.to_i64())
+    weights.clear()
+    let sum: f32 = 0.0
+    for i in first.to_u32()..end.to_u32() {
+        job.every(i.to_u64())?
+        let w = kernel.weight((i.to_f32() - (center - 0.5)) / scale)
+        weights.push(w)
+        sum += w
+    }
+    for i in 0..weights.len() { weights[i] /= sum }
+    first.to_u32()
+}
+
+/// Resize independent floating-point fields using the same normalized triangle
+/// weights as RGBA resize: `source` and `out` hold `planes` values a pixel. Unlike an image's
+/// resize, fields have no premultiplication or
+/// byte boundary; matting pyramids contain RGB estimates and scalar coverage.
+/// The caller validates dimensions and lends `intermediate`, the source's width by the target's
+/// height.
+pub fn resize_fields(
+    source: [f32],
+    planes: u64,
+    source_size: [u32; 2],
+    target_size: [u32; 2],
+    mut intermediate: [f32],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    doctored.sampling_walk.resize(
+        source_size,
+        target_size,
+        .Bilinear,
+        planes,
+        mut intermediate,
+        false,
+        job,
+        { taps, ends, weights, mut acc => add_fields(source, taps, ends, weights, mut acc) },
+        { to, acc => {
+            for k in 0..to.len() {
+                for c in 0..planes { out[to[k] * planes + c] = acc[k * planes + c] }
+            }
+        } },
+    )?
+}
+
+/// `sampling_walk`'s `gather` over fields.
+fn add_fields(source: [f32], taps: [u64], ends: [u64], weights: [f32], mut acc: [f32]) {
+    let planes = acc.len() / ends.len()
+    let from: u64 = 0
+    for k in 0..ends.len() {
+        for t in from..ends[k] {
+            for c in 0..planes {
+                acc[k * planes + c] += source[taps[t] * planes + c] * weights[t]
+            }
+        }
+        from = ends[k]
+    }
+}
+
+/// `sampling_walk`'s `gather` over stored samples: `samples` holds the tapped pixels in order,
+/// pixel `k`'s ending at `ends[k]`.
+pub fn accumulate_taps<T: Unorm + Copy>(
+    samples: [T],
+    ends: [u64],
+    weights: [f32],
+    mut acc: [f32],
+) {
+    if ends.len() == 0 { return }
+    let planes = acc.len() / ends.len()
+    let from: u64 = 0
+    for k in 0..ends.len() {
+        for t in from..ends[k] {
+            accumulate(
+                mut acc[k * planes..(k + 1) * planes],
+                samples[t * planes..(t + 1) * planes],
+                weights[t],
+            )
+        }
+        from = ends[k]
+    }
+}
+
+/// `accumulate_taps` over straight f32 samples.
+pub fn accumulate_taps_extended(
+    samples: [[f32; 4]],
+    ends: [u64],
+    weights: [f32],
+    mut acc: [f32],
+) {
+    let from: u64 = 0
+    for k in 0..ends.len() {
+        for t in from..ends[k] {
+            accumulate_extended(mut acc[4 * k..4 * k + 4], samples[t], weights[t])
+        }
+        from = ends[k]
+    }
+}
+
+/// Straight bytes as unit-scale premultiplied pixels, the samples the byte Gaussians read.
+pub fn premultiply_bytes(src: [u8], mut out: [[f32; 4]]) {
+    for i in 0..out.len() {
+        let acc: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        accumulate(mut acc, src[4 * i..4 * i + 4], 1.0)
+        out[i] = [acc[0] / 255.0, acc[1] / 255.0, acc[2] / 255.0, acc[3] / 255.0]
+    }
+}
+
+/// `premultiply_bytes`' way back, for filtered pixels.
+pub fn straight_bytes(low: [[f32; 4]], mut out: [u8]) {
+    for i in 0..low.len() {
+        let p = low[i]
+        let acc: [f32; 4] = [p[0] * 255.0, p[1] * 255.0, p[2] * 255.0, p[3] * 255.0]
+        straight(acc, mut out[4 * i..4 * i + 4])
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_quantize_u8")
+pub fn export_quantize_u8(value: f32, mut out: u8) -> i32 {
+    out = quantize_coverage(value)
+    1
+}
+
+@export("drb_quantize_u16")
+pub fn export_quantize_u16(value: f32, mut out: u16) -> i32 {
+    out = Unorm.quantize<u16>(value)
+    1
+}
+
+@export("drb_accumulate_u8")
+pub fn export_accumulate_u8(
+    samples: [u8],
+    ends: [u64],
+    weights: [f32],
+    mut acc: [f32],
+) -> i32 {
+    accumulate_taps(samples, ends, weights, mut acc)
+    1
+}
+
+@export("drb_accumulate_u16")
+pub fn export_accumulate_u16(
+    samples: [u16],
+    ends: [u64],
+    weights: [f32],
+    mut acc: [f32],
+) -> i32 {
+    accumulate_taps(samples, ends, weights, mut acc)
+    1
+}
+
+@export("drb_accumulate_extended")
+pub fn export_accumulate_extended(
+    samples: [[f32; 4]],
+    ends: [u64],
+    weights: [f32],
+    mut acc: [f32],
+) -> i32 {
+    accumulate_taps_extended(samples, ends, weights, mut acc)
+    1
+}
+
+@export("drb_straight_u8")
+pub fn export_straight_u8(acc: [f32], mut out: [u8]) -> i32 {
+    straight(acc, mut out)
+    1
+}
+
+@export("drb_straight_u16")
+pub fn export_straight_u16(acc: [f32], mut out: [u16]) -> i32 {
+    straight(acc, mut out)
+    1
+}
+
+@export("drb_straight_extended")
+pub fn export_straight_extended(acc: [f32], range: [ColorRange], mut out: [f32]) -> i32 {
+    let p = straight_extended([acc[0], acc[1], acc[2], acc[3]], range[0])
+    for c in 0..4 { out[c] = p[c] }
+    1
+}
+
+@export("drb_premultiply_bytes")
+pub fn export_premultiply_bytes(src: [u8], mut out: [[f32; 4]]) -> i32 {
+    premultiply_bytes(src, mut out)
+    1
+}
+
+@export("drb_straight_bytes")
+pub fn export_straight_bytes(low: [[f32; 4]], mut out: [u8]) -> i32 {
+    straight_bytes(low, mut out)
+    1
+}
+
+/// `Kernel.weights`, or `weights_precise`; `out` holds `MAX_TAPS`, of which `taps` are written.
+@export("drb_kernel_weights")
+pub fn export_weights(kernel: i32, precise: bool, s: f64, mut out: [f32], mut first: i64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let weights: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let of = Kernel.from_code(kernel)
+    first = if precise { of.weights_precise(s, mut weights) } else { of.weights(s, mut weights) }
+    for t in 0..of.taps() { out[t] = weights[t] }
+    1
+}
+
+@export("drb_kernel_weights_f64")
+pub fn export_weights_f64(kernel: i32, s: f64, mut out: [f64], mut first: i64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let weights: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let of = Kernel.from_code(kernel)
+    first = of.weights_f64(s, mut weights)
+    for t in 0..of.taps() { out[t] = weights[t] }
+    1
+}
+
+/// `sizes` are the source's width and height, then the target's.
+@export("drb_resize_fields")
+pub fn export_resize_fields(
+    source: [f32],
+    planes: u64,
+    sizes: [u32],
+    mut intermediate: [f32],
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    try {
+        resize_fields(
+            source,
+            planes,
+            [sizes[0], sizes[1]],
+            [sizes[2], sizes[3]],
+            mut intermediate,
+            mut out,
+            doctored.job.JobContext { host: job },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

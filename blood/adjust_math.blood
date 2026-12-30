@@ -111,7 +111,7 @@ pub fn threshold(rgb: [f32; 3], given_level: f32, top: u32) -> f32 {
         for c in 0..3 { grid[c] = grid15(rgb[c]).to_u32() }
         doctored.blend.lum_fixed(grid).to_f64() >= (level * 32768.0).round()
     } else {
-        // `LUM100` (`core/src/blend.rs`).
+        // `LUM100` (`blend.blood`).
         let sum = 30.0 * rgb[0].to_f64() + 59.0 * rgb[1].to_f64() + 11.0 * rgb[2].to_f64()
         sum / 100.0 >= level
     }

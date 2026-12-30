@@ -60,7 +60,10 @@
 //! primitives (blur, dilate and erode only as their `_with_job` forms), and the stroke bands
 //! `outside_stroke_band` / `inside_stroke_band` (Edit ▸ Stroke… uses both, Layer Style ▸ Stroke
 //! the inside one).
+//!
+//! The numbers a blur of a given sigma runs at are Blood's (`blood/style_plane_ops.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 
 // ------------------------------------------------------------- numerics --
@@ -77,8 +80,10 @@ pub(crate) fn sigma_for_size(size_px: f32) -> f32 {
 /// The `feather_mask` radius that yields `sigma` (inverse of
 /// `sigma = 0.3 (r - 1) + 0.8`), floored at 0.5 so any positive sigma still
 /// blurs with the 3-tap minimum kernel.
-pub(crate) fn feather_radius(sigma: f32) -> f32 {
-    ((sigma - 0.8) / 0.3 + 1.0).max(0.5)
+pub fn feather_radius(sigma: f32) -> f32 {
+    let mut out = 0.0;
+    blood::feather_radius(sigma, &mut out);
+    out
 }
 
 /// The lattice a sub-plane's origin must sit on for `blur_plane_with_job` to be
@@ -88,16 +93,10 @@ pub(crate) const SUB_PLANE_ALIGN: u32 = 8;
 
 /// The resolution reduction `blur_plane_with_job` works at for `sigma` (module
 /// doc): 1 (direct) up to sigma 3, then 2, 4 and 8 at each doubling.
-pub(crate) fn downsample_factor(sigma: f32) -> u32 {
-    if sigma.is_nan() || sigma <= 3.0 {
-        1
-    } else if sigma <= 6.0 {
-        2
-    } else if sigma <= 12.0 {
-        4
-    } else {
-        8
-    }
+pub fn downsample_factor(sigma: f32) -> u32 {
+    let mut out = 0;
+    blood::downsample_factor(sigma, &mut out);
+    out
 }
 
 /// The sigma blurred at 1/`f` resolution so that, with the two Triangle
@@ -105,9 +104,10 @@ pub(crate) fn downsample_factor(sigma: f32) -> u32 {
 /// `sigma` at full resolution (module doc). `pub(crate)` for
 /// `adjust_tone::tone_plane`, which reduces a plane itself rather than
 /// letting `blur_plane_with_job` do it, so that the crate keeps ONE such rule.
-pub(crate) fn reduced_sigma(sigma: f32, f: u32) -> f32 {
-    let f = f as f32;
-    (sigma * sigma - f * f / 3.0).max(0.0).sqrt() / f
+pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
+    let mut out = 0.0;
+    blood::reduced_sigma(sigma, f, &mut out);
+    out
 }
 
 /// How far, in px, `blur_plane_with_job` at `sigma` reads or writes from any pixel

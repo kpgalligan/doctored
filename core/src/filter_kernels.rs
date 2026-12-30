@@ -21,10 +21,14 @@
 //! That is the 8- and 16-bit rule, [`SampleRange::Unit`]. A 32-bit float
 //! layer runs the same kernels at [`SampleRange::Extended`]: colour is
 //! never clamped to 0…1, alpha is at most 1, and an output alpha below 2^-24
-//! is transparent black. [`evaluated_in`] states the Gaussian family's float
-//! rules where it computes them.
+//! is transparent black. `evaluated` in `blood/filter_kernels.blood` states the
+//! Gaussian family's float rules where it computes them.
+//!
+//! The combine steps and the range's clamps are Blood's (`blood/filter_kernels.blood`). Which
+//! neighbourhood runs is decided here, because Denoise is still Rust.
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::sampling::{straight_extended, ColorRange, EXTENDED_ALPHA_FLOOR};
+use crate::sampling::ColorRange;
 
 /// What the evaluator does with its operator's neighborhood sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,16 +75,7 @@ pub(crate) enum Neighborhood {
 /// Straight colour from a premultiplied neighborhood average. Alpha zero has
 /// no colour to recover.
 pub(crate) fn straight(value: [f32; 4]) -> [f32; 4] {
-    if value[3] > 0.0 {
-        [
-            value[0] / value[3],
-            value[1] / value[3],
-            value[2] / value[3],
-            value[3],
-        ]
-    } else {
-        [0.0; 4]
-    }
+    SampleRange::Unit.straight(value)
 }
 
 /// The sample domain a kernel finishes in: the two depths' clamps and alpha
@@ -101,74 +96,67 @@ pub(crate) enum SampleRange {
     Extended { visible: ColorRange },
 }
 
+/// A [`SampleRange`] as Blood reads it.
+#[repr(C)]
+pub(crate) struct RangeRecord {
+    extended: u32,
+    visible: ColorRange,
+}
+
 impl SampleRange {
+    pub(crate) fn record(&self) -> [RangeRecord; 1] {
+        let (extended, visible) = match self {
+            Self::Unit => (0, ColorRange::UNIT),
+            Self::Extended { visible } => (1, *visible),
+        };
+        [RangeRecord { extended, visible }]
+    }
+
     /// The output alpha below which a pixel is transparent black. `Unit`:
     /// half a 16-bit code, which quantizes to 0 at either depth
     /// (`ops_spatial::box_plane` says why a colour is not divided out below
     /// it). `Extended`: `sampling::EXTENDED_ALPHA_FLOOR` (2^-24), the floor
     /// float geometry already uses, for the reasons on that constant.
     pub(crate) fn alpha_floor(&self) -> f64 {
-        match self {
-            Self::Unit => 0.5 / 65535.0,
-            Self::Extended { .. } => f64::from(EXTENDED_ALPHA_FLOOR),
-        }
+        let mut out = 0.0;
+        blood::filter_alpha_floor(&self.record(), &mut out);
+        out
+    }
+
+    fn finish(&self, rule: i32, channel: usize, v: f64) -> f64 {
+        let mut out = 0.0;
+        blood::filter_finish(&self.record(), rule, channel, v, &mut out);
+        out
     }
 
     /// A colour component a combine step produced (Unsharp Mask's sharpened
     /// value, High Pass's detail): clamped to 0…1 at `Unit`, kept as computed
     /// at `Extended`.
     pub(crate) fn color(&self, v: f64) -> f64 {
-        match self {
-            Self::Unit => v.clamp(0.0, 1.0),
-            Self::Extended { .. } => v,
-        }
+        self.finish(0, 0, v)
     }
 
     /// Colour component `channel` (0 red, 1 green, 2 blue) of a resample
     /// whose kernel has a negative lobe (Catmull-Rom): clamped to 0…1 at
-    /// `Unit`, and at `Extended` to the layer's visible range, so ringing
-    /// never leaves the values the layer already holds. The five means
-    /// finish their un-premultiplied colour with it too: their quotient can
-    /// round an ulp past that range (`SpatialKernel::combine_in`).
+    /// `Unit`, and at `Extended` to the layer's visible range. The five means
+    /// finish their un-premultiplied colour with it too.
     pub(crate) fn resampled(&self, channel: usize, v: f64) -> f64 {
-        match self {
-            Self::Unit => v.clamp(0.0, 1.0),
-            Self::Extended { visible } => v.clamp(
-                f64::from(visible.min[channel]),
-                f64::from(visible.max[channel]),
-            ),
-        }
+        self.finish(1, channel, v)
     }
 
     /// Colour component `channel` of a relief finish (Emboss, Edge Detect:
     /// `ops_filters::relief_plane`): clamped to 0…1 at `Unit`, and at
     /// `Extended` to `[min(0, visible.min[c]), max(1, visible.max[c])]`.
-    /// The float route runs a relief on the layer's DISPLAY-ENCODED copy
-    /// (`display_encoding`), whose visible range this is, so an SDR layer
-    /// finishes inside 0…1 exactly as at 16 bits (an edge's overshoot is not
-    /// decoded into linear values in the hundreds), and only content already
-    /// above white or below zero can reach past it.
     pub(crate) fn display_bounded(&self, channel: usize, v: f64) -> f64 {
-        match self {
-            Self::Unit => v.clamp(0.0, 1.0),
-            Self::Extended { visible } => v.clamp(
-                f64::from(visible.min[channel]).min(0.0),
-                f64::from(visible.max[channel]).max(1.0),
-            ),
-        }
+        self.finish(2, channel, v)
     }
 
     /// Straight colour from a premultiplied Gaussian-family sample. `Unit`
-    /// is [`straight`]. `Extended` is `sampling::straight_extended` (the
-    /// master copy): transparent black below the floor, each RGB component
-    /// clamped to the visible range, alpha at most 1. The float Gaussian is
-    /// a mean with non-negative weights, so its straight colour already lies
-    /// in that range but for rounding: the clamp changes no picture.
+    /// is [`straight`], `Extended` `sampling::straight_extended`.
     pub(crate) fn straight(&self, premultiplied: [f32; 4]) -> [f32; 4] {
-        match self {
-            Self::Unit => straight(premultiplied),
-            Self::Extended { visible } => straight_extended(premultiplied, visible),
-        }
+        let mut out = [0.0; 4];
+        blood::filter_straight(&self.record(), &premultiplied, &mut out);
+        out
     }
 }
 
@@ -292,135 +280,29 @@ pub(crate) fn evaluated(kind: FilterKind, source: [f32; 4], neighborhood: [f32; 
 }
 
 /// [`evaluated`] in `range`. At `Unit`, Unsharp Mask and High Pass clamp an
-/// overshoot to [0, 1].
-///
-/// At `Extended` (a 32-bit float layer, linear light) nothing is clamped to
-/// 0…1. The neighbourhood is the FIR Gaussian at every σ
-/// (`sampling_gaussian::runs_fast`): a mean with non-negative weights, so it
-/// never overshoots the brightest sample it reads and never goes below the
-/// darkest, and a highlight far above white spreads its whole energy. The
-/// three arms take its straight colour from `SampleRange::straight`, which
-/// is the finish float geometry uses (`sampling::straight_extended`):
-///
-/// - Below 2^-24 of mean alpha the sample is transparent black. The Gaussian
-///   has no floor of its own, and far from any visible pixel its mean alpha
-///   is a rounding residue; a 16-bit code rounds that to 0, a float sample
-///   would store it and divide a colour by it.
-/// - Alpha is at most 1 (a sum of alphas that rounding can leave an ulp
-///   above it).
-///
-/// Gaussian Blur returns that sample. Unsharp Mask and High Pass use it as
-/// `low`, and where its alpha is 0 there is no low-pass colour to subtract,
-/// so they return the source unchanged, as they do for a source with alpha 0.
+/// overshoot to [0, 1]; at `Extended` nothing is clamped to 0…1.
 pub(crate) fn evaluated_in(
     kind: FilterKind,
     source: [f32; 4],
     neighborhood: [f32; 4],
     range: &SampleRange,
 ) -> [f32; 4] {
-    let extended = matches!(range, SampleRange::Extended { .. });
-    match kind {
-        FilterKind::GaussianBlur => range.straight(neighborhood),
-        FilterKind::UnsharpMask { amount, threshold } => {
-            if source[3] <= 0.0 {
-                return source;
-            }
-            let low = range.straight(neighborhood);
-            if extended && low[3] <= 0.0 {
-                return source;
-            }
-            let mut out = source;
-            for c in 0..3 {
-                // The edge test: only detail whose contrast exceeds the
-                // threshold is amplified, which is what keeps film grain and
-                // sensor noise from being sharpened along with real edges.
-                //
-                // In a float layer both sides of the test are stored linear
-                // values, so the threshold compares LINEAR differences: the
-                // same number gates a smaller visible step in the highlights
-                // than in the shadows. The sharpened value is not clamped
-                // there; a value below 0 or above 1 is one a float layer
-                // keeps.
-                let detail = f64::from(source[c]) - f64::from(low[c]);
-                if detail.abs() > threshold {
-                    out[c] = range.color(f64::from(source[c]) + amount * detail) as f32;
-                }
-            }
-            out
-        }
-        FilterKind::HighPass => {
-            if source[3] <= 0.0 {
-                return source;
-            }
-            let low = range.straight(neighborhood);
-            if extended && low[3] <= 0.0 {
-                return source;
-            }
-            let mut out = source;
-            for c in 0..3 {
-                // The detail image around a neutral pivot, exactly as the
-                // frequency-separation workflow expects: a constant plane at
-                // any radius returns the pivot and nothing else.
-                //
-                // The pivot is the STORED value 0.5 at every depth. In a float
-                // layer that is linear 0.5, which displays lighter than
-                // mid-grey, and the result is not clamped. One constant at
-                // every depth is what keeps `source = low + (high − 0.5)`
-                // true whatever the storage, which is the identity frequency
-                // separation is built on; a display-referred pivot (linear
-                // 0.2140) would make the recombination depend on the depth.
-                // It is also what Photoshop 26.10.0's 32-bit High Pass
-                // measured (the record of 71d0f663).
-                out[c] = range.color(0.5 + f64::from(source[c]) - f64::from(low[c])) as f32;
-            }
-            out
-        }
-        FilterKind::ReduceNoise { detail, color, .. } => {
-            if source[3] <= 0.0 {
-                return source;
-            }
-            // The plane holds the opponent CORRECTION, so an inactive half is
-            // an exact zero here and needs no branch. `luminance` decided what
-            // counted as noise when that plane was built and has no part in
-            // the mix, which is why dragging Preserve Details or Colour Noise
-            // reuses it.
-            //
-            // In a float layer the float route hands this the layer's
-            // DISPLAY-ENCODED copy (`display_encoding`), so Luminance,
-            // Preserve Details and Colour Noise mean what they mean at 16
-            // bits on every value inside 0…1, and the correction is not
-            // clamped (`sampling_denoise::applied_in`): a value above white
-            // is smoothed in code and decoded back above white.
-            crate::sampling_denoise::applied_in(
-                source,
-                (1.0 - detail) * f64::from(neighborhood[0]),
-                color * f64::from(neighborhood[1]),
-                color * f64::from(neighborhood[2]),
-                range,
-            )
-        }
-        FilterKind::DustAndScratches { threshold } => {
-            if source[3] <= 0.0 {
-                return source;
-            }
-            let mut out = source;
-            for c in 0..3 {
-                // Strict `>`, exactly as Unsharp Mask's edge test: a channel is
-                // skipped only where the median already equals the sample, so
-                // threshold 0 is the plain median bit for bit rather than a
-                // bypass. A selected element is a member of the input plane, so
-                // there is nothing to clamp.
-                //
-                // In a float layer both sides are DISPLAY-ENCODED codes (the
-                // float route runs the median on the encoded copy,
-                // `display_encoding`), so the threshold gates the same visible
-                // step it gates at 16 bits, and a median above white is a
-                // member of the plane, decoded back to the light it held.
-                if (f64::from(neighborhood[c]) - f64::from(source[c])).abs() > threshold {
-                    out[c] = neighborhood[c];
-                }
-            }
-            out
-        }
-    }
+    let (code, a, b) = match kind {
+        FilterKind::GaussianBlur => (0, 0.0, 0.0),
+        FilterKind::UnsharpMask { amount, threshold } => (1, amount, threshold),
+        FilterKind::HighPass => (2, 0.0, 0.0),
+        FilterKind::ReduceNoise { detail, color, .. } => (3, detail, color),
+        FilterKind::DustAndScratches { threshold } => (4, threshold, 0.0),
+    };
+    let mut out = [0.0; 4];
+    blood::filter_evaluated(
+        code,
+        a,
+        b,
+        &source,
+        &neighborhood,
+        &range.record(),
+        &mut out,
+    );
+    out
 }

@@ -1,0 +1,168 @@
+// The per-channel lower median over a lattice disc, ported from `core/src/sampling_rank.rs`, whose
+// module doc says why the plane is straight colour and alpha decides membership. The plan is there.
+namespace doctored.sampling_rank
+
+/// The lattice disc `D(r) = { (dx,dy) in Z^2 : dx^2 + dy^2 <= fl(r*r) }`, in
+/// ascending (dy, dx) order.
+///
+/// `fl(r*r)` is ONE binary64 round-to-nearest product, computed here and
+/// nowhere else. `dx^2 + dy^2 <= 8192` for r <= 64 is exactly representable in
+/// binary64, so that product is the only rounding in the predicate; and
+/// round-to-nearest is monotone, so `r1 <= r2` implies `fl(r1*r1) <= fl(r2*r2)`
+/// and therefore `D(r1)` is a subset of `D(r2)` at EVERY value, including the
+/// ulp neighbourhood of an irrational square root. The support can never shrink
+/// as the radius grows.
+///
+/// A disc rather than a square: a square median at radius r reaches
+/// `sqrt(2)*r` diagonally, so it erases features about 41% larger along the
+/// diagonals — a directional bias on exactly the fine structure this operator
+/// exists to preserve. The Gaussian family here is isotropic and a stack should
+/// not switch geometry families mid-chain.
+pub fn disc_offsets(radius: f64) -> Vec<[i32; 2]> {
+    let limit = radius * radius
+    let half = radius.floor().to_i32()
+    let out: Vec<[i32; 2]> = []
+    for dy in -half..=half {
+        for dx in -half..=half {
+            if (dx * dx + dy * dy).to_f64() <= limit { out.push([dx, dy]) }
+        }
+    }
+    out
+}
+
+/// The key at place `n` in rising order, by Hoare's selection; `keys` is reordered.
+fn select_nth(mut keys: [i32], n: u64) -> i32 {
+    let place = n.to_i64()
+    let low: i64 = 0
+    let high = keys.len().to_i64() - 1
+    while low < high {
+        let pivot = keys[((low + high) / 2).to_u64()]
+        let i = low
+        let j = high
+        while i <= j {
+            while keys[i.to_u64()] < pivot { i += 1 }
+            while keys[j.to_u64()] > pivot { j -= 1 }
+            if i <= j {
+                let held = keys[i.to_u64()]
+                keys[i.to_u64()] = keys[j.to_u64()]
+                keys[j.to_u64()] = held
+                i += 1
+                j -= 1
+            }
+        }
+        if place <= j {
+            high = j
+        } else if place >= i {
+            low = i
+        } else {
+            return pivot
+        }
+    }
+    keys[n]
+}
+
+/// Rows `r0..r1` (`r0 < r1 ≤ h`; any start, no alignment rule) of the `w` × `h` plane's median, bit
+/// for bit the whole plane's: every output pixel gathers its
+/// own clamped disc, so a band is the whole-plane loop over a row range.
+/// `read` takes ABSOLUTE row-major indices and is only asked for rows
+/// within floor(radius) of the band, clamped to [0, h). Below radius 1 each
+/// pixel polls `job.every` at its absolute index; from radius 1 up each row
+/// checks, each pixel polls `job.every(x)` and each row reports
+/// (y − r0 + 1)/len at stage 6 — over 0..h exactly the whole-plane calls.
+pub fn median_band(
+    w: u64,
+    h: u64,
+    radius: f64,
+    r0: u64,
+    r1: u64,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    if radius < 1.0 {
+        let at: Vec<u64> = Vec.filled(w, 0)
+        for y in r0..r1 {
+            job.every_run(y * w, w)?
+            for x in 0..w { at[x] = y * w + x }
+            read(at, mut out[(y - r0) * w..(y - r0 + 1) * w])?
+        }
+        return
+    }
+    let offsets = disc_offsets(radius)
+    let count = offsets.len()
+    let at: Vec<u64> = Vec.filled(count + 1, 0)
+    let samples: Vec<[f32; 4]> = Vec.filled(count + 1, [0.0, 0.0, 0.0, 0.0])
+    let keys: Vec<i32> = Vec.filled(count, 0)
+    for y in r0..r1 {
+        job.check()?
+        for x in 0..w {
+            job.every(x)?
+            for i in 0..count {
+                // Clamped edges, exactly as the Gaussian extends them. A
+                // clamped duplicate votes once per offset and is deliberately
+                // NOT deduplicated: a position-dependent support count would
+                // break both the rank and the O(1)-per-neighbour work model.
+                let d = offsets[i]
+                let sx = std.num.clamp(x.to_i64() + d[0].to_i64(), 0, w.to_i64() - 1).to_u64()
+                let sy = std.num.clamp(y.to_i64() + d[1].to_i64(), 0, h.to_i64() - 1).to_u64()
+                at[i] = sy * w + sx
+            }
+            at[count] = y * w + x
+            read(at, mut samples)?
+            let value = samples[count]
+            // The LOWER order statistic. `|D(r)|` is always odd, so an even
+            // count means the alpha exclusion removed an odd number of
+            // neighbours; averaging the two middle elements there would invent
+            // a value no neighbour had and destroy the membership property the
+            // numerical gate rests on. The total order rather than a partial
+            // comparison: an upstream stage could in principle produce a NaN,
+            // and a rank filter must order it rather than trap.
+            for c in 0..3 {
+                let members: u64 = 0
+                for i in 0..count {
+                    if samples[i][3] > 0.0 {
+                        keys[members] = doctored.float.total_order32(samples[i][c])
+                        members += 1
+                    }
+                }
+                // No member is only reachable at a transparent centre, whose combine step
+                // returns the source before it ever reads this plane.
+                if members == 0 { break }
+                let key = select_nth(mut keys.items.slice_mut(0, members), (members - 1) / 2)
+                value[c] = doctored.float.from_total_order32(key)
+            }
+            out[(y - r0) * w + x] = value
+        }
+        job.report((y - r0 + 1).to_f64() / (r1 - r0).to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_rank.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `count` is how many offsets the disc has; `out` gets the first of them, as many as it holds.
+@export("drb_disc_offsets")
+pub fn export_disc_offsets(radius: f64, mut out: [[i32; 2]], mut count: u64) -> i32 {
+    let offsets = disc_offsets(radius)
+    count = offsets.len()
+    for i in 0..std.num.min(count, out.len()) { out[i] = offsets[i] }
+    1
+}
+
+/// `frame` is the plane's width and height and the band's two rows.
+@export("drb_median_band")
+pub fn export_median_band(
+    frame: [u64],
+    radius: f64,
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        median_band(frame[0], frame[1], radius, frame[2], frame[3], mut out, host, {
+            at, mut row => doctored.source.pixels_at(context, at, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

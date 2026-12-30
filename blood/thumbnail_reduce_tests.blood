@@ -1,0 +1,15 @@
+namespace doctored.thumbnail_reduce
+
+test "the boxes share every sample between them, in equal areas" {
+    for n in 2..60 {
+        for m in 1..=n / 2 {
+            let areas: Vec<f64> = Vec.filled(m, 0.0)
+            for s in 0..n {
+                let share = area_split(s.to_u32(), n.to_u32(), m.to_u32())
+                areas[share.box] += share.inside
+                if share.spill > 0.0 { areas[share.box + 1] += share.spill }
+            }
+            for area in areas { assert (area - n.to_f64() / m.to_f64()).abs() < 1e-9 }
+        }
+    }
+}

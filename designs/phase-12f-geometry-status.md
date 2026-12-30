@@ -26,7 +26,7 @@ must match an f64 reference, and float must never resample extended-range sample
 - **Float: no geometry gate.** The exact ops (Canvas Size, zero-angle Crop, quarter turns, flips) stay Nearest
   permutations that copy extended-range samples bit for bit;
   the filtered ones (Image Size, straighten, arbitrary rotation, affine/perspective and their sets, `mask_transform`)
-  resample premultiplied extended-range f32 through the shared walks (`sampling::{accumulate_extended,
+  resample premultiplied extended-range f32 through the shared walks (`sampling::{Extended,
   straight_extended}`), dropping an output alpha below 2^-24 and clamping RGB to the layer's own visible range (D3).
   `float_gate`, `REFUSED_GEOMETRY` and the host's straighten/rotate-canvas refusals are deleted. Warp takes the same
   finish, applied at once with no persisted field.

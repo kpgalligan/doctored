@@ -20,7 +20,7 @@
 //! own luma, and a transparent pixel, whose stored colour is latent, weighs
 //! exactly 1. Depth Blur's held subject (`Held`) is the caller's per-pixel
 //! weight in 0…1, so a held pixel adds nothing to its neighbours' discs. A disc
-//! (`r ≥ 1`) whose weights sum below [`HELD_WEIGHT_FLOOR`] (only `Held` can
+//! (`r ≥ 1`) whose weights sum below `HELD_WEIGHT_FLOOR` (only `Held` can
 //! weigh that little) gives the centre's own premultiplied sample, as `r = 0`
 //! does, rather than dividing by nothing.
 //!
@@ -28,16 +28,13 @@
 //! radius field that varies smoothly (Tilt-Shift's transition) gives a result
 //! that does. Alpha is filtered, as in Box Blur, whose combine and transparent
 //! floor this shares. Neither filter takes a frame.
-use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
+//!
+//! The disc is Blood's (`blood/sampling_disc.blood`); the plan is here.
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read, Values};
 use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
-use crate::sampling_radial::{premultiplied, RADIAL_BILINEAR_WORK_PER_SAMPLE};
-
-/// How far above 1 a pixel at full highlight weighs at Brightness 100: nine
-/// times an ordinary pixel, so a specular point a few pixels wide still shows
-/// as a disc after it is spread over a radius-15 disc of ~700 pixels, while
-/// Brightness 0 is exactly the unweighted mean. Our own shaping, not a fit.
-pub(crate) const LENS_HIGHLIGHT_GAIN: f64 = 8.0;
+use crate::sampling_radial::RADIAL_BILINEAR_WORK_PER_SAMPLE;
 
 /// The disc kernel's per-pixel plan term: it holds the n×16 output plane; the
 /// ring and the span table are charged separately (`ring_bytes`).
@@ -53,11 +50,6 @@ pub(crate) const LENS_HIGHLIGHT_GAIN: f64 = 8.0;
 ///   8-bit: E 852,771,440 / 843,301,464 / 843,203,160 against 1,020,000,000 +
 ///   71,427,794 retained (1.280×; the focus band's tiles stay shared).
 const DISC_BYTES_PER_PIXEL: u64 = 16;
-
-/// The summed weight below which a disc has nothing to average (module doc):
-/// far below one pixel at full weight, and far above the rounding a prefix
-/// difference of exact zeros could leave.
-const HELD_WEIGHT_FLOOR: f64 = 1e-6;
 
 /// How each source pixel weighs in the disc mean (module doc).
 pub(crate) enum DiscWeight<'a> {
@@ -132,114 +124,52 @@ pub(crate) fn disc_plane(
     let reach = max_radius as usize;
     let rows = 2 * reach + 1;
     let stride = w + 2 * reach + 1;
-    // spans[r·rows + (dy + R)] is the half-width of row dy of D_r (unused, 0,
-    // where |dy| > r). The argument of the root is an integer plus ¼, never a
-    // perfect square, so the correctly rounded root floors exactly.
     let mut spans: Vec<u32> = reserved_vec((reach + 1) * rows)?;
-    for r in 0..=reach {
-        let limit = (r as f64 + 0.5) * (r as f64 + 0.5);
-        for dy in -(reach as i64)..=reach as i64 {
-            spans.push(if dy.unsigned_abs() as usize > r {
-                0
-            } else {
-                (limit - (dy * dy) as f64).sqrt().floor() as u32
-            });
-        }
-    }
-    // Source pixel `i`'s weight, its premultiplied sample `p`.
-    let weigh = |i: usize, p: [f32; 4]| -> f64 {
-        match weight {
-            DiscWeight::Even => 1.0,
-            DiscWeight::Highlight {
-                brightness,
-                threshold,
-            } => {
-                let y = f64::from(LUMA_R) * f64::from(p[0])
-                    + f64::from(LUMA_G) * f64::from(p[1])
-                    + f64::from(LUMA_B) * f64::from(p[2]);
-                let t = threshold / 255.0;
-                1.0 + brightness / 100.0
-                    * LENS_HIGHLIGHT_GAIN
-                    * ((y - t) / (1.0 - t).max(1.0 / 255.0)).clamp(0.0, 1.0)
-            }
-            DiscWeight::Held(held) => {
-                let k = held(i);
-                // A NaN weighs 0 rather than poisoning the rest of its row's
-                // prefix sums.
-                if k.is_nan() {
-                    0.0
-                } else {
-                    k.clamp(0.0, 1.0)
-                }
-            }
-        }
-    };
+    spans.resize((reach + 1) * rows, 0);
     let mut ring: Vec<Sums> = reserved_vec(rows * stride)?;
     ring.resize(rows * stride, [0.0; 5]);
-    let mut loaded = 0_usize;
     let mut out = reserved_vec(w * h)?;
-    for y in 0..h {
-        job.check()?;
-        // Source rows up to y + R, each built once into its ring slot.
-        while loaded <= (y + reach).min(h - 1) {
-            let row = &mut ring[(loaded % rows) * stride..(loaded % rows + 1) * stride];
-            let mut running = [0.0_f64; 5];
-            row[0] = running;
-            for j in 0..stride - 1 {
-                let x = (j as i64 - reach as i64).clamp(0, w as i64 - 1) as usize;
-                let p = premultiplied(read(loaded * w + x));
-                let k = weigh(loaded * w + x, p);
-                for c in 0..4 {
-                    running[c] += k * f64::from(p[c]);
-                }
-                running[4] += k;
-                row[j + 1] = running;
-            }
-            loaded += 1;
+    out.resize(w * h, [0.0; 4]);
+    let (code, brightness, threshold, held): (_, _, _, &dyn Fn(usize) -> f64) = match weight {
+        DiscWeight::Even => (0, 0.0, 0.0, &|_| 1.0),
+        DiscWeight::Highlight {
+            brightness,
+            threshold,
+        } => (1, brightness, threshold, &|_| 1.0),
+        DiscWeight::Held(held) => (2, 0.0, 0.0, held),
+    };
+    let radii = |start: usize, out: &mut [f64]| {
+        for (i, radius) in (start..).zip(out) {
+            *radius = radius_at(i % w, i / w);
         }
-        let disc = |x: usize, r: usize| -> [f64; 4] {
-            if r == 0 {
-                return premultiplied(read(y * w + x)).map(f64::from);
-            }
-            let mut acc = [0.0_f64; 5];
-            for dy in -(r as i64)..=r as i64 {
-                let source = (y as i64 + dy).clamp(0, h as i64 - 1) as usize;
-                let hw = spans[r * rows + (dy + reach as i64) as usize] as usize;
-                let at = (source % rows) * stride + x + reach;
-                let (low, high) = (ring[at - hw], ring[at + hw + 1]);
-                for c in 0..5 {
-                    acc[c] += high[c] - low[c];
-                }
-            }
-            if acc[4] < HELD_WEIGHT_FLOOR {
-                return premultiplied(read(y * w + x)).map(f64::from);
-            }
-            std::array::from_fn(|c| acc[c] / acc[4])
-        };
-        for x in 0..w {
-            job.every(y * w + x)?;
-            let rho = radius_at(x, y);
-            let rho = if rho.is_finite() {
-                rho.clamp(0.0, reach as f64)
-            } else {
-                0.0
-            };
-            let lower = rho.floor();
-            let t = rho - lower;
-            let mut mean = disc(x, lower as usize);
-            if t > 0.0 {
-                let upper = disc(x, lower as usize + 1);
-                for c in 0..4 {
-                    mean[c] += t * (upper[c] - mean[c]);
-                }
-            }
-            out.push(if mean[3] < alpha_floor {
-                [0.0; 4]
-            } else {
-                mean.map(|v| v as f32)
-            });
+    };
+    let held = |start: usize, out: &mut [f64]| {
+        for (i, weight) in (start..).zip(out) {
+            *weight = held(i);
         }
-        job.report((y + 1) as f64 / h as f64, 6)?;
+    };
+    let read = Read(read);
+    let pixels = Hosted::<dyn Pixels>::new(&read);
+    let radii = Hosted::<Values>::new(&radii);
+    let held = Hosted::<Values>::new(&held);
+    let answer = blood::disc_plane(
+        w,
+        h,
+        reach,
+        code,
+        brightness,
+        threshold,
+        alpha_floor,
+        &mut spans,
+        &mut ring,
+        &mut out,
+        &[pixels.context(), radii.context(), held.context()],
+        blood::host(&job),
+    );
+    // One of the three may hold what stopped the disc; the others answer a plain cancel.
+    if let Some(why) = radii.failed().or(held.failed()) {
+        return Err(why);
     }
+    pixels.settle(answer)?;
     Ok(out)
 }

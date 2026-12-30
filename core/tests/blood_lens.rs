@@ -364,7 +364,7 @@ fn a_mesh_builds_the_same() {
         };
         let text = format!("{case}: {rect:?} {options_want:?}");
         let job = Job::default();
-        let want = puppet_mesh_oracle::build(rect, read, &options_want, JobContext(&job));
+        let want = puppet_mesh_oracle::build(rect, read, &options_want, JobContext::new(&job));
         let (got, control) = controlled(0, |c| live::build_mesh(rect, read, &options, c));
         same_job(&control, &job, &text);
         match (got, want) {
@@ -379,7 +379,7 @@ fn a_mesh_builds_the_same() {
         }
         let at = 1 + random.below(job.seen.get() as usize) as u64;
         let job = Job::refusing(at);
-        let want = puppet_mesh_oracle::build(rect, read, &options_want, JobContext(&job));
+        let want = puppet_mesh_oracle::build(rect, read, &options_want, JobContext::new(&job));
         let (got, control) = controlled(at, |c| live::build_mesh(rect, read, &options, c));
         assert_eq!(got.err(), want.err(), "{text} cancelled at {at}");
         same_job(&control, &job, &text);

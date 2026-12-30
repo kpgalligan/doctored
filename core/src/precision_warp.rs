@@ -20,7 +20,7 @@
 //!
 //! At 32-bit float `precision_warp`'s
 //! float arm accumulates premultiplied extended-range samples in binary64
-//! (`accumulate_extended_f64`, whose master is `sampling::accumulate_extended`) and finishes
+//! (`accumulate_extended_f64`, whose master is `accumulate_extended`, `blood/sampling.blood`) and finishes
 //! through `sampling::straight_extended` against `precision_sampling::visible_range` (D2/D3); the
 //! plan charges the f32 output at 16 B/px plus the float source copy and adoption;
 //! `warp_native::typed_capacity`'s float refusal stays as the backstop (`tests/float_warp.rs`).
@@ -210,7 +210,7 @@ pub(crate) fn finish_mask16(acc: [f64; 1], outside: u16) -> u16 {
     (acc[0] + f64::from(outside)).clamp(0.0, 65535.0).round() as u16
 }
 
-/// The binary64 twin of `sampling::accumulate_extended`, the master copy:
+/// The binary64 twin of `accumulate_extended` (`blood/sampling.blood`), the master copy:
 /// the same premultiplied accumulation over straight coverage, in the f64
 /// accumulator `warp_into` hands every adapter.
 pub(crate) fn accumulate_extended_f64(acc: &mut [f64; 4], pixel: [f32; 4], weight: f64) {

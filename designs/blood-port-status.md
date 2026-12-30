@@ -69,7 +69,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 40 are ported (four
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 59 are ported (four
 of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pair`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
@@ -112,9 +112,33 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pa
   Time against Rust, best of 7: a registration 1.1, the vignette fit 1.1, the distortion fit 1.15, a
   6-megapixel mask's mesh 1.05. One crossing a pixel: a projected pixel 25 ns against 10, a vignette's stops
   17 against 5, `radial_map` 11 against 1.
+- 3e, sampling: `filter_kernels`' combine steps and range, `sampling`, `sampling_walk`, `sampling_linear`,
+  `sampling_box`, `sampling_rank`, the Gaussians (`sampling_gaussian`, `sampling_gaussian_fast`,
+  `gaussian_blur_filter`, `gaussian_plane`, `plane_blur`), `sampling_disc`, `sampling_radial`,
+  `sampling_motion`, `sampling_offset`, `plane_scale_offset`, `plane_swatch`, `layer_detail` and
+  `thumbnail_reduce`. With them, what they call: `doc_transform`'s inverse map, `doc_plane`'s table blend,
+  `style_plane_ops`' three blur numbers, `sampling_denoise`'s `applied_in`.
+  Still Rust in them: the memory and work plans (Radial Blur's work is Blood's), which neighbourhood or
+  Gaussian runs, the `image` crate's resizes and blur, a document's transfer tables (so `layer_detail`'s
+  decoded form and the linear-light taps' decode and encode), and `warp_into`'s field.
+  None of them ran on more than one thread, so none is split here.
+  For later batches: a Blood kernel calls these with a closure over its own pixels and buffers it lends
+  (`blood/CLAUDE.md`, "A kernel reads through a closure"). The walks hand out batches of taps, so a Rust closure
+  of `map_into` that keeps state from `map` to `write` keeps it for a row's pixels (`liquify` does).
+  Tested: `core/tests/blood_{gaussian,sampling,spatial}.rs` in `suite_blood`, `make gate`, and
+  on the Release app the Gaussian Blur, Smart Sharpen, Liquify, Lens Correction, Puppet and Perspective
+  Warp, Warp Text, persisted warp, Frequency Separation, linear-light, float plane, canvas size, straighten,
+  rotation, retouch, stack mode, Auto-Blend, Focus Area, CMYK filter, Grayscale and Lab drives (Lab without its fixture checks). Presence,
+  v1 cleanup, 9F, CMYK geometry, 12F-1b and 11F each fail at a check the all-Rust app fails too. The Develop
+  filter and Depth Blur drives did not run (their fixtures were absent).
+  Time against Rust, best of 3 to 7 on 1.5 megapixels: the recursive Gaussian 0.9, the box and the
+  thumbnail box 1.05, the fitted blur, the FIR, the feather and the disc 1.1 to 1.3, the median, the
+  radial and motion blurs and the transforms 1.9 to 2.5, a mask's multiresolution blur 3.7, the separable
+  resize 4 to 5 (it polls at each pixel's first tap, a crossing each). One crossing a pixel: a combine
+  step 16 ns against 3, an exact bilinear sample 17 against 1.5.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: sampling, the photo operations, HDR, matting, warps, style and the rest.
+- Next: the detail filters, the photo operations, HDR, matting, warps, style and the rest.
 
 ## Open, upstream
 

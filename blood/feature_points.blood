@@ -153,7 +153,7 @@ fn Plane.sample(plane: Plane, x: f64, y: f64) -> f32 {
 
 /// `values` (`width × height`) blurred by `sigma`, separably, the edges
 /// clamped. The taps are the one Gaussian's; this is the one-channel twin of
-/// `core/src/sampling_gaussian.rs`' `blur_band` FIR (the master), which reads RGBA.
+/// `sampling_gaussian.fir_band` (the master), which reads RGBA.
 fn blur(values: [f32], width: u64, height: u64, sigma: f64) -> Vec<f32>
     needs { doctored.libm.Libm }
 {

@@ -1,0 +1,57 @@
+// Reduce Noise's guided filter; so far only how its correction is applied, ported from
+// `core/src/sampling_denoise.rs`, whose module doc has the opponent space and the filter.
+namespace doctored.sampling_denoise
+
+/// Rec. 709, the one copy in `blend.blood`. Deliberately NOT the 0.3/0.59/0.11
+/// set, which is the W3C non-separable blend weighting and is scoped to the
+/// Luminosity blend function.
+const WR: f64 = doctored.blend.LUMA_R.to_f64()
+const WG: f64 = doctored.blend.LUMA_G.to_f64()
+const WB: f64 = doctored.blend.LUMA_B.to_f64()
+const KR: f64 = WR / WG
+const KB: f64 = WB / WG
+
+/// The inverse of the opponent transform, applied to a DELTA and added to the untouched RGB rather
+/// than round-tripped. `M^-1(M x)` returns `x` only to a few ulp, so mapping the
+/// delta makes a zero correction bitwise identity with no special case. It also
+/// makes a chroma-only correction leave luminance exactly unchanged:
+/// `WR*dv + WG*(-KR*dv - KB*du) + WB*du` is identically zero.
+///
+/// Each component is finished with `range.color`, clamped to 0…1 at 8 and 16 bits and kept as
+/// computed in an extended range, where the float route runs Reduce Noise and
+/// Presence on the layer's display-encoded copy (`display_encoding`).
+///
+/// Reduce Noise at 32 bits: the guided filter, its Luminance level and the
+/// Preserve Details / Colour Noise mix read the ENCODED copy, so they mean
+/// at every value inside 0…1 what they mean at 16 bits; a value above white
+/// is smoothed in code (the encoding's logarithm, equal steps for equal
+/// ratios of light) and decoded back, never clamped to white.
+pub fn applied(
+    source: [f32; 4],
+    dy: f64,
+    du: f64,
+    dv: f64,
+    range: doctored.filter_kernels.SampleRange,
+) -> [f32; 4] {
+    [
+        range.color(source[0].to_f64() + dy + dv).to_f32(),
+        range.color(source[1].to_f64() + dy - KR * dv - KB * du).to_f32(),
+        range.color(source[2].to_f64() + dy + du).to_f32(),
+        source[3],
+    ]
+}
+
+/// `applied` for `core/src/sampling_denoise.rs`; `delta` is `dy`, `du`, `dv`. Answers 1; a trap
+/// answers 0.
+@export("drb_denoise_applied")
+pub fn export_applied(
+    source: [f32],
+    delta: [f64],
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: [f32],
+) -> i32 {
+    let p: [f32; 4] = [source[0], source[1], source[2], source[3]]
+    let q = applied(p, delta[0], delta[1], delta[2], range[0])
+    for c in 0..4 { out[c] = q[c] }
+    1
+}

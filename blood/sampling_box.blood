@@ -1,0 +1,279 @@
+// The ONE clamped-edge sliding box sum, streamed a row at a time, ported from
+// `core/src/sampling_box.rs`, whose module doc says why it is a ring, why the ring has that many
+// rows and what each window is for.
+//
+// The arithmetic is the whole-plane box sum's, bit for bit, and must stay so. Each horizontal row is
+// seeded `0.0` plus the clamped reads in order, then slides by subtracting the
+// sample that leaves and adding the one that enters; the column is seeded
+// `0.0` plus the clamped horizontal rows in order, then slides by
+// adding the DIFFERENCE `H[add] − H[drop]` (difference first — summing the
+// two separately rounds differently). Re-seeding per row and once per plane
+// bounds the drift by one line rather than the whole plane.
+namespace doctored.sampling_box
+
+/// A streamed clamped-edge box sum over a `w × h` scalar field, reading
+/// `before` samples behind and `after` ahead on each axis (`r`, `r` for the
+/// symmetric box of radius `r`). Its caller holds the ring (`slots` rows) and the running column,
+/// both zeros at the start.
+@repr(C) @derive(Copy)
+pub struct BoxRows {
+    w: u64
+    h: u64
+    before: u64
+    after: u64
+    slots: u64
+    pushed: u64
+    emitted: u64
+}
+
+/// Why a row was refused; the exports answer it past 2, in this order.
+@derive(Copy)
+pub enum Refused {
+    /// More rows than the plane holds.
+    TooMany
+    /// A row pushed before the row it replaces was emitted.
+    Overwritten
+    /// A row emitted before its input rows.
+    NotReady
+}
+
+/// The offset window: rows and columns `y − before ..= y + after`, on
+/// `min(before + after + 2, h)` ring rows. `w, h ≥ 1`.
+pub fn BoxRows.window(w: u64, h: u64, before: u64, after: u64) -> BoxRows {
+    let slots = std.num.min(std.u64.saturating_add(std.u64.saturating_add(before, after), 2), h)
+    BoxRows { w, h, before, after, slots, pushed: 0, emitted: 0 }
+}
+
+/// Whether the next output row can be emitted: every input row it reads
+/// (through `min(y + after, h − 1)`) is in.
+pub fn BoxRows.ready(rows: BoxRows) -> bool {
+    rows.emitted < rows.h && rows.pushed > std.num.min(rows.emitted + rows.after, rows.h - 1)
+}
+
+/// The lowest input row the next emission reads.
+fn lowest_needed(rows: BoxRows) -> u64 {
+    if rows.emitted == 0 { 0 } else { std.u64.saturating_sub(rows.emitted - 1, rows.before) }
+}
+
+/// Horizontal sum of input row `pushed`, whose samples are `line`.
+pub fn BoxRows.push(
+    mut rows: BoxRows,
+    line: [f64],
+    mut ring: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    if rows.pushed >= rows.h { fail Refused.TooMany }
+    if rows.pushed >= rows.slots && rows.emitted < rows.h
+        && rows.pushed - rows.slots >= lowest_needed(rows)
+    {
+        fail Refused.Overwritten
+    }
+    job.check()?
+    let last = rows.w.to_i64() - 1
+    let behind = rows.before.to_i64()
+    let ahead = rows.after.to_i64()
+    let slot = (rows.pushed % rows.slots) * rows.w
+    let acc: f64 = 0.0
+    for dx in -behind..=ahead { acc += line[std.num.clamp(dx, 0, last).to_u64()] }
+    ring[slot] = acc
+    for x in 1..rows.w {
+        job.every(x)?
+        let xi = x.to_i64()
+        acc -= line[std.num.clamp(xi - 1 - behind, 0, last).to_u64()]
+        acc += line[std.num.clamp(xi + ahead, 0, last).to_u64()]
+        ring[slot + x] = acc
+    }
+    rows.pushed += 1
+}
+
+/// Output row `emitted`: the running `column`, valid until the next call.
+pub fn BoxRows.emit(
+    mut rows: BoxRows,
+    ring: [f64],
+    mut column: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    if !rows.ready() { fail Refused.NotReady }
+    job.check()?
+    let last = rows.h.to_i64() - 1
+    let behind = rows.before.to_i64()
+    let ahead = rows.after.to_i64()
+    let y = rows.emitted.to_i64()
+    if y == 0 {
+        for dy in -behind..=ahead {
+            let at = (std.num.clamp(dy, 0, last).to_u64() % rows.slots) * rows.w
+            for x in 0..rows.w { column[x] += ring[at + x] }
+        }
+    } else {
+        let drop = (std.num.clamp(y - 1 - behind, 0, last).to_u64() % rows.slots) * rows.w
+        let add = (std.num.clamp(y + ahead, 0, last).to_u64() % rows.slots) * rows.w
+        for x in 0..rows.w { column[x] += ring[add + x] - ring[drop + x] }
+    }
+    rows.emitted += 1
+}
+
+/// The whole plane over the offset window `−before ..= after` on each axis: every row pushed and
+/// emitted in order, the sums in `out`. `ring` and `column` are lent as zeros; `read` gives the
+/// field's samples. With `report`, each emitted row also reports
+/// `rows / h` on `job`'s range at stage 6 (`box_pair`'s passes).
+pub fn box_sum(
+    plane: BoxRows,
+    mut ring: [f64],
+    mut column: [f64],
+    mut out: [f64],
+    report: bool,
+    job: doctored.job.JobContext,
+    read: (u64, mut [f64]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused, E } {
+    let rows = plane
+    let w = rows.w
+    let line: Vec<f64> = Vec.filled(w, 0.0)
+    for y in 0..rows.h {
+        read(y * w, mut line)?
+        rows.push(line, mut ring, job)?
+        while rows.ready() {
+            let at = rows.emitted * w
+            rows.emit(ring, mut column, job)?
+            for x in 0..w { out[at + x] = column[x] }
+            if report { job.report(rows.emitted.to_f64() / rows.h.to_f64(), 6)? }
+        }
+    }
+}
+
+/// `box_pair`'s two windows, each a `before` and an `after`.
+fn pair_windows(width: u32) -> [[u64; 2]; 2] {
+    let half = (width / 2).to_u64()
+    if width % 2 == 1 { [[half, half], [half, half]] } else { [[half, half - 1], [half - 1, half]] }
+}
+
+/// Two passes of a `width`-wide box over the field `read` gives, each divided by `width²`: per
+/// axis the triangle `(width −
+/// |j|) / width²`, unit sum, edge-clamped. An odd width `2k + 1` is the `(k,
+/// k)` window twice; an even width `2m` is `(m, m − 1)` then `(m − 1, m)`, so
+/// the pair is centred. The sums are `box_sum`'s, the crate's one
+/// sliding box sum (the master); the law runners' `box_pair`
+/// (`scripts/photoshop-probe/inner_glow_578_law_fit.py`) is the model it
+/// mirrors. `width ≥ 1`. Reports per output row at stage 6: the first pass over `0 ..
+/// 1/2` of `job`'s range, the second over `1/2 .. 1`. `ring` holds both windows' slots
+/// (`min(width + 1, h)` rows), `pass` and `out` the plane; `ring` and `column` are lent as zeros.
+pub fn box_pair(
+    w: u64,
+    h: u64,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut out: [f64],
+    job: doctored.job.JobContext,
+    read: (u64, mut [f64]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused, E } {
+    let windows = pair_windows(width)
+    let area = width.to_f64() * width.to_f64()
+    let first = BoxRows.window(w, h, windows[0][0], windows[0][1])
+    box_sum(first, mut ring, mut column, mut pass, true, job.range(0.0, 0.5), read)?
+    for v in mut pass { v /= area }
+    job.check()?
+    for v in mut ring { v = 0.0 }
+    for v in mut column { v = 0.0 }
+    let second = BoxRows.window(w, h, windows[1][0], windows[1][1])
+    let again = job.range(0.5, 1.0)
+    box_sum(second, mut ring, mut column, mut out, true, again, { start, mut line => {
+        for x in 0..line.len() { line[x] = pass[start + x] }
+    } })?
+    for v in mut out { v /= area }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_box.rs`. Each answers 1, 2 when cancelled, or `Refused` past it; a trap
+// answers 0.
+
+fn refusal(why: Refused) -> i32 {
+    match why {
+        .TooMany => 3,
+        .Overwritten => 4,
+        .NotReady => 5,
+    }
+}
+
+@export("drb_box_window")
+pub fn export_window(w: u64, h: u64, before: u64, after: u64, mut out: BoxRows) -> i32 {
+    out = BoxRows.window(w, h, before, after)
+    1
+}
+
+@export("drb_box_ready")
+pub fn export_ready(rows: [BoxRows], mut out: bool) -> i32 {
+    out = rows[0].ready()
+    1
+}
+
+@export("drb_box_push")
+pub fn export_push(mut rows: BoxRows, line: [f64], mut ring: [f64], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        rows.push(line, mut ring, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => refusal(why),
+    }
+}
+
+@export("drb_box_emit")
+pub fn export_emit(mut rows: BoxRows, ring: [f64], mut column: [f64], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        rows.emit(ring, mut column, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => refusal(why),
+    }
+}
+
+@export("drb_box_sum")
+pub fn export_box_sum(
+    plane: [BoxRows],
+    mut ring: [f64],
+    mut column: [f64],
+    mut out: [f64],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        box_sum(plane[0], mut ring, mut column, mut out, false, host, { start, mut line =>
+            doctored.source.values(context, start, mut line)?
+        })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => refusal(why),
+    }
+}
+
+@export("drb_box_pair")
+pub fn export_box_pair(
+    w: u64,
+    h: u64,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut out: [f64],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        box_pair(w, h, width, mut ring, mut column, mut pass, mut out, host, { start, mut line =>
+            doctored.source.values(context, start, mut line)?
+        })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => refusal(why),
+    }
+}

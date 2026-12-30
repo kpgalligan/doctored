@@ -127,7 +127,7 @@ impl RawLocalMask {
             (width, height),
             crate::sampling::Kernel::Bilinear,
             |i| self.at(i),
-            |acc, p, weight| acc[0] += f32::from(p) * weight,
+            |acc: &mut [f32; 1], p: u16, weight: f32| acc[0] += f32::from(p) * weight,
             |acc| acc[0].clamp(0.0, 65535.0).round() as u16,
             |i, value| {
                 bytes[RAW_LOCAL_HEADER + i * 2..RAW_LOCAL_HEADER + i * 2 + 2]

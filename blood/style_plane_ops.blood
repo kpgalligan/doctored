@@ -1,0 +1,51 @@
+// The numbers a blur of a given sigma runs at, ported from `core/src/style_plane_ops.rs`, whose module
+// doc derives them; the plane operations beside them there are unported.
+namespace doctored.style_plane_ops
+
+/// The `gaussian_plane.feather` radius that yields `sigma` (inverse of
+/// `sigma = 0.3 (r - 1) + 0.8`), floored at 0.5 so any positive sigma still
+/// blurs with the 3-tap minimum kernel.
+pub fn feather_radius(sigma: f32) -> f32 {
+    doctored.float.max32((sigma - 0.8f32) / 0.3f32 + 1.0, 0.5)
+}
+
+/// The resolution reduction a blur works at for `sigma` (module
+/// doc): 1 (direct) up to sigma 3, then 2, 4 and 8 at each doubling.
+pub fn downsample_factor(sigma: f32) -> u32 {
+    if sigma <= 3.0 || sigma.is_nan() {
+        1
+    } else if sigma <= 6.0 {
+        2
+    } else if sigma <= 12.0 {
+        4
+    } else {
+        8
+    }
+}
+
+/// The sigma blurred at 1/`f` resolution so that, with the two Triangle
+/// resamples' own softening (`f² / 3` of variance), the result matches
+/// `sigma` at full resolution (module doc).
+pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
+    let k = f.to_f32()
+    doctored.float.max32(sigma * sigma - k * k / 3.0, 0.0).sqrt() / k
+}
+
+/// For `core/src/style_plane_ops.rs`. Each answers 1; a trap answers 0.
+@export("drb_feather_radius")
+pub fn export_feather_radius(sigma: f32, mut out: f32) -> i32 {
+    out = feather_radius(sigma)
+    1
+}
+
+@export("drb_downsample_factor")
+pub fn export_downsample_factor(sigma: f32, mut out: u32) -> i32 {
+    out = downsample_factor(sigma)
+    1
+}
+
+@export("drb_reduced_sigma")
+pub fn export_reduced_sigma(sigma: f32, f: u32, mut out: f32) -> i32 {
+    out = reduced_sigma(sigma, f)
+    1
+}

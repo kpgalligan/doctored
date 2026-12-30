@@ -204,7 +204,7 @@ Detail belongs in the source file's own header comment.
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Localized Color Clusters' weight.
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
-- `blood.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the checkpoint callback and the test probes.
+- `blood.rs` / `blood_host.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the job and the readers a kernel calls back, the test probes.
 - `brush_overlay.rs` — native brush u16 coverage, RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil); the rule is `blood/brush_overlay.blood`.
 - `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes; loops in `blood/`), native paint, gradient field.
 - `brush_colour.rs` / `ffi_brush_colour.rs` — kernel: colour dynamics, each dab's seeded ink (mix, HSL or Lab-L jitter) accumulated per pixel beside coverage; its handle and u16/overlay.
@@ -232,8 +232,8 @@ Detail belongs in the source file's own header comment.
 - `doc_gray_plane.rs` / `ffi_gray_plane.rs` — `dr_doc_composite_gray_plane`: the composite's grey in a Gray working space, 8-bit Load Selection luminosity.
 - `doc_channel.rs` / `ffi_channel.rs` — ALPHA CHANNELS: named canvas-sized u8 saved selections that never composite (overlay colour, opacity, polarity are display); the Channels FFI.
 - `doc_plane.rs` / `precision_plane_math.rs` — colour planes: one plane of a composite, layer or image as u8, write-back, paint, the blend behind Apply Image and Calculations; typed adapters.
-- `plane_scale_offset.rs` — kernel: Apply Image's Scale and Offset for Add and Subtract on the unclamped sum (`PlaneBlend`, the plane blenders' per-pixel blend).
-- `layer_detail.rs` — kernel: frequency separation's detail at 32 bits (`t − s`) and under linear light (the scaled Subtract on decoded components); both bounds.
+- `plane_scale_offset.rs` — kernel: Apply Image's Scale and Offset for Add and Subtract (`PlaneBlend`, the plane blenders' per-pixel blend); the formula is `blood/plane_scale_offset.blood`.
+- `layer_detail.rs` — kernel: frequency separation's detail at 32 bits (`t − s`, `blood/layer_detail.blood`) and under linear light (the scaled Subtract on decoded components); both bounds.
 - `precision_layer_detail.rs` — the typed `layer_detail` edit (`LayerDetailEdit`): the adapter over `layer_detail`, its refusals and measured admission.
 - `doc_scope.rs` / `ffi_scope.rs` — full-storage destructive result writeback through canvas selection coverage for pixels, masks, RGBA planes and saved channels.
 - `poisson.rs` — the ONE membrane (Poisson) solver every healing op shares: `Region`, the one classification rule, and the calls into the solver, `blood/poisson.blood`.
@@ -307,8 +307,8 @@ Detail belongs in the source file's own header comment.
 - `scoped_auto.rs` — Levels Auto Tone / Auto Color over a BACKDROP (the scoped-analysis `auto` field) at 8 and 16 bits; the math is `ops_auto`'s, this picks the voters.
 - `lab.rs` — the CIE L*a*b* readout: one straight RGB triple through the document's own profile against the D50 PCS white (`dr_doc_lab` in `ffi_adjust.rs`).
 - `ops_spatial.rs` / `sampling_surface.rs` — Box Blur, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths, and `filter_op`, the ONE byte filter dispatch.
-- `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds / Difference Clouds and Offset, three more `SpatialKernel` arms on the same route.
-- `sampling_motion.rs` — Motion Blur: the mean of `distance + 1` bilinear samples along a line, a `SpatialKernel` arm.
+- `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds and Offset, three more `SpatialKernel` arms; the first and last in `blood/`, with the one bilinear read.
+- `sampling_motion.rs` — Motion Blur: the mean of `distance + 1` bilinear samples along a line, a `SpatialKernel` arm (`blood/sampling_motion.blood`).
 - `lens_model.rs` — the radial lens model RAW and Lens Correction share, and Lensfun's models as `LensProfile` (its JSON is here); the math is `blood/lens_model.blood`.
 - `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching and interpolation to a profile JSON. No pixel work.
 - `lens_interp.rs` — `lens_db`'s interpolation of a Lensfun lens's distortion, TCA and pa rows at a focal length, f-number and distance.
@@ -319,7 +319,7 @@ Detail belongs in the source file's own header comment.
 - `develop_filter_masks_request.rs` — Develop Filter masks' request parsing: strict mask keys, shapes, strokes, range, controls and detail into `FilterLocal`.
 - `local_detail.rs` — kernel: a local's Sharpness and Noise Reduction as Reduce Noise, then Smart Sharpen or Gaussian Blur; plan; mask and Develop.
 - `sampling_develop_filter.rs` — Develop Filter: 13 Develop controls as existing ops and Presence in one fixed order; a `SpatialKernel` arm.
-- `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel.
+- `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel (`blood/sampling_disc.blood`).
 - `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle.
 - `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain.
 - `puppet_mesh.rs` / `puppet_cholesky.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp kernels: mesh (`blood/puppet_mesh.blood`), envelope Cholesky, ARAP solve, pose map, render.
@@ -344,7 +344,7 @@ Detail belongs in the source file's own header comment.
 - `selected_pixels_transform.rs` — FREE TRANSFORM OF THE SELECTED PIXELS, `SelectedPixelsEdit::TransformSelected`, on the Move Selected Pixels walk.
 - `selected_plane.rs` — Free Transform of the selected area of a targeted LAYER MASK or ALPHA CHANNEL: `TransformSelected` and `MoveSelected` with a plane target and a background.
 - `selected_color_plane.rs` — Move / Free Transform of ONE colour channel (R/G/B/Alpha) of a layer at 8, 16 and 32 bits over `selected_plane`'s walk.
-- `plane_swatch.rs` — kernel: a swatch's 30/59/11 gray on one colour channel: the Fill/Stroke ink at 8, 16 and 32 bits and the channel move's vacated value.
+- `plane_swatch.rs` — kernel: a swatch's 30/59/11 gray on one colour channel: the Fill/Stroke ink at 8, 16 and 32 bits and the moved channel's vacated value (`blood/plane_swatch.blood`).
 - `adjust.rs` — the shared adjustment-layer interpreter; its module doc holds the JSON schema table for every recognized `meta` op. Layer `meta` is otherwise an opaque blob the core never interprets.
 - `adjust_parse.rs` / `adjust_math.rs` — the shared JSON readers every op's `parse` is built from; the shared pixel helpers and the ONE destructive kernel `dr_image_adjust_op` runs.
 - `ffi_adjust.rs` — adjustment, statistics and Lab exports: `dr_image_adjust_op`, histogram, sample, Auto Levels, `dr_doc_lab`, `dr_srgb_to_lab` / `dr_lab_to_srgb`, the LUT parsers.
@@ -558,7 +558,7 @@ Detail belongs in the source file's own header comment.
 - `layer_raster.rs` — Phase 13B-2a's `LayerRaster`, the ONE accessor for byte layer pixels (tiled, private representation): layer pixels, retained-source and warp planes share its identity.
 - `gray_raster.rs` — 13B-4's `GrayRaster`, the ONE accessor for a byte mask or channel plane: shared 256×256 tiles, identity token, in-place row reads, no view cache.
 - `layer_rect.rs` — layer-space rects for the byte and typed rect writers: an edit with a natural bound reads, runs on and writes back only its own rect.
-- `thumbnail_reduce.rs` — the thumbnail REDUCERS: `box_reduced`, `area_split`, `box_reduced_rows`, `gray_resized`.
+- `thumbnail_reduce.rs` — the thumbnail REDUCERS: `box_reduced`, `area_split`, `box_reduced_rows` (`blood/thumbnail_reduce.blood`), and the `image` crate's `gray_resized`.
 - `layer_thumbnail.rs` — the Layers panel's thumbnails FITTED BEFORE any whole-layer copy: the byte raster arm, the typed `thumbnail_rgba8` and the 8-bit mask thumbnail.
 - `precision_thumbnail.rs` — the typed DOCUMENT's Layers-panel thumbnails fitted before any whole-layer work, and the 16-bit Channels panel's rows.
 - `contiguous_views.rs` — the ONE process-wide bounded cache of disposable whole-plane contiguous views (13B-2b's, generalized in 13B-3b-1), shared by both depths.
@@ -593,14 +593,14 @@ Detail belongs in the source file's own header comment.
 - `raw_source.rs` / `raw_source_edit.rs` / `ffi_raw_source.rs` / `ffi_precision_input.rs` — opaque immutable camera bytes and strict descriptor envelopes attached to retained genuine-u16 masters.
 - `precision_blank.rs` — the blank 16-bit document (`PrecisionDocument::create_blank`, `dr_precision_doc_create_blank` in `ffi_precision_input.rs`): File ▸ New… at 16 bits.
 - `source_attachment.rs` / `ffi_source_attachment.rs` — bounded opaque host-state envelopes and immutable binary resources, shared across content revisions.
-- `filter_kernels.rs` — the photographic kernels the destructive filters share: the ONE operator dispatch (`FilterKind`, `Neighborhood`; plan and plane from one match).
-- `sampling_gaussian.rs` / `sampling_rank.rs` / `sampling_denoise.rs` / `sampling_box.rs` — the neighbourhoods: Gaussian, lower-median rank disc, guided-filter denoise, the ONE sliding box sum.
-- `gaussian_blur_filter.rs` — kernel: Gaussian Blur (measured against Photoshop), the fitted law and its K-pass extended box (the filter's master; not Box Blur's integer box), banded.
-- `sampling_gaussian_fast.rs` — KERNEL: the radius-independent Gaussian: legacy Blur from `LEGACY_FAST_SIGMA` up to the fitted kernel's range, Sharpen at every σ from it, 8 and 16 bits.
-- `sampling.rs` / `sampling_walk.rs` — KERNEL: shared encoded-colour, premultiplied-f32 sampling for transforms, resize and Gaussian blur; the spatial walks (taps, weights, edges).
-- `sampling_linear.rs` — KERNEL: a linear-light document's resample adapters (decode taps, premultiplied linear, encode once), `LinearUnit` for unit-sample walks, and its Image Size.
-- `gaussian_plane.rs` — KERNEL: the ONE separable Gaussian scalar kernel: `doc_select`'s feather at its byte arithmetic, and f32 for the typed tone guides.
-- `plane_blur.rs` — KERNEL: one multiresolution scalar blur schedule shared by byte styles and typed masks (byte rounding kept, float fields unquantized).
+- `filter_kernels.rs` — the photographic kernels the destructive filters share: the ONE operator dispatch (`FilterKind`, `Neighborhood`); the combine steps are `blood/filter_kernels.blood`.
+- `sampling_gaussian.rs` / `sampling_rank.rs` / `sampling_denoise.rs` / `sampling_box.rs` — the neighbourhoods: Gaussian, median disc, guided denoise, the ONE box sum; all but the denoise in `blood/`.
+- `gaussian_blur_filter.rs` — kernel: Gaussian Blur, the fitted law and its K-pass extended box (the filter's master; not Box Blur's integer box), banded: `blood/gaussian_blur_filter.blood`.
+- `sampling_gaussian_fast.rs` — KERNEL: the radius-independent Gaussian from `LEGACY_FAST_SIGMA` up, 8 and 16 bits; the recursion is `blood/sampling_gaussian_fast.blood`.
+- `sampling.rs` / `sampling_walk.rs` — KERNEL: shared encoded-colour, premultiplied-f32 sampling and the spatial walks (taps, weights, edges), over `blood/sampling.blood` and `sampling_walk.blood`.
+- `sampling_linear.rs` — KERNEL: a linear-light document's resample adapters (decode taps, encode once), `LinearUnit` for unit-sample walks, its Image Size; the finish is Blood's.
+- `gaussian_plane.rs` — KERNEL: the ONE separable Gaussian scalar kernel, bytes for `doc_select`'s feather and f32 for the typed tone guides (`blood/gaussian_plane.blood`).
+- `plane_blur.rs` — KERNEL: one multiresolution scalar blur schedule shared by byte styles and typed masks (`blood/plane_blur.blood`); its plans.
 - `cache_limit.rs` — leaf: the resident-cache registry's byte bound from the working limit (limit/8).
 - `cache_registry.rs` — the process-wide registry of style planes (byte, typed), mask caches, LUT tables and scrub planes: one byte bound, LRU eviction, tickets, its report.
 - `doc_scrub.rs` / `ffi_scrub.rs` — the Layers panel's 8-bit Opacity/Fill scrub cache: the composite below the entry and an adjustment's targets, in the registry; the FFI exports the typed twin too.

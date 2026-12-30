@@ -39,8 +39,10 @@
 //! against an untruncated Gaussian; the destructive twins, export sharpening and 16-bit selected
 //! Photo follow the same switch), clamped edges and premultiplied encoded working-profile sampling.
 //!
-//! The taps and their reach are Blood's (`blood/sampling_gaussian.blood`); the passes are here.
+//! The taps, their reach and the FIR are Blood's (`blood/sampling_gaussian.blood`); which Gaussian runs, and
+//! the plan, are here.
 use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read};
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
@@ -229,66 +231,33 @@ pub(crate) fn blur_band(
     if !rows.start.is_multiple_of(BAND_ROWS) || rows.start >= rows.end || rows.end > height {
         return Err("Gaussian band rows lie outside the plane".into());
     }
+    let read = Read(read);
+    if sigma != 0.0 && runs_fast(sigma, range) {
+        return crate::sampling_gaussian_fast::band_of((width, height), sigma, rows, &read, job);
+    }
     let (w, h) = (width as usize, height as usize);
     let (r0, r1) = (rows.start as usize, rows.end as usize);
-    let len = r1 - r0;
-    if sigma == 0.0 {
-        let mut out = reserved_vec(len * w)?;
-        for i in r0 * w..r1 * w {
-            job.every(i)?;
-            out.push(read(i));
-        }
-        return Ok(out);
-    }
-    if runs_fast(sigma, range) {
-        return crate::sampling_gaussian_fast::band((width, height), sigma, rows, read, job);
-    }
-    let half = half_width(sigma, range);
-    let weights = taps_of(sigma, half)?;
-    // A ring of min(taps, h) horizontal rows: output row y reads rows
-    // clamp(y − half ..= y + half), which all lie in the last `taps` rows
-    // computed. Each row is computed once per call, in HEAD's tap order, so
-    // the output is bit-identical to the former whole horizontal plane. A
-    // band starts the ring at its first window row.
+    // No taps is σ 0, a copy.
+    let weights = if sigma == 0.0 {
+        Vec::new()
+    } else {
+        taps_of(sigma, half_width(sigma, range))?
+    };
     let slots = weights.len().min(h);
     let mut ring: Vec<[f32; 4]> = reserved_vec(slots * w)?;
     ring.resize(slots * w, [0.0; 4]);
-    let mut next = (r0 as i64 - half).max(0) as usize;
-    let mut out = reserved_vec(len * w)?;
-    for y in r0..r1 {
-        let need = (y as i64 + half).min(h as i64 - 1) as usize;
-        while next <= need {
-            job.check()?;
-            let slot = (next % slots) * w;
-            for x in 0..w {
-                job.every(x)?;
-                let mut acc = [0.0_f64; 4];
-                for (j, weight) in weights.iter().enumerate() {
-                    let sx = (x as i64 + j as i64 - half).clamp(0, w as i64 - 1) as usize;
-                    let pixel = read(next * w + sx);
-                    for c in 0..4 {
-                        acc[c] += weight * f64::from(pixel[c]);
-                    }
-                }
-                ring[slot + x] = acc.map(|v| v as f32);
-            }
-            next += 1;
-        }
-        job.check()?;
-        for x in 0..w {
-            job.every(x)?;
-            let mut acc = [0.0_f64; 4];
-            for (j, weight) in weights.iter().enumerate() {
-                let sy = (y as i64 + j as i64 - half).clamp(0, h as i64 - 1) as usize;
-                let sample = ring[(sy % slots) * w + x];
-                for c in 0..4 {
-                    acc[c] += weight * f64::from(sample[c]);
-                }
-            }
-            out.push(acc.map(|v| v as f32));
-        }
-        job.report((y + 1 - r0) as f64 / len as f64, 6)?;
-    }
+    let mut out = reserved_vec((r1 - r0) * w)?;
+    out.resize((r1 - r0) * w, [0.0; 4]);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::gaussian_band(
+        &[w, h, r0, r1],
+        &weights,
+        &mut ring,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(out)
 }
 

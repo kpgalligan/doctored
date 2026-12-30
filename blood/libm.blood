@@ -19,6 +19,10 @@ pub extern service Libm {
     fn cosf(x: f32) -> f32 = "cosf";
     fn cbrtf(x: f32) -> f32 = "cbrtf";
     fn hypot(x: f64, y: f64) -> f64 = "hypot";
+    fn sin(x: f64) -> f64 = "sin";
+    fn sinf(x: f32) -> f32 = "sinf";
+    fn expf(x: f32) -> f32 = "expf";
+    fn expm1(x: f64) -> f64 = "expm1";
     fn exp(x: f64) -> f64 = "exp";
     /// Rust's `ln`.
     fn log(x: f64) -> f64 = "log";

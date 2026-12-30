@@ -1,0 +1,131 @@
+// Offset, ported from `core/src/sampling_offset.rs`, whose module doc has the frame and the edges. Its
+// plan is there, and the caller has resolved the frame.
+namespace doctored.sampling_offset
+
+@derive(Copy, Eq)
+pub enum OffsetEdge {
+    Transparent
+    Fill(f32)
+    Repeat
+    Wrap
+}
+
+/// `x`'s remainder in `0..n`, `n` above 0.
+fn wrapped(x: i64, n: i64) -> i64 {
+    let r = x % n
+    if r < 0 { r + n } else { r }
+}
+
+/// The plane index pixel `(x, y)` reads, or `None` for an edge fill. `frame` is x, y, width and
+/// height.
+pub fn offset_source(
+    x: i64,
+    y: i64,
+    w: i64,
+    horizontal: i64,
+    vertical: i64,
+    edge: OffsetEdge,
+    frame: [u32; 4],
+) -> Option<u64> {
+    let fx = frame[0].to_i64()
+    let fy = frame[1].to_i64()
+    let fw = frame[2].to_i64()
+    let fh = frame[3].to_i64()
+    if x < fx || y < fy || x >= fx + fw || y >= fy + fh { return .Some((y * w + x).to_u64()) }
+    let sx = x - horizontal
+    let sy = y - vertical
+    if sx >= fx && sy >= fy && sx < fx + fw && sy < fy + fh {
+        return .Some((sy * w + sx).to_u64())
+    }
+    match edge {
+        .Repeat => {
+            let column = std.num.clamp(sx, fx, fx + fw - 1)
+            .Some((std.num.clamp(sy, fy, fy + fh - 1) * w + column).to_u64())
+        }
+        .Wrap => .Some(((fy + wrapped(sy - fy, fh)) * w + fx + wrapped(sx - fx, fw)).to_u64()),
+        .Transparent | .Fill(_) => .None,
+    }
+}
+
+/// Pixels moved together. It divides the job's poll interval.
+const BATCH: u64 = 256
+
+/// The plane: each pixel's straight source sample, or the edge fill.
+pub fn offset_plane(
+    w: u64,
+    h: u64,
+    horizontal: i64,
+    vertical: i64,
+    edge: OffsetEdge,
+    frame: [u32; 4],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let fill: [f32; 4] = if edge is .Fill(v) { [v, v, v, 1.0] } else { [0.0, 0.0, 0.0, 0.0] }
+    let to: Vec<u64> = Vec.with_capacity(BATCH)
+    let at: Vec<u64> = Vec.with_capacity(BATCH)
+    let moved: Vec<[f32; 4]> = Vec.filled(BATCH, fill)
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            let source = offset_source(
+                x.to_i64(),
+                y.to_i64(),
+                w.to_i64(),
+                horizontal,
+                vertical,
+                edge,
+                frame,
+            )
+            if source is .Some(si) {
+                to.push(i)
+                at.push(si)
+            } else {
+                out[i] = fill
+            }
+            if at.len() == BATCH || (x + 1 == w && at.len() > 0) {
+                read(at, mut moved.items.slice_mut(0, at.len()))?
+                for k in 0..to.len() { out[to[k]] = moved[k] }
+                to.clear()
+                at.clear()
+            }
+        }
+    }
+}
+
+/// For `core/src/sampling_offset.rs`. `edge` is 0 Transparent, 1 Fill (`fill`), 2 Repeat, 3 Wrap.
+/// Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_offset_plane")
+pub fn export_plane(
+    w: u64,
+    h: u64,
+    offsets: [i64],
+    edge: i32,
+    fill: f32,
+    frame: [u32],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    assert edge >= 0 && edge < 4
+    let of: OffsetEdge = if edge == 0 {
+        .Transparent
+    } else if edge == 1 {
+        .Fill(fill)
+    } else if edge == 2 {
+        .Repeat
+    } else {
+        .Wrap
+    }
+    let within: [u32; 4] = [frame[0], frame[1], frame[2], frame[3]]
+    let host = doctored.job.JobContext { host: job }
+    try {
+        offset_plane(w, h, offsets[0], offsets[1], of, within, mut out, host, { at, mut samples =>
+            doctored.source.pixels_at(context, at, mut samples)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

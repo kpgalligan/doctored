@@ -5,6 +5,10 @@ pub extern service Host {
     fn checkpoint(context: u64, done: u64) -> i32 = "drb_host_checkpoint";
     /// `JobContext::report` after its own check, which `JobContext.report` makes.
     fn report(context: u64, fraction: f64, stage: u32) -> i32 = "drb_host_report";
+    /// The ends of the range the context reports along.
+    fn span(context: u64, mut start: f64, mut end: f64) -> i32 = "drb_host_span";
+    /// `report` at a place on the job's whole length instead of along the context's range.
+    fn report_at(context: u64, progress: f64, stage: u32) -> i32 = "drb_host_report_at";
 }
 
 /// The host answered no: the kernel stops and its export answers 2.
@@ -15,8 +19,15 @@ pub struct Cancelled { stage: u32 = 0 }
 const EVERY_INTERVAL: u64 = 4096
 
 /// The `&JobContext` the Rust caller holds, as an integer; 0 is no host, which never cancels.
+/// `range` narrows where its reports land.
 @derive(Copy)
-pub struct JobContext { host: u64 }
+pub struct JobContext {
+    host: u64
+    /// Whether `start` and `end` replace the host's own range.
+    ranged: bool = false
+    start: f64 = 0.0
+    end: f64 = 1.0
+}
 
 pub const NONE: JobContext = JobContext { host: 0 }
 
@@ -30,10 +41,41 @@ pub fn JobContext.every(c: JobContext, index: u64) needs { Host } fails { Cancel
     if index & (EVERY_INTERVAL - 1) == 0 { c.check()? }
 }
 
+/// `every` over a run of `len` cells at flat indices `start..start + len`: one check for each
+/// multiple of the interval in it, made before the run is visited.
+pub fn JobContext.every_run(c: JobContext, start: u64, len: u64) needs { Host }
+    fails { Cancelled }
+{
+    let at = (start + EVERY_INTERVAL - 1) / EVERY_INTERVAL * EVERY_INTERVAL
+    while at < start + len {
+        c.check()?
+        at += EVERY_INTERVAL
+    }
+}
+
+/// The same job, its reports landing in `start..end` of this context's own range.
+pub fn JobContext.range(c: JobContext, start: f64, end: f64) -> JobContext needs { Host } {
+    if c.host == 0 { return c }
+    let from = c.start
+    let to = c.end
+    if !c.ranged { let _ = Host.span(c.host, mut from, mut to) }
+    JobContext {
+        host: c.host,
+        ranged: true,
+        start: from + (to - from) * start,
+        end: from + (to - from) * end,
+    }
+}
+
 /// Checks, then tells the host how far along its range the work is, `fraction` in 0…1.
 pub fn JobContext.report(c: JobContext, fraction: f64, stage: u32) needs { Host }
     fails { Cancelled }
 {
     c.check()?
-    if c.host != 0 { let _ = Host.report(c.host, fraction, stage) }
+    if c.host == 0 { return }
+    let _ = if c.ranged {
+        Host.report_at(c.host, c.start + (c.end - c.start) * fraction, stage)
+    } else {
+        Host.report(c.host, fraction, stage)
+    }
 }

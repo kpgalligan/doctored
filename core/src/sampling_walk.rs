@@ -1,9 +1,17 @@
 //! Shared spatial walks. Storage adapters supply premultiplication and final
 //! quantization; coordinates, tap order, weights and edge policy have one home.
-use super::{resize_weights, Kernel, MAX_TAPS};
-use crate::doc_transform::{covering_pixel, visible, Sampler, SourceMap};
+//!
+//! That home is Blood's (`blood/sampling_walk.blood`), which asks for its taps a batch of destination
+//! pixels at a time, never across a row. The adapters are the callers' closures, called here: for a
+//! batch, `map` for every pixel, then `read` and `accumulate` for every tap, then `finish` and `write`
+//! for every pixel.
+use super::{Accumulate, Kernel};
+use crate::blood;
+use crate::blood_host::{Hosted, Walk};
+use crate::doc_transform::{Sampler, SourceMap};
 use crate::job_control::JobContext;
 use crate::warp::WarpField;
+use std::cell::RefCell;
 
 /// A warp keeps the old source-map walk untouched, but shares its tap order,
 /// transparent edge policy, and kernel with a binary64 arithmetic adapter.
@@ -36,6 +44,47 @@ pub(crate) fn warp_into<P: Copy, const C: usize>(
     )
 }
 
+/// The closures of [`map_into`].
+struct Mapped<'a, M, R, A, F, W, const C: usize> {
+    map: M,
+    read: R,
+    accumulate: A,
+    finish: F,
+    write: RefCell<W>,
+    job: JobContext<'a>,
+}
+
+impl<M, R, A, F, W, P, Q, const C: usize> Walk<f64> for Mapped<'_, M, R, A, F, W, C>
+where
+    M: Fn(f64, f64, JobContext<'_>) -> Result<[f64; 2], String>,
+    R: Fn(usize) -> P,
+    A: Fn(&mut [f64; C], P, f64),
+    F: Fn([f64; C]) -> Q,
+    W: FnMut(usize, Q),
+{
+    fn places(&self, x: u32, y: u32, out: &mut [[f64; 2]]) -> Result<(), String> {
+        for (x, place) in (x..).zip(out) {
+            *place = (self.map)(f64::from(x) + 0.5, f64::from(y) + 0.5, self.job)?;
+        }
+        Ok(())
+    }
+    fn gather(&self, taps: &[usize], ends: &[usize], weights: &[f64], acc: &mut [f64]) {
+        let mut from = 0;
+        for (acc, &end) in acc.as_chunks_mut::<C>().0.iter_mut().zip(ends) {
+            for (&tap, &weight) in taps[from..end].iter().zip(&weights[from..end]) {
+                (self.accumulate)(acc, (self.read)(tap), weight);
+            }
+            from = end;
+        }
+    }
+    fn put(&self, to: &[usize], acc: &[f64]) {
+        let mut write = self.write.borrow_mut();
+        for (&i, acc) in to.iter().zip(acc.as_chunks::<C>().0) {
+            write(i, (self.finish)(*acc));
+        }
+    }
+}
+
 /// Shared binary64 tap walk for persisted warps and RAW source maps.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn map_into<P: Copy, Q, const C: usize>(
@@ -46,44 +95,59 @@ pub(crate) fn map_into<P: Copy, Q, const C: usize>(
     read: impl Fn(usize) -> P,
     accumulate: impl Fn(&mut [f64; C], P, f64),
     finish: impl Fn([f64; C]) -> Q,
-    mut write: impl FnMut(usize, Q),
+    write: impl FnMut(usize, Q),
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let taps = kernel.taps();
-    let (sw, sh) = source;
-    let (dw, dh) = destination;
-    let mut wx = [0.0; MAX_TAPS];
-    let mut wy = [0.0; MAX_TAPS];
-    for y in 0..dh {
-        job.check()?;
-        for x in 0..dw {
-            job.every(x as usize)?;
-            let [u, v] = map(f64::from(x) + 0.5, f64::from(y) + 0.5, job)?;
-            let x0 = kernel.weights_f64(u, &mut wx);
-            let y0 = kernel.weights_f64(v, &mut wy);
-            let mut acc = [0.0; C];
-            for (ty, &wyi) in wy.iter().enumerate().take(taps) {
-                let iy = y0 + ty as i64;
-                if wyi == 0.0 || iy < 0 || iy >= i64::from(sh) {
-                    continue;
-                }
-                for (tx, &wxi) in wx.iter().enumerate().take(taps) {
-                    let ix = x0 + tx as i64;
-                    if wxi == 0.0 || ix < 0 || ix >= i64::from(sw) {
-                        continue;
-                    }
-                    accumulate(
-                        &mut acc,
-                        read(iy as usize * sw as usize + ix as usize),
-                        wyi * wxi,
-                    );
-                }
-            }
-            write(y as usize * dw as usize + x as usize, finish(acc));
+    let walk = Mapped {
+        map,
+        read,
+        accumulate,
+        finish,
+        write: RefCell::new(write),
+        job,
+    };
+    let host = Hosted::<dyn Walk<f64>>::new(&walk);
+    let sizes = [source.0, source.1, destination.0, destination.1];
+    let answer = blood::walk_map(&sizes, kernel as i32, C, host.context(), blood::host(&job));
+    host.settle(answer).map(drop)
+}
+
+/// The closures of the f32 walks.
+struct Tapped<P, R, A, F, W, const C: usize> {
+    read: R,
+    accumulate: A,
+    finish: F,
+    write: RefCell<W>,
+    /// The batch's tapped pixels.
+    samples: RefCell<Vec<P>>,
+}
+
+impl<P, R, A, F, W, const C: usize> Walk<f32> for Tapped<P, R, A, F, W, C>
+where
+    P: Copy,
+    R: Fn(usize) -> P,
+    A: Accumulate<P, C>,
+    F: Fn([f32; C]) -> P,
+    W: FnMut(usize, P),
+{
+    fn copy(&self, to: &[usize], from: &[usize]) {
+        let mut write = self.write.borrow_mut();
+        for (&i, &from) in to.iter().zip(from) {
+            write(i, (self.read)(from));
         }
-        job.report(f64::from(y + 1) / f64::from(dh), 6)?;
     }
-    Ok(())
+    fn gather(&self, taps: &[usize], ends: &[usize], weights: &[f32], acc: &mut [f32]) {
+        let mut samples = self.samples.borrow_mut();
+        samples.clear();
+        samples.extend(taps.iter().map(|&i| (self.read)(i)));
+        self.accumulate.taps(&samples, ends, weights, acc);
+    }
+    fn put(&self, to: &[usize], acc: &[f32]) {
+        let mut write = self.write.borrow_mut();
+        for (&i, acc) in to.iter().zip(acc.as_chunks::<C>().0) {
+            write(i, (self.finish)(*acc));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -93,7 +157,7 @@ pub(crate) fn resample_into<P: Copy, const C: usize>(
     map: &SourceMap,
     sampler: Sampler,
     read: impl Fn(usize) -> P,
-    accumulate: impl Fn(&mut [f32; C], P, f32),
+    accumulate: impl Accumulate<P, C>,
     finish: impl Fn([f32; C]) -> P,
     write: impl FnMut(usize, P),
     report_progress: bool,
@@ -131,71 +195,35 @@ pub(crate) fn resample_rows_into<P: Copy, const C: usize>(
     map: &SourceMap,
     sampler: Sampler,
     read: impl Fn(usize) -> P,
-    accumulate: impl Fn(&mut [f32; C], P, f32),
+    accumulate: impl Accumulate<P, C>,
     finish: impl Fn([f32; C]) -> P,
-    mut write: impl FnMut(usize, P),
+    write: impl FnMut(usize, P),
     report_progress: bool,
     precise_weights: bool,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let (sw, sh) = source;
-    let (dw, dh) = destination;
-    let mut wx = [0.0; MAX_TAPS];
-    let mut wy = [0.0; MAX_TAPS];
-    for j in rows {
-        job.check()?;
-        let (mut nu, mut nv, mut nw) = map.row_start(j);
-        for i in 0..dw {
-            job.every(i as usize)?;
-            let (u, v) = (nu / nw, nv / nw);
-            if visible(u, v, nw) {
-                let di = j as usize * dw as usize + i as usize;
-                match sampler {
-                    Sampler::Nearest => {
-                        if let Some(si) = covering_pixel(u, v, sw, sh) {
-                            write(di, read(si));
-                        }
-                    }
-                    Sampler::Kernel(kernel) => {
-                        let taps = kernel.taps();
-                        let x0 = if precise_weights {
-                            kernel.weights_precise(u, &mut wx)
-                        } else {
-                            kernel.weights(u, &mut wx)
-                        };
-                        let y0 = if precise_weights {
-                            kernel.weights_precise(v, &mut wy)
-                        } else {
-                            kernel.weights(v, &mut wy)
-                        };
-                        let mut acc = [0.0; C];
-                        for (ty, &wyt) in wy.iter().enumerate().take(taps) {
-                            let sy = y0 + ty as i64;
-                            if wyt == 0.0 || sy < 0 || sy >= i64::from(sh) {
-                                continue;
-                            }
-                            let row = sy as usize * sw as usize;
-                            for (tx, &wxt) in wx.iter().enumerate().take(taps) {
-                                let sx = x0 + tx as i64;
-                                if wxt == 0.0 || sx < 0 || sx >= i64::from(sw) {
-                                    continue;
-                                }
-                                accumulate(&mut acc, read(row + sx as usize), wyt * wxt);
-                            }
-                        }
-                        write(di, finish(acc));
-                    }
-                }
-            }
-            nu += map.step.0;
-            nv += map.step.1;
-            nw += map.step.2;
-        }
-        if report_progress {
-            job.report(f64::from(j + 1) / f64::from(dh), 6)?;
-        }
-    }
-    Ok(())
+    let walk = Tapped {
+        read,
+        accumulate,
+        finish,
+        write: RefCell::new(write),
+        samples: RefCell::default(),
+    };
+    let host = Hosted::<dyn Walk<f32>>::new(&walk);
+    let answer = blood::walk_resample(
+        &[source.0, source.1, destination.0, destination.1],
+        &[rows.start, rows.end],
+        std::slice::from_ref(map),
+        match sampler {
+            Sampler::Nearest => -1,
+            Sampler::Kernel(kernel) => kernel as i32,
+        },
+        u32::from(precise_weights) | u32::from(report_progress) << 1,
+        C,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer).map(drop)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -204,53 +232,29 @@ pub(crate) fn resize_into<P: Copy, const C: usize>(
     destination: (u32, u32),
     kernel: Kernel,
     read: impl Fn(usize) -> P,
-    accumulate: impl Fn(&mut [f32; C], P, f32),
+    accumulate: impl Accumulate<P, C>,
     finish: impl Fn([f32; C]) -> P,
-    mut write: impl FnMut(usize, P),
+    write: impl FnMut(usize, P),
     report_progress: bool,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let (sw, sh) = source;
-    let (w, h) = destination;
-    let mut intermediate = vec![[0.0; C]; sw as usize * h as usize];
-    let mut weights = Vec::new();
-    for y in 0..h {
-        job.check()?;
-        let first = resize_weights(kernel, sh, h, y, &mut weights, job)?;
-        for x in 0..sw {
-            job.every(x as usize)?;
-            let acc = &mut intermediate[y as usize * sw as usize + x as usize];
-            for (tap, &weight) in weights.iter().enumerate() {
-                job.every(tap)?;
-                accumulate(
-                    acc,
-                    read((first as usize + tap) * sw as usize + x as usize),
-                    weight,
-                );
-            }
-        }
-        if report_progress {
-            job.report(0.5 * f64::from(y + 1) / f64::from(h), 6)?;
-        }
-    }
-    for x in 0..w {
-        job.check()?;
-        let first = resize_weights(kernel, sw, w, x, &mut weights, job)?;
-        for y in 0..h {
-            job.every(y as usize)?;
-            let mut acc = [0.0; C];
-            for (tap, &weight) in weights.iter().enumerate() {
-                job.every(tap)?;
-                let sample = intermediate[y as usize * sw as usize + first as usize + tap];
-                for c in 0..C {
-                    acc[c] += sample[c] * weight;
-                }
-            }
-            write(y as usize * w as usize + x as usize, finish(acc));
-        }
-        if report_progress {
-            job.report(0.5 + 0.5 * f64::from(x + 1) / f64::from(w), 6)?;
-        }
-    }
-    Ok(())
+    let mut intermediate = vec![0.0; source.0 as usize * destination.1 as usize * C];
+    let walk = Tapped {
+        read,
+        accumulate,
+        finish,
+        write: RefCell::new(write),
+        samples: RefCell::default(),
+    };
+    let host = Hosted::<dyn Walk<f32>>::new(&walk);
+    let answer = blood::walk_resize(
+        &[source.0, source.1, destination.0, destination.1],
+        kernel as i32,
+        C,
+        &mut intermediate,
+        report_progress,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer).map(drop)
 }

@@ -18,6 +18,7 @@ mod feature_points_oracle;
 mod feature_register_oracle;
 #[path = "common/float_fixture.rs"]
 mod float_fixture;
+#[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
 #[path = "common/lens_model_oracle.rs"]

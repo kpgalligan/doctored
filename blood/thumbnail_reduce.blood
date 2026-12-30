@@ -1,0 +1,182 @@
+// The thumbnail reducer's equal-area box mean, ported from `core/src/thumbnail_reduce.rs`, whose module
+// doc has who calls it and why the boxes are equal areas. The kernel pass after it is the `image`
+// crate's, there.
+namespace doctored.thumbnail_reduce
+
+/// Where a sample of a reduced axis lands: its box, the share of the sample inside it and
+/// the share spilling into the next one.
+@derive(Copy)
+pub struct Share {
+    pub box: u64
+    pub inside: f64
+    pub spill: f64
+}
+
+/// Where sample `s` of an axis of `n` samples lands when that axis is cut
+/// into `m` equal boxes of `n / m` samples (real-valued; box `i` spans
+/// `[i·n/m, (i + 1)·n/m)`). The spill is 0 unless the sample straddles an
+/// edge; `n / m >= 2`, so it never reaches a third box. The ONE statement
+/// of the equal-area split, read by `box_reduced` and
+/// `layer_thumbnail::box_reduced_rgba`.
+pub fn area_split(s: u32, n: u32, m: u32) -> Share {
+    let at = s.to_u64()
+    let samples = n.to_u64()
+    let boxes = m.to_u64()
+    let b = at * boxes / samples
+    let edge = (b + 1) * samples
+    if (at + 1) * boxes <= edge { return Share { box: b, inside: 1.0, spill: 0.0 } }
+    let inside = (edge - at * boxes).to_f64() / boxes.to_f64()
+    Share { box: b, inside, spill: 1.0 - inside }
+}
+
+/// One band's sums as bytes into `out`; the sums start again from 0.
+fn emit(mut sums: [f64], area: f64, mut out: [u8]) {
+    for i in 0..sums.len() {
+        out[i] = std.f64.clamp((sums[i] / area).round(), 0.0, 255.0).to_u8()
+        sums[i] = 0.0
+    }
+}
+
+/// A `w` × `h` plane reduced to `out`, `w / k` × `h / k` boxes, each
+/// `round(Σ overlap · value / box_area)`. `row(y, mut values, mut ends)` gives a row as bytes in
+/// runs, left to right and adjoining, that end at `ends`, and answers how many: a
+/// plane PLACED on a canvas (a fill run, the
+/// plane's row, a fill run) reduces without the canvas-sized copy.
+///
+/// The boxes are EQUAL real-valued areas that tile the plane exactly —
+/// `w / sw` by `h / sh` samples each, so between `k` and `k + 1` — and a
+/// sample straddling a box edge is shared between the boxes by the area on
+/// either side (`area_split`).
+///
+/// A run is cut at box edges: the whole
+/// samples of box `bx` up to its edge (or the run's end) as one integer
+/// slice sum, else the one sample straddling the edge, shared by area. A
+/// box span split across two runs adds two partial sums, so the runs are part of the answer.
+/// f64 is used only for the samples straddling a box edge and once per box per
+/// row, in the order `(v · row_in) · col_in`.
+///
+/// AVERAGING, not sampling every k-th sample: a matte's few-pixel detail has
+/// to survive into the thumbnail, and a stride would drop it. The caller has checked `k ≥ 2` and
+/// that both sides hold a box; `job` is polled once per row.
+pub fn box_reduced(
+    w: u32,
+    h: u32,
+    k: u32,
+    mut out: [u8],
+    job: doctored.job.JobContext,
+    row: (u32, mut [u8], mut [u32]) -> u64 fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let sw = w / k
+    let sh = h / k
+    let across = sw.to_u64()
+    // The current band's accumulators and the next band's (which a row
+    // straddling the band edge already feeds), area-weighted, f64 because
+    // one box may cover most of the plane.
+    let current: Vec<f64> = Vec.filled(across, 0.0)
+    let next: Vec<f64> = Vec.filled(across, 0.0)
+    let values: Vec<u8> = Vec.filled(w.to_u64(), 0)
+    let ends: Vec<u32> = Vec.filled(w.to_u64(), 0)
+    let area = w.to_f64() * h.to_f64() / (sw.to_f64() * sh.to_f64())
+    let band: u64 = 0
+    for y in 0..h {
+        job.check()?
+        let down = area_split(y, h, sh)
+        while band < down.box {
+            emit(mut current, area, mut out[band * across..(band + 1) * across])
+            std.mem.swap(mut current, mut next)
+            band += 1
+        }
+        let runs = row(y, mut values, mut ends)?
+        add_row(values, ends[0..runs], down, mut current, mut next)
+    }
+    emit(mut current, area, mut out[band * across..(band + 1) * across])
+}
+
+/// Adds one row, `values` in runs that end at `ends`, to its band and the next: `down` is the row's
+/// own share of each.
+fn add_row(values: [u8], ends: [u32], down: Share, mut current: [f64], mut next: [f64]) {
+    let w = values.len().to_u32()
+    let sw = current.len().to_u32()
+    let x: u32 = 0
+    for run_end in ends {
+        while x < run_end {
+            let over = area_split(x, w, sw)
+            let bx = over.box
+            if over.spill == 0.0 {
+                // Every whole sample of box `bx` from `x` to its edge
+                // (or the run's end), as one integer slice sum.
+                let edge = ((bx + 1) * w.to_u64() / sw.to_u64()).to_u32()
+                let end = std.num.max(std.num.min(edge, run_end), x + 1)
+                let whole: u64 = 0
+                for i in x..end { whole += values[i.to_u64()].to_u64() }
+                let sum = whole.to_f64()
+                current[bx] += sum * down.inside
+                if down.spill > 0.0 { next[bx] += sum * down.spill }
+                x = end
+            } else {
+                // The one sample straddling the edge, shared by area.
+                let v = values[x.to_u64()].to_f64()
+                current[bx] += v * down.inside * over.inside
+                current[bx + 1] += v * down.inside * over.spill
+                if down.spill > 0.0 {
+                    next[bx] += v * down.spill * over.inside
+                    next[bx + 1] += v * down.spill * over.spill
+                }
+                x += 1
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/thumbnail_reduce.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_area_split")
+pub fn export_area_split(
+    s: u32,
+    n: u32,
+    m: u32,
+    mut box: u64,
+    mut inside: f64,
+    mut spill: f64,
+) -> i32 {
+    let share = area_split(s, n, m)
+    box = share.box
+    inside = share.inside
+    spill = share.spill
+    1
+}
+
+/// One row's sums, which the reduced bytes hide, for the test that holds them to the Rust they
+/// replaced: row `y` of `h`, in `sh` bands.
+@export("drb_box_row")
+pub fn export_box_row(
+    values: [u8],
+    ends: [u32],
+    y: u32,
+    h: u32,
+    sh: u32,
+    mut current: [f64],
+    mut next: [f64],
+) -> i32 {
+    add_row(values, ends, area_split(y, h, sh), mut current, mut next)
+    1
+}
+
+@export("drb_box_reduced")
+pub fn export_box_reduced(w: u32, h: u32, k: u32, mut out: [u8], context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        box_reduced(w, h, k, mut out, doctored.job.JobContext { host: job }, {
+            y, mut values, mut ends => {
+                let count: u64 = 0
+                doctored.source.answered(
+                    doctored.source.Source.runs(context, y, mut values, mut ends, mut count),
+                )?
+                count
+            }
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

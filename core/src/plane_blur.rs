@@ -1,97 +1,14 @@
 //! One multiresolution scalar blur schedule, shared by legacy byte styles and
 //! typed masks. Byte resizes retain image's established rounding; float fields
 //! use the existing cancellable triangle resampler with no quantization.
-use crate::gaussian_plane::{self, Scalar};
+//!
+//! The schedule is Blood's (`blood/plane_blur.blood`), which asks `blood_host` for the `image` crate's byte
+//! resize; the plans are here.
+use crate::blood;
+use crate::gaussian_plane;
 use crate::job_control::JobContext;
 use crate::style_render::{downsample_factor, feather_radius, reduced_sigma};
 
-trait Sample: Scalar {
-    fn resize(
-        source: &[Self],
-        from: (u32, u32),
-        to: (u32, u32),
-        job: JobContext<'_>,
-    ) -> Result<Vec<Self>, String>;
-}
-impl Sample for u8 {
-    fn resize(
-        source: &[Self],
-        from: (u32, u32),
-        to: (u32, u32),
-        job: JobContext<'_>,
-    ) -> Result<Vec<Self>, String> {
-        job.check()?;
-        let image = image::ImageBuffer::<image::Luma<u8>, _>::from_raw(from.0, from.1, source)
-            .ok_or("invalid scalar blur source")?;
-        let result =
-            image::imageops::resize(&image, to.0, to.1, image::imageops::FilterType::Triangle)
-                .into_raw();
-        job.check()?;
-        Ok(result)
-    }
-}
-impl Sample for f32 {
-    fn resize(
-        source: &[Self],
-        from: (u32, u32),
-        to: (u32, u32),
-        job: JobContext<'_>,
-    ) -> Result<Vec<Self>, String> {
-        Ok(
-            crate::sampling::resize_fields::<1>(source.as_chunks::<1>().0, from, to, job)?
-                .into_flattened(),
-        )
-    }
-}
-fn blur<T: Sample>(
-    plane: &mut [T],
-    w: u32,
-    h: u32,
-    sigma: f32,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    job.check()?;
-    if sigma.is_nan() || sigma <= 0.0 || w == 0 || h == 0 || plane.len() != w as usize * h as usize
-    {
-        return Ok(());
-    }
-    let factor = downsample_factor(sigma);
-    if factor == 1 {
-        return gaussian_plane::feather(plane, w, h, feather_radius(sigma), job);
-    }
-    let we = w.div_ceil(factor) * factor;
-    let he = h.div_ceil(factor) * factor;
-    let mut extended = vec![T::from_filtered(0.0); we as usize * he as usize];
-    for y in 0..h as usize {
-        job.check()?;
-        for start in (0..w as usize).step_by(4096) {
-            job.check()?;
-            let end = (start + 4096).min(w as usize);
-            extended[y * we as usize + start..y * we as usize + end]
-                .copy_from_slice(&plane[y * w as usize + start..y * w as usize + end]);
-        }
-    }
-    let (rw, rh) = (we / factor, he / factor);
-    let mut reduced = T::resize(&extended, (we, he), (rw, rh), job)?;
-    gaussian_plane::feather(
-        &mut reduced,
-        rw,
-        rh,
-        feather_radius(reduced_sigma(sigma, factor)),
-        job,
-    )?;
-    let back = T::resize(&reduced, (rw, rh), (we, he), job)?;
-    for y in 0..h as usize {
-        job.check()?;
-        for start in (0..w as usize).step_by(4096) {
-            job.check()?;
-            let end = (start + 4096).min(w as usize);
-            plane[y * w as usize + start..y * w as usize + end]
-                .copy_from_slice(&back[y * we as usize + start..y * we as usize + end]);
-        }
-    }
-    job.check()
-}
 /// The byte blur, polling `job` — the byte twin of [`floats`] (Phase
 /// 13A-5a).
 pub(crate) fn bytes_with_job(
@@ -101,7 +18,12 @@ pub(crate) fn bytes_with_job(
     sigma: f32,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    blur(plane, w, h, sigma, job)
+    let answer = blood::plane_blur_u8(plane, w, h, sigma, blood::host(&job));
+    if answer == blood::CANCELLED && !job.cancelled() {
+        // Nothing asked it to stop, so the resize refused its samples.
+        return Err("invalid scalar blur source".into());
+    }
+    blood::finished(answer)
 }
 pub(crate) fn floats(
     plane: &mut [f32],
@@ -110,7 +32,7 @@ pub(crate) fn floats(
     sigma: f32,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    blur(plane, w, h, sigma, job)
+    blood::finished(blood::plane_blur_f32(plane, w, h, sigma, blood::host(&job)))
 }
 
 /// Includes caller's full plane, extension, separable sampling intermediates,

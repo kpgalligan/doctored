@@ -1,0 +1,55 @@
+// The inverse map of an affine or projective transform, ported from `core/src/doc_transform.rs`,
+// which builds it. Only what the walks read is here.
+namespace doctored.doc_transform
+
+/// `(nu, nv, nw)` in source space for each destination pixel centre, stepped along rows and
+/// columns; the source position is `(nu / nw, nv / nw)`.
+@repr(C)
+pub struct SourceMap {
+    /// Per-destination-column step.
+    pub step: [f64; 3]
+    /// Per-destination-row step.
+    pub row: [f64; 3]
+    /// The values at destination pixel (0, 0)'s centre.
+    pub origin: [f64; 3]
+}
+
+pub fn SourceMap.row_start(map: SourceMap, j: u32) -> [f64; 3] {
+    [
+        map.origin[0] + map.row[0] * j.to_f64(),
+        map.origin[1] + map.row[1] * j.to_f64(),
+        map.origin[2] + map.row[2] * j.to_f64(),
+    ]
+}
+
+/// Coordinates a source lookup may proceed with. A destination pixel whose
+/// denominator is not strictly positive lies on or beyond the horizon and is
+/// transparent by definition; one whose coordinates are wilder than any
+/// layer can be (the pixel budget caps a side at 1e8) samples nothing
+/// anyway, and skipping it keeps the huge values out of the tap index
+/// arithmetic, whose saturation shields the CAST but whose subsequent
+/// small additions must not be handed an already-saturated i64. NaN (from a
+/// horizon-adjacent divide) fails the `<=` comparisons and is skipped too.
+/// An affine map keeps `nw ≡ 1`, so the horizon half never trips for it;
+/// the coordinate bound CAN trip on an accepted affine (a near-singular
+/// anisotropic scale, det just over 1e-9, throws inverse coordinates past
+/// 1e9), but every such coordinate sits at least an order of magnitude
+/// outside any possible source and sampled as transparent before this
+/// guard existed — affine results are unchanged either way.
+pub fn visible(u: f64, v: f64, nw: f64) -> bool { nw > 0.0 && u.abs() <= 1e9 && v.abs() <= 1e9 }
+
+/// Index of the source pixel covering `(u, v)`, or `None` outside the source.
+pub fn covering_pixel(u: f64, v: f64, w: u32, h: u32) -> Option<u64> {
+    let x = u.floor()
+    let y = v.floor()
+    if x < 0.0 || y < 0.0 || x >= w.to_f64() || y >= h.to_f64() { return .None }
+    .Some(y.to_u64() * w.to_u64() + x.to_u64())
+}
+
+/// `row_start` for `core/src/doc_transform.rs`. Answers 1; a trap answers 0.
+@export("drb_source_map_row_start")
+pub fn export_row_start(map: [SourceMap], j: u32, mut out: [f64]) -> i32 {
+    let at = map[0].row_start(j)
+    for c in 0..3 { out[c] = at[c] }
+    1
+}

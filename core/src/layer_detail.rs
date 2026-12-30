@@ -35,6 +35,10 @@
 //!
 //! An alpha-0 pixel of `t` is the caller's to skip; each function keeps
 //! `t`'s alpha.
+//!
+//! The arithmetic is Blood's: the difference (`blood/layer_detail.blood`) and the scaled Subtract
+//! (`plane_scale_offset`). The decode and encode around that one are the document's transfer tables,
+//! so [`decoded`] puts it together here.
 
 use crate::blend::{BlendKind, BlendMode, Separable};
 use crate::plane_scale_offset::PlaneBlend;
@@ -54,12 +58,9 @@ pub(crate) fn float_subtract() -> Option<Separable> {
 /// One float pixel's detail (module doc, `# Difference`): `t − s` per colour
 /// component through `subtract` ([`float_subtract`]), `t`'s alpha kept.
 pub(crate) fn difference(subtract: Separable, t: [f32; 4], s: [f32; 4]) -> [f32; 4] {
-    [
-        subtract.at(t[0], s[0]),
-        subtract.at(t[1], s[1]),
-        subtract.at(t[2], s[2]),
-        t[3],
-    ]
+    let mut out = [0.0; 4];
+    crate::blood::layer_difference(subtract.code(), &t, &s, &mut out);
+    out
 }
 
 /// Apply Image's Subtract at scale 2 and offset ½, the decoded form's blend

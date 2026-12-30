@@ -55,7 +55,7 @@ pub fn pair_coefficient(
             count: [0, 0],
         }],
         lenses: frames.iter().map(|f| lens_frame(f.rect)).collect(),
-        job: JobContext(&idle),
+        job: JobContext::new(&idle),
     };
     let mut matches: Vec<Match> = pairs
         .iter()

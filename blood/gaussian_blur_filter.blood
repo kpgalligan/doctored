@@ -1,0 +1,210 @@
+// The fitted Gaussian Blur, ported from `core/src/gaussian_blur_filter.rs`, whose module doc has the
+// extended box, its law and where it was fitted. Its plan is there.
+namespace doctored.gaussian_blur_filter
+
+/// The law's member: `PASSES` extended boxes per axis at σ = `SCALE`·r,
+/// take1c's one member over every fitted radius from 3 to 100 (8-bit max
+/// 1 code against Photoshop there), confirmed by take2 at r = 9, 14, 20, 40,
+/// 75 and 250 (8-bit max 1 code at each). Even, so a line ends in the buffer it began in.
+const PASSES: u64 = 4
+const SCALE: f64 = 0.99
+
+/// The line kernel at a radius: `PASSES` extended boxes of radius `l` and
+/// end weight `alpha`.
+@derive(Copy)
+pub struct Line {
+    l: u64
+    alpha: f64
+}
+
+/// One pass's geometry for variance `v` (module doc).
+fn geometry(v: f64) -> Line {
+    let l = doctored.float.max64((0.5 * (12.0 * v + 1.0).sqrt() - 0.5).floor(), 0.0)
+    let next = (l + 1.0) * (l + 1.0)
+    let alpha = (2.0 * l + 1.0) * (l * (l + 1.0) - 3.0 * v) / (6.0 * (v - next))
+    Line { l: l.to_u64(), alpha }
+}
+
+pub fn Line.of_radius(radius: f64) -> Line {
+    // The σ the law runs at `radius`.
+    let sigma = SCALE * radius
+    geometry(sigma * sigma / PASSES.to_f64())
+}
+
+/// The samples a line is extended by at each end: the K-fold support.
+pub fn Line.pad(line: Line) -> u64 { PASSES * (line.l + 1) }
+
+/// One valid pass over `x` into `y`, `rows` samples of each of `stride` interleaved independent
+/// lines (a block of columns), `y[i]` centred on `x[i + l + 1]`; `x` has `2(l + 1)` samples more.
+fn Line.pass(line: Line, x: [[f64; 4]], mut y: [[f64; 4]], rows: u64, stride: u64) {
+    let reach = 2 * line.l + 2
+    let alpha = line.alpha
+    let norm = 1.0 / (2.0 * line.l.to_f64() + 1.0 + 2.0 * alpha)
+    for c in 0..stride {
+        // The inner sum over x[i + 1 ..= i + 2l + 1].
+        let sum: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        for r in 1..=2 * line.l + 1 {
+            let v = x[r * stride + c]
+            for k in 0..4 { sum[k] += v[k] }
+        }
+        for i in 0..rows {
+            let a = x[i * stride + c]
+            let b = x[(i + reach) * stride + c]
+            let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+            for k in 0..4 { out[k] = (sum[k] + alpha * (a[k] + b[k])) * norm }
+            y[i * stride + c] = out
+            if i + 1 < rows {
+                let leave = x[(i + 1) * stride + c]
+                for k in 0..4 { sum[k] += b[k] - leave[k] }
+            }
+        }
+    }
+}
+
+/// All passes over a line already extended by `pad` at each end:
+/// `buf` holds it on entry and `scratch` is the same size. The
+/// `len`-sample result is at the front of `buf`.
+fn Line.run(line: Line, mut buf: [[f64; 4]], mut scratch: [[f64; 4]], len: u64, stride: u64) {
+    let extended = len + 2 * line.pad()
+    for k in 0..PASSES {
+        let next = extended - 2 * (line.l + 1)
+        if k % 2 == 0 {
+            line.pass(buf, mut scratch, next, stride)
+        } else {
+            line.pass(scratch, mut buf, next, stride)
+        }
+        extended = next
+    }
+}
+
+/// Columns the vertical pass gathers at once.
+pub const BLOCK: u64 = 32
+
+/// Premultiplied rows `r0..r1` (`r0 % BAND_ROWS == 0`, `r0 < r1 ≤ h`) of the filter at `radius`
+/// over the plane `read` gives (premultiplied samples, row-major index).
+/// Each `BAND_ROWS` tile is computed from its own window of ± the kernel's support,
+/// so any aligned range is bit-identical to the same rows of `0..h`. `unit`
+/// clamps each output to a valid premultiplied sample (alpha in [0, 1],
+/// colour in [0, alpha]); a float layer clamps nothing (the weights are
+/// non-negative, so no ringing is made). Progress is reported 0..1 over its
+/// own rows. `win` holds a window, min(h, `BAND_ROWS` + 2·pad) rows; `col` and `col_scratch` one of
+/// min(`BLOCK`, w) columns, extended by `pad` at both ends.
+pub fn band(
+    w: u64,
+    h: u64,
+    radius: f64,
+    r0: u64,
+    r1: u64,
+    unit: bool,
+    mut win: [[f32; 4]],
+    mut col: [[f64; 4]],
+    mut col_scratch: [[f64; 4]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let kernel = Line.of_radius(radius)
+    let pad = kernel.pad()
+    let block = std.num.min(BLOCK, w)
+    let empty: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let row: Vec<[f64; 4]> = Vec.filled(w + 2 * pad, empty)
+    let row_scratch: Vec<[f64; 4]> = Vec.filled(w + 2 * pad, empty)
+    let t0 = r0
+    while t0 < r1 {
+        // The window comes from the whole tile, whatever `r1` is; only
+        // the rows written are clipped to it.
+        let tile_end = std.num.min(t0 + doctored.sampling_gaussian_fast.BAND_ROWS, h)
+        let t1 = std.num.min(tile_end, r1)
+        let top = std.u64.saturating_sub(t0, pad)
+        let n = std.num.min(tile_end + pad, h) - top
+        // Horizontal, every window row: extend once, run every pass.
+        for r in 0..n {
+            job.check()?
+            read((top + r) * w, mut given)?
+            for i in 0..w + 2 * pad {
+                let at = std.num.min(std.u64.saturating_sub(i, pad), w - 1)
+                row[i] = doctored.sampling_gaussian.widen(given[at])
+            }
+            kernel.run(mut row, mut row_scratch, w, 1)
+            for i in 0..w { win[r * w + i] = doctored.sampling_gaussian.narrow(row[i]) }
+        }
+        // Vertical, a block of columns at a time over the window extended by
+        // `pad` copies of its end rows; only the tile's rows are kept, and
+        // those never read a copy of an inner window edge.
+        let lo = t0 - top
+        let hi = t1 - top
+        let c0: u64 = 0
+        while c0 < w {
+            job.check()?
+            let cols = std.num.min(block, w - c0)
+            for e in 0..n + 2 * pad {
+                let r = std.num.min(std.u64.saturating_sub(e, pad), n - 1)
+                for c in 0..cols {
+                    col[e * cols + c] = doctored.sampling_gaussian.widen(win[r * w + c0 + c])
+                }
+            }
+            kernel.run(mut col, mut col_scratch, n, cols)
+            for r in lo..hi {
+                let at = (t0 - r0 + r - lo) * w + c0
+                for c in 0..cols {
+                    let v = col[r * cols + c]
+                    out[at + c] = if unit {
+                        doctored.sampling_gaussian_fast.valid(v)
+                    } else {
+                        doctored.sampling_gaussian.narrow(v)
+                    }
+                }
+            }
+            c0 += block
+        }
+        job.report((t1 - r0).to_f64() / (r1 - r0).to_f64(), 6)?
+        t0 += doctored.sampling_gaussian_fast.BAND_ROWS
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gaussian_blur_filter.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// The line kernel at `radius`: `l`, its end weight, and the samples it extends a line by.
+@export("drb_fitted_line")
+pub fn export_line(radius: f64, mut l: u64, mut alpha: f64, mut pad: u64) -> i32 {
+    let kernel = Line.of_radius(radius)
+    l = kernel.l
+    alpha = kernel.alpha
+    pad = kernel.pad()
+    1
+}
+
+/// `frame` is the plane's width and height and the band's two rows.
+@export("drb_fitted_blur_band")
+pub fn export_band(
+    frame: [u64],
+    radius: f64,
+    unit: bool,
+    mut win: [[f32; 4]],
+    mut col: [[f64; 4]],
+    mut col_scratch: [[f64; 4]],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        band(
+            frame[0],
+            frame[1],
+            radius,
+            frame[2],
+            frame[3],
+            unit,
+            mut win,
+            mut col,
+            mut col_scratch,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

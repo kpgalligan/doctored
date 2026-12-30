@@ -4,8 +4,8 @@
 //! THE RULE: a Blood export answers a nonzero status ([`DONE`], [`CANCELLED`]) and a trap (an
 //! index out of bounds, an overflow, a NULL with a length) answers 0. [`status`] turns that 0
 //! into a panic carrying the trap's message, so a trap takes the path a Rust panic takes: the
-//! FFI's `catch_unwind` answers "internal error". A Rust function Blood calls back
-//! (`drb_host_checkpoint`, `drb_host_report`) catches its own panics, since none may unwind through Blood frames.
+//! FFI's `catch_unwind` answers "internal error". A Rust function Blood calls back (the job's here,
+//! the readers in `blood_host`) catches its own panics, since none may unwind through Blood frames.
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -25,10 +25,14 @@ use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
+use crate::doc_transform::SourceMap;
+use crate::filter_kernels::RangeRecord;
 use crate::job_control::JobContext;
 use crate::lens_model::ProfileRecord;
 use crate::pattern_tile::Placed;
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
+use crate::sampling::ColorRange;
+use crate::sampling_box::Rows;
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -508,6 +512,145 @@ exports! {
         slice a: [f32; 64], slice b: [f32; 64], out out: f32);
     fn feature_draws = drb_feature_draws(val count: usize, val n: usize, out out: u64);
 
+    // `blood/sampling.blood` and `blood/doc_transform.blood`. A `context` is a `blood_host::Hosted`. `sizes` are
+    // the source's width and height, then the destination's; `ends` says where each accumulator's
+    // taps end.
+    fn quantize_u8 = drb_quantize_u8(val value: f32, out out: u8);
+    fn quantize_u16 = drb_quantize_u16(val value: f32, out out: u16);
+    fn accumulate_u8 = drb_accumulate_u8(
+        slice samples: u8, slice ends: usize, slice weights: f32, edit acc: f32);
+    fn accumulate_u16 = drb_accumulate_u16(
+        slice samples: u16, slice ends: usize, slice weights: f32, edit acc: f32);
+    fn accumulate_extended = drb_accumulate_extended(
+        slice samples: [f32; 4], slice ends: usize, slice weights: f32, edit acc: f32);
+    fn straight_u8 = drb_straight_u8(slice acc: f32, edit out: u8);
+    fn straight_u16 = drb_straight_u16(slice acc: f32, edit out: u16);
+    fn straight_extended = drb_straight_extended(
+        slice acc: f32, slice range: ColorRange, edit out: f32);
+    fn premultiply_bytes = drb_premultiply_bytes(slice src: u8, edit out: [f32; 4]);
+    fn straight_bytes = drb_straight_bytes(slice low: [f32; 4], edit out: u8);
+    fn kernel_weights = drb_kernel_weights(
+        val kernel: i32, val precise: bool, val s: f64, edit out: f32, out first: i64);
+    fn kernel_weights_f64 = drb_kernel_weights_f64(
+        val kernel: i32, val s: f64, edit out: f64, out first: i64);
+    fn resize_fields = drb_resize_fields(
+        slice source: f32, val planes: usize, slice sizes: u32, edit intermediate: f32,
+        edit out: f32, val job: u64);
+    fn source_map_row_start = drb_source_map_row_start(
+        slice map: SourceMap, val j: u32, edit out: f64);
+
+    // `blood/sampling_walk.blood` and `blood/sampling_linear.blood`. A `kernel` below 0 is point sampling;
+    // `flags` bit 0 is binary64 weights, bit 1 a report each row.
+    fn walk_map = drb_walk_map(
+        slice sizes: u32, val kernel: i32, val planes: usize, val context: u64, val job: u64);
+    fn walk_resample = drb_walk_resample(
+        slice sizes: u32, slice rows: u32, slice map: SourceMap, val kernel: i32, val flags: u32,
+        val planes: usize, val context: u64, val job: u64);
+    fn walk_resize = drb_walk_resize(
+        slice sizes: u32, val kernel: i32, val planes: usize, edit intermediate: f32,
+        val reports: bool, val context: u64, val job: u64);
+    fn straight_linear_u8 = drb_straight_linear_u8(slice acc: f32, edit linear: f32, out alpha: u8);
+    fn straight_linear_u16 = drb_straight_linear_u16(
+        slice acc: f32, edit linear: f32, out alpha: u16);
+
+    // `blood/filter_kernels.blood` and `blood/sampling_denoise.blood`. A `kind` and its numbers are
+    // `FilterKind`'s, a `rule` a `SampleRange` clamp, by their codes there.
+    fn filter_straight = drb_filter_straight(
+        slice range: RangeRecord, slice value: f32, edit out: f32);
+    fn filter_alpha_floor = drb_filter_alpha_floor(slice range: RangeRecord, out out: f64);
+    fn filter_finish = drb_filter_finish(
+        slice range: RangeRecord, val rule: i32, val channel: usize, val v: f64, out out: f64);
+    fn filter_evaluated = drb_filter_evaluated(
+        val kind: i32, val a: f64, val b: f64, slice source: f32, slice neighborhood: f32,
+        slice range: RangeRecord, edit out: f32);
+    fn denoise_applied = drb_denoise_applied(
+        slice source: f32, slice delta: f64, slice range: RangeRecord, edit out: f32);
+
+    // `blood/sampling_box.blood`. A status past 2 is a refusal (`sampling_box::checked`).
+    fn box_window = drb_box_window(
+        val w: usize, val h: usize, val before: usize, val after: usize, out out: Rows);
+    fn box_ready = drb_box_ready(slice rows: Rows, out out: bool);
+    fn box_push = drb_box_push(out rows: Rows, slice line: f64, edit ring: f64, val job: u64);
+    fn box_emit = drb_box_emit(out rows: Rows, slice ring: f64, edit column: f64, val job: u64);
+    fn box_sum = drb_box_sum(
+        slice plane: Rows, edit ring: f64, edit column: f64, edit out: f64, val context: u64,
+        val job: u64);
+    fn box_pair = drb_box_pair(
+        val w: usize, val h: usize, val width: u32, edit ring: f64, edit column: f64,
+        edit pass: f64, edit out: f64, val context: u64, val job: u64);
+
+    // The neighbourhoods and the Gaussians, each in the `blood/` file its Rust module names. A `frame`
+    // is the plane's width and height, then the band's two rows.
+    fn disc_offsets = drb_disc_offsets(val radius: f64, edit out: [i32; 2], out count: usize);
+    fn median_band = drb_median_band(
+        slice frame: usize, val radius: f64, edit out: [f32; 4], val context: u64, val job: u64);
+    fn gaussian_band = drb_gaussian_band(
+        slice frame: usize, slice weights: f64, edit ring: [f32; 4], edit out: [f32; 4],
+        val context: u64, val job: u64);
+    fn fast_gaussian_band = drb_fast_gaussian_band(
+        slice frame: usize, val sigma: f64, edit win: [f32; 4], edit out: [f32; 4],
+        val context: u64, val job: u64);
+    fn deriche = drb_deriche(val sigma: f64, edit out: f64);
+    fn fitted_line = drb_fitted_line(
+        val radius: f64, out l: usize, out alpha: f64, out pad: usize);
+    fn fitted_blur_band = drb_fitted_blur_band(
+        slice frame: usize, val radius: f64, val unit: bool, edit win: [f32; 4],
+        edit col: [f64; 4], edit col_scratch: [f64; 4], edit out: [f32; 4], val context: u64,
+        val job: u64);
+    fn nearest_odd = drb_nearest_odd(val x: f32, out out: u32);
+    fn feather_u8 = drb_feather_u8(
+        edit mask: u8, val width: u32, val height: u32, val radius: f32, val job: u64);
+    fn feather_f32 = drb_feather_f32(
+        edit mask: f32, val width: u32, val height: u32, val radius: f32, val job: u64);
+    fn feather_radius = drb_feather_radius(val sigma: f32, out out: f32);
+    fn downsample_factor = drb_downsample_factor(val sigma: f32, out out: u32);
+    fn reduced_sigma = drb_reduced_sigma(val sigma: f32, val f: u32, out out: f32);
+    fn plane_blur_u8 = drb_plane_blur_u8(
+        edit plane: u8, val w: u32, val h: u32, val sigma: f32, val job: u64);
+    fn plane_blur_f32 = drb_plane_blur_f32(
+        edit plane: f32, val w: u32, val h: u32, val sigma: f32, val job: u64);
+
+    // The spatial blurs and Offset, likewise.
+    fn disc_plane = drb_disc_plane(
+        val w: usize, val h: usize, val reach: usize, val weight: i32, val brightness: f64,
+        val threshold: f64, val alpha_floor: f64, edit spans: u32, edit ring: [f64; 5],
+        edit out: [f32; 4], slice contexts: u64, val job: u64);
+    fn radial_work = drb_radial_work(
+        slice ask: u32, val per_sample: u64, val most: u64, out out: u64);
+    fn radial_plane = drb_radial_plane(
+        val w: usize, val h: usize, slice ask: u32, slice center: f64, slice range: RangeRecord,
+        edit out: [f32; 4], val context: u64, val job: u64);
+    fn sample_corners = drb_sample_corners(
+        val w: usize, val h: usize, val qx: f64, val qy: f64, val interpolate: bool,
+        edit at: usize, edit weight: f64);
+    fn sample_mixed = drb_sample_mixed(slice p: [f32; 4], slice weight: f64, edit out: f64);
+    fn motion_plane = drb_motion_plane(
+        val w: usize, val h: usize, val angle: f64, val distance: u32, slice range: RangeRecord,
+        edit out: [f32; 4], val context: u64, val job: u64);
+    fn offset_plane = drb_offset_plane(
+        val w: usize, val h: usize, slice offsets: i64, val edge: i32, val fill: f32,
+        slice frame: u32, edit out: [f32; 4], val context: u64, val job: u64);
+
+    // `blood/plane_scale_offset.blood` (a status past 2 is a refusal), `blood/plane_swatch.blood`,
+    // `blood/layer_detail.blood` and `blood/thumbnail_reduce.blood`.
+    fn plane_blend_new = drb_plane_blend_new(
+        val mode: i32, val scale: f32, val offset: f32, out scaled: i32);
+    fn plane_blend_triple = drb_plane_blend_triple(
+        val scaled: i32, val code: i32, val scale: f32, val offset: f32, slice b: f32,
+        slice s: f32, val opacity: f32, val x: i64, val y: i64, edit out: f32);
+    fn plane_ink_u8 = drb_plane_ink_u8(slice swatch: u8, out out: u8);
+    fn plane_ink_u16 = drb_plane_ink_u16(slice rgb: f64, out out: u16);
+    fn color_plane_hole = drb_color_plane_hole(slice swatch: u8, out out: f32);
+    fn plane_fill_value = drb_plane_fill_value(slice rgb: f32, out out: f32);
+    fn layer_difference = drb_layer_difference(val code: i32, slice t: f32, slice s: f32, edit out: f32);
+    fn area_split = drb_area_split(
+        val s: u32, val n: u32, val m: u32, out index: usize, out inside: f64, out spill: f64);
+    fn box_row = drb_box_row(
+        slice values: u8, slice ends: u32, val y: u32, val h: u32, val sh: u32, edit current: f64,
+        edit next: f64);
+    fn box_reduced = drb_box_reduced(
+        val w: u32, val h: u32, val k: u32, edit out: u8, val context: u64, val job: u64);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -563,6 +706,39 @@ extern "C" fn drb_host_report(context: u64, fraction: f64, stage: u32) -> i32 {
     }))
     .unwrap_or(0)
 }
+
+/// Where on the job's length the context's reports land.
+#[no_mangle]
+extern "C" fn drb_host_span(context: u64, start: &mut f64, end: &mut f64) -> i32 {
+    // SAFETY: as in `drb_host_checkpoint`.
+    let context = unsafe { &*(context as usize as *const JobContext) };
+    (*start, *end) = context.span();
+    1
+}
+
+/// [`drb_host_report`] at a place on the job's whole length.
+#[no_mangle]
+extern "C" fn drb_host_report_at(context: u64, progress: f64, stage: u32) -> i32 {
+    // SAFETY: as in `drb_host_checkpoint`.
+    let context = unsafe { &*(context as usize as *const JobContext) };
+    catch_unwind(AssertUnwindSafe(|| {
+        context.report_at_unchecked(progress, stage);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// `answer` of a kernel that only a cancel stops.
+pub(crate) fn finished(answer: i32) -> Result<(), String> {
+    if answer == CANCELLED {
+        return Err(crate::job_control::CANCELLED.into());
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+#[path = "blood_probe_sampling.rs"]
+pub mod probe_sampling;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
@@ -1010,6 +1186,8 @@ pub mod probe {
             crate::doc_select::offset_contour_with_context(mask, size.0, size.1, offset, job)
         }
     }
+
+    pub use super::probe_sampling as sampling;
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.
     pub fn membrane(

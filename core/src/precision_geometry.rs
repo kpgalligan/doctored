@@ -5,7 +5,7 @@
 //! There is no float geometry gate:
 //! exact quarters still delegate, and every filtered op (resize, straighten, RotateCanvas,
 //! affine/perspective and their sets, mask transforms) resamples premultiplied extended-range f32
-//! through the shared walks (`sampling::{accumulate_extended, straight_extended}`, `straight_unorm`
+//! through the shared walks (`sampling::{Extended, straight_extended}`, `straight_unorm`
 //! the master), dropping an output alpha below 2^-24 (`sampling::EXTENDED_ALPHA_FLOOR`, so a mask
 //! or opacity never pushes it under the renderer's 2^-96 refusal floor) and clamping RGB to the
 //! layer's own visible range (`precision_sampling::visible_range`, `float_document`'s D3); the plan

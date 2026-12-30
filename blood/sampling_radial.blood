@@ -1,0 +1,490 @@
+// Radial Blur, Spin and Zoom, with the bilinear read its siblings share, ported from
+// `core/src/sampling_radial.rs`, whose module doc has the paths, the sample counts and the qualities.
+// The caller has resolved the frame.
+namespace doctored.sampling_radial
+
+@derive(Copy, Eq)
+pub enum RadialMethod {
+    Spin
+    Zoom
+}
+
+@derive(Copy, Eq)
+pub enum RadialQuality {
+    Draft
+    Good
+    Best
+}
+
+/// Spin's total arc per Amount unit: one degree, so Amount is the arc in
+/// degrees (Amount 10 is a gentle turn, 100 a heavy one).
+const SPIN_RADIANS_PER_AMOUNT: f64 = std.f64.PI / 180.0
+/// Zoom's radial span per Amount unit, as a fraction of the distance from the
+/// centre: Amount 100, the top of the 1…100 range, smears each pixel over
+/// half its radius, ±25% about it; Amount 10 is a 5% streak.
+const ZOOM_SPAN_PER_AMOUNT: f64 = 0.005
+/// The fixed stream Draft's jitter is drawn from. Fixed rather than a
+/// parameter because Draft's grain is a look, not a choice: the same picture
+/// and settings always give the same grain, so an Action replays exactly.
+const RADIAL_DRAFT_SEED: u64 = 0x5241_4449_414C_4446
+
+/// Tile edge of the plan's work bound: small enough that a tile's farthest
+/// corner distance is close to its pixels' own, large enough that the sum is
+/// cheap at any size.
+const PLAN_TILE: u32 = 64
+
+/// What a quality samples: bilinear or nearest, samples per pixel of path, and the most of them.
+@derive(Copy)
+struct Terms {
+    interpolate: bool
+    density: f64
+    cap: u64
+}
+
+fn quality_terms(quality: RadialQuality) -> Terms {
+    match quality {
+        .Draft => Terms { interpolate: false, density: 0.25, cap: 16 },
+        .Good => Terms { interpolate: true, density: 1.0, cap: 64 },
+        .Best => Terms { interpolate: true, density: 2.0, cap: 128 },
+    }
+}
+
+/// The path length per unit of radius.
+fn length_per_radius(amount: u32, method: RadialMethod) -> f64 {
+    match method {
+        .Spin => amount.to_f64() * SPIN_RADIANS_PER_AMOUNT,
+        .Zoom => amount.to_f64() * ZOOM_SPAN_PER_AMOUNT,
+    }
+}
+
+/// `N = 1 + min(cap, ⌈length · density⌉)`.
+fn sample_count(length: f64, density: f64, cap: u64) -> u64 {
+    1 + std.num.min(doctored.float.max64((length * density).ceil(), 0.0).to_u64(), cap)
+}
+
+/// The work of a blur, a bound for
+/// ANY centre inside the `frame` (x, y, width, height): per 64×64 tile, its pixels times the sample
+/// count at the largest tile-corner-to-frame-corner distance (no pixel of the
+/// tile is farther than that from any point of the frame), so the 16-bit plans
+/// that pass no frame still bound the run. It stops at the first row of tiles past `most`.
+pub fn work(
+    frame: [u32; 4],
+    amount: u32,
+    method: RadialMethod,
+    quality: RadialQuality,
+    per_sample: u64,
+    most: u64,
+) -> u64 needs { doctored.libm.Libm } {
+    let terms = quality_terms(quality)
+    let per_radius = length_per_radius(amount, method)
+    let left = frame[0]
+    let top = frame[1]
+    let right = left + frame[2]
+    let bottom = top + frame[3]
+    let total: u64 = 0
+    let ty = top
+    while ty < bottom {
+        let th = std.num.min(PLAN_TILE, bottom - ty)
+        let tx = left
+        while tx < right {
+            let tw = std.num.min(PLAN_TILE, right - tx)
+            let far: f64 = 0.0
+            let corners: [[u32; 2]; 4] = [[tx, ty], [tx + tw, ty], [tx, ty + th], [tx + tw, ty + th]]
+            let ends: [[u32; 2]; 4] = [[left, top], [right, top], [left, bottom], [right, bottom]]
+            for p in corners {
+                for c in ends {
+                    let across = p[0].to_f64() - c[0].to_f64()
+                    let down = p[1].to_f64() - c[1].to_f64()
+                    far = doctored.float.max64(far, doctored.libm.Libm.hypot(across, down))
+                }
+            }
+            let samples = sample_count(far * per_radius, terms.density, terms.cap)
+            let tile = std.u64.saturating_mul(tw.to_u64() * th.to_u64(), samples)
+            total = std.u64.saturating_add(total, std.u64.saturating_mul(tile, per_sample))
+            tx += tw
+        }
+        if total > most { return total }
+        ty += th
+    }
+    total
+}
+
+/// The index of the pixel whose square holds the point.
+fn nearest(w: u64, h: u64, qx: f32, qy: f32) -> u64 {
+    let x = std.num.clamp(qx.floor().to_i32(), 0, w.to_i32() - 1)
+    let y = std.num.clamp(qy.floor().to_i32(), 0, h.to_i32() - 1)
+    y.to_u64() * w + x.to_u64()
+}
+
+/// The four pixels a bilinear read weighs, by row then column, in f32.
+@derive(Copy)
+struct Corners {
+    at: [u64; 4]
+    weight: [f32; 4]
+}
+
+/// The 2×2 bilinear read at continuous position `(qx, qy)` (pixel centres
+/// at half-integers) with clamped plane edges. The
+/// weights are `sampling.Kernel.Bilinear`'s tent (the master copy);
+/// it is inlined here because the path takes up to 129 samples a pixel and the
+/// general resampler's per-call setup would dominate. Positions and weights
+/// are f32 — a resolution of 2^-9 px at 16384 px from the origin, below what
+/// a mean of many bilinear samples can show; the path mean is summed in binary64.
+fn corners(w: u64, h: u64, qx: f32, qy: f32) -> Corners {
+    let sx = qx - 0.5
+    let sy = qy - 0.5
+    let left = sx.floor()
+    let top = sy.floor()
+    let fx = sx - left
+    let fy = sy - top
+    let x0 = left.to_i32()
+    let y0 = top.to_i32()
+    let xa = std.num.clamp(x0, 0, w.to_i32() - 1).to_u64()
+    let xb = std.num.clamp(x0.wrapping_add(1), 0, w.to_i32() - 1).to_u64()
+    let ya = std.num.clamp(y0, 0, h.to_i32() - 1).to_u64() * w
+    let yb = std.num.clamp(y0.wrapping_add(1), 0, h.to_i32() - 1).to_u64() * w
+    Corners {
+        at: [ya + xa, ya + xb, yb + xa, yb + xb],
+        weight: [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy],
+    }
+}
+
+/// The weighed sum of `p`, the straight samples at a `Corners`, premultiplied.
+fn mixed(p: [[f32; 4]], weight: [f32; 4]) -> [f32; 4] {
+    let a = doctored.filter_kernels.premultiplied(p[0])
+    let b = doctored.filter_kernels.premultiplied(p[1])
+    let c = doctored.filter_kernels.premultiplied(p[2])
+    let d = doctored.filter_kernels.premultiplied(p[3])
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..4 {
+        out[k] = a[k] * weight[0] + b[k] * weight[1] + c[k] * weight[2] + d[k] * weight[3]
+    }
+    out
+}
+
+/// `nearest` with a binary64 position.
+fn nearest_exact(w: u64, h: u64, qx: f64, qy: f64) -> u64 {
+    let x = std.num.clamp(qx.floor().to_i64(), 0, w.to_i64() - 1)
+    let y = std.num.clamp(qy.floor().to_i64(), 0, h.to_i64() - 1)
+    y.to_u64() * w + x.to_u64()
+}
+
+/// `Corners` in binary64.
+@derive(Copy)
+pub struct ExactCorners {
+    pub at: [u64; 4]
+    pub weight: [f64; 4]
+}
+
+/// `corners` with binary64 positions and weights: what a 32-bit float layer
+/// samples with. The tent is the same; only the
+/// arithmetic is wider, for two reasons a 0…1 picture never shows.
+///
+/// - An f32 position 4096 px from the origin is rounded by up to 2^-12 px,
+///   and the tent turns a position error straight into a weight on the
+///   neighbouring pixel. Beside a highlight of 5000 that weight is worth 1.2,
+///   twelve times a 0.1 surround. Measured 4150 px out
+///   (`tests/float_filters_highlight.rs`, 2026-10-12, the bound being 2 % of
+///   the f64 reference at every pixel): Spin Good missed at 21.3 % beside one
+///   5000 pixel and 8.8 % beside a 5000 disc with f32 positions, and Motion
+///   Blur stood at 0.30 %.
+/// - Four f32 weights do not sum to exactly 1, so the mean of an OPAQUE
+///   picture came out at alpha 0.99999994 in places. A 16-bit code rounds
+///   that to opaque; a float layer would store it, and an opaque layer would
+///   stop being one. In binary64 the sum is 1 to within 1e-15, which the f32
+///   the plane stores rounds to exactly 1.
+pub fn corners_exact(w: u64, h: u64, qx: f64, qy: f64) -> ExactCorners {
+    let sx = qx - 0.5
+    let sy = qy - 0.5
+    let left = sx.floor()
+    let top = sy.floor()
+    let fx = sx - left
+    let fy = sy - top
+    let x0 = left.to_i64()
+    let y0 = top.to_i64()
+    let xa = std.num.clamp(x0, 0, w.to_i64() - 1).to_u64()
+    let xb = std.num.clamp(x0.wrapping_add(1), 0, w.to_i64() - 1).to_u64()
+    let ya = std.num.clamp(y0, 0, h.to_i64() - 1).to_u64() * w
+    let yb = std.num.clamp(y0.wrapping_add(1), 0, h.to_i64() - 1).to_u64() * w
+    ExactCorners {
+        at: [ya + xa, ya + xb, yb + xa, yb + xb],
+        weight: [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy],
+    }
+}
+
+/// `mixed` in binary64: the premultiplication alone is f32.
+pub fn mixed_exact(p: [[f32; 4]], weight: [f64; 4]) -> [f64; 4] {
+    let a = premultiplied_exact(p[0])
+    let b = premultiplied_exact(p[1])
+    let c = premultiplied_exact(p[2])
+    let d = premultiplied_exact(p[3])
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..4 {
+        out[k] = a[k] * weight[0] + b[k] * weight[1] + c[k] * weight[2] + d[k] * weight[3]
+    }
+    out
+}
+
+fn premultiplied_exact(p: [f32; 4]) -> [f64; 4] {
+    doctored.sampling_gaussian.widen(doctored.filter_kernels.premultiplied(p))
+}
+
+/// The samples of one pixel's path: laid down one at a time, then read together. A float layer's are
+/// placed and weighed in binary64 (`exact`).
+pub struct Path {
+    w: u64
+    h: u64
+    interpolate: bool
+    exact: bool
+    at: Vec<u64>
+    weights: Vec<[f32; 4]>
+    exact_weights: Vec<[f64; 4]>
+    samples: Vec<[f32; 4]>
+}
+
+pub fn Path.over(
+    w: u64,
+    h: u64,
+    interpolate: bool,
+    range: doctored.filter_kernels.SampleRange,
+) -> Path {
+    let exact = range.is_extended()
+    Path { w, h, interpolate, exact, at: [], weights: [], exact_weights: [], samples: [] }
+}
+
+pub fn Path.clear(mut path: Path) {
+    path.at.clear()
+    path.weights.clear()
+    path.exact_weights.clear()
+}
+
+pub fn Path.lay(mut path: Path, x: f64, y: f64) {
+    if !path.interpolate {
+        path.at.push(if path.exact {
+            nearest_exact(path.w, path.h, x, y)
+        } else {
+            nearest(path.w, path.h, x.to_f32(), y.to_f32())
+        })
+    } else if path.exact {
+        let four = corners_exact(path.w, path.h, x, y)
+        for i in four.at { path.at.push(i) }
+        path.exact_weights.push(four.weight)
+    } else {
+        let four = corners(path.w, path.h, x.to_f32(), y.to_f32())
+        for i in four.at { path.at.push(i) }
+        path.weights.push(four.weight)
+    }
+}
+
+/// The equal-weight mean of the `count` samples laid, transparent black below `alpha_floor` of
+/// alpha.
+pub fn Path.mean(
+    mut path: Path,
+    count: u64,
+    alpha_floor: f64,
+    read: ([u64], mut [[f32; 4]]) -> () fails E,
+) -> [f32; 4] fails E {
+    let reads = path.at.len()
+    while path.samples.len() < reads { path.samples.push([0.0, 0.0, 0.0, 0.0]) }
+    read(path.at, mut path.samples.items.slice_mut(0, reads))?
+    let acc: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..count {
+        let p = if !path.interpolate {
+            premultiplied_exact(path.samples[k])
+        } else if path.exact {
+            mixed_exact(path.samples[4 * k..4 * k + 4], path.exact_weights[k])
+        } else {
+            doctored.sampling_gaussian.widen(
+                mixed(path.samples[4 * k..4 * k + 4], path.weights[k]),
+            )
+        }
+        for c in 0..4 { acc[c] += p[c] }
+    }
+    for c in 0..4 { acc[c] = acc[c] / count.to_f64() }
+    if acc[3] < alpha_floor { return [0.0, 0.0, 0.0, 0.0] }
+    doctored.sampling_gaussian.narrow(acc)
+}
+
+/// The path's linear map for parameter `t`: `(a, b)` with the sample at
+/// `c + (a·dx − b·dy, b·dx + a·dy)` — a rotation by `Θ(t − ½)` for Spin, a
+/// scale by `1 + Z(t − ½)` for Zoom.
+fn path_step(method: RadialMethod, per_radius: f64, t: f64) -> [f64; 2]
+    needs { doctored.libm.Libm }
+{
+    match method {
+        .Spin => {
+            let turn = doctored.libm.Libm.sin_cos(per_radius * (t - 0.5))
+            [turn.cos, turn.sin]
+        }
+        .Zoom => [1.0 + per_radius * (t - 0.5), 0.0],
+    }
+}
+
+/// What a Radial Blur is asked for.
+@derive(Copy)
+pub struct Radial {
+    pub amount: u32
+    pub method: RadialMethod
+    pub quality: RadialQuality
+    /// The centre as fractions of the frame.
+    pub center: [f64; 2]
+    /// x, y, width and height, inside the plane.
+    pub frame: [u32; 4]
+}
+
+/// The plane: inside the frame, the premultiplied mean along the path (below
+/// `range.alpha_floor()` of alpha it is transparent black, `ops_spatial::box_plane`'s
+/// floor: half a 16-bit code at 8 and 16 bits, 2^-24 in a float layer);
+/// outside it, the premultiplied source. `ops_spatial`'s Box Blur combine
+/// turns either back to straight samples. A float layer places
+/// and weighs each sample in binary64 (`corners_exact`); 8 and 16 bits keep
+/// `corners`.
+pub fn radial_plane(
+    w: u64,
+    h: u64,
+    ask: Radial,
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let f = ask.frame
+    let left = f[0].to_u64()
+    let right = (f[0] + f[2]).to_u64()
+    let top = f[1].to_u64()
+    let bottom = (f[1] + f[3]).to_u64()
+    let terms = quality_terms(ask.quality)
+    let per_radius = length_per_radius(ask.amount, ask.method)
+    let cx = f[0].to_f64() + ask.center[0] * f[2].to_f64()
+    let cy = f[1].to_f64() + ask.center[1] * f[3].to_f64()
+    let unit = (1u64 << 53).to_f64()
+    // Good and Best place sample k of N at t = k/(N−1) for every pixel, so
+    // each N's steps are computed once: row N holds N steps from N(N−1)/2.
+    let steps: Vec<[f64; 2]> = []
+    if terms.interpolate {
+        for n in 1..=terms.cap + 1 {
+            for k in 0..n {
+                let t: f64 = if n == 1 { 0.5 } else { k.to_f64() / (n - 1).to_f64() }
+                steps.push(path_step(ask.method, per_radius, t))
+            }
+        }
+    }
+    let path = Path.over(w, h, terms.interpolate, range)
+    let one: Vec<[f32; 4]> = Vec.filled(1, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            if y < top || y >= bottom || x < left || x >= right {
+                let here: [u64; 1] = [i]
+                read(here, mut one)?
+                out[i] = doctored.filter_kernels.premultiplied(one[0])
+                continue
+            }
+            let dx = x.to_f64() + 0.5 - cx
+            let dy = y.to_f64() + 0.5 - cy
+            let length = doctored.libm.Libm.hypot(dx, dy) * per_radius
+            let count = sample_count(length, terms.density, terms.cap)
+            path.clear()
+            for k in 0..count {
+                let s = if terms.interpolate {
+                    steps[count * (count - 1) / 2 + k]
+                } else {
+                    let jitter = doctored.rng.SplitMix64.at(RADIAL_DRAFT_SEED, x, y, k)
+                    let drawn = (jitter.next_u64() >> 11).to_f64() / unit
+                    path_step(ask.method, per_radius, (k.to_f64() + drawn) / count.to_f64())
+                }
+                path.lay(cx + s[0] * dx - s[1] * dy, cy + s[1] * dx + s[0] * dy)
+            }
+            out[i] = path.mean(count, range.alpha_floor(), read)?
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_radial.rs`. `ask` is the amount, the method (0 Spin, 1 Zoom), the quality
+// (0 Draft, 1 Good, 2 Best) and the frame. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+fn method_from(code: u32) -> RadialMethod {
+    assert code < 2
+    if code == 0 { .Spin } else { .Zoom }
+}
+
+fn quality_from(code: u32) -> RadialQuality {
+    assert code < 3
+    if code == 0 { .Draft } else if code == 1 { .Good } else { .Best }
+}
+
+@export("drb_radial_work")
+pub fn export_work(ask: [u32], per_sample: u64, most: u64, mut out: u64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let frame: [u32; 4] = [ask[3], ask[4], ask[5], ask[6]]
+    out = work(frame, ask[0], method_from(ask[1]), quality_from(ask[2]), per_sample, most)
+    1
+}
+
+@export("drb_radial_plane")
+pub fn export_plane(
+    w: u64,
+    h: u64,
+    ask: [u32],
+    center: [f64],
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let radial = Radial {
+        amount: ask[0],
+        method: method_from(ask[1]),
+        quality: quality_from(ask[2]),
+        center: [center[0], center[1]],
+        frame: [ask[3], ask[4], ask[5], ask[6]],
+    }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        radial_plane(w, h, radial, range[0], mut out, host, { at, mut samples =>
+            doctored.source.pixels_at(context, at, mut samples)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Where a binary64 read at `(qx, qy)` looks: `at` and `weight` of the four pixels, or without
+/// `interpolate` the first of `at` alone.
+@export("drb_sample_corners")
+pub fn export_corners(
+    w: u64,
+    h: u64,
+    qx: f64,
+    qy: f64,
+    interpolate: bool,
+    mut at: [u64],
+    mut weight: [f64],
+) -> i32 {
+    if !interpolate {
+        at[0] = nearest_exact(w, h, qx, qy)
+        return 1
+    }
+    let four = corners_exact(w, h, qx, qy)
+    for k in 0..4 {
+        at[k] = four.at[k]
+        weight[k] = four.weight[k]
+    }
+    1
+}
+
+/// The read itself from the straight samples there: four of them, or the one of a nearest read.
+@export("drb_sample_mixed")
+pub fn export_mixed(p: [[f32; 4]], weight: [f64], mut out: [f64]) -> i32 {
+    let q = if p.len() == 1 {
+        premultiplied_exact(p[0])
+    } else {
+        mixed_exact(p, [weight[0], weight[1], weight[2], weight[3]])
+    }
+    for c in 0..4 { out[c] = q[c] }
+    1
+}

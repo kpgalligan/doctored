@@ -82,6 +82,8 @@ incremental = true
 
 # The suites: one binary per family of test files.
 [[test]]
+name = "suite_blood"
+[[test]]
 name = "suite_color_formats"
 [[test]]
 name = "suite_document"

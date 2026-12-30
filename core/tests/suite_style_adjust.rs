@@ -64,6 +64,7 @@ mod icc_lut_builders;
 mod identify_578;
 #[path = "common/identity.rs"]
 mod identity;
+#[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
 #[path = "common/lab_blend_replaced_oracle.rs"]

@@ -304,7 +304,7 @@ impl SelectedTransform {
             &map,
             self.sampler,
             |i| samples[i],
-            |acc, pixel, weight| {
+            |acc: &mut [f32; 4], pixel: [f32; 4], weight: f32| {
                 for k in 0..4 {
                     acc[k] += weight * pixel[k];
                 }

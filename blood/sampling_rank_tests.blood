@@ -1,0 +1,22 @@
+namespace doctored.sampling_rank
+
+test "a disc is symmetric and always odd" {
+    for r in 0..12 {
+        let offsets = disc_offsets(r.to_f64() + 0.5)
+        assert offsets.len() % 2 == 1
+        let last = offsets.len() - 1
+        for i in 0..=last {
+            assert offsets[i][0] == -offsets[last - i][0] && offsets[i][1] == -offsets[last - i][1]
+        }
+    }
+}
+
+test "every place of a list is what sorting puts there" {
+    let list: Vec<i32> = [5, -3, 5, 5, 0, 9, -3, 2, 2, 2, -8, 7, 5]
+    let sorted = list.clone()
+    sorted.sort()
+    for n in 0..list.len() {
+        let keys = list.clone()
+        assert select_nth(mut keys, n) == sorted[n]
+    }
+}

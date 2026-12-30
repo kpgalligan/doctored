@@ -1,5 +1,5 @@
-// The Gaussian's taps, ported from `core/src/sampling_gaussian.rs`, whose module doc has the filters
-// that read them. The passes themselves are Rust.
+// The FIR Gaussian and its taps, ported from `core/src/sampling_gaussian.rs`, whose module doc has the
+// filters that read them, and which decides between this and `sampling_gaussian_fast`.
 namespace doctored.sampling_gaussian
 
 /// The share of the sampled Gaussian's weight a float layer's FIR may drop,
@@ -54,6 +54,90 @@ pub fn taps(sigma: f64) -> Vec<f64> needs { doctored.libm.Libm } {
     weights
 }
 
+/// Rows `r0..r1` of the premultiplied Gaussian with these `2·half + 1` taps over the `w` × `h` plane
+/// `read` gives. It is only asked for rows within `half` of the band, clamped
+/// to [0, h). Progress is reported 0..1 over the band's rows. `ring` holds
+/// min(taps, h) horizontal rows, filled from the window's
+/// first row, so each output sums the same horizontal rows in the same tap
+/// order as the whole plane.
+pub fn fir_band(
+    w: u64,
+    h: u64,
+    r0: u64,
+    r1: u64,
+    weights: [f64],
+    mut ring: [[f32; 4]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let half = weights.len().to_i64() / 2
+    let right = w.to_i64() - 1
+    let bottom = h.to_i64() - 1
+    let slots = std.num.min(weights.len(), h)
+    let line: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    // A ring of min(taps, h) horizontal rows: output row y reads rows
+    // clamp(y − half ..= y + half), which all lie in the last `taps` rows
+    // computed. Each row is computed once per call, in one tap order, so
+    // the output is bit-identical to a whole horizontal plane's. A
+    // band starts the ring at its first window row.
+    let next = std.num.max(r0.to_i64() - half, 0).to_u64()
+    for y in r0..r1 {
+        let need = std.num.min(y.to_i64() + half, bottom).to_u64()
+        while next <= need {
+            job.check()?
+            read(next * w, mut line)?
+            let slot = (next % slots) * w
+            for x in 0..w {
+                job.every(x)?
+                let acc: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+                for j in 0..weights.len() {
+                    let sx = std.num.clamp(x.to_i64() + j.to_i64() - half, 0, right).to_u64()
+                    let pixel = line[sx]
+                    for c in 0..4 { acc[c] += weights[j] * pixel[c].to_f64() }
+                }
+                ring[slot + x] = narrow(acc)
+            }
+            next += 1
+        }
+        job.check()?
+        for x in 0..w {
+            job.every(x)?
+            let acc: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+            for j in 0..weights.len() {
+                let sy = std.num.clamp(y.to_i64() + j.to_i64() - half, 0, bottom).to_u64()
+                let sample = ring[(sy % slots) * w + x]
+                for c in 0..4 { acc[c] += weights[j] * sample[c].to_f64() }
+            }
+            out[(y - r0) * w + x] = narrow(acc)
+        }
+        job.report((y + 1 - r0).to_f64() / (r1 - r0).to_f64(), 6)?
+    }
+}
+
+/// Four binary64 sums as stored.
+@inline(always)
+pub fn narrow(v: [f64; 4]) -> [f32; 4] { [v[0].to_f32(), v[1].to_f32(), v[2].to_f32(), v[3].to_f32()] }
+
+/// Four stored values in binary64.
+@inline(always)
+pub fn widen(v: [f32; 4]) -> [f64; 4] { [v[0].to_f64(), v[1].to_f64(), v[2].to_f64(), v[3].to_f64()] }
+
+/// σ 0: rows `r0..r1` as `read` gives them, polling at each pixel's absolute index.
+pub fn copy_band(
+    w: u64,
+    r0: u64,
+    r1: u64,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    for y in r0..r1 {
+        job.every_run(y * w, w)?
+        read(y * w, mut out[(y - r0) * w..(y - r0 + 1) * w])?
+    }
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/sampling_gaussian.rs`. Each answers 1; a trap answers 0.
 
@@ -71,4 +155,37 @@ pub fn export_taps(sigma: f64, half: i64, mut weights: [f64]) -> i32
 {
     taps_of(sigma, half, mut weights)
     1
+}
+
+/// `frame` is the plane's width and height and the band's two rows. No `weights` is σ 0.
+@export("drb_gaussian_band")
+pub fn export_band(
+    frame: [u64],
+    weights: [f64],
+    mut ring: [[f32; 4]],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if weights.len() == 0 {
+            copy_band(frame[0], frame[2], frame[3], mut out, host, { start, mut row =>
+                doctored.source.pixels(context, start, mut row)?
+            })?
+        } else {
+            fir_band(
+                frame[0],
+                frame[1],
+                frame[2],
+                frame[3],
+                weights,
+                mut ring,
+                mut out,
+                host,
+                { start, mut row => doctored.source.pixels(context, start, mut row)? },
+            )?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

@@ -453,7 +453,7 @@ fn stroke(random: &mut Random, round: usize, cancel: u64) -> u64 {
     );
 
     let job = Job::refusing(cancel);
-    let context = JobContext(&job);
+    let context = JobContext::new(&job);
     let placed = textured.then_some((&reference, origin));
     let live_stroke = live::Stroke {
         dimensions: size,
@@ -537,7 +537,7 @@ fn the_reference_stroke_equals_the_product() {
         let (got, want, text) = request(&mut random, false);
         let list = dabs(&mut random, (60, 50), 5);
         let job = Job::default();
-        let expected = want.rasterize_textured((60, 50), &list, None, None, JobContext(&job));
+        let expected = want.rasterize_textured((60, 50), &list, None, None, JobContext::new(&job));
         let answer = got.reference_rasterize((60, 50), &list);
         assert_eq!(answer, expected, "{text} {list:?}");
     }
