@@ -1,5 +1,5 @@
-// The toe of Color Balance and Levels, ported from `core/src/adjust_color_balance.rs`, whose module
-// doc gives its form and constants ("Why the toe, and why x0"). The rest of that module is Rust.
+// Color Balance, and the toe it shares with Levels, ported from `core/src/adjust_color_balance.rs`,
+// whose module doc gives the form, the toe's constants and the 32-bit end slopes.
 namespace doctored.adjust_color_balance
 
 /// The cubic Hermite below x0: its end, start slope, end value and end
@@ -34,6 +34,176 @@ pub fn Toe.value(toe: Toe, y: f64) -> Option<f64> {
     .Some((u * u * u - 2.0 * u * u + u) * toe.x0 * toe.s0
         + (-2.0 * u * u * u + 3.0 * u * u) * toe.p1
         + (u * u * u - u * u) * toe.x0 * toe.m1)
+}
+
+/// One stage table's resolution and the 15-bit scale its entries round to.
+const STAGES: i64 = 4096
+const SCALE: f64 = 32768.0
+
+/// A parsed `color_balance` op: its whole units `[S, M, H][R, G, B]` and
+/// the three channel curves derived from them and Preserve Luminosity. The Rust core holds these.
+@repr(C)
+pub struct ColorBalance {
+    curves: [ChannelCurve; 3]
+    units: [[i32; 3]; 3]
+}
+
+/// One channel's Levels curve (module doc), its toe read only when `has_toe` is 1.
+@repr(C)
+struct ChannelCurve {
+    black: f64
+    white: f64
+    gamma: f64
+    slope_hi: f64
+    slope_lo: f64
+    toe: Toe
+    has_toe: u64
+}
+
+/// Whole Photoshop units of one amount: `psd_adjustment::hundredths`' own
+/// rounding (the master; half away from zero), on the same unnarrowed f64.
+fn whole_units(amount: f64) -> i32 { (amount * 100.0).round().to_i32() }
+
+/// `floor(n/d + ½)` for d > 0, exactly.
+pub fn round_ratio(n: i64, d: i64) -> i64 {
+    let top = 2 * n + d
+    let q = top / (2 * d)
+    if top % (2 * d) < 0 { q - 1 } else { q }
+}
+
+/// `(b, w, t)` per channel under the decided members (module doc).
+fn channel_params(units: [[i32; 3]; 3], preserve: bool) -> [(i32, i32, f64); 3] {
+    let s = units[0]
+    let m = units[1]
+    let h = units[2]
+    let out: [(i32, i32, f64); 3] = [(0, 0, 0.0), (0, 0, 0.0), (0, 0, 0.0)]
+    if !preserve {
+        for c in 0..3 {
+            let t = m[c] + (s[c] + h[c]) / 2
+            out[c] = (std.num.max(-s[c], 0), 255 - std.num.max(h[c], 0), t.to_f64())
+        }
+        return out
+    }
+    let top = std.num.max(std.num.max(s[0], s[1]), s[2])
+    let bottom = std.num.min(std.num.min(h[0], h[1]), h[2])
+    let mid = std.num.max(std.num.max(m[0], m[1]), m[2])
+        + std.num.min(std.num.min(m[0], m[1]), m[2])
+    for c in 0..3 { out[c] = (top - s[c], 255 - (h[c] - bottom), (m[c] - mid / 2).to_f64()) }
+    out
+}
+
+fn ChannelCurve.new(black: i32, white: i32, t: f64) -> ChannelCurve needs { doctored.libm.Libm } {
+    let gamma = (100.0 * doctored.libm.Libm.exp2(t / 100.0) + 0.5).floor() / 100.0
+    let toe = Toe.new(gamma)
+    let curve = ChannelCurve {
+        black: black.to_f64(),
+        white: white.to_f64(),
+        gamma,
+        slope_hi: 0.0,
+        slope_lo: 0.0,
+        toe: toe ?? Toe { x0: 0.0, s0: 0.0, p1: 0.0, m1: 0.0 },
+        has_toe: if toe.is_some() { 1 } else { 0 },
+    }
+    let (hi, lo) = curve.stage_slopes()
+    curve.slope_hi = hi
+    curve.slope_lo = lo
+    curve
+}
+
+/// The end slopes `(hi, lo)` of the stage tables (module doc).
+fn ChannelCurve.stage_slopes(curve: ChannelCurve) -> (f64, f64) needs { doctored.libm.Libm } {
+    let black = curve.black.to_i64()
+    let span = std.num.max(curve.white.to_i64() - black, 1)
+    if curve.gamma == 1.0 {
+        // f(1) = 1 and f(0) = 0 always; an end is sloped exactly when
+        // its point is at the rail (w = 255 above, b = 0 below).
+        let sloped = round_ratio(2040, span).to_f64() / 8.0
+        return (
+            if curve.white == 255.0 { sloped } else { 0.0 },
+            if black == 0 { sloped } else { 0.0 },
+        )
+    }
+    let hi = (curve.level(STAGES) - curve.level(stage(STAGES - 1, black, span))) / 8.0
+    let lo = (curve.level(stage(1, black, span)) - curve.level(stage(0, black, span))) / 8.0
+    (hi, lo)
+}
+
+/// rnd(4096·y(k/4096)) clamped, y = (255·k/4096 − b)/(w − b).
+fn stage(k: i64, black: i64, span: i64) -> i64 {
+    std.num.clamp(round_ratio(255 * k - STAGES * black, span), 0, STAGES)
+}
+
+fn ChannelCurve.level(curve: ChannelCurve, l: i64) -> f64 needs { doctored.libm.Libm } {
+    (SCALE * curve.g(l.to_f64() / STAGES.to_f64()) + 0.5).floor()
+}
+
+/// The in-range curve on y in [0, 1].
+fn ChannelCurve.g(curve: ChannelCurve, y: f64) -> f64 needs { doctored.libm.Libm } {
+    if curve.has_toe == 1 {
+        if curve.toe.value(y) is .Some(v) { return v }
+    }
+    doctored.libm.Libm.pow(y, 1.0 / curve.gamma)
+}
+
+/// f(x) for x in [0, 1].
+fn ChannelCurve.value(curve: ChannelCurve, x: f64) -> f64 needs { doctored.libm.Libm } {
+    let span = doctored.float.max64(curve.white - curve.black, 1.0)
+    curve.g(std.f64.clamp((x - curve.black / 255.0) * 255.0 / span, 0.0, 1.0))
+}
+
+/// f(x) for any x: the curve in range, the stage slopes outside.
+fn ChannelCurve.value_float(curve: ChannelCurve, x: f64) -> f64 needs { doctored.libm.Libm } {
+    if x > 1.0 {
+        1.0 + (x - 1.0) * curve.slope_hi
+    } else if x < 0.0 {
+        // A flat end stores +0, never `x·0 = −0`.
+        let v = x * curve.slope_lo
+        if v == 0.0 { 0.0 } else { v }
+    } else {
+        curve.value(x)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_color_balance.rs`. Each answers 1; a trap answers 0.
+
+/// The op of nine amounts (shadows, midtones, highlights, each R, G, B).
+@export("drb_color_balance_new")
+pub fn export_new(amounts: [f64], preserve: bool, mut op: [ColorBalance]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for tone in 0..3 {
+        for c in 0..3 { op[0].units[tone][c] = whole_units(amounts[tone * 3 + c]) }
+    }
+    let params = channel_params(op[0].units, preserve)
+    for c in 0..3 {
+        let (black, white, t) = params[c]
+        op[0].curves[c] = move ChannelCurve.new(black, white, t)
+    }
+    1
+}
+
+/// One straight RGB triple. At 8/16 bits each channel is clamped to [0, 1]
+/// and through its curve; with `float`, one stored triple at 32 bits, any sign or magnitude.
+@export("drb_color_balance_apply")
+pub fn export_apply(op: [ColorBalance], float: bool, mut rgb: [f32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for c in 0..3 {
+        let x = rgb[c].to_f64()
+        rgb[c] = if float {
+            op[0].curves[c].value_float(x).to_f32()
+        } else {
+            op[0].curves[c].value(std.f64.clamp(x, 0.0, 1.0)).to_f32()
+        }
+    }
+    1
+}
+
+@export("drb_round_ratio")
+pub fn export_round_ratio(n: i64, d: i64, mut out: i64) -> i32 {
+    out = round_ratio(n, d)
+    1
 }
 
 /// `Toe.new` for the Rust core: `found` says whether `toe[0]` was written.

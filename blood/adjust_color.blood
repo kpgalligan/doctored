@@ -1,0 +1,112 @@
+// The Vibrance adjustment, ported from `core/src/adjust_color.rs`, whose module doc gives both
+// stages and what each was measured by.
+namespace doctored.adjust_color
+
+/// The Saturation slider's anchor weights: ROMM RGB's Y row (Photoshop's,
+/// fitted on take3 VB-sat with the weights free: (0.287997, 0.712007,
+/// -0.000004)), applied to the document's own linear values.
+const S_ANCHOR: [f64; 3] = [0.288040, 0.711874, 0.000086]
+
+/// A parsed `vibrance` op: the chroma-weighted gain and the flat
+/// saturation slider that rides with it in the same dialog, as fractions
+/// (Photoshop's units / 100). The Rust core holds these.
+@repr(C) @derive(Copy)
+pub struct Vibrance {
+    vibrance: f32
+    saturation: f32
+}
+
+fn Vibrance.is_identity(op: Vibrance) -> bool { op.vibrance == 0.0 && op.saturation == 0.0 }
+
+fn decoded(rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    [
+        doctored.adjust_math.srgb_to_linear(rgb[0]),
+        doctored.adjust_math.srgb_to_linear(rgb[1]),
+        doctored.adjust_math.srgb_to_linear(rgb[2]),
+    ]
+}
+
+fn encoded(rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    [
+        doctored.adjust_math.linear_to_srgb(rgb[0]),
+        doctored.adjust_math.linear_to_srgb(rgb[1]),
+        doctored.adjust_math.linear_to_srgb(rgb[2]),
+    ]
+}
+
+/// The unbound form: one ENCODED triple in [0, 1] decoded through the sRGB
+/// curve, both stages, encoded back. Identity returns `rgb` bit for bit.
+pub fn Vibrance.apply(op: Vibrance, rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    if op.is_identity() { return rgb }
+    let linear = op.vibrance_linear(decoded(rgb))
+    encoded(op.saturation_linear(linear))
+}
+
+/// The Vibrance stage alone through the sRGB curve, on one ENCODED triple:
+/// the Sponge's target on a CMYK record's `L` pass and through a float
+/// document's display encoding. At 0 it returns `given` bit for bit.
+pub fn Vibrance.vibrance_srgb(op: Vibrance, given: [f32; 3]) -> [f32; 3]
+    needs { doctored.libm.Libm }
+{
+    if op.vibrance == 0.0 { return given }
+    encoded(op.vibrance_linear(decoded(given)))
+}
+
+/// The Vibrance stage (module doc) on the caller's LINEAR decode of a
+/// pixel; returns linear light. At 0 it returns `linear` bit for bit.
+pub fn Vibrance.vibrance_linear(op: Vibrance, linear: [f32; 3]) -> [f32; 3] {
+    if op.vibrance == 0.0 { return linear }
+    let l: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 { l[c] = std.f64.clamp(linear[c].to_f64(), 0.0, 1.0) }
+    let hi = doctored.float.max64(doctored.float.max64(l[0], l[1]), l[2])
+    let lo = doctored.float.min64(doctored.float.min64(l[0], l[1]), l[2])
+    let chroma = if hi > 0.0 { std.f64.clamp((hi - lo) / hi, 0.0, 1.0) } else { 0.0 }
+    // Only the skin term of a positive slider reads the hue.
+    let hue: Option<f64> = if op.vibrance > 0.0 && hi > lo {
+        let narrowed: [f32; 3] = [l[0].to_f32(), l[1].to_f32(), l[2].to_f32()]
+        .Some(doctored.adjust_math.rgb_to_hsl(narrowed)[0].to_f64())
+    } else {
+        .None
+    }
+    let (gain, share) = doctored.vibrance_law.gain_and_anchor(op.vibrance.to_f64(), chroma, hi, hue)
+    pull(l, share * hi, gain)
+}
+
+/// The Saturation stage (module doc) on the caller's LINEAR decode of a
+/// pixel; returns linear light. At 0 it returns `linear` bit for bit.
+pub fn Vibrance.saturation_linear(op: Vibrance, linear: [f32; 3]) -> [f32; 3] {
+    if op.saturation == 0.0 { return linear }
+    let l: [f64; 3] = [linear[0].to_f64(), linear[1].to_f64(), linear[2].to_f64()]
+    // Rust's float `sum` starts from −0.
+    let anchor: f64 = -0.0
+    for c in 0..3 { anchor += S_ANCHOR[c] * l[c] }
+    pull(l, anchor, doctored.float.max64(1.0 + op.saturation.to_f64(), 0.0))
+}
+
+/// One stage's pull: `clamp01(anchor + (c − anchor)·k)` per component, narrowed.
+fn pull(rgb: [f64; 3], anchor: f64, k: f64) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 { out[c] = std.f64.clamp(anchor + (rgb[c] - anchor) * k, 0.0, 1.0).to_f32() }
+    out
+}
+
+/// For `core/src/adjust_color.rs`. `stage`: 0 `apply`, 1 `vibrance_srgb`, 2 `vibrance_linear`,
+/// 3 `saturation_linear`. Answers 1; a trap answers 0.
+@export("drb_vibrance")
+pub fn export_vibrance(op: [Vibrance], stage: i32, rgb: [f32], mut out: [f32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let given = doctored.adjust_math.triple(rgb)
+    assert stage >= 0 && stage <= 3
+    let moved = if stage == 0 {
+        op[0].apply(given)
+    } else if stage == 1 {
+        op[0].vibrance_srgb(given)
+    } else if stage == 2 {
+        op[0].vibrance_linear(given)
+    } else {
+        op[0].saturation_linear(given)
+    }
+    doctored.adjust_math.put(moved, mut out)
+    1
+}

@@ -1,8 +1,26 @@
 //! The layer-style and adjustment test files as one binary: `style`, `style_*`, `blend_if_*`, `adjust_*`, `adjustment_*`, `calibrated_*`, `evaluation_*`, `scoped_*`, the two native adjustment files, and `blood_*` (each ported kernel against its oracle).
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/adjust_bw8_oracle.rs"]
+mod adjust_bw8_oracle;
+#[path = "common/adjust_color_balance_oracle.rs"]
+mod adjust_color_balance_oracle;
+#[path = "common/adjust_color_oracle.rs"]
+mod adjust_color_oracle;
+#[path = "common/adjust_hue_saturation_oracle.rs"]
+mod adjust_hue_saturation_oracle;
 #[path = "common/adjust_levels_oracle.rs"]
 mod adjust_levels_oracle;
+#[path = "common/adjust_math_oracle.rs"]
+mod adjust_math_oracle;
+#[path = "common/adjust_mix_oracle.rs"]
+mod adjust_mix_oracle;
+#[path = "common/adjust_replace_color_oracle.rs"]
+mod adjust_replace_color_oracle;
+#[path = "common/adjust_tone_oracle.rs"]
+mod adjust_tone_oracle;
+#[path = "common/adjust_white_balance_oracle.rs"]
+mod adjust_white_balance_oracle;
 #[path = "common/blend_fill_oracle.rs"]
 mod blend_fill_oracle;
 #[path = "common/blend_float_oracle.rs"]
@@ -38,6 +56,8 @@ mod identity;
 mod lab_blend_replaced_oracle;
 #[path = "common/linear_oracle.rs"]
 mod linear_oracle;
+#[path = "common/oklab_oracle.rs"]
+mod oklab_oracle;
 #[path = "common/opacity_byte_oracle.rs"]
 mod opacity_byte_oracle;
 #[path = "common/poisson_oracle.rs"]
@@ -48,6 +68,8 @@ mod psd_descriptor_fixture;
 mod random_bits;
 #[path = "common/spot_overprint_oracle.rs"]
 mod spot_overprint_oracle;
+#[path = "common/vibrance_law_oracle.rs"]
+mod vibrance_law_oracle;
 #[path = "common/vibrance_reference.rs"]
 mod vibrance_reference;
 
@@ -99,6 +121,8 @@ mod adjustment_tests;
 mod blend_if_gray_parity;
 #[path = "blend_if_multichannel.rs"]
 mod blend_if_multichannel;
+#[path = "blood_adjust.rs"]
+mod blood_adjust;
 #[path = "blood_blend.rs"]
 mod blood_blend;
 #[path = "blood_composite.rs"]

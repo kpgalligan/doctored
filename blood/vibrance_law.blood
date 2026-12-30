@@ -1,53 +1,50 @@
-//! The Vibrance slider's law (#2), the numbers `adjust_color`'s Vibrance
-//! stage runs on: the gain `K` and anchor share `A/M`, fitted to Photoshop
-//! 26.10.0, as tables over a pixel's linear chroma and maximum. A kernel
-//! module: plain numbers and free functions, no profile and no document.
-//!
-//! The stage moves each LINEAR component `c` of a pixel with maximum `M`,
-//! minimum `m` and chroma `S = (M − m)/M` to `clamp01(A + (c − A)·K)`, `A =
-//! M·(A/M)`: one anchor and one gain for the three components, so the pixel's
-//! hexcone hue in linear light is held, as the takes measured Photoshop
-//! holding it (`adjust_color`'s module doc). `K` and `A/M` are member V3t-P of
-//! `scripts/photoshop-probe/adjust_arith_578_take.py` (receipt
-//! `adjust-arith-578/take1`; its docstring fixes the family, the fit and the
-//! judge), copied from the runner's `adjust_arith_578_fitted.json`:
-//!
-//! * per sign of the slider, a table of `K − 1` and of `A/M − 1` on the knots
-//!   `S ∈ {0, 1/8, …, 1}` × `√M ∈ {0, 1/4, …, 1}`, read bilinearly in `S` and
-//!   `√M` (the square root spends the knots where the measured gain changes
-//!   fastest, in the shadows);
-//! * at the slider knots `|v| ∈ {10, 25, 50, 75, 100}` (the slider's units),
-//!   linear in `|v|` between them, the identity (`K = 1`, `A/M = 1`) at 0;
-//! * above 0, both deviations times the skin term `p = 1 − 0.4·max(0, 1 −
-//!   d(h, 5°)/55°)` on the hue `h` of the linear pixel (1 on a grey);
-//! * `K` clamped at 0.
-//!
-//! The `S = 0` row of `A/M` is pinned to the identity, so `A/M → 1` as a pixel
-//! nears grey and a near-grey pixel moves continuously to an exact grey's
-//! identity (`A = M = c`). The tables are least squares on Photoshop's own
-//! per-pixel gain and anchor (v1x takes 1-4), then one minimax pass per knot;
-//! a knot no sample reached stays at the identity, which is why some corners
-//! (`√M = 0`, the darkest column) read as small irregular numbers: they are
-//! weighted by nothing a real pixel there can tell apart.
-
-use crate::adjust_math::hue_distance;
+// The Vibrance slider's law (#2), the numbers `adjust_color`'s Vibrance
+// stage runs on: the gain `K` and anchor share `A/M`, fitted to Photoshop
+// 26.10.0, as tables over a pixel's linear chroma and maximum. A kernel
+// module: plain numbers and free functions, no profile and no document.
+//
+// The stage moves each LINEAR component `c` of a pixel with maximum `M`,
+// minimum `m` and chroma `S = (M − m)/M` to `clamp01(A + (c − A)·K)`, `A =
+// M·(A/M)`: one anchor and one gain for the three components, so the pixel's
+// hexcone hue in linear light is held, as the takes measured Photoshop
+// holding it (`adjust_color`'s module doc). `K` and `A/M` are member V3t-P of
+// `scripts/photoshop-probe/adjust_arith_578_take.py` (receipt
+// `adjust-arith-578/take1`; its docstring fixes the family, the fit and the
+// judge), copied from the runner's `adjust_arith_578_fitted.json`:
+//
+// * per sign of the slider, a table of `K − 1` and of `A/M − 1` on the knots
+//   `S ∈ {0, 1/8, …, 1}` × `√M ∈ {0, 1/4, …, 1}`, read bilinearly in `S` and
+//   `√M` (the square root spends the knots where the measured gain changes
+//   fastest, in the shadows);
+// * at the slider knots `|v| ∈ {10, 25, 50, 75, 100}` (the slider's units),
+//   linear in `|v|` between them, the identity (`K = 1`, `A/M = 1`) at 0;
+// * above 0, both deviations times the skin term `p = 1 − 0.4·max(0, 1 −
+//   d(h, 5°)/55°)` on the hue `h` of the linear pixel (1 on a grey);
+// * `K` clamped at 0.
+//
+// The `S = 0` row of `A/M` is pinned to the identity, so `A/M → 1` as a pixel
+// nears grey and a near-grey pixel moves continuously to an exact grey's
+// identity (`A = M = c`). The tables are least squares on Photoshop's own
+// per-pixel gain and anchor (v1x takes 1-4), then one minimax pass per knot;
+// a knot no sample reached stays at the identity, which is why some corners
+// (`√M = 0`, the darkest column) read as small irregular numbers: they are
+// weighted by nothing a real pixel there can tell apart.
+namespace doctored.vibrance_law
 
 /// The slider knots, in the slider's units.
-const SLIDER_KNOTS: [f64; 5] = [10.0, 25.0, 50.0, 75.0, 100.0];
+const SLIDER_KNOTS: [f64; 5] = [10.0, 25.0, 50.0, 75.0, 100.0]
 /// The chroma knots `k/8` and the √max knots `j/4`, as the last index.
-const CHROMA_STEPS: f64 = 8.0;
-const ROOT_MAX_STEPS: f64 = 4.0;
+const CHROMA_STEPS: f64 = 8.0
+const ROOT_MAX_STEPS: f64 = 4.0
 /// The skin term above 0: its depth, centre and half-width in degrees.
-const SKIN_DEPTH: f64 = 0.4;
-const SKIN_CENTRE: f64 = 5.0;
-const SKIN_HALF_WIDTH: f64 = 55.0;
+const SKIN_DEPTH: f64 = 0.4
+const SKIN_CENTRE: f64 = 5.0
+const SKIN_HALF_WIDTH: f64 = 55.0
 
-/// One sign's table: slider knot × chroma knot × √max knot.
-type Table = [[[f64; 5]; 9]; 5];
+// One sign's table: slider knot × chroma knot × √max knot.
 
 /// `K − 1` below 0 (v-knot, S-knot, √M-knot).
-#[rustfmt::skip]
-const DOWN_K: Table = [
+const DOWN_K: [[[f64; 5]; 9]; 5] = [
     // |v| = 10
     [
         [0.0, 0.0, 0.0, -0.127178, -0.003718],
@@ -108,11 +105,10 @@ const DOWN_K: Table = [
         [-0.910925, -0.503726, -0.489039, -0.447025, -0.389688],
         [-0.512366, -0.304388, -0.252879, -0.256446, -0.248237],
     ],
-];
+]
 
 /// `A/M − 1` below 0; the S = 0 row is pinned to 0.
-#[rustfmt::skip]
-const DOWN_A: Table = [
+const DOWN_A: [[[f64; 5]; 9]; 5] = [
     // |v| = 10
     [
         [0.0, 0.0, 0.0, 0.0, 0.0],
@@ -173,11 +169,10 @@ const DOWN_A: Table = [
         [-0.399524, -0.405361, -0.352295, -0.247832, -0.006289],
         [0.371643, -0.119387, -0.028662, -0.034175, 0.006267],
     ],
-];
+]
 
 /// `K − 1` above 0, before the skin term.
-#[rustfmt::skip]
-const UP_K: Table = [
+const UP_K: [[[f64; 5]; 9]; 5] = [
     // |v| = 10
     [
         [0.0, 0.0425, -0.262778, 0.008747, -0.012717],
@@ -238,11 +233,10 @@ const UP_K: Table = [
         [0.092402, 0.172973, 0.157482, 0.135526, 0.111163],
         [-0.025969, 0.009448, -0.000023, -0.00085, 0.00012],
     ],
-];
+]
 
 /// `A/M − 1` above 0, before the skin term; the S = 0 row is pinned to 0.
-#[rustfmt::skip]
-const UP_A: Table = [
+const UP_A: [[[f64; 5]; 9]; 5] = [
     // |v| = 10
     [
         [0.0, 0.0, 0.0, 0.0, 0.0],
@@ -303,92 +297,78 @@ const UP_A: Table = [
         [-0.26954, -0.301884, -0.259764, -0.207121, -0.058709],
         [-0.000408, -0.497597, -0.321418, -0.221766, -0.003453],
     ],
-];
+]
 
 /// `(K, A/M)` of the slider `vibrance` (a fraction in −1…1) for a linear
 /// pixel of chroma `chroma` = `(M − m)/M` and maximum `max`, both in [0, 1],
 /// whose linear hexcone hue is `hue` in degrees (`None` on a grey). At 0 it is
 /// the identity `(1, 1)`.
-pub(crate) fn gain_and_anchor(
-    vibrance: f64,
-    chroma: f64,
-    max: f64,
-    hue: Option<f64>,
-) -> (f64, f64) {
-    if vibrance == 0.0 {
-        return (1.0, 1.0);
+pub fn gain_and_anchor(vibrance: f64, chroma: f64, max: f64, hue: Option<f64>) -> (f64, f64) {
+    if vibrance == 0.0 { return (1.0, 1.0) }
+    let cell = Cell.of(chroma, max)
+    let k: f64 = 0.0
+    let a: f64 = 0.0
+    for slot in slider_weights(doctored.float.min64(vibrance.abs() * 100.0, 100.0)) {
+        let (knot, weight) = slot
+        if vibrance < 0.0 {
+            k += weight * cell.read(DOWN_K[knot])
+            a += weight * cell.read(DOWN_A[knot])
+        } else {
+            k += weight * cell.read(UP_K[knot])
+            a += weight * cell.read(UP_A[knot])
+        }
     }
-    let (gain, anchor) = if vibrance < 0.0 {
-        (&DOWN_K, &DOWN_A)
-    } else {
-        (&UP_K, &UP_A)
-    };
-    let cell = Cell::of(chroma, max);
-    let mut k = 0.0;
-    let mut a = 0.0;
-    for (knot, weight) in slider_weights((vibrance.abs() * 100.0).min(100.0)) {
-        k += weight * cell.read(&gain[knot]);
-        a += weight * cell.read(&anchor[knot]);
-    }
-    let p = if vibrance > 0.0 { skin(hue) } else { 1.0 };
-    ((1.0 + p * k).max(0.0), 1.0 + p * a)
+    let p = if vibrance > 0.0 { skin(hue) } else { 1.0 }
+    (doctored.float.max64(1.0 + p * k, 0.0), 1.0 + p * a)
 }
 
 /// The slider knots straddling `slider` (the slider's units, 0…100) and their
 /// weights; the identity knot at 0 carries no table, so below the first knot
-/// the second slot carries weight 0. A fixed pair, not a `Vec`: this runs per
-/// pixel.
-fn slider_weights(slider: f64) -> [(usize, f64); 2] {
-    let mut lo = 0.0;
-    for (i, &hi) in SLIDER_KNOTS.iter().enumerate() {
+/// the second slot carries weight 0.
+fn slider_weights(slider: f64) -> [(u64, f64); 2] {
+    let lo: f64 = 0.0
+    for i in 0..5 {
+        let hi = SLIDER_KNOTS[i]
         if slider <= hi {
-            let f = (slider - lo) / (hi - lo);
-            return match i {
-                0 => [(0, f), (0, 0.0)],
-                _ => [(i - 1, 1.0 - f), (i, f)],
-            };
+            let f = (slider - lo) / (hi - lo)
+            return if i == 0 { [(0, f), (0, 0.0)] } else { [(i - 1, 1.0 - f), (i, f)] }
         }
-        lo = hi;
+        lo = hi
     }
-    [(SLIDER_KNOTS.len() - 1, 1.0), (SLIDER_KNOTS.len() - 1, 0.0)]
+    [(4, 1.0), (4, 0.0)]
 }
 
 /// A pixel's bilinear cell in the chroma × √max grid.
+@derive(Copy)
 struct Cell {
-    s: usize,
-    r: usize,
-    ts: f64,
-    tr: f64,
+    s: u64
+    r: u64
+    ts: f64
+    tr: f64
 }
 
-impl Cell {
-    fn of(chroma: f64, max: f64) -> Cell {
-        let fs = chroma.clamp(0.0, 1.0) * CHROMA_STEPS;
-        let fr = max.clamp(0.0, 1.0).sqrt() * ROOT_MAX_STEPS;
-        let s = (fs.floor() as usize).min(CHROMA_STEPS as usize - 1);
-        let r = (fr.floor() as usize).min(ROOT_MAX_STEPS as usize - 1);
-        Cell {
-            s,
-            r,
-            ts: fs - s as f64,
-            tr: fr - r as f64,
-        }
-    }
+fn Cell.of(chroma: f64, max: f64) -> Cell {
+    let fs = std.f64.clamp(chroma, 0.0, 1.0) * CHROMA_STEPS
+    let fr = std.f64.clamp(max, 0.0, 1.0).sqrt() * ROOT_MAX_STEPS
+    let s = std.num.min(fs.floor().to_u64(), 7)
+    let r = std.num.min(fr.floor().to_u64(), 3)
+    Cell { s, r, ts: fs - s.to_f64(), tr: fr - r.to_f64() }
+}
 
-    fn read(&self, plane: &[[f64; 5]; 9]) -> f64 {
-        let (s, r, ts, tr) = (self.s, self.r, self.ts, self.tr);
-        plane[s][r] * (1.0 - ts) * (1.0 - tr)
-            + plane[s][r + 1] * (1.0 - ts) * tr
-            + plane[s + 1][r] * ts * (1.0 - tr)
-            + plane[s + 1][r + 1] * ts * tr
-    }
+fn Cell.read(cell: Cell, plane: [[f64; 5]; 9]) -> f64 {
+    let s = cell.s
+    let r = cell.r
+    let ts = cell.ts
+    let tr = cell.tr
+    plane[s][r] * (1.0 - ts) * (1.0 - tr)
+        + plane[s][r + 1] * (1.0 - ts) * tr
+        + plane[s + 1][r] * ts * (1.0 - tr)
+        + plane[s + 1][r + 1] * ts * tr
 }
 
 /// The skin term above 0 (module doc): 1 on a grey.
 fn skin(hue: Option<f64>) -> f64 {
-    let Some(h) = hue else {
-        return 1.0;
-    };
-    let d = f64::from(hue_distance(h as f32, SKIN_CENTRE as f32));
-    1.0 - SKIN_DEPTH * (1.0 - d / SKIN_HALF_WIDTH).max(0.0)
+    let .Some(h) = hue else { return 1.0 }
+    let d = doctored.adjust_math.hue_distance(h.to_f32(), SKIN_CENTRE.to_f32()).to_f64()
+    1.0 - SKIN_DEPTH * doctored.float.max64(1.0 - d / SKIN_HALF_WIDTH, 0.0)
 }

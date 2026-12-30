@@ -6,7 +6,6 @@
 //! `ffi_util`. This file declares modules and re-exports only.
 
 mod adjust;
-mod adjust_bw8;
 mod adjust_calibrated;
 mod adjust_color;
 mod adjust_color_balance;
@@ -872,7 +871,6 @@ mod trimap_strokes;
 mod unpremultiply;
 mod vector_mask_combine;
 pub mod vector_mask_common;
-mod vibrance_law;
 pub mod warp;
 mod warp_check;
 mod warp_native;

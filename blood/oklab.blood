@@ -1,0 +1,68 @@
+// Oklab, ported from `core/src/oklab.rs`.
+namespace doctored.oklab
+
+/// Linear sRGB to LMS (Ottosson's M1).
+const M1: [[f64; 3]; 3] = [
+    [0.4122214708, 0.5363325363, 0.0514459929],
+    [0.2119034982, 0.6806995451, 0.1073969566],
+    [0.0883024619, 0.2817188376, 0.6299787005],
+]
+
+/// Cube-rooted LMS to (L, a, b) (Ottosson's M2).
+const M2: [[f64; 3]; 3] = [
+    [0.2104542553, 0.7936177850, -0.0040720468],
+    [1.9779984951, -2.4285922050, 0.4505937099],
+    [0.0259040371, 0.7827717662, -0.8086757660],
+]
+
+/// (L, a, b) to cube-rooted LMS (Ottosson's published M2⁻¹).
+const M2_INV: [[f64; 3]; 3] = [
+    [1.0, 0.3963377774, 0.2158037573],
+    [1.0, -0.1055613458, -0.0638541728],
+    [1.0, -0.0894841775, -1.2914855480],
+]
+
+/// LMS to linear sRGB (Ottosson's published M1⁻¹).
+const M1_INV: [[f64; 3]; 3] = [
+    [4.0767416621, -3.3077115913, 0.2309699292],
+    [-1.2684380046, 2.6097574011, -0.3413193965],
+    [-0.0041960863, -0.7034186147, 1.7076147010],
+]
+
+/// `m · v` in f32, each constant rounded to f32 at use.
+fn mul(m: [[f64; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for r in 0..3 {
+        out[r] = m[r][0].to_f32() * v[0] + m[r][1].to_f32() * v[1] + m[r][2].to_f32() * v[2]
+    }
+    out
+}
+
+/// A LINEAR sRGB triple to Oklab (L, a, b): white is (1, 0, 0). `cbrt` is
+/// odd, so a negative LMS (an out-of-gamut input) stays finite.
+pub fn linear_to_oklab(rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    let lms = mul(M1, rgb)
+    let rooted: [f32; 3] = [
+        doctored.libm.Libm.cbrtf(lms[0]),
+        doctored.libm.Libm.cbrtf(lms[1]),
+        doctored.libm.Libm.cbrtf(lms[2]),
+    ]
+    mul(M2, rooted)
+}
+
+/// Oklab (L, a, b) back to LINEAR sRGB, the inverse of `linear_to_oklab`
+/// within f32 rounding. An Oklab point between in-gamut colours may land a
+/// little outside [0, 1]: the caller's encode clamps.
+pub fn oklab_to_linear(lab: [f32; 3]) -> [f32; 3] {
+    let v = mul(M2_INV, lab)
+    mul(M1_INV, [v[0] * v[0] * v[0], v[1] * v[1] * v[1], v[2] * v[2] * v[2]])
+}
+
+/// For `core/src/oklab.rs`: `back` is `oklab_to_linear`. Answers 1; a trap answers 0.
+@export("drb_oklab")
+pub fn export_oklab(v: [f32], back: bool, mut out: [f32]) -> i32 needs { doctored.libm.Libm } {
+    let given: [f32; 3] = [v[0], v[1], v[2]]
+    let moved = if back { oklab_to_linear(given) } else { linear_to_oklab(given) }
+    for c in 0..3 { out[c] = moved[c] }
+    1
+}

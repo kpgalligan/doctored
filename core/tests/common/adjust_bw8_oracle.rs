@@ -1,30 +1,14 @@
-//! KERNEL: Black & White's 8-bit Tint on integers (#2 phase 4, h8a-LE),
-//! the form Photoshop 26.10.0 computes on a byte document.
-//!
-//! [`gray8`] is the six-weight grey on the pixel's CODES with the weights in
-//! whole percent, rounded half to EVEN; [`tint8`] sets the tint's numbers to
-//! that grey through an integer luminosity `L8 = (77·N_r + 150·N_g + 28·N_b +
-//! 128) >> 8`, then ClipColor in f64 with a one-code lift on every component
-//! below the grey. Fitted offline (`scripts/photoshop-probe/
-//! eight_bit_578_take.py`, from `psd_appearance_578_take.py`'s members): 1
-//! code on 4 of 790 take1 samples and exact on take6's 792, where the 16-bit
-//! SetLum form at 8 bits (`setlum-clip8`) missed by up to 10; one take on
-//! four unused sets confirmed it (`eight-bit-578/take1`: 1 / 0.016 codes,
-//! `setlum-clip8` 3 / 0.58). `adjust_mix::BlackAndWhite` runs it only in its
-//! 8-bit form, with Tint on.
-//!
-//! [`set_lum8`], tint8's integer SetLum, is also Photo Filter's Preserve
-//! Luminosity at 8 bits (`adjust_mix::PhotoFilter::preserve_codes`), with
-//! `blend::lum_fixed` as the luminosity in place of `L8`.
+//! The Rust kernel `blood/adjust_bw8.blood` replaced, kept as its oracle: the core's own code as it
+//! stood.
 
-use crate::adjust_math::decompose;
+use crate::adjust_math_oracle::decompose;
 
 /// The grey of one pixel's codes at the six weights in whole percent
-/// ([`crate::adjust_math::HUE_WHEEL`] order): `g100 = 100·min + (max −
+/// ([`crate::adjust_math_oracle::HUE_WHEEL`] order): `g100 = 100·min + (max −
 /// mid)·P[primary] + (mid − min)·P[secondary]` over [`decompose`] (which
 /// reads the codes' order and differences, exact in f32), clamped to
 /// 0..=25500 and divided by 100 rounding half to even.
-pub(crate) fn gray8(codes: [u8; 3], percents: [i32; 6]) -> u8 {
+pub fn gray8(codes: [u8; 3], percents: [i32; 6]) -> u8 {
     let parts = decompose(codes.map(f32::from));
     let g100 = 100 * parts.neutral as i32
         + parts.primary_amount as i32 * percents[parts.primary]
@@ -37,7 +21,7 @@ pub(crate) fn gray8(codes: [u8; 3], percents: [i32; 6]) -> u8 {
 
 /// The tint's `numbers` set to the grey `g8` through [`set_lum8`], with the
 /// numbers' luminosity `L8 = (77·N_r + 150·N_g + 28·N_b + 128) >> 8`.
-pub(crate) fn tint8(numbers: [u8; 3], g8: u8) -> [u8; 3] {
+pub fn tint8(numbers: [u8; 3], g8: u8) -> [u8; 3] {
     let n = numbers.map(i32::from);
     set_lum8(numbers, (77 * n[0] + 150 * n[1] + 28 * n[2] + 128) >> 8, g8)
 }
@@ -53,7 +37,7 @@ pub(crate) fn tint8(numbers: [u8; 3], g8: u8) -> [u8; 3] {
 /// [`crate::blend::set_lum_within`], its master, on codes with the ceiling at
 /// 255: the same two branches in the same order and expression order. Each
 /// caller supplies its own `luma`, the one each was measured with.
-pub(crate) fn set_lum8(numbers: [u8; 3], luma: i32, g8: u8) -> [u8; 3] {
+pub fn set_lum8(numbers: [u8; 3], luma: i32, g8: u8) -> [u8; 3] {
     let n = numbers.map(i32::from);
     let g = i32::from(g8);
     let c = n.map(|k| g + k - luma);

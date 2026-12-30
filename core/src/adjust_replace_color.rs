@@ -32,26 +32,24 @@
 //! parameter of an adjustment is, so the distance is measured in the same
 //! numbers the samples were taken in. Encoded RGB is roughly perceptual
 //! already, which is what the fuzziness slider needs.
+//!
+//! The kernel is Blood's (`blood/adjust_replace_color.blood`, under the same names); this module is its Rust
+//! face.
 
 use serde_json::{Map, Value};
 
 use crate::adjust_hue_saturation::HueSaturation;
 use crate::adjust_parse::num_in;
+use crate::blood;
 use crate::style_names::parse_color;
 
 /// The most colours one description lists — the sample set a dialog
 /// builds with shift-clicks; past it a click replaces rather than adds.
 const MAX_COLORS: usize = 8;
 
-/// The distance, in code units, that still counts as the exact colour: a
-/// code's trip through [0, 1] in f32 (`v / 255 · 255`) can land a few 1e-5
-/// away from itself, and `fuzziness: 0` must still match the colour it was
-/// sampled from. Far below any real colour difference (one code is 1.0).
-const EXACT: f32 = 1e-3;
-
 /// A parsed `replace_color` op.
 #[derive(Clone)]
-pub(crate) struct ReplaceColor {
+pub struct ReplaceColor {
     /// The sampled colours in 0…255 code units.
     colors: Vec<[f32; 3]>,
     fuzziness: f32,
@@ -88,35 +86,32 @@ impl ReplaceColor {
         })
     }
 
+    /// The op of its colours in code units, its fuzziness and its edit.
+    pub fn new(colors: Vec<[f32; 3]>, fuzziness: f32, edit: HueSaturation) -> ReplaceColor {
+        ReplaceColor {
+            colors,
+            fuzziness,
+            edit,
+        }
+    }
+
     /// The weight in [0, 1] of the straight RGB triple `rgb` (in [0, 1])
     /// against the nearest listed colour (module doc).
-    pub(crate) fn weight(&self, rgb: [f32; 3]) -> f32 {
-        let code = rgb.map(|v| v * 255.0);
-        let d = self
-            .colors
-            .iter()
-            .map(|c| {
-                let e = [code[0] - c[0], code[1] - c[1], code[2] - c[2]];
-                (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt()
-            })
-            .fold(f32::INFINITY, f32::min);
-        falloff(d, self.fuzziness)
+    pub fn weight(&self, rgb: [f32; 3]) -> f32 {
+        let mut out = 0.0;
+        blood::replace_color_weight(&self.colors, self.fuzziness, &rgb, &mut out);
+        out
     }
 
     /// One straight RGB triple in [0, 1]: `w` of the way to its
     /// Hue/Saturation edit. Full weight takes the edit verbatim and zero
     /// weight returns the input untouched, so neither end is a lerp's
     /// rounding.
-    pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
-        let w = self.weight(rgb);
-        if w <= 0.0 {
-            return rgb;
-        }
-        let edited = self.edit.apply(rgb);
-        if w >= 1.0 {
-            return edited;
-        }
-        std::array::from_fn(|c| rgb[c] + w * (edited[c] - rgb[c]))
+    pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let mut rgb = rgb;
+        let (edit, table) = (self.edit.sliders(), self.edit.table());
+        blood::replace_color_apply(&self.colors, self.fuzziness, edit, table, &mut rgb);
+        rgb
     }
 
     /// True when the edit changes nothing, whatever the colours match.
@@ -126,16 +121,11 @@ impl ReplaceColor {
 }
 
 /// The weight of a pixel `distance` code units from its nearest colour at
-/// `fuzziness` (module doc): 1 within `f/2` (or [`EXACT`]), a linear falloff
+/// `fuzziness` (module doc): 1 within `f/2` (or within 1e-3), a linear falloff
 /// to 0 at `f`, 0 beyond. The CMYK op measures its distance over the four
 /// inks (`cmyk_adjust_ink`).
-pub(crate) fn falloff(distance: f32, fuzziness: f32) -> f32 {
-    let f = fuzziness;
-    if distance <= (f / 2.0).max(EXACT) {
-        1.0
-    } else if distance < f {
-        2.0 * (f - distance) / f
-    } else {
-        0.0
-    }
+pub fn falloff(distance: f32, fuzziness: f32) -> f32 {
+    let mut out = 0.0;
+    blood::replace_color_falloff(distance, fuzziness, &mut out);
+    out
 }

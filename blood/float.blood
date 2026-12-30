@@ -1,4 +1,6 @@
-// The smaller and the larger of two floats, as Rust's `min` and `max`: a NaN loses to a number.
+// Float operations as Rust has them, where Blood's `std` differs.
+//
+// The smaller and the larger of two, as Rust's `min` and `max`: a NaN loses to a number.
 // `std`'s are written the same, but Blood 0.0.26's release build answers NaN for a signaling NaN
 // beside a constant (`boundary.blood` has the canary), so the port calls these.
 namespace doctored.float
@@ -36,4 +38,24 @@ pub fn min64(a: f64, b: f64) -> f64 {
     if nan64(a) { return b }
     if nan64(b) { return a }
     std.f64.min(a, b)
+}
+
+/// Rust's `rem_euclid`. `std`'s turns a remainder that rounds up to `rhs` into 0; Rust's keeps it.
+@inline(always)
+pub fn rem_euclid32(x: f32, rhs: f32) -> f32 {
+    let r = x % rhs
+    if r < 0.0 { r + rhs.abs() } else { r }
+}
+
+@inline(always)
+pub fn rem_euclid64(x: f64, rhs: f64) -> f64 {
+    let r = x % rhs
+    if r < 0.0 { r + rhs.abs() } else { r }
+}
+
+/// `v`'s place in Rust's `f32::total_cmp` order: its bits as a signed integer, a negative value's
+/// other bits flipped.
+pub fn total_order32(v: f32) -> i32 {
+    let bits = v.to_bits().to_i32()
+    bits ^ ((bits >> 31).to_u32() >> 1).to_i32()
 }

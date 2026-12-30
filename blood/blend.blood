@@ -9,9 +9,9 @@
 namespace doctored.blend
 
 /// Rec. 709 luma coefficients (`core/src/blend.rs` keeps the copy unported Rust reads).
-const LUMA_R: f32 = 0.2126f32
-const LUMA_G: f32 = 0.7152f32
-const LUMA_B: f32 = 0.0722f32
+pub const LUMA_R: f32 = 0.2126f32
+pub const LUMA_G: f32 = 0.7152f32
+pub const LUMA_B: f32 = 0.0722f32
 
 /// The Rec. 709 luma of RGBA16 codes as a u16 code — the ONE implementation
 /// of the typed selection's `luminance` kind (`precision_selection`) and of
@@ -275,13 +275,6 @@ pub fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] { set_lum_within(c, l, 1.0).0 }
 
 pub fn sat(c: [f32; 3]) -> f32 { max3(c) - min3(c) }
 
-/// `v`'s place in Rust's `f32::total_cmp` order: its bits as a signed integer, a negative value's
-/// other bits flipped.
-fn total_order(v: f32) -> i32 {
-    let bits = v.to_bits().to_i32()
-    bits ^ ((bits >> 31).to_u32() >> 1).to_i32()
-}
-
 /// SetSat: rescales the triple to saturation `s` — min channel to 0, max to
 /// `s`, mid proportionally between them (spec pseudocode).
 pub fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
@@ -290,7 +283,10 @@ pub fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
     let idx: [u64; 3] = [0, 1, 2]
     for end in 1..3 {
         let at: u64 = end
-        while at > 0 && total_order(c[idx[at]]) < total_order(c[idx[at - 1]]) {
+        while at > 0
+            && doctored.float.total_order32(c[idx[at]])
+                < doctored.float.total_order32(c[idx[at - 1]])
+        {
             let held = idx[at]
             idx[at] = idx[at - 1]
             idx[at - 1] = held

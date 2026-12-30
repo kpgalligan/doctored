@@ -8,5 +8,8 @@ pub extern service Libm {
     /// calls that.
     fn pow(x: f64, y: f64) -> f64 = "pow";
     fn exp2(x: f64) -> f64 = "exp2";
+    fn exp2f(x: f32) -> f32 = "exp2f";
     fn cosf(x: f32) -> f32 = "cosf";
+    fn cbrtf(x: f32) -> f32 = "cbrtf";
+    fn hypot(x: f64, y: f64) -> f64 = "hypot";
 }

@@ -10,8 +10,13 @@
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use crate::adjust_color_balance::Toe;
+use crate::adjust_color::Vibrance;
+use crate::adjust_color_balance::{ColorBalance, Toe};
+use crate::adjust_hue_saturation::Sliders;
 use crate::adjust_levels::{Codes8, LevelsStage};
+use crate::adjust_math::Decomposition;
+use crate::adjust_mix::{BlackAndWhite, ChannelMixer, PhotoFilter, SelectiveColor};
+use crate::adjust_tone::{Exposure, ShadowsHighlights};
 use crate::job_control::JobContext;
 
 /// The export finished.
@@ -177,6 +182,72 @@ exports! {
     fn levels_apply = drb_levels_apply(
         slice stages: LevelsStage, slice codes: Codes8, edit rgb: f32);
     fn levels_apply_float = drb_levels_apply_float(slice stages: LevelsStage, edit rgb: f32);
+
+    // `blood/adjust_math.blood`, `blood/oklab.blood`.
+    fn luma = drb_luma(slice rgb: f32, out out: f32);
+    fn srgb_to_linear = drb_srgb_to_linear(val v: f32, out out: f32);
+    fn linear_to_srgb = drb_linear_to_srgb(val u: f32, out out: f32);
+    fn posterize = drb_posterize(val v: f32, val levels: u32, val top: u32, out out: f32);
+    fn threshold = drb_threshold(slice rgb: f32, val level: f32, val top: u32, out out: f32);
+    fn rgb_to_hsl = drb_rgb_to_hsl(slice rgb: f32, edit out: f32);
+    fn hsl_to_rgb = drb_hsl_to_rgb(slice hsl: f32, edit out: f32);
+    fn decompose = drb_decompose(slice rgb: f32, edit out: Decomposition);
+    fn oklab = drb_oklab(slice v: f32, val back: bool, edit out: f32);
+
+    // The adjustments, each in the `blood/` file its Rust module names. An op is a slice of one.
+    fn vibrance = drb_vibrance(slice op: Vibrance, val stage: i32, slice rgb: f32, edit out: f32);
+    fn color_balance_new = drb_color_balance_new(
+        slice amounts: f64, val preserve: bool, edit op: ColorBalance);
+    fn color_balance_apply = drb_color_balance_apply(
+        slice op: ColorBalance, val float: bool, edit rgb: f32);
+    fn round_ratio = drb_round_ratio(val n: i64, val d: i64, out out: i64);
+    fn white_balance_matrix = drb_white_balance_matrix(
+        val temperature: f32, val tint: f32, edit out: [f32; 3]);
+    fn white_balance_apply = drb_white_balance_apply(slice matrix: [f32; 3], edit rgb: f32);
+    fn white_balance_apply_linear = drb_white_balance_apply_linear(
+        slice matrix: [f32; 3], edit rgb: f64);
+    fn bradford = drb_bradford(slice source: f64, slice dest: f64, edit out: [f64; 3]);
+    fn mat_mul = drb_mat_mul(slice a: [f64; 3], slice b: [f64; 3], edit out: [f64; 3]);
+    fn mat_vec = drb_mat_vec(slice m: [f64; 3], slice v: f64, edit out: f64);
+    fn exposure_gain = drb_exposure_gain(val stops: f32, out out: f32);
+    fn exposure_apply = drb_exposure_apply(slice op: Exposure, edit rgb: f32);
+    fn exposure_apply_linear = drb_exposure_apply_linear(slice op: Exposure, edit rgb: f64);
+    fn shadows_highlights_apply = drb_shadows_highlights_apply(
+        slice op: ShadowsHighlights, val guide: f32, val float: bool, edit rgb: f32);
+    fn black_and_white_apply = drb_black_and_white_apply(
+        slice op: BlackAndWhite, val float: bool, edit rgb: f32);
+    fn black_and_white_gray = drb_black_and_white_gray(
+        slice op: BlackAndWhite, slice rgb: f32, out out: f32);
+    fn photo_filter_xyz = drb_photo_filter_xyz(
+        slice op: PhotoFilter, val native: bool, edit xyz: f64, slice ratio: f64);
+    fn photo_filter_preserve_encoded = drb_photo_filter_preserve_encoded(
+        slice op: PhotoFilter, slice original: f32, edit filtered: f32);
+    fn photo_filter_preserve_codes = drb_photo_filter_preserve_codes(
+        slice op: PhotoFilter, slice original: u8, edit filtered: u8);
+    fn truncate_1024 = drb_truncate_1024(val value: f64, out out: f32);
+    fn channel_mixer_apply = drb_channel_mixer_apply(
+        slice op: ChannelMixer, val float: bool, edit rgb: f32);
+    fn selective_color_apply = drb_selective_color_apply(slice op: SelectiveColor, edit rgb: f32);
+    fn selective_color_weights = drb_selective_color_weights(
+        slice op: SelectiveColor, slice rgb: f32, edit out: f32);
+    fn selective_color_nudged = drb_selective_color_nudged(
+        slice op: SelectiveColor, edit ink: f32, slice weights: f32);
+    fn brightness_contrast = drb_brightness_contrast(
+        edit rgb: f32, val modern: bool, val brightness: f32, val contrast: f32,
+        val saturation_scale: f32);
+    fn hue_saturation_prepare = drb_hue_saturation_prepare(
+        edit op: Sliders, edit table: f32, out has_table: bool);
+    fn hue_saturation_apply = drb_hue_saturation_apply(
+        slice op: Sliders, slice table: f32, edit rgb: f32);
+    fn hue_saturation_apply_float = drb_hue_saturation_apply_float(
+        slice op: Sliders, edit rgb: f32, out found: bool);
+    fn replace_color_weight = drb_replace_color_weight(
+        slice colors: [f32; 3], val fuzziness: f32, slice rgb: f32, out out: f32);
+    fn replace_color_apply = drb_replace_color_apply(
+        slice colors: [f32; 3], val fuzziness: f32, slice edit: Sliders, slice table: f32,
+        edit rgb: f32);
+    fn replace_color_falloff = drb_replace_color_falloff(
+        val distance: f32, val fuzziness: f32, out out: f32);
 
     // `blood/poisson.blood`.
     fn poisson_solve = drb_poisson_solve(
@@ -350,6 +421,19 @@ pub mod probe {
     pub mod levels {
         pub use crate::adjust_color_balance::Toe;
         pub use crate::adjust_levels::*;
+    }
+
+    /// The adjustment kernels, for `core/tests/blood_adjust.rs`.
+    pub mod adjust {
+        pub use crate::adjust_color::*;
+        pub use crate::adjust_color_balance::*;
+        pub use crate::adjust_hue_saturation::*;
+        pub use crate::adjust_math::*;
+        pub use crate::adjust_mix::*;
+        pub use crate::adjust_replace_color::*;
+        pub use crate::adjust_tone::*;
+        pub use crate::adjust_white_balance::*;
+        pub use crate::oklab::*;
     }
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.

@@ -25,7 +25,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 KERNEL_MODULES: tuple[str, ...] = (
-    "adjust_bw8.rs",
     "adjust_color.rs",
     "align_distortion.rs",
     "align_distortion_match.rs",
@@ -246,7 +245,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "trimap_strokes.rs",
     "unpremultiply.rs",
     "vector_mask_combine.rs",
-    "vibrance_law.rs",
 )
 FORBIDDEN: tuple[str, ...] = ("DrDocument", "Layer", "PrecisionDocument", "PrecisionDocumentLayer",
                               "PrecisionImage", "Adjustment", "LayerStyle", "IccProfile", "Inventory")

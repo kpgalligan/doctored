@@ -364,9 +364,7 @@ Detail belongs in the source file's own header comment.
 - `adjust_float.rs` — each adjustment's 32-bit float form (`FloatForm`): fitted, closed and display forms, derived at parse; a thin adapter. Fits in its doc.
 - `adjust_photo_filter.rs` — Photo Filter at 8/16 bits bound to the profile's D50 PCS (`BoundPhotoFilter`, `pcs_ratio`); adapter over `adjust_mix`. Fits in its doc.
 - `adjust_vibrance.rs` — Vibrance at 8/16 bits bound to the profile's TRC (`BoundVibrance`); adapter over `adjust_color`'s kernel. Fits in its doc.
-- `vibrance_law.rs` — kernel: the Vibrance law (V3t-P), K and A/M tables over linear chroma × √max at five slider knots, a skin term above 0; read by `adjust_color`.
 - `adjust_color_balance.rs` — Color Balance as measured (take6): per-channel Levels, whole units, 32-bit stage end slopes. Kernel; its toe is `blood/adjust_color_balance.blood`.
-- `adjust_bw8.rs` — kernel: Black & White's 8-bit Tint on integers (h8a-LE): `gray8` on codes, `tint8` over `set_lum8` (also Photo Filter's 8-bit Preserve Luminosity).
 - `adjust_hue_saturation.rs` — Hue/Saturation as measured against Photoshop (take4's R0) at 8/16 bits, C16 Colorize, the 32-bit closed forms. Kernel; form in its doc.
 - `oklab.rs` — KERNEL leaf: Oklab to and from linear sRGB (Ottosson's published M1/M2 and inverses, f32); the Gradient Map's Perceptual method.
 - `adjust_replace_color.rs` — Replace Color: Hue/Saturation weighted by distance (0…255 encoded units) to 1…8 sampled colours; core 1 to f/2, linear to 0 at f. Kernel module.

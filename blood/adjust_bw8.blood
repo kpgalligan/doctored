@@ -1,0 +1,88 @@
+// KERNEL: Black & White's 8-bit Tint on integers (#2 phase 4, h8a-LE),
+// the form Photoshop 26.10.0 computes on a byte document.
+//
+// `gray8` is the six-weight grey on the pixel's CODES with the weights in
+// whole percent, rounded half to EVEN; `tint8` sets the tint's numbers to
+// that grey through an integer luminosity `L8 = (77·N_r + 150·N_g + 28·N_b +
+// 128) >> 8`, then ClipColor in f64 with a one-code lift on every component
+// below the grey. Fitted offline (`scripts/photoshop-probe/
+// eight_bit_578_take.py`, from `psd_appearance_578_take.py`'s members): 1
+// code on 4 of 790 take1 samples and exact on take6's 792, where the 16-bit
+// SetLum form at 8 bits (`setlum-clip8`) missed by up to 10; one take on
+// four unused sets confirmed it (`eight-bit-578/take1`: 1 / 0.016 codes,
+// `setlum-clip8` 3 / 0.58). `adjust_mix::BlackAndWhite` runs it only in its
+// 8-bit form, with Tint on.
+//
+// `set_lum8`, tint8's integer SetLum, is also Photo Filter's Preserve
+// Luminosity at 8 bits (`adjust_mix::PhotoFilter::preserve_codes`), with
+// `blend::lum_fixed` as the luminosity in place of `L8`.
+namespace doctored.adjust_bw8
+
+/// The grey of one pixel's codes at the six weights in whole percent
+/// (`HUE_WHEEL` order): `g100 = 100·min + (max −
+/// mid)·P[primary] + (mid − min)·P[secondary]` over `decompose` (which
+/// reads the codes' order and differences, exact in f32), clamped to
+/// 0..=25500 and divided by 100 rounding half to even.
+pub fn gray8(codes: [u8; 3], percents: [i32; 6]) -> u8 {
+    let parts = doctored.adjust_math.decompose(
+        [codes[0].to_f32(), codes[1].to_f32(), codes[2].to_f32()]
+    )
+    let g100 = 100 * parts.neutral.to_i32()
+        + parts.primary_amount.to_i32() * percents[parts.primary]
+        + parts.secondary_amount.to_i32() * percents[parts.secondary]
+    let held = std.num.clamp(g100, 0, 25500)
+    let whole = held / 100
+    let rest = held % 100
+    let up = rest > 50 || (rest == 50 && whole % 2 == 1)
+    (if up { whole + 1 } else { whole }).to_u8()
+}
+
+/// The tint's `numbers` set to the grey `g8` through `set_lum8`, with the
+/// numbers' luminosity `L8 = (77·N_r + 150·N_g + 28·N_b + 128) >> 8`.
+pub fn tint8(numbers: [u8; 3], g8: u8) -> [u8; 3] {
+    let luma = (77 * numbers[0].to_i32()
+        + 150 * numbers[1].to_i32()
+        + 28 * numbers[2].to_i32()
+        + 128)
+        >> 8
+    set_lum8(numbers, luma, g8)
+}
+
+/// The 8-bit integer SetLum Black & White's Tint and Photo Filter's
+/// Preserve Luminosity share: `numbers` (codes) whose luminosity is `luma`
+/// moved to the luminosity `g8`. `c = g8 + N − luma`, returned as is when
+/// every component lies in 0..=255. Otherwise ClipColor in f64 about `l =
+/// g8`: a component below 0 pulls every one by `l/(l − min)`, then a maximum
+/// above 255 (and above `l`) by `(255 − l)/(max − l)`; each is rounded half
+/// up, one code is added (at most up to `g8`) to a component below `l`, and
+/// the result is clamped to 0..=255. The ClipColor is a variant of
+/// `blend.set_lum_within`, its master, on codes with the ceiling at
+/// 255: the same two branches in the same order and expression order. Each
+/// caller supplies its own `luma`, the one each was measured with.
+pub fn set_lum8(numbers: [u8; 3], luma: i32, g8: u8) -> [u8; 3] {
+    let g = g8.to_i32()
+    let moved: [i32; 3] = [0, 0, 0]
+    let inside = true
+    for i in 0..3 {
+        moved[i] = g + numbers[i].to_i32() - luma
+        if moved[i] < 0 || moved[i] > 255 { inside = false }
+    }
+    if inside { return [moved[0].to_u8(), moved[1].to_u8(), moved[2].to_u8()] }
+    let l = g8.to_f64()
+    let c: [f64; 3] = [moved[0].to_f64(), moved[1].to_f64(), moved[2].to_f64()]
+    let low = doctored.float.min64(doctored.float.min64(c[0], c[1]), c[2])
+    if low < 0.0 {
+        for i in 0..3 { c[i] = l + (c[i] - l) * l / (l - low) }
+    }
+    let high = doctored.float.max64(doctored.float.max64(c[0], c[1]), c[2])
+    if high > 255.0 && high > l {
+        for i in 0..3 { c[i] = l + (c[i] - l) * (255.0 - l) / (high - l) }
+    }
+    let out: [u8; 3] = [0, 0, 0]
+    for i in 0..3 {
+        let q = (c[i] + 0.5).floor().to_i32()
+        if c[i] < l { q = std.num.min(q + 1, g) }
+        out[i] = std.num.clamp(q, 0, 255).to_u8()
+    }
+    out
+}

@@ -69,16 +69,23 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py`), of which 12 are ported.
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 22 are ported (two
+of them, `adjust_bw8` and `vibrance_law`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
   Tested: `core/tests/blood_composite.rs`, `make gate`, and the spot-channel, CMYK adjust and
   retouch, Fade, per-channel Blend If and Lab drives on the Release app (Lab without the three
   checks that need the model fixtures).
+- 3b, adjustments: `adjust_color`, `adjust_color_balance`, `adjust_mix`, `adjust_hue_saturation`,
+  `adjust_replace_color`, `adjust_tone`, `adjust_white_balance`, `adjust_bw8`, `vibrance_law`, `oklab`
+  and the pixel helpers of `adjust_math`. An op's JSON is still read in Rust.
+  Tested: `core/tests/blood_adjust.rs`, `make gate`, and the native adjustment, CMYK adjust and
+  adjustment style drives on the Release app. The Develop filter and RAW local tone drives did not
+  run (their photo and camera fixtures were absent), so only the Rust suite covers those two.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the adjustments, then brush, align, matting, sampling, style and the rest.
+- Next: brush, align, matting, sampling, style and the rest.
 
 ## Open, upstream
 
