@@ -224,7 +224,8 @@ Detail belongs in the source file's own header comment.
 - `trimap_strokes.rs` / `ffi_trimap.rs` — categorical 0/128/255 brush replay, with round-cap pixel-center labeling and last-stroke overwrite; enables none of the unqualified matting controls.
 - `assisted_replay.rs` / `ffi_assisted.rs` — the Phase 9I assisted annotation replay: one per-case session document, its module doc **is** the schema table.
 - `doc_mask.rs` / `doc_mask_set.rs` / `ffi_mask.rs` / `mask_outside_native.rs` — independent raw masks: placement, content links, mask-only affine transforms, density/feather; the byte Set Mask.
-- `mask_invert.rs` — kernel: the union of a mask's stored rect and the canvas, and a stored plane re-laid into it.
+- `mask_grow.rs` — kernel: a mask's stored rect joined with a canvas rect, a plane re-laid into it, and cut back to what it must store.
+- `doc_mask_grow.rs` — byte mask growth for paint, fill and Invert past the stored rect; `layer_mask_canvas_image` (FFI in `ffi_scope.rs`).
 - `doc_mask_invert.rs` — byte whole-canvas mask Invert, `dr_doc_invert_mask` (in `ffi_mask.rs`): flips outside coverage, or grows the plane under a selection.
 - `doc_gradient.rs` / `ffi_gradient.rs` — the byte stops gradient, `dr_doc_gradient_stops`: 2..32 stops, five shapes; `dr_gradient_midpoint_fraction`, the editor's remap.
 - `doc_gray_plane.rs` / `ffi_gray_plane.rs` — `dr_doc_composite_gray_plane`: the composite's grey in a Gray working space, 8-bit Load Selection luminosity.

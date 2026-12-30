@@ -62,8 +62,9 @@ pub unsafe extern "C" fn dr_doc_apply_layer_pixels(
     }
 }
 
-/// Writes a result's gray into an existing layer/group mask at its native
-/// storage size, mapping optional canvas coverage through its stored offset.
+/// Writes a result's gray into an existing layer/group mask, mapping optional
+/// canvas coverage through its offset. The result is the size of the stored
+/// plane or of `dr_doc_layer_mask_canvas_image`, which lets the mask grow.
 /// NULL for bad target/dimensions, Lock All or unchanged bytes.
 ///
 /// # Safety
@@ -147,9 +148,45 @@ pub unsafe extern "C" fn dr_doc_layer_mask_storage_image(
     offset_y: *mut i32,
 ) -> *mut DrImage {
     unsafe {
-        doc_get(doc, ptr::null_mut(), |d| {
+        placed_mask(doc, offset_x, offset_y, |d| {
             let pixels = d.layer_mask_storage_image(idx)?;
-            let offset = d.layers.get(idx)?.mask_properties.offset;
+            Some((pixels, d.layers.get(idx)?.mask_properties.offset))
+        })
+    }
+}
+
+/// The mask over the smallest rect that holds its stored plane and the
+/// canvas (`DrDocument::layer_mask_canvas_image`): the source of an edit that
+/// may write anywhere on the canvas, for `dr_doc_apply_layer_mask`. Offsets
+/// as `dr_doc_layer_mask_storage_image`. NULL for a missing/invalid mask or
+/// index, or a mask that may not be stored at that size.
+///
+/// # Safety
+/// `doc` must be NULL or live; offsets must be NULL or writable `int32_t`
+/// pointers. Returned image is freed with `dr_image_free`.
+#[no_mangle]
+pub unsafe extern "C" fn dr_doc_layer_mask_canvas_image(
+    doc: *const DrDocument,
+    idx: usize,
+    offset_x: *mut i32,
+    offset_y: *mut i32,
+) -> *mut DrImage {
+    unsafe { placed_mask(doc, offset_x, offset_y, |d| d.layer_mask_canvas_image(idx)) }
+}
+
+/// The body both mask readers share.
+///
+/// # Safety
+/// As `dr_doc_layer_mask_storage_image`.
+unsafe fn placed_mask(
+    doc: *const DrDocument,
+    offset_x: *mut i32,
+    offset_y: *mut i32,
+    read: impl FnOnce(&DrDocument) -> Option<(image::RgbaImage, (i32, i32))>,
+) -> *mut DrImage {
+    unsafe {
+        doc_get(doc, ptr::null_mut(), |d| {
+            let (pixels, offset) = read(d)?;
             if !offset_x.is_null() {
                 *offset_x = offset.0;
             }

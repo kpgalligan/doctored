@@ -8,24 +8,20 @@
 //! - No selection: every stored sample becomes `255 − v` and
 //!   `outside_coverage` flips 0 ↔ 255. The stored rect, offset, link,
 //!   density, feather and enabled flag are kept.
-//! - With a selection: a raster entry's stored plane first grows to the union
-//!   of its rect and the canvas, filled with `outside_coverage`
-//!   (`mask_invert`), which changes no effective coverage; each stored sample
-//!   then becomes `scalar_result(v, 255 − v, coverage)`, `doc_scope`'s scoped
-//!   scalar writeback with its off-canvas-is-0 rule. `outside_coverage` is
-//!   kept: nothing outside the canvas is selected. A GROUP's mask does not
-//!   grow: it is canvas-sized and positioned by the group's offset
-//!   (`doc_align`), so its rect is not this op's to change.
+//! - With a selection: the stored plane first grows to the union of its rect
+//!   and the canvas, filled with `outside_coverage` (`mask_grow`), which
+//!   changes no effective coverage; each stored sample then becomes
+//!   `scalar_result(v, 255 − v, coverage)`, `doc_scope`'s scoped scalar
+//!   writeback with its off-canvas-is-0 rule. `outside_coverage` is kept:
+//!   nothing outside the canvas is selected. A group's mask grows alike.
 //!
 //! A Mask edit under `doc_lock` (only Lock All refuses). The typed twin is
 //! `precision_scalar_edit`'s mask-invert rule.
 
-use image::GrayImage;
-
-use crate::doc::{DrDocument, LayerKind};
+use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
 use crate::doc_scope::scalar_result;
-use crate::mask_invert::{grown, union_with_canvas, PlaneRect};
+use crate::mask_grow::union_with_canvas;
 
 impl DrDocument {
     /// Inverts entry `idx`'s mask coverage over the whole canvas (module
@@ -53,31 +49,8 @@ impl DrDocument {
             if selection.len() != canvas.0 as usize * canvas.1 as usize {
                 return None;
             }
-            let from: PlaneRect = (before.dimensions(), layer.mask_properties.offset);
-            let to = if layer.kind == LayerKind::Group {
-                from
-            } else {
-                union_with_canvas(from, canvas)?
-            };
-            if to != from
-                && (!layer.mask_properties.valid(to.0)
-                    || !doc.native_masks_fit_dimensions(doc.layers.iter().enumerate().filter_map(
-                        |(i, l)| {
-                            l.mask
-                                .as_ref()
-                                .map(|m| if i == idx { to.0 } else { m.dimensions() })
-                        },
-                    )))
-            {
-                return None;
-            }
-            let image = before.to_image().ok()?;
-            let mut samples = grown(
-                image.as_raw(),
-                from,
-                to,
-                layer.mask_properties.outside_coverage,
-            )?;
+            let to = union_with_canvas(doc.mask_rect(idx)?, canvas)?;
+            let mut samples = doc.mask_samples_on(idx, to)?;
             let ((w, _), (ox, oy)) = to;
             let mut changed = false;
             for (i, value) in samples.iter_mut().enumerate() {
@@ -94,11 +67,7 @@ impl DrDocument {
             if !changed {
                 return None;
             }
-            let mut out = doc.clone();
-            let next = &mut out.layers[idx];
-            next.mask = Some(before.rebuilt(GrayImage::from_raw(to.0 .0, to.0 .1, samples)?));
-            next.mask_properties.offset = to.1;
-            Some(out)
+            doc.with_mask_on(idx, to, samples)
         })
     }
 }

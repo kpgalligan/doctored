@@ -584,7 +584,7 @@ fn a_duplicate_leaves_no_hole() {
 }
 
 #[test]
-fn a_group_mask_is_clipped_to_its_storage_not_grown() {
+fn a_group_mask_grows_to_hold_what_lands() {
     let canvas = (16, 12);
     let cov = coverage(canvas, rect(3, 3, 3, 3));
     let m = translate(6.0, 4.0);
@@ -616,8 +616,9 @@ fn a_group_mask_is_clipped_to_its_storage_not_grown() {
             &cov,
         );
         let stored = got.mask(group);
+        // The landing is (9..12, 7..10).
         assert_eq!(stored.gray.offset, (2, 2), "{depth:?}");
-        assert_eq!(stored.gray.size, (6, 5), "{depth:?}");
+        assert_eq!(stored.gray.size, (10, 8), "{depth:?}");
         let oracle = Oracle {
             depth,
             canvas,

@@ -610,12 +610,20 @@ fn adjustment_layer_mask_gates_interpolates_and_honors_offset() {
     unsafe { dr_doc_free(unmasked) };
     unsafe { dr_doc_free(masked) };
 
-    // A 2x2 adjustment layer at (1, 1) with a reveal-all mask: the mask's
-    // extent (which rides the layer's offset) confines the adjustment to
-    // that window; everywhere else is untouched.
+    // A 2x2 adjustment layer at (1, 1). A reveal-all mask confines nothing,
+    // the pixels outside its 2x2 included.
     let doc = adjustment_fixture(&dir, "window", &adjust_meta("invert", "{}"));
+    let revealed = unsafe { dr_doc_adding_layer_mask(doc, 1, MASK_REVEAL_ALL, ptr::null(), 0, 0) };
+    assert!(!revealed.is_null());
+    assert_eq!(flat_pixels(revealed), flat_pixels(doc));
+    unsafe { dr_doc_free(revealed) };
+
+    // A mask from a selection hides outside its extent (which rides the
+    // layer's offset): the adjustment stays in that window and everywhere
+    // else is untouched.
+    let all = selection(6, 4, |_, _| 255);
     let windowed = apply(doc, |d| unsafe {
-        dr_doc_adding_layer_mask(d, 1, MASK_REVEAL_ALL, ptr::null(), 0, 0)
+        dr_doc_adding_layer_mask(d, 1, MASK_FROM_SELECTION, all.as_ptr(), 6, 4)
     });
     let flat = flat_pixels(windowed);
     for (x, y, px) in backdrop.enumerate_pixels() {

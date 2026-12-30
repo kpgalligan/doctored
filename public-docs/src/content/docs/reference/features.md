@@ -300,11 +300,16 @@ The design record behind each area is in the repository's
   and feather. Feather uses canvas pixels and keeps its numeric radius through
   geometry. Raw coverage outside the stored rectangle is explicitly 0 or 255;
   feathering, independent transforms and native saves retain that background.
+  A mask that reveals all reveals there too, so it still hides nothing when the
+  canvas or the layer grows; one that hides all, or is built from the
+  selection, hides there. The brush and eraser, Fill, Stroke, Gradient, the
+  Paint Bucket and Dodge and Burn reach the whole canvas: the mask grows to
+  hold what they change.
   Older files open with masks that are 0 outside their rectangle, linked,
   full-density and unfeathered. Inverting a layer
   mask inverts the whole mask: with no selection the stored samples and the
-  coverage outside them both flip, and with one a raster layer's mask grows to
-  the canvas first
+  coverage outside them both flip, and with one the mask grows to the canvas
+  first
 - **Paths and vector masks**:
   the **Pen tool** (P) draws a Bézier path — click for a
   corner point, drag for a smooth one, click the first point to close, Esc or
@@ -1738,9 +1743,8 @@ The design record behind each area is in the repository's
   lands back as `lerp(plane, value, coverage)`; the vacated area takes the
   BACKGROUND swatch as coverage gray, and ⌥⌘T leaves none. Off-canvas
   landing is discarded; a
-  channel stays canvas-sized, a layer or adjustment mask's stored rect grows
-  to hold what lands (its other properties unchanged), and a group's mask is
-  clipped to its stored rect. A mask edit refuses only under Lock All, a
+  channel stays canvas-sized, and a mask's stored rect grows to hold what
+  lands (its other properties unchanged). A mask edit refuses only under Lock All, a
   channel has no lock, the layer's pixels and description stay, and Quick
   Mask refuses; a colour plane (Red, Green, Blue or Alpha) transforms that
   one channel of the layer's selected pixels, its vacated area as the Move's;
@@ -3423,9 +3427,10 @@ opacities, masks, Blend If and layer styles bake exactly as they look. Merge
 Down and Merge Layers keep the union of their layers' extents at every depth,
 so anything a merged layer held OUTSIDE the canvas — after a crop, a move or a
 smaller Canvas Size — is kept, exactly as at 8 bits; Merge Visible is
-canvas-sized at every depth, like 8-bit. One difference remains: at 16 bits
-and at float a masked adjustment layer adjusts merged pixels beyond its mask
-by the mask's outside coverage, where an 8-bit merge leaves them unadjusted.
+canvas-sized at every depth, like 8-bit. One difference remains: where an
+adjustment layer's mask is black outside its rectangle but thinned by its
+density, 16 bits and float adjust merged pixels out there by that much, and an
+8-bit merge leaves them unadjusted.
 The four layer locks —
 transparency, pixels, position and Lock All — and link groups behave exactly as
 they do at 8 bits, refuse the same edits with the same wording, and are saved

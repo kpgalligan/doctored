@@ -491,7 +491,7 @@ impl ResolvedNode<'_> {
                         let lx = canvas_xy.0 - i64::from(layer.offset.0);
                         let ly = canvas_xy.1 - i64::from(layer.offset.1);
                         let beyond = lx < 0 || ly < 0 || lx >= i64::from(lw) || ly >= i64::from(lh);
-                        if beyond && !layer.mask_reveals_outside() {
+                        if beyond && !layer.mask_reaches_outside() {
                             return; // outside the mask's extent: coverage 0
                         }
                         self.mask_byte(canvas_xy)

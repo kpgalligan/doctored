@@ -669,7 +669,7 @@ fn a_mask_edit_edits_the_raster_part_and_keeps_the_shape() {
     assert_eq!(
         seen["raster"],
         json!({"offset_x": 0, "offset_y": 0, "width": W, "height": H, "linked": true,
-               "density": 1.0, "feather": 0.0, "outside_coverage": 0})
+               "density": 1.0, "feather": 0.0, "outside_coverage": 255})
     );
     // Density is the raster part's: at one half the painted block shows at
     // half strength inside the shape, and the baked mask itself stays a

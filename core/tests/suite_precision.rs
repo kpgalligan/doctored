@@ -175,6 +175,8 @@ mod precision_layer_via;
 mod precision_locks;
 #[path = "precision_mask_invert.rs"]
 mod precision_mask_invert;
+#[path = "precision_mask_paint_grow.rs"]
+mod precision_mask_paint_grow;
 #[path = "precision_masks.rs"]
 mod precision_masks;
 #[path = "precision_merge.rs"]

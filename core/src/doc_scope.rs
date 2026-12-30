@@ -20,6 +20,7 @@ use image::{GrayImage, RgbaImage};
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
 use crate::doc_plane::{gray_image, image_plane, write_plane_byte, Plane};
+use crate::mask_grow::{settled, union_with_canvas};
 use crate::sampling;
 
 /// The offset mapping `doc_plane::LayerClip` uses, expressed as a coverage
@@ -123,10 +124,13 @@ impl DrDocument {
         })
     }
 
-    /// Writes the Rec. 709 gray of a full-storage result into an existing
-    /// layer/group mask. A group mask has canvas dimensions and still maps
-    /// through the group's offset. Keeps its enabled flag. `None` on missing
-    /// mask, bad dimensions/selection, Lock All, or unchanged bytes.
+    /// Writes the Rec. 709 gray of a result into an existing layer/group
+    /// mask, keeping its enabled flag. The result is the size of the stored
+    /// plane (`layer_mask_storage_image`), whose rect is then kept, or of the
+    /// plane read over the canvas (`layer_mask_canvas_image`): the mask then
+    /// grows to the samples that differ from its outside coverage and no
+    /// further (`mask_grow::settled`). `None` on missing mask, bad
+    /// dimensions/selection, Lock All, or unchanged bytes.
     pub fn apply_layer_mask(
         &self,
         idx: usize,
@@ -134,18 +138,22 @@ impl DrDocument {
         selection: Option<&[u8]>,
     ) -> Option<Self> {
         self.under_locks(idx, EditKind::Mask, |doc| {
-            let layer = doc.layers.get(idx)?;
-            let raster = layer.mask.as_ref()?;
-            let size = raster.dimensions();
-            if result.dimensions() != size {
+            let stored = doc.mask_rect(idx)?;
+            let from = if result.dimensions() == stored.0 {
+                stored
+            } else {
+                union_with_canvas(stored, (doc.width, doc.height))?
+            };
+            let ((w, h), offset) = from;
+            if result.dimensions() != (w, h) {
                 return None;
             }
-            let coverage = Coverage::new(doc, selection, layer.mask_properties.offset)?;
-            let before = raster.to_image().ok()?;
-            let mask = scoped_gray(&before, result, &coverage)?;
-            let mut out = doc.clone();
-            out.layers[idx].mask = Some(raster.rebuilt(mask));
-            Some(out)
+            let coverage = Coverage::new(doc, selection, offset)?;
+            let before = GrayImage::from_raw(w, h, doc.mask_samples_on(idx, from)?)?;
+            let samples = scoped_gray(&before, result, &coverage)?.into_raw();
+            let outside = doc.layers[idx].mask_properties.outside_coverage;
+            let (to, samples) = settled(samples, from, stored, outside)?;
+            doc.with_mask_on(idx, to, samples)
         })
     }
 

@@ -368,12 +368,24 @@ impl Layer {
         self.aligned_mask_with_job(job)
     }
 
-    /// Whether this layer has an enabled mask of outside coverage 255. An
-    /// ADJUSTMENT layer then reaches past its own rectangle
+    /// Whether this layer has an enabled mask that can show past the layer's
+    /// own rectangle: its outside coverage is 255, or its stored plane reaches
+    /// out there (painted after the canvas grew, or made from a selection). An
+    /// ADJUSTMENT layer then covers what the mask shows
     /// (`doc::walk_adjustment_coverage`, `doc_regional_tree`,
     /// `doc_regional_run`, `style_adjustment::shape_layer`); a raster has no pixels there.
-    pub(crate) fn mask_reveals_outside(&self) -> bool {
-        self.mask.is_some() && self.mask_enabled && self.mask_properties.outside_coverage == 255
+    pub(crate) fn mask_reaches_outside(&self) -> bool {
+        let Some(mask) = self.mask.as_ref().filter(|_| self.mask_enabled) else {
+            return false;
+        };
+        let end = |at: i32, size: u32| i64::from(at) + i64::from(size);
+        let (at, (w, h)) = (self.mask_properties.offset, mask.dimensions());
+        let (own, (lw, lh)) = (self.offset, self.pixels.dimensions());
+        self.mask_properties.outside_coverage == 255
+            || at.0 < own.0
+            || at.1 < own.1
+            || end(at.0, w) > end(own.0, lw)
+            || end(at.1, h) > end(own.1, lh)
     }
 
     /// Effective coverage aligned to any canvas rectangle. Ignores the enabled

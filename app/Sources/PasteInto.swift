@@ -11,10 +11,8 @@ import AppKit
 /// A masked paste lands the pasted layer centred on the selection's bounds
 /// (`PastePlacement.offset(…frame:)`) and gives it a CANVAS-sized, UNLINKED
 /// mask at (0, 0): the selection's coverage (Into), or its inverse with
-/// outside coverage 255 (Outside). Canvas-sized, never cropped to the layer,
-/// because a mask never grows when it is painted (`paint_mask`) — a
-/// layer-sized mask could never be revealed past the pasted pixels — and it
-/// is exactly what 16-bit From Selection already makes. The selection is
+/// outside coverage 255 (Outside). Canvas-sized, never cropped to the layer, so it keeps the
+/// selection's coverage past the pasted pixels, and exactly what 16-bit From Selection makes. The selection is
 /// consumed (`previous` keeps it for Reselect) in the same history row, and
 /// Quick Mask refuses (the Transform/Refine Selection precedent).
 struct PasteMask {

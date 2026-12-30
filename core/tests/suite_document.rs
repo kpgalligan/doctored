@@ -182,6 +182,8 @@ mod lock_tests;
 mod mask_invert_whole;
 #[path = "mask_outside_coverage.rs"]
 mod mask_outside_coverage;
+#[path = "mask_paint_grow.rs"]
+mod mask_paint_grow;
 #[path = "mask_plane_tiles.rs"]
 mod mask_plane_tiles;
 #[path = "mask_set.rs"]

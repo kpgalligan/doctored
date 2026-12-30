@@ -141,7 +141,7 @@ fn a_selection_wholly_inside_the_stored_rectangle_still_reads_right_everywhere()
 }
 
 #[test]
-fn a_group_mask_keeps_its_rectangle() {
+fn a_group_mask_inverts_across_the_whole_canvas() {
     let mut doc = DrDocument::from_pixels(RgbaImage::from_pixel(W, H, Rgba([9, 9, 9, 255])));
     let child = doc.layers[0].clone();
     doc.layers[0].kind = LayerKind::Group;
@@ -153,8 +153,6 @@ fn a_group_mask_keeps_its_rectangle() {
     ));
     doc.layers.push(child);
     doc.layers[1].depth = 1;
-    let stored: Vec<u8> = doc.layers[0].mask.as_ref().unwrap().samples().clone();
-
     // No selection: every stored sample and the outside constant flip.
     let whole = invert(&doc, 0, None).expect("an inverted group mask");
     let before = effective(&doc, 0);
@@ -164,26 +162,17 @@ fn a_group_mask_keeps_its_rectangle() {
     }
     assert_eq!(whole.layers[0].mask_properties.outside_coverage, 255);
 
-    // With a selection the plane keeps its size and offset; each stored
-    // sample takes the coverage at its own canvas position, 0 off the canvas.
+    // With a selection the plane grows to hold the canvas, and the group's own
+    // offset follows it.
     let selection = selection();
     let out = invert(&doc, 0, Some(&selection)).expect("a scoped group inversion");
     let layer = &out.layers[0];
-    assert_eq!(layer.mask.as_ref().unwrap().dimensions(), (W, H));
-    assert_eq!(layer.mask_properties.offset, (2, -1));
+    assert_eq!(layer.mask.as_ref().unwrap().dimensions(), (W + 2, H + 1));
+    assert_eq!(layer.mask_properties.offset, (0, -1));
+    assert_eq!(layer.offset, (0, -1));
     assert_eq!(layer.mask_properties.outside_coverage, 0);
-    for (i, &value) in stored.iter().enumerate() {
-        let (cx, cy) = (i as i32 % W as i32 + 2, i as i32 / W as i32 - 1);
-        let q = if cx < 0 || cy < 0 || cx >= W as i32 || cy >= H as i32 {
-            0
-        } else {
-            selection[(cy as u32 * W + cx as u32) as usize]
-        };
-        assert_eq!(
-            layer.mask.as_ref().unwrap().samples()[i],
-            scoped(value, q),
-            "stored sample {i}"
-        );
+    for (i, (&b, &a)) in before.iter().zip(&effective(&out, 0)).enumerate() {
+        assert_eq!(a, scoped(b, selection[i]), "canvas sample {i}");
     }
 }
 

@@ -1605,6 +1605,13 @@ Adjustment Layer and of the Layers panel's adjustment menu in every kind of docu
 enabled exactly when `add_adjustment_layer` takes its operation, and an enabled item with no
 dialog adds the layer.
 
+"raster masks reach a grown canvas", "group masks reach a grown canvas" and "adjustment masks
+reach a grown canvas" (`mask_growth.swift`) make a mask, grow the canvas and fill it, in every
+kind of document. A Reveal All mask
+from the menu or `add_layer_mask` hides nothing in the new area, and an edit there gives the
+picture of the same edit on a mask made after the canvas grew: a stroke and Fill, and on a raster
+layer a canvas stroke, the Paint Bucket and Gradient too. Red before the fix: Reveal All hid the new area, and no edit reached it.
+
 "canvas steps" (`action_canvas_steps.swift`) records Crop, Perspective Crop,
 Straighten Layer with Crop, Trim and Reveal All as the app commits them, each
 with a selection after it, at 8 and 16 bits; the selection made relative and

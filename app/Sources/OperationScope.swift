@@ -198,11 +198,22 @@ struct OperationCapture {
     /// captured selection — Edit ▸ Stroke…'s band. The capture keeps the
     /// real selection, so `isCurrent` still guards staleness.
     func applyingScratch(_ op: PlaneScratchOp, mask: [UInt8]?) -> RasterDocument? {
-        guard target.isCoverage, let scratch = RasterDocument.from(image: source),
-              let edited = op.run(scratch, in: placement, mask: mask),
+        guard target.isCoverage, let canvas = scratchSource(),
+              let scratch = RasterDocument.from(image: canvas.image),
+              let edited = op.run(scratch, in: canvas.placement, mask: mask),
               let result = edited.layerImage(0)
         else { return nil }
         return writing(result, selection: nil)
+    }
+
+    /// What a scratch fill or gradient paints: a mask over the whole canvas, because it may need
+    /// samples the mask does not store yet; any other target as captured.
+    private func scratchSource() -> (image: RasterImage, placement: PlanePlacement?)? {
+        guard target == .mask else { return (source, placement) }
+        guard let mask = doc.layerMaskOverCanvas(layerIndex) else { return nil }
+        return (mask.image, PlanePlacement(
+            x: mask.offsetX, y: mask.offsetY, width: mask.image.width, height: mask.image.height,
+            canvasWidth: doc.width, canvasHeight: doc.height))
     }
 
     func preview(_ op: (RasterImage) -> RasterImage?) -> CGImage? {

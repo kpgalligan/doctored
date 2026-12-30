@@ -73,7 +73,8 @@ extension RasterDocument {
     }
 
     /// Scalar counterpart for the layer/group mask, preserving its enabled
-    /// flag. Source and result are full raw storage from layerMaskStorage.
+    /// flag. Source and result are full raw storage from layerMaskStorage, or
+    /// the mask over the canvas from layerMaskOverCanvas, which lets it grow.
     func applyingLayerMask(
         _ idx: Int, _ result: RasterImage, selection: [UInt8]?
     ) -> RasterDocument? {
@@ -115,6 +116,18 @@ extension RasterDocument {
         var x: Int32 = 0
         var y: Int32 = 0
         guard let image = wrapImage(dr_doc_layer_mask_storage_image(ptr, idx, &x, &y))
+        else { return nil }
+        return (image, Int(x), Int(y))
+    }
+
+    /// The mask over its stored plane and the whole canvas together: the source of an edit that
+    /// may write anywhere on the canvas. `applyingLayerMask` takes its result, and the mask grows
+    /// to what changed. nil without a mask, or when it may not be stored at that size.
+    func layerMaskOverCanvas(_ idx: Int) -> (image: RasterImage, offsetX: Int, offsetY: Int)? {
+        guard isValidIndex(idx) else { return nil }
+        var x: Int32 = 0
+        var y: Int32 = 0
+        guard let image = wrapImage(dr_doc_layer_mask_canvas_image(ptr, idx, &x, &y))
         else { return nil }
         return (image, Int(x), Int(y))
     }

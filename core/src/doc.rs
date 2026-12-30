@@ -559,9 +559,10 @@ fn composite_adjustment_into(
 /// (ax, ay), canvas_xy)` once per accumulator pixel whose `k = coverage *
 /// opacity` is above 0, row by row, polling `job` per row. With no enabled
 /// mask every pixel is covered (an unmasked adjustment is canvas-wide); an
-/// enabled mask confines it to the layer's rectangle, or, at outside coverage
-/// 255, gates it everywhere: past the rectangle a pixel reads
-/// `Layer::effective_coverage_at`, so the layer covers a canvas that grew.
+/// enabled mask confines it to the layer's rectangle, or, when it can show past
+/// that (`Layer::mask_reaches_outside`), gates it everywhere: past the rectangle
+/// a pixel reads `Layer::effective_coverage_at`, so the layer covers a canvas
+/// that grew.
 pub(crate) fn walk_adjustment_coverage(
     acc_w: u32,
     acc_h: u32,
@@ -583,7 +584,7 @@ pub(crate) fn walk_adjustment_coverage(
     // when the mask hides them all or the rectangle holds the accumulator.
     let beyond = match (&layer.mask, &active_mask) {
         (Some(raw), Some(_))
-            if layer.mask_reveals_outside()
+            if layer.mask_reaches_outside()
                 && (rel_x > 0
                     || rel_y > 0
                     || rel_x + i64::from(lw) < i64::from(acc_w)
@@ -2145,7 +2146,9 @@ fn group_offset(layer: &Layer) -> Option<(i32, i32)> {
 
 /// What a freshly added layer mask is filled with.
 pub enum MaskKind<'a> {
-    /// Fully visible everywhere (255).
+    /// Fully visible everywhere (255), outside the mask's rect too: a mask
+    /// made to hide nothing keeps hiding nothing when the canvas grows, the
+    /// layer gains pixels or an unlinked layer moves.
     RevealAll,
     /// Fully hidden everywhere (0).
     HideAll,
@@ -2159,10 +2162,11 @@ pub enum MaskKind<'a> {
 impl DrDocument {
     /// Gives entry `idx` a mask (replacing any existing one) and enables it.
     /// The mask is created at exactly the layer's pixel dimensions — or, for
-    /// a GROUP, at the CANVAS's, which is the size a group mask always has
+    /// a GROUP, at the CANVAS's, which is the size a group mask starts at
     /// (`doc_group`): a group has no pixel buffer to be the size of. All three
     /// [`MaskKind`]s honour that; `FromSelection` is canvas-sized already, so
     /// on a group it is taken verbatim rather than cropped to anything.
+    /// Outside the mask's rect `RevealAll` reveals and the other two hide.
     /// `None` on an out-of-range index or a `FromSelection` buffer that is
     /// not canvas-sized. A MASK edit under `doc_lock`: only "Lock All"
     /// refuses it, so a pixel-locked layer's mask stays editable.
@@ -2178,7 +2182,10 @@ impl DrDocument {
                 Some((x, y)) => (i64::from(x), i64::from(y)),
                 None => (i64::from(layer.offset.0), i64::from(layer.offset.1)),
             };
-            let properties = crate::doc_mask::MaskProperties::at((off_x as i32, off_y as i32));
+            let mut properties = crate::doc_mask::MaskProperties::at((off_x as i32, off_y as i32));
+            if matches!(kind, MaskKind::RevealAll) {
+                properties.outside_coverage = 255;
+            }
             if !properties.valid((lw, lh))
                 || !doc.native_masks_fit_dimensions(doc.layers.iter().enumerate().filter_map(
                     |(i, l)| {
@@ -2295,13 +2302,13 @@ impl DrDocument {
     /// `mask' = round(lerp(mask, luma(straight colour), overlay alpha))`.
     /// Painting white therefore reveals and black hides, with the stroke's
     /// own anti-aliasing (and any selection clipping the caller already
-    /// applied to the overlay) carried by the alpha. Overlay pixels outside
-    /// the layer are ignored; `None` if the layer has no mask, the buffer is
-    /// the wrong size, or the layer's extent misses the canvas entirely (no
-    /// mask pixel could change), matching `painting_layer`. A GROUP's mask is
-    /// CANVAS-sized and sits at the group's own offset — which is exactly what
-    /// that offset positions (`doc_align`) — so the same walk covers it with
-    /// the canvas as its frame. A MASK edit under `doc_lock`.
+    /// applied to the overlay) carried by the alpha. Where the overlay
+    /// changes coverage outside the mask's stored rect, the mask first grows
+    /// to hold those samples (`doc_mask_grow`); a stroke that only repeats the
+    /// outside coverage there grows nothing. `None` if the layer has no mask,
+    /// the buffer is the wrong size, or the mask model or the native mask
+    /// budget refuses the grown mask. A GROUP's mask sits at the group's own
+    /// offset (`doc_align`) and grows alike. A MASK edit under `doc_lock`.
     ///
     /// Since 13B-4 the walk reads and writes only the overlay's nonzero
     /// canvas rect on the mask's own plane (its dimensions and
@@ -2313,8 +2320,7 @@ impl DrDocument {
     /// the channel paints' rule — so such a stroke adds no Undo step.
     pub fn paint_mask(&self, idx: usize, overlay: &[u8]) -> Option<Self> {
         self.under_locks(idx, EditKind::Mask, |doc| {
-            let layer = doc.layer(idx)?;
-            let mask = layer.mask.as_ref()?;
+            doc.layer(idx)?.mask.as_ref()?;
             let expected = (doc.width as usize)
                 .checked_mul(doc.height as usize)?
                 .checked_mul(4)?;
@@ -2322,23 +2328,26 @@ impl DrDocument {
                 return None;
             }
             let canvas = (doc.width, doc.height);
-            let dimensions = mask.dimensions();
+            // No nonzero overlay pixel: nothing could change.
+            let (x, y, w, h) =
+                crate::layer_rect::nonzero_rect(canvas, |i| overlay[i * 4..i * 4 + 4] != [0; 4])?;
+            let (x, y) = (i64::from(x), i64::from(y));
+            let span = (x, y, x + i64::from(w), y + i64::from(h));
+            let grown = match doc.mask_paint_beyond(idx, overlay, span) {
+                None => None,
+                Some(beyond) => {
+                    let to = crate::mask_grow::union_with(doc.mask_rect(idx)?, beyond)?;
+                    let samples = doc.mask_samples_on(idx, to)?;
+                    Some(doc.with_mask_on(idx, to, samples)?)
+                }
+            };
+            let doc = grown.as_ref().unwrap_or(doc);
+            let layer = doc.layer(idx)?;
+            let mask = layer.mask.as_ref()?;
             let offset = layer.mask_properties.offset;
-            // A mask off the canvas: no sample could change.
-            crate::layer_rect::plane_clip(canvas, dimensions, offset)?;
             let rect =
-                crate::layer_rect::nonzero_rect(canvas, |i| overlay[i * 4..i * 4 + 4] != [0; 4])
-                    .and_then(|(x, y, w, h)| {
-                        let (x, y) = (i64::from(x), i64::from(y));
-                        let end = (x + i64::from(w), y + i64::from(h));
-                        crate::layer_rect::canvas_rect_on_plane(
-                            canvas,
-                            dimensions,
-                            offset,
-                            (x, y, end.0, end.1),
-                        )
-                    });
-            // No nonzero overlay pixel on the mask: nothing could change.
+                crate::layer_rect::canvas_rect_on_plane(canvas, mask.dimensions(), offset, span);
+            // The overlay misses the mask and changes nothing beyond it.
             let (rx, ry, rw, rh) = rect?;
             let mut samples = mask.read_rect(rx, ry, rw, rh)?;
             for (k, v) in samples.iter_mut().enumerate() {
@@ -2364,6 +2373,42 @@ impl DrDocument {
             let painted = mask.with_rect(rx, ry, rw, rh, &samples).ok()??;
             doc.with_layer(idx, |l| l.mask = Some(painted))
         })
+    }
+
+    /// The canvas rect of the overlay samples in `span` that would change
+    /// entry `idx`'s coverage OUTSIDE its mask's stored rect; `None` when
+    /// there are none. `overlay` is [`Self::paint_mask`]'s, already sized.
+    fn mask_paint_beyond(
+        &self,
+        idx: usize,
+        overlay: &[u8],
+        span: crate::mask_grow::CanvasSpan,
+    ) -> Option<crate::mask_grow::CanvasSpan> {
+        use crate::mask_grow::{holds, widened};
+        let stored = self.mask_rect(idx)?;
+        if holds(stored, span.0, span.1) && holds(stored, span.2 - 1, span.3 - 1) {
+            return None;
+        }
+        let outside = self.layers[idx].mask_properties.outside_coverage;
+        let mut beyond = None;
+        for cy in span.1..span.3 {
+            for cx in span.0..span.2 {
+                if holds(stored, cx, cy) {
+                    continue;
+                }
+                let at = (cy as usize * self.width as usize + cx as usize) * 4;
+                let sp = [
+                    overlay[at],
+                    overlay[at + 1],
+                    overlay[at + 2],
+                    overlay[at + 3],
+                ];
+                if channel_lerp(outside, sp).is_some_and(|v| v != outside) {
+                    beyond = widened(beyond, cx, cy);
+                }
+            }
+        }
+        beyond
     }
 
     /// Layer `idx`'s mask expanded to an opaque grayscale RGBA image (for the

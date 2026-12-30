@@ -302,8 +302,9 @@ fn raw_paint_and_scoped_filter_follow_mask_placement_and_apply_bakes_effective()
 fn native_v10_roundtrip_preserves_independent_storage_and_rejects_bad_properties() {
     let _serial = serial();
     let dir = TempDir::new().unwrap();
+    // Outside coverage 0, which a v10 record means without saying it.
     let doc = mask_fixture((10, 8), (3, 2), (2, 1))
-        .add_mask(1, MaskKind::RevealAll)
+        .add_mask(1, MaskKind::FromSelection(&[255; 80]))
         .unwrap();
     let moved = translate(&doc, 1, -4.0, 3.0);
     let adjusted = configured(&moved, 1, false, 0.375, 2.5);
@@ -475,8 +476,9 @@ fn every_legacy_version_migrates_default_properties_and_mask_location() {
 #[test]
 fn fractional_mask_affine_is_bilinear_and_rerasterizing_content_preserves_mask() {
     let _serial = serial();
+    // White on an outside coverage of 0, so the half-pixel move blends.
     let doc = mask_fixture((6, 6), (1, 1), (2, 2))
-        .add_mask(1, MaskKind::RevealAll)
+        .add_mask(1, MaskKind::FromSelection(&[255; 36]))
         .unwrap();
     let transformed = owned(unsafe {
         dr_doc_transform_mask(

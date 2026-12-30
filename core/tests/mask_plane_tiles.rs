@@ -276,24 +276,27 @@ fn a_dab_on_a_moved_mask_writes_its_own_samples() {
     let painted = unsafe { dr_doc_painting_layer_mask(masked, 0, overlay.as_ptr(), W, H) };
     assert!(!painted.is_null(), "a painted mask");
     let (dims, offset, got) = stored_mask(painted, 0);
+    let (gw, gh) = (850_u32, 670_u32);
     assert_eq!(
         (dims, offset),
-        ((mw, mh), (ox, oy)),
-        "the mask keeps its rect"
+        ((gw, gh), (ox, oy)),
+        "the mask grows to the dab across its edges"
     );
-    for my in 0..mh {
-        for mx in 0..mw {
+    for my in 0..gh {
+        for mx in 0..gw {
             let (cx, cy) = (mx as i32 + ox, my as i32 + oy);
             let under = dabs.iter().any(|&(x, y, w, h)| {
                 (x as i32..(x + w) as i32).contains(&cx) && (y as i32..(y + h) as i32).contains(&cy)
             });
             let want = if under {
                 77
-            } else {
+            } else if mx < mw && my < mh {
                 pattern[(my * mw + mx) as usize]
+            } else {
+                0
             };
             assert_eq!(
-                got[(my * mw + mx) as usize],
+                got[(my * gw + mx) as usize],
                 want,
                 "mask sample ({mx}, {my})"
             );

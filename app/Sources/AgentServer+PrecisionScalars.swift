@@ -44,7 +44,8 @@ extension AgentServer {
                 input = try PrecisionScalarBuffer(samples: [UInt16](repeating: 0, count: doc.width * doc.height),
                     width: doc.width, height: doc.height)
             } else { input = try PrecisionStrokeCoverage.selection(width: doc.width, height: doc.height, selection: selection) }
-            command = try .setMask(layer: layer, width: doc.width, height: doc.height)
+            command = try .setMask(layer: layer, width: doc.width, height: doc.height,
+                                   outsideCoverage: mode == "reveal_all" ? 255 : 0)
         case "remove_layer_mask":
             if boolArg(a, "apply") == true { return try applyNativeLayerMask(a, document: document) }
             command = try .removeMask(layer: layer)

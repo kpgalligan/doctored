@@ -177,7 +177,7 @@ fn raster_run(
 /// `ResolvedNode::composite`'s adjustment arm over a run, with no staged
 /// guide (its guide value is 0.0): unmasked, canvas-wide at `k = opacity`;
 /// masked, `k = coverage · opacity` inside the layer's rect and, only when
-/// the mask reveals outside it, past it; nothing where `k ≤ 0`.
+/// the mask reaches outside it, past it; nothing where `k ≤ 0`.
 fn adjustment_run(
     node: &ResolvedNode<'_>,
     adjustment: &Adjustment,
@@ -189,7 +189,7 @@ fn adjustment_run(
     let kind = blend_kind_byte(node.blend, transfer.is_none());
     let samples = match &node.mask {
         None => 0..run.count,
-        Some(_) if node.layer.mask_reveals_outside() => 0..run.count,
+        Some(_) if node.layer.mask_reaches_outside() => 0..run.count,
         Some(_) => {
             let layer = node.layer;
             let (lw, lh) = layer.pixels.dimensions();

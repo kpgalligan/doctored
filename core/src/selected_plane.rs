@@ -34,11 +34,10 @@
 //!   (its `mask_properties.offset` + dimensions, as `doc_scope` maps it) or
 //!   the canvas for a channel; samples outside R read as the mask's
 //!   `outside_coverage`. Off-canvas landing is discarded, so the walk always
-//!   answers `MovedSamples::Rect`. A channel stays canvas-sized. A raster or
-//!   adjustment mask's storage grows to `R ∪ ((F ∪ landing) ∩ canvas)`, the
-//!   new area at `outside_coverage`, and its offset moves only on growth. A
-//!   GROUP mask keeps its storage (its offset positions it, `doc_mask_set`)
-//!   and the write is clipped to R. Link, density, feather, enabled,
+//!   answers `MovedSamples::Rect`. A channel stays canvas-sized. A mask's
+//!   storage grows to `R ∪ ((F ∪ landing) ∩ canvas)`, the new area at
+//!   `outside_coverage`, and its offset moves only on growth; a group's own
+//!   offset, which mirrors its mask's, moves with it. Link, density, feather, enabled,
 //!   outside coverage, layer pixels, comps and the warp binding are untouched.
 //! * LOCKS. A mask edit is `EditKind::Mask` (only Lock All refuses, Lock
 //!   Pixels allows); a channel has no lock. A retained source, a text/shape
@@ -52,8 +51,7 @@
 //! both depths' plan/edit. It supplies only the plane's `read` (outside the stored rect R →
 //! `outside_coverage`), `V = R ∪ canvas`, `Hole::Fill(bg)` (`lerp(v, bg, c)`, alpha kept —
 //! `moved_pixel`'s `fill`) and the writer to THE walk (`StoredSample` for `u8`/`u16` as opaque
-//! gray); a raster/adjustment mask grows to `R ∪ window` at its outside coverage, a group mask is
-//! clipped to R, a channel stays canvas-sized; Lock All refuses a mask (`EditKind::Mask`), a
+//! gray); a mask grows to `R ∪ window` at its outside coverage, a channel stays canvas-sized; Lock All refuses a mask (`EditKind::Mask`), a
 //! channel has no lock, float storage, retained sources and descriptions never refuse. Plan:
 //! `plan_scratch` + `landing_scratch` (or `bounded_scratch`) over V plus `S·|V|` (S = 1 at 8 bits,
 //! 2 at 16/32); a move's landing term is 0. Families `selected_pixels_transform` and
@@ -109,8 +107,7 @@ impl StoredSample for u16 {
 }
 
 /// The targeted plane: its stored canvas rect R, its samples, the coverage
-/// outside R, and whether its storage may grow (not a channel, not a group
-/// mask). `selected_color_plane` builds one over a layer's colour
+/// outside R, and whether its storage may grow (a mask's; not a channel's). `selected_color_plane` builds one over a layer's colour
 /// component.
 pub(crate) struct Source<'a, S> {
     pub(crate) rect: CanvasRect,
@@ -272,7 +269,7 @@ impl DrDocument {
                     mask,
                     (i64::from(offset.0), i64::from(offset.1), w, h),
                     entry.mask_properties.outside_coverage,
-                    entry.kind != LayerKind::Group,
+                    true,
                 ))
             }
             SelectedTarget::Channel(i) => {
@@ -384,6 +381,9 @@ impl DrDocument {
                     properties.offset = offset;
                     layer.mask_properties = properties;
                 }
+                if layer.kind == LayerKind::Group {
+                    layer.offset = offset;
+                }
                 layer.mask = Some(plane.rebuilt(image));
             }
             SelectedTarget::Channel(i) => next.channels[i].data = plane.rebuilt(image),
@@ -416,7 +416,7 @@ impl PrecisionDocument {
                     mask.plane(),
                     (i64::from(offset.0), i64::from(offset.1), w, h),
                     u16::from(properties.outside_coverage) * 257,
-                    record.children().is_none(),
+                    true,
                 ))
             }
             SelectedTarget::Channel(i) => {

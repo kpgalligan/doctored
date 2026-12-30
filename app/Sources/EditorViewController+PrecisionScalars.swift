@@ -18,7 +18,8 @@ extension EditorViewController {
                     selection: kind == DR_MASK_FROM_SELECTION ? capture.selection : nil)
             }
             let work = try PrecisionPixelEdit(capture.source,
-                command: .setMask(layer: capture.layer, width: width, height: height), input: input)
+                command: .setMask(layer: capture.layer, width: width, height: height,
+                                  outsideCoverage: kind == DR_MASK_REVEAL_ALL ? 255 : 0), input: input)
             let name = kind == DR_MASK_HIDE_ALL ? "hide_all" : kind == DR_MASK_FROM_SELECTION ? "from_selection" : "reveal_all"
             try capture.publish(work.run(), to: document, name: actionName, record: .addLayerMask(kind: name))
         } catch { presentPrecisionError(error) }

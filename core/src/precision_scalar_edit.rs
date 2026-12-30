@@ -26,8 +26,17 @@
 //! mask or channel take the 16-bit path above: the plane is u16 coverage at every depth, so it is
 //! edited code for code as a 16-bit document's. On one float Red/Green/Blue/Alpha plane an
 //! adjustment runs under `float_plane_adjust`'s rule, and Auto refuses there by name.
+//!
+//! PAINTING A MASK reaches the whole canvas (`paints_canvas`): a stroke, Fill, Gradient, the
+//! bucket, Dodge / Burn and `replace_canvas` run over the stored rect joined with the canvas rect
+//! they can write (`working_geometry`), and the result keeps only what differs from the outside
+//! coverage (`mask_grow::settled`), as `doc_mask_grow` does at 8 bits. The plan names the stored
+//! plane and forecasts the scratch of the largest one the edit can work on, the mask joined with
+//! the canvas, since the reach is in the samples. A filter other than Invert writes the stored
+//! samples alone.
 use crate::gradient_field::{FieldStop, FieldStyle};
 use crate::job_control::JobContext;
+use crate::mask_grow::{canvas_span, grown, settled, union_with, union_with_canvas};
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_image::{
     admit, pixel_count, reserved_vec, PrecisionRun, PrecisionStorage, BOOKKEEPING_BYTES,
@@ -311,13 +320,9 @@ impl ScalarEdit {
                     .ok_or("native scalar target has no mask")?;
                 let stored = (mask.plane().dimensions(), mask.properties().offset);
                 // A selection-scoped mask Invert writes over the union of the
-                // stored rect and the canvas (`mask_invert`); a group's mask
-                // keeps its rect, as at byte depth.
-                let group = layer.is_some_and(|l| {
-                    matches!(l.content, Content::Group(_) | Content::PassThrough(_))
-                });
-                if self.mask_invert && self.selection && !group {
-                    return crate::mask_invert::union_with_canvas(stored, doc.dimensions())
+                // stored rect and the canvas (`mask_grow`).
+                if self.mask_invert && self.selection {
+                    return union_with_canvas(stored, doc.dimensions())
                         .ok_or_else(|| "native mask invert extent is out of range".to_string());
                 }
                 Ok(stored)
@@ -342,11 +347,111 @@ impl ScalarEdit {
             }
         }
     }
+    /// Whether this edit paints a layer mask anywhere on the canvas (module
+    /// doc), growing the mask where it has to.
+    fn paints_canvas(&self) -> bool {
+        matches!(self.target, ScalarTarget::Mask)
+            && matches!(
+                self.operation,
+                ScalarOperation::Fill { .. }
+                    | ScalarOperation::Paint { .. }
+                    | ScalarOperation::Gradient { .. }
+                    | ScalarOperation::BucketFill { .. }
+                    | ScalarOperation::DodgeBurn { .. }
+                    | ScalarOperation::ReplaceCanvas {}
+            )
+    }
+    /// The plane an edit runs over: [`Self::geometry`]'s, joined for a mask
+    /// paint with the canvas rect its samples can write.
+    fn working_geometry(
+        &self,
+        doc: &PrecisionDocument,
+        payload: &[u16],
+        selection: &[u16],
+    ) -> Result<PlaneGeometry, String> {
+        let stored = self.geometry(doc)?;
+        if !self.paints_canvas() {
+            return Ok(stored);
+        }
+        let canvas = doc.dimensions();
+        let bounds = |samples: &[u16]| {
+            crate::layer_rect::coverage_rect16(samples, canvas, canvas, (0, 0)).map(
+                |(x, y, w, h)| {
+                    let (x, y) = (i64::from(x), i64::from(y));
+                    (x, y, x + i64::from(w), y + i64::from(h))
+                },
+            )
+        };
+        // The bucket's region may run through samples it does not select.
+        let mut reach = if selection.is_empty()
+            || matches!(self.operation, ScalarOperation::BucketFill { .. })
+        {
+            Some(canvas_span(canvas))
+        } else {
+            bounds(selection)
+        };
+        if matches!(
+            self.operation,
+            ScalarOperation::Paint { .. } | ScalarOperation::DodgeBurn { .. }
+        ) {
+            reach = reach
+                .zip(bounds(payload))
+                .map(|(a, b)| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)));
+        }
+        let Some(reach) = reach.filter(|r| r.0 < r.2 && r.1 < r.3) else {
+            return Ok(stored);
+        };
+        let to = union_with(stored, reach)
+            .ok_or_else(|| "native mask edit extent is out of range".to_string())?;
+        let fits = doc
+            .layer(self.index)
+            .and_then(|l| l.mask())
+            .is_some_and(|m| m.properties().valid(to.0));
+        if to != stored && !fits {
+            return Err("native mask edit exceeds the mask's padded extent".into());
+        }
+        Ok(to)
+    }
     pub fn plan(&self, doc: &PrecisionDocument) -> Result<Value, String> {
-        let (dimensions, offset) = self.geometry(doc)?;
+        // A mask edit beside a vector mask runs on the raster part
+        // (`precision_lock::under_locks`), whose rect is not the baked mask's.
+        if matches!(self.target, ScalarTarget::Mask) {
+            if let Some((exposed, _)) = doc.exposing_vector_mask(self.index)? {
+                if exposed
+                    .layer(self.index)
+                    .is_some_and(|l| l.mask().is_some())
+                {
+                    let mut plan = self.plan_target(&exposed)?;
+                    plan["retained_bytes"] = doc.retained_bytes().into();
+                    return Ok(plan);
+                }
+            }
+        }
+        self.plan_target(doc)
+    }
+    /// [`Self::plan`] with the target's own plane in its slot.
+    fn plan_target(&self, doc: &PrecisionDocument) -> Result<Value, String> {
+        let geometry = self.geometry(doc)?;
+        if self.mask_invert {
+            self.admit_mask_growth(doc, geometry.0)?;
+        }
+        let widest = if self.paints_canvas() {
+            union_with_canvas(geometry, doc.dimensions()).unwrap_or(geometry)
+        } else {
+            geometry
+        };
+        self.plan_over(doc, geometry, widest)
+    }
+    /// [`Self::plan`] of an edit whose target plane is the first geometry and
+    /// which works on `working` ([`Self::working_geometry`]).
+    fn plan_over(
+        &self,
+        doc: &PrecisionDocument,
+        (dimensions, offset): PlaneGeometry,
+        working: PlaneGeometry,
+    ) -> Result<Value, String> {
         let (w, h) = dimensions;
         let n = pixel_count(w, h)? as u64;
-        self.admit_mask_growth(doc, dimensions)?;
         let (cw, ch) = doc.dimensions();
         let canvas = u64::from(cw) * u64::from(ch);
         let payload = match self.operation {
@@ -363,8 +468,18 @@ impl ScalarEdit {
         // stages replace the `n·32` term (`float_plane_filter::plan`,
         // `float_plane_adjust::plan`).
         let stored_f32 = (float.is_some() && self.color_target()) || tone.is_some();
-        let planes = if stored_f32 { 0 } else { n * 32 };
-        let mut scratch = 8 * BOOKKEEPING_BYTES + planes + input * 2;
+        // A paint over a grown mask holds the plane read, written, cut back
+        // and tiled (2 bytes each) and no filter stage; the bucket adds its
+        // region grow.
+        let reached = u64::from(working.0 .0) * u64::from(working.0 .1);
+        let planes = if stored_f32 {
+            0
+        } else if reached == n || matches!(self.operation, ScalarOperation::BucketFill { .. }) {
+            reached.saturating_mul(32)
+        } else {
+            (n * 32).max(reached.saturating_mul(12))
+        };
+        let mut scratch = (8 * BOOKKEEPING_BYTES + input * 2).saturating_add(planes);
         if let Some(edit) = float {
             scratch += crate::float_plane_filter::plan(
                 edit,
@@ -389,17 +504,14 @@ impl ScalarEdit {
             json!({"retained_bytes":doc.retained_bytes(),"scratch_bytes":scratch,"input_samples":input,"payload_samples":payload,"selection_samples":input-payload,"width":w,"height":h,"x":offset.0,"y":offset.1,"input_width":cw,"input_height":ch,"input_planes":input.checked_div(canvas).unwrap_or(0)}),
         )
     }
-    /// Refuses a mask Invert whose grown plane (`geometry`) the mask model
-    /// or the native mask budget cannot hold. Nothing to check when the
-    /// plane keeps its stored size.
+    /// Refuses a mask edit whose grown plane the mask model or the native
+    /// mask budget cannot hold. Nothing to check when the plane keeps its
+    /// stored size.
     fn admit_mask_growth(
         &self,
         doc: &PrecisionDocument,
         dimensions: (u32, u32),
     ) -> Result<(), String> {
-        if !self.mask_invert {
-            return Ok(());
-        }
         let Some(mask) = doc.layer(self.index).and_then(|l| l.mask()) else {
             return Ok(());
         };
@@ -408,7 +520,7 @@ impl ScalarEdit {
             return Ok(());
         }
         if !mask.properties().valid(dimensions) {
-            return Err("native mask invert exceeds the mask's padded extent".into());
+            return Err("native mask edit exceeds the mask's padded extent".into());
         }
         // The budget is a total, so any entry of the stored size stands for
         // this mask.
@@ -418,22 +530,28 @@ impl ScalarEdit {
         }
         doc.native_fits_geometry(doc.dimensions(), &rasters, &masks, doc.channels.len())
     }
-    fn read(&self, doc: &PrecisionDocument, job: JobContext<'_>) -> Result<Vec<u16>, String> {
+    /// The target's samples over `to`: its own plane or, for a mask, a rect
+    /// that holds it.
+    fn read(
+        &self,
+        doc: &PrecisionDocument,
+        to: PlaneGeometry,
+        job: JobContext<'_>,
+    ) -> Result<Vec<u16>, String> {
         match self.target {
             ScalarTarget::Channel => doc.channels()[self.index].plane().to_contiguous_polled(job),
             ScalarTarget::Mask => {
                 let mask = doc.layer(self.index).unwrap().mask().unwrap();
                 let stored = (mask.plane().dimensions(), mask.properties().offset);
-                let to = self.geometry(doc)?;
                 if to == stored {
                     return mask.plane().to_contiguous_polled(job);
                 }
-                // The grown plane of a selection-scoped Invert: the stored
-                // samples, the outside constant everywhere else.
+                // A grown plane: the stored samples, the outside constant
+                // everywhere else.
                 job.check()?;
                 let outside = u16::from(mask.properties().outside_coverage) * 257;
                 let samples = mask.plane().to_contiguous()?;
-                crate::mask_invert::grown(&samples, stored, to, outside)
+                grown(&samples, stored, to, outside)
                     .ok_or_else(|| "could not allocate precision output".to_string())
             }
             ScalarTarget::Cyan
@@ -568,7 +686,7 @@ impl ScalarEdit {
             return Err("scalar Auto coverage count differs from plan".into());
         }
 
-        let samples = self.read(doc, job)?;
+        let samples = self.read(doc, self.geometry(doc)?, job)?;
         let local = self.local_coverage(doc, input, job)?;
         let output = crate::precision_scalar_filter::auto_levels(
             edit,
@@ -624,22 +742,25 @@ impl ScalarEdit {
         job: JobContext<'_>,
     ) -> Result<Option<PrecisionDocument>, String> {
         let plan = self.plan(doc)?;
-        let scratch = plan["scratch_bytes"].as_u64().unwrap();
-        admit(doc.retained_bytes(), scratch, other, limit)?;
-        job.reserve(scratch)?;
-        let job = job.with_reservation_floor(scratch);
         if input.len() != plan["input_samples"].as_u64().unwrap() as usize {
             return Err("native scalar input count differs from plan".into());
         }
+        let payload = plan["payload_samples"].as_u64().unwrap() as usize;
+        let selection = &input[payload..];
+        let input = &input[..payload];
+        let working = self.working_geometry(doc, input, selection)?;
+        let scratch = self.plan_over(doc, self.geometry(doc)?, working)?["scratch_bytes"]
+            .as_u64()
+            .unwrap();
+        admit(doc.retained_bytes(), scratch, other, limit)?;
+        job.reserve(scratch)?;
+        let job = job.with_reservation_floor(scratch);
         if matches!(self.operation, ScalarOperation::DodgeBurn { exposure, .. } if exposure == 0.) {
             job.report(1., 5)?;
             return Ok(None);
         }
-        let (dimensions, offset) = self.geometry(doc)?;
+        let (dimensions, offset) = working;
         let (w, h) = dimensions;
-        let payload = plan["payload_samples"].as_u64().unwrap() as usize;
-        let selection = &input[payload..];
-        let input = &input[..payload];
         let float = self.float_filter(doc);
         if let (Some(edit), true) = (float, self.color_target()) {
             return doc.float_plane_filter_unlocked(
@@ -660,7 +781,7 @@ impl ScalarEdit {
                 job,
             );
         }
-        let before = self.read(doc, job)?;
+        let before = self.read(doc, working, job)?;
         let region = if let ScalarOperation::BucketFill {
             x,
             y,
@@ -901,17 +1022,24 @@ impl ScalarEdit {
             ScalarTarget::Mask => {
                 let mut layer = doc.layer(self.index).unwrap().clone();
                 let mask = layer.mask.as_mut().unwrap();
+                let stored = self.geometry(doc)?;
+                let (((w, h), offset), out) = if working == stored {
+                    (working, out)
+                } else {
+                    let outside = u16::from(mask.properties.outside_coverage) * 257;
+                    let kept = settled(out, working, stored, outside)
+                        .ok_or("could not allocate precision output")?;
+                    self.admit_mask_growth(doc, kept.0 .0)?;
+                    kept
+                };
                 // Shares every tile the edit left unchanged (13B-4): a dab
                 // retains the tiles it touched.
                 mask.plane = mask.plane.rebuilt(w, h, out)?;
-                if self.mask_invert {
-                    if self.selection {
-                        // The plane may have grown to hold the canvas.
-                        mask.properties.offset = offset;
-                    } else {
-                        // Everything inverts, the outside constant with it.
-                        mask.properties.outside_coverage = 255 - mask.properties.outside_coverage;
-                    }
+                // The plane may have grown.
+                mask.properties.offset = offset;
+                if self.mask_invert && !self.selection {
+                    // Everything inverts, the outside constant with it.
+                    mask.properties.outside_coverage = 255 - mask.properties.outside_coverage;
                 }
                 doc.replacing_layer(self.index, layer)?
             }

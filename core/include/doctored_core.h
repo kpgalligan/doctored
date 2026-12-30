@@ -2397,7 +2397,7 @@ bool dr_selection_smooth(uint8_t *mask, uint32_t width, uint32_t height,
  * stay in canvas coordinates. Whole-document geometry transforms both.
  * Density and feather affect derived coverage while preserving original bytes:
  * effective = (1-density) + density*feathered_coverage. Outside raw bounds is
- * zero before feather/density. Numeric feather radius stays in canvas pixels
+ * the mask's outside coverage, 0 or 255, before feather/density. Numeric feather radius stays in canvas pixels
  * through geometry. Replacing pixels preserves an existing independent mask.
  * Native v10 persists placement, linking, density, feather and raw dimensions.
  *
@@ -2408,13 +2408,15 @@ bool dr_selection_smooth(uint8_t *mask, uint32_t width, uint32_t height,
  * projection (dr_doc_flattened) applies masks. */
 
 typedef enum {
-  DR_MASK_REVEAL_ALL = 0,     /* filled 255: the layer shows in full */
+  DR_MASK_REVEAL_ALL = 0,     /* 255 everywhere: the layer shows in full */
   DR_MASK_HIDE_ALL = 1,       /* filled 0: the layer is hidden entirely */
   DR_MASK_FROM_SELECTION = 2, /* the selection buffer, cropped to the layer */
 } DrMaskKind;
 
 /* Gives layer idx a mask (replacing any existing one) and enables it, at
- * exactly the layer's pixel size. For DR_MASK_FROM_SELECTION, `selection` is
+ * exactly the layer's pixel size. DR_MASK_REVEAL_ALL has outside coverage
+ * 255, so it still hides nothing when the canvas or the layer grows; the other
+ * kinds have 0. For DR_MASK_FROM_SELECTION, `selection` is
  * a CANVAS-sized coverage buffer as described under "Selection regions"
  * above — w and h must equal the canvas size — and is CROPPED to the layer's
  * rect: each mask pixel takes the selection value at its own canvas position,
@@ -2448,11 +2450,12 @@ DrDocument *dr_doc_with_layer_mask_enabled(const DrDocument *doc, size_t idx,
  *   mask' = round(lerp(mask, luma(straight color), overlay alpha))
  * so painting white reveals and black hides, with the stroke's own
  * anti-aliasing (and any selection the caller already clipped the overlay
- * with) carried by the alpha. Overlay pixels outside raw mask bounds are ignored
- * (the mask does NOT grow). Density/feather remain untouched. NULL on a missing
- * mask, dimension mismatch, when raw mask bounds miss the canvas entirely
- * (no mask pixel could change), matching dr_doc_painting_layer, and when no
- * mask byte would change (white over white, a transparent overlay): no
+ * with) carried by the alpha. Where the overlay changes coverage outside the
+ * raw mask bounds, the raw plane first grows to hold those pixels, filled with
+ * the outside coverage; painting that coverage's own value there grows nothing.
+ * Density/feather remain untouched. NULL on a missing mask, dimension
+ * mismatch, a grown mask the mask model or budget refuses, and when no
+ * coverage would change (white over white, a transparent overlay): no
  * phantom undo step, the channel paint's rule. */
 DrDocument *dr_doc_painting_layer_mask(const DrDocument *doc, size_t idx,
                                        const uint8_t *src, uint32_t w,
@@ -2689,6 +2692,9 @@ DrDocument *dr_doc_with_layer_plane(const DrDocument *doc, size_t idx,
 DrDocument *dr_doc_apply_layer_pixels(const DrDocument *doc, size_t idx,
                                        const DrImage *result, const uint8_t *selection,
                                        uint32_t w, uint32_t h);
+/* `result` may also be the size of dr_doc_layer_mask_canvas_image: the mask
+ * then grows to hold the pixels that differ from its outside coverage, and no
+ * further. */
 DrDocument *dr_doc_apply_layer_mask(const DrDocument *doc, size_t idx,
                                      const DrImage *result, const uint8_t *selection,
                                      uint32_t w, uint32_t h);
@@ -2706,6 +2712,13 @@ DrDocument *dr_doc_apply_channel(const DrDocument *doc, size_t idx,
  * returned image with dr_image_free. NULL without a valid mask. */
 DrImage *dr_doc_layer_mask_storage_image(const DrDocument *doc, size_t idx,
                                          int32_t *offset_x, int32_t *offset_y);
+/* The same mask over the smallest rect that holds its stored plane and the
+ * canvas, the added pixels at its outside coverage: the source of an edit that
+ * may write anywhere on the canvas (Fill, Stroke, Gradient, the Paint Bucket),
+ * written back with dr_doc_apply_layer_mask. NULL also when the mask may not
+ * be stored at that size. */
+DrImage *dr_doc_layer_mask_canvas_image(const DrDocument *doc, size_t idx,
+                                        int32_t *offset_x, int32_t *offset_y);
 
 /* --- coverage painting (the mask-painting lerp; see
  *     dr_doc_painting_layer_mask for the formula) ---
@@ -3293,7 +3306,7 @@ char *dr_asl_encode(const char *presets_json, char **err_out);
  * sibling that does not exist, or sending an already-clipped group to the
  * back of its level, changes no picture.
  *
- * A GROUP's MASK is CANVAS-sized, unlike a layer's, which is always its
+ * A GROUP's MASK starts CANVAS-sized, unlike a layer's, which starts at its
  * layer's own size — a group has no pixel buffer to be the size of, and
  * a PSD's group masks are canvas space too. dr_doc_adding_layer_mask
  * creates one at the canvas size for all three kinds,
@@ -3739,10 +3752,9 @@ bool dr_image_trim_rect(const DrImage *img, DrTrimBasis basis, uint32_t edges, u
  * selected coverage floats as premultiplied (v·c, c), resamples through the
  * same map and lands as lerp(hole, v, a); the hole is lerp(v, background, c)
  * (the background-colour rule for a plane without transparency;
- * duplicate leaves none). A channel stays canvas-sized; a raster/adjustment
- * mask's storage grows to R ∪ ((float ∪ landing) ∩ canvas) at its outside
- * coverage (its offset moves only on growth); a group mask is clipped to its
- * stored rect. A mask target is a mask edit (only Lock All refuses, "layer N
+ * duplicate leaves none). A channel stays canvas-sized; a mask's storage
+ * grows to R ∪ ((float ∪ landing) ∩ canvas) at its outside coverage (its
+ * offset moves only on growth), a group's mask alike. A mask target is a mask edit (only Lock All refuses, "layer N
  * has no mask" without one); a channel ignores locks ("channel N is out of
  * range"). The plan charges plane samples (1 byte, 2 at the typed depths)
  * over mask ∪ canvas. A plane move_selected is the transform's integer
@@ -5283,10 +5295,10 @@ DrDocument *dr_doc_set_mask(const DrDocument *doc, size_t idx,
  * the stored rectangle AND outside it. selection: NULL, or canvas w*h coverage
  * bytes (selection_len must equal w*h). NULL inverts every stored sample and
  * flips outside_coverage 0<->255, keeping rect, offset, link, density, feather
- * and enabled. With a selection a raster entry's stored plane first grows to
- * the union of its rect and the canvas, filled with outside_coverage, then
+ * and enabled. With a selection the stored plane first grows to the union of
+ * its rect and the canvas, filled with outside_coverage, then
  * each sample v becomes round((v*(255-c) + (255-v)*c)/255) at coverage c (0
- * off the canvas); outside_coverage is kept and a GROUP's mask does not grow.
+ * off the canvas); outside_coverage is kept. A GROUP's mask grows alike.
  * NULL for NULL doc, a bad idx, no mask, a wrong selection_len, Lock All, a
  * mask-budget refusal or a selection that changes nothing. The typed twin is
  * the scalar_edit Invert filter on target mask. */
@@ -7356,6 +7368,9 @@ char *dr_precision_doc_edit_plan(const DrPrecisionDocument *document, const char
  * G and B. Payload precedes optional
  * canvas selection (selection:true). Plan names payload_samples and raw width,
  * height,x,y; replace payload has raw dimensions and paint has canvas coverage.
+ * On a mask, fill/paint/gradient/bucket_fill/dodge_burn/replace_canvas write the
+ * whole canvas: the raw plane grows to hold what differs from its outside
+ * coverage. The plan names the stored plane; its scratch covers the growth.
  * Filter neighborhoods read raw storage; all other components remain exact.
  * In a 32-bit float RGB document a filter (not an adjustment or
  * Auto) on a mask, a channel or a float layer's red/green/blue/alpha runs the

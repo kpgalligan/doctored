@@ -227,7 +227,8 @@ fn paint_mask_lerps_overlay_luma_by_alpha() {
     assert_eq!(mask_bytes(&masked, 1), vec![0, 0, 0, 0, 255, 255, 255, 255]);
 
     // Canvas-frame PREMULTIPLIED overlay, one behavior per canvas column:
-    // 0 opaque white (outside the layer), 1 opaque white, 2 half black,
+    // 0 opaque white (outside the mask, which grows to hold it), 1 opaque
+    // white, 2 half black,
     // 3 transparent, 4 half white.
     let mut overlay = vec![0u8; 5 * 2 * 4];
     for y in 0..2usize {
@@ -251,9 +252,10 @@ fn paint_mask_lerps_overlay_luma_by_alpha() {
         vec![
             // row 0, from 0: white reveals, half black stays, transparent
             // keeps, half white lands mid-way.
-            255, 0, 0, 128, // row 1, from 255: white keeps, half black lands
-            // mid-way, transparent keeps, half white keeps.
-            255, 127, 255, 255,
+            255, 255, 0, 0, 128,
+            // row 1, from 255 (0 beside the mask): white reveals and keeps,
+            // half black lands mid-way, transparent keeps, half white keeps.
+            255, 255, 127, 255, 255,
         ]
     );
 
@@ -287,12 +289,10 @@ fn paint_mask_lerps_overlay_luma_by_alpha() {
     assert_eq!(flat(&stroked, 2, 0), BLUE);
     assert_eq!(flat(&stroked, 1, 0), RED);
 
-    // Guards: no mask, wrong buffer size, layer entirely off-canvas.
+    // Guards: no mask, wrong buffer size.
     assert!(doc.paint_mask(1, &overlay).is_none());
     assert!(masked.paint_mask(1, &overlay[..39]).is_none());
     assert!(masked.paint_mask(9, &overlay).is_none());
-    let off = masked.with_layer_offset(1, 50, 50).unwrap();
-    assert!(off.paint_mask(1, &overlay).is_none());
 }
 
 #[test]
@@ -1130,13 +1130,17 @@ fn ffi_painting_layer_mask_reveals_the_stroke() {
         );
     }
 
-    // A layer whose extent misses the canvas has no mask pixel to change.
+    // A mask off the canvas grows to hold the stroke, unless the stroke only
+    // repeats the hidden outside.
     let away = apply(unsafe { dr_doc_clone(hidden) }, |d| unsafe {
         dr_doc_with_layer_offset(d, 1, 50, 50)
     });
-    assert!(unsafe { dr_doc_painting_layer_mask(away, 1, overlay.as_ptr(), 5, 2) }.is_null());
+    let reached = unsafe { dr_doc_painting_layer_mask(away, 1, overlay.as_ptr(), 5, 2) };
+    assert!(!reached.is_null());
+    let black = [0u8, 0, 0, 255].repeat(10);
+    assert!(unsafe { dr_doc_painting_layer_mask(away, 1, black.as_ptr(), 5, 2) }.is_null());
 
-    for d in [hidden, painted, away, doc] {
+    for d in [hidden, painted, away, reached, doc] {
         unsafe { dr_doc_free(d) };
     }
 }
@@ -1144,7 +1148,7 @@ fn ffi_painting_layer_mask_reveals_the_stroke() {
 /// A mask stroke that changes no byte is the purity rule's "nothing
 /// changed": NULL, never a document that would be a phantom Undo step. That
 /// covers white over a mask already white there, an overlay with no opaque
-/// pixel and a stroke that lands only beside the mask; one changed byte
+/// pixel and a stroke that repeats the coverage beside the mask; one changed byte
 /// answers a document.
 #[test]
 fn ffi_painting_layer_mask_that_changes_nothing_is_null() {
@@ -1167,13 +1171,14 @@ fn ffi_painting_layer_mask_that_changes_nothing_is_null() {
             "white over white changes nothing"
         );
     }
-    // Canvas (0, 0) lies beside the layer (it starts at x = 1).
+    // Canvas (0, 0) lies beside the mask (it starts at x = 1), where a
+    // reveal-all mask is white already.
     let mut beside = [0u8; 5 * 2 * 4];
-    beside[..4].copy_from_slice(&[0, 0, 0, 255]);
+    beside[..4].copy_from_slice(&[255, 255, 255, 255]);
     unsafe {
         assert!(
             dr_doc_painting_layer_mask(shown, 1, beside.as_ptr(), 5, 2).is_null(),
-            "a stroke off the mask changes nothing"
+            "white over the white outside changes nothing"
         );
     }
     // Opaque black at the same pixel hides one mask byte.

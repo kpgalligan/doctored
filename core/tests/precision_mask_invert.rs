@@ -144,7 +144,7 @@ fn a_selection_that_selects_nothing_is_a_no_op() {
 }
 
 #[test]
-fn a_group_mask_keeps_its_rectangle() {
+fn a_group_mask_inverts_across_the_whole_canvas() {
     let image = PrecisionImage::from_rgba16(
         W,
         H,
@@ -176,22 +176,28 @@ fn a_group_mask_keeps_its_rectangle() {
         .samples()
         .to_vec();
     let planned = plan(&d, request(1, true));
-    assert_eq!(planned["width"], 4);
-    assert_eq!(planned["height"], 3);
+    assert_eq!(planned["width"], 11);
+    assert_eq!(planned["height"], 8);
     let selection = vec![65535u16; (W * H) as usize];
     let out = edit(&d, request(1, true), &selection).expect("a scoped group inversion");
     let m = out.layer(1).unwrap().mask().unwrap();
-    assert_eq!(m.plane().dimensions(), (4, 3));
-    assert_eq!(m.properties().offset, (7, 5));
+    assert_eq!(m.plane().dimensions(), (11, 8));
+    assert_eq!(m.properties().offset, (0, 0));
     assert_eq!(m.properties().outside_coverage, 0);
-    for (i, &value) in stored.iter().enumerate() {
-        let (cx, cy) = (i as u32 % 4 + 7, i as u32 / 4 + 5);
-        let want = if cx < W && cy < H {
-            65535 - value
+    for (i, &after) in m.plane().samples().iter().enumerate() {
+        let (cx, cy) = (i as u32 % 11, i as u32 / 11);
+        let before = if cx >= 7 && cy >= 5 {
+            stored[((cy - 5) * 4 + cx - 7) as usize]
         } else {
-            value
+            0
         };
-        assert_eq!(m.plane().samples()[i], want, "stored sample {i}");
+        // Stored samples off the canvas are not selected.
+        let want = if cx < W && cy < H {
+            65535 - before
+        } else {
+            before
+        };
+        assert_eq!(after, want, "sample {i}");
     }
 }
 

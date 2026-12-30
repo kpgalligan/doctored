@@ -4,7 +4,8 @@
 //! document with the coverage written out: a canvas-sized adjustment layer
 //! whose canvas-sized mask holds `layer_effective_mask_image`, which reads the
 //! outside coverage, the feather and the density for itself. A mask with
-//! outside coverage 0 still ends at the layer's rectangle.
+//! outside coverage 0 covers what its own stored plane holds past the layer's
+//! rectangle, and one that holds nothing there still ends at the rectangle.
 use std::ptr;
 
 use crate::common;
@@ -161,6 +162,54 @@ fn a_painted_feathered_or_thinned_mask_reads_its_coverage_beyond_the_layer() {
                 );
                 assert_regions(&doc, &what);
             }
+        }
+    }
+}
+
+#[test]
+fn a_hidden_mask_stored_past_the_layer_covers_what_it_shows_there() {
+    // The coverage a stroke, a fill or From Selection leaves on a canvas that
+    // grew: stored over the canvas, 0 outside, on a layer of the old size.
+    let stored = GrayImage::from_fn(W, H, |x, y| {
+        Luma([match (x, y) {
+            (20..=26, 12..=16) => 255,
+            (19, 12..=16) => 90,
+            (3..=8, 2..=5) => 200,
+            _ => 0,
+        }])
+    });
+    for (name, meta) in metas() {
+        for (density, feather) in [(1.0, 0.0), (0.6, 0.0), (1.0, 3.0)] {
+            let rect = (OLD, (0, 0));
+            let mut doc = document(&meta, (W, H), (0, 0), rect, Some((stored.clone(), 0)));
+            doc.layers[1].mask_properties.density = density;
+            doc.layers[1].mask_properties.feather = feather;
+            let what = format!("{name} density {density} feather {feather}");
+            let got = doc.flattened().unwrap();
+            assert!(got == written_out(&doc).flattened().unwrap(), "{what}");
+            assert_regions(&doc, &what);
+            let bare = {
+                let mut none = doc.clone();
+                none.layers.pop();
+                none.flattened().unwrap()
+            };
+            assert_ne!(got.get_pixel(23, 14), bare.get_pixel(23, 14), "{what}");
+            // Disabled, it adjusts the whole canvas as no mask would.
+            let mut off = doc.clone();
+            off.layers[1].mask_enabled = false;
+            let mut plain = doc.clone();
+            plain.layers[1].mask = None;
+            assert!(
+                off.flattened().unwrap() == plain.flattened().unwrap(),
+                "{what}"
+            );
+            let style =
+                r##"{"effects":[{"type":"color_overlay","color":"#0000ff","opacity":0.4}]}"##;
+            let (got, want) = (styled(&doc, 1, style), styled(&written_out(&doc), 1, style));
+            assert!(
+                got.flattened().unwrap() == want.flattened().unwrap(),
+                "{what}"
+            );
         }
     }
 }

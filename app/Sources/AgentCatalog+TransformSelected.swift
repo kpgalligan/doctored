@@ -45,7 +45,7 @@ extension AgentServer {
                     + "takes `background` (a hex, default #000000) as coverage gray, "
                     + "the background-colour rule for a plane without transparency; "
                     + "`duplicate` leaves no hole. A mask's stored rect grows to hold what "
-                    + "lands on the canvas (a group's mask is clipped instead), a channel stays "
+                    + "lands on the canvas, a channel stays "
                     + "canvas-sized, and the layer's pixels and any description stay. Lock All "
                     + "refuses a mask (Lock Pixels allows it); a channel has no lock; Quick "
                     + "Mask refuses. The reply names the target and carries mask_bounds or "

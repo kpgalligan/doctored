@@ -15,9 +15,12 @@ use std::ptr;
 
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::dr_string_free;
+use doctored_core::ffi_jobs::{
+    dr_job_control_create, dr_job_control_free, dr_job_control_set_scratch_limit,
+};
 use doctored_core::ffi_path::*;
 use doctored_core::ffi_precision::{dr_precision_doc_open, dr_precision_doc_save_native};
-use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
+use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_edit_plan};
 use doctored_core::ffi_psd::dr_precision_doc_psd_export_report;
 use doctored_core::ffi_vector_mask::*;
 use doctored_core::icc::IccProfile;
@@ -435,6 +438,70 @@ fn a_typed_vector_mask_composites_as_the_shapes_coverage() {
     assert_eq!(view(&open, 0).unwrap()["subpaths"], json!([]));
     let bare = changed(removed(&open, 0));
     assert!(view(&bare, 0).is_none());
+}
+
+/// The baked mask of a shape beside a Reveal All raster mask holds only the
+/// shape, so an edit of the raster part is planned on that part: a job may
+/// use the scratch its plan names and no more, which is what the host grants.
+#[test]
+fn a_mask_edit_beside_a_shape_is_planned_on_the_raster_part() {
+    let mut request = raster_request();
+    request["outside_coverage"] = json!(255);
+    let white = vec![65535u16; (W * H) as usize];
+    let rastered = changed(edit(&typed(W, H), &request, &white));
+    let both = changed(set_shape(&rastered, 0, &shape_of(&blob())));
+    let baked = both.layer(0).unwrap().mask().expect("the baked mask");
+    assert!(baked.plane().dimensions().0 < W, "the bake holds the shape");
+    let scalar = |operation: Value| {
+        json!({"op": "scalar_edit", "target": "mask", "index": 0, "selection": false,
+               "operation": operation})
+    };
+    for (request, input) in [
+        (scalar(json!({"kind": "paint", "value": 0})), white),
+        (scalar(json!({"kind": "fill", "value": 0})), Vec::new()),
+        (
+            scalar(json!({"kind": "morphology", "operation": {"kind": "invert"}})),
+            Vec::new(),
+        ),
+    ] {
+        let text = CString::new(request.to_string()).unwrap();
+        let mut error = ptr::null_mut();
+        let plan =
+            unsafe { dr_precision_doc_edit_plan(&both, text.as_ptr(), LIMIT, 0, &mut error) };
+        assert!(!plan.is_null(), "{}", take_err_string(error));
+        let planned: Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(plan) }.to_str().unwrap()).unwrap();
+        unsafe { dr_string_free(plan) };
+        assert_eq!(
+            (&planned["width"], &planned["height"]),
+            (&json!(W), &json!(H))
+        );
+        let edited = unsafe {
+            let job = dr_job_control_create();
+            let granted = planned["scratch_bytes"].as_u64().unwrap();
+            assert!(dr_job_control_set_scratch_limit(job, granted));
+            let samples = if input.is_empty() {
+                ptr::null()
+            } else {
+                input.as_ptr()
+            };
+            let out = dr_precision_doc_edit(
+                &both,
+                text.as_ptr(),
+                samples,
+                input.len(),
+                LIMIT,
+                0,
+                job,
+                &mut error,
+            );
+            dr_job_control_free(job);
+            assert!(!out.is_null(), "{request}: {}", take_err_string(error));
+            Box::from_raw(out)
+        };
+        assert!(alpha(&edited).iter().all(|&a| a == 0), "{request}");
+        assert_shape(&view(&edited, 0).expect("kept"), &blob(), "the shape stays");
+    }
 }
 
 #[test]

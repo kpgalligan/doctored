@@ -307,9 +307,9 @@ impl Adjusted<'_> {
 /// The SHAPE layer a styled adjustment composites as (module doc): opaque
 /// over the canvas, or over the layer's own rect carrying its mask and mask
 /// properties when the mask is enabled, so `Layer::active_mask` aligns it
-/// exactly as the unstyled path does. A mask with outside coverage 255 on a
-/// rect that does not hold the canvas is carried over the canvas instead, the
-/// unmasked shape's extent and the typed twin's. It keeps the adjustment layer's
+/// exactly as the unstyled path does. A mask that reaches outside a rect that
+/// does not hold the canvas is carried over the canvas instead, the unmasked
+/// shape's extent and the typed twin's. It keeps the adjustment layer's
 /// identity, mode, opacity, style, visibility and clip flag, and carries no
 /// meta. `render_scratch::projection_scratch_bytes` reads it too, to charge
 /// the style buffers this layer composites with.
@@ -321,7 +321,7 @@ pub(crate) fn shape_layer(layer: &Layer, env: CompositeEnv<'_>) -> Layer {
         && y <= 0
         && x + i64::from(lw) >= i64::from(env.canvas.0)
         && y + i64::from(lh) >= i64::from(env.canvas.1);
-    let (offset, (w, h)) = if masked && (holds_canvas || !layer.mask_reveals_outside()) {
+    let (offset, (w, h)) = if masked && (holds_canvas || !layer.mask_reaches_outside()) {
         (layer.offset, (lw, lh))
     } else {
         ((0, 0), env.canvas)

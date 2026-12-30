@@ -303,7 +303,7 @@ enum DocumentPrecision {
                 // The handler's own sentence, which the 8-bit and float routes give.
                 if tool == "magic_eraser" { return MagicEraser.targetRefusal }
                 if tool == "background_eraser_stroke" { return BackgroundEraser.targetRefusal }
-                guard ["brush_stroke", "eraser_stroke", "fill", "gradient", "erase_selection", "apply_filter", "auto_tone", "auto_contrast", "auto_color", "fill_selection", "stroke_selection"].contains(tool) else {
+                guard ["brush_stroke", "eraser_stroke", "dodge_burn", "fill", "gradient", "erase_selection", "apply_filter", "auto_tone", "auto_contrast", "auto_color", "fill_selection", "stroke_selection"].contains(tool) else {
                     return scalarTargetRefusal(tool)
                 }
                 return nil // Scalar request validation resolves its exact plane and raw extent.

@@ -255,7 +255,9 @@ def classic_ramp(stops: list[tuple[float, tuple[float, ...]]], t: float) -> list
 def invert(app, depth):
     width, height = 16, 12
     document = new_document(app, depth, width, height)
-    app.call('add_layer_mask', document_id=document, layer=0, kind='reveal_all')
+    app.call('select_all', document_id=document)
+    app.call('add_layer_mask', document_id=document, layer=0, kind='from_selection')
+    app.call('deselect', document_id=document)
     app.call('canvas_size', document_id=document, width=24, height=18, anchor='center')
     cw, ch = canvas(app, document)
     assert (cw, ch) == (24, 18), (cw, ch)
