@@ -304,7 +304,8 @@ The design record behind each area is in the repository's
   canvas or the layer grows; one that hides all, or is built from the
   selection, hides there. The brush and eraser, Fill, Stroke, Gradient, the
   Paint Bucket and Dodge and Burn reach the whole canvas: the mask grows to
-  hold what they change.
+  hold what they change. Filters and adjustments other than Invert change the
+  stored rectangle only.
   Older files open with masks that are 0 outside their rectangle, linked,
   full-density and unfeathered. Inverting a layer
   mask inverts the whole mask: with no selection the stored samples and the
