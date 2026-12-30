@@ -1,0 +1,102 @@
+/// What the helper asks of the system beyond `std.sys`, and the words it uses for the answers:
+/// the sentence every failure is, the text of an OS error, the environment, and three libc calls.
+namespace doctored_mcp.system
+
+/// A failure, as the sentence a client is shown.
+@derive(std.Eq, std.Show)
+pub struct Failure {
+    pub text: str
+}
+
+/// `struct timeval` on macOS: `tv_usec` is 32 bits, then padding.
+@repr(C)
+@derive(Copy)
+pub struct Timeval {
+    seconds: i64
+    microseconds: i32
+    padding: i32
+}
+
+pub shareable extern service Posix {
+    fn set_socket_timeout(fd: i32, level: i32, name: i32, value: Timeval, len: u32) -> i32 fails { std.os.Errno } = "setsockopt";
+    fn realpath(path: std.ffi.CStr, @ptr mut resolved: [u8]) -> Option<std.ffi.Ptr<u8>> = "realpath";
+    fn strerror(code: i32, mut text: [u8]) -> i32 = "strerror_r";
+}
+
+const SOL_SOCKET: i32 = 65535
+const SO_RCVTIMEO: i32 = 4102
+/// `PATH_MAX`, the room `realpath` needs.
+const PATH_MAX: u64 = 1024
+
+/// The bytes of `buffer` before its first NUL, as text.
+fn until_nul(buffer: [u8]) -> str {
+    let end: u64 = 0
+    while end < buffer.len() && buffer[end] != 0 { end += 1 }
+    std.text.from_utf8_slice(buffer[0..end]) ?? ""
+}
+
+/// An `errno` in words: `No such file or directory (os error 2)`.
+pub fn os_error(code: i32) -> str needs { Posix } {
+    let buffer = Vec.filled<u8>(256, 0)
+    let _ = Posix.strerror(code, mut buffer)
+    let text = until_nul(buffer)
+    "$text (os error $code)"
+}
+
+/// The `errno` behind an I/O failure's kind.
+pub fn errno_of(kind: std.sys.IoKind) -> i32 {
+    match kind {
+        .NotPermitted => 1,
+        .NotFound => 2,
+        .Denied => 13,
+        .Exists => 17,
+        .NotDir => 20,
+        .IsDir => 21,
+        .Invalid => 22,
+        .BrokenPipe => 32,
+        .WouldBlock => 35,
+        .TimedOut => 60,
+        .NotEmpty => 66,
+        .UnexpectedEof => 0,
+        .Other(code) => code,
+    }
+}
+
+/// An I/O failure in words.
+pub fn io_error(kind: std.sys.IoKind) -> str needs { Posix } {
+    if kind == .UnexpectedEof { "failed to fill whole buffer" } else { os_error(errno_of(kind)) }
+}
+
+/// Bounds each later read of `fd`; `.None` lets one wait as long as it takes.
+pub fn set_read_timeout(fd: std.os.Fd, seconds: Option<u64>) needs { Posix } fails { std.os.Errno } {
+    let value = Timeval { seconds: (seconds ?? 0).to_i64(), microseconds: 0, padding: 0 }
+    let _ = Posix.set_socket_timeout(fd.borrow().raw_fd(), SOL_SOCKET, SO_RCVTIMEO, value, 16)?
+}
+
+/// `path` with every symlink resolved, or `.None` when it does not resolve.
+pub fn canonical(path: str) -> Option<str> needs { Posix } {
+    let resolved = Vec.filled<u8>(PATH_MAX + 1, 0)
+    let found = provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => { return .None } }
+        Posix.realpath(c, mut resolved).is_some()
+    }
+    if found { .Some(until_nul(resolved)) } else { .None }
+}
+
+/// This process's environment, read once at the start: only `main` may read it, and requests are
+/// answered on other threads. An entry that is not UTF-8 is not in it.
+pub struct Environment {
+    pub vars: Vec<(str, str)>
+}
+
+pub fn Environment.read() -> Environment needs { std.sys.Env } {
+    Environment { vars: std.sys.Env.vars() }
+}
+
+/// The value of `name` when it is set and not empty.
+pub fn Environment.non_empty(env: Environment, name: str) -> Option<str> {
+    for (key, value) in env.vars {
+        if key == name && !value.is_empty() { return .Some(value.clone()) }
+    }
+    .None
+}

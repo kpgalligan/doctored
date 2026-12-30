@@ -1,0 +1,74 @@
+/// The bundle this proxy lives in, and the catalog snapshot the build wrote into it
+/// (`-DRWriteCatalog` in the "Write Agent Catalog" build phase). A proxy launches only its OWN
+/// bundle (MC-4), so a copy of Doctored launches itself and never another copy.
+namespace doctored_mcp.bundle
+
+/// Where the build puts the snapshot, relative to the bundle.
+pub const SNAPSHOT_RELATIVE: str = "Contents/Resources/agent-catalog.json"
+
+/// `{version, tools}`: the bundle's short version and its `tools/list` catalog as the app would
+/// answer it.
+pub struct Snapshot {
+    pub version: str
+    pub tools: std.json.Value
+}
+
+fn outside(exe: str) -> doctored_mcp.system.Failure {
+    doctored_mcp.system.Failure {
+        text: "doctored-mcp is not inside a Doctored bundle: $exe is not <X>.app/Contents/Helpers/<name>, so there is no Doctored to launch",
+    }
+}
+
+/// The last component of `path`.
+fn file_name(path: str) -> str {
+    let start = path.len()
+    while start > 0 && path.byte(start - 1) != '/' { start -= 1 }
+    path[start..path.len()].clone()
+}
+
+/// The `.app` that holds this executable as `Contents/Helpers/<name>`, symlinks resolved;
+/// anything else is an error naming the executable.
+pub fn own_bundle() -> str needs { std.sys.Process, doctored_mcp.system.Posix } fails { doctored_mcp.system.Failure } {
+    let given = try { std.sys.Process.self_path()? } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "doctored-mcp cannot find its own executable: $why" }
+        }
+    }
+    let .Some(exe) = doctored_mcp.system.canonical(given) else {
+        fail doctored_mcp.system.Failure { text: "doctored-mcp cannot resolve $given" }
+    }
+    let helpers = std.path.parent(exe) catch { _ => { fail outside(exe) } }
+    let contents = std.path.parent(helpers) catch { _ => { fail outside(exe) } }
+    let app = std.path.parent(contents) catch { _ => { fail outside(exe) } }
+    let name = file_name(app)
+    if file_name(helpers) != "Helpers" || file_name(contents) != "Contents" || !name.ends_with(".app") || name.len() == 4 {
+        fail outside(exe)
+    }
+    app
+}
+
+/// Reads and checks `<bundle>/Contents/Resources/agent-catalog.json`.
+pub fn read_snapshot(bundle: str) -> Snapshot needs { std.sys.Fs, doctored_mcp.system.Posix } fails { doctored_mcp.system.Failure } {
+    let shown = std.path.join(bundle, SNAPSHOT_RELATIVE)
+    let bytes = try { std.sys.Fs.read(shown)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not read $shown: $why" }
+        }
+    }
+    let value = try { std.json.Value.parse_bytes(bytes)? } catch {
+        e => { fail doctored_mcp.system.Failure { text: "$shown is not JSON: ${doctored_mcp.json.why(e)}" } }
+    }
+    let version: Option<str> = match value.get_view("version") {
+        .Some(v) => v.as_str(),
+        .None => .None,
+    }
+    let .Some(version) = version else {
+        fail doctored_mcp.system.Failure { text: "$shown has no string `version`" }
+    }
+    let .Some(tools) = doctored_mcp.json.array_member(value, "tools") else {
+        fail doctored_mcp.system.Failure { text: "$shown has no array `tools`" }
+    }
+    Snapshot { version, tools }
+}

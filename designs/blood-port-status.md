@@ -10,7 +10,8 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
   pilot are decided on its results.
 - The app, `doctored_core.h` and the `dr_*` functions do not change.
 - Pixels match bit for bit. There are no standing exceptions.
-- A kernel may take at most 1.25 times the Rust kernel's time.
+- Code is ported as it stands, not rewritten, and there is no speed limit on this branch.
+- Each phase is committed and pushed when `make gate` passes.
 - `main` is merged in weekly. `publish.yml` does not install Blood, so the branch is never pushed to
   `publish`.
 
@@ -34,6 +35,16 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 - `core/tests/blood_boundary.rs` holds the boundary: traps, NULLs, threads, callbacks, cancellation.
 - Kernel time against Rust on an M-series Mac, 12 million samples, best of 15: one ink 1.00, with a
   selection 1.17, coloured 1.10.
+
+## Phase 1
+
+- `doctored-mcp` is a Blood program (`mcp-proxy/`); the black-box suite that judged the Rust one now
+  builds and drives it, unchanged but for its `open` arguments test, now in Blood.
+- Against the Rust helper on 124 unusual inputs and broken replies, the answers match except: the
+  wording after "is not JSON"; an integer past 64 bits keeps its digits (Rust made it a float); and
+  two inputs Rust refused are forwarded, a number past f64's range as written and a lone surrogate
+  escape as U+FFFD.
+- An environment entry that is not UTF-8 is not passed on to a launched instance.
 
 ## Open, upstream
 

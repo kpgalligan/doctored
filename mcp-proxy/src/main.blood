@@ -1,0 +1,66 @@
+/// `doctored-mcp`: the stdio MCP server bundled as
+/// `Doctored.app/Contents/Helpers/doctored-mcp` (decisions MC-3, MC-4, MC-6 in
+/// `designs/agent-socket.md`). An MCP client starts it; it speaks newline-delimited JSON-RPC on
+/// stdin and stdout and reaches the running app over the agent server's Unix socket. It answers
+/// `initialize` and `ping` itself, answers `tools/list` from the app when one answers and from its
+/// bundle's catalog snapshot when none does, and launches its own bundle in the background on the
+/// first `tools/call` that finds no socket.
+///
+/// stdout carries protocol only; anything else this process says goes to stderr, each line
+/// starting `doctored-mcp: ` (never `[AgentServer] `, the app's parity check's prefix). The module
+/// map is `mcp-proxy/CLAUDE.md`.
+namespace doctored_mcp
+
+/// The stdin loop: one `Session` for the process, each line dispatched as it arrives (a request on
+/// its own thread, so a `ping` is answered while a long call is held). At stdin's end the process
+/// exits at once, without waiting for a call still in flight: the client that would read its
+/// answer has gone.
+pub fn main() needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.sys.Stdio,
+} {
+    std.sys.Process.ignore_sigpipe()
+    let env = doctored_mcp.system.Environment.read()
+    let state = std.sync.Mutex.new(doctored_mcp.session.State {})
+    let launching = std.sync.Semaphore.new(1)
+    let output = std.sync.Mutex.new(())
+    let session = doctored_mcp.session.Session { env, state, launching, output }
+    // A request reaches its thread through here: a thread borrows what it uses, and a line's
+    // message does not outlive the loop's turn.
+    let requests = std.sync.Channel.new<std.json.Value>(0)
+    let input = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: std.u64.MAX, buffer_bytes: 0 })
+    provide { std.tasks.PoolTasks, std.os.Libc, doctored_mcp.system.Posix } {
+        scope {
+            let answering = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            loop {
+                let line = input.next_line_bytes() catch {
+                    std.sys.IoError { kind, .. } => {
+                        std.sys.Stdio.eprintln("doctored-mcp: stdin: ${doctored_mcp.system.io_error(kind)}")
+                        break
+                    }
+                    std.io.TooLong { .. } => {
+                        std.sys.Stdio.eprintln("doctored-mcp: stdin: a line is too long")
+                        break
+                    }
+                }
+                let .Some(line) = line else { break }
+                if doctored_mcp.session.dispatch(line, session) is .Some(message) {
+                    let _ = requests.try_send(move message)
+                    let task = fork {
+                        if requests.try_recv() is .Ok(request) { session.handle(request) }
+                    }
+                    answering.push_linear(move task)
+                }
+            }
+            std.sys.Process.exit(0)
+            // Not reached: a linear value has to be consumed all the same.
+            Vec.drain_with(move answering) { move task => std.tasks.Task.join_ok(move task) }
+        }
+    }
+    std.sync.Channel.release(move requests)
+    let _ = std.sync.Mutex.into_inner(move state)
+    std.sync.Mutex.into_inner(move output)
+}

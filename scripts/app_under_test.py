@@ -41,7 +41,8 @@ def _inputs():
     yield ROOT / "core/include/doctored_core.h"
     yield ROOT / "core/target/release/libdoctored_core.a"
     # The bundled doctored-mcp helper and the protocol versions it shares with the core.
-    yield from (ROOT / "mcp-proxy/src").glob("*.rs")
+    yield from (ROOT / "mcp-proxy/src").glob("*.blood")
+    yield ROOT / "mcp-proxy/package.blood"
     yield ROOT / "core/src/mcp_versions.rs"
     # The bundled doctored-agent helper (agent/, a SwiftPM package) and its pinned dependency.
     yield from (ROOT / "agent/Sources").rglob("*.swift")

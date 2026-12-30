@@ -1,0 +1,300 @@
+/// One client session: each message from stdin dispatched, each answer written to stdout as one
+/// line under one lock, and the `list_changed` check (MC-4).
+///
+/// **What is answered here and what is forwarded.** `initialize` and `ping` never touch the
+/// socket, so a client starts with no Doctored running and a `ping` is answered while a long call
+/// holds the app. `tools/list` is the app's when it answers within `LIST_READ_TIMEOUT` and the
+/// bundle's snapshot otherwise; it never launches anything (MC-4). `tools/call` launches its own
+/// bundle when no socket answers. Anything else is forwarded when the app answers and is `-32601`
+/// when it does not.
+///
+/// **`list_changed`.** After a list from the snapshot, or a launch, the next forwarded call is
+/// followed by a live `tools/list`; when its tools differ from the ones this session was last
+/// given, as JSON VALUES and never bytes, since the catalog's key order differs between processes
+/// (a trap `designs/agent-socket.md` records), the client is told
+/// `notifications/tools/list_changed`.
+///
+/// **A launch that never answered** strands the session: its later calls that find no socket
+/// answer the stranded sentence and launch nothing, so an instance that started but never bound is
+/// not joined by another on every call. The check and the launch are one critical section per
+/// session, so concurrent calls that all found no socket launch at most once between them.
+namespace doctored_mcp.session
+
+/// The services a request's thread uses.
+pub bundle Wire = {
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    std.os.Libc,
+    doctored_mcp.system.Posix,
+}
+
+pub struct State {
+    /// The tools this session's client was last given.
+    last_given: Option<std.json.Value> = .None
+    /// A live list is due after the next forwarded call.
+    check_due: bool = false
+    /// The timeout sentence of this session's launch that never answered.
+    stranded: Option<str> = .None
+}
+
+/// A client session's state, each part behind its own lock. `main` owns the locks and every
+/// request's thread borrows them, since a thread cannot share a struct that owns one.
+@derive(Copy)
+pub struct Session {
+    pub env: view doctored_mcp.system.Environment
+    pub state: view std.sync.Mutex<State>
+    /// One permit, held from a call's `stranded` check through its launch, so a call that waited behind a
+    /// launch that never answered sees `stranded` rather than launching a second instance.
+    pub launching: view std.sync.Semaphore
+    /// Held while one line goes to stdout.
+    pub output: view std.sync.Mutex<()>
+}
+
+/// Writes `message` as compact JSON and a newline.
+pub fn Session.write(s: Session, message: std.json.Value) needs { std.sys.Stdio } {
+    let line = message.encode()
+    line.push("\n")
+    s.output.with { mut _held => std.sys.Stdio.write_out(line) ?? () }
+}
+
+/// Reads one stdin line: a blank one is skipped; JSON that does not parse is `-32700` and a batch
+/// `-32600`, each with a null id; a notification (no `id`) or a response (no `method`) is dropped
+/// and never forwarded; every other message is given back, to be handled on a thread of its own.
+pub fn dispatch(line: [u8], session: Session) -> Option<std.json.Value> needs { std.sys.Stdio } {
+    if is_blank(line) { return .None }
+    let message = std.json.Value.parse_bytes(line) catch {
+        std.json.Bad { .. } => {
+            session.write(error(.Null, -32700, "parse error"))
+            return .None
+        }
+    }
+    if !message.is_object() {
+        let text = if message.is_array() { "batches are not supported" } else { "a message must be a JSON object" }
+        session.write(error(.Null, -32600, text))
+        return .None
+    }
+    if message.get_view("id").is_none() || message.get_view("method").is_none() { return .None }
+    .Some(message)
+}
+
+fn is_blank(line: [u8]) -> bool {
+    for byte in line {
+        if byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r' && byte != 12 { return false }
+    }
+    true
+}
+
+/// Answers one request (it has an `id` and a `method`).
+pub fn Session.handle(s: Session, message: std.json.Value) needs { Wire } {
+    let id = message.get("id") ?? std.json.Value.Null
+    let method = (message.get("method") ?? std.json.Value.Null).as_str()
+    let .Some(method) = method else {
+        s.write(error(id, -32600, "the method must be a string"))
+        return
+    }
+    match method {
+        "initialize" => s.write(initialize(id, message)),
+        "ping" => s.write(result(id, doctored_mcp.json.object([], []))),
+        "tools/list" => s.write(s.tools_list(id, message)),
+        "tools/call" => s.tools_call(id, message),
+        other => s.write(s.forward_other(id, other, message)),
+    }
+}
+
+fn Session.tools_list(s: Session, id: std.json.Value, message: std.json.Value) -> std.json.Value needs { Wire } {
+    let path = doctored_mcp.socket.socket_path(s.env) catch {
+        doctored_mcp.system.Failure { text } => { return s.snapshot_list(id, text) }
+    }
+    if doctored_mcp.socket.reach(path) != .Answers { return s.snapshot_list(id, "nothing answers at $path") }
+    let answer = doctored_mcp.socket.post(path, message, .Some(doctored_mcp.socket.LIST_READ_TIMEOUT)) catch {
+        doctored_mcp.system.Failure { text } => { return s.snapshot_list(id, text) }
+    }
+    let .Some(answer) = answer else {
+        return s.snapshot_list(id, "Doctored answered tools/list at $path with no body")
+    }
+    let .Some(tools) = doctored_mcp.json.listed_tools(answer) else {
+        return s.snapshot_list(id, "Doctored's tools/list at $path held no tools")
+    }
+    s.state.with { mut state =>
+        state.last_given = .Some(tools.clone())
+        state.check_due = false
+    }
+    answer
+}
+
+/// The snapshot's tools, or `-32603` naming the snapshot and `why` the app did not answer.
+fn Session.snapshot_list(s: Session, id: std.json.Value, why: str) -> std.json.Value needs { Wire } {
+    let snapshot = try { doctored_mcp.bundle.read_snapshot(doctored_mcp.bundle.own_bundle()?)? } catch {
+        doctored_mcp.system.Failure { text } => {
+            let relative = doctored_mcp.bundle.SNAPSHOT_RELATIVE
+            return error(id, -32603, "no tools to list: $text ($relative); and $why")
+        }
+    }
+    s.state.with { mut state =>
+        state.last_given = .Some(snapshot.tools.clone())
+        state.check_due = true
+    }
+    result(id, doctored_mcp.json.object(["tools"], [snapshot.tools]))
+}
+
+fn Session.tools_call(s: Session, id: std.json.Value, message: std.json.Value) needs { Wire } {
+    let path = doctored_mcp.socket.socket_path(s.env) catch {
+        doctored_mcp.system.Failure { text } => { return s.write(call_error(id, text)) }
+    }
+    match doctored_mcp.socket.reach(path) {
+        .Answers => {}
+        .Unreachable(why) => { return s.write(call_error(id, why)) }
+        .Absent => {
+            s.launching.acquire(1)
+            let refused = s.launch(path)
+            s.launching.release(1)
+            if refused is .Some(sentence) { return s.write(call_error(id, sentence)) }
+        }
+    }
+    let answer = doctored_mcp.socket.post(path, message, .None) catch {
+        doctored_mcp.system.Failure { text } => { return s.write(call_error(id, text)) }
+    }
+    let .Some(answer) = answer else {
+        return s.write(call_error(id, "Doctored answered the call with no body"))
+    }
+    s.write(answer)
+    s.check_list(path)
+}
+
+/// Launches this helper's own bundle unless the session is stranded; the sentence to answer when
+/// nothing answers at `path` after it. The caller holds `launching`.
+fn Session.launch(s: Session, path: str) -> Option<str> needs { Wire } {
+    let stranded = s.state.with { mut state => state.stranded.clone() }
+    if stranded.is_some() { return stranded }
+    let bundle = doctored_mcp.bundle.own_bundle() catch {
+        doctored_mcp.system.Failure { text } => { return .Some(text) }
+    }
+    let launched = doctored_mcp.launch.ensure_running(s.env, bundle, path) catch {
+        doctored_mcp.system.Failure { text } => {
+            if text.starts_with(doctored_mcp.launch.TIMEOUT_OPENING) {
+                let sentence = stranded_sentence(text, path)
+                s.state.with { mut state => state.stranded = .Some(sentence.clone()) }
+            }
+            std.sys.Stdio.eprintln("doctored-mcp: $text")
+            return .Some(text)
+        }
+    }
+    if launched == .Started { s.state.with { mut state => state.check_due = true } }
+    .None
+}
+
+/// After a forwarded call: when a check is due, a live `tools/list` compared with the last-given
+/// tools as JSON values.
+fn Session.check_list(s: Session, path: str) needs { Wire } {
+    let due = s.state.with { mut state => state.check_due }
+    if !due { return }
+    let ask = doctored_mcp.json.object(
+        ["jsonrpc", "id", "method"],
+        [
+            doctored_mcp.json.text("2.0"),
+            doctored_mcp.json.text("doctored-mcp-list-check"),
+            doctored_mcp.json.text("tools/list"),
+        ]
+    )
+    let answer = doctored_mcp.socket.post(path, ask, .None) catch {
+        doctored_mcp.system.Failure { text } => {
+            std.sys.Stdio.eprintln("doctored-mcp: the list check: $text")
+            Option<std.json.Value>.None
+        }
+    }
+    let live: Option<std.json.Value> = match answer {
+        .Some(answer) => doctored_mcp.json.listed_tools(answer),
+        .None => .None,
+    }
+    let changed = s.state.with { mut state =>
+        state.check_due = false
+        if live is .Some(tools) {
+            let same = if state.last_given is .Some(given) { doctored_mcp.json.same(given, tools) } else { false }
+            if !same { state.last_given = .Some(tools.clone()) }
+            !same
+        } else {
+            false
+        }
+    }
+    if changed {
+        s.write(
+            doctored_mcp.json.object(
+                ["jsonrpc", "method"],
+                [doctored_mcp.json.text("2.0"), doctored_mcp.json.text("notifications/tools/list_changed")]
+            )
+        )
+    }
+}
+
+fn initialize(id: std.json.Value, message: std.json.Value) -> std.json.Value needs { Wire } {
+    let params = message.get("params") ?? std.json.Value.Null
+    let requested = (params.get("protocolVersion") ?? std.json.Value.Null).as_str() ?? ""
+    let version = try { doctored_mcp.bundle.read_snapshot(doctored_mcp.bundle.own_bundle()?)?.version } catch {
+        doctored_mcp.system.Failure { .. } => "0.0"
+    }
+    let tools = doctored_mcp.json.object(["listChanged"], [std.json.Value.Bool { value: true }])
+    result(
+        id,
+        doctored_mcp.json.object(
+            ["protocolVersion", "capabilities", "serverInfo"],
+            [
+                doctored_mcp.json.text(doctored_mcp.mcp_versions.negotiate(requested)),
+                doctored_mcp.json.object(["tools"], [tools]),
+                doctored_mcp.json.object(
+                    ["name", "version"],
+                    [doctored_mcp.json.text("doctored"), doctored_mcp.json.text(version)]
+                ),
+            ]
+        )
+    )
+}
+
+/// Any method but the four above: the app's answer when it answers.
+fn Session.forward_other(s: Session, id: std.json.Value, method: str, message: std.json.Value) -> std.json.Value
+    needs { Wire } {
+    let path = doctored_mcp.socket.socket_path(s.env) catch {
+        doctored_mcp.system.Failure { .. } => { return error(id, -32601, "method not found: $method") }
+    }
+    if doctored_mcp.socket.reach(path) != .Answers { return error(id, -32601, "method not found: $method") }
+    let answer = doctored_mcp.socket.post(path, message, .None) catch {
+        doctored_mcp.system.Failure { text } => { return error(id, -32603, text) }
+    }
+    if answer is .Some(answer) { answer } else { error(id, -32603, "Doctored answered with no body") }
+}
+
+/// The sentence a stranded session's later calls answer.
+fn stranded_sentence(timeout: str, socket: str) -> str {
+    let folder = doctored_mcp.launch.folder_of(socket)
+    "$timeout; that instance may still be running, so this session will not launch another — quit it and check $folder"
+}
+
+fn result(id: std.json.Value, move result: std.json.Value) -> std.json.Value {
+    doctored_mcp.json.object(["jsonrpc", "id", "result"], [doctored_mcp.json.text("2.0"), id.clone(), result])
+}
+
+fn error(id: std.json.Value, code: i64, message: str) -> std.json.Value {
+    let body = doctored_mcp.json.object(
+        ["code", "message"],
+        [std.json.Value.from_i64(code), doctored_mcp.json.text(message)]
+    )
+    doctored_mcp.json.object(["jsonrpc", "id", "error"], [doctored_mcp.json.text("2.0"), id.clone(), body])
+}
+
+/// A proxy-side failure of a `tools/call`, as the CallToolResult a client shows the model.
+fn call_error(id: std.json.Value, sentence: str) -> std.json.Value {
+    let block = doctored_mcp.json.object(
+        ["type", "text"],
+        [doctored_mcp.json.text("text"), doctored_mcp.json.text(sentence)]
+    )
+    let blocks: Vec<std.json.Value> = [block]
+    result(
+        id,
+        doctored_mcp.json.object(
+            ["content", "isError"],
+            [std.json.Value.List { items: blocks.items }, std.json.Value.Bool { value: true }]
+        )
+    )
+}

@@ -27,7 +27,7 @@ make cancel-bench  # the ignored wall-clock probes (release, serial, no fail-fas
 make lint       # scripts/check_layers.py, then cargo clippy --all-targets -- -D warnings (core/, then mcp-proxy/)
 make agent      # the assistant's helper alone (scripts/build_agent_helper.sh, the app build's phase) → build/agent/doctored-agent, stripped and signed as the bundle's copy; DR_AGENT_BUILD_CONFIG=release|debug (release by default)
 make agent-test # the doctored-agent helper's suite (swift test in agent/ on the build/agent-swift scratch path; no network, no real key; make gate runs it)
-make mcp-test   # the doctored-mcp stdio helper's suite (mcp-proxy/; make lint clippies it, make gate runs both)
+make mcp-test   # the doctored-mcp stdio helper (mcp-proxy/, a Blood program): check, lint, its tests, then the black-box suite (make gate runs it)
 make typecheck  # fast type check, no artifact, stops before SILGen
 python3 scripts/probe_build.py --typecheck scripts/<probe dir>  # type-checks one probe directory's Swift files in the shape its runner builds them, against the cached compiled app sources (compiled first when they changed); the loop check for a probe edit
 make project    # regenerate Doctored.xcodeproj from project.yml (injects VERSION; never run bare xcodegen)

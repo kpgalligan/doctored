@@ -1,0 +1,24 @@
+namespace doctored_mcp.json
+
+fn equal(a: str, b: str) -> bool fails { std.json.Bad } {
+    same(std.json.Value.parse(a)?, std.json.Value.parse(b)?)
+}
+
+test "member order does not count and everything else does" {
+    assert equal("{\"a\":1,\"b\":[1,{\"c\":null,\"d\":true}]}", "{\"b\":[1,{\"d\":true,\"c\":null}],\"a\":1}")?
+    assert !equal("{\"a\":1}", "{\"a\":1,\"b\":2}")?
+    assert !equal("{\"a\":1,\"b\":2}", "{\"a\":1}")?
+    assert !equal("[1,2]", "[2,1]")?
+    assert !equal("\"1\"", "1")?
+}
+
+test "a float's spelling does not count and an integer is not a float" {
+    assert equal("1.0", "1.00")?
+    assert equal("1e2", "100.0")?
+    assert !equal("1", "1.0")?
+    assert !equal("1", "2")?
+}
+
+test "a repeated key counts as its last entry" {
+    assert equal("{\"a\":1,\"a\":2}", "{\"a\":2}")?
+}

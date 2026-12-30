@@ -296,20 +296,17 @@ targets:
           mkdir -p "$HELPERS"
           /bin/bash "$PROJECT_DIR/scripts/build_agent_helper.sh" "$HELPERS/doctored-agent"
       # The stdio MCP helper external clients start (designs/agent-socket.md):
-      # mcp-proxy/ built by cargo, put in Contents/Helpers beside the assistant's
+      # mcp-proxy/, a Blood program scripts/build_mcp_helper.sh builds, put in Contents/Helpers beside the assistant's
       # helper and signed as that one is (the hardened runtime), with no
       # entitlements, before Xcode signs the app.
       - name: Build MCP Helper
-        # Cargo decides what is stale, so it runs every build.
+        # Blood's cache decides what is stale, so it runs every build.
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-          cd "$PROJECT_DIR/mcp-proxy"
-          cargo build --release
           HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
           mkdir -p "$HELPERS"
-          cp "$PROJECT_DIR/mcp-proxy/target/release/doctored-mcp" "$HELPERS/"
+          /bin/bash "$PROJECT_DIR/scripts/build_mcp_helper.sh" "$HELPERS/doctored-mcp"
           IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
           TIMESTAMP=""
           if [ "$IDENTITY" != "-" ]; then TIMESTAMP="--timestamp"; fi

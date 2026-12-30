@@ -1,27 +1,32 @@
 # mcp-proxy/CLAUDE.md — the stdio MCP helper's rules
 
-Applies to everything under `mcp-proxy/`, the crate (package `doctored-mcp`) that builds `doctored-mcp`:
+Applies to everything under `mcp-proxy/`, the Blood program (`package.blood`) that is `doctored-mcp`:
 the stdio MCP server bundled as `Doctored.app/Contents/Helpers/doctored-mcp`,
 which external MCP clients start (decisions and traps in
-`designs/agent-socket.md`, ported from Frame Job). `make mcp-test` runs its suite
-and `make lint` clippies it. `project.yml`'s "Build MCP Helper" phase builds,
-copies and signs it (`--options runtime`, no entitlements); "Write Agent
-Catalog" then writes the snapshot it falls back to.
+`designs/agent-socket.md`, ported from Frame Job, then from Rust). `make mcp-test` checks, lints and
+tests it and runs the black-box suite. `scripts/build_mcp_helper.sh` builds it, for `project.yml`'s
+"Build MCP Helper" phase, which signs it (`--options runtime`, no entitlements), and for the tests;
+"Write Agent Catalog" then writes the snapshot it falls back to. The crate here (`Cargo.toml`,
+`build.rs`) is only those tests.
 
 ## Module map
 
-One line per file; each file's `//!` doc and item docs hold its detail.
+One line per file; each file's `///` head and item docs hold its detail.
 
-- `lib.rs` (and `main.rs`, which only calls it) — `run()`, the stdin loop; it includes
-  `core/src/mcp_versions.rs` by `#[path]`, so helper and app negotiate from ONE list.
-- `session.rs` — `dispatch`, `Output` and `Session`: what is answered here and what
-  is forwarded, the `list_changed` check and the stranded session.
-- `socket.rs` — `socket_path`, `is_scratch`, `reach` and `post` (one `POST /mcp`,
-  its body read by `Content-Length` or chunked).
-- `launch.rs` — `ensure_running`: the locked launch of its own bundle and the poll
-  until the socket answers or `launch_wait()` ends; `open_arguments`, with the
-  launch marker `HELPER_LAUNCH_ARGUMENT`.
-- `bundle.rs` — `own_bundle` and `read_snapshot`, the catalog snapshot the build writes.
+- `main.blood` — the stdin loop, the locks the session borrows, and one thread per request.
+- `session.blood` — `dispatch` and `Session`: what is answered here and what is forwarded, the
+  `list_changed` check and the stranded session.
+- `socket.blood` — `socket_path`, `is_scratch`, `reach` and `post` (one `POST /mcp`, its body read by
+  `Content-Length` or chunked).
+- `launch.blood` — `ensure_running`: the locked launch of its own bundle and the poll until the
+  socket answers or `launch_wait` ends; `open_arguments`, with the launch marker
+  `HELPER_LAUNCH_ARGUMENT`.
+- `bundle.blood` — `own_bundle` and `read_snapshot`, the catalog snapshot the build writes.
+- `json.blood` — the JSON shapes it builds and `same`, JSON equality (`==` counts member order).
+- `system.blood` — `Failure` (every failure is a sentence), OS error text, the environment read once
+  at the start, and the libc calls `std` lacks.
+- `mcp_versions.blood` — the helper's copy of `core/src/mcp_versions.rs`; the black-box suite holds
+  the two equal.
 
 ## Rules
 
@@ -36,8 +41,8 @@ One line per file; each file's `//!` doc and item docs hold its detail.
   gets `-n -g <bundle> --args -DRMCPHelperLaunch YES` and nothing else
   (`designs/sparkle-updates.md`).
 - **A helper launches only its OWN bundle**; outside one a call answers the
-  sentence naming the executable. `#![forbid(unsafe_code)]` stays in `lib.rs` and
-  `main.rs`; every `src/` file stays under 400 lines. Dependencies: `serde_json` and `std`; dev `tiny_http`
+  sentence naming the executable. No `std.Unsafe`; every `src/`
+  file stays under 400 lines. Dependencies: Blood's `std` alone; the tests use `serde_json` and `tiny_http`
   0.12, the app's own transport, so a stub chunks exactly as the app does.
 - Tests are black-box in `tests/stdio.rs`: the built binary copied into a fake
   bundle with a snapshot and a scratch `DR_AGENT_SOCKET`; a stub is `tiny_http`'s

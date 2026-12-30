@@ -1,0 +1,47 @@
+namespace doctored_mcp.launch
+
+fn forwarded() -> Vec<(str, str)> { [("ANTHROPIC_API_KEY", "dummy"), ("DR_ACTIONS_DIR", "/tmp/s/actions")] }
+
+test "open arguments for a scratch socket" {
+    let arguments = open_arguments("/tmp/x/Doctored.app", "/tmp/s/agent.sock", true, forwarded())
+    let expected: Vec<str> = [
+        "-n",
+        "-g",
+        "--env",
+        "DR_AGENT_SOCKET=/tmp/s/agent.sock",
+        "--env",
+        "ANTHROPIC_API_KEY=dummy",
+        "--env",
+        "DR_ACTIONS_DIR=/tmp/s/actions",
+        "--stderr",
+        "/tmp/s/doctored-launch.log",
+        "/tmp/x/Doctored.app",
+        "--args",
+        "-ApplePersistenceIgnoreState",
+        "YES",
+        "-DRMCPHelperLaunch",
+        "YES",
+    ]
+    assert arguments == expected
+}
+
+test "open arguments for the person's socket" {
+    let arguments = open_arguments("/tmp/x/Doctored.app", "/tmp/s/agent.sock", false, forwarded())
+    let expected: Vec<str> = ["-n", "-g", "/tmp/x/Doctored.app", "--args", "-DRMCPHelperLaunch", "YES"]
+    assert arguments == expected
+}
+
+test "only DR_ variables and the key are forwarded, sorted" {
+    let env = doctored_mcp.system.Environment {
+        vars: [("PATH", "/bin"), ("DR_B", "2"), ("ANTHROPIC_API_KEY", "k"), ("DR_A", "1"), ("XDR_", "no")],
+    }
+    let expected: Vec<(str, str)> = [("ANTHROPIC_API_KEY", "k"), ("DR_A", "1"), ("DR_B", "2")]
+    assert forwarded_environment(env) == expected
+}
+
+test "the wait is a positive whole number of seconds or 60" {
+    for (value, seconds) in [("5", 5u64), (" 7 ", 7), ("0", 60), ("-1", 60), ("x", 60), ("", 60)] {
+        let env = doctored_mcp.system.Environment { vars: [("DR_MCP_LAUNCH_WAIT", value.clone())] }
+        assert launch_wait(env) == seconds
+    }
+}

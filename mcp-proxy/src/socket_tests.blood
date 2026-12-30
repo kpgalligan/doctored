@@ -1,0 +1,26 @@
+namespace doctored_mcp.socket
+
+fn size_or_none(line: str) -> Option<u64> { try { .Some(chunk_size(line)?) } catch { Invalid { .. } => .None } }
+
+fn status_or_none(line: str) -> Option<u16> { try { .Some(status_code(line)?) } catch { Invalid { .. } => .None } }
+
+test "a chunk size is hex with its extensions ignored" {
+    assert size_or_none("1a2B") == .Some(6699)
+    assert size_or_none(" 8000 ;name=value") == .Some(32768)
+    assert size_or_none("0") == .Some(0)
+    assert size_or_none("+2") == .Some(2)
+    for bad in ["", "+", "g", "-1", ";x", "11111111111111111"] { assert size_or_none(bad) == .None }
+}
+
+test "the status is the line's second word" {
+    assert status_or_none("HTTP/1.1 200 OK") == .Some(200)
+    assert status_or_none("HTTP/1.1  202") == .Some(202)
+    for bad in ["", "HTTP/1.1", "HTTP/1.1 OK 200", "HTTP/1.1 70000"] { assert status_or_none(bad) == .None }
+}
+
+test "the socket is the override, else the person's" {
+    let set = doctored_mcp.system.Environment { vars: [("HOME", "/h"), ("DR_AGENT_SOCKET", "/s/a.sock")] }
+    let empty = doctored_mcp.system.Environment { vars: [("HOME", "/h"), ("DR_AGENT_SOCKET", "")] }
+    assert socket_path(set)? == "/s/a.sock" && is_scratch(set)
+    assert socket_path(empty)? == "/h/Library/Application Support/Doctored/Agent/agent.sock" && !is_scratch(empty)
+}

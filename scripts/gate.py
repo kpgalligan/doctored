@@ -11,8 +11,9 @@ is `make rust project`: the release core, whose hash the Swift and probe legs
 fold in, and the generated `app/Info.plist` the probe runs embed, made before
 any leg reads it (the `app` step's own `make project` then leaves the unchanged
 file alone). `fmt` checks both crates (`core/` and the `doctored-mcp` helper's
-`mcp-proxy/`). `clippy` is `make lint`: `scripts/check_layers.py`, then cargo
-clippy on both crates. `mcp-tests` is `make mcp-test`, the helper's own suite.
+tests in `mcp-proxy/`). `clippy` is `make lint`: `scripts/check_layers.py`, then cargo
+clippy on both crates. `mcp-tests` is `make mcp-test`, the helper's own suite: its Blood checks and
+tests, then the black-box tests of the built helper.
 `blood-tests` is `make blood-test`: the Blood half of the core (`blood/`) checked, linted and tested in the
 VM and as release code.
 `agent-tests` is `make agent-test`, the assistant helper's own suite (`swift
@@ -123,16 +124,16 @@ LIBRARY = CORE / "target/release/libdoctored_core.a"
 # The probe runs' copy of the core library (`probe_build.copy_core_libraries`).
 CORE_COPY = BUILD / "gate-core"
 
-RUST_INPUTS = ("core/", "blood/", "mcp-proxy/", "scripts/run_tests.py", "scripts/gate.py", "Makefile",
-               "scripts/check_layers.py")
+RUST_INPUTS = ("core/", "blood/", "mcp-proxy/", "scripts/build_mcp_helper.sh", "scripts/run_tests.py",
+               "scripts/gate.py", "Makefile", "scripts/check_layers.py")
 # The app bundle carries the assistant's helper, so its package and build script are Swift inputs, with the
 # module cache check the script runs first (`scripts/agent_module_cache.py` and the rule it imports from
 # `scripts/probe_build.py`); its tests are not (AGENT_INPUTS).
 AGENT_CACHE_CHECK = ("scripts/agent_module_cache.py", "scripts/probe_build.py")
 SWIFT_INPUTS = ("app/", "agent/Package.swift", "agent/Package.resolved", "agent/Sources/",
                 "scripts/build_agent_helper.sh", *AGENT_CACHE_CHECK, "scripts/verify_agent_helper.py",
-                "mcp-proxy/", "core/include/doctored_core.h", "project.yml", "Makefile", "VERSION",
-                "scripts/gate.py", "scripts/app_under_test.py", "scripts/verification_isolation.py",
+                "mcp-proxy/", "scripts/build_mcp_helper.sh", "core/include/doctored_core.h", "project.yml",
+                "Makefile", "VERSION", "scripts/gate.py", "scripts/app_under_test.py", "scripts/verification_isolation.py",
                 "scripts/mcp_client.py", "scripts/updater_check.py")
 AGENT_INPUTS = ("agent/Package.swift", "agent/Package.resolved", "agent/Sources/", "agent/Tests/", "Makefile",
                 *AGENT_CACHE_CHECK, "scripts/gate.py")

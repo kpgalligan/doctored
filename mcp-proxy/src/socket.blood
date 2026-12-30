@@ -1,0 +1,263 @@
+/// The agent server's socket, from the proxy's side: where it is (MC-1, MC-6), whether something
+/// answers there, and one HTTP/1.1 POST over it. The app's server is `tiny_http` 0.12
+/// (`core/src/agent.rs`), which answers a body of 32 768 bytes or more CHUNKED, and a
+/// `tools/list` is about 240 KB, so the reader decodes both `Content-Length` and chunked bodies
+/// (and reads to the close when a response has neither).
+namespace doctored_mcp.socket
+
+/// Overrides the socket path, for the app and the proxy alike (MC-6).
+pub const SOCKET_ENV: str = "DR_AGENT_SOCKET"
+
+/// How long, in seconds, a forwarded `tools/list` may wait for the app before the snapshot
+/// answers instead: the app serves one request at a time, so another client's long call holds it.
+pub const LIST_READ_TIMEOUT: u64 = 5
+
+/// The largest response body the reader takes (the app's own request cap).
+const MAX_BODY_BYTES: u64 = 8388608
+
+/// `DR_AGENT_SOCKET` when set and not empty, else
+/// `$HOME/Library/Application Support/Doctored/Agent/agent.sock` (MC-1).
+pub fn socket_path(env: doctored_mcp.system.Environment) -> str fails { doctored_mcp.system.Failure } {
+    if env.non_empty(SOCKET_ENV) is .Some(path) { return path }
+    let .Some(home) = env.non_empty("HOME") else {
+        fail doctored_mcp.system.Failure { text: "HOME is not set, so the agent socket's path is unknown" }
+    }
+    std.path.join(home, "Library/Application Support/Doctored/Agent/agent.sock")
+}
+
+/// True when `DR_AGENT_SOCKET` is set and not empty: a scratch instance, which a launch tells
+/// where to bind (MC-6).
+pub fn is_scratch(env: doctored_mcp.system.Environment) -> bool { env.non_empty(SOCKET_ENV).is_some() }
+
+/// What a connect to the socket found.
+@derive(std.Eq)
+pub enum Reach {
+    /// Something accepted the connection.
+    Answers
+    /// No file at the path, or a file nothing listens on (a quit's or a crash's leftover):
+    /// Doctored is not running there.
+    Absent
+    /// Anything else, in a sentence.
+    Unreachable { why: str }
+}
+
+/// Connects to `path` and closes at once.
+pub fn reach(path: str) -> Reach needs { std.sys.Fs, std.os.Libc, doctored_mcp.system.Posix } {
+    try {
+        let fd = std.os.unix_connect(path)?
+        std.sys.Fs.close_quiet(move fd)
+        Reach.Answers
+    } catch {
+        std.os.Errno { code } => if code == std.os.ENOENT || code == std.os.ECONNREFUSED {
+            Reach.Absent
+        } else {
+            let why = doctored_mcp.system.os_error(code)
+            Reach.Unreachable { why: "could not connect to Doctored at $path: $why" }
+        }
+    }
+}
+
+/// POSTs `message` to `/mcp` over the socket and reads the answer: 200 -> its body as JSON,
+/// 202 -> `.None` (a notification's answer), anything else -> an error naming the status.
+/// `read_timeout`, in seconds, bounds each read (`.None` waits as long as the app takes); a read
+/// that times out is an error.
+pub fn post(path: str, message: std.json.Value, read_timeout: Option<u64>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, doctored_mcp.system.Posix } fails { doctored_mcp.system.Failure } {
+    let stream = try { std.os.unix_connect(path)? } catch {
+        std.os.Errno { code } => {
+            let why = doctored_mcp.system.os_error(code)
+            fail doctored_mcp.system.Failure { text: "could not connect to Doctored at $path: $why" }
+        }
+    }
+    defer std.sys.Fs.close_quiet(move stream)
+    try { doctored_mcp.system.set_read_timeout(stream, read_timeout)? } catch {
+        std.os.Errno { code } => {
+            let why = doctored_mcp.system.os_error(code)
+            fail doctored_mcp.system.Failure { text: "could not set a read timeout on $path: $why" }
+        }
+    }
+    let body = message.encode()
+    let head = "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"
+    try {
+        std.sys.Fs.write_all(stream, head)?
+        std.sys.Fs.write_all(stream, body)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not write to Doctored at $path: $why" }
+        }
+    }
+    let reader = Reader { held: std.bytes.Bytes.new(), at: 0 }
+    let answer = try { read_response(stream, mut reader)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == .WouldBlock || kind == .TimedOut {
+                let seconds = read_timeout ?? 0
+                fail doctored_mcp.system.Failure { text: "Doctored did not answer at $path within $seconds s" }
+            }
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not read Doctored's answer at $path: $why" }
+        }
+        Invalid { what } => {
+            fail doctored_mcp.system.Failure { text: "could not read Doctored's answer at $path: $what" }
+        }
+    }
+    if answer.status == 200 {
+        return try { .Some(std.json.Value.parse_bytes(answer.body)?) } catch {
+            e => { fail doctored_mcp.system.Failure { text: "Doctored's answer at $path is not JSON: ${doctored_mcp.json.why(e)}" } }
+        }
+    }
+    if answer.status == 202 { return .None }
+    fail doctored_mcp.system.Failure { text: "Doctored answered HTTP ${answer.status}" }
+}
+
+/// A response that is not the HTTP this reader takes.
+pub struct Invalid {
+    what: str
+}
+
+/// The status code and the decoded body of one HTTP/1.1 response.
+struct Response {
+    status: u16
+    body: std.bytes.Bytes
+}
+
+/// Bytes read from the socket and not yet taken: `held[at..]`.
+struct Reader {
+    held: std.bytes.Bytes
+    at: u64
+}
+
+/// Reads once more from `stream`; false at its end.
+fn Reader.fill(mut r: Reader, stream: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.at == r.held.len() {
+        r.held.clear()
+        r.at = 0
+    }
+    std.sys.Fs.read_some(stream, mut r.held)? > 0
+}
+
+/// Appends exactly `count` bytes to `into`; the end before them is an error.
+fn Reader.exact(mut r: Reader, stream: std.os.Fd, count: u64, mut into: std.bytes.Bytes)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let left = count
+    while left > 0 {
+        if r.at == r.held.len() && !r.fill(stream)? {
+            fail std.sys.IoError { kind: .UnexpectedEof, path: "" }
+        }
+        let take = std.num.min(left, r.held.len() - r.at)
+        into.push_bytes(r.held.view_of()[r.at..r.at + take])
+        r.at += take
+        left -= take
+    }
+}
+
+/// One header or chunk-size line, without its CRLF; EOF is an error.
+fn Reader.line(mut r: Reader, stream: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError, Invalid } {
+    let line = std.bytes.Bytes.new()
+    loop {
+        if r.at == r.held.len() && !r.fill(stream)? {
+            if line.is_empty() { fail Invalid { what: "the connection closed mid-response" } }
+            break
+        }
+        let byte = r.held.view_of()[r.at]
+        r.at += 1
+        if byte == '\n' { break }
+        line.push_byte(byte)
+    }
+    let end = line.len()
+    while end > 0 && line.view_of()[end - 1] == '\r' { end -= 1 }
+    std.text.from_utf8_slice(line.view_of()[0..end]) catch { _ => { fail Invalid { what: "a response line is not UTF-8" } } }
+}
+
+fn read_response(stream: std.os.Fd, mut reader: Reader) -> Response needs { std.sys.Fs } fails { std.sys.IoError, Invalid } {
+    let status_line = reader.line(stream)?
+    let status = status_code(status_line)?
+    let length: Option<u64> = .None
+    let chunked = false
+    loop {
+        let line = reader.line(stream)?
+        if line.is_empty() { break }
+        let colon = line.find(":") catch { std.NotFound {} => { continue } }
+        let name = std.text.ascii_lower_str(line[0..colon].trim())
+        let value = line[colon + 1..line.len()].trim()
+        if name == "content-length" {
+            length = .Some(std.num.parse_u64(value) catch { _ => { fail Invalid { what: "a bad Content-Length" } } })
+        } else if name == "transfer-encoding" {
+            chunked = std.text.ascii_lower_str(value).contains("chunked")
+        }
+    }
+    let body = std.bytes.Bytes.new()
+    if chunked {
+        read_chunked(stream, mut reader, mut body)?
+    } else if length is .Some(count) {
+        if count > MAX_BODY_BYTES { fail Invalid { what: "the answer is over 8 MiB" } }
+        reader.exact(stream, count, mut body)?
+    } else {
+        while body.len() <= MAX_BODY_BYTES {
+            if reader.at == reader.held.len() && !reader.fill(stream)? { break }
+            let left = reader.held.len() - reader.at
+            reader.exact(stream, left, mut body)?
+        }
+    }
+    if body.len() > MAX_BODY_BYTES { fail Invalid { what: "the answer is over 8 MiB" } }
+    Response { status, body }
+}
+
+/// The second word of the status line, as a number.
+fn status_code(line: str) -> u16 fails { Invalid } {
+    let seen: u64 = 0
+    for word in line.split(" ") {
+        if word.trim().is_empty() { continue }
+        seen += 1
+        if seen == 2 {
+            let code = std.num.parse_u64(word.trim()) ?? 65536
+            if code <= 65535 { return code.to_u16() }
+            break
+        }
+    }
+    fail Invalid { what: "the status line has no code" }
+}
+
+/// A chunk's size in hex, its extensions ignored.
+fn chunk_size(line: str) -> u64 fails { Invalid } {
+    let word = line.split(";")[0].trim()
+    // As Rust's `from_str_radix` reads one.
+    let digits = word[(if word.starts_with("+") { 1 } else { 0 })..word.len()]
+    if digits.is_empty() || digits.len() > 16 { fail Invalid { what: "a bad chunk size" } }
+    let size: u64 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        let digit: u8 = if c >= '0' && c <= '9' {
+            c - '0'
+        } else if c >= 'a' && c <= 'f' {
+            c - 'a' + 10
+        } else if c >= 'A' && c <= 'F' {
+            c - 'A' + 10
+        } else {
+            fail Invalid { what: "a bad chunk size" }
+        }
+        size = (size << 4) | digit.to_u64()
+    }
+    size
+}
+
+/// A chunked body: hex sizes (extensions ignored), each chunk and its CRLF, then the zero chunk
+/// and any trailer lines up to the blank one.
+fn read_chunked(stream: std.os.Fd, mut reader: Reader, mut body: std.bytes.Bytes)
+    needs { std.sys.Fs } fails { std.sys.IoError, Invalid } {
+    loop {
+        let line = reader.line(stream)?
+        let size = chunk_size(line)?
+        if size == 0 {
+            while !reader.line(stream)?.is_empty() {}
+            return
+        }
+        if size > MAX_BODY_BYTES || body.len() + size > MAX_BODY_BYTES {
+            fail Invalid { what: "the answer is over 8 MiB" }
+        }
+        reader.exact(stream, size, mut body)?
+        let crlf = std.bytes.Bytes.new()
+        reader.exact(stream, 2, mut crlf)?
+        if crlf.view_of() != b"\r\n" { fail Invalid { what: "a chunk does not end in CRLF" } }
+    }
+}

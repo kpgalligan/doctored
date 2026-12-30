@@ -1,0 +1,181 @@
+/// Launching Doctored for a `tools/call` that found no socket (MC-4, `designs/agent-socket.md`):
+/// its own bundle, in the background (`open -n -g`), at most one instance between all the proxies
+/// that find no socket at once.
+///
+/// **The lock.** `agent.launch.lock` beside the socket, taken exclusive and blocking before the
+/// re-check and **held until the poll ends**: released before the poll, a second proxy's re-check
+/// would find nothing answering yet and launch a second instance. A proxy that waited on the lock
+/// re-checks and finds the first one's instance.
+///
+/// **A scratch socket** (`DR_AGENT_SOCKET` set, MC-6) is passed to the instance with
+/// `open --env`, together with every other `DR_*` variable and `ANTHROPIC_API_KEY` this process
+/// has (`forwarded_environment`: the isolation a test set for the helper reaches the app it
+/// launches), with `-ApplePersistenceIgnoreState YES` and its stderr written to
+/// `doctored-launch.log` beside the socket; the person's own socket gets none of these, so their
+/// Doctored opens as theirs.
+///
+/// **The launch marker.** Every launch, scratch or the person's, ends
+/// `--args ... -DRMCPHelperLaunch YES` (`HELPER_LAUNCH_ARGUMENT`): it tells the app that no
+/// person opened it, so its updater (`AppUpdater`) waits for the first activation instead of
+/// asking anything of an instance nobody is looking at. The person's socket gets
+/// `-n -g <bundle> --args -DRMCPHelperLaunch YES` and nothing else.
+namespace doctored_mcp.launch
+
+/// Overrides the wait for a launched instance, in whole seconds.
+pub const WAIT_ENV: str = "DR_MCP_LAUNCH_WAIT"
+/// Frame Job's wait: a cold launch measured about a second.
+pub const DEFAULT_WAIT_SECS: u64 = 60
+/// The launch lock's name, beside the socket.
+pub const LOCK_NAME: str = "agent.launch.lock"
+/// A scratch launch's stderr, beside the socket.
+pub const LAUNCH_LOG_NAME: str = "doctored-launch.log"
+/// How every timeout sentence begins (`Session` recognises one by it).
+pub const TIMEOUT_OPENING: str = "Doctored did not answer at "
+/// How often the wait asks the socket, in milliseconds.
+const POLL_MS: i64 = 50
+/// Appended with `YES` to every launch's arguments: the app's
+/// `AppUpdater.helperLaunchArgument`, which defers its updater until a person first activates the
+/// instance.
+pub const HELPER_LAUNCH_ARGUMENT: str = "-DRMCPHelperLaunch"
+
+/// A positive whole number of seconds in `DR_MCP_LAUNCH_WAIT`, else 60 s.
+pub fn launch_wait(env: doctored_mcp.system.Environment) -> u64 {
+    let .Some(value) = env.non_empty(WAIT_ENV) else { return DEFAULT_WAIT_SECS }
+    let seconds = std.num.parse_u64(value.trim()) ?? 0
+    if seconds > 0 { seconds } else { DEFAULT_WAIT_SECS }
+}
+
+/// Every `DR_*` variable and `ANTHROPIC_API_KEY` set in this process, sorted by name: what a
+/// scratch launch passes on with `open --env`, so a test's isolation (private folders, a dummy
+/// key, the working limit) reaches the instance. `DR_AGENT_SOCKET` is among them only when set;
+/// `open_arguments` passes the socket first and skips it here.
+pub fn forwarded_environment(env: doctored_mcp.system.Environment) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for (name, value) in env.vars {
+        if name.starts_with("DR_") || name == "ANTHROPIC_API_KEY" { pairs.push((name.clone(), value.clone())) }
+    }
+    pairs.sort()
+    pairs
+}
+
+/// The folder a socket is in.
+pub fn folder_of(socket: str) -> str { std.path.parent(socket) ?? "/" }
+
+/// The `/usr/bin/open` arguments that launch `bundle` for `socket`. Pure. A scratch launch passes
+/// `DR_AGENT_SOCKET` first, then one `--env NAME=VALUE` per `forwarded` pair in order (any
+/// `DR_AGENT_SOCKET` among them skipped), and `-ApplePersistenceIgnoreState YES` after `--args`;
+/// the person's socket gets `-n -g <bundle> --args -DRMCPHelperLaunch YES` only. Both end with
+/// `HELPER_LAUNCH_ARGUMENT YES`: no person opened the instance, so its updater waits for the
+/// first activation.
+pub fn open_arguments(bundle: str, socket: str, scratch: bool, forwarded: Vec<(str, str)>) -> Vec<str> {
+    let arguments: Vec<str> = ["-n", "-g"]
+    if scratch {
+        let variable = doctored_mcp.socket.SOCKET_ENV
+        arguments.push("--env")
+        arguments.push("$variable=$socket")
+        for (name, value) in forwarded {
+            if name == variable { continue }
+            arguments.push("--env")
+            arguments.push("$name=$value")
+        }
+        arguments.push("--stderr")
+        arguments.push(std.path.join(folder_of(socket), LAUNCH_LOG_NAME))
+    }
+    arguments.push(bundle.clone())
+    arguments.push("--args")
+    if scratch {
+        arguments.push("-ApplePersistenceIgnoreState")
+        arguments.push("YES")
+    }
+    arguments.push(HELPER_LAUNCH_ARGUMENT.clone())
+    arguments.push("YES")
+    arguments
+}
+
+/// The sentence a launch that never bound answers.
+pub fn timeout_sentence(socket: str, wait: u64, bundle: str) -> str {
+    "$TIMEOUT_OPENING$socket within $wait s of launching $bundle"
+}
+
+/// Whether the socket answered at once or after a launch.
+@derive(Copy, std.Eq)
+pub enum Launched {
+    AlreadyUp
+    Started
+}
+
+/// Makes `folder` and every missing one above it, each new one open to its owner only.
+fn make_private_dirs(folder: str) needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno } {
+    if folder.is_empty() || folder == "/" || (std.sys.Fs.exists(folder) ?? false) { return }
+    make_private_dirs(folder_of(folder))?
+    try { std.os.mkdir(folder, 448)? } catch {
+        std.os.Errno { code } => if code != std.os.EEXIST { fail std.os.Errno { code } }
+    }
+}
+
+/// Makes sure something answers at `socket`, launching `bundle` if nothing does once the lock is
+/// held. The error is a sentence; a launch that never answered is `timeout_sentence`'s.
+pub fn ensure_running(env: doctored_mcp.system.Environment, bundle: str, socket: str) -> Launched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.os.Libc, doctored_mcp.system.Posix }
+    fails { doctored_mcp.system.Failure } {
+    let folder = folder_of(socket)
+    try { make_private_dirs(folder)? } catch {
+        std.os.Errno { code } => {
+            let why = doctored_mcp.system.os_error(code)
+            fail doctored_mcp.system.Failure { text: "could not make $folder: $why" }
+        }
+    }
+    let lock_path = std.path.join(folder, LOCK_NAME)
+    let lock = try {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(lock_path), .ReadWriteCreate, 384)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not open $lock_path: $why" }
+        }
+    }
+    // Closing the file lets the lock go, on every way out.
+    defer std.sys.Fs.close_quiet(move lock)
+    try { std.sys.Fs.lock(lock, .Exclusive)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not lock $lock_path: $why" }
+        }
+    }
+    match doctored_mcp.socket.reach(socket) {
+        .Answers => return .AlreadyUp,
+        .Unreachable(why) => { fail doctored_mcp.system.Failure { text: why } }
+        .Absent => {}
+    }
+    let command = std.sys.command("/usr/bin/open")
+    command.args = open_arguments(
+        bundle,
+        socket,
+        doctored_mcp.socket.is_scratch(env),
+        forwarded_environment(env)
+    )
+    let opened = try { std.sys.Process.run_status(command)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = doctored_mcp.system.io_error(kind)
+            fail doctored_mcp.system.Failure { text: "could not run /usr/bin/open: $why" }
+        }
+    }
+    if opened.status != (.Code { code: 0 }) {
+        let status = match opened.status {
+            .Code(code) => "exit status: $code",
+            .Signal(number) => "signal: $number",
+            .Unknown => "unknown status",
+        }
+        let said = opened.stderr.trim()
+        fail doctored_mcp.system.Failure { text: "/usr/bin/open $bundle failed ($status): $said" }
+    }
+    let wait = launch_wait(env)
+    let started = std.sys.Clock.now()
+    loop {
+        if doctored_mcp.socket.reach(socket) == .Answers { return .Started }
+        if (std.sys.Clock.now() - started) / 1000000000 >= wait {
+            fail doctored_mcp.system.Failure { text: timeout_sentence(socket, wait, bundle) }
+        }
+        std.tasks.sleep(std.time.millis(POLL_MS)) ?? ()
+    }
+}

@@ -1,0 +1,70 @@
+/// The few JSON shapes the helper builds, the one comparison it makes, and a parse failure's words.
+namespace doctored_mcp.json
+
+/// Why `bad` text is not JSON: `expected a JSON value at byte 5`.
+pub fn why(bad: std.json.Bad) -> str { "expected ${bad.expected} at byte ${bad.at}" }
+
+pub fn text(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+/// An object of `keys` and `values`, in that order.
+pub fn object(keys: [str], move values: Vec<std.json.Value>) -> std.json.Value {
+    let names = Vec.with_capacity<str>(keys.len())
+    for key in keys { names.push(key.clone()) }
+    std.json.Value.Object { keys: names.items, values: values.items }
+}
+
+/// `value[key]` when it is an array.
+pub fn array_member(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value.get_view(key) {
+        .Some(member) => if member.is_array() { .Some(member.to_owned()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// `answer.result.tools` when it is an array.
+pub fn listed_tools(answer: std.json.Value) -> Option<std.json.Value> {
+    match answer.get_view("result") {
+        .Some(result) => array_member(result, "tools"),
+        .None => .None,
+    }
+}
+
+fn is_float(number: str) -> bool {
+    number.contains(".") || number.contains("e") || number.contains("E") || number == "-0"
+}
+
+fn same_number(a: std.json.Value, b: std.json.Value, left: str, right: str) -> bool {
+    if left == right { return true }
+    if is_float(left) != is_float(right) { return false }
+    is_float(left) && a.as_f64() == b.as_f64()
+}
+
+/// Every member of `a` is in `b` with the same value. A repeated key counts as its last entry.
+fn holds(a: std.json.Value, b: std.json.Value, keys: [str]) -> bool {
+    for key in keys {
+        let .Some(left) = a.get_view(key) else { return false }
+        let .Some(right) = b.get_view(key) else { return false }
+        if !same(left, right) { return false }
+    }
+    true
+}
+
+/// Whether two values are equal as JSON: member order does not count, which `==` on
+/// `std.json.Value` counts.
+pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Null, .Null) => true,
+        (.Bool(x), .Bool(y)) => x == y,
+        (.Number(x), .Number(y)) => same_number(a, b, x.text, y.text),
+        (.Str(x), .Str(y)) => x == y,
+        (.List(xs), .List(ys)) => {
+            if xs.len() != ys.len() { return false }
+            for i in 0..xs.len() {
+                if !same(xs[i], ys[i]) { return false }
+            }
+            true
+        }
+        (.Object { keys: left, .. }, .Object { keys: right, .. }) => holds(a, b, std.buf.view_of(left)) && holds(b, a, std.buf.view_of(right)),
+        _ => false,
+    }
+}

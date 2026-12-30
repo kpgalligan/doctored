@@ -1,6 +1,6 @@
 //! The MCP protocol revisions Doctored speaks, and how a requested one is
 //! answered. One file for two readers: `agent.rs`'s
-//! `initialize` and the stdio proxy (`mcp-proxy/`), which includes this
+//! `initialize` and the stdio proxy (`mcp-proxy/`), whose tests include this
 //! file by `#[path]`, so the app and the proxy cannot disagree. It therefore
 //! uses `std` alone and names nothing of this crate.
 

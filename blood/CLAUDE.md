@@ -23,9 +23,8 @@ tests it (VM, then release code); `make gate` runs that as `blood-tests`. The co
 - **Constants**: an f32 literal takes its `f32` suffix (an annotated one can round wrong, issue 535)
   and an f16 constant is written as raw bits. A comparison that can meet a signaling NaN is not
   joined to another with `||` (issue 1770).
-- **Speed**: at most 1.25 times the Rust kernel's time. A plain per-byte loop was 4.8 times. What
-  brought it level: `std.simd` lanes built with `from_array`, lengths stated once in `requires`,
-  each group read through its own slice, `@overflow(wrap)` on arithmetic proved in range, and an
-  option tested outside the loop by passing a constant to an `@inline(always)` helper. Compare
-  variants in a small program linked to the archive, not through a core build.
+- **Port, do not rewrite.** A module keeps the Rust's structure, names, order of operations and
+  comments wherever Blood can express them; only what the language lacks (`dyn`, stored closures,
+  type aliases) changes shape. There is no speed limit on this branch: a slower port is noted in the
+  status doc, not tuned. (`brush_overlay` was tuned before this rule and stays as it is.)
 - A compiler upgrade is a batch of its own: change the pin, run the canaries, then `make gate`.

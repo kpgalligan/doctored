@@ -1,0 +1,21 @@
+/// The MCP protocol revisions Doctored speaks, and how a requested one is answered: the helper's
+/// copy of `core/src/mcp_versions.rs`, which the app's `initialize` reads. `tests/stdio.rs`
+/// includes that file and asks a built helper for every revision in it, so the two cannot
+/// disagree.
+namespace doctored_mcp.mcp_versions
+
+/// Protocol revisions this server implements identically (tools-only servers are unchanged
+/// across them).
+pub const SUPPORTED_VERSIONS: [str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"]
+
+/// The newest revision we know: the answer to a request for any other.
+pub const LATEST_VERSION: str = "2025-06-18"
+
+/// The revision to answer a client that asked for `requested`: the same one when supported, else
+/// the newest we know, per the spec's negotiation rule.
+pub fn negotiate(requested: str) -> str {
+    for version in SUPPORTED_VERSIONS {
+        if version == requested { return version.clone() }
+    }
+    LATEST_VERSION.clone()
+}

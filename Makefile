@@ -118,8 +118,12 @@ lint:
 	cd core && cargo clippy --all-targets -- -D warnings
 	cd mcp-proxy && cargo clippy --all-targets -- -D warnings
 
-# The doctored-mcp stdio helper's own suite (mcp-proxy/tests/stdio.rs).
+# The doctored-mcp stdio helper's own suite: the Blood program checked, linted and tested, then the
+# black-box tests of the built helper (mcp-proxy/tests/stdio.rs).
 mcp-test:
+	cd mcp-proxy && $(BLOOD) check
+	cd mcp-proxy && $(BLOOD) lint
+	cd mcp-proxy && $(BLOOD) test
 	cd mcp-proxy && cargo test
 
 # The assistant's helper alone, through the script the app build's "Build Agent Helper"

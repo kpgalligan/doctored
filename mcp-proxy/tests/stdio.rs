@@ -16,7 +16,6 @@
 //! proxy must parse as JSON-RPC 2.0; the reader thread fails the test on
 //! the first one that does not.
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -28,8 +27,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use doctored_mcp::launch::{open_arguments, LAUNCH_LOG_NAME};
-use doctored_mcp::mcp_versions::LATEST_VERSION;
+/// The app's own list, so the helper's copy (`src/mcp_versions.blood`) cannot differ from it.
+#[path = "../../core/src/mcp_versions.rs"]
+mod mcp_versions;
+
+use mcp_versions::{negotiate, LATEST_VERSION, SUPPORTED_VERSIONS};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -54,7 +56,7 @@ impl Fixture {
         std::fs::create_dir_all(&helpers).expect("the fake bundle is made");
         std::fs::create_dir_all(&resources).expect("the fake bundle is made");
         let exe = helpers.join("doctored-mcp");
-        std::fs::copy(env!("CARGO_BIN_EXE_doctored-mcp"), &exe).expect("the binary is copied");
+        std::fs::copy(env!("DOCTORED_MCP"), &exe).expect("the binary is copied");
         let snapshot = json!({"version": "7.7.7", "tools": tools});
         std::fs::write(resources.join("agent-catalog.json"), snapshot.to_string())
             .expect("the snapshot is written");
@@ -396,6 +398,15 @@ fn initialize_negotiates_and_reports_the_snapshot_version() {
     let unknown = proxy.next(Duration::from_secs(5));
     assert_eq!(unknown["id"], json!(2));
     assert_eq!(unknown["result"]["protocolVersion"], json!(LATEST_VERSION));
+    for (id, version) in (3..).zip(SUPPORTED_VERSIONS.iter().chain(&["", "2025-06-19"])) {
+        proxy.request(id, "initialize", json!({"protocolVersion": version}));
+        let answered = proxy.next(Duration::from_secs(5));
+        assert_eq!(answered["id"], json!(id));
+        assert_eq!(
+            answered["result"]["protocolVersion"],
+            json!(negotiate(version))
+        );
+    }
 }
 
 #[test]
@@ -664,7 +675,7 @@ fn concurrent_calls_in_one_session_launch_at_most_once_when_none_answers() {
 #[test]
 fn outside_a_bundle_a_call_is_an_error_naming_the_executable() {
     let fixture = Fixture::new();
-    let exe = PathBuf::from(env!("CARGO_BIN_EXE_doctored-mcp"))
+    let exe = PathBuf::from(env!("DOCTORED_MCP"))
         .canonicalize()
         .expect("the binary resolves");
     let mut proxy = Proxy::start(&exe, &fixture.socket, &[]);
@@ -681,57 +692,6 @@ fn outside_a_bundle_a_call_is_an_error_naming_the_executable() {
     assert_eq!(
         proxy.next(Duration::from_secs(5))["result"]["serverInfo"]["version"],
         json!("0.0")
-    );
-}
-
-#[test]
-fn open_arguments_for_a_scratch_socket_and_the_persons() {
-    let bundle = Path::new("/tmp/x/Doctored.app");
-    let socket = Path::new("/tmp/s/agent.sock");
-    let forwarded: Vec<(OsString, OsString)> = vec![
-        ("ANTHROPIC_API_KEY".into(), "dummy".into()),
-        ("DR_ACTIONS_DIR".into(), "/tmp/s/actions".into()),
-    ];
-    let scratch: Vec<String> = open_arguments(bundle, socket, true, &forwarded)
-        .into_iter()
-        .map(|a| a.into_string().expect("UTF-8"))
-        .collect();
-    let log = format!("/tmp/s/{LAUNCH_LOG_NAME}");
-    assert_eq!(
-        scratch,
-        [
-            "-n",
-            "-g",
-            "--env",
-            "DR_AGENT_SOCKET=/tmp/s/agent.sock",
-            "--env",
-            "ANTHROPIC_API_KEY=dummy",
-            "--env",
-            "DR_ACTIONS_DIR=/tmp/s/actions",
-            "--stderr",
-            log.as_str(),
-            "/tmp/x/Doctored.app",
-            "--args",
-            "-ApplePersistenceIgnoreState",
-            "YES",
-            "-DRMCPHelperLaunch",
-            "YES"
-        ]
-    );
-    let persons: Vec<String> = open_arguments(bundle, socket, false, &forwarded)
-        .into_iter()
-        .map(|a| a.into_string().expect("UTF-8"))
-        .collect();
-    assert_eq!(
-        persons,
-        [
-            "-n",
-            "-g",
-            "/tmp/x/Doctored.app",
-            "--args",
-            "-DRMCPHelperLaunch",
-            "YES"
-        ]
     );
 }
 
