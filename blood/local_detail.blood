@@ -1,0 +1,50 @@
+// A local's Sharpness and Noise Reduction as the global filters' own numbers, ported from
+// `core/src/local_detail.rs`, whose module doc has the mapping and the stages. The stages are other
+// kernels'; the plan and their order are there.
+namespace doctored.local_detail
+
+/// Smart Sharpen's amount in percent at Sharpness +100: 150 is a
+/// strong-but-usable end, so the slider's top is a firm sharpen that a
+/// mask's coverage then fades out.
+const SHARPEN_AMOUNT_AT_FULL: f64 = 150.0
+
+/// Gaussian Blur's radius in pixels at Sharpness −100: three pixels softens
+/// skin pore and fabric texture clearly while leaving an edge wider than a
+/// few pixels readable, the way a negative Sharpness local is used.
+const SOFTEN_RADIUS_AT_FULL: f64 = 3.0
+
+/// Whether a number is finite and in `low..=high`.
+pub fn within(v: f64, low: f64, high: f64) -> bool { v.is_finite() && v >= low && v <= high }
+
+/// The three stages' numbers, each read only where its control is on: Reduce Noise's luminance level,
+/// Smart Sharpen's amount in percent and Gaussian Blur's radius.
+@repr(C) @derive(Copy)
+pub struct Mapped {
+    luminance: f64
+    amount: f64
+    soften: f64
+}
+
+fn mapped(sharpness: f64, noise_reduction: f64) -> Mapped {
+    Mapped {
+        luminance: doctored.sampling_smart_sharpen.noise_level(noise_reduction),
+        amount: sharpness / 100.0 * SHARPEN_AMOUNT_AT_FULL,
+        soften: -sharpness / 100.0 * SOFTEN_RADIUS_AT_FULL,
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/local_detail.rs`. Each answers 1; a trap answers 0.
+
+/// Sharpness −100…100 and Noise Reduction 0…100, both finite.
+@export("drb_local_detail_valid")
+pub fn export_valid(sharpness: f64, noise_reduction: f64, mut out: bool) -> i32 {
+    out = within(sharpness, -100.0, 100.0) && within(noise_reduction, 0.0, 100.0)
+    1
+}
+
+@export("drb_local_detail_mapped")
+pub fn export_mapped(sharpness: f64, noise_reduction: f64, mut out: Mapped) -> i32 {
+    out = mapped(sharpness, noise_reduction)
+    1
+}

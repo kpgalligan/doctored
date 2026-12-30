@@ -1,0 +1,102 @@
+// The numbers of Lensfun lens matching, ported from `core/src/lens_db.rs`, whose module doc has the rules.
+// The database, the names' words and mounts, the request and the answer's wording are there.
+namespace doctored.lens_db
+
+/// How far, in mm, the EXIF focal length may sit outside a lens's range:
+/// EXIF rounds focal lengths, and a zoom's ends are nominal.
+const FOCAL_SLACK_MM: f64 = 0.5
+
+/// The largest `|ln(a_plane / a_exif)|` auto accepts: 1%, which a uniformly
+/// downscaled frame's rounding never reaches and a crop to a different
+/// aspect does.
+const FRAME_TOLERANCE: f64 = 0.01
+
+/// One lens as its words and mounts met the EXIF: how many words the two sets share and hold together,
+/// and whether the lens is `eligible`, named by them and on the camera's mount.
+@repr(C) @derive(Copy)
+pub struct Met {
+    shared: u32
+    together: u32
+    eligible: u64
+    focal_min: f64
+    focal_max: f64
+    /// The calibration's crop factor.
+    crop: f64
+}
+
+/// A candidate's place in the ranking.
+@derive(Copy)
+struct Ranked {
+    likeness: f64
+    crop_distance: f64
+    index: u64
+}
+
+/// The candidates among `lenses`, in the ranking's order: the Jaccard index of the two word sets, then
+/// the nearer calibration crop (`|ln(Cc/Ci)|`), then database order. `focal` and `crop` are the image's,
+/// absent when unknown.
+fn rank(lenses: [Met], focal: Option<f64>, crop: Option<f64>) -> Vec<u64>
+    needs { doctored.libm.Libm }
+{
+    let ranked: Vec<Ranked> = []
+    for i in 0..lenses.len() {
+        let lens = lenses[i]
+        if lens.eligible == 0 { continue }
+        if focal is .Some(f) {
+            if !(f >= lens.focal_min - FOCAL_SLACK_MM) { continue }
+            if !(f <= lens.focal_max + FOCAL_SLACK_MM) { continue }
+        }
+        let crop_distance: f64 = 0.0
+        if crop is .Some(c) { crop_distance = doctored.libm.Libm.log(lens.crop / c).abs() }
+        let likeness = lens.shared.to_f64() / lens.together.to_f64()
+        ranked.push(Ranked { likeness, crop_distance, index: i })
+    }
+    ranked.sort_by { a, b => compare(a, b) }
+    let out: Vec<u64> = Vec.with_capacity(ranked.len())
+    for r in ranked { out.push(r.index) }
+    out
+}
+
+fn compare(a: Ranked, b: Ranked) -> Ordering {
+    let likeness = doctored.float.total_order64(b.likeness)
+        .cmp(doctored.float.total_order64(a.likeness))
+    if !(likeness is .Equal) { return likeness }
+    let apart = doctored.float.total_order64(a.crop_distance)
+        .cmp(doctored.float.total_order64(b.crop_distance))
+    if !(apart is .Equal) { return apart }
+    a.index.cmp(b.index)
+}
+
+fn aspect(w: f64, h: f64) -> f64 { doctored.float.max64(w, h) / doctored.float.min64(w, h) }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lens_db.rs`. Each answers 1; a trap answers 0.
+
+/// `rank`; `focal` and `crop` are empty when unknown. `order` holds one place for each lens, and
+/// `count` says how many were written.
+@export("drb_lens_rank")
+pub fn export_rank(
+    lenses: [Met],
+    focal: [f64],
+    crop: [f64],
+    mut order: [u64],
+    mut count: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    let f: Option<f64> = if focal.is_empty() { .None } else { .Some(focal[0]) }
+    let c: Option<f64> = if crop.is_empty() { .None } else { .Some(crop[0]) }
+    let made = rank(lenses, f, c)
+    count = made.len()
+    for i in 0..count { order[i] = made[i] }
+    1
+}
+
+/// Whether a plane and an EXIF frame, each its width and height, differ in long/short aspect by more
+/// than `FRAME_TOLERANCE`, so that the picture is not the camera frame.
+@export("drb_lens_off_frame")
+pub fn export_off_frame(plane: [f64], frame: [f64], mut out: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let ratio = aspect(plane[0], plane[1]) / aspect(frame[0], frame[1])
+    out = doctored.libm.Libm.log(ratio).abs() > FRAME_TOLERANCE
+    1
+}

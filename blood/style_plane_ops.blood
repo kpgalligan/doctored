@@ -2,6 +2,11 @@
 // doc derives them; the plane operations beside them there are unported.
 namespace doctored.style_plane_ops
 
+/// The blur sigma of a layer-style size of `size_px`: the crate's one sizing rule.
+pub fn sigma_for_size(size_px: f32) -> f32 {
+    if size_px.is_finite() { doctored.float.max32(size_px / 2.0, 0.0) } else { 0.0 }
+}
+
 /// The `gaussian_plane.feather` radius that yields `sigma` (inverse of
 /// `sigma = 0.3 (r - 1) + 0.8`), floored at 0.5 so any positive sigma still
 /// blurs with the 3-tap minimum kernel.
@@ -32,6 +37,12 @@ pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
 }
 
 /// For `core/src/style_plane_ops.rs`. Each answers 1; a trap answers 0.
+@export("drb_sigma_for_size")
+pub fn export_sigma_for_size(size_px: f32, mut out: f32) -> i32 {
+    out = sigma_for_size(size_px)
+    1
+}
+
 @export("drb_feather_radius")
 pub fn export_feather_radius(sigma: f32, mut out: f32) -> i32 {
     out = feather_radius(sigma)

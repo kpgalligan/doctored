@@ -118,7 +118,7 @@ pub struct LevelsStage {
 }
 
 impl LevelsStage {
-    const IDENTITY: LevelsStage = LevelsStage {
+    pub(crate) const IDENTITY: LevelsStage = LevelsStage {
         black: 0.0,
         range: 1.0,
         inv_gamma: 1.0,

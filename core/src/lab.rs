@@ -29,46 +29,29 @@
 //! matrix/TRC model, so [`DrDocument::lab`] returns `None` and the host says
 //! so. A silent sRGB fallback would be exactly the bug the colour-management
 //! work spent a page warning about.
+//!
+//! L*a*b*'s own arithmetic is Blood's (`blood/lab.blood`).
 
+use crate::blood;
 use crate::doc::DrDocument;
-
-/// The ICC PCS white as XYZ.
-const D50: [f32; 3] = [0.96422, 1.00000, 0.82521];
-
-/// CIE's `epsilon` and `kappa`, in their exact rational form.
-const EPSILON: f32 = 216.0 / 24389.0;
-const KAPPA: f32 = 24389.0 / 27.0;
-
-/// The CIE L*a*b* companding function.
-fn f(t: f32) -> f32 {
-    if t > EPSILON {
-        t.cbrt()
-    } else {
-        (KAPPA * t + 16.0) / 116.0
-    }
-}
 
 /// XYZ (already D50-adapted) to L*a*b*.
 pub(crate) fn xyz_to_lab(xyz: [f32; 3]) -> [f32; 3] {
-    let fx = f(xyz[0] / D50[0]);
-    let fy = f(xyz[1] / D50[1]);
-    let fz = f(xyz[2] / D50[2]);
-    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    let mut out = [0.0; 3];
+    blood::lab(&xyz, false, &mut out);
+    out
 }
 
-/// [`f`]'s inverse, on the same `epsilon`/`kappa` pair.
-fn f_inverse(t: f32) -> f32 {
-    let cube = t * t * t;
-    if cube > EPSILON {
-        cube
-    } else {
-        (116.0 * t - 16.0) / KAPPA
-    }
+/// [`xyz_to_lab`]'s way back.
+fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    blood::lab(&lab, true, &mut out);
+    out
 }
 
 /// How far outside `[0, 1]` a LINEAR sRGB component may land and still count
 /// as in gamut for [`lab_to_srgb`]. Not zero because the built-in sRGB
-/// profile's white is stored as s15Fixed16 and so is not exactly [`D50`]:
+/// profile's white is stored as s15Fixed16 and so is not exactly D50 as `blood/lab.blood` has it:
 /// its Z column sums to `54060 / 65536 = 0.82489` against `0.82521`, which
 /// sends Lab white `(100, 0, 0)` to a linear blue of about `1.00045`. A
 /// tolerance of `1e-3` absorbs that representation gap with room to spare
@@ -113,14 +96,7 @@ pub(crate) fn lab_to_srgb(lab: [f32; 3]) -> Option<([f32; 3], bool)> {
     if lab.iter().any(|v| !v.is_finite()) {
         return None;
     }
-    let fy = (lab[0] + 16.0) / 116.0;
-    let fx = fy + lab[1] / 500.0;
-    let fz = fy - lab[2] / 200.0;
-    let xyz = [
-        f_inverse(fx) * D50[0],
-        f_inverse(fy) * D50[1],
-        f_inverse(fz) * D50[2],
-    ];
+    let xyz = lab_to_xyz(lab);
     let srgb = crate::icc::IccProfile::srgb();
     let model = srgb.model()?;
     let linear = model.pcs_to_linear(xyz.map(f64::from));

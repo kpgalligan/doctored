@@ -1,0 +1,615 @@
+// Filters ▸ Lens Correction, ported from `core/src/sampling_lens.rs`, whose module doc has the inverse
+// map, the sampling, Auto Scale, the profile's place in the order and the vignette. The plan is there.
+namespace doctored.sampling_lens
+
+/// `k1 = −distortion · this`: Distortion 100 is `k1 = −0.08`, which moves the
+/// farthest corner of a square plate (r² = 2) inward by 16% of `R` — a strong
+/// barrel correction, past what ordinary zoom lenses need — while its fold
+/// radius (r² = 1/(3·0.08) ≈ 4.2) stays outside the unscaled frame.
+const DISTORTION_K1_PER_UNIT: f64 = 0.0008
+
+/// `red_scale = 1 + red_cyan · this`, blue likewise: ±100 is a ±0.2% lateral
+/// scale, ±2 pixels at the edge of a 2000-pixel half-width, which covers the
+/// colour fringes real lenses show; RAW's profile bound is ±10%.
+const CHROMATIC_SCALE_PER_UNIT: f64 = 0.00002
+
+/// `h = horizontal · this`, `v = vertical · this`: ±100 makes `d` 1 ± 0.4 at the
+/// frame's edge, so the near edge is shown 0.4/1.4 larger than the far one,
+/// about the keystone of a building shot from its foot with a normal lens.
+const PERSPECTIVE_PER_UNIT: f64 = 0.004
+
+/// `stops = amount · this` at the farthest corner: ±100 is ±2 stops, enough to
+/// lift a fast lens's wide-open falloff or to add a heavy creative vignette.
+const VIGNETTE_STOPS_PER_UNIT: f64 = 0.02
+
+/// Where a point outside the picture is sent: so far out that every tap of the
+/// kernel lands out of bounds and drops (`Kernel.weights_f64` saturates).
+const OUTSIDE: [f64; 2] = [-1e9, -1e9]
+
+/// `fill_scale`'s allowance, in pixels, beyond the
+/// pixel-centre rectangle: the map's binary64 rounding (about 1e-13 of a
+/// pixel on the largest plane) must not move a source that lands on a border
+/// pixel's centre outside, and a source 1e-9 of a pixel outside still keeps
+/// all but a 5e-10 share of its alpha, far below half an 8-bit or 16-bit code.
+const FILL_SLACK: f64 = 1e-9
+
+/// The filter's settings, as the Rust core passes them.
+@repr(C)
+pub struct LensCorrection {
+    distortion: f64
+    chromatic_red_cyan: f64
+    chromatic_blue_yellow: f64
+    vignette_amount: f64
+    vignette_midpoint: f64
+    vertical_perspective: f64
+    horizontal_perspective: f64
+    angle: f64
+    scale: f64
+    /// Auto Scale: 1 where `scale` is still to be replaced by `fill_scale`'s answer.
+    auto_scale: u32
+    /// 1 with a resolved Lensfun profile, composed after
+    /// the manual stages; 0 without one or with a neutral one, which is
+    /// the exact bypass, as if it were absent.
+    profiled: u32
+    profile: doctored.lens_model.ProfileRecord
+}
+
+/// Whether the profile moves points (distortion or TCA).
+fn LensCorrection.profile_geometry(lens: LensCorrection) -> bool {
+    lens.profiled != 0 && (lens.profile.distortion_kind != 0 || lens.profile.tca_kind != 0)
+}
+
+/// A non-neutral profile with vignetting: the vignette stage runs, and a
+/// 16-bit caller passes its own gain basis (`selected_filter`).
+fn LensCorrection.profile_vignetting(lens: LensCorrection) -> bool {
+    lens.profiled != 0 && lens.profile.has_vignetting != 0
+}
+
+/// Whether the vignette stage runs (the manual slider or the profile's).
+fn LensCorrection.vignettes(lens: LensCorrection) -> bool {
+    lens.vignette_amount != 0.0 || lens.profile_vignetting()
+}
+
+/// Whether the map leaves every point where it is (the plane is the source).
+fn LensCorrection.geometry_identity(lens: LensCorrection) -> bool {
+    lens.manual_geometry_identity() && !lens.profile_geometry()
+}
+
+/// Whether the manual sliders leave every point where it is. Under Auto
+/// Scale, Scale counts as 100: with every other slider at 0 and no
+/// profile geometry the fill scale is exactly 100 (`fill_scale`),
+/// so `identity` and `plan` answer without computing it.
+fn LensCorrection.manual_geometry_identity(lens: LensCorrection) -> bool {
+    lens.distortion == 0.0
+        && lens.chromatic_red_cyan == 0.0
+        && lens.chromatic_blue_yellow == 0.0
+        && lens.vertical_perspective == 0.0
+        && lens.horizontal_perspective == 0.0
+        && lens.angle == 0.0
+        && (lens.auto_scale != 0 || lens.scale == 100.0)
+}
+
+/// Sampling passes: none for the identity map, one when the colour channels
+/// share it, three when the chromatic sliders give each its own.
+fn LensCorrection.passes(lens: LensCorrection) -> u64 {
+    if lens.geometry_identity() {
+        0
+    } else if lens.chromatic_red_cyan == 0.0
+        && lens.chromatic_blue_yellow == 0.0
+        && (lens.profiled == 0 || lens.profile.tca_kind == 0)
+    {
+        1
+    } else {
+        3
+    }
+}
+
+/// The source position, in plane pixels, of output point `(x, y)` for
+/// colour `channel` (0 red, 1 green, 2 blue), or `None` when the point is
+/// outside the corrected picture (behind the perspective's horizon or past
+/// the radial map's or the profile's fold): `T_c(D(manual_c(p)))`, the
+/// manual stages on the output side, then the profile's distortion and
+/// the channel's TCA (`ProfileRecord.source`).
+fn LensCorrection.source_point(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    x: f64,
+    y: f64,
+    channel: u64,
+) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    if !lens.profile_geometry() { return lens.manual_point(dims, x, y, channel) }
+    if lens.manual_geometry_identity() { return lens.profile.source(dims, [x, y], channel) }
+    let .Some(point) = lens.manual_point(dims, x, y, channel) else { return .None }
+    lens.profile.source(dims, point, channel)
+}
+
+/// The manual sliders' source position (`source_point` without the
+/// profile).
+fn LensCorrection.manual_point(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    x: f64,
+    y: f64,
+    channel: u64,
+) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    let w = dims.0.to_f64()
+    let h = dims.1.to_f64()
+    let c: [f64; 2] = [w / 2.0, h / 2.0]
+    let radius = doctored.float.max64(w, h) / 2.0
+    let s = lens.scale / 100.0
+    let scaled: [f64; 2] = [(x - c[0]) / radius / s, (y - c[1]) / radius / s]
+    let turn = doctored.libm.Libm.sin_cos(doctored.float.radians64(lens.angle))
+    let turned: [f64; 2] = [
+        scaled[0] * turn.cos - scaled[1] * turn.sin,
+        scaled[0] * turn.sin + scaled[1] * turn.cos,
+    ]
+    let d = 1.0
+        + lens.horizontal_perspective * PERSPECTIVE_PER_UNIT * turned[0]
+        + lens.vertical_perspective * PERSPECTIVE_PER_UNIT * turned[1]
+    if !(d > 0.0) { return .None }
+    let n: [f64; 2] = [turned[0] / d, turned[1] / d]
+    let radial: [f64; 3] = [-lens.distortion * DISTORTION_K1_PER_UNIT, 0.0, 0.0]
+    if !doctored.lens_model.radial_monotone(n[0] * n[0] + n[1] * n[1], radial) { return .None }
+    let lateral: f64 = if channel == 0 {
+        1.0 + lens.chromatic_red_cyan * CHROMATIC_SCALE_PER_UNIT
+    } else if channel == 2 {
+        1.0 + lens.chromatic_blue_yellow * CHROMATIC_SCALE_PER_UNIT
+    } else {
+        1.0
+    }
+    let point: [f64; 2] = [c[0] + radius * n[0], c[1] + radius * n[1]]
+    .Some(doctored.lens_model.radial_map(c, radius, point, radial, lateral))
+}
+
+/// Auto Scale's answer for a plane of `dims`: the smallest whole
+/// percent `s` in `least..=most` at which, for every border
+/// pixel centre and every channel the plane samples, the trial lens
+/// (`lens` at Scale `s`, Auto Scale off) answers a source point inside
+/// the pixel-centre rectangle `[0.5, W − 0.5] × [0.5, H − 0.5]`;
+/// `most` when none does; exactly 100 when that trial at 100 moves
+/// no point. Reads neither `scale` nor `auto_scale`. An empty
+/// plane has no border and answers 100.
+///
+/// Why the border decides it: inside the pixel-centre rectangle a
+/// Catmull-Rom footprint loses only negative-lobe taps off the edge, so an
+/// opaque source accumulates alpha ≥ 1 (clamped to opaque); the maps are
+/// continuous and one-to-one inside their folds, so a filled border
+/// means a filled frame. Scale divides each point's offset from the
+/// centre before the later stages, which keep that ray's order, so
+/// filling is monotone in Scale and a bisection finds the edge; it keeps
+/// `hi` a verified fill and never assumes one (a profile's optical centre
+/// is off the plane's).
+fn LensCorrection.fill_scale(lens: LensCorrection, dims: (u32, u32), least: u32, most: u32) -> u32
+    needs { doctored.libm.Libm }
+{
+    // Every trial runs with Auto Scale OFF: `manual_geometry_identity`
+    // treats Scale as 100 while `auto_scale` is set, so a trial that kept
+    // the flag would skip the manual stage whenever the other sliders are
+    // 0 and a profile moves points, and every trial would be Scale 100.
+    let trial = lens.clone()
+    trial.auto_scale = 0
+    trial.scale = 100.0
+    if dims.0 == 0 || dims.1 == 0 || trial.geometry_identity() { return 100 }
+    trial.scale = most.to_f64()
+    if !trial.fills(dims) { return most }
+    // `lo` is never tested (one below the range); `hi` always fills.
+    let lo = least - 1
+    let hi = most
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        trial.scale = mid.to_f64()
+        if trial.fills(dims) { hi = mid } else { lo = mid }
+    }
+    hi
+}
+
+/// Whether every border pixel centre of a plane of `dims` has, for
+/// every channel the plane samples (green, and red and blue when they
+/// take their own pass), a source point inside the pixel-centre
+/// rectangle. The rectangle is widened by `FILL_SLACK` so a source that
+/// IS a border pixel's centre (every unscaled stage, the green channel of
+/// a chromatic-only correction) is not lost to the map's rounding.
+fn LensCorrection.fills(lens: LensCorrection, dims: (u32, u32)) -> bool
+    needs { doctored.libm.Libm }
+{
+    let w = dims.0.to_f64()
+    let h = dims.1.to_f64()
+    for i in 0..dims.0 {
+        let x = i.to_f64() + 0.5
+        if !lens.inside(dims, x, 0.5) { return false }
+        if !lens.inside(dims, x, h - 0.5) { return false }
+    }
+    for j in 0..dims.1 {
+        let y = j.to_f64() + 0.5
+        if !lens.inside(dims, 0.5, y) { return false }
+        if !lens.inside(dims, w - 0.5, y) { return false }
+    }
+    true
+}
+
+/// The channels of the passes, green first: it carries the alpha, which the other two
+/// leave alone.
+const CHANNELS: [u64; 3] = [1, 0, 2]
+
+fn LensCorrection.inside(lens: LensCorrection, dims: (u32, u32), x: f64, y: f64) -> bool
+    needs { doctored.libm.Libm }
+{
+    let w = dims.0.to_f64()
+    let h = dims.1.to_f64()
+    let count: u64 = if lens.passes() == 3 { 3 } else { 1 }
+    for k in 0..count {
+        let .Some(s) = lens.source_point(dims, x, y, CHANNELS[k]) else { return false }
+        if !(s[0] >= 0.5 - FILL_SLACK) { return false }
+        if !(s[0] <= w - 0.5 + FILL_SLACK) { return false }
+        if !(s[1] >= 0.5 - FILL_SLACK) { return false }
+        if !(s[1] <= h - 0.5 + FILL_SLACK) { return false }
+    }
+    true
+}
+
+/// The corrected plane of straight samples, in `out`: alpha in 0…1, and RGB in
+/// 0…1 at 8 and 16 bits or within the layer's visible range before
+/// the vignette when `extended` (`SampleRange.resampled`). Auto Scale is already resolved.
+///
+/// Below `range.alpha_floor()` the accumulated alpha is transparent black:
+/// half a 16-bit code quantizes to transparent at either integer depth,
+/// and dividing a colour by it would invent one nobody can see
+/// (`ops_spatial::box_plane`'s floor); a float layer's floor is 2^-24.
+///
+/// `regain(mut rgb, stops)` gives each sample of a row its vignette.
+fn LensCorrection.plane(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+    regain: (mut [[f32; 4]], [f32]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let floor = range.alpha_floor()
+    let w = dims.0.to_u64()
+    let passes = lens.passes()
+    let vignetted: u64 = if lens.vignettes() { 1 } else { 0 }
+    let stages = std.num.max(passes + vignetted, 1).to_f64()
+    if passes == 0 {
+        for y in 0..dims.1.to_u64() {
+            job.every_run(y * w, w)?
+            read(y * w, mut out[y * w..(y + 1) * w])?
+        }
+    } else if passes == 1 {
+        lens.shared_pass(dims, range, mut out, job.range(0.0, 1.0 / stages), read_at)?
+    } else {
+        for k in 0..3 {
+            let part = job.range(k.to_f64() / stages, (k + 1).to_f64() / stages)
+            lens.channel_pass(dims, CHANNELS[k], range, mut out, part, read_at)?
+        }
+        for i in 0..out.len() {
+            job.every(i)?
+            if out[i][3].to_f64() < floor { out[i] = [0.0, 0.0, 0.0, 0.0] }
+        }
+    }
+    if vignetted == 1 {
+        lens.vignette(mut out, dims, job.range(passes.to_f64() / stages, 1.0), regain)?
+    }
+}
+
+/// The places channel `channel` of destination pixels `x..x + at.len()` of row `y` reads.
+fn LensCorrection.places(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    channel: u64,
+    x: u32,
+    y: u32,
+    mut at: [[f64; 2]],
+) needs { doctored.libm.Libm } {
+    for k in 0..at.len() {
+        let px = (x.to_u64() + k).to_f64() + 0.5
+        at[k] = lens.source_point(dims, px, y.to_f64() + 0.5, channel) ?? OUTSIDE
+    }
+}
+
+fn unit(v: f64) -> f32 { std.f64.clamp(v, 0.0, 1.0).to_f32() }
+
+/// Taps the walk hands out at once: 16 for each of a batch's 64 pixels.
+const TAPS: u64 = 1024
+
+/// The one pass of a map every channel shares.
+fn LensCorrection.shared_pass(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let floor = range.alpha_floor()
+    let size: [u32; 2] = [dims.0, dims.1]
+    let samples: Vec<[f32; 4]> = Vec.filled(TAPS, [0.0, 0.0, 0.0, 0.0])
+    doctored.sampling_walk.map(
+        size,
+        size,
+        .Bicubic,
+        4,
+        job,
+        { x, y, mut at => lens.places(dims, 1, x, y, mut at) },
+        { taps, ends, weights, mut acc => {
+            read_at(taps, mut samples.items.slice_mut(0, taps.len()))?
+            let t: u64 = 0
+            for k in 0..ends.len() {
+                while t < ends[k] {
+                    let p = samples[t]
+                    let alpha = p[3].to_f64()
+                    for c in 0..3 { acc[k * 4 + c] += p[c].to_f64() * alpha * weights[t] }
+                    acc[k * 4 + 3] += alpha * weights[t]
+                    t += 1
+                }
+            }
+        } },
+        { to, acc => {
+            for k in 0..to.len() {
+                let alpha = acc[k * 4 + 3]
+                out[to[k]] = if alpha < floor {
+                    [0.0, 0.0, 0.0, 0.0]
+                } else {
+                    [
+                        range.resampled(0, acc[k * 4] / alpha).to_f32(),
+                        range.resampled(1, acc[k * 4 + 1] / alpha).to_f32(),
+                        range.resampled(2, acc[k * 4 + 2] / alpha).to_f32(),
+                        unit(alpha),
+                    ]
+                }
+            }
+        } },
+    )?
+}
+
+/// One channel's pass; green's writes the alpha too.
+fn LensCorrection.channel_pass(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    channel: u64,
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let floor = range.alpha_floor()
+    let size: [u32; 2] = [dims.0, dims.1]
+    let samples: Vec<[f32; 4]> = Vec.filled(TAPS, [0.0, 0.0, 0.0, 0.0])
+    doctored.sampling_walk.map(
+        size,
+        size,
+        .Bicubic,
+        2,
+        job,
+        { x, y, mut at => lens.places(dims, channel, x, y, mut at) },
+        { taps, ends, weights, mut acc => {
+            read_at(taps, mut samples.items.slice_mut(0, taps.len()))?
+            let t: u64 = 0
+            for k in 0..ends.len() {
+                while t < ends[k] {
+                    let p = samples[t]
+                    let alpha = p[3].to_f64()
+                    acc[k * 2] += p[channel].to_f64() * alpha * weights[t]
+                    acc[k * 2 + 1] += alpha * weights[t]
+                    t += 1
+                }
+            }
+        } },
+        { to, acc => {
+            for k in 0..to.len() {
+                let alpha = acc[k * 2 + 1]
+                if channel == 1 { out[to[k]][3] = unit(alpha) }
+                out[to[k]][channel] = if alpha < floor {
+                    0.0
+                } else {
+                    range.resampled(channel, acc[k * 2] / alpha).to_f32()
+                }
+            }
+        } },
+    )?
+}
+
+/// The vignette over the corrected plane, at each pixel's green source
+/// point (so it stays with the lens as Scale and Perspective move the
+/// picture): `stops = amount·VIGNETTE_STOPS_PER_UNIT · fraction^falloff`,
+/// `falloff = 4^((midpoint − 50)/50)` — 1 at the default midpoint 50, 4 at
+/// 100 (a clear middle, the darkening kept to the corners) and ¼ at 0.
+/// Reports `(y + 1) / h` at stage 6 after each row, within `job`'s range
+/// (the `sampling_motion` pattern), so a large plate's last stage shows
+/// progress as it runs.
+///
+/// A profile's vignetting adds its stops (`ProfileRecord.vignette_stops` at
+/// the full green source point) to the slider's, and the sum is applied
+/// as one gain. It runs after the resample's visible-range clamp,
+/// which bounds the kernel's ringing, not the vignette. A row's stops are worked out before `regain`
+/// gives the row its gains; a sample left alone has 0.
+fn LensCorrection.vignette(
+    lens: LensCorrection,
+    mut out: [[f32; 4]],
+    dims: (u32, u32),
+    job: doctored.job.JobContext,
+    regain: (mut [[f32; 4]], [f32]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let c: [f64; 2] = [dims.0.to_f64() / 2.0, dims.1.to_f64() / 2.0]
+    let radius = doctored.lens_model.vignette_radius(c, dims.0, dims.1)
+    let stops = lens.vignette_amount * VIGNETTE_STOPS_PER_UNIT
+    let falloff = midpoint_falloff(lens.vignette_midpoint)
+    let w = dims.0.to_u64()
+    let h = dims.1.to_u64()
+    let row_stops: Vec<f32> = Vec.filled(w, 0.0)
+    for row in 0..h {
+        for column in 0..w {
+            job.every(row * w + column)?
+            row_stops[column] = if out[row * w + column][3] <= 0.0 {
+                0.0
+            } else {
+                let y = row.to_f64() + 0.5
+                lens.stops_at(dims, column.to_f64() + 0.5, y, [c[0], c[1], radius, stops, falloff])
+                    .to_f32()
+            }
+        }
+        regain(mut out[row * w..(row + 1) * w], row_stops)?
+        job.report((row + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// `4^((midpoint − 50)/50)`, as rustc has a power of 4: `exp2` of twice the exponent.
+fn midpoint_falloff(midpoint: f64) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.exp2((midpoint - 50.0) / 50.0 * 2.0)
+}
+
+/// The vignette's stops at output point `(x, y)`; 0 outside the picture. `manual` is the centre, the
+/// normalising radius, the slider's stops and its falloff.
+fn LensCorrection.stops_at(
+    lens: LensCorrection,
+    dims: (u32, u32),
+    x: f64,
+    y: f64,
+    manual: [f64; 5],
+) -> f64 needs { doctored.libm.Libm } {
+    let total: f64 = 0.0
+    let radius = manual[2]
+    if lens.vignette_amount != 0.0 && radius != 0.0 {
+        let .Some(s) = lens.manual_point(dims, x, y, 1) else { return 0.0 }
+        let fraction = doctored.libm.Libm.hypot(s[0] - manual[0], s[1] - manual[1]) / radius
+        total = doctored.lens_model.vignette_stops(manual[3], fraction, manual[4])
+    }
+    if lens.profile_vignetting() {
+        let .Some(s) = lens.source_point(dims, x, y, 1) else { return 0.0 }
+        total += lens.profile.vignette_stops(dims, s)
+    }
+    total
+}
+
+/// One straight sample's vignette gain of `stops` (0 leaves it alone): when
+/// `extended` (a float
+/// layer's linear light) RGB × 2^stops, unclamped; otherwise the sRGB
+/// light-linear `Exposure.gain_only`, clamped to 0…1. Alpha is untouched.
+///
+/// At 8 and 16 bits the samples are display-encoded, so the gain is
+/// applied in sRGB linear light and encoded back,
+/// then clamped to 0…1. A float layer's samples ARE linear light, so
+/// each RGB component is multiplied by `2^stops` directly: no
+/// transfer round trip (it would be the identity at best, and it clips
+/// below 0), and no clamp, because a lifted corner above white is a value
+/// a float layer keeps.
+fn vignetted(p: [f32; 4], stops: f32, extended: bool) -> [f32; 4] needs { doctored.libm.Libm } {
+    if stops == 0.0 { return p }
+    let out = p
+    if extended {
+        let gain = doctored.libm.Libm.exp2(stops.to_f64())
+        for c in 0..3 { out[c] = (p[c].to_f64() * gain).to_f32() }
+        return out
+    }
+    let op = doctored.adjust_tone.Exposure.gain_only(stops)
+    for c in 0..3 { out[c] = std.f32.clamp(op.apply(p[c]), 0.0, 1.0) }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_lens.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// What a setting runs: whether it is the exact bypass, its sampling passes, whether the vignette stage
+/// runs, and whether a profile's vignetting does.
+@repr(C) @derive(Copy)
+pub struct Facts {
+    identity: u32
+    passes: u32
+    vignettes: u32
+    profiled: u32
+}
+
+fn flag(v: bool) -> u32 { if v { 1 } else { 0 } }
+
+@export("drb_lens_facts")
+pub fn export_facts(lens: [LensCorrection], mut out: Facts) -> i32 {
+    out = Facts {
+        identity: flag(lens[0].geometry_identity() && !lens[0].vignettes()),
+        passes: lens[0].passes().to_u32(),
+        vignettes: flag(lens[0].vignettes()),
+        profiled: flag(lens[0].profile_vignetting()),
+    }
+    1
+}
+
+@export("drb_lens_fill_scale")
+pub fn export_fill_scale(
+    lens: [LensCorrection],
+    w: u32,
+    h: u32,
+    least: u32,
+    most: u32,
+    mut out: u32,
+) -> i32 needs { doctored.libm.Libm } {
+    out = lens[0].fill_scale((w, h), least, most)
+    1
+}
+
+/// `found` says whether `out` was written.
+@export("drb_lens_source_point")
+pub fn export_source_point(
+    lens: [LensCorrection],
+    w: u32,
+    h: u32,
+    at: [f64],
+    channel: u64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let made = lens[0].source_point((w, h), at[0], at[1], channel)
+    found = made.is_some()
+    if made is .Some(s) {
+        out[0] = s[0]
+        out[1] = s[1]
+    }
+    1
+}
+
+/// `gains` is the host of the caller's own gain, or 0 for the filter's.
+@export("drb_lens_plane")
+pub fn export_plane(
+    lens: [LensCorrection],
+    w: u32,
+    h: u32,
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: [[f32; 4]],
+    gains: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let extended = range[0].is_extended()
+    try {
+        lens[0].plane(
+            (w, h),
+            range[0],
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+            { at, mut samples => doctored.source.pixels_at(context, at, mut samples)? },
+            { mut row, stops => regained(mut row, stops, extended, gains)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+fn regained(mut row: [[f32; 4]], stops: [f32], extended: bool, gains: u64)
+    needs { doctored.libm.Libm, doctored.source.Source } fails { doctored.job.Cancelled }
+{
+    if gains != 0 {
+        doctored.source.answered(doctored.source.Source.gain(gains, mut row, stops))?
+        return
+    }
+    for x in 0..row.len() { row[x] = vignetted(row[x], stops[x], extended) }
+}
+
+@export("drb_lens_vignetted")
+pub fn export_vignetted(mut p: [f32], stops: f32, extended: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let q = vignetted([p[0], p[1], p[2], p[3]], stops, extended)
+    for c in 0..3 { p[c] = q[c] }
+    1
+}

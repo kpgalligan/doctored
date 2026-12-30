@@ -1,0 +1,284 @@
+// Filters ▸ Develop Filter, ported from `core/src/sampling_develop_filter.rs`, whose module doc has the
+// controls, the order of the stages, the mappings and the rules at 32 bits. The plan is there, and so are
+// the building of each stage's op from its mapped numbers and the order of the passes.
+namespace doctored.sampling_develop_filter
+
+/// The white the relative Temperature is measured from: D65's CCT, the kelvin
+/// `adjust_white_balance` maps to the exact identity.
+const NEUTRAL_KELVIN: f64 = 6504.0
+
+/// One Temperature unit is one mired (10⁶/K): equal steps in mireds are equal
+/// perceived steps in warmth, which equal steps in kelvin are not, and ±100
+/// lands inside the op's 1667–25000 K range on both sides.
+const MIRED: f64 = 1.0e6
+
+/// The modern Brightness/Contrast's contrast exponent per unit: power
+/// `2^(1.5·c/100)`, a midtone slope of 2.83 at +100 and 0.35 at −100, with 0
+/// and 1 fixed.
+const CONTRAST_STOPS: f32 = 1.5f32
+
+/// How far Whites and Blacks can move an endpoint, as a fraction of the range:
+/// 0.2 (51 8-bit levels) at ±100. Wider and the two sliders become a Levels
+/// dialog that clips a fifth of the range at once; narrower and they cannot
+/// reach a washed-out scan's real black.
+const ENDPOINT_SPAN: f64 = 0.2
+
+/// Highlights and Shadows read the toned neighbourhood at this radius on a
+/// plane whose longer side is `REFERENCE_SIDE`, scaled with it so the look
+/// belongs to the picture: Shadows/Highlights' own default radius, 30 px.
+const TONE_RADIUS: f64 = 30.0
+
+/// What the stages' ops read, mapped from the controls (module doc).
+@repr(C) @derive(Copy)
+pub struct Mapped {
+    kelvin: f64
+    /// The Levels master's input and output ends: `black`, `white`, `output_black`, `output_white`.
+    ends: [f64; 4]
+    vibrance: f64
+    saturation: f64
+    contrast_power: f32
+    tone_radius: f32
+}
+
+/// The temperature White Balance reads for a Temperature of `t` (module
+/// doc): exactly `NEUTRAL_KELVIN` at 0.
+fn kelvin(t: f64) -> f64 { if t == 0.0 { NEUTRAL_KELVIN } else { MIRED / (MIRED / NEUTRAL_KELVIN - t) } }
+
+/// The Levels master's ends at Whites `whites` and Blacks `blacks`.
+fn ends(whites: f64, blacks: f64) -> [f64; 4] {
+    let out: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
+    let white = whites / 100.0
+    let black = blacks / 100.0
+    if white >= 0.0 { out[1] = 1.0 - ENDPOINT_SPAN * white } else { out[3] = 1.0 + ENDPOINT_SPAN * white }
+    if black <= 0.0 { out[0] = -ENDPOINT_SPAN * black } else { out[2] = ENDPOINT_SPAN * black }
+    out
+}
+
+/// The guide's radius on a plane of `w` × `h`: `TONE_RADIUS` scaled
+/// by `max(w, h) / REFERENCE_SIDE` (Presence's rule), kept within the
+/// guide's 1…1000.
+fn tone_radius(w: u32, h: u32) -> f32 {
+    let unit = std.num.max(w, h).to_f64() / doctored.sampling_presence.REFERENCE_SIDE
+    std.f64.clamp(TONE_RADIUS * unit, 1.0, 1000.0).to_f32()
+}
+
+/// The ops of the stages that run, as the Rust core passes them; `runs` has a bit for each of white
+/// balance, exposure, contrast, tone, levels and vibrance, in that order, and an op whose bit is 0 is
+/// not read.
+@repr(C)
+pub struct Stages {
+    white_balance: [[f32; 3]; 3]
+    exposure: doctored.adjust_tone.Exposure
+    tone: doctored.adjust_tone.ShadowsHighlights
+    vibrance: doctored.adjust_color.Vibrance
+    levels: [doctored.adjust_levels.LevelsStage; 4]
+    contrast_power: f32
+    runs: u32
+}
+
+fn Stages.runs_stage(s: Stages, k: u32) -> bool { (s.runs >> k) & 1 == 1 }
+
+/// Stages 1–3 on one straight RGB triple.
+fn Stages.front(s: Stages, given: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    let rgb = given
+    if s.runs_stage(0) { rgb = doctored.adjust_white_balance.apply(s.white_balance, rgb) }
+    if s.runs_stage(1) { for c in 0..3 { rgb[c] = s.exposure.apply(rgb[c]) } }
+    if s.runs_stage(2) {
+        rgb = doctored.adjust_mix.brightness_contrast_modern(rgb, 1.0, s.contrast_power, 1.0)
+    }
+    rgb
+}
+
+/// Stages 4 and 5 on stage 3's output, `guide` its blurred luma; when
+/// `extended` Highlights and Shadows are `ShadowsHighlights.apply_float`
+/// and Whites and Blacks `adjust_levels.apply_float` (no clamp).
+fn Stages.back(s: Stages, given: [f32; 3], guide: f32, extended: bool) -> [f32; 3]
+    needs { doctored.libm.Libm }
+{
+    let rgb = given
+    if s.runs_stage(3) {
+        rgb = if extended { s.tone.apply_float(rgb, guide) } else { s.tone.apply(rgb, guide) }
+    }
+    if s.runs_stage(4) {
+        // A stage on continuous tones at both depths, never the Levels
+        // adjustment's 8-bit code rounding (#2 phase 4).
+        let codes: Vec<doctored.adjust_levels.Codes8> = []
+        rgb = if extended {
+            doctored.adjust_levels.apply_float(s.levels, rgb)
+        } else {
+            doctored.adjust_levels.apply(s.levels, codes, rgb)
+        }
+    }
+    rgb
+}
+
+/// Stage 7.
+fn Stages.finish(s: Stages, rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    if s.runs_stage(5) { s.vibrance.apply(rgb) } else { rgb }
+}
+
+fn colour(p: [f32; 4]) -> [f32; 3] { [p[0], p[1], p[2]] }
+
+fn recoloured(p: [f32; 4], rgb: [f32; 3]) -> [f32; 4] { [rgb[0], rgb[1], rgb[2], p[3]] }
+
+/// `read`'s samples through stages 1–3.
+fn front_run(
+    start: u64,
+    mut row: [[f32; 4]],
+    s: Stages,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let n = row.len()
+    read(start, mut row[0..n])?
+    for i in 0..n { row[i] = recoloured(row[i], s.front(colour(row[i]))) }
+}
+
+/// How the toned pass runs: in an `extended` range, and with stage 7 after stage 5 (Presence is off).
+@derive(Copy)
+struct Toning {
+    extended: bool
+    finishes: bool
+}
+
+/// The toned plane: stages 1–5, and stage 7 after them where `how` says so. `guide` is
+/// the plane of stage 4's guide, on `grid`, or empty.
+fn Stages.toned(
+    s: Stages,
+    w: u64,
+    h: u64,
+    how: Toning,
+    guide: [f32],
+    grid: doctored.adjust_guide.Grid,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for row in 0..h {
+        read(row * w, mut given)?
+        for x in 0..w {
+            job.every(row * w + x)?
+            let p = given[x]
+            if p[3] <= 0.0 {
+                out[row * w + x] = p
+                continue
+            }
+            let f = s.front(colour(p))
+            let at: f32 = if guide.is_empty() {
+                0.0
+            } else {
+                doctored.adjust_guide.value_at(guide, grid, x.to_u32(), row.to_u32())
+            }
+            let rgb = s.back(f, at, how.extended)
+            if how.finishes { rgb = s.finish(rgb) }
+            out[row * w + x] = recoloured(p, rgb)
+        }
+        job.report((row + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// Stage 7 over the plane Presence left, in place.
+fn Stages.finish_plane(s: Stages, w: u64, mut out: [[f32; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled }
+{
+    let h = out.len() / w
+    for row in 0..h {
+        for x in 0..w {
+            let i = row * w + x
+            job.every(i)?
+            let p = out[i]
+            if p[3] <= 0.0 { continue }
+            out[i] = recoloured(p, s.finish(colour(p)))
+        }
+        job.report((row + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_develop_filter.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `controls` are Temperature, Contrast, Whites, Blacks, Vibrance and Saturation.
+@export("drb_develop_mapped")
+pub fn export_mapped(controls: [f64], w: u32, h: u32, mut out: Mapped) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = Mapped {
+        kelvin: kelvin(controls[0]),
+        ends: ends(controls[2], controls[3]),
+        vibrance: controls[4] / 100.0,
+        saturation: controls[5] / 100.0,
+        contrast_power: doctored.libm.Libm.exp2f(CONTRAST_STOPS * controls[1].to_f32() / 100.0),
+        tone_radius: tone_radius(w, h),
+    }
+    1
+}
+
+/// Stages 1 and 2 of a 32-bit float request on a stored linear RGB triple: White Balance's
+/// linear matrix, then the exposure gain
+/// `v·2^e`, in binary64 with one
+/// rounding to f32, which for Exposure alone is the f32 product `v·2^e`.
+@export("drb_develop_linear_front")
+pub fn export_linear_front(s: [Stages], mut rgb: [f32]) -> i32 needs { doctored.libm.Libm } {
+    let v: [f64; 3] = [rgb[0].to_f64(), rgb[1].to_f64(), rgb[2].to_f64()]
+    if s[0].runs_stage(0) { v = doctored.adjust_white_balance.apply_linear(s[0].white_balance, v) }
+    if s[0].runs_stage(1) { for c in 0..3 { v[c] = s[0].exposure.apply_linear(v[c]) } }
+    for c in 0..3 { rgb[c] = v[c].to_f32() }
+    1
+}
+
+/// Stage 4's guide: `adjust_guide.floats` of stage 3's output.
+@export("drb_develop_guide")
+pub fn export_guide(
+    s: [Stages],
+    w: u32,
+    h: u32,
+    radius: f32,
+    ranges: [[f64; 2]],
+    mut plane: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let spans: [[f64; 2]; 2] = [ranges[0], ranges[1]]
+    try {
+        doctored.adjust_guide.floats(w, h, radius, spans, mut plane, host, { start, mut row =>
+            front_run(start, mut row, s[0], { at, mut run =>
+                doctored.source.pixels(context, at, mut run)?
+            })?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// How the toned pass runs: bit 0 of `flags` `extended`, bit 1 `finishes`.
+@export("drb_develop_toned")
+pub fn export_toned(
+    s: [Stages],
+    w: u64,
+    h: u64,
+    flags: u32,
+    guide: [f32],
+    grid: [doctored.adjust_guide.Grid],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let how = Toning { extended: flags & 1 != 0, finishes: flags & 2 != 0 }
+    try {
+        s[0].toned(w, h, how, guide, grid[0], mut out, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_develop_finish")
+pub fn export_finish(s: [Stages], w: u64, mut out: [[f32; 4]], job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        s[0].finish_plane(w, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

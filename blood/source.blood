@@ -30,6 +30,8 @@ pub extern service Source {
     fn gather64(context: u64, taps: [u64], ends: [u64], weights: [f64], mut acc: [f64]) -> i32
         = "drb_host_gather64";
     fn put64(context: u64, to: [u64], acc: [f64]) -> i32 = "drb_host_put64";
+    /// The caller's own vignette gain of `stops`, one for each of the straight samples `rgb`.
+    fn gain(context: u64, mut rgb: [[f32; 4]], stops: [f32]) -> i32 = "drb_host_gain";
     /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
     fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }

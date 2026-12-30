@@ -45,6 +45,9 @@ pub(crate) type Values<'a> = dyn Fn(usize, &mut [f64]) + 'a;
 /// Row `y` as bytes, in runs that end at the second slice's first values; answers how many.
 pub(crate) type Runs<'a> = dyn Fn(u32, &mut [u8], &mut [u32]) -> usize + 'a;
 
+/// Gives each straight sample its vignette gain of the second slice's stops.
+pub(crate) type Gains<'a> = dyn Fn(&mut [[f32; 4]], &[f32]) + 'a;
+
 /// The closures of a spatial walk in the precision `W` (`blood/sampling_walk.blood` says when each
 /// is asked).
 pub(crate) trait Walk<W> {
@@ -270,6 +273,22 @@ macro_rules! walk_calls {
 
 walk_calls!(drb_host_gather32, drb_host_put32, f32);
 walk_calls!(drb_host_gather64, drb_host_put64, f64);
+
+#[no_mangle]
+extern "C" fn drb_host_gain(
+    context: u64,
+    rgb: *mut [f32; 4],
+    len: usize,
+    stops: *const f32,
+    count: usize,
+) -> i32 {
+    let host = unsafe { hosted::<Gains>(context) };
+    let (rgb, stops) = unsafe { (lent_mut(rgb, len), lent(stops, count)) };
+    host.call(|gain| {
+        gain(rgb, stops);
+        Ok(())
+    })
+}
 
 /// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are the
 /// source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.

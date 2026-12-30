@@ -1,0 +1,106 @@
+// A RAW local's tone controls as the numbers of the adjustments they map onto, ported from
+// `core/src/raw_local_tone.rs`, whose module doc has the mapping and its order. The descriptions' JSON is
+// written there.
+namespace doctored.raw_local_tone
+
+/// How far Whites and Blacks at ±100 move a levels point, as a fraction of
+/// the range: a quarter keeps the strongest setting short of clipping a
+/// whole tonal zone, the way a Develop slider (not a Levels dialog) behaves.
+const WHITES_BLACKS_SPAN: f64 = 0.25
+
+/// One local's tone controls, as the Rust core holds them.
+@repr(C)
+pub struct LocalTone {
+    exposure: f64
+    contrast: f64
+    highlights: f64
+    shadows: f64
+    whites: f64
+    blacks: f64
+    saturation: f64
+    clarity: f64
+    texture: f64
+    sharpness: f64
+    noise_reduction: f64
+}
+
+/// Exposure −4…4 stops; Contrast, Whites, Blacks, Saturation, Clarity,
+/// Texture and Sharpness −100…100; Highlights, Shadows and Noise
+/// Reduction 0…100; every value finite.
+fn LocalTone.valid(t: LocalTone) -> bool {
+    let unsigned: [f64; 3] = [t.highlights, t.shadows, t.noise_reduction]
+    let signed: [f64; 7] = [
+        t.contrast,
+        t.whites,
+        t.blacks,
+        t.saturation,
+        t.clarity,
+        t.texture,
+        t.sharpness,
+    ]
+    if !doctored.local_detail.within(t.exposure, -4.0, 4.0) { return false }
+    for v in unsigned { if !doctored.local_detail.within(v, 0.0, 100.0) { return false } }
+    for v in signed { if !doctored.local_detail.within(v, -100.0, 100.0) { return false } }
+    true
+}
+
+/// The numbers of the pointwise steps. A `levels` point is written only where its bit of `points` is
+/// set: 1 `white`, 2 `output_white`, 4 `black`, 8 `output_black`.
+@repr(C) @derive(Copy)
+pub struct Mapped {
+    contrast: f64
+    shadows: f64
+    highlights: f64
+    saturation: f64
+    /// The input or the output white point, and the input or the output black point.
+    white: f64
+    black: f64
+    radius: u32
+    points: u32
+}
+
+fn LocalTone.mapped(t: LocalTone, w: u32, h: u32) -> Mapped {
+    let points: u32 = 0
+    let white: f64 = 1.0
+    let black: f64 = 0.0
+    if t.whites > 0.0 {
+        white = 1.0 - WHITES_BLACKS_SPAN * t.whites / 100.0
+        points += 1
+    } else if t.whites < 0.0 {
+        white = 1.0 + WHITES_BLACKS_SPAN * t.whites / 100.0
+        points += 2
+    }
+    if t.blacks < 0.0 {
+        black = WHITES_BLACKS_SPAN * -t.blacks / 100.0
+        points += 4
+    } else if t.blacks > 0.0 {
+        black = WHITES_BLACKS_SPAN * t.blacks / 100.0
+        points += 8
+    }
+    let radii = doctored.sampling_presence.presence_radii(w, h)
+    Mapped {
+        contrast: t.contrast / 100.0,
+        shadows: t.shadows / 100.0,
+        highlights: t.highlights / 100.0,
+        saturation: t.saturation / 100.0,
+        white,
+        black,
+        radius: radii.coarse,
+        points,
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/raw_local_tone.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_local_tone_valid")
+pub fn export_valid(t: [LocalTone], mut out: bool) -> i32 {
+    out = t[0].valid()
+    1
+}
+
+@export("drb_local_tone_mapped")
+pub fn export_mapped(t: [LocalTone], w: u32, h: u32, mut out: Mapped) -> i32 {
+    out = t[0].mapped(w, h)
+    1
+}

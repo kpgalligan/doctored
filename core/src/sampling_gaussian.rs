@@ -6,13 +6,13 @@
 //! below are kept from then. Sigma is binary64 source pixels with
 //! clamped-edge extension.
 //!
-//! Below [`LIVE_FAST_SIGMA`] it is the normalized ceil(3*sigma) FIR
+//! Below σ 4 it is the normalized ceil(3*sigma) FIR
 //! ([`gaussian_taps`]). Its vertical pass reads a ring of min(taps, h)
 //! horizontal rows instead of a whole horizontal plane, each row computed
 //! once in the same tap order, so the output is bit-identical. That pass is
 //! [`blur_band`], which computes any `BAND_ROWS`-aligned row range of the
-//! same plane bit for bit; [`blur_bounded`] is its whole-plane call.
-//! From [`LIVE_FAST_SIGMA`] up it runs `sampling_gaussian_fast`, whose cost
+//! same plane bit for bit; `filter_kernels::neighborhood_plane_in` runs the whole plane.
+//! From σ 4 up it runs `sampling_gaussian_fast`, whose cost
 //! does not grow with sigma. Its live clause was measured against an
 //! UNTRUNCATED sampled Gaussian (binary64, ±ceil(8σ) taps, clamped,
 //! premultiplied unit scale) on four 512² fixtures at both depths' values:
@@ -33,7 +33,7 @@
 //!
 //! Three operators share the Gaussian neighborhood (`sampling_gaussian.rs`): `gaussian_blur`,
 //! `unsharp_mask` (amount/threshold) and `high_pass`, keyed to binary64 sigma0…64 source pixels
-//! with normalized ceil(3*sigma) support below `sampling_gaussian::LIVE_FAST_SIGMA` (4; the FIR's
+//! with normalized ceil(3*sigma) support below `LIVE_FAST_SIGMA` (4; the FIR's
 //! vertical pass reads a ring of min(taps, h) horizontal rows, bit-identical) and
 //! `sampling_gaussian_fast` from it up (held to max ≤ 1/255 and mean ≤ 0.1/255
 //! against an untruncated Gaussian; the destructive twins, export sharpening and 16-bit selected
@@ -43,7 +43,7 @@
 //! the plan, are here.
 use crate::blood;
 use crate::blood_host::{Hosted, Pixels, Read};
-use crate::filter_kernels::SampleRange;
+use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::selected_filter::BAND_ROWS;
@@ -89,13 +89,7 @@ pub(crate) fn destructive_work_cap(job: JobContext<'_>) -> u64 {
     }
 }
 
-/// This family's switch to `sampling_gaussian_fast`: equal to the legacy
-/// family's on purpose, so one σ decides for every Gaussian in the app. The
-/// live clause passed from here up against an untruncated Gaussian (module
-/// doc); below it the FIR is kept bit-identical.
-pub(crate) const LIVE_FAST_SIGMA: f64 = crate::sampling_gaussian_fast::LEGACY_FAST_SIGMA as f64;
-
-/// (scratch bytes, work units) of [`blur_bounded`] in `range`, refused above
+/// (scratch bytes, work units) of the Gaussian of σ in `range`, refused above
 /// `cap`. σ0 is a copy. The FIR ([`runs_fast`] says when) holds its output
 /// plane, a ring of min(taps, h) horizontal rows and the tap vector, with
 /// [`half_width`]'s taps; the fast arm is `sampling_gaussian_fast::plan` over
@@ -131,35 +125,25 @@ pub(crate) fn plan_bounded(
     Ok((bytes, work))
 }
 
-/// Whether σ runs `sampling_gaussian_fast` in `range`: from
-/// [`LIVE_FAST_SIGMA`] up at 8 and 16 bits (`Unit`), never in a 32-bit float
-/// layer (`Extended`), which runs the FIR at every σ.
-///
-/// Why float does not take the recursive kernel: its error is a fraction of
-/// the BRIGHTEST sample it reads, not of the local value. At 8 and 16 bits
-/// that is at most 1/255 of white, the bound the live clause held it to. A
-/// float layer has no white: beside a highlight of 5000 the same fraction is
-/// larger than a 0.1 surround. It was measured before the choice
-/// (2026-10-12, `tests/float_filters_highlight.rs`, the recursive kernel with
-/// its final clamp widened to the range of the samples it read): on a 0.1
-/// background, against the sampled Gaussian out to ±ceil(8σ), the bound being
-/// 2 % of the reference at every pixel,
-///
-/// | σ | one 5000 pixel | a 5000 disc of radius 6 |
-/// |---|---|---|
-/// | 8 | 1.42 % | 34.7 % |
-/// | 32 | 0.09 % | 7.7 % |
-/// | 64 | 0.06 % | 0.15 % |
-///
-/// (σ 64 is the largest the filter takes). It missed at σ 8 and 32, so float
-/// runs the FIR, whose worst error on the same fixture is the dropped tail:
-/// the test holds it to the same 2 % and prints what it measures.
+/// Whether σ runs `sampling_gaussian_fast` in `range`: from σ 4 up at 8 and 16 bits (`Unit`), never
+/// in a 32-bit float layer (`Extended`), which runs the FIR at every σ.
+/// `runs_fast` in `blood/sampling_gaussian.blood` says why.
 fn runs_fast(sigma: f64, range: &SampleRange) -> bool {
-    sigma >= LIVE_FAST_SIGMA && matches!(range, SampleRange::Unit)
+    let mut out = false;
+    blood::gaussian_runs_fast(sigma, &range.record(), &mut out);
+    out
+}
+
+/// The rows of a plane `h` high the Gaussian of σ works in besides its output: the FIR's ring, or the
+/// fast arm's window.
+pub(crate) fn working_rows(h: usize, sigma: f64, range: &SampleRange) -> usize {
+    let mut out = 0;
+    blood::gaussian_working_rows(h, sigma, &range.record(), &mut out);
+    out
 }
 
 /// The FIR's half-width in taps. `Unit`: `ceil(3σ)`, the kernel 8 and 16 bits
-/// have always run below [`LIVE_FAST_SIGMA`]. `Extended`: the smallest
+/// have always run below σ 4. `Extended`: the smallest
 /// half-width whose dropped tails are under
 /// `EXTENDED_TAIL` (1e-7; `blood/sampling_gaussian.blood`) of the sampled
 /// Gaussian's total weight (the total is summed out to `ceil(8σ)`, where a
@@ -181,33 +165,8 @@ fn half_width(sigma: f64, range: &SampleRange) -> i64 {
     out
 }
 
-/// The premultiplied Gaussian of the plane `read` yields (premultiplied f32,
-/// unit-scale at 8 and 16 bits, row-major index) in `range`, refused as
-/// [`plan_bounded`] refuses. It is [`blur_band`] over every row, reporting
-/// into 0..0.9.
-pub(crate) fn blur_bounded(
-    width: u32,
-    height: u32,
-    sigma: f64,
-    cap: u64,
-    range: &SampleRange,
-    read: impl Fn(usize) -> [f32; 4],
-    job: JobContext<'_>,
-) -> Result<Vec<[f32; 4]>, String> {
-    blur_band(
-        width,
-        height,
-        sigma,
-        cap,
-        0..height,
-        range,
-        read,
-        job.range(0.0, 0.9),
-    )
-}
-
 /// Rows `rows` (`rows.start % BAND_ROWS == 0`, `rows.end <= h`) of exactly
-/// [`blur_bounded`]'s plane, bit for bit. `read` takes the ABSOLUTE row-major
+/// the whole plane's Gaussian, bit for bit. `read` takes the ABSOLUTE row-major
 /// index and is only called for rows within the kernel's halo of `rows`, clamped
 /// to [0, h). Progress is reported 0..1 over its own rows. The FIR keeps
 /// a ring of min(taps, h) horizontal rows, filled from the window's
@@ -231,28 +190,17 @@ pub(crate) fn blur_band(
     if !rows.start.is_multiple_of(BAND_ROWS) || rows.start >= rows.end || rows.end > height {
         return Err("Gaussian band rows lie outside the plane".into());
     }
-    let read = Read(read);
-    if sigma != 0.0 && runs_fast(sigma, range) {
-        return crate::sampling_gaussian_fast::band_of((width, height), sigma, rows, &read, job);
-    }
     let (w, h) = (width as usize, height as usize);
     let (r0, r1) = (rows.start as usize, rows.end as usize);
-    // No taps is σ 0, a copy.
-    let weights = if sigma == 0.0 {
-        Vec::new()
-    } else {
-        taps_of(sigma, half_width(sigma, range))?
-    };
-    let slots = weights.len().min(h);
-    let mut ring: Vec<[f32; 4]> = reserved_vec(slots * w)?;
-    ring.resize(slots * w, [0.0; 4]);
-    let mut out = reserved_vec((r1 - r0) * w)?;
-    out.resize((r1 - r0) * w, [0.0; 4]);
+    let mut working = zeros(working_rows(h, sigma, range) * w, [0.0; 4])?;
+    let mut out = zeros((r1 - r0) * w, [0.0; 4])?;
+    let read = Read(read);
     let host = Hosted::<dyn Pixels>::new(&read);
     let answer = blood::gaussian_band(
         &[w, h, r0, r1],
-        &weights,
-        &mut ring,
+        sigma,
+        &range.record(),
+        &mut working,
         &mut out,
         host.context(),
         blood::host(&job),
@@ -263,7 +211,7 @@ pub(crate) fn blur_band(
 
 /// The normalized binary64 taps of this module's Gaussian: `2*ceil(3*sigma)+1`
 /// weights centred on the middle one. The one copy of the tap arithmetic —
-/// [`blur_bounded`] and Add Grain's scalar blur (`ops_spatial`) both read it,
+/// the filters and Add Grain's scalar blur (`ops_spatial`) both read it,
 /// so the two can never disagree about what a sigma means.
 pub(crate) fn gaussian_taps(sigma: f64) -> Result<Vec<f64>, String> {
     gaussian_taps_in(sigma, &SampleRange::Unit)

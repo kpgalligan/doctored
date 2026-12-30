@@ -333,7 +333,7 @@ fn brightness_contrast_saturation(
 /// points of each stage, so the map stays continuous and monotonic across
 /// them, and extended range survives the edit. The saturation stage is
 /// unclamped, as legacy's is.
-fn brightness_contrast_modern(
+pub fn brightness_contrast_modern(
     rgb: [f32; 3],
     gamma: f32,
     contrast_power: f32,

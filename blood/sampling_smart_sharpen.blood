@@ -1,0 +1,425 @@
+// Filters ▸ Sharpen ▸ Smart Sharpen, ported from `core/src/sampling_smart_sharpen.rs`, whose module doc has
+// the stages and what each is made of. The plan is there, and so is the order of the stages, each of
+// which borrows its working memory for itself.
+//
+// Every stage after Reduce Noise reads the BASE: `read`'s samples with Reduce Noise's luminance
+// correction `delta` added, or as they are where `delta` is empty.
+namespace doctored.sampling_smart_sharpen
+
+/// Which blur the sharpen removes.
+@derive(Copy)
+enum SharpenRemove {
+    Gaussian
+    Lens
+    Motion
+}
+
+/// One of the Shadows / Highlights sections: Fade Amount and Tonal Width in
+/// percent. Its classifier is a plane of its own.
+@repr(C) @derive(Copy)
+pub struct TonalFade {
+    fade: f64
+    tonal_width: f64
+}
+
+/// Filters ▸ Sharpen ▸ Smart Sharpen's settings past Reduce Noise: amount in percent (1…500),
+/// radius in pixels (0.1…64), angle in degrees
+/// (read only by Motion Blur). `remove` is 0 Gaussian Blur, 1 Lens Blur or 2 Motion Blur. The Rust core
+/// makes these.
+@repr(C) @derive(Copy)
+pub struct SmartSharpen {
+    amount: f64
+    radius: f64
+    angle: f64
+    remove: u64
+    shadows: TonalFade
+    highlights: TonalFade
+}
+
+fn SmartSharpen.removes(s: SmartSharpen) -> SharpenRemove {
+    assert s.remove < 3
+    if s.remove == 0 { .Gaussian } else if s.remove == 1 { .Lens } else { .Motion }
+}
+
+/// Lens Blur removal's projection slack beyond the window's extremes: two
+/// 8-bit levels, enough that a soft edge visibly gains contrast at its
+/// shoulders, small enough that no halo is seen beside a hard one.
+const LENS_OVERSHOOT: f64 = 2.0 / 255.0
+
+/// Reduce Noise 100 % removes luminance noise up to this level (normalized),
+/// Reduce Noise's own `luminance` at 0.1: about 25 8-bit levels, the heavy
+/// end of sensor grain. Linear in the percentage below it.
+const NOISE_LEVEL_AT_FULL: f64 = 0.1
+
+/// The level Reduce Noise at `percent` removes.
+pub fn noise_level(percent: f64) -> f64 { percent / 100.0 * NOISE_LEVEL_AT_FULL }
+
+/// Motion Blur removal's line length: a line mean of `d + 1` samples has a
+/// spread of about `d/2` either side, so `2·radius` matches the Gaussian's
+/// reach at the same Radius.
+fn motion_distance(radius: f64) -> u32 { std.num.max((2.0 * radius).round().to_u32(), 1) }
+
+/// Lens Blur removal's largest disc: the whole disc at or above the radius.
+fn lens_reach(radius: f64) -> u32 { std.num.max(radius.ceil().to_u32(), 1) }
+
+/// One section's term: 1 where it does not apply.
+fn TonalFade.term(section: TonalFade, ramp: f64) -> f64 {
+    let f = section.fade / 100.0
+    let t = section.tonal_width / 100.0
+    if f == 0.0 { return 1.0 }
+    if t == 0.0 { return 1.0 }
+    1.0 - f * std.f64.clamp(ramp, 0.0, 1.0)
+}
+
+/// The amount's weight at a pixel whose Shadows classifier reads
+/// `shadow_luma` and whose Highlights classifier reads `highlight_luma`
+/// (module doc, 5).
+fn fade_weight(
+    shadows: TonalFade,
+    highlights: TonalFade,
+    shadow_luma: f64,
+    highlight_luma: f64,
+) -> f64 {
+    let ts = shadows.tonal_width / 100.0
+    let th = highlights.tonal_width / 100.0
+    let s: f64 = if ts > 0.0 { 1.0 - shadow_luma / ts } else { 0.0 }
+    let h: f64 = if th > 0.0 { 1.0 - (1.0 - highlight_luma) / th } else { 0.0 }
+    shadows.term(s) * highlights.term(h)
+}
+
+/// The Rec. 709 luma of a straight sample, clamped to 0…1.
+fn unit_luma(p: [f32; 4]) -> f64 {
+    let y = doctored.blend.LUMA_R.to_f64() * p[0].to_f64()
+        + doctored.blend.LUMA_G.to_f64() * p[1].to_f64()
+        + doctored.blend.LUMA_B.to_f64() * p[2].to_f64()
+    std.f64.clamp(y, 0.0, 1.0)
+}
+
+/// Reduce Noise's own combine at detail 0 and colour 0, for the pixel `i`: a pixel with
+/// alpha 0 is left as read.
+fn denoised(
+    p: [f32; 4],
+    delta: [f32],
+    i: u64,
+    range: doctored.filter_kernels.SampleRange,
+) -> [f32; 4] {
+    if delta.is_empty() { return p }
+    if !(p[3] > 0.0) { return p }
+    doctored.sampling_denoise.applied(p, delta[i].to_f64(), 0.0, 0.0, range)
+}
+
+/// The base's pixels from `start`.
+fn base_run(
+    start: u64,
+    mut row: [[f32; 4]],
+    delta: [f32],
+    range: doctored.filter_kernels.SampleRange,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) fails E {
+    let n = row.len()
+    read(start, mut row[0..n])?
+    for i in 0..n { row[i] = denoised(row[i], delta, start + i, range) }
+}
+
+/// The base's pixels at `at`.
+fn base_at(
+    at: [u64],
+    mut samples: [[f32; 4]],
+    delta: [f32],
+    range: doctored.filter_kernels.SampleRange,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+) fails E {
+    let n = samples.len()
+    read_at(at, mut samples[0..n])?
+    for i in 0..n { samples[i] = denoised(samples[i], delta, at[i], range) }
+}
+
+/// The alpha-weighted box mean of the base's luma at half-width `radius`, one
+/// binary32 a pixel (module doc, 5). `rings` holds the rings of two box sums.
+fn tone_plane(
+    w: u64,
+    h: u64,
+    radius: u64,
+    range: doctored.filter_kernels.SampleRange,
+    delta: [f32],
+    mut rings: [f64],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let ring = doctored.sampling_box.ring_len(w, h, radius)
+    let weighted = doctored.sampling_box.BoxStream.over(w, h, radius, 0)
+    let weights = doctored.sampling_box.BoxStream.over(w, h, radius, ring)
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let line: Vec<f64> = Vec.filled(w, 0.0)
+    let done: u64 = 0
+    for y in 0..h {
+        base_run(y * w, mut given, delta, range, read)?
+        for x in 0..w { line[x] = given[x][3].to_f64() * unit_luma(given[x]) }
+        weighted.push(line, mut rings, job)?
+        for x in 0..w { line[x] = given[x][3].to_f64() }
+        weights.push(line, mut rings, job)?
+        while weighted.ready() {
+            weighted.emit(rings, job)?
+            weights.emit(rings, job)?
+            for x in 0..w {
+                // A window of no visible pixel (or only the sliding sums'
+                // rounding residue) reads 0; the clamp absorbs the residue.
+                let alpha = weights.column[x]
+                out[done] = if alpha > 0.0 {
+                    std.f64.clamp(weighted.column[x] / alpha, 0.0, 1.0).to_f32()
+                } else {
+                    0.0
+                }
+                done += 1
+            }
+            job.report(done.to_f64() / (w * h).to_f64(), 6)?
+        }
+    }
+}
+
+/// The low-pass of the base, the blur to remove (module doc, 2). `working` is the Gaussian's
+/// (`filter_kernels.neighborhood_plane`'s rows), `spans` and `ring` the disc's; the others are empty.
+fn SmartSharpen.low_pass(
+    s: SmartSharpen,
+    w: u64,
+    h: u64,
+    range: doctored.filter_kernels.SampleRange,
+    delta: [f32],
+    mut working: [[f32; 4]],
+    mut spans: [u32],
+    mut ring: [[f64; 5]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    match s.removes() {
+        .Gaussian => {
+            let gaussian: doctored.filter_kernels.Neighborhood = .Gaussian(s.radius)
+            let none: Vec<f64> = []
+            doctored.filter_kernels.neighborhood_plane(
+                gaussian,
+                w,
+                h,
+                range,
+                mut working,
+                mut none,
+                mut out,
+                job,
+                { start, mut row => base_run(start, mut row, delta, range, read)? },
+                { at, mut samples => base_at(at, mut samples, delta, range, read_at)? },
+            )?
+        },
+        .Lens => {
+            doctored.sampling_disc.disc_plane(
+                w,
+                h,
+                lens_reach(s.radius).to_u64(),
+                .Even,
+                range.alpha_floor(),
+                mut spans,
+                mut ring,
+                mut out,
+                job,
+                { start, mut row => base_run(start, mut row, delta, range, read)? },
+                { _, mut radii => { for i in 0..radii.len() { radii[i] = s.radius } } },
+                { _, mut _ => {} },
+            )?
+        },
+        .Motion => {
+            let distance = motion_distance(s.radius)
+            doctored.sampling_motion.motion_plane(w, h, s.angle, distance, range, mut out, job, {
+                at, mut samples => base_at(at, mut samples, delta, range, read_at)?
+            })?
+        },
+    }
+}
+
+/// The final straight samples in `range` (module doc), written in place over the
+/// low-pass plane `low`: the fade-weighted Unsharp Mask combine
+/// and, for Lens Blur, the projection. `shadow` and `highlight` are the classifiers, each empty where
+/// its section does not run.
+fn SmartSharpen.combine(
+    s: SmartSharpen,
+    w: u64,
+    h: u64,
+    range: doctored.filter_kernels.SampleRange,
+    delta: [f32],
+    shadow: [f32],
+    highlight: [f32],
+    mut low: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let lens = s.removes() is .Lens
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    // The base's rows `y − 1`, `y` and `y + 1` for the lens's window; row `r` is at `r % 3`.
+    let window: Vec<[f32; 4]> = Vec.filled(if lens { 3 * w } else { 0 }, [0.0, 0.0, 0.0, 0.0])
+    let loaded: u64 = 0
+    for y in 0..h {
+        base_run(y * w, mut given, delta, range, read)?
+        while lens && loaded <= std.num.min(y + 1, h - 1) {
+            let slot = (loaded % 3) * w
+            base_run(loaded * w, mut window.items.slice_mut(slot, slot + w), delta, range, read)?
+            loaded += 1
+        }
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            let d = given[x]
+            if d[3] <= 0.0 {
+                low[i] = d
+                continue
+            }
+            let weight = fade_weight(
+                s.shadows,
+                s.highlights,
+                if shadow.is_empty() { 0.0 } else { shadow[i].to_f64() },
+                if highlight.is_empty() { 0.0 } else { highlight[i].to_f64() },
+            )
+            let kind: doctored.filter_kernels.FilterKind = .UnsharpMask {
+                amount: s.amount / 100.0 * weight,
+                threshold: 0.0,
+            }
+            let out = doctored.filter_kernels.evaluated(kind, d, low[i], range)
+            if lens { out = projected(out, window, [x, y, w, h]) }
+            low[i] = out
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// `out` projected onto the range of the visible pixels of the clamped 3×3 window about the pixel at
+/// `place[0]`, `place[1]` of a plane of `place[2]` × `place[3]`, widened by `LENS_OVERSHOOT`.
+fn projected(given: [f32; 4], window: [[f32; 4]], place: [u64; 4]) -> [f32; 4] {
+    let out = given
+    let lo: [f64; 3] = [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY]
+    let hi: [f64; 3] = [-std.f64.INFINITY, -std.f64.INFINITY, -std.f64.INFINITY]
+    let x = place[0]
+    let y = place[1]
+    let w = place[2]
+    for yy in std.u64.saturating_sub(y, 1)..=std.num.min(y + 1, place[3] - 1) {
+        for xx in std.u64.saturating_sub(x, 1)..=std.num.min(x + 1, w - 1) {
+            let p = window[(yy % 3) * w + xx]
+            if p[3] <= 0.0 { continue }
+            for c in 0..3 {
+                lo[c] = doctored.float.min64(lo[c], p[c].to_f64())
+                hi[c] = doctored.float.max64(hi[c], p[c].to_f64())
+            }
+        }
+    }
+    for c in 0..3 {
+        // Defensive: the window holds its own opaque pixel, so
+        // its range inverts only if every sample is NaN, which
+        // float sanitizing keeps out; `clamp` would panic on it.
+        if lo[c] <= hi[c] {
+            out[c] = std.f64.clamp(
+                out[c].to_f64(),
+                lo[c] - LENS_OVERSHOOT,
+                hi[c] + LENS_OVERSHOOT,
+            ).to_f32()
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_smart_sharpen.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// What Reduce Noise at `noise` percent removes, and how far the two removals at `radius` reach.
+@export("drb_sharpen_numbers")
+pub fn export_numbers(
+    noise: f64,
+    radius: f64,
+    mut level: f64,
+    mut lens: u32,
+    mut motion: u32,
+) -> i32 {
+    level = noise_level(noise)
+    lens = lens_reach(radius)
+    motion = motion_distance(radius)
+    1
+}
+
+@export("drb_sharpen_fade_weight")
+pub fn export_fade_weight(s: [SmartSharpen], shadow: f64, highlight: f64, mut out: f64) -> i32 {
+    out = fade_weight(s[0].shadows, s[0].highlights, shadow, highlight)
+    1
+}
+
+@export("drb_sharpen_tone")
+pub fn export_tone(
+    w: u64,
+    h: u64,
+    radius: u64,
+    range: [doctored.filter_kernels.SampleRange],
+    delta: [f32],
+    mut rings: [f64],
+    mut out: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        tone_plane(w, h, radius, range[0], delta, mut rings, mut out, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_sharpen_low_pass")
+pub fn export_low_pass(
+    s: [SmartSharpen],
+    w: u64,
+    h: u64,
+    range: [doctored.filter_kernels.SampleRange],
+    delta: [f32],
+    mut working: [[f32; 4]],
+    mut spans: [u32],
+    mut ring: [[f64; 5]],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        s[0].low_pass(
+            w,
+            h,
+            range[0],
+            delta,
+            mut working,
+            mut spans,
+            mut ring,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+            { at, mut samples => doctored.source.pixels_at(context, at, mut samples)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_sharpen_combine")
+pub fn export_combine(
+    s: [SmartSharpen],
+    w: u64,
+    h: u64,
+    range: [doctored.filter_kernels.SampleRange],
+    delta: [f32],
+    shadow: [f32],
+    highlight: [f32],
+    mut low: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        s[0].combine(w, h, range[0], delta, shadow, highlight, mut low, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -1,0 +1,24 @@
+namespace doctored.lens_interp
+
+test "a focal length between two rows of one model is mixed" {
+    let focals: [f64; 3] = [10.0, 20.0, 40.0]
+    let models: [u32; 3] = [0, 0, 1]
+    let made = between(focals, models, 15.0)
+    assert made.is_some()
+    if made is .Some(b) {
+        assert b.lower == 0 && b.upper == 1
+        assert b.mixed == 1 && b.t == 0.5
+    }
+}
+
+test "two models are never mixed: the nearer row stands" {
+    let focals: [f64; 2] = [20.0, 40.0]
+    let models: [u32; 2] = [0, 1]
+    let near = between(focals, models, 29.0)
+    let far = between(focals, models, 31.0)
+    let past = between(focals, models, 90.0)
+    assert near.is_some() && far.is_some() && past.is_some()
+    if near is .Some(b) { assert b.lower == 0 && b.mixed == 0 }
+    if far is .Some(b) { assert b.lower == 1 && b.mixed == 0 }
+    if past is .Some(b) { assert b.lower == 1 && b.mixed == 0 }
+}

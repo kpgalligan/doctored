@@ -25,7 +25,7 @@
 //!   picture at every size. Both bands are written explicitly because an
 //!   absent `shadows` band means 35 %.
 //! - Whites and Blacks, one `levels`: positive Whites moves the input white
-//!   point down by up to [`WHITES_BLACKS_SPAN`] (brighter highlights), negative
+//!   point down by up to `WHITES_BLACKS_SPAN` (brighter highlights), negative
 //!   Whites the output white point; negative Blacks moves the input black
 //!   point up (deeper shadows), positive Blacks the output black point.
 //! - Saturation, `vibrance {saturation: s/100}`: the Vibrance dialog's flat
@@ -36,19 +36,19 @@
 //! - Sharpness and Noise Reduction, last, `local_detail::LocalDetail` over
 //!   the Presence plane (or the pointwise steps): Reduce Noise, then Smart
 //!   Sharpen or Gaussian Blur, the Develop Filter masks' mapping.
+//!
+//! The ranges and the mapping's numbers are Blood's (`blood/raw_local_tone.blood`); the descriptions'
+//! JSON is written here.
+use crate::blood;
 use crate::local_detail::LocalDetail;
-use crate::sampling_presence::{presence_radii, Presence};
+use crate::sampling_presence::Presence;
 use serde::Deserialize;
 use serde_json::{json, Value};
-
-/// How far Whites and Blacks at ±100 move a levels point, as a fraction of
-/// the range: a quarter keeps the strongest setting short of clipping a
-/// whole tonal zone, the way a Develop slider (not a Levels dialog) behaves.
-pub(crate) const WHITES_BLACKS_SPAN: f64 = 0.25;
 
 /// One local's tone controls. Absent keys are 0; unknown keys are refused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
+#[repr(C)]
 pub struct LocalTone {
     pub exposure: f64,
     pub contrast: f64,
@@ -63,28 +63,28 @@ pub struct LocalTone {
     pub noise_reduction: f64,
 }
 
+/// The pointwise steps' numbers. A `levels` point is written only where its bit of `points` is set.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Mapped {
+    contrast: f64,
+    shadows: f64,
+    highlights: f64,
+    saturation: f64,
+    white: f64,
+    black: f64,
+    radius: u32,
+    points: u32,
+}
+
 impl LocalTone {
     /// Exposure −4…4 stops; Contrast, Whites, Blacks, Saturation, Clarity,
     /// Texture and Sharpness −100…100; Highlights, Shadows and Noise
     /// Reduction 0…100; every value finite.
     pub fn validate(&self) -> Result<(), String> {
-        let within = |v: f64, low: f64, high: f64| v.is_finite() && (low..=high).contains(&v);
-        if !within(self.exposure, -4.0, 4.0)
-            || !within(self.highlights, 0.0, 100.0)
-            || !within(self.shadows, 0.0, 100.0)
-            || !within(self.noise_reduction, 0.0, 100.0)
-            || [
-                self.contrast,
-                self.whites,
-                self.blacks,
-                self.saturation,
-                self.clarity,
-                self.texture,
-                self.sharpness,
-            ]
-            .iter()
-            .any(|v| !within(*v, -100.0, 100.0))
-        {
+        let mut valid = false;
+        blood::local_tone_valid(&[*self], &mut valid);
+        if !valid {
             return Err("invalid local tone: exposure is -4 to 4 stops, highlights, shadows and noise reduction 0 to 100, every other control -100 to 100".into());
         }
         Ok(())
@@ -102,6 +102,8 @@ impl LocalTone {
         let describe = |op: &str, params: Value| {
             json!({"type":"adjust","evaluation":"precision_v1","op":op,"params":params}).to_string()
         };
+        let mut mapped = Mapped::default();
+        blood::local_tone_mapped(&[*self], dimensions.0, dimensions.1, &mut mapped);
         let mut out = Vec::new();
         if self.exposure != 0.0 {
             out.push(describe(
@@ -112,16 +114,16 @@ impl LocalTone {
         if self.contrast != 0.0 {
             out.push(describe(
                 "bcs",
-                json!({"contrast":self.contrast / 100.0,"legacy":false}),
+                json!({"contrast":mapped.contrast,"legacy":false}),
             ));
         }
         if self.shadows != 0.0 || self.highlights != 0.0 {
             out.push(describe(
                 "shadows_highlights",
                 json!({
-                    "shadows":{"amount":self.shadows / 100.0,"tone":0.5},
-                    "highlights":{"amount":self.highlights / 100.0,"tone":0.5},
-                    "radius":presence_radii(dimensions).coarse,
+                    "shadows":{"amount":mapped.shadows,"tone":0.5},
+                    "highlights":{"amount":mapped.highlights,"tone":0.5},
+                    "radius":mapped.radius,
                     "color":0.2,
                     "midtone_contrast":0,
                 }),
@@ -129,28 +131,22 @@ impl LocalTone {
         }
         if self.whites != 0.0 || self.blacks != 0.0 {
             let mut params = serde_json::Map::new();
-            let mut set = |key: &str, value: f64| {
-                params.insert(key.into(), json!(value));
-            };
-            if self.whites > 0.0 {
-                set("white", 1.0 - WHITES_BLACKS_SPAN * self.whites / 100.0);
-            } else if self.whites < 0.0 {
-                set(
-                    "output_white",
-                    1.0 + WHITES_BLACKS_SPAN * self.whites / 100.0,
-                );
-            }
-            if self.blacks < 0.0 {
-                set("black", WHITES_BLACKS_SPAN * -self.blacks / 100.0);
-            } else if self.blacks > 0.0 {
-                set("output_black", WHITES_BLACKS_SPAN * self.blacks / 100.0);
+            for (bit, key, value) in [
+                (1, "white", mapped.white),
+                (2, "output_white", mapped.white),
+                (4, "black", mapped.black),
+                (8, "output_black", mapped.black),
+            ] {
+                if mapped.points & bit != 0 {
+                    params.insert(key.into(), json!(value));
+                }
             }
             out.push(describe("levels", Value::Object(params)));
         }
         if self.saturation != 0.0 {
             out.push(describe(
                 "vibrance",
-                json!({"saturation":self.saturation / 100.0}),
+                json!({"saturation":mapped.saturation}),
             ));
         }
         out

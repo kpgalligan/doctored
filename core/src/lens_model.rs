@@ -124,7 +124,7 @@ pub enum Tca {
 
 /// [`LensProfile`] as `blood/lens_model.blood` reads it: a model's numbers with its code, 0 for an
 /// absent one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct ProfileRecord {
     distortion_kind: u32,
@@ -362,7 +362,7 @@ impl LensProfile {
             && self.vignetting.is_none_or(|k| k == [0.0; 3])
     }
 
-    fn record(&self) -> ProfileRecord {
+    pub(crate) fn record(&self) -> ProfileRecord {
         let (distortion_kind, distortion) = match self.distortion {
             None => (0, [0.0; 3]),
             Some(Distortion::Poly3 { k1 }) => (1, [k1, 0.0, 0.0]),

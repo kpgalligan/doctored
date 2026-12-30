@@ -1,0 +1,159 @@
+// Luminance and colour range of a RAW local, ported from `core/src/raw_local_range.rs`, whose module doc
+// has the laws, which pixels they read and why in Lab. The base's profile, which takes a sample to XYZ,
+// is there.
+namespace doctored.raw_local_range
+
+@repr(C) @derive(Copy)
+pub struct LuminanceRange {
+    low: f64
+    high: f64
+    low_falloff: f64
+    high_falloff: f64
+    invert: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct ColorRange {
+    lab: [f64; 3]
+    amount: f64
+    falloff: f64
+    invert: u64
+}
+
+fn within(v: f64, low: f64, high: f64) -> bool { doctored.local_detail.within(v, low, high) }
+
+fn smooth(t: f64) -> f64 { t * t * (3.0 - 2.0 * t) }
+
+fn turned(value: f64, invert: u64) -> f64 { if invert != 0 { 1.0 - value } else { value } }
+
+fn LuminanceRange.valid(r: LuminanceRange) -> bool {
+    within(r.low, 0.0, 1.0)
+        && within(r.high, r.low, 1.0)
+        && within(r.low_falloff, 0.0, 1.0)
+        && within(r.high_falloff, 0.0, 1.0)
+}
+
+fn LuminanceRange.coverage(r: LuminanceRange, l: f64) -> f64 {
+    let value: f64 = if l < r.low {
+        if r.low_falloff == 0.0 {
+            0.0
+        } else {
+            smooth(std.f64.clamp((l - r.low + r.low_falloff) / r.low_falloff, 0.0, 1.0))
+        }
+    } else if l > r.high {
+        if r.high_falloff == 0.0 {
+            0.0
+        } else {
+            1.0 - smooth(std.f64.clamp((l - r.high) / r.high_falloff, 0.0, 1.0))
+        }
+    } else {
+        1.0
+    }
+    turned(value, r.invert)
+}
+
+fn ColorRange.valid(r: ColorRange) -> bool {
+    within(r.lab[0], 0.0, 100.0)
+        && within(r.lab[1], -256.0, 256.0)
+        && within(r.lab[2], -256.0, 256.0)
+        && within(r.amount, 0.0, 200.0)
+        && within(r.falloff, 0.0, 200.0)
+}
+
+fn ColorRange.coverage(r: ColorRange, lab: [f64; 3]) -> f64 {
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for c in 0..3 {
+        let apart = lab[c] - r.lab[c]
+        sum += apart * apart
+    }
+    let d = sum.sqrt()
+    let value: f64 = if d <= r.amount {
+        1.0
+    } else if r.falloff == 0.0 {
+        0.0
+    } else if d >= r.amount + r.falloff {
+        0.0
+    } else {
+        1.0 - smooth((d - r.amount) / r.falloff)
+    }
+    turned(value, r.invert)
+}
+
+/// The range's coverage of one base sample's Lab, in 0…1: the
+/// product of its present components (module doc).
+fn coverage(luminance: [LuminanceRange], color: [ColorRange], sample: [f32; 3]) -> f32 {
+    let lab: [f64; 3] = [sample[0].to_f64(), sample[1].to_f64(), sample[2].to_f64()]
+    let value: f64 = 1.0
+    if !luminance.is_empty() { value *= luminance[0].coverage(lab[0] / 100.0) }
+    if !color.is_empty() { value *= color[0].coverage(lab) }
+    value.to_f32()
+}
+
+/// A base sample's XYZ, through the base's
+/// own profile, as CIE L*a*b* against the D50 PCS white, with L* clamped to 0…100. a* and b* are
+/// untouched.
+fn lab_of(xyz: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    let lab = doctored.lab.xyz_to_lab(xyz)
+    // A profile's white is not exactly Y = 1: the built-in Display P3 and
+    // ProPhoto Y entries sum to 65537/65536 as s15Fixed16 (`icc_builtin.rs`,
+    // `columns`), so code 65535 in all three channels reads L* = 100.0006
+    // unclamped. A hard `high` of 1 would then leave blown highlights out of
+    // a 0…1 range, and a colour sampled there would fail the `L in 0…100`
+    // check. Black can land a rounding step below 0 the same way
+    // (`116·f(0) − 16` in f32). Clamping here, and only here, makes `l` a
+    // number in 0…1 for every sample the laws see.
+    lab[0] = std.f32.clamp(lab[0], 0.0, 100.0)
+    lab
+}
+
+/// The mean of `lab_of` over `samples`: the colour a range's Sample Colour click stores.
+fn mean(samples: [[f32; 3]]) -> [f64; 3] needs { doctored.libm.Libm } {
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    let count: f64 = 0.0
+    for xyz in samples {
+        let lab = lab_of(xyz)
+        for c in 0..3 { sum[c] += lab[c].to_f64() }
+        count += 1.0
+    }
+    [sum[0] / count, sum[1] / count, sum[2] / count]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/raw_local_range.rs`. Each answers 1; a trap answers 0. An absent component is an empty
+// slice.
+
+/// False for a range with no component, a non-finite number, bounds outside
+/// `0 ≤ low ≤ high ≤ 1`, a luminance falloff outside 0…1, a colour outside
+/// L 0…100 and a, b −256…256, or an amount or colour falloff outside 0…200.
+@export("drb_local_range_valid")
+pub fn export_valid(luminance: [LuminanceRange], color: [ColorRange], mut out: bool) -> i32 {
+    out = !(luminance.is_empty() && color.is_empty())
+        && (luminance.is_empty() || luminance[0].valid())
+        && (color.is_empty() || color[0].valid())
+    1
+}
+
+@export("drb_local_range_coverage")
+pub fn export_coverage(
+    luminance: [LuminanceRange],
+    color: [ColorRange],
+    lab: [f32],
+    mut out: f32,
+) -> i32 {
+    out = coverage(luminance, color, doctored.adjust_math.triple(lab))
+    1
+}
+
+@export("drb_local_range_lab")
+pub fn export_lab(xyz: [f32], mut out: [f32]) -> i32 needs { doctored.libm.Libm } {
+    doctored.adjust_math.put(lab_of(doctored.adjust_math.triple(xyz)), mut out)
+    1
+}
+
+@export("drb_local_range_mean")
+pub fn export_mean(samples: [[f32; 3]], mut out: [f64]) -> i32 needs { doctored.libm.Libm } {
+    let made = mean(samples)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}

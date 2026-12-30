@@ -198,7 +198,7 @@ const MASTER: u64 = 3
 /// channel's output passed on unrounded. Identity stages are skipped.
 /// `stages` are red, green, blue and the master; `codes` holds a memo for
 /// each in the 8-bit form and is empty in the 16-bit one.
-fn apply(stages: [LevelsStage], codes: [Codes8], rgb: [f32; 3]) -> [f32; 3]
+pub fn apply(stages: [LevelsStage], codes: [Codes8], rgb: [f32; 3]) -> [f32; 3]
     needs { doctored.libm.Libm }
 {
     let out = rgb
@@ -218,7 +218,7 @@ fn run(stages: [LevelsStage], codes: [Codes8], at: u64, v: f32) -> f32
 /// The 32-bit float form of `apply`, its master: the same
 /// order and the same skipped identity stages, each stage through
 /// `LevelsStage.apply_float`, on stored linear values with no clamp.
-fn apply_float(stages: [LevelsStage], rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+pub fn apply_float(stages: [LevelsStage], rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
     let out = rgb
     for c in 0..3 {
         if !stages[c].is_identity() { out[c] = stages[c].apply_float(out[c]) }

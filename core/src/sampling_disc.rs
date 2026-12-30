@@ -32,8 +32,9 @@
 //! The disc is Blood's (`blood/sampling_disc.blood`); the plan is here.
 use crate::blood;
 use crate::blood_host::{Hosted, Pixels, Read, Values};
+use crate::filter_kernels::zeros;
 use crate::job_control::JobContext;
-use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
+use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
 use crate::sampling_radial::RADIAL_BILINEAR_WORK_PER_SAMPLE;
 
 /// The disc kernel's per-pixel plan term: it holds the n×16 output plane; the
@@ -65,6 +66,14 @@ pub(crate) enum DiscWeight<'a> {
 /// One prefix-sum entry: the four weighted premultiplied channels, then the
 /// weight.
 type Sums = [f64; 5];
+
+/// What a disc of up to `max_radius` works in on a plane `w` across: its span table's numbers and its
+/// ring's prefix sums, `2R + 1` extended rows.
+pub(crate) fn working(w: usize, max_radius: u32) -> (usize, usize) {
+    let reach = max_radius as usize;
+    let rows = 2 * reach + 1;
+    ((reach + 1) * rows, rows * (w + 2 * reach + 1))
+}
 
 /// The ring of `2R + 1` extended prefix rows plus the span table.
 fn ring_bytes(width: u64, radius: u64) -> u64 {
@@ -122,14 +131,10 @@ pub(crate) fn disc_plane(
 ) -> Result<Vec<[f32; 4]>, String> {
     let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
     let reach = max_radius as usize;
-    let rows = 2 * reach + 1;
-    let stride = w + 2 * reach + 1;
-    let mut spans: Vec<u32> = reserved_vec((reach + 1) * rows)?;
-    spans.resize((reach + 1) * rows, 0);
-    let mut ring: Vec<Sums> = reserved_vec(rows * stride)?;
-    ring.resize(rows * stride, [0.0; 5]);
-    let mut out = reserved_vec(w * h)?;
-    out.resize(w * h, [0.0; 4]);
+    let (spans, ring) = working(w, max_radius);
+    let mut spans = zeros(spans, 0)?;
+    let mut ring: Vec<Sums> = zeros(ring, [0.0; 5])?;
+    let mut out = zeros(w * h, [0.0; 4])?;
     let (code, brightness, threshold, held): (_, _, _, &dyn Fn(usize) -> f64) = match weight {
         DiscWeight::Even => (0, 0.0, 0.0, &|_| 1.0),
         DiscWeight::Highlight {

@@ -1,0 +1,342 @@
+// The Shadows/Highlights guide, ported from `core/src/adjust_guide.rs`. Byte storage retains the
+// existing blur and rounding policy; typed storage keeps normalized f32 coverage
+// and directly applies the same Gaussian on the shared reduced guide grid. The guide's work terms, and
+// so the ranges its blurs report in, are the plan's (`adjust_precision_plan::GuideWork`).
+namespace doctored.adjust_guide
+
+/// A guide's sample, which `gaussian_plane` blurs: coverage as stored, and what a stored 1 is.
+trait GuideSample {
+    fn coverage(v: f32) -> Self;
+    fn divisor(v: Self) -> f32;
+}
+
+impl GuideSample for u8 {
+    fn coverage(v: f32) -> u8 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+    fn divisor(_v: u8) -> f32 { 255.0 }
+}
+
+impl GuideSample for f32 {
+    fn coverage(v: f32) -> f32 { std.f32.clamp(v, 0.0, 1.0) }
+    fn divisor(_v: f32) -> f32 { 1.0 }
+}
+
+/// The guide, held at the resolution the signal actually
+/// carries rather than at the canvas's: a `w` x `h` grid of `factor`-sized
+/// cells, read back by bilinear interpolation (`value_at`).
+///
+/// The guide is by construction a blur at `sigma = radius / 2`, so above
+/// `factor` 1 it has no detail a full-canvas buffer could hold: sampling it
+/// at 1/factor and interpolating is the same picture.
+@repr(C) @derive(Copy)
+pub struct Grid {
+    pub w: u32
+    pub h: u32
+    factor: u32
+}
+
+fn cells_across(n: u32, factor: u32) -> u32 {
+    let whole = n / factor
+    std.num.max(if n % factor == 0 { whole } else { whole + 1 }, 1)
+}
+
+/// The grid of a guide of `radius` over a `w` × `h` image.
+pub fn Grid.of(w: u32, h: u32, radius: f32) -> Grid {
+    let sigma = doctored.style_plane_ops.sigma_for_size(radius)
+    let factor = doctored.style_plane_ops.downsample_factor(sigma)
+    Grid { w: cells_across(w, factor), h: cells_across(h, factor), factor }
+}
+
+pub fn Grid.cells(grid: Grid) -> u64 { grid.w.to_u64() * grid.h.to_u64() }
+
+/// The guide at full-resolution pixel `(x, y)`, as a fraction in
+/// [0, 1]. Cell centres sit at `(i + 0.5) * factor` in full-resolution
+/// coordinates, so the sample point is `(x + 0.5) / factor - 0.5`,
+/// clamped to the grid at the borders (which is what a blur's own edge
+/// handling does anyway). At `factor` 1 this is a plain lookup, so a
+/// small radius keeps exactly the pixel-for-pixel guide it always had.
+///
+/// `(x, y)` must be inside the image the plane was built for.
+pub fn value_at<T: GuideSample + doctored.gaussian_plane.Scalar + Copy>(plane: [T], grid: Grid, x: u32, y: u32) -> f32 {
+    let row = grid.w.to_u64()
+    if grid.factor == 1 {
+        let v = plane[y.to_u64() * row + x.to_u64()]
+        return v.raw() / v.divisor()
+    }
+    let f = grid.factor.to_f32()
+    let (x0, x1, fx) = cell((x.to_f32() + 0.5) / f - 0.5, grid.w)
+    let (y0, y1, fy) = cell((y.to_f32() + 0.5) / f - 0.5, grid.h)
+    let a = plane[y0 * row + x0].raw()
+    let b = plane[y0 * row + x1].raw()
+    let c = plane[y1 * row + x0].raw()
+    let d = plane[y1 * row + x1].raw()
+    let top = a + (b - a) * fx
+    let bottom = c + (d - c) * fx
+    (top + (bottom - top) * fy) / plane[0].divisor()
+}
+
+/// The two neighbouring cell indices and the fraction between them for a
+/// grid coordinate, clamped into `0..n`.
+fn cell(t: f32, n: u32) -> (u64, u64, f32) {
+    let last = std.u32.saturating_sub(n, 1).to_u64()
+    if !t.is_finite() { return (0, 0, 0.0) }
+    if t <= 0.0 { return (0, 0, 0.0) }
+    let floor = t.floor()
+    let i = floor.to_u64()
+    if i >= last { return (last, last, 0.0) }
+    (i, i + 1, t - floor)
+}
+
+/// The first half of the guide, an ALPHA-WEIGHTED, large-radius blur of the
+/// luma: each cell's mean `luma * alpha`, its mean alpha, and, in `plane`, its own mean luma.
+///
+/// Two planes go through the ONE plane blur at
+/// `sigma = radius / 2` (`style_plane_ops.sigma_for_size`, the one sizing
+/// rule in this crate), so a Shadows/Highlights radius and a layer-style size
+/// of the same number soften by the same amount. The plane is then the RATIO
+/// `blur(luma * alpha) / blur(alpha)`, which is what makes the estimate
+/// honest at an edge:
+///
+/// * a transparent pixel contributes NOTHING, so a cut-out subject is not
+///   dragged toward black by the empty space around it and gets no halo;
+/// * the ratio also normalizes away the blur's own edge handling, so the
+///   estimate at the image border is the mean of the pixels that are
+///   actually there;
+/// * where the blurred alpha is zero the ratio is undefined and the cell's
+///   OWN mean luma stands in. The legacy byte path quantizes both planes;
+///   the typed path retains float coverage, including values below 1/255.
+///
+/// **The grid.** `plane_blur` above sigma 3 already blurs a downsampled copy
+/// and resamples back, so the guide never had detail below
+/// `style_plane_ops.downsample_factor(sigma)` pixels. This builds it at that
+/// resolution directly — box-averaging each cell in the ONE pass over the
+/// image that reading it requires, blurring the small grid, and letting
+/// `value_at` interpolate — instead of materializing three
+/// canvas-sized buffers and putting each through a resample-blur-resample
+/// round trip. `style_plane_ops.reduced_sigma` is the compensation for that
+/// round trip's own softening; a box average down plus a bilinear read back
+/// carries variance `f²/4` against the `f²/3` it assumes, which at the
+/// factors it selects is under 2 % of the effective sigma — far less than
+/// the 8-bit quantization the plane already carries, and worth not having a
+/// second sizing rule in the crate.
+///
+/// At `radius` 0 the blur is a no-op, the factor is 1, and the plane is
+/// exactly the per-pixel luma — the honest reading of "no neighbourhood".
+fn gather<T: GuideSample + doctored.gaussian_plane.Scalar + Copy>(
+    w: u32,
+    h: u32,
+    grid: Grid,
+    mut weighted_plane: [T],
+    mut coverage_plane: [T],
+    mut plane: [T],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let factor = grid.factor
+    let across = grid.w.to_u64()
+    let line: Vec<[f32; 4]> = Vec.filled(w.to_u64(), [0.0, 0.0, 0.0, 0.0])
+    if factor == 1 {
+        // The grid IS the image: no cell arithmetic, one pass, straight to
+        // the bytes. This is the path every small radius takes, and it is
+        // pixel-for-pixel what the guide has always been.
+        for y in 0..h.to_u64() {
+            read(y * across, mut line)?
+            for x in 0..across {
+                let i = y * across + x
+                job.every(i)?
+                let l = std.f32.clamp(luma(line[x]), 0.0, 1.0)
+                let a = std.f32.clamp(line[x][3], 0.0, 1.0)
+                plane[i] = GuideSample.coverage<T>(l)
+                coverage_plane[i] = GuideSample.coverage<T>(a)
+                weighted_plane[i] = GuideSample.coverage<T>(l * a)
+            }
+        }
+        return
+    }
+    let cells = grid.cells()
+    let weighted: Vec<f32> = Vec.filled(cells, 0.0)
+    let coverage: Vec<f32> = Vec.filled(cells, 0.0)
+    let lumas: Vec<f32> = Vec.filled(cells, 0.0)
+    // One RUN of a cell's pixels at a time — a cell is `factor`
+    // consecutive pixels of a row — so the three sums live in registers
+    // across the run and the grid is touched once per run, not once per
+    // pixel.
+    for y in 0..h {
+        job.check()?
+        let row = (y / factor).to_u64() * across
+        let base = y.to_u64() * w.to_u64()
+        read(base, mut line)?
+        for cx in 0..grid.w {
+            let x0 = cx * factor
+            let x1 = std.num.min((cx + 1) * factor, w)
+            let sum_w: f32 = 0.0
+            let sum_c: f32 = 0.0
+            let sum_l: f32 = 0.0
+            for x in x0..x1 {
+                job.every(base + x.to_u64())?
+                let px = line[x.to_u64()]
+                let l = std.f32.clamp(luma(px), 0.0, 1.0)
+                let a = std.f32.clamp(px[3], 0.0, 1.0)
+                sum_w += l * a
+                sum_c += a
+                sum_l += l
+            }
+            let c = row + cx.to_u64()
+            weighted[c] += sum_w
+            coverage[c] += sum_c
+            lumas[c] += sum_l
+        }
+    }
+    for c in 0..cells {
+        job.every(c)?
+        let cx = (c % across).to_u32()
+        let cy = (c / across).to_u32()
+        let n = doctored.float.max32(span(cx, factor, w) * span(cy, factor, h), 1.0)
+        weighted_plane[c] = GuideSample.coverage<T>(weighted[c] / n)
+        coverage_plane[c] = GuideSample.coverage<T>(coverage[c] / n)
+        plane[c] = GuideSample.coverage<T>(lumas[c] / n)
+    }
+}
+
+fn luma(p: [f32; 4]) -> f32 { doctored.adjust_math.luma([p[0], p[1], p[2]]) }
+
+/// Cell `i`'s pixels along one axis, arithmetically: the last row and column
+/// are ragged when the dimensions are not a multiple of the factor.
+fn span(i: u32, factor: u32, limit: u32) -> f32 {
+    (std.num.min((i + 1) * factor, limit) - i * factor).to_f32()
+}
+
+/// The sigma the grid is blurred at.
+fn grid_sigma(radius: f32, factor: u32) -> f32 {
+    let sigma = doctored.style_plane_ops.sigma_for_size(radius)
+    if factor == 1 { sigma } else { doctored.style_plane_ops.reduced_sigma(sigma, factor) }
+}
+
+/// The second half: the ratio of the two blurred planes, where there is coverage.
+fn settle<T: GuideSample + doctored.gaussian_plane.Scalar + Copy>(
+    weighted_plane: [T],
+    coverage_plane: [T],
+    mut plane: [T],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for c in 0..plane.len() {
+        job.every(c)?
+        let covered = coverage_plane[c].raw()
+        if covered > 0.0 { plane[c] = GuideSample.coverage<T>(weighted_plane[c].raw() / covered) }
+    }
+    job.check()?
+}
+
+/// The guide in bytes, over the image `read` gives, in `plane`, one value for each of `Grid.of`'s cells.
+///
+/// **Progress.** The two grid blurs report inside their own sub-ranges of
+/// the caller's `job`, `ranges`, the plan's own terms (`GuideWork::blur_ranges`): the pixel pass and
+/// per-cell means poll flat at
+/// the range's start, the first blur ramps `(p + c)/t → (p + c + 2·c·taps)/t`,
+/// the second ramps on to `(t − c)/t`, and the combine polls flat, leaving
+/// the caller's advance to land at the range's end.
+fn bytes(
+    w: u32,
+    h: u32,
+    radius: f32,
+    ranges: [[f64; 2]; 2],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled, E }
+{
+    let grid = Grid.of(w, h, radius)
+    let weighted: Vec<u8> = Vec.filled(grid.cells(), 0)
+    let coverage: Vec<u8> = Vec.filled(grid.cells(), 0)
+    gather(w, h, grid, mut weighted, mut coverage, mut plane, job, read)?
+    let sigma = grid_sigma(radius, grid.factor)
+    let first = job.range(ranges[0][0], ranges[0][1])
+    doctored.plane_blur.bytes(mut weighted, grid.w, grid.h, sigma, first)?
+    let second = job.range(ranges[1][0], ranges[1][1])
+    doctored.plane_blur.bytes(mut coverage, grid.w, grid.h, sigma, second)?
+    settle(weighted, coverage, mut plane, job)?
+}
+
+/// `bytes` with f32 coverage.
+pub fn floats(
+    w: u32,
+    h: u32,
+    radius: f32,
+    ranges: [[f64; 2]; 2],
+    mut plane: [f32],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let grid = Grid.of(w, h, radius)
+    let weighted: Vec<f32> = Vec.filled(grid.cells(), 0.0)
+    let coverage: Vec<f32> = Vec.filled(grid.cells(), 0.0)
+    gather(w, h, grid, mut weighted, mut coverage, mut plane, job, read)?
+    let sigma = grid_sigma(radius, grid.factor)
+    if !(sigma <= 0.0) {
+        let feathered = doctored.style_plane_ops.feather_radius(sigma)
+        let first = job.range(ranges[0][0], ranges[0][1])
+        doctored.gaussian_plane.feather(mut weighted, grid.w, grid.h, feathered, first)?
+        let second = job.range(ranges[1][0], ranges[1][1])
+        doctored.gaussian_plane.feather(mut coverage, grid.w, grid.h, feathered, second)?
+    }
+    settle(weighted, coverage, mut plane, job)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_guide.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_guide_grid")
+pub fn export_grid(w: u32, h: u32, radius: f32, mut out: Grid) -> i32 {
+    out = Grid.of(w, h, radius)
+    1
+}
+
+@export("drb_guide_at_u8")
+pub fn export_at_u8(plane: [u8], grid: [Grid], x: u32, y: u32, mut out: f32) -> i32 {
+    out = value_at(plane, grid[0], x, y)
+    1
+}
+
+@export("drb_guide_at_f32")
+pub fn export_at_f32(plane: [f32], grid: [Grid], x: u32, y: u32, mut out: f32) -> i32 {
+    out = value_at(plane, grid[0], x, y)
+    1
+}
+
+@export("drb_guide_u8")
+pub fn export_u8(
+    w: u32,
+    h: u32,
+    radius: f32,
+    ranges: [[f64; 2]],
+    mut plane: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        bytes(w, h, radius, [ranges[0], ranges[1]], mut plane, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_guide_f32")
+pub fn export_f32(
+    w: u32,
+    h: u32,
+    radius: f32,
+    ranges: [[f64; 2]],
+    mut plane: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        floats(w, h, radius, [ranges[0], ranges[1]], mut plane, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

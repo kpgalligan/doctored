@@ -112,6 +112,56 @@ pub fn BoxRows.emit(
     rows.emitted += 1
 }
 
+/// A symmetric `BoxRows` of radius `r` with its running column. Its ring is `ring_len` numbers of a
+/// buffer its caller lends, from `start`, so that a kernel's box sums share one buffer; what they hold
+/// at first is not read.
+pub struct BoxStream {
+    rows: BoxRows
+    start: u64
+    len: u64
+    /// The last row emitted.
+    pub column: Vec<f64>
+}
+
+/// What a stream's ring takes: `min(2r + 2, h)` rows.
+pub fn ring_len(w: u64, h: u64, r: u64) -> u64 {
+    std.num.min(std.u64.saturating_add(std.u64.saturating_mul(r, 2), 2), h) * w
+}
+
+pub fn BoxStream.over(w: u64, h: u64, r: u64, start: u64) -> BoxStream {
+    BoxStream {
+        rows: BoxRows.window(w, h, r, r),
+        start,
+        len: ring_len(w, h, r),
+        column: Vec.filled(w, 0.0),
+    }
+}
+
+pub fn BoxStream.ready(s: BoxStream) -> bool { s.rows.ready() }
+
+/// `BoxRows.push`. A stream's kernel emits each row as soon as it is ready, so none is refused.
+pub fn BoxStream.push(
+    mut s: BoxStream,
+    line: [f64],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    try { s.rows.push(line, mut rings[s.start..s.start + s.len], job)? } catch {
+        doctored.job.Cancelled { .. } => fail doctored.job.Cancelled {},
+        _ => { assert false },
+    }
+}
+
+/// `BoxRows.emit` into the stream's column.
+pub fn BoxStream.emit(mut s: BoxStream, rings: [f64], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    try { s.rows.emit(rings[s.start..s.start + s.len], mut s.column, job)? } catch {
+        doctored.job.Cancelled { .. } => fail doctored.job.Cancelled {},
+        _ => { assert false },
+    }
+}
+
 /// The whole plane over the offset window `−before ..= after` on each axis: every row pushed and
 /// emitted in order, the sums in `out`. `ring` and `column` are lent as zeros; `read` gives the
 /// field's samples. With `report`, each emitted row also reports
@@ -276,4 +326,11 @@ pub fn export_box_pair(
         doctored.job.Cancelled { .. } => 2,
         why => refusal(why),
     }
+}
+
+/// `ring_len`, for a kernel's lent rings.
+@export("drb_box_ring_len")
+pub fn export_ring_len(w: u64, h: u64, r: u64, mut out: u64) -> i32 {
+    out = ring_len(w, h, r)
+    1
 }

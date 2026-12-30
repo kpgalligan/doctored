@@ -305,20 +305,20 @@ Detail belongs in the source file's own header comment.
 - `ops.rs` / `ops_filters.rs` / `ops_photographic.rs` — flat-image ops/filters (`pub(crate)`, pure, clone-then-mutate); `ops_photographic.rs`: the photographic filters over `filter_kernels.rs`.
 - `ops_auto.rs` / `ops_stats.rs` — Auto Tone, Auto Contrast and Auto Color as derived Levels parameters; the histogram (Info, Levels/Curves plots) and the eyedropper's block sample.
 - `scoped_auto.rs` — Levels Auto Tone / Auto Color over a BACKDROP (the scoped-analysis `auto` field) at 8 and 16 bits; the math is `ops_auto`'s, this picks the voters.
-- `lab.rs` — the CIE L*a*b* readout: one straight RGB triple through the document's own profile against the D50 PCS white (`dr_doc_lab` in `ffi_adjust.rs`).
-- `ops_spatial.rs` / `sampling_surface.rs` — Box Blur, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths, and `filter_op`, the ONE byte filter dispatch.
+- `lab.rs` — the CIE L*a*b* readout: one straight RGB triple through the document's own profile against the D50 PCS white (`dr_doc_lab`); Lab's arithmetic is `blood/lab.blood`.
+- `ops_spatial.rs` / `sampling_surface.rs` — Box, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths; `filter_op`, the ONE byte filter dispatch. Surface Blur's histograms are `blood/`'s.
 - `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds and Offset, three more `SpatialKernel` arms; the first and last in `blood/`, with the one bilinear read.
 - `sampling_motion.rs` — Motion Blur: the mean of `distance + 1` bilinear samples along a line, a `SpatialKernel` arm (`blood/sampling_motion.blood`).
 - `lens_model.rs` — the radial lens model RAW and Lens Correction share, and Lensfun's models as `LensProfile` (its JSON is here); the math is `blood/lens_model.blood`.
-- `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching and interpolation to a profile JSON. No pixel work.
-- `lens_interp.rs` — `lens_db`'s interpolation of a Lensfun lens's distortion, TCA and pa rows at a focal length, f-number and distance.
-- `sampling_lens.rs` — Lens Correction: distortion, chromatic aberration, vignette, perspective/angle/scale, a Lensfun profile, Auto Scale's fill scale; a `SpatialKernel` arm.
-- `sampling_presence.rs` / `sampling_dehaze.rs` — Presence: Texture, Clarity and Dehaze over the guided-filter base; a `SpatialKernel` arm; float rule D.
-- `sampling_smart_sharpen.rs` — Smart Sharpen: Reduce Noise, the blur to remove (Gaussian, lens disc, motion line), USM combine, tonal fades, lens halo projection; float rule.
+- `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching to a profile JSON; the ranking's numbers are `blood/lens_db.blood`.
+- `lens_interp.rs` — `lens_db`'s interpolation of a Lensfun lens's distortion, TCA and pa rows at a focal length, f-number and distance, over `blood/lens_interp.blood`.
+- `sampling_lens.rs` — Lens Correction: distortion, chromatic aberration, vignette, perspective/angle/scale, a Lensfun profile, Auto Scale; plan here, math in `blood/sampling_lens.blood`.
+- `sampling_presence.rs` — Presence: Texture, Clarity and Dehaze over the guided-filter base; plan and pass order; math in `blood/sampling_presence.blood`, `blood/sampling_dehaze.blood`.
+- `sampling_smart_sharpen.rs` — Smart Sharpen: Reduce Noise, the blur to remove, USM combine, tonal fades, lens projection; plan and stage order; math in `blood/sampling_smart_sharpen.blood`.
 - `develop_filter_masks.rs` — Develop Filter masks: ordered locals over the globals via RAW-local coverage, range, `DevelopFilter` and detail; boxed arm.
 - `develop_filter_masks_request.rs` — Develop Filter masks' request parsing: strict mask keys, shapes, strokes, range, controls and detail into `FilterLocal`.
-- `local_detail.rs` — kernel: a local's Sharpness and Noise Reduction as Reduce Noise, then Smart Sharpen or Gaussian Blur; plan; mask and Develop.
-- `sampling_develop_filter.rs` — Develop Filter: 13 Develop controls as existing ops and Presence in one fixed order; a `SpatialKernel` arm.
+- `local_detail.rs` — kernel: a local's Sharpness and Noise Reduction as Reduce Noise, then Smart Sharpen or Gaussian Blur; plan, order; numbers in `blood/local_detail.blood`.
+- `sampling_develop_filter.rs` — Develop Filter: 13 Develop controls as existing ops and Presence in one order; ops, plan here; mappings, stages in `blood/sampling_develop_filter.blood`.
 - `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel (`blood/sampling_disc.blood`).
 - `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle.
 - `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain.
@@ -354,7 +354,7 @@ Detail belongs in the source file's own header comment.
 - `adjust_map.rs` — `gradient_map`: luma as a position along a `style::GradientFill` (parsed by `style_json::gradient`); payload, `parse` and kernel.
 - `adjust_white_balance.rs` — KERNEL: `white_balance`: a temperature and tint naming the illuminant the pixels were shot under, Bradford-adapted to D65.
 - `adjust_calibrated.rs` / `ffi_calibrated.rs` — `document_v2` Exposure and White Balance bound to the document's matrix/TRC profile; `dr_doc_adjust_image` and the calibrated refusals.
-- `adjust_guide.rs` — the shared alpha-weighted tone guide: byte storage keeps its blur and rounding, typed storage f32 coverage, one Gaussian on the reduced guide grid.
+- `adjust_guide.rs` — the shared alpha-weighted tone guide: bytes keep their blur and rounding, typed storage f32 coverage, one Gaussian on the reduced grid; built in `blood/adjust_guide.blood`.
 - `adjust_precision.rs` / `adjust_precision_plan.rs` — the typed precision-v1 preparation of the same kernels (continuous Curves and ICC encoding, f32 guides); the guide's work plan.
 - `adjust_levels.rs` / `levels_native.rs` — the `levels` payload: a master stage plus optional `r`/`g`/`b` stages, each channel's BEFORE the master's; the kernel is `blood/adjust_levels.blood`.
 - `adjust_curves.rs` / `curves_native.rs` — the `curves` adjustment's payload: point lists, or the 256-entry MAP form a Photoshop pencil curve imports as; native words 63/64.
@@ -593,8 +593,8 @@ Detail belongs in the source file's own header comment.
 - `raw_source.rs` / `raw_source_edit.rs` / `ffi_raw_source.rs` / `ffi_precision_input.rs` — opaque immutable camera bytes and strict descriptor envelopes attached to retained genuine-u16 masters.
 - `precision_blank.rs` — the blank 16-bit document (`PrecisionDocument::create_blank`, `dr_precision_doc_create_blank` in `ffi_precision_input.rs`): File ▸ New… at 16 bits.
 - `source_attachment.rs` / `ffi_source_attachment.rs` — bounded opaque host-state envelopes and immutable binary resources, shared across content revisions.
-- `filter_kernels.rs` — the photographic kernels the destructive filters share: the ONE operator dispatch (`FilterKind`, `Neighborhood`); the combine steps are `blood/filter_kernels.blood`.
-- `sampling_gaussian.rs` / `sampling_rank.rs` / `sampling_denoise.rs` / `sampling_box.rs` — the neighbourhoods: Gaussian, median disc, guided denoise, the ONE box sum; all but the denoise in `blood/`.
+- `filter_kernels.rs` — the photographic kernels the destructive filters share: the ONE operator dispatch (`FilterKind`, `Neighborhood`) and its plans; run in `blood/filter_kernels.blood`.
+- `sampling_gaussian.rs` / `sampling_rank.rs` / `sampling_denoise.rs` / `sampling_box.rs` — the neighbourhoods' plans: Gaussian, median disc, guided denoise, the ONE box sum; all run in `blood/`.
 - `gaussian_blur_filter.rs` — kernel: Gaussian Blur, the fitted law and its K-pass extended box (the filter's master; not Box Blur's integer box), banded: `blood/gaussian_blur_filter.blood`.
 - `sampling_gaussian_fast.rs` — KERNEL: the radius-independent Gaussian from `LEGACY_FAST_SIGMA` up, 8 and 16 bits; the recursion is `blood/sampling_gaussian_fast.blood`.
 - `sampling.rs` / `sampling_walk.rs` — KERNEL: shared encoded-colour, premultiplied-f32 sampling and the spatial walks (taps, weights, edges), over `blood/sampling.blood` and `sampling_walk.blood`.
@@ -607,8 +607,8 @@ Detail belongs in the source file's own header comment.
 - `precision_scrub.rs` — the typed scrub cache (`PrecisionScrubCache`): `doc_scrub`'s plan, key and planes over the typed scene, its walk split at the entry.
 - `native_source_resources.rs` — byte v21 / typed v22: per-asset ATCH records plus ONE deduplicated RBIN pool for RAW and generic resources. Never create separate RAW and generic pools.
 - `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 source-coordinate RAW local mask blobs, shared with native RBIN resources.
-- `raw_local_range.rs` — kernel: a RAW local's luminance/colour range as coverage of the base development's D50 Lab (L* clamped 0…100); laws, validation.
-- `raw_local_tone.rs` — kernel: a RAW local's tone controls, ranges, and their mapping onto existing adjustment descriptions, Presence and `LocalDetail`.
+- `raw_local_range.rs` — kernel: a RAW local's luminance/colour range as coverage of the base's D50 Lab (L* clamped 0…100); requests here, laws in `blood/raw_local_range.blood`.
+- `raw_local_tone.rs` — kernel: a RAW local's tone controls onto adjustment descriptions (JSON here), Presence and `LocalDetail`; ranges, numbers in `blood/raw_local_tone.blood`.
 - `raw_local_tone_apply.rs` — `ToneStage`: binds a local's tone descriptions to the base profile, builds its guide/Presence planes, answers its sample.
 - `raw_local_tone_float.rs` — `FloatToneStage`: a local's tone on a float development under rule L, each control in its float route's domain (linear or encoded).
 - `raw_local_limits.rs` — leaf: 16 RAW locals, 4 camera variants, the 1 GiB combined resource cap, `fitting_locals`.

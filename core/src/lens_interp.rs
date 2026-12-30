@@ -6,7 +6,9 @@
 //! is, at each bracketing focal length, an inverse-distance (power 2)
 //! weighting over `(1/N, 1/d)` (an exact hit takes that row), then linear in
 //! focal length.
-use std::collections::BTreeSet;
+//!
+//! The rules are run in Blood (`blood/lens_interp.blood`).
+use crate::blood;
 
 /// One distortion or TCA row at its focal length, as the profile JSON's
 /// model object.
@@ -18,73 +20,64 @@ pub(crate) struct Row {
     pub(crate) terms: Vec<f64>,
 }
 
+/// The most terms a row has (`TERMS` in `blood/lens_interp.blood`).
+const TERMS: usize = 6;
+
+/// Where an answer comes from: row `lower` as it is, or with `mixed` its terms moved toward `upper`'s.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Between {
+    lower: usize,
+    upper: usize,
+    t: f64,
+    mixed: u64,
+}
+
 /// Distortion or TCA at `focal` (this module's doc): linear between the bracketing
 /// rows of one model, else the nearer row; the nearest end outside the range.
 pub(crate) fn interpolate_rows(rows: &[Row], focal: f64) -> Option<Row> {
-    let lower = rows.iter().rev().find(|r| r.focal <= focal);
-    let upper = rows.iter().find(|r| r.focal >= focal);
-    match (lower, upper) {
-        (None, None) => None,
-        (Some(r), None) | (None, Some(r)) => Some(r.clone()),
-        (Some(lo), Some(hi)) if lo.focal == hi.focal => Some(lo.clone()),
-        (Some(lo), Some(hi)) if lo.model == hi.model => {
-            let t = (focal - lo.focal) / (hi.focal - lo.focal);
-            Some(Row {
-                focal,
-                terms: lo
-                    .terms
-                    .iter()
-                    .zip(&hi.terms)
-                    .map(|(a, b)| a + (b - a) * t)
-                    .collect(),
-                ..lo.clone()
-            })
-        }
-        (Some(lo), Some(hi)) => Some(if focal - lo.focal <= hi.focal - focal {
-            lo.clone()
-        } else {
-            hi.clone()
-        }),
+    let focals: Vec<f64> = rows.iter().map(|r| r.focal).collect();
+    // Two rows have one model when the first of that model is the same row.
+    let models: Vec<u32> = rows
+        .iter()
+        .map(|r| {
+            rows.iter()
+                .position(|first| first.model == r.model)
+                .unwrap_or(0) as u32
+        })
+        .collect();
+    let terms: Vec<[f64; TERMS]> = rows
+        .iter()
+        .map(|r| std::array::from_fn(|k| r.terms.get(k).copied().unwrap_or(0.0)))
+        .collect();
+    let (mut between, mut mixed, mut found) = (Between::default(), [0.0; TERMS], false);
+    blood::lens_rows_at(
+        &focals,
+        &models,
+        &terms,
+        focal,
+        &mut between,
+        &mut mixed,
+        &mut found,
+    );
+    if !found {
+        return None;
     }
+    let row = rows[between.lower].clone();
+    Some(if between.mixed == 0 {
+        row
+    } else {
+        Row {
+            focal,
+            terms: mixed[..row.terms.len()].to_vec(),
+            ..row
+        }
+    })
 }
 
 /// `pa` at `focal`, f-number `n` and distance `d` (this module's doc).
 pub(crate) fn pa_at(rows: &[[f64; 6]], focal: f64, n: f64, d: f64) -> Option<[f64; 3]> {
-    let focals: BTreeSet<u64> = rows.iter().map(|r| r[0].to_bits()).collect();
-    let focals: Vec<f64> = {
-        let mut f: Vec<f64> = focals.into_iter().map(f64::from_bits).collect();
-        f.sort_by(f64::total_cmp);
-        f
-    };
-    let lower = focals.iter().rev().find(|f| **f <= focal).copied();
-    let upper = focals.iter().find(|f| **f >= focal).copied();
-    let at = |f: f64| -> [f64; 3] {
-        let target = [1.0 / n, 1.0 / d];
-        let mut sum = [0.0; 3];
-        let mut weights = 0.0;
-        for r in rows.iter().filter(|r| r[0] == f) {
-            let dx = 1.0 / r[1] - target[0];
-            let dy = 1.0 / r[2] - target[1];
-            let distance2 = dx * dx + dy * dy;
-            if distance2 == 0.0 {
-                return [r[3], r[4], r[5]];
-            }
-            let w = 1.0 / distance2;
-            weights += w;
-            for (s, k) in sum.iter_mut().zip(&r[3..6]) {
-                *s += w * k;
-            }
-        }
-        sum.map(|s| s / weights)
-    };
-    match (lower, upper) {
-        (None, None) => None,
-        (Some(f), None) | (None, Some(f)) => Some(at(f)),
-        (Some(lo), Some(hi)) if lo == hi => Some(at(lo)),
-        (Some(lo), Some(hi)) => {
-            let (a, b) = (at(lo), at(hi));
-            let t = (focal - lo) / (hi - lo);
-            Some(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
-        }
-    }
+    let (mut out, mut found) = ([0.0; 3], false);
+    blood::lens_pa_at(rows, focal, n, d, &mut out, &mut found);
+    found.then_some(out)
 }

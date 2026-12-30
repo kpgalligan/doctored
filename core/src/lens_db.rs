@@ -32,25 +32,55 @@
 //!
 //! Interpolation between calibration rows is `lens_interp`'s (its module doc
 //! states the rules). No f-number: no vignetting. No distance: 1000 m.
+//!
+//! The ranking's and the frame check's numbers are Blood's (`blood/lens_db.blood`). The database, the
+//! words, the mounts, the request and the answer's wording are here.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::blood;
 use crate::lens_interp::{interpolate_rows, pa_at, Row};
 
 static DATA: &[u8] = include_bytes!("../data/lensfun/lensfun-db.json");
 
 /// The subject distance assumed when the EXIF states none: far focus.
 const DEFAULT_DISTANCE_M: f64 = 1000.0;
-/// How far, in mm, the EXIF focal length may sit outside a lens's range:
-/// EXIF rounds focal lengths, and a zoom's ends are nominal.
-const FOCAL_SLACK_MM: f64 = 0.5;
-/// The largest `|ln(a_plane / a_exif)|` auto accepts: 1%, which a uniformly
-/// downscaled frame's rounding never reaches and a crop to a different
-/// aspect does.
-const FRAME_TOLERANCE: f64 = 0.01;
+/// One lens as its words and mounts met the EXIF, for the ranking: how many words the two sets share
+/// and hold together, and whether the lens is `eligible`, named by them and on the camera's mount.
+#[repr(C)]
+pub(crate) struct Met {
+    pub(crate) shared: u32,
+    pub(crate) together: u32,
+    pub(crate) eligible: u64,
+    pub(crate) focal: [f64; 2],
+    /// The calibration's crop factor.
+    pub(crate) crop: f64,
+}
+
+/// The candidates among `lenses` in the ranking's order (module doc), for the image's focal length and
+/// crop factor.
+pub(crate) fn rank(lenses: &[Met], focal: Option<f64>, crop: Option<f64>) -> Vec<usize> {
+    let (mut order, mut count) = (vec![0; lenses.len()], 0);
+    blood::lens_rank(
+        lenses,
+        focal.as_slice(),
+        crop.as_slice(),
+        &mut order,
+        &mut count,
+    );
+    order.truncate(count);
+    order
+}
+
+/// Whether a plane and an EXIF frame differ in long/short aspect by more than 1%.
+pub(crate) fn off_frame(plane: (f64, f64), frame: (f64, f64)) -> bool {
+    let mut out = false;
+    blood::lens_off_frame(&[plane.0, plane.1], &[frame.0, frame.1], &mut out);
+    out
+}
 
 /// A lens identity read from EXIF (or given by the host).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -457,35 +487,26 @@ pub(crate) fn match_request(request: &Value) -> Result<Value, String> {
         reason = Some("the EXIF names no lens".into());
         Vec::new()
     } else {
-        let mut ranked: Vec<(f64, f64, usize)> = db
+        let met: Vec<Met> = db
             .lenses
             .iter()
-            .enumerate()
-            .filter(|(_, lens)| {
+            .map(|lens| {
                 let named = exif_words.is_subset(&lens.words)
                     || (!lens.model_words.is_empty() && lens.model_words.is_subset(&exif_words));
-                let focal = identity.focal_length.is_none_or(|f| {
-                    f >= lens.raw.focal[0] - FOCAL_SLACK_MM
-                        && f <= lens.raw.focal[1] + FOCAL_SLACK_MM
-                });
-                named && focal && on_mount(lens)
-            })
-            .map(|(i, lens)| {
-                let shared = exif_words.intersection(&lens.words).count() as f64;
-                let union = exif_words.union(&lens.words).count() as f64;
-                let crop_distance = crop.map_or(0.0, |c| (lens.raw.crop / c).ln().abs());
-                (shared / union, crop_distance, i)
+                Met {
+                    shared: exif_words.intersection(&lens.words).count() as u32,
+                    together: exif_words.union(&lens.words).count() as u32,
+                    eligible: u64::from(named && on_mount(lens)),
+                    focal: lens.raw.focal,
+                    crop: lens.raw.crop,
+                }
             })
             .collect();
-        ranked.sort_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then(a.1.total_cmp(&b.1))
-                .then(a.2.cmp(&b.2))
-        });
+        let ranked = rank(&met, identity.focal_length, crop);
         if ranked.is_empty() {
             reason = Some(format!("no Lensfun lens matches \"{exif_lens}\""));
         }
-        ranked.into_iter().map(|(_, _, i)| i).collect()
+        ranked
     };
 
     let selected = explicit.or_else(|| candidates.first().copied());
@@ -497,9 +518,8 @@ pub(crate) fn match_request(request: &Value) -> Result<Value, String> {
         if let (Some((pw, ph)), Some(ew), Some(eh)) =
             (plane, identity.pixel_width, identity.pixel_height)
         {
-            let aspect = |w: f64, h: f64| w.max(h) / w.min(h);
             let (ew, eh) = (f64::from(ew), f64::from(eh));
-            if (aspect(pw, ph) / aspect(ew, eh)).ln().abs() > FRAME_TOLERANCE {
+            if off_frame((pw, ph), (ew, eh)) {
                 reason = Some(format!(
                     "the image is not the camera frame ({}×{} against EXIF {}×{}); choose a lens \
                      to apply one anyway",

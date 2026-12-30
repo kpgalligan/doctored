@@ -8,21 +8,14 @@ use crate::job_control::JobContext;
 
 /// A scalar plane's sample, with Blood's `feather` of its type.
 pub(crate) trait Scalar: Copy {
-    fn raw(self) -> f32;
     fn feather(mask: &mut [Self], width: u32, height: u32, radius: f32, job: u64) -> i32;
 }
 impl Scalar for u8 {
-    fn raw(self) -> f32 {
-        f32::from(self)
-    }
     fn feather(mask: &mut [Self], width: u32, height: u32, radius: f32, job: u64) -> i32 {
         blood::feather_u8(mask, width, height, radius, job)
     }
 }
 impl Scalar for f32 {
-    fn raw(self) -> f32 {
-        self
-    }
     fn feather(mask: &mut [Self], width: u32, height: u32, radius: f32, job: u64) -> i32 {
         blood::feather_f32(mask, width, height, radius, job)
     }

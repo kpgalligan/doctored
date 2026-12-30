@@ -206,31 +206,44 @@ pub fn export_matrix(temperature: f32, tint: f32, mut out: [[f32; 3]]) -> i32
 }
 
 /// One straight RGB triple in [0, 1], through the linear round trip.
-@export("drb_white_balance_apply")
-pub fn export_apply(matrix: [[f32; 3]], mut rgb: [f32]) -> i32 needs { doctored.libm.Libm } {
+pub fn apply(matrix: [[f32; 3]; 3], rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
     let lin: [f32; 3] = [
         doctored.adjust_math.srgb_to_linear(rgb[0]),
         doctored.adjust_math.srgb_to_linear(rgb[1]),
         doctored.adjust_math.srgb_to_linear(rgb[2]),
     ]
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
     for i in 0..3 {
         let row = matrix[i]
         let v = row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]
-        rgb[i] = doctored.adjust_math.linear_to_srgb(v)
+        out[i] = doctored.adjust_math.linear_to_srgb(v)
     }
-    1
+    out
 }
 
 /// Same Bradford matrix in unclipped reference linear RGB, used by the
 /// document-context pipeline. The illuminant fit has exactly one home.
-@export("drb_white_balance_apply_linear")
-pub fn export_apply_linear(matrix: [[f32; 3]], mut rgb: [f64]) -> i32 {
-    let given = three(rgb)
+pub fn apply_linear(matrix: [[f32; 3]; 3], rgb: [f64; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
     for i in 0..3 {
         let sum: f64 = -0.0
-        for c in 0..3 { sum += matrix[i][c].to_f64() * given[c] }
-        rgb[i] = sum
+        for c in 0..3 { sum += matrix[i][c].to_f64() * rgb[c] }
+        out[i] = sum
     }
+    out
+}
+
+@export("drb_white_balance_apply")
+pub fn export_apply(matrix: [[f32; 3]], mut rgb: [f32]) -> i32 needs { doctored.libm.Libm } {
+    let moved = apply([matrix[0], matrix[1], matrix[2]], doctored.adjust_math.triple(rgb))
+    doctored.adjust_math.put(moved, mut rgb)
+    1
+}
+
+@export("drb_white_balance_apply_linear")
+pub fn export_apply_linear(matrix: [[f32; 3]], mut rgb: [f64]) -> i32 {
+    let moved = apply_linear([matrix[0], matrix[1], matrix[2]], three(rgb))
+    for c in 0..3 { rgb[c] = moved[c] }
     1
 }
 

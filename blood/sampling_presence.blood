@@ -1,0 +1,333 @@
+// Filters ▸ Presence: Texture, Clarity and Dehaze on one plane of straight samples, ported from
+// `core/src/sampling_presence.rs`, whose module doc has the bands and why their base is the guided
+// filter. The plan is there, and so is the order of the passes, each of which borrows its working
+// memory for itself.
+namespace doctored.sampling_presence
+
+/// The radii below are stated for a plane whose longer side is this many
+/// pixels and scale with it, so the look belongs to the picture and not to its
+/// pixel count: a 6000-pixel photograph and the 1024-pixel proxy the sheet
+/// previews it from get the same result at their own sizes. 2048 is an
+/// ordinary screen-sized picture, where the radii are easy to reason about.
+pub const REFERENCE_SIDE: f64 = 2048.0
+
+/// Texture's lower edge at the reference side: a box of half-width 1 (3
+/// pixels) removes the pixel-to-pixel alternation that is sensor noise, so the
+/// band starts just above it.
+const FINE_RADIUS: f64 = 1.0
+
+/// Where Texture ends and Clarity begins: half-width 6 (13 pixels) at the
+/// reference side passes detail a few pixels across (pores, fabric, foliage)
+/// into Texture and leaves forms tens of pixels across to Clarity.
+const MID_RADIUS: f64 = 6.0
+
+/// Clarity's upper edge: half-width 40 (81 pixels, 4% of the reference side).
+/// Wider and Clarity becomes a tone curve over whole regions; narrower and it
+/// overlaps Texture.
+const COARSE_RADIUS: f64 = 40.0
+
+/// Dehaze's veil is smoothed at half-width 24 (49 pixels, 2.4% of the
+/// reference side): wide enough to average a textured surface into one haze
+/// level, narrow enough that a depth edge is inside few windows.
+const HAZE_RADIUS: f64 = 24.0
+
+/// Every radius stops here (`RADIUS_LIMIT` in `core/src/sampling_presence.rs`, which says why).
+const RADIUS_LIMIT: u32 = 192
+
+/// Amount 100 adds the whole band once, doubling its contrast; amount −100
+/// removes it. The band tests in `tests/filter_presence.rs` hold at 1.0 with
+/// the bounds they declared before measuring, so neither gain is tuned.
+const TEXTURE_GAIN: f64 = 1.0
+const CLARITY_GAIN: f64 = 1.0
+
+/// Filters ▸ Presence: each amount is −100…100 and 0 is off.
+@repr(C) @derive(Copy)
+pub struct Presence {
+    texture: f64
+    clarity: f64
+    dehaze: f64
+}
+
+/// The box half-widths, in pixels, the three kernels run at on one plane.
+@derive(Copy)
+pub struct PresenceRadii {
+    pub fine: u32
+    pub mid: u32
+    pub coarse: u32
+    pub haze: u32
+}
+
+fn scaled(radius: f64, unit: f64) -> u32 { (radius * unit).round().to_u32() }
+
+/// The radii for a plane of `w` × `h`: the reference radii scaled by
+/// `max(w, h) / REFERENCE_SIDE`, rounded, kept apart (`fine < mid < coarse`, so
+/// each band is a real difference on a small plane) and each at most
+/// `RADIUS_LIMIT`.
+pub fn presence_radii(w: u32, h: u32) -> PresenceRadii {
+    let unit = std.num.max(w, h).to_f64() / REFERENCE_SIDE
+    let fine = std.num.max(scaled(FINE_RADIUS, unit), 1)
+    let mid = std.num.max(scaled(MID_RADIUS, unit), fine + 1)
+    let coarse = std.num.max(scaled(COARSE_RADIUS, unit), mid + 1)
+    PresenceRadii {
+        fine: std.num.min(fine, RADIUS_LIMIT),
+        mid: std.num.min(mid, RADIUS_LIMIT),
+        coarse: std.num.min(coarse, RADIUS_LIMIT),
+        haze: std.num.clamp(scaled(HAZE_RADIUS, unit), 2, RADIUS_LIMIT),
+    }
+}
+
+/// The sigma `sampling_denoise.radii` maps to exactly `radius`: it takes
+/// `ceil(3·sigma)`, and `3·(radius − 0.5)/3` is within a rounding of
+/// `radius − 0.5`, whose ceiling is `radius`.
+fn sigma(radius: u32) -> f64 { (radius.to_f64() - 0.5) / 3.0 }
+
+const LUMA_ONLY: doctored.sampling_denoise.Halves = doctored.sampling_denoise.Halves {
+    luma: true,
+    chroma: false,
+}
+
+/// `B_r(Y) − Y` per pixel, in `out`: the edge-aware luminance base at `radius`, less the
+/// luminance; 0 for a pixel with no visible neighbour. One call of
+/// `sampling_denoise.guided` with the chroma half off, of whose n×16
+/// plane, `correction`, only the luminance slot is kept. It is unclamped in an `extended` `range`.
+/// `rings` is the filter's, `rings_len` numbers.
+pub fn base_delta(
+    w: u64,
+    h: u64,
+    radius: u32,
+    epsilon_level: f64,
+    range: doctored.filter_kernels.SampleRange,
+    mut rings: [f64],
+    mut correction: [[f32; 4]],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    doctored.sampling_denoise.guided(
+        w,
+        h,
+        sigma(radius),
+        epsilon_level,
+        LUMA_ONLY,
+        range,
+        mut rings,
+        mut correction,
+        job,
+        read,
+    )?
+    for i in 0..w * h {
+        job.every(i)?
+        out[i] = correction[i][0]
+    }
+}
+
+/// The haze over a picture and how much of it goes: the airlight, or none where nothing is dehazed. The
+/// veil goes beside it, one value a pixel, empty where the amount reads none.
+@derive(Copy)
+struct Haze {
+    light: Option<[f64; 3]>
+    amount: f64
+    extended: bool
+}
+
+/// `read`'s samples dehazed.
+fn hazed_run(
+    start: u64,
+    mut row: [[f32; 4]],
+    haze: Haze,
+    veiled: [f32],
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) fails E {
+    let n = row.len()
+    read(start, mut row[0..n])?
+    let .Some(light) = haze.light else { return }
+    for i in 0..n {
+        let v: f32 = if veiled.is_empty() { 0.0 } else { veiled[start + i] }
+        row[i] = doctored.sampling_dehaze.dehaze(row[i], light, v, haze.amount, haze.extended)
+    }
+}
+
+/// Texture's luminance delta from the fine and mid base deltas of one pixel.
+fn texture(fine: f32, mid: f32, amount: f64) -> f64 {
+    amount / 100.0 * TEXTURE_GAIN * (fine.to_f64() - mid.to_f64())
+}
+
+/// Clarity's luminance delta from the mid and coarse base deltas of one pixel
+/// whose luminance is `luma`.
+fn clarity(mid: f32, coarse: f32, luma: f64, amount: f64) -> f64 {
+    let y = std.f64.clamp(luma, 0.0, 1.0)
+    amount / 100.0 * CLARITY_GAIN * 4.0 * y * (1.0 - y) * (mid.to_f64() - coarse.to_f64())
+}
+
+/// The radius of each guided pass this setting runs, in run order, 0 for one it does not: the
+/// veil (a positive Dehaze only; a negative one is pointwise), then the
+/// fine, mid and coarse bases. The mid base serves both bands and is run
+/// once.
+fn Presence.passes(p: Presence, radii: PresenceRadii) -> [u32; 4] {
+    let textured = p.texture != 0.0
+    let clear = p.clarity != 0.0
+    [
+        if p.dehaze > 0.0 { radii.haze } else { 0 },
+        if textured { radii.fine } else { 0 },
+        if textured || clear { radii.mid } else { 0 },
+        if clear { radii.coarse } else { 0 },
+    ]
+}
+
+/// The final straight samples: Texture and Clarity of the dehazed picture, whose base deltas are
+/// `fine`, `mid` and `coarse`, each empty where its pass did not run. The luminance delta is added by
+/// `sampling_denoise.applied`, clamped to 0…1 but for an `extended` `range`.
+///
+/// Presence at 32 bits: Texture, Clarity and Dehaze run on the layer's
+/// DISPLAY-ENCODED copy (`display_encoding`), where the base epsilon and
+/// the bands are the 16-bit ones; Clarity's `4Y(1 − Y)` reads the encoded
+/// luma clamped to 0…1, so a pixel whose luma is above white gets no
+/// Clarity, and a value above white is never clamped to it. Dehaze's
+/// airlight and veil read the copy through `unit_rgb` (RGB clamped to
+/// 0…1) and its recovery holds a component above white as read
+/// (`sampling_dehaze.dehaze`).
+fn Presence.finish(
+    p: Presence,
+    w: u64,
+    h: u64,
+    range: doctored.filter_kernels.SampleRange,
+    haze: Haze,
+    veiled: [f32],
+    fine: [f32],
+    mid: [f32],
+    coarse: [f32],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for row in 0..h {
+        hazed_run(row * w, mut given, haze, veiled, read)?
+        for x in 0..w {
+            let i = row * w + x
+            job.every(i)?
+            let sample = given[x]
+            if mid.is_empty() || sample[3] <= 0.0 {
+                out[i] = sample
+                continue
+            }
+            let delta: f64 = 0.0
+            if !fine.is_empty() { delta += texture(fine[i], mid[i], p.texture) }
+            if !coarse.is_empty() {
+                let (y, _, _) = doctored.sampling_denoise.opponent(sample)
+                delta += clarity(mid[i], coarse[i], y, p.clarity)
+            }
+            out[i] = doctored.sampling_denoise.applied(sample, delta, 0.0, 0.0, range)
+        }
+        job.report((row + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_presence.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `out` is the veil's, the fine, the mid and the coarse radius, 0 for a pass that does not run.
+@export("drb_presence_passes")
+pub fn export_passes(p: [Presence], w: u32, h: u32, mut out: [u32]) -> i32 {
+    let passes = p[0].passes(presence_radii(w, h))
+    for k in 0..4 { out[k] = passes[k] }
+    1
+}
+
+/// What `rings` holds for a base of `radius`.
+@export("drb_presence_rings_len")
+pub fn export_rings_len(w: u64, h: u64, radius: u32, mut out: u64) -> i32 {
+    out = doctored.sampling_denoise.rings_len(w, h, sigma(radius), LUMA_ONLY)
+    1
+}
+
+/// The sigma of a base's plan.
+@export("drb_presence_sigma")
+pub fn export_sigma(radius: u32, mut out: f64) -> i32 {
+    out = sigma(radius)
+    1
+}
+
+/// `light` is the airlight, or empty.
+fn haze_of(light: [f64], amount: f64, range: doctored.filter_kernels.SampleRange) -> Haze {
+    let given: Option<[f64; 3]> = if light.is_empty() {
+        .None
+    } else {
+        .Some([light[0], light[1], light[2]])
+    }
+    Haze { light: given, amount, extended: range.is_extended() }
+}
+
+/// A base of the picture dehazed by `amount` with `light` and `veiled`, both empty for a picture as it
+/// is.
+@export("drb_presence_base")
+pub fn export_base(
+    w: u64,
+    h: u64,
+    radius: u32,
+    epsilon_level: f64,
+    range: [doctored.filter_kernels.SampleRange],
+    light: [f64],
+    veiled: [f32],
+    amount: f64,
+    mut rings: [f64],
+    mut correction: [[f32; 4]],
+    mut out: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let haze = haze_of(light, amount, range[0])
+    try {
+        base_delta(
+            w,
+            h,
+            radius,
+            epsilon_level,
+            range[0],
+            mut rings,
+            mut correction,
+            mut out,
+            host,
+            { start, mut row => hazed_run(start, mut row, haze, veiled, { at, mut run =>
+                doctored.source.pixels(context, at, mut run)?
+            })? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `Presence.finish`; `light` and `veiled` are as in `export_base`.
+@export("drb_presence_finish")
+pub fn export_finish(
+    p: [Presence],
+    w: u64,
+    h: u64,
+    range: [doctored.filter_kernels.SampleRange],
+    light: [f64],
+    veiled: [f32],
+    fine: [f32],
+    mid: [f32],
+    coarse: [f32],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let haze = haze_of(light, p[0].dehaze, range[0])
+    try {
+        p[0].finish(w, h, range[0], haze, veiled, fine, mid, coarse, mut out, host, {
+            start, mut row => doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Texture's and Clarity's deltas at one pixel in binary64, which the sum hides, for the test that holds
+/// them to the Rust they replaced. `bases` are the fine, the mid and the coarse.
+@export("drb_presence_deltas")
+pub fn export_deltas(p: [Presence], bases: [f32], luma: f64, mut out: [f64]) -> i32 {
+    out[0] = texture(bases[0], bases[1], p[0].texture)
+    out[1] = clarity(bases[1], bases[2], luma, p[0].clarity)
+    1
+}

@@ -1,6 +1,6 @@
-// The combine steps of the photographic filters and the range they finish in, ported from
-// `core/src/filter_kernels.rs`, whose module doc has the operators and what each depth clamps.
-// Which neighbourhood runs is still decided there, as one of them is unported.
+// The photographic filters' neighbourhoods, their combine steps and the range they finish in, ported
+// from `core/src/filter_kernels.rs`, whose module doc has the operators and what each depth clamps.
+// The plans are there.
 namespace doctored.filter_kernels
 
 /// The sample domain a kernel finishes in: the depths' clamps and alpha
@@ -226,6 +226,119 @@ pub fn evaluated(
     out
 }
 
+/// The combine over a whole plane, in place: each pixel of `plane`, its neighbourhood sample, becomes
+/// `kind`'s output for the source pixel `read` gives there.
+pub fn combined(
+    kind: FilterKind,
+    w: u64,
+    range: SampleRange,
+    mut plane: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..plane.len() / w {
+        read(y * w, mut given)?
+        for x in 0..w {
+            job.every(y * w + x)?
+            plane[y * w + x] = evaluated(kind, given[x], plane[y * w + x], range)
+        }
+    }
+}
+
+/// The spatial pass one operator needs before its pointwise combine. Every
+/// other parameter an operator reads is a COMBINE parameter and stays out of
+/// this value.
+@derive(Copy)
+pub enum Neighborhood {
+    /// Premultiplied separable Gaussian. Gaussian Blur, Unsharp Mask and
+    /// High Pass all resolve to this one, identically.
+    Gaussian { sigma: f64 }
+    /// Straight per-channel lower median over the lattice disc `D(radius)`,
+    /// with alpha deciding membership.
+    Rank { radius: f64 }
+    /// Alpha-weighted guided denoise. Preserve Details and Colour Noise are combine
+    /// parameters and are deliberately absent.
+    Denoise { sigma: f64, luminance: f64, halves: doctored.sampling_denoise.Halves }
+}
+
+/// `read`'s samples in the Gaussian's domain.
+pub fn premultiplied_run(
+    start: u64,
+    mut row: [[f32; 4]],
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) fails E {
+    // Lent as a slice of itself: a `mut` slice handed on whole is only read after.
+    let n = row.len()
+    read(start, mut row[0..n])?
+    for i in 0..row.len() { row[i] = premultiplied(row[i]) }
+}
+
+/// What a neighbourhood works in besides its plane: rows of pixels, and numbers.
+@derive(Copy)
+pub struct Working {
+    pub rows: u64
+    pub numbers: u64
+}
+
+pub fn Neighborhood.working(n: Neighborhood, w: u64, h: u64, range: SampleRange) -> Working
+    needs { doctored.libm.Libm }
+{
+    match n {
+        .Gaussian(sigma) => {
+            Working { rows: doctored.sampling_gaussian.working_rows(h, sigma, range), numbers: 0 }
+        },
+        .Rank(_) => Working { rows: 0, numbers: 0 },
+        .Denoise { sigma, halves, .. } => {
+            Working { rows: 0, numbers: doctored.sampling_denoise.rings_len(w, h, sigma, halves) }
+        },
+    }
+}
+
+/// The ONE place an operator's spatial pass runs. `read` and `read_at` yield the STRAIGHT
+/// sample and each arm applies its own domain convention: the Gaussian
+/// premultiplies here rather than in each of its call sites, and reports into 0..0.9. Only the
+/// Gaussian and the denoise read `range`: a float layer's Gaussian is the FIR at every σ, and its
+/// luminance model is not clamped to 0…1. `rows` and `numbers` are the neighbourhood's `working`.
+pub fn neighborhood_plane(
+    n: Neighborhood,
+    w: u64,
+    h: u64,
+    range: SampleRange,
+    mut rows: [[f32; 4]],
+    mut numbers: [f64],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    read_at: ([u64], mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    match n {
+        .Gaussian(sigma) => {
+            let part = job.range(0.0, 0.9)
+            doctored.sampling_gaussian.blur(w, h, 0, h, sigma, range, mut rows, mut out, part, {
+                start, mut row => premultiplied_run(start, mut row, read)?
+            })?
+        },
+        .Rank(radius) => {
+            doctored.sampling_rank.median_band(w, h, radius, 0, h, mut out, job, read_at)?
+        },
+        .Denoise { sigma, luminance, halves } => {
+            doctored.sampling_denoise.guided(
+                w,
+                h,
+                sigma,
+                luminance,
+                halves,
+                range,
+                mut numbers,
+                mut out,
+                job,
+                read,
+            )?
+        },
+    }
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/filter_kernels.rs`. A pixel is a slice of four, a range a slice of one. Each answers 1;
 // a trap answers 0.
@@ -267,18 +380,9 @@ pub fn export_finish(
 
 /// `kind`: 0 Gaussian Blur; 1 Unsharp Mask, `a` its amount and `b` its threshold; 2 High Pass;
 /// 3 Reduce Noise, `a` its detail and `b` its colour; 4 Dust & Scratches, `a` its threshold.
-@export("drb_filter_evaluated")
-pub fn export_evaluated(
-    kind: i32,
-    a: f64,
-    b: f64,
-    source: [f32],
-    neighborhood: [f32],
-    range: [SampleRange],
-    mut out: [f32],
-) -> i32 {
+fn FilterKind.from_code(kind: i32, a: f64, b: f64) -> FilterKind {
     assert kind >= 0 && kind <= 4
-    let of: FilterKind = if kind == 0 {
+    if kind == 0 {
         .GaussianBlur
     } else if kind == 1 {
         .UnsharpMask { amount: a, threshold: b }
@@ -289,7 +393,115 @@ pub fn export_evaluated(
     } else {
         .DustAndScratches(a)
     }
-    let p = evaluated(of, quad(source), quad(neighborhood), range[0])
+}
+
+/// A `kind` and its numbers are `from_code`'s.
+@export("drb_filter_evaluated")
+pub fn export_evaluated(
+    kind: i32,
+    a: f64,
+    b: f64,
+    source: [f32],
+    neighborhood: [f32],
+    range: [SampleRange],
+    mut out: [f32],
+) -> i32 {
+    let p = evaluated(FilterKind.from_code(kind, a, b), quad(source), quad(neighborhood), range[0])
     for c in 0..4 { out[c] = p[c] }
     1
+}
+
+/// `combined`; `kind` and its numbers are `from_code`'s. Answers 2 when cancelled.
+@export("drb_filter_combined")
+pub fn export_combined(
+    kind: i32,
+    a: f64,
+    b: f64,
+    w: u64,
+    range: [SampleRange],
+    mut plane: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        combined(FilterKind.from_code(kind, a, b), w, range[0], mut plane, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// A neighbourhood as Rust passes it: `kind` 0 Gaussian (`reach` its σ), 1 Rank (`reach` its radius) or
+/// 2 Denoise (`reach` its σ; `halves` 1 for luminance and 2 for chroma, added).
+@repr(C) @derive(Copy)
+pub struct NeighborhoodRecord {
+    kind: u32
+    halves: u32
+    reach: f64
+    luminance: f64
+}
+
+fn NeighborhoodRecord.value(r: NeighborhoodRecord) -> Neighborhood {
+    assert r.kind < 3
+    if r.kind == 0 {
+        .Gaussian(r.reach)
+    } else if r.kind == 1 {
+        .Rank(r.reach)
+    } else {
+        .Denoise {
+            sigma: r.reach,
+            luminance: r.luminance,
+            halves: doctored.sampling_denoise.Halves {
+                luma: r.halves & 1 != 0,
+                chroma: r.halves & 2 != 0,
+            },
+        }
+    }
+}
+
+@export("drb_neighborhood_working")
+pub fn export_working(
+    n: [NeighborhoodRecord],
+    w: u64,
+    h: u64,
+    range: [SampleRange],
+    mut rows: u64,
+    mut numbers: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    let of = n[0].value().working(w, h, range[0])
+    rows = of.rows
+    numbers = of.numbers
+    1
+}
+
+/// Answers 2 when cancelled.
+@export("drb_neighborhood_plane")
+pub fn export_neighborhood_plane(
+    n: [NeighborhoodRecord],
+    w: u64,
+    h: u64,
+    range: [SampleRange],
+    mut rows: [[f32; 4]],
+    mut numbers: [f64],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        neighborhood_plane(
+            n[0].value(),
+            w,
+            h,
+            range[0],
+            mut rows,
+            mut numbers,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+            { at, mut samples => doctored.source.pixels_at(context, at, mut samples)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

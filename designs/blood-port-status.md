@@ -69,8 +69,9 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 59 are ported (four
-of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pair`, are Blood alone).
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 71 are ported (five
+of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair` and `sampling_dehaze`, are
+Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -118,8 +119,7 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pa
   `sampling_motion`, `sampling_offset`, `plane_scale_offset`, `plane_swatch`, `layer_detail` and
   `thumbnail_reduce`. With them, what they call: `doc_transform`'s inverse map, `doc_plane`'s table blend,
   `style_plane_ops`' three blur numbers, `sampling_denoise`'s `applied_in`.
-  Still Rust in them: the memory and work plans (Radial Blur's work is Blood's), which neighbourhood or
-  Gaussian runs, the `image` crate's resizes and blur, a document's transfer tables (so `layer_detail`'s
+  Still Rust in them: the memory and work plans (Radial Blur's work is Blood's), the `image` crate's resizes and blur, a document's transfer tables (so `layer_detail`'s
   decoded form and the linear-light taps' decode and encode), and `warp_into`'s field.
   None of them ran on more than one thread, so none is split here.
   For later batches: a Blood kernel calls these with a closure over its own pixels and buffers it lends
@@ -136,9 +136,31 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pa
   radial and motion blurs and the transforms 1.9 to 2.5, a mask's multiresolution blur 3.7, the separable
   resize 4 to 5 (it polls at each pixel's first tap, a crossing each). One crossing a pixel: a combine
   step 16 ns against 3, an exact bilinear sample 17 against 1.5.
+- 3f, detail: `sampling_denoise`, `sampling_surface`, `sampling_dehaze`, `sampling_presence`,
+  `sampling_smart_sharpen`, `sampling_develop_filter`, `sampling_lens`, `lens_interp`, `lens_db`,
+  `local_detail`, `raw_local_tone`, `raw_local_range`, and the choice of neighbourhood and of Gaussian that 3e
+  left. With them, what they call: `adjust_guide`, `lab.rs`'s two Lab conversions, `sigma_for_size` and
+  `visible_range`.
+  Still Rust in them: the plans; the order of the stages of Presence, Smart Sharpen, a local's detail and the
+  Develop Filter, since each stage borrows its memory for itself; the building of the Develop Filter's ops by
+  their own `parse`; a caller's own vignette gain, which Blood asks for a row at a time; a base profile's way
+  to XYZ; and the text: requests, refusals, adjustment descriptions, the Lensfun database with its words and
+  mounts (Blood ranks on their counts).
+  None of them ran on more than one thread. For later batches: `presence_base` is also Local Adaptation's base,
+  `BoxStream` is the ring Focus Stack and the bevels can use, and `adjust_guide` can be read or built from Blood.
+  Tested: `core/tests/blood_{detail,develop}.rs` in `suite_blood`, `make gate`, and on the Release app
+  the Smart Sharpen, Lens Correction (without its RAW survey), regional guide, CMYK filter, Grayscale, Lab,
+  float plane, Fade, linear-light and typed adjustment drives (Lab without its fixture checks). Presence, HDR
+  Toning, v1 cleanup, 9F and 11F each fail at a check the all-Rust app fails too, 11F also at one that needs a
+  photo. The Develop Filter, Lensfun, RAW local tone and RAW Presence drives did not run (their fixtures were
+  absent), so the parity tests and the Rust suite cover those.
+  Time against Rust, best of 4 on 1.5 megapixels: Presence 0.6, Smart Sharpen 0.7 (Gaussian), 1.2 (Motion) and
+  1.7 (Lens), the denoise 0.9 to 1.0, Lens Correction 0.9, the Develop Filter with every control 0.9, Surface
+  Blur 1.35. One crossing a pixel: the guide read at each pixel 2 to 4 times the Rust, a RAW local's range 2.6,
+  Lab 3.2.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the detail filters, the photo operations, HDR, matting, warps, style and the rest.
+- Next: the photo operations, HDR, matting, warps, style and the rest.
 
 ## Open, upstream
 

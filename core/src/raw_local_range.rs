@@ -36,6 +36,10 @@
 //!
 //! The range is evaluated per pixel and is not blurred: a local's feather and
 //! density act on its shape.
+//!
+//! The laws, the bounds and the Lab are Blood's (`blood/raw_local_range.blood`); a sample's way to XYZ is
+//! the base's profile's, and so stays here.
+use crate::blood;
 use crate::icc_transform::MatrixTrc;
 use serde::Deserialize;
 
@@ -70,78 +74,48 @@ pub struct LocalRange {
     pub color: Option<ColorRange>,
 }
 
-fn within(v: f64, low: f64, high: f64) -> bool {
-    v.is_finite() && (low..=high).contains(&v)
+/// The two ranges as Blood reads them.
+#[repr(C)]
+pub(crate) struct LuminanceRecord {
+    low: f64,
+    high: f64,
+    low_falloff: f64,
+    high_falloff: f64,
+    invert: u64,
 }
-fn smooth(t: f64) -> f64 {
-    t * t * (3.0 - 2.0 * t)
+#[repr(C)]
+pub(crate) struct ColorRecord {
+    lab: [f64; 3],
+    amount: f64,
+    falloff: f64,
+    invert: u64,
 }
-impl LuminanceRange {
-    fn valid(&self) -> bool {
-        within(self.low, 0.0, 1.0)
-            && within(self.high, self.low, 1.0)
-            && within(self.low_falloff, 0.0, 1.0)
-            && within(self.high_falloff, 0.0, 1.0)
-    }
-    fn coverage(&self, l: f64) -> f64 {
-        let value = if l < self.low {
-            if self.low_falloff == 0.0 {
-                0.0
-            } else {
-                smooth(((l - self.low + self.low_falloff) / self.low_falloff).clamp(0.0, 1.0))
-            }
-        } else if l > self.high {
-            if self.high_falloff == 0.0 {
-                0.0
-            } else {
-                1.0 - smooth(((l - self.high) / self.high_falloff).clamp(0.0, 1.0))
-            }
-        } else {
-            1.0
-        };
-        if self.invert {
-            1.0 - value
-        } else {
-            value
-        }
-    }
-}
-impl ColorRange {
-    fn valid(&self) -> bool {
-        within(self.lab[0], 0.0, 100.0)
-            && within(self.lab[1], -256.0, 256.0)
-            && within(self.lab[2], -256.0, 256.0)
-            && within(self.amount, 0.0, 200.0)
-            && within(self.falloff, 0.0, 200.0)
-    }
-    fn coverage(&self, lab: [f64; 3]) -> f64 {
-        let d = (0..3)
-            .map(|c| (lab[c] - self.lab[c]).powi(2))
-            .sum::<f64>()
-            .sqrt();
-        let value = if d <= self.amount {
-            1.0
-        } else if self.falloff == 0.0 || d >= self.amount + self.falloff {
-            0.0
-        } else {
-            1.0 - smooth((d - self.amount) / self.falloff)
-        };
-        if self.invert {
-            1.0 - value
-        } else {
-            value
-        }
-    }
-}
+
 impl LocalRange {
+    fn records(&self) -> (Option<LuminanceRecord>, Option<ColorRecord>) {
+        let luminance = self.luminance.map(|r| LuminanceRecord {
+            low: r.low,
+            high: r.high,
+            low_falloff: r.low_falloff,
+            high_falloff: r.high_falloff,
+            invert: r.invert.into(),
+        });
+        let color = self.color.map(|r| ColorRecord {
+            lab: r.lab,
+            amount: r.amount,
+            falloff: r.falloff,
+            invert: r.invert.into(),
+        });
+        (luminance, color)
+    }
     /// Refuses a range with no component, a non-finite number, bounds outside
     /// `0 ≤ low ≤ high ≤ 1`, a luminance falloff outside 0…1, a colour outside
     /// L 0…100 and a, b −256…256, or an amount or colour falloff outside 0…200.
     pub fn validate(&self) -> Result<(), String> {
-        if (self.luminance.is_none() && self.color.is_none())
-            || self.luminance.is_some_and(|r| !r.valid())
-            || self.color.is_some_and(|r| !r.valid())
-        {
+        let (luminance, color) = self.records();
+        let mut valid = false;
+        blood::local_range_valid(luminance.as_slice(), color.as_slice(), &mut valid);
+        if !valid {
             return Err("invalid local range bounds, falloff, amount or colour".into());
         }
         Ok(())
@@ -149,32 +123,27 @@ impl LocalRange {
     /// The range's coverage of one base sample's Lab ([`lab`]), in 0…1: the
     /// product of its present components (module doc).
     pub(crate) fn coverage(&self, lab: [f32; 3]) -> f32 {
-        let lab = lab.map(f64::from);
-        let mut value = 1.0;
-        if let Some(range) = &self.luminance {
-            value *= range.coverage(lab[0] / 100.0);
-        }
-        if let Some(range) = &self.color {
-            value *= range.coverage(lab);
-        }
-        value as f32
+        let (luminance, color) = self.records();
+        let mut out = 0.0;
+        blood::local_range_coverage(luminance.as_slice(), color.as_slice(), &lab, &mut out);
+        out
     }
 }
 
 /// One base sample as CIE L*a*b* against the D50 PCS white, through the base's
 /// own profile, with L* clamped to 0…100. a* and b* are untouched.
 pub(crate) fn lab(model: &MatrixTrc, rgb: [u16; 3]) -> [f32; 3] {
-    let mut lab = crate::lab::xyz_to_lab(model.to_pcs_xyz(rgb.map(|c| f32::from(c) / 65535.0)));
-    // A profile's white is not exactly Y = 1: the built-in Display P3 and
-    // ProPhoto Y entries sum to 65537/65536 as s15Fixed16 (`icc_builtin.rs`,
-    // `columns`), so code 65535 in all three channels reads L* = 100.0006
-    // unclamped. A hard `high` of 1 would then leave blown highlights out of
-    // a 0…1 range, and a colour sampled there would fail the `L in 0…100`
-    // check. Black can land a rounding step below 0 the same way
-    // (`116·f(0) − 16` in f32). Clamping here, and only here, makes `l` a
-    // number in 0…1 for every sample the laws see.
-    lab[0] = lab[0].clamp(0.0, 100.0);
-    lab
+    clamped(xyz_of(model, rgb))
+}
+
+fn xyz_of(model: &MatrixTrc, rgb: [u16; 3]) -> [f32; 3] {
+    model.to_pcs_xyz(rgb.map(|c| f32::from(c) / 65535.0))
+}
+
+fn clamped(xyz: [f32; 3]) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    blood::local_range_lab(&xyz, &mut out);
+    out
 }
 
 /// [`lab`] for a base that is already LINEAR light in the profile's primaries
@@ -185,10 +154,7 @@ pub(crate) fn lab(model: &MatrixTrc, rgb: [u16; 3]) -> [f32; 3] {
 /// holds above white; a* and b* are untouched and stay finite for any finite
 /// sample.
 pub(crate) fn lab_linear(model: &MatrixTrc, rgb: [f32; 3]) -> [f32; 3] {
-    let xyz = model.linear_to_pcs(rgb.map(f64::from));
-    let mut lab = crate::lab::xyz_to_lab(xyz.map(|v| v as f32));
-    lab[0] = lab[0].clamp(0.0, 100.0);
-    lab
+    clamped(model.linear_to_pcs(rgb.map(f64::from)).map(|v| v as f32))
 }
 
 /// The mean of [`lab`] over the [`SAMPLE_WINDOW`] square about the pixel `at`
@@ -205,15 +171,13 @@ pub(crate) fn window_mean(
     let (w, h) = dimensions;
     let (cx, cy) = at;
     let reach = SAMPLE_WINDOW / 2;
-    let mut sum = [0.0_f64; 3];
-    let mut count = 0.0;
+    let mut samples = Vec::new();
     for py in cy.saturating_sub(reach)..=(cy + reach).min(h - 1) {
         for px in cx.saturating_sub(reach)..=(cx + reach).min(w - 1) {
-            for (slot, v) in sum.iter_mut().zip(lab(model, sample(px, py))) {
-                *slot += f64::from(v);
-            }
-            count += 1.0;
+            samples.push(xyz_of(model, sample(px, py)));
         }
     }
-    sum.map(|v| v / count)
+    let mut out = [0.0; 3];
+    blood::local_range_mean(&samples, &mut out);
+    out
 }

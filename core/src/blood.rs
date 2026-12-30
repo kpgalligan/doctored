@@ -12,6 +12,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::adjust_color::Vibrance;
 use crate::adjust_color_balance::{ColorBalance, Toe};
+use crate::adjust_guide::Grid;
 use crate::adjust_hue_saturation::Sliders;
 use crate::adjust_levels::{Codes8, LevelsStage};
 use crate::adjust_math::Decomposition;
@@ -26,13 +27,22 @@ use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
 use crate::doc_transform::SourceMap;
-use crate::filter_kernels::RangeRecord;
+use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
 use crate::job_control::JobContext;
+use crate::lens_db::Met;
+use crate::lens_interp::Between;
 use crate::lens_model::ProfileRecord;
+use crate::local_detail;
 use crate::pattern_tile::Placed;
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
+use crate::raw_local_range::{ColorRecord, LuminanceRecord};
+use crate::raw_local_tone::{self, LocalTone};
 use crate::sampling::ColorRange;
 use crate::sampling_box::Rows;
+use crate::sampling_develop_filter::{self, Stages};
+use crate::sampling_lens::{Facts, LensRecord};
+use crate::sampling_presence::Presence;
+use crate::sampling_smart_sharpen::SharpenRecord;
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -284,6 +294,10 @@ exports! {
     fn gaussian_half_width = drb_gaussian_half_width(
         val sigma: f64, val extended: bool, out out: i64);
     fn gaussian_taps = drb_gaussian_taps(val sigma: f64, val half: i64, edit weights: f64);
+    fn gaussian_runs_fast = drb_gaussian_runs_fast(
+        val sigma: f64, slice range: RangeRecord, out out: bool);
+    fn gaussian_working_rows = drb_gaussian_working_rows(
+        val h: usize, val sigma: f64, slice range: RangeRecord, out out: usize);
 
     // `blood/artwork_coverage.blood`, `blood/raw_local_coverage.blood`, `blood/layer_rect.blood` and
     // `blood/pattern_tile.blood`. `sizes` are the canvas's and the plane's width and height.
@@ -563,12 +577,21 @@ exports! {
     fn filter_evaluated = drb_filter_evaluated(
         val kind: i32, val a: f64, val b: f64, slice source: f32, slice neighborhood: f32,
         slice range: RangeRecord, edit out: f32);
-    fn denoise_applied = drb_denoise_applied(
-        slice source: f32, slice delta: f64, slice range: RangeRecord, edit out: f32);
+    fn filter_combined = drb_filter_combined(
+        val kind: i32, val a: f64, val b: f64, val w: usize, slice range: RangeRecord,
+        edit plane: [f32; 4], val context: u64, val job: u64);
+    fn neighborhood_working = drb_neighborhood_working(
+        slice n: NeighborhoodRecord, val w: usize, val h: usize, slice range: RangeRecord,
+        out rows: usize, out numbers: usize);
+    fn neighborhood_plane = drb_neighborhood_plane(
+        slice n: NeighborhoodRecord, val w: usize, val h: usize, slice range: RangeRecord,
+        edit rows: [f32; 4], edit numbers: f64, edit out: [f32; 4], val context: u64, val job: u64);
+    fn denoise_radii = drb_denoise_radii(val sigma: f64, out luma: usize, out chroma: usize);
 
     // `blood/sampling_box.blood`. A status past 2 is a refusal (`sampling_box::checked`).
     fn box_window = drb_box_window(
         val w: usize, val h: usize, val before: usize, val after: usize, out out: Rows);
+    fn box_ring_len = drb_box_ring_len(val w: usize, val h: usize, val r: usize, out out: usize);
     fn box_ready = drb_box_ready(slice rows: Rows, out out: bool);
     fn box_push = drb_box_push(out rows: Rows, slice line: f64, edit ring: f64, val job: u64);
     fn box_emit = drb_box_emit(out rows: Rows, slice ring: f64, edit column: f64, val job: u64);
@@ -585,8 +608,8 @@ exports! {
     fn median_band = drb_median_band(
         slice frame: usize, val radius: f64, edit out: [f32; 4], val context: u64, val job: u64);
     fn gaussian_band = drb_gaussian_band(
-        slice frame: usize, slice weights: f64, edit ring: [f32; 4], edit out: [f32; 4],
-        val context: u64, val job: u64);
+        slice frame: usize, val sigma: f64, slice range: RangeRecord, edit working: [f32; 4],
+        edit out: [f32; 4], val context: u64, val job: u64);
     fn fast_gaussian_band = drb_fast_gaussian_band(
         slice frame: usize, val sigma: f64, edit win: [f32; 4], edit out: [f32; 4],
         val context: u64, val job: u64);
@@ -602,6 +625,7 @@ exports! {
         edit mask: u8, val width: u32, val height: u32, val radius: f32, val job: u64);
     fn feather_f32 = drb_feather_f32(
         edit mask: f32, val width: u32, val height: u32, val radius: f32, val job: u64);
+    fn sigma_for_size = drb_sigma_for_size(val size_px: f32, out out: f32);
     fn feather_radius = drb_feather_radius(val sigma: f32, out out: f32);
     fn downsample_factor = drb_downsample_factor(val sigma: f32, out out: u32);
     fn reduced_sigma = drb_reduced_sigma(val sigma: f32, val f: u32, out out: f32);
@@ -650,6 +674,119 @@ exports! {
         edit next: f64);
     fn box_reduced = drb_box_reduced(
         val w: u32, val h: u32, val k: u32, edit out: u8, val context: u64, val job: u64);
+
+    // `blood/adjust_guide.blood`. `ranges` are the two blurs' parts of the job.
+    fn guide_grid = drb_guide_grid(val w: u32, val h: u32, val radius: f32, out out: Grid);
+    fn guide_at_u8 = drb_guide_at_u8(
+        slice plane: u8, slice grid: Grid, val x: u32, val y: u32, out out: f32);
+    fn guide_at_f32 = drb_guide_at_f32(
+        slice plane: f32, slice grid: Grid, val x: u32, val y: u32, out out: f32);
+    fn guide_u8 = drb_guide_u8(
+        val w: u32, val h: u32, val radius: f32, slice ranges: [f64; 2], edit plane: u8,
+        val context: u64, val job: u64);
+    fn guide_f32 = drb_guide_f32(
+        val w: u32, val h: u32, val radius: f32, slice ranges: [f64; 2], edit plane: f32,
+        val context: u64, val job: u64);
+
+    // `blood/sampling_surface.blood`, `blood/sampling_presence.blood`, `blood/sampling_dehaze.blood` and
+    // `blood/sampling_smart_sharpen.blood`. A plane that is not there is empty: `light` and `veiled` (the
+    // airlight and the veil), a base's delta, a classifier.
+    fn surface_rows = drb_surface_rows(
+        slice frame: usize, val radius: u32, val threshold: f64, slice range: RangeRecord,
+        edit column_alpha: u32, edit column_value: u32, edit out: [f32; 4], val context: u64,
+        val job: u64);
+    fn presence_passes = drb_presence_passes(
+        slice p: Presence, val w: u32, val h: u32, edit out: u32);
+    fn presence_rings_len = drb_presence_rings_len(
+        val w: usize, val h: usize, val radius: u32, out out: usize);
+    fn presence_sigma = drb_presence_sigma(val radius: u32, out out: f64);
+    fn presence_base = drb_presence_base(
+        val w: usize, val h: usize, val radius: u32, val epsilon_level: f64,
+        slice range: RangeRecord, slice light: f64, slice veiled: f32, val amount: f64,
+        edit rings: f64, edit correction: [f32; 4], edit out: f32, val context: u64, val job: u64);
+    fn presence_finish = drb_presence_finish(
+        slice p: Presence, val w: usize, val h: usize, slice range: RangeRecord, slice light: f64,
+        slice veiled: f32, slice fine: f32, slice mid: f32, slice coarse: f32, edit out: [f32; 4],
+        val context: u64, val job: u64);
+    fn dehaze_airlight = drb_dehaze_airlight(
+        val n: usize, edit light: f64, out found: bool, val context: u64, val job: u64);
+    fn dehaze_veil = drb_dehaze_veil(
+        val w: usize, val h: usize, slice light: f64, val radius: u32, edit rings: f64,
+        edit correction: [f32; 4], edit plane: f32, val context: u64, val job: u64);
+    fn dehaze_pixel = drb_dehaze_pixel(
+        slice p: f32, slice light: f64, val veiled: f32, val amount: f64, val extended: bool,
+        edit out: f32);
+    fn presence_deltas = drb_presence_deltas(
+        slice p: Presence, slice bases: f32, val luma: f64, edit out: f64);
+    fn sharpen_numbers = drb_sharpen_numbers(
+        val noise: f64, val radius: f64, out level: f64, out lens: u32, out motion: u32);
+    fn sharpen_fade_weight = drb_sharpen_fade_weight(
+        slice s: SharpenRecord, val shadow: f64, val highlight: f64, out out: f64);
+    fn sharpen_tone = drb_sharpen_tone(
+        val w: usize, val h: usize, val radius: usize, slice range: RangeRecord, slice delta: f32,
+        edit rings: f64, edit out: f32, val context: u64, val job: u64);
+    fn sharpen_low_pass = drb_sharpen_low_pass(
+        slice s: SharpenRecord, val w: usize, val h: usize, slice range: RangeRecord,
+        slice delta: f32, edit working: [f32; 4], edit spans: u32, edit ring: [f64; 5],
+        edit out: [f32; 4], val context: u64, val job: u64);
+    fn sharpen_combine = drb_sharpen_combine(
+        slice s: SharpenRecord, val w: usize, val h: usize, slice range: RangeRecord,
+        slice delta: f32, slice shadow: f32, slice highlight: f32, edit low: [f32; 4],
+        val context: u64, val job: u64);
+
+    // `blood/sampling_lens.blood`. `gains` is the host of the caller's own vignette gain, or 0.
+    fn lens_facts = drb_lens_facts(slice lens: LensRecord, out out: Facts);
+    fn lens_fill_scale = drb_lens_fill_scale(
+        slice lens: LensRecord, val w: u32, val h: u32, val least: u32, val most: u32,
+        out out: u32);
+    fn lens_source_point = drb_lens_source_point(
+        slice lens: LensRecord, val w: u32, val h: u32, slice at: f64, val channel: usize,
+        edit out: f64, out found: bool);
+    fn lens_plane = drb_lens_plane(
+        slice lens: LensRecord, val w: u32, val h: u32, slice range: RangeRecord,
+        edit out: [f32; 4], val gains: u64, val context: u64, val job: u64);
+    fn lens_vignetted = drb_lens_vignetted(edit p: f32, val stops: f32, val extended: bool);
+
+    // `blood/sampling_develop_filter.blood`, `blood/local_detail.blood`, `blood/raw_local_tone.blood`,
+    // `blood/raw_local_range.blood` and `blood/lab.blood`.
+    fn develop_mapped = drb_develop_mapped(
+        slice controls: f64, val w: u32, val h: u32, out out: sampling_develop_filter::Mapped);
+    fn develop_linear_front = drb_develop_linear_front(slice s: Stages, edit rgb: f32);
+    fn develop_guide = drb_develop_guide(
+        slice s: Stages, val w: u32, val h: u32, val radius: f32, slice ranges: [f64; 2],
+        edit plane: f32, val context: u64, val job: u64);
+    fn develop_toned = drb_develop_toned(
+        slice s: Stages, val w: usize, val h: usize, val flags: u32, slice guide: f32,
+        slice grid: Grid, edit out: [f32; 4], val context: u64, val job: u64);
+    fn develop_finish = drb_develop_finish(
+        slice s: Stages, val w: usize, edit out: [f32; 4], val job: u64);
+    fn local_detail_valid = drb_local_detail_valid(
+        val sharpness: f64, val noise_reduction: f64, out out: bool);
+    fn local_detail_mapped = drb_local_detail_mapped(
+        val sharpness: f64, val noise_reduction: f64, out out: local_detail::Mapped);
+    fn local_tone_valid = drb_local_tone_valid(slice t: LocalTone, out out: bool);
+    fn local_tone_mapped = drb_local_tone_mapped(
+        slice t: LocalTone, val w: u32, val h: u32, out out: raw_local_tone::Mapped);
+    fn local_range_valid = drb_local_range_valid(
+        slice luminance: LuminanceRecord, slice color: ColorRecord, out out: bool);
+    fn local_range_coverage = drb_local_range_coverage(
+        slice luminance: LuminanceRecord, slice color: ColorRecord, slice lab: f32, out out: f32);
+    fn local_range_lab = drb_local_range_lab(slice xyz: f32, edit out: f32);
+    fn local_range_mean = drb_local_range_mean(slice samples: [f32; 3], edit out: f64);
+    fn lab = drb_lab(slice v: f32, val back: bool, edit out: f32);
+    fn visible_range = drb_visible_range(
+        slice pixels: [f32; 4], out range: ColorRange, out found: bool);
+
+    // `blood/lens_interp.blood` and `blood/lens_db.blood`.
+    fn lens_rows_at = drb_lens_rows_at(
+        slice focals: f64, slice models: u32, slice terms: [f64; 6], val focal: f64,
+        out row: Between, edit out: f64, out found: bool);
+    fn lens_pa_at = drb_lens_pa_at(
+        slice rows: [f64; 6], val focal: f64, val n: f64, val d: f64, edit out: f64,
+        out found: bool);
+    fn lens_rank = drb_lens_rank(
+        slice lenses: Met, slice focal: f64, slice crop: f64, edit order: usize, out count: usize);
+    fn lens_off_frame = drb_lens_off_frame(slice plane: f64, slice frame: f64, out out: bool);
 
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
@@ -739,6 +876,10 @@ pub(crate) fn finished(answer: i32) -> Result<(), String> {
 #[doc(hidden)]
 #[path = "blood_probe_sampling.rs"]
 pub mod probe_sampling;
+
+#[doc(hidden)]
+#[path = "blood_probe_detail.rs"]
+pub mod probe_detail;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
@@ -1187,6 +1328,7 @@ pub mod probe {
         }
     }
 
+    pub use super::probe_detail as detail;
     pub use super::probe_sampling as sampling;
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.

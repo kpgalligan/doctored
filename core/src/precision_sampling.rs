@@ -81,25 +81,22 @@ pub(crate) fn visible_range(
     pixels: impl IntoIterator<Item = [f32; 4]>,
     job: JobContext<'_>,
 ) -> Result<ColorRange, String> {
-    let mut range: Option<ColorRange> = None;
-    for (i, pixel) in pixels.into_iter().enumerate() {
-        job.every(i)?;
-        if pixel[3] <= 0.0 {
-            continue;
-        }
-        let r = range.get_or_insert(ColorRange {
-            min: [pixel[0], pixel[1], pixel[2]],
-            max: [pixel[0], pixel[1], pixel[2]],
-        });
-        for ((min, max), &value) in r.min.iter_mut().zip(&mut r.max).zip(&pixel[..3]) {
-            *min = min.min(value);
-            *max = max.max(value);
-        }
-    }
-    Ok(range.unwrap_or(ColorRange {
+    // A chunk is the job's poll interval, so each poll comes before the pixels it did.
+    const CHUNK: usize = 4096;
+    let mut range = ColorRange {
         min: [0.0; 3],
         max: [0.0; 3],
-    }))
+    };
+    let (mut found, mut pixels) = (false, pixels.into_iter().fuse());
+    let mut chunk = Vec::with_capacity(CHUNK);
+    while let Some(first) = pixels.next() {
+        job.check()?;
+        chunk.clear();
+        chunk.push(first);
+        chunk.extend(pixels.by_ref().take(CHUNK - 1));
+        crate::blood::visible_range(&chunk, &mut range, &mut found);
+    }
+    Ok(range)
 }
 
 /// The clamp range a float filter needs; `Nearest` copies samples and

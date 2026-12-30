@@ -6,7 +6,7 @@
 //!
 //! Texture and Clarity are both local contrast in a band of spatial
 //! frequencies, and a band is the difference of two low-passes. The low-pass
-//! is EDGE-AWARE: [`base_delta`] is `sampling_denoise::guided_bounded_in`'s
+//! is EDGE-AWARE: [`base_delta_in`] is `sampling_denoise.guided`'s
 //! luminance half (the alpha-weighted He/Sun/Tang guided filter over streamed
 //! box sums), which averages low-contrast detail and follows a strong edge, so
 //! the difference of two bases is near 0 beside an edge and boosting it draws
@@ -28,39 +28,22 @@
 //! added to R, G and B alike (`sampling_denoise::applied_in`, which clamps to
 //! 0…1 at `Unit`, unclamped at `Extended`, and keeps alpha), so hue and
 //! saturation hold. Dehaze
-//! (`sampling_dehaze`) runs first and the bases are taken of the dehazed
+//! (`blood/sampling_dehaze.blood`, whose head has its model) runs first and the bases are taken of the dehazed
 //! picture, through a closure over the source, the airlight and the veil, not
 //! a second plane. A pixel with alpha 0 is returned as read.
-use crate::filter_kernels::SampleRange;
+//!
+//! The bands, the bases, the haze and the final sum are Blood's (`blood/sampling_presence.blood`,
+//! `blood/sampling_dehaze.blood`). The plan is here, and so is the order of the passes, each of which
+//! borrows its working memory for itself.
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read};
+use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
-use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
-use crate::sampling_dehaze::{airlight, dehaze_in, unit_rgb, veil};
-use crate::sampling_denoise::{applied_in, guided_bounded_in, opponent, plan_bounded};
+use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
+use crate::sampling_denoise::plan_bounded;
 
-/// The radii below are stated for a plane whose longer side is this many
-/// pixels and scale with it, so the look belongs to the picture and not to its
-/// pixel count: a 6000-pixel photograph and the 1024-pixel proxy the sheet
-/// previews it from get the same result at their own sizes. 2048 is an
-/// ordinary screen-sized picture, where the radii are easy to reason about.
-pub(crate) const REFERENCE_SIDE: f64 = 2048.0;
-/// Texture's lower edge at the reference side: a box of half-width 1 (3
-/// pixels) removes the pixel-to-pixel alternation that is sensor noise, so the
-/// band starts just above it.
-const FINE_RADIUS: f64 = 1.0;
-/// Where Texture ends and Clarity begins: half-width 6 (13 pixels) at the
-/// reference side passes detail a few pixels across (pores, fabric, foliage)
-/// into Texture and leaves forms tens of pixels across to Clarity.
-const MID_RADIUS: f64 = 6.0;
-/// Clarity's upper edge: half-width 40 (81 pixels, 4% of the reference side).
-/// Wider and Clarity becomes a tone curve over whole regions; narrower and it
-/// overlaps Texture.
-const COARSE_RADIUS: f64 = 40.0;
-/// Dehaze's veil is smoothed at half-width 24 (49 pixels, 2.4% of the
-/// reference side): wide enough to average a textured surface into one haze
-/// level, narrow enough that a depth edge is inside few windows.
-const HAZE_RADIUS: f64 = 24.0;
 /// Every radius stops here: `sampling_denoise::plan_bounded` admits a sigma of
-/// at most 64, which `base_delta`'s `(radius − 0.5)/3` reaches just above 192.
+/// at most 64, which a base's `(radius − 0.5)/3` reaches just above 192.
 pub(crate) const RADIUS_LIMIT: u32 = 192;
 /// The guided filter's epsilon for the three bases, as the level
 /// `sampling_denoise` squares. A window whose luminance deviates by much less
@@ -68,11 +51,6 @@ pub(crate) const RADIUS_LIMIT: u32 = 192;
 /// a step much taller (an edge, tens of percent) is followed. 0.05, about 13
 /// 8-bit levels, puts the boundary between the two.
 const BASE_EPSILON_LEVEL: f64 = 0.05;
-/// Amount 100 adds the whole band once, doubling its contrast; amount −100
-/// removes it. The band tests in `tests/filter_presence.rs` hold at 1.0 with
-/// the bounds they declared before measuring, so neither gain is tuned.
-const TEXTURE_GAIN: f64 = 1.0;
-const CLARITY_GAIN: f64 = 1.0;
 /// One kept plane, the veil or one base delta: a binary32 a pixel.
 const KEPT_BYTES_PER_PIXEL: u64 = 4;
 /// The plan's work for the passes that are not a guided base: the airlight's
@@ -93,9 +71,9 @@ const WORK_PER_PIXEL: u64 = 16;
 /// its n×4 delta, the three planes kept before it, and 2 MiB.
 /// - 16-bit: E 771,719,720 / 771,670,568 / 771,654,160 (baseline 0 / 0 /
 ///   16,384) against `selected_edit_plan` 1,083,222,912 (1.404×), which this
-///   plan sets. The peak is 32n, the four kept planes beside one n×16 plane:
-///   a pass's rings are freed before its delta is built, so the plan's charge
-///   for both at once is margin.
+///   plan sets. The peak was 32n, the four kept planes beside one n×16 plane:
+///   a pass's rings were freed before its delta was built. In Blood a pass
+///   holds both at once, as the plan charges.
 /// - 8-bit: E 866,779,736 / 865,960,536 / 866,845,296 (baseline 0 ×3): the
 ///   peak is the commit's, the figure Lens Correction's record has for the
 ///   same document, and the host charges it. `filter_op_scratch_bytes` is
@@ -107,49 +85,23 @@ const PLANE_BYTES_PER_PIXEL: u64 = 16;
 
 /// Filters ▸ Presence: each amount is −100…100 and 0 is off.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub(crate) struct Presence {
     pub texture: f64,
     pub clarity: f64,
     pub dehaze: f64,
 }
 
-/// The box half-widths, in pixels, the three kernels run at on one plane.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PresenceRadii {
-    pub fine: u32,
-    pub mid: u32,
-    pub coarse: u32,
-    pub haze: u32,
-}
-
-/// The radii for a plane of `dimensions`: the reference radii scaled by
-/// `max(w, h) / REFERENCE_SIDE`, rounded, kept apart (`fine < mid < coarse`, so
-/// each band is a real difference on a small plane) and each at most
-/// `RADIUS_LIMIT`.
-pub(crate) fn presence_radii(dimensions: (u32, u32)) -> PresenceRadii {
-    let unit = f64::from(dimensions.0.max(dimensions.1)) / REFERENCE_SIDE;
-    let scaled = |radius: f64| (radius * unit).round() as u32;
-    let fine = scaled(FINE_RADIUS).max(1);
-    let mid = scaled(MID_RADIUS).max(fine + 1);
-    let coarse = scaled(COARSE_RADIUS).max(mid + 1);
-    PresenceRadii {
-        fine: fine.min(RADIUS_LIMIT),
-        mid: mid.min(RADIUS_LIMIT),
-        coarse: coarse.min(RADIUS_LIMIT),
-        haze: scaled(HAZE_RADIUS).clamp(2, RADIUS_LIMIT),
-    }
-}
-
-/// The sigma `sampling_denoise::radii` maps to exactly `radius`: it takes
-/// `ceil(3·sigma)`, and `3·(radius − 0.5)/3` is within a rounding of
-/// `radius − 0.5`, whose ceiling is `radius`.
+/// The sigma whose guided window is exactly `radius`.
 fn sigma(radius: u32) -> f64 {
-    (f64::from(radius) - 0.5) / 3.0
+    let mut out = 0.0;
+    blood::presence_sigma(radius, &mut out);
+    out
 }
 
 /// `(scratch, work)` of ONE base pass: `sampling_denoise::plan_bounded`'s
 /// luminance-only figures (the n×16 correction plane and the streamed
-/// statistics) plus the n×4 plane [`base_delta`] returns, which is built while
+/// statistics) plus the n×4 plane [`base_delta_in`] returns, which is built while
 /// the correction plane is still held.
 pub(crate) fn base_plan(
     dimensions: (u32, u32),
@@ -165,31 +117,9 @@ pub(crate) fn base_plan(
     ))
 }
 
-/// `B_r(Y) − Y` per pixel: the edge-aware luminance base at `radius`, less the
-/// luminance; 0 for a pixel with no visible neighbour. One call of
-/// `sampling_denoise::guided_bounded_in` with the chroma half off, of whose n×16
-/// plane only the luminance slot is kept.
-pub(crate) fn base_delta(
-    read: impl Fn(usize) -> [f32; 4],
-    dimensions: (u32, u32),
-    radius: u32,
-    epsilon_level: f64,
-    cap: u64,
-    job: JobContext<'_>,
-) -> Result<Vec<f32>, String> {
-    base_delta_in(
-        read,
-        dimensions,
-        radius,
-        epsilon_level,
-        cap,
-        &SampleRange::Unit,
-        job,
-    )
-}
-
-/// [`base_delta`] in `range`: the guided base is
-/// `sampling_denoise::guided_bounded_in`'s, unclamped at `Extended`.
+/// `B_r(Y) − Y` per pixel in `range`: the edge-aware luminance base at `radius`, less the
+/// luminance; 0 for a pixel with no visible neighbour. The guided filter with the chroma half off, of
+/// whose n×16 plane only the luminance slot is kept; unclamped at `Extended`.
 pub(crate) fn base_delta_in(
     read: impl Fn(usize) -> [f32; 4],
     dimensions: (u32, u32),
@@ -199,36 +129,123 @@ pub(crate) fn base_delta_in(
     range: &SampleRange,
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    let plane = guided_bounded_in(
-        dimensions.0,
-        dimensions.1,
-        sigma(radius),
+    let read = Read(read);
+    base_of(
+        &read,
+        dimensions,
+        radius,
         epsilon_level,
-        true,
-        false,
         cap,
         range,
-        read,
+        &Haze::NONE,
         job,
-    )?;
-    let mut out: Vec<f32> = reserved_vec(plane.len())?;
-    for (i, sample) in plane.iter().enumerate() {
-        job.every(i)?;
-        out.push(sample[0]);
-    }
+    )
+}
+
+/// The haze over a picture and how much of it goes: the airlight, or empty where nothing is dehazed,
+/// and the veil, empty where the amount reads none.
+struct Haze<'a> {
+    light: &'a [f64],
+    veiled: &'a [f32],
+    amount: f64,
+}
+
+impl Haze<'_> {
+    const NONE: Haze<'static> = Haze {
+        light: &[],
+        veiled: &[],
+        amount: 0.0,
+    };
+}
+
+/// What a guided pass works in at `radius`: its box sums' rings and its correction plane.
+#[allow(clippy::type_complexity)]
+fn working(
+    dimensions: (u32, u32),
+    radius: u32,
+    cap: u64,
+) -> Result<(Vec<f64>, Vec<[f32; 4]>), String> {
+    let (width, height) = dimensions;
+    plan_bounded(width, height, sigma(radius), true, false, cap)?;
+    let (w, h) = (width as usize, height as usize);
+    let mut rings = 0;
+    blood::presence_rings_len(w, h, radius, &mut rings);
+    Ok((zeros(rings, 0.0)?, zeros(w * h, [0.0; 4])?))
+}
+
+/// [`base_delta_in`] of `read`'s picture with `haze` taken off it.
+#[allow(clippy::too_many_arguments)]
+fn base_of(
+    read: &dyn Pixels,
+    dimensions: (u32, u32),
+    radius: u32,
+    epsilon_level: f64,
+    cap: u64,
+    range: &SampleRange,
+    haze: &Haze<'_>,
+    job: JobContext<'_>,
+) -> Result<Vec<f32>, String> {
+    let (mut rings, mut correction) = working(dimensions, radius, cap)?;
+    let mut out = zeros(correction.len(), 0.0)?;
+    let host = Hosted::new(read);
+    let answer = blood::presence_base(
+        dimensions.0 as usize,
+        dimensions.1 as usize,
+        radius,
+        epsilon_level,
+        &range.record(),
+        haze.light,
+        haze.veiled,
+        haze.amount,
+        &mut rings,
+        &mut correction,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(out)
 }
 
-/// Texture's luminance delta from the fine and mid base deltas of one pixel.
-pub(crate) fn texture(fine: f32, mid: f32, amount: f64) -> f64 {
-    amount / 100.0 * TEXTURE_GAIN * (f64::from(fine) - f64::from(mid))
+/// The airlight of the picture, or `None` where no pixel has alpha above 0.
+pub(crate) fn airlight(
+    read: &dyn Pixels,
+    n: usize,
+    job: JobContext<'_>,
+) -> Result<Option<[f64; 3]>, String> {
+    let (mut light, mut found) = ([0.0; 3], false);
+    let host = Hosted::new(read);
+    let answer =
+        blood::dehaze_airlight(n, &mut light, &mut found, host.context(), blood::host(&job));
+    host.settle(answer)?;
+    Ok(found.then_some(light))
 }
 
-/// Clarity's luminance delta from the mid and coarse base deltas of one pixel
-/// whose luminance is `luma`.
-pub(crate) fn clarity(mid: f32, coarse: f32, luma: f64, amount: f64) -> f64 {
-    let y = luma.clamp(0.0, 1.0);
-    amount / 100.0 * CLARITY_GAIN * 4.0 * y * (1.0 - y) * (f64::from(mid) - f64::from(coarse))
+/// The veil at `radius` under `light`, the estimate of one less the transmission, one value per pixel.
+pub(crate) fn veil(
+    read: &dyn Pixels,
+    dimensions: (u32, u32),
+    light: [f64; 3],
+    radius: u32,
+    cap: u64,
+    job: JobContext<'_>,
+) -> Result<Vec<f32>, String> {
+    let (mut rings, mut correction) = working(dimensions, radius, cap)?;
+    let mut out = zeros(correction.len(), 0.0)?;
+    let host = Hosted::new(read);
+    let answer = blood::dehaze_veil(
+        dimensions.0 as usize,
+        dimensions.1 as usize,
+        &light,
+        radius,
+        &mut rings,
+        &mut correction,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    Ok(out)
 }
 
 impl Presence {
@@ -237,18 +254,16 @@ impl Presence {
         self.texture == 0.0 && self.clarity == 0.0 && self.dehaze == 0.0
     }
 
-    /// The radius of each guided pass this setting runs, in run order: the
+    /// The radius of each guided pass this setting runs over a plane of `dimensions`, in run order: the
     /// veil (a positive Dehaze only; a negative one is pointwise), then the
     /// fine, mid and coarse bases. The mid base serves both bands and is run
-    /// once.
-    fn passes(&self, radii: PresenceRadii) -> [Option<u32>; 4] {
-        let (texture, clarity) = (self.texture != 0.0, self.clarity != 0.0);
-        [
-            (self.dehaze > 0.0).then_some(radii.haze),
-            texture.then_some(radii.fine),
-            (texture || clarity).then_some(radii.mid),
-            clarity.then_some(radii.coarse),
-        ]
+    /// once. The reference radii are scaled by the plane's longer side over
+    /// 2048, rounded, kept apart (so each band is a real difference on a small plane) and each at most
+    /// `RADIUS_LIMIT`.
+    fn passes(&self, dimensions: (u32, u32)) -> [Option<u32>; 4] {
+        let mut out = [0; 4];
+        blood::presence_passes(&[*self], dimensions.0, dimensions.1, &mut out);
+        out.map(|radius| (radius > 0).then_some(radius))
     }
 
     /// `(scratch, work)`, refused before any allocation when the work is above
@@ -261,11 +276,7 @@ impl Presence {
         let n = pixel_count(dimensions.0, dimensions.1)? as u64;
         let mut work = n.saturating_mul(WORK_PER_PIXEL);
         let (mut widest, mut kept) = (0_u64, 0_u64);
-        for radius in self
-            .passes(presence_radii(dimensions))
-            .into_iter()
-            .flatten()
-        {
+        for radius in self.passes(dimensions).into_iter().flatten() {
             let (scratch, pass) = base_plan(dimensions, radius, u64::MAX)?;
             work = work.saturating_add(pass);
             widest = widest.max(scratch);
@@ -299,19 +310,10 @@ impl Presence {
         self.plane_in(read, dimensions, cap, &SampleRange::Unit, job)
     }
 
-    /// [`Self::plane`] in `range`. At `Extended` the bases are
-    /// `base_delta_in`'s and the luminance delta is added by
-    /// `sampling_denoise::applied_in`, neither clamped to 0…1, and Dehaze is
-    /// `sampling_dehaze`'s rule D.
-    ///
-    /// Presence at 32 bits: Texture, Clarity and Dehaze run on the layer's
-    /// DISPLAY-ENCODED copy (`display_encoding`), where the base epsilon and
-    /// the bands are the 16-bit ones; Clarity's `4Y(1 − Y)` reads the encoded
-    /// luma clamped to 0…1, so a pixel whose luma is above white gets no
-    /// Clarity, and a value above white is never clamped to it. Dehaze's
-    /// airlight and veil read the copy through `unit_rgb` (RGB clamped to
-    /// 0…1) and its recovery holds a component above white as read
-    /// (`sampling_dehaze::dehaze_in`).
+    /// [`Self::plane`] in `range`. At `Extended` the bases are unclamped and so is the sum of the
+    /// luminance delta, and Dehaze is `blood/sampling_dehaze.blood`'s rule D.
+    /// `Presence.finish` in `blood/sampling_presence.blood` states what each control
+    /// reads of a float layer's display-encoded copy.
     pub(crate) fn plane_in(
         &self,
         read: impl Fn(usize) -> [f32; 4],
@@ -321,8 +323,9 @@ impl Presence {
         job: JobContext<'_>,
     ) -> Result<Vec<[f32; 4]>, String> {
         self.plan(dimensions, cap)?;
+        let read: &dyn Pixels = &Read(read);
         let n = pixel_count(dimensions.0, dimensions.1)?;
-        let [haze, fine, mid, coarse] = self.passes(presence_radii(dimensions));
+        let [haze, fine, mid, coarse] = self.passes(dimensions);
         let stages = [haze, fine, mid, coarse].iter().flatten().count() + 1;
         let mut stage = 0_usize;
         let mut share = || {
@@ -335,74 +338,53 @@ impl Presence {
         };
         let amount = self.dehaze;
         // No visible pixel has no airlight, and nothing to dehaze either.
-        // Rule D: the haze estimate reads RGB clamped to 0…1, which is the
-        // sample itself at `Unit`.
-        let clipped = |i: usize| unit_rgb(read(i));
         let light = if amount != 0.0 {
-            airlight(clipped, n, job.checkpoints_only())?
+            airlight(read, n, job.checkpoints_only())?
         } else {
             None
         };
         let veiled = match (light, haze) {
-            (Some(light), Some(radius)) => {
-                Some(veil(clipped, dimensions, light, radius, cap, share())?)
-            }
+            (Some(light), Some(radius)) => veil(read, dimensions, light, radius, cap, share())?,
             (None, Some(_)) => {
                 share();
-                None
+                Vec::new()
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        let hazed = |i: usize| match light {
-            Some(light) => dehaze_in(
-                read(i),
-                light,
-                veiled.as_ref().map_or(0.0, |v| v[i]),
-                amount,
-                range,
-            ),
-            None => read(i),
+        let haze = Haze {
+            light: light.as_ref().map_or(&[], |light| light),
+            veiled: &veiled,
+            amount,
         };
-        let mut base = |radius: Option<u32>| {
-            radius
-                .map(|r| {
-                    base_delta_in(
-                        hazed,
-                        dimensions,
-                        r,
-                        BASE_EPSILON_LEVEL,
-                        cap,
-                        range,
-                        share(),
-                    )
-                })
-                .transpose()
+        let mut base = |radius: Option<u32>| match radius {
+            Some(radius) => {
+                let part = share();
+                let level = BASE_EPSILON_LEVEL;
+                base_of(read, dimensions, radius, level, cap, range, &haze, part)
+            }
+            None => Ok(Vec::new()),
         };
         let fine = base(fine)?;
         let mid = base(mid)?;
         let coarse = base(coarse)?;
         let job = share();
-        let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
-        let mut out: Vec<[f32; 4]> = reserved_vec(n)?;
-        for row in 0..h {
-            for i in row * w..(row + 1) * w {
-                job.every(i)?;
-                let sample = hazed(i);
-                if sample[3] <= 0.0 || mid.is_none() {
-                    out.push(sample);
-                    continue;
-                }
-                let mut delta = 0.0_f64;
-                if let (Some(fine), Some(mid)) = (&fine, &mid) {
-                    delta += texture(fine[i], mid[i], self.texture);
-                }
-                if let (Some(mid), Some(coarse)) = (&mid, &coarse) {
-                    delta += clarity(mid[i], coarse[i], opponent(sample).0, self.clarity);
-                }
-                out.push(applied_in(sample, delta, 0.0, 0.0, range));
-            }
-            job.report((row + 1) as f64 / h as f64, 6)?;
-        }
+        let mut out = zeros(n, [0.0; 4])?;
+        let host = Hosted::new(read);
+        let answer = blood::presence_finish(
+            &[*self],
+            dimensions.0 as usize,
+            dimensions.1 as usize,
+            &range.record(),
+            haze.light,
+            haze.veiled,
+            &fine,
+            &mid,
+            &coarse,
+            &mut out,
+            host.context(),
+            blood::host(&job),
+        );
+        host.settle(answer)?;
         Ok(out)
     }
 }

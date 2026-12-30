@@ -1,6 +1,20 @@
-// Reduce Noise's guided filter; so far only how its correction is applied, ported from
-// `core/src/sampling_denoise.rs`, whose module doc has the opponent space and the filter.
+// Reduce Noise's guided filter over a Rec. 709 opponent decomposition, ported from
+// `core/src/sampling_denoise.rs`, whose module doc has the filter, what its cost depends on and why
+// the statistics are streamed. Its plan is there.
 namespace doctored.sampling_denoise
+
+/// The chroma window is this multiple of the luminance window: chroma noise is
+/// lower frequency than luminance noise and chroma detail is almost never real
+/// image content, so it wants a much wider estimate.
+const CHROMA_RADIUS_FACTOR: u64 = 4
+const CHROMA_RADIUS_LIMIT: u64 = 256
+/// The chroma regression's own epsilon, fixed rather than exposed: it only has
+/// to keep the slope finite where the luminance guide is flat.
+const CHROMA_GUIDE_EPSILON: f64 = (4.0 / 255.0) * (4.0 / 255.0)
+/// Without this a flat noisy patch, whose guide variance sits near the epsilon,
+/// can amplify luminance grain into chroma swings of half a unit. Four units of
+/// chroma per unit of luminance is already an extreme slope.
+const CHROMA_SLOPE_LIMIT: f64 = 4.0
 
 /// Rec. 709, the one copy in `blend.blood`. Deliberately NOT the 0.3/0.59/0.11
 /// set, which is the W3C non-separable blend weighting and is scoped to the
@@ -10,6 +24,26 @@ const WG: f64 = doctored.blend.LUMA_G.to_f64()
 const WB: f64 = doctored.blend.LUMA_B.to_f64()
 const KR: f64 = WR / WG
 const KB: f64 = WB / WG
+
+/// `(luminance radius, chroma radius)` in whole source pixels.
+fn radii(sigma: f64) -> (u64, u64) {
+    let luma = std.num.max((3.0 * sigma).ceil().to_u64(), 1)
+    (
+        luma,
+        std.num.min(std.u64.saturating_mul(luma, CHROMA_RADIUS_FACTOR), CHROMA_RADIUS_LIMIT),
+    )
+}
+
+/// The opponent decomposition: `(Y, U, V)` with `U = B - Y` and `V = R - Y`.
+/// The Rec. 709 normalizing divisors are deliberately omitted; nothing is
+/// stored in opponent form and the inverse stays a two-constant expression.
+pub fn opponent(sample: [f32; 4]) -> (f64, f64, f64) {
+    let r = sample[0].to_f64()
+    let g = sample[1].to_f64()
+    let b = sample[2].to_f64()
+    let y = WR * r + WG * g + WB * b
+    (y, b - y, r - y)
+}
 
 /// The inverse of the opponent transform, applied to a DELTA and added to the untouched RGB rather
 /// than round-tripped. `M^-1(M x)` returns `x` only to a few ulp, so mapping the
@@ -41,17 +75,344 @@ pub fn applied(
     ]
 }
 
-/// `applied` for `core/src/sampling_denoise.rs`; `delta` is `dy`, `du`, `dv`. Answers 1; a trap
-/// answers 0.
-@export("drb_denoise_applied")
-pub fn export_applied(
-    source: [f32],
-    delta: [f64],
-    range: [doctored.filter_kernels.SampleRange],
-    mut out: [f32],
-) -> i32 {
-    let p: [f32; 4] = [source[0], source[1], source[2], source[3]]
-    let q = applied(p, delta[0], delta[1], delta[2], range[0])
-    for c in 0..4 { out[c] = q[c] }
+/// Which halves run. A half that is off computes
+/// nothing at all: it is not a zero-weighted pass.
+@derive(Copy)
+pub struct Halves {
+    pub luma: bool
+    pub chroma: bool
+}
+
+/// Rows of the delay ring that holds stage A's summed alpha until the
+/// stage-B row that divides by it is written: stage-B row `b` is ready
+/// right after stage-A row `min(b + r, h − 1)`, at most `r` rows later.
+fn delay_rows(h: u64, r: u64) -> u64 { std.num.min(r + 1, h) }
+
+/// The numbers `guided` works in: a half's box rings, 5 (3 statistics, 2 regression sums) for
+/// luminance and 11 for chroma, and its delay ring. The halves run one after the other and share them.
+pub fn rings_len(w: u64, h: u64, sigma: f64, halves: Halves) -> u64 {
+    let (luma_radius, chroma_radius) = radii(sigma)
+    std.num.max(
+        if halves.luma { half_len(w, h, luma_radius, 5) } else { 0 },
+        if halves.chroma { half_len(w, h, chroma_radius, 11) } else { 0 },
+    )
+}
+
+fn half_len(w: u64, h: u64, r: u64, boxes: u64) -> u64 {
+    boxes * doctored.sampling_box.ring_len(w, h, r) + delay_rows(h, r) * w
+}
+
+/// The opponent correction plane `[dY, dU, dV, alpha]`, in `out`. An inactive half leaves
+/// its own slots at an exact zero.
+///
+/// Each active half is its own sequential pass over the rows (luminance, then
+/// chroma), so the peak is the larger half, not their sum. Inside a half the
+/// box sums are `BoxRows` rings: stage A streams the window statistics, each
+/// emitted stage-A row becomes one row of the local regression, which is
+/// pushed straight into stage B's rings, and each emitted stage-B row is
+/// written into `out`. The arithmetic is the whole-plane form's expression for
+/// expression, so the plane is bit-identical to it.
+/// The luminance half's smoothed model is
+/// `range.color`'s, clamped to 0…1 at 8 and 16 bits and kept when `extended` (a
+/// float layer's display-encoded copy, whose values above white are code
+/// above 1 the model must not pull down to white). `rings` holds `rings_len` numbers.
+pub fn guided(
+    w: u64,
+    h: u64,
+    sigma: f64,
+    luminance: f64,
+    halves: Halves,
+    range: doctored.filter_kernels.SampleRange,
+    mut rings: [f64],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let (luma_radius, chroma_radius) = radii(sigma)
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..h {
+        job.every_run(y * w, w)?
+        read(y * w, mut given)?
+        for x in 0..w { out[y * w + x] = [0.0, 0.0, 0.0, given[x][3]] }
+    }
+    let split: f64 = if halves.luma && halves.chroma { 0.5 } else if halves.luma { 1.0 } else { 0.0 }
+    if halves.luma {
+        let part = job.range(0.0, split)
+        luma_half(w, h, luma_radius, luminance, range, mut rings, mut out, part, read)?
+    }
+    if halves.chroma {
+        let part = job.range(split, 1.0)
+        chroma_half(w, h, chroma_radius, mut rings, mut out, part, read)?
+    }
+}
+
+/// The guide is always the INPUT luminance, recomputed in binary64 rather
+/// than read back from the f32 plane: the two halves are independent, so
+/// turning one on cannot move the other's result, and a f32 round trip of
+/// Y before the variance would reintroduce exactly the cancellation the
+/// binary64 statistics exist to avoid.
+fn guide(p: [f32; 4]) -> f64 {
+    let (y, _, _) = opponent(p)
+    y
+}
+
+/// U for channel 0, V for channel 1.
+fn component(p: [f32; 4], channel: u64) -> f64 {
+    let (_, u, v) = opponent(p)
+    if channel == 0 { u } else { v }
+}
+
+fn luma_half(
+    w: u64,
+    h: u64,
+    r: u64,
+    luminance: f64,
+    range: doctored.filter_kernels.SampleRange,
+    mut rings: [f64],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let ring = doctored.sampling_box.ring_len(w, h, r)
+    let s0 = doctored.sampling_box.BoxStream.over(w, h, r, 0)
+    let s1 = doctored.sampling_box.BoxStream.over(w, h, r, ring)
+    let s2 = doctored.sampling_box.BoxStream.over(w, h, r, 2 * ring)
+    let slope_bar = doctored.sampling_box.BoxStream.over(w, h, r, 3 * ring)
+    let offset_bar = doctored.sampling_box.BoxStream.over(w, h, r, 4 * ring)
+    let weights = 5 * ring
+    let delay = delay_rows(h, r)
+    let slope: Vec<f64> = Vec.filled(w, 0.0)
+    let offset: Vec<f64> = Vec.filled(w, 0.0)
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let line: Vec<f64> = Vec.filled(w, 0.0)
+    let epsilon = luminance * luminance
+    let regressed: u64 = 0
+    let written: u64 = 0
+    for y in 0..h {
+        read(y * w, mut given)?
+        for x in 0..w { line[x] = given[x][3].to_f64() }
+        s0.push(line, mut rings, job)?
+        for x in 0..w { line[x] = given[x][3].to_f64() * guide(given[x]) }
+        s1.push(line, mut rings, job)?
+        for x in 0..w {
+            let value = guide(given[x])
+            line[x] = given[x][3].to_f64() * value * value
+        }
+        s2.push(line, mut rings, job)?
+        while s0.ready() {
+            let at = weights + (regressed % delay) * w
+            s0.emit(rings, job)?
+            for x in 0..w { rings[at + x] = s0.column[x] }
+            s1.emit(rings, job)?
+            s2.emit(rings, job)?
+            for x in 0..w {
+                job.every(x)?
+                let weight = rings[at + x]
+                if weight <= 0.0 {
+                    slope[x] = 1.0
+                    offset[x] = 0.0
+                    continue
+                }
+                let mean = s1.column[x] / weight
+                let variance = doctored.float.max64(s2.column[x] / weight - mean * mean, 0.0)
+                // Zero variance means the window has no detail to keep,
+                // so the model is the mean alone. The branch is not an
+                // optimization: a `luminance` small enough to square to
+                // zero is admissible in [0,0.25], and on a flat window
+                // that would make this 0/0 — one NaN then poisons the
+                // running box accumulator for the rest of its row and
+                // every row below it, and an in-range parameter would make
+                // the document unrenderable rather than merely unfiltered.
+                let a: f64 = if variance > 0.0 { variance / (variance + epsilon) } else { 0.0 }
+                slope[x] = a
+                offset[x] = mean * (1.0 - a)
+            }
+            read(regressed * w, mut given)?
+            for x in 0..w { line[x] = given[x][3].to_f64() * slope[x] }
+            slope_bar.push(line, mut rings, job)?
+            for x in 0..w { line[x] = given[x][3].to_f64() * offset[x] }
+            offset_bar.push(line, mut rings, job)?
+            regressed += 1
+            while slope_bar.ready() {
+                slope_bar.emit(rings, job)?
+                offset_bar.emit(rings, job)?
+                let held = weights + (written % delay) * w
+                read(written * w, mut given)?
+                for x in 0..w {
+                    job.every(x)?
+                    let weight = rings[held + x]
+                    if weight <= 0.0 { continue }
+                    let value = guide(given[x])
+                    let smoothed = range.color(
+                        (slope_bar.column[x] * value + offset_bar.column[x]) / weight,
+                    )
+                    out[written * w + x][0] = (smoothed - value).to_f32()
+                }
+                written += 1
+                job.report(written.to_f64() / h.to_f64(), 6)?
+            }
+        }
+    }
+}
+
+/// A box sum of each chroma channel, U and V.
+struct Pair {
+    u: doctored.sampling_box.BoxStream
+    v: doctored.sampling_box.BoxStream
+}
+
+fn Pair.over(w: u64, h: u64, r: u64, start: u64) -> Pair {
+    let ring = doctored.sampling_box.ring_len(w, h, r)
+    Pair {
+        u: doctored.sampling_box.BoxStream.over(w, h, r, start),
+        v: doctored.sampling_box.BoxStream.over(w, h, r, start + ring),
+    }
+}
+
+fn Pair.push(
+    mut pair: Pair,
+    k: u64,
+    line: [f64],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if k == 0 { pair.u.push(line, mut rings, job)? } else { pair.v.push(line, mut rings, job)? }
+}
+
+fn Pair.emit(mut pair: Pair, k: u64, rings: [f64], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    if k == 0 { pair.u.emit(rings, job)? } else { pair.v.emit(rings, job)? }
+}
+
+fn Pair.value(pair: Pair, k: u64, x: u64) -> f64 {
+    if k == 0 { pair.u.column[x] } else { pair.v.column[x] }
+}
+
+fn chroma_half(
+    w: u64,
+    h: u64,
+    r: u64,
+    mut rings: [f64],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let ring = doctored.sampling_box.ring_len(w, h, r)
+    let c0 = doctored.sampling_box.BoxStream.over(w, h, r, 0)
+    let cy = doctored.sampling_box.BoxStream.over(w, h, r, ring)
+    let cyy = doctored.sampling_box.BoxStream.over(w, h, r, 2 * ring)
+    // Per channel (U, V): the alpha-weighted component and its product
+    // with the guide.
+    let sc = Pair.over(w, h, r, 3 * ring)
+    let syc = Pair.over(w, h, r, 5 * ring)
+    let slope_bar = Pair.over(w, h, r, 7 * ring)
+    let offset_bar = Pair.over(w, h, r, 9 * ring)
+    let weights = 11 * ring
+    let delay = delay_rows(h, r)
+    let mean: Vec<f64> = Vec.filled(w, 0.0)
+    let variance: Vec<f64> = Vec.filled(w, 0.0)
+    // Channel k's row is at `k * w`.
+    let slope: Vec<f64> = Vec.filled(2 * w, 0.0)
+    let offset: Vec<f64> = Vec.filled(2 * w, 0.0)
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let line: Vec<f64> = Vec.filled(w, 0.0)
+    let regressed: u64 = 0
+    let written: u64 = 0
+    for y in 0..h {
+        read(y * w, mut given)?
+        for x in 0..w { line[x] = given[x][3].to_f64() }
+        c0.push(line, mut rings, job)?
+        for x in 0..w { line[x] = given[x][3].to_f64() * guide(given[x]) }
+        cy.push(line, mut rings, job)?
+        for x in 0..w {
+            let value = guide(given[x])
+            line[x] = given[x][3].to_f64() * value * value
+        }
+        cyy.push(line, mut rings, job)?
+        for k in 0..2 {
+            for x in 0..w { line[x] = given[x][3].to_f64() * component(given[x], k) }
+            sc.push(k, line, mut rings, job)?
+            for x in 0..w {
+                line[x] = given[x][3].to_f64() * guide(given[x]) * component(given[x], k)
+            }
+            syc.push(k, line, mut rings, job)?
+        }
+        while c0.ready() {
+            let at = weights + (regressed % delay) * w
+            c0.emit(rings, job)?
+            for x in 0..w { rings[at + x] = c0.column[x] }
+            cy.emit(rings, job)?
+            cyy.emit(rings, job)?
+            for x in 0..w {
+                job.every(x)?
+                let weight = rings[at + x]
+                let m: f64 = if weight > 0.0 { cy.column[x] / weight } else { 0.0 }
+                variance[x] = if weight > 0.0 {
+                    doctored.float.max64(cyy.column[x] / weight - m * m, 0.0)
+                } else {
+                    0.0
+                }
+                mean[x] = m
+            }
+            for k in 0..2 {
+                sc.emit(k, rings, job)?
+                syc.emit(k, rings, job)?
+                for x in 0..w {
+                    job.every(x)?
+                    let weight = rings[at + x]
+                    if weight <= 0.0 {
+                        slope[k * w + x] = 0.0
+                        offset[k * w + x] = 0.0
+                        continue
+                    }
+                    let component_mean = sc.value(k, x) / weight
+                    let covariance = syc.value(k, x) / weight - mean[x] * component_mean
+                    let a = std.f64.clamp(
+                        covariance / (variance[x] + CHROMA_GUIDE_EPSILON),
+                        -CHROMA_SLOPE_LIMIT,
+                        CHROMA_SLOPE_LIMIT,
+                    )
+                    slope[k * w + x] = a
+                    offset[k * w + x] = component_mean - a * mean[x]
+                }
+            }
+            read(regressed * w, mut given)?
+            for k in 0..2 {
+                for x in 0..w { line[x] = given[x][3].to_f64() * slope[k * w + x] }
+                slope_bar.push(k, line, mut rings, job)?
+                for x in 0..w { line[x] = given[x][3].to_f64() * offset[k * w + x] }
+                offset_bar.push(k, line, mut rings, job)?
+            }
+            regressed += 1
+            while slope_bar.u.ready() {
+                let held = weights + (written % delay) * w
+                read(written * w, mut given)?
+                for k in 0..2 {
+                    slope_bar.emit(k, rings, job)?
+                    offset_bar.emit(k, rings, job)?
+                    for x in 0..w {
+                        job.every(x)?
+                        let weight = rings[held + x]
+                        if weight <= 0.0 { continue }
+                        let smoothed = (slope_bar.value(k, x) * guide(given[x])
+                            + offset_bar.value(k, x))
+                            / weight
+                        out[written * w + x][k + 1] = (smoothed - component(given[x], k)).to_f32()
+                    }
+                }
+                written += 1
+                job.report(written.to_f64() / h.to_f64(), 6)?
+            }
+        }
+    }
+}
+
+/// `radii`, for the plan in `core/src/sampling_denoise.rs`. Answers 1; a trap answers 0.
+@export("drb_denoise_radii")
+pub fn export_radii(sigma: f64, mut luma: u64, mut chroma: u64) -> i32 {
+    let (l, c) = radii(sigma)
+    luma = l
+    chroma = c
     1
 }

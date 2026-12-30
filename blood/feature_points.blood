@@ -158,7 +158,7 @@ fn blur(values: [f32], width: u64, height: u64, sigma: f64) -> Vec<f32>
     needs { doctored.libm.Libm }
 {
     let taps: Vec<f32> = []
-    for t in doctored.sampling_gaussian.taps(sigma) { taps.push(t.to_f32()) }
+    for t in doctored.sampling_gaussian.taps(sigma, false) { taps.push(t.to_f32()) }
     let half = (taps.len() / 2).to_i64()
     let across = Vec.filled<f32>(values.len(), 0.0)
     for y in 0..height {

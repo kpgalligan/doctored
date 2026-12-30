@@ -1,5 +1,6 @@
-// The FIR Gaussian and its taps, ported from `core/src/sampling_gaussian.rs`, whose module doc has the
-// filters that read them, and which decides between this and `sampling_gaussian_fast`.
+// The photographic filters' Gaussian: the FIR and its taps, and the choice between it and
+// `sampling_gaussian_fast`, ported from `core/src/sampling_gaussian.rs`, whose module doc has the
+// filters that read them.
 namespace doctored.sampling_gaussian
 
 /// The share of the sampled Gaussian's weight a float layer's FIR may drop,
@@ -10,6 +11,80 @@ namespace doctored.sampling_gaussian
 /// depths' FIR, drops 2.7e-3 of the weight: invisible under a 0…1 clamp, and 135 times
 /// that surround here.
 const EXTENDED_TAIL: f64 = 1e-7
+
+/// This family's switch to `sampling_gaussian_fast`: equal to the legacy
+/// family's (`sampling_gaussian_fast::LEGACY_FAST_SIGMA`) on purpose, so one σ decides for every
+/// Gaussian in the app. The live clause passed from here up against an untruncated Gaussian (the Rust
+/// module's doc); below it the FIR is kept bit-identical.
+const LIVE_FAST_SIGMA: f64 = 4.0
+
+/// Whether σ runs `sampling_gaussian_fast` in `range`: from
+/// `LIVE_FAST_SIGMA` up at 8 and 16 bits, never in a 32-bit float
+/// layer (`extended`), which runs the FIR at every σ.
+///
+/// Why float does not take the recursive kernel: its error is a fraction of
+/// the BRIGHTEST sample it reads, not of the local value. At 8 and 16 bits
+/// that is at most 1/255 of white, the bound the live clause held it to. A
+/// float layer has no white: beside a highlight of 5000 the same fraction is
+/// larger than a 0.1 surround. It was measured before the choice
+/// (2026-10-12, `tests/float_filters_highlight.rs`, the recursive kernel with
+/// its final clamp widened to the range of the samples it read): on a 0.1
+/// background, against the sampled Gaussian out to ±ceil(8σ), the bound being
+/// 2 % of the reference at every pixel,
+///
+/// | σ | one 5000 pixel | a 5000 disc of radius 6 |
+/// |---|---|---|
+/// | 8 | 1.42 % | 34.7 % |
+/// | 32 | 0.09 % | 7.7 % |
+/// | 64 | 0.06 % | 0.15 % |
+///
+/// (σ 64 is the largest the filter takes). It missed at σ 8 and 32, so float
+/// runs the FIR, whose worst error on the same fixture is the dropped tail:
+/// the test holds it to the same 2 % and prints what it measures.
+fn runs_fast(sigma: f64, range: doctored.filter_kernels.SampleRange) -> bool {
+    sigma >= LIVE_FAST_SIGMA && !range.is_extended()
+}
+
+/// Rows of the plane `blur` works in besides its output: the FIR's ring of horizontal rows, or the fast
+/// arm's window. A σ of 0 is a copy.
+pub fn working_rows(h: u64, sigma: f64, range: doctored.filter_kernels.SampleRange) -> u64
+    needs { doctored.libm.Libm }
+{
+    if sigma == 0.0 { return 0 }
+    if runs_fast(sigma, range) {
+        let window = doctored.sampling_gaussian_fast.BAND_ROWS
+            + 2 * doctored.sampling_gaussian_fast.halo(sigma)
+        return std.num.min(window, h)
+    }
+    std.num.min((2 * half_width(sigma, range.is_extended()) + 1).to_u64(), h)
+}
+
+/// Rows `r0..r1` (`r0` a multiple of the fast arm's `BAND_ROWS`) of the premultiplied Gaussian of the
+/// `w` × `h` plane `read` gives (premultiplied f32,
+/// unit-scale at 8 and 16 bits, row-major index), each range bit for bit the same rows of the whole.
+/// Progress is reported 0..1 over its own rows. `range` chooses between the two filters (`runs_fast`)
+/// and sets the FIR's reach (`half_width`). `working` holds `working_rows` rows.
+pub fn blur(
+    w: u64,
+    h: u64,
+    r0: u64,
+    r1: u64,
+    sigma: f64,
+    range: doctored.filter_kernels.SampleRange,
+    mut working: [[f32; 4]],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    if sigma == 0.0 {
+        copy_band(w, r0, r1, mut out, job, read)?
+    } else if runs_fast(sigma, range) {
+        doctored.sampling_gaussian_fast.band(w, h, sigma, r0, r1, mut working, mut out, job, read)?
+    } else {
+        let weights = taps(sigma, range.is_extended())
+        fir_band(w, h, r0, r1, weights, mut working, mut out, job, read)?
+    }
+}
 
 fn weight(k: i64, sigma: f64) -> f64 needs { doctored.libm.Libm } {
     let v = k.to_f64() / sigma
@@ -46,9 +121,9 @@ fn taps_of(sigma: f64, half: i64, mut weights: [f64]) needs { doctored.libm.Libm
     for i in 0..weights.len() { weights[i] /= sum }
 }
 
-/// The normalized taps of a Gaussian of `sigma` at its own `ceil(3σ)`: Rust's `gaussian_taps`.
-pub fn taps(sigma: f64) -> Vec<f64> needs { doctored.libm.Libm } {
-    let half = half_width(sigma, false)
+/// The normalized taps of a Gaussian of `sigma` at its own half-width: Rust's `gaussian_taps_in`.
+pub fn taps(sigma: f64, extended: bool) -> Vec<f64> needs { doctored.libm.Libm } {
+    let half = half_width(sigma, extended)
     let weights = Vec.filled<f64>((2 * half + 1).to_u64(), 0.0)
     taps_of(sigma, half, mut weights)
     weights
@@ -157,35 +232,48 @@ pub fn export_taps(sigma: f64, half: i64, mut weights: [f64]) -> i32
     1
 }
 
-/// `frame` is the plane's width and height and the band's two rows. No `weights` is σ 0.
+@export("drb_gaussian_runs_fast")
+pub fn export_runs_fast(sigma: f64, range: [doctored.filter_kernels.SampleRange], mut out: bool) -> i32 {
+    out = runs_fast(sigma, range[0])
+    1
+}
+
+@export("drb_gaussian_working_rows")
+pub fn export_working_rows(
+    h: u64,
+    sigma: f64,
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = working_rows(h, sigma, range[0])
+    1
+}
+
+/// `frame` is the plane's width and height and the band's two rows.
 @export("drb_gaussian_band")
 pub fn export_band(
     frame: [u64],
-    weights: [f64],
-    mut ring: [[f32; 4]],
+    sigma: f64,
+    range: [doctored.filter_kernels.SampleRange],
+    mut working: [[f32; 4]],
     mut out: [[f32; 4]],
     context: u64,
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
     let host = doctored.job.JobContext { host: job }
     try {
-        if weights.len() == 0 {
-            copy_band(frame[0], frame[2], frame[3], mut out, host, { start, mut row =>
-                doctored.source.pixels(context, start, mut row)?
-            })?
-        } else {
-            fir_band(
-                frame[0],
-                frame[1],
-                frame[2],
-                frame[3],
-                weights,
-                mut ring,
-                mut out,
-                host,
-                { start, mut row => doctored.source.pixels(context, start, mut row)? },
-            )?
-        }
+        blur(
+            frame[0],
+            frame[1],
+            frame[2],
+            frame[3],
+            sigma,
+            range[0],
+            mut working,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+        )?
         1
     } catch { doctored.job.Cancelled { .. } => 2 }
 }

@@ -1,0 +1,122 @@
+// Interpolation of one Lensfun lens's calibration rows, ported from `core/src/lens_interp.rs`, whose module
+// doc states the rules.
+namespace doctored.lens_interp
+
+/// The most terms a row has.
+const TERMS: u64 = 6
+
+/// Where distortion or TCA at a focal length comes from: row `lower` as it is, or with `mixed` its terms
+/// moved `t` of the way to row `upper`'s.
+@repr(C) @derive(Copy)
+pub struct Between {
+    lower: u64
+    upper: u64
+    t: f64
+    mixed: u64
+}
+
+fn only(row: u64) -> Between { Between { lower: row, upper: row, t: 0.0, mixed: 0 } }
+
+/// Distortion or TCA at `focal` (module doc): linear between the bracketing
+/// rows of one model, else the nearer row; the nearest end outside the range. `None` without rows.
+fn between(focals: [f64], models: [u32], focal: f64) -> Option<Between> {
+    let lower: Option<u64> = .None
+    for i in 0..focals.len() { if focals[i] <= focal { lower = .Some(i) } }
+    let upper: Option<u64> = .None
+    for i in 0..focals.len() { if upper.is_none() && focals[i] >= focal { upper = .Some(i) } }
+    let .Some(lo) = lower else {
+        let .Some(end) = upper else { return .None }
+        return .Some(only(end))
+    }
+    let .Some(hi) = upper else { return .Some(only(lo)) }
+    if focals[lo] == focals[hi] { return .Some(only(lo)) }
+    if models[lo] == models[hi] {
+        let t = (focal - focals[lo]) / (focals[hi] - focals[lo])
+        return .Some(Between { lower: lo, upper: hi, t, mixed: 1 })
+    }
+    .Some(only(if focal - focals[lo] <= focals[hi] - focal { lo } else { hi }))
+}
+
+/// `pa` at focal length `f`, one of `rows`' own, f-number `n` and distance `d`: an inverse-distance
+/// weighting of its rows over `(1/N, 1/d)`.
+fn pa_row(rows: [[f64; 6]], f: f64, n: f64, d: f64) -> [f64; 3] {
+    let target: [f64; 2] = [1.0 / n, 1.0 / d]
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    let weights: f64 = 0.0
+    for r in rows {
+        if !(r[0] == f) { continue }
+        let dx = 1.0 / r[1] - target[0]
+        let dy = 1.0 / r[2] - target[1]
+        let distance2 = dx * dx + dy * dy
+        if distance2 == 0.0 { return [r[3], r[4], r[5]] }
+        let w = 1.0 / distance2
+        weights += w
+        for c in 0..3 { sum[c] += w * r[3 + c] }
+    }
+    [sum[0] / weights, sum[1] / weights, sum[2] / weights]
+}
+
+/// `pa` at `focal`, f-number `n` and distance `d` (module doc).
+fn pa_at(rows: [[f64; 6]], focal: f64, n: f64, d: f64) -> Option<[f64; 3]> {
+    let focals: Vec<f64> = Vec.with_capacity(rows.len())
+    for r in rows { focals.push(r[0]) }
+    focals.sort_by { a, b =>
+        doctored.float.total_order64(a).cmp(doctored.float.total_order64(b))
+    }
+    let lower: Option<f64> = .None
+    for f in focals { if f <= focal { lower = .Some(f) } }
+    let upper: Option<f64> = .None
+    for f in focals { if upper.is_none() && f >= focal { upper = .Some(f) } }
+    let .Some(lo) = lower else {
+        let .Some(end) = upper else { return .None }
+        return .Some(pa_row(rows, end, n, d))
+    }
+    let .Some(hi) = upper else { return .Some(pa_row(rows, lo, n, d)) }
+    if lo == hi { return .Some(pa_row(rows, lo, n, d)) }
+    let a = pa_row(rows, lo, n, d)
+    let b = pa_row(rows, hi, n, d)
+    let t = (focal - lo) / (hi - lo)
+    .Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lens_interp.rs`. Each answers 1; a trap answers 0. `found` says whether the output
+// before it was written.
+
+/// `terms` holds `TERMS` numbers for each row, and `out` gets a mixed row's.
+@export("drb_lens_rows_at")
+pub fn export_rows_at(
+    focals: [f64],
+    models: [u32],
+    terms: [[f64; 6]],
+    focal: f64,
+    mut row: Between,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    let made = between(focals, models, focal)
+    found = made.is_some()
+    if made is .Some(b) {
+        row = b
+        for k in 0..TERMS {
+            let from = terms[b.lower][k]
+            out[k] = from + (terms[b.upper][k] - from) * b.t
+        }
+    }
+    1
+}
+
+@export("drb_lens_pa_at")
+pub fn export_pa_at(
+    rows: [[f64; 6]],
+    focal: f64,
+    n: f64,
+    d: f64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    let made = pa_at(rows, focal, n, d)
+    found = made.is_some()
+    if made is .Some(k) { for c in 0..3 { out[c] = k[c] } }
+    1
+}

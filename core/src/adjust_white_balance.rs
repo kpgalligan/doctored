@@ -94,11 +94,15 @@ const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.
 
 /// A parsed `white_balance` op: the derived 3x3 on LINEAR sRGB.
 #[derive(Clone)]
+#[repr(C)]
 pub struct WhiteBalance {
     matrix: [[f32; 3]; 3],
 }
 
 impl WhiteBalance {
+    /// The op that changes nothing.
+    pub(crate) const IDENTITY: WhiteBalance = WhiteBalance { matrix: IDENTITY };
+
     /// Parses the `white_balance` params per the schema row in `adjust`.
     pub(crate) fn parse(params: &Map<String, Value>) -> Option<WhiteBalance> {
         let temperature = num_in(params, "temperature", 1667.0..=25000.0, 6504.0)?;

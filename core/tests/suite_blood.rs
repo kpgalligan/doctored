@@ -3,6 +3,30 @@
 #![allow(clippy::duplicate_mod)]
 
 #[allow(dead_code)]
+#[path = "common/adjust_bw8_oracle.rs"]
+mod adjust_bw8_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_color_oracle.rs"]
+mod adjust_color_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_guide_oracle.rs"]
+mod adjust_guide_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_levels_oracle.rs"]
+mod adjust_levels_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_math_oracle.rs"]
+mod adjust_math_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_mix_oracle.rs"]
+mod adjust_mix_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_tone_oracle.rs"]
+mod adjust_tone_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_white_balance_oracle.rs"]
+mod adjust_white_balance_oracle;
+#[allow(dead_code)]
 #[path = "common/blend_float_oracle.rs"]
 mod blend_float_oracle;
 #[allow(dead_code)]
@@ -11,6 +35,9 @@ mod blend_oracle;
 #[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
+#[allow(dead_code)]
+#[path = "common/filter_neighborhood_oracle.rs"]
+mod filter_neighborhood_oracle;
 #[allow(dead_code)]
 #[path = "common/gaussian_blur_filter_oracle.rs"]
 mod gaussian_blur_filter_oracle;
@@ -27,6 +54,18 @@ mod kernel_parity;
 #[path = "common/layer_detail_oracle.rs"]
 mod layer_detail_oracle;
 #[allow(dead_code)]
+#[path = "common/lens_db_oracle.rs"]
+mod lens_db_oracle;
+#[allow(dead_code)]
+#[path = "common/lens_interp_oracle.rs"]
+mod lens_interp_oracle;
+#[allow(dead_code)]
+#[path = "common/lens_model_oracle.rs"]
+mod lens_model_oracle;
+#[allow(dead_code)]
+#[path = "common/local_detail_oracle.rs"]
+mod local_detail_oracle;
+#[allow(dead_code)]
 #[path = "common/plane_blur_oracle.rs"]
 mod plane_blur_oracle;
 #[allow(dead_code)]
@@ -39,11 +78,26 @@ mod plane_swatch_oracle;
 #[path = "common/random_bits.rs"]
 mod random_bits;
 #[allow(dead_code)]
+#[path = "common/raw_local_range_oracle.rs"]
+mod raw_local_range_oracle;
+#[allow(dead_code)]
+#[path = "common/raw_local_tone_oracle.rs"]
+mod raw_local_tone_oracle;
+#[allow(dead_code)]
 #[path = "common/rng_oracle.rs"]
 mod rng_oracle;
 #[allow(dead_code)]
 #[path = "common/sampling_box_oracle.rs"]
 mod sampling_box_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_dehaze_oracle.rs"]
+mod sampling_dehaze_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_denoise_oracle.rs"]
+mod sampling_denoise_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_develop_filter_oracle.rs"]
+mod sampling_develop_filter_oracle;
 #[allow(dead_code)]
 #[path = "common/sampling_disc_oracle.rs"]
 mod sampling_disc_oracle;
@@ -57,6 +111,9 @@ mod sampling_gaussian_oracle;
 #[path = "common/sampling_gaussian_replaced_oracle.rs"]
 mod sampling_gaussian_replaced_oracle;
 #[allow(dead_code)]
+#[path = "common/sampling_lens_oracle.rs"]
+mod sampling_lens_oracle;
+#[allow(dead_code)]
 #[path = "common/sampling_linear_oracle.rs"]
 mod sampling_linear_oracle;
 #[allow(dead_code)]
@@ -69,18 +126,34 @@ mod sampling_offset_oracle;
 #[path = "common/sampling_oracle.rs"]
 mod sampling_oracle;
 #[allow(dead_code)]
+#[path = "common/sampling_presence_oracle.rs"]
+mod sampling_presence_oracle;
+#[allow(dead_code)]
 #[path = "common/sampling_radial_oracle.rs"]
 mod sampling_radial_oracle;
 #[allow(dead_code)]
 #[path = "common/sampling_rank_oracle.rs"]
 mod sampling_rank_oracle;
 #[allow(dead_code)]
+#[path = "common/sampling_smart_sharpen_oracle.rs"]
+mod sampling_smart_sharpen_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_surface_oracle.rs"]
+mod sampling_surface_oracle;
+#[allow(dead_code)]
 #[path = "common/sampling_walk_oracle.rs"]
 mod sampling_walk_oracle;
 #[allow(dead_code)]
 #[path = "common/thumbnail_reduce_oracle.rs"]
 mod thumbnail_reduce_oracle;
+#[allow(dead_code)]
+#[path = "common/vibrance_law_oracle.rs"]
+mod vibrance_law_oracle;
 
+#[path = "blood_detail.rs"]
+mod blood_detail;
+#[path = "blood_develop.rs"]
+mod blood_develop;
 #[path = "blood_gaussian.rs"]
 mod blood_gaussian;
 #[path = "blood_sampling.rs"]

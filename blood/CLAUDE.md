@@ -32,6 +32,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   panic comes back as it was. Rust's threads stay Rust's: a kernel takes one band or tile.
 - **Buffers of a whole plane, a ring or a window are lent** where Rust had a message for a failed allocation;
   a kernel allocates its own rows, and what Rust took with `vec!`.
+- **A filter of several stages keeps its order in Rust**, with its plan: each stage is an export that borrows
+  its working memory for itself, so nothing is held longer than the plan charges. What a stage reads (a
+  dehazed picture, a denoised base) is a Blood function over the reader (`hazed_run`, `base_run`); a Rust
+  closure handed to a kernel only fetches pixels. Several box sums share one lent buffer
+  (`sampling_box.BoxStream`).
 - **Generic samples**: a function over stored samples is generic over a trait of plain conversions
   (`sampling.Unorm`: u8, u16; `gaussian_plane.Scalar`: u8, f32), a pixel is a slice of its planes
   with alpha last, and an f32 layer has an `extended` twin. An export names its type (`_u8`). Traits
@@ -46,6 +51,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   starts from −0.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust
   calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`,
+  `4f64.powf(y)` into `exp2(2y)`,
   and `sin_cos`, or a `sin` beside a `cos` of the same value, into one call (`Libm.sin_cos`) whose
   sine is not always `sin`'s.
 - **A function as an argument crosses as a code** Blood looks up (`blend_exports.blood`'s `kind_from`),
@@ -64,6 +70,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   and an f16 constant is written as raw bits. A comparison that can meet a signaling NaN is not
   joined to another with `||` (issue 1770). The smaller or larger of two floats is
   `doctored.float.min32` and its siblings, never `std`'s.
+- **A `mut` slice parameter handed whole to a closure is only readable after it.** Take its length, hand on
+  `mut row[0..n]`, then go on writing. A trait has no supertraits: a bound names each.
 - **Port, do not rewrite.** A module keeps the Rust's structure, names, order of operations and
   comments wherever Blood can express them; only what the language lacks (`dyn`, stored closures,
   type aliases) changes shape. There is no speed limit on this branch: a slower port is noted in the

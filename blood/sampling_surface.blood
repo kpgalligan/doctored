@@ -1,0 +1,227 @@
+// Surface Blur, ported from `core/src/sampling_surface.rs`, whose module doc has the tent, the column
+// histograms, why each bin stands at its own mean and why no bin is skipped. Its plans are there.
+namespace doctored.sampling_surface
+
+/// One u16 code from a straight [0,1] component.
+fn code(value: f32) -> u64 { code_of(value.to_f64()) }
+
+/// One u16 code from a [0,1] value already in binary64.
+fn code_of(value: f64) -> u64 { (std.f64.clamp(value, 0.0, 1.0) * 65535.0).round().to_u64() }
+
+/// The colour values the histogram's 65 536 codes span: `lo + span·k/65535`.
+/// At 8 and 16 bits `lo` 0 and `span` 1, where every map below is the
+/// expression it replaces bit for bit (`v − 0` and `v / 1` are `v`, `0 + 1·q`
+/// is `q`).
+@derive(Copy)
+struct Headroom {
+    lo: f64
+    span: f64
+}
+
+/// `range`'s headroom: 0…1 at 8 and 16 bits; in an `extended` range
+/// `[min(0, lowest visible), max(1, highest visible)]` over all three
+/// channels.
+fn Headroom.of(range: doctored.filter_kernels.SampleRange) -> Headroom {
+    if !range.is_extended() { return Headroom { lo: 0.0, span: 1.0 } }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for c in 0..3 {
+        lo = doctored.float.min64(lo, range.visible.min[c].to_f64())
+        hi = doctored.float.max64(hi, range.visible.max[c].to_f64())
+    }
+    Headroom { lo, span: hi - lo }
+}
+
+/// A colour component as its code in the histogram.
+fn Headroom.code(room: Headroom, value: f32) -> u64 { code_of((value.to_f64() - room.lo) / room.span) }
+
+/// Rows `r0..r1` of the plane `[r, g, b, source alpha]` over a histogram spanning `range`, row-major in
+/// `out`. The band seeds its column histograms at `r0`
+/// from the clamped rows `r0 − r ..= r0 + r`, which hold the
+/// same exact integer sums the whole-plane slide reaches there, so every
+/// output is identical whatever the band. Progress is band-local:
+/// `(channel·len + (y − r0) + 1) / (3·len)`.
+/// A pixel whose window holds no weight — only possible when its own alpha
+/// is zero — keeps its own colour.
+///
+/// Surface Blur at 32 bits: the float route
+/// runs it on the layer's DISPLAY-ENCODED copy (`display_encoding`), where a
+/// threshold in 8-bit levels means what it means at 16 bits. The kernel is a
+/// 65 536-code histogram, so the encoded copy is mapped affinely into it:
+/// `lo = min(0, lowest visible code)`, `hi = max(1, highest visible code)`
+/// over all channels, the tent's reach divided by `hi − lo` so it spans the
+/// same encoded distance, and the output mapped back. The tent is linear in
+/// the code, so the map is exact for it; only the bins widen, to `hi − lo`
+/// levels each. This is the one place a float filter reads the layer's
+/// headroom, because only this kernel quantizes to a fixed code range. An
+/// SDR layer has `lo` 0 and `hi` 1: the 16-bit arithmetic.
+///
+/// `column_alpha` and `column_value` are 256 bins for each column.
+pub fn surface_rows(
+    w: u64,
+    h: u64,
+    radius: u32,
+    threshold: f64,
+    r0: u64,
+    r1: u64,
+    range: doctored.filter_kernels.SampleRange,
+    mut column_alpha: [u32],
+    mut column_value: [u32],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let headroom = Headroom.of(range)
+    let len = r1 - r0
+    let r = radius.to_i64()
+    let first = r0.to_i64()
+    let last = h.to_i64() - 1
+    for y in r0..r1 {
+        job.every_run(y * w, w)?
+        read(y * w, mut out[(y - r0) * w..(y - r0 + 1) * w])?
+    }
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    // The tent's reach in u16 codes: 2.5·T levels of 257 codes each, over
+    // a histogram spanning `headroom.span` (1 at 8 and 16 bits).
+    let reach = 2.5 * threshold * 257.0 / headroom.span
+    for channel in 0..3 {
+        for v in mut column_alpha { v = 0 }
+        for v in mut column_value { v = 0 }
+        job.every_run(0, w)?
+        for dy in -r..=r {
+            read(std.num.clamp(first + dy, 0, last).to_u64() * w, mut given)?
+            shift(given, channel, headroom, mut column_alpha, mut column_value, true)
+        }
+        for y in r0..r1 {
+            job.check()?
+            if y > r0 {
+                let leave = std.num.clamp(y.to_i64() - 1 - r, 0, last).to_u64()
+                let enter = std.num.clamp(y.to_i64() + r, 0, last).to_u64()
+                read(leave * w, mut given)?
+                shift(given, channel, headroom, mut column_alpha, mut column_value, false)
+                read(enter * w, mut given)?
+                shift(given, channel, headroom, mut column_alpha, mut column_value, true)
+            }
+            read(y * w, mut given)?
+            let kernel_alpha: Vec<u64> = Vec.filled(256, 0)
+            let kernel_value: Vec<u64> = Vec.filled(256, 0)
+            for dx in -r..=r {
+                enter_column(mut kernel_alpha, column_alpha, column(dx, w))
+                enter_column(mut kernel_value, column_value, column(dx, w))
+            }
+            for x in 0..w {
+                if x > 0 {
+                    let enter = column(x.to_i64() + r, w)
+                    let leave = column(x.to_i64() - 1 - r, w)
+                    slide(mut kernel_alpha, column_alpha, enter, leave)
+                    slide(mut kernel_value, column_value, enter, leave)
+                }
+                let centre = headroom.code(given[x][channel]).to_f64()
+                let low = doctored.float.max64(centre - reach, 0.0).to_u64() >> 8
+                let high = doctored.float.min64(centre + reach, 65535.0).to_u64() >> 8
+                let numerator: f64 = 0.0
+                let denominator: f64 = 0.0
+                for b in low..=high {
+                    // Exact: at most 65280·201²·65535 + 201²·65535·255 < 2^53.
+                    let value = ((b * 256) * kernel_alpha[b] + kernel_value[b]).to_f64()
+                    let alpha = kernel_alpha[b].to_f64()
+                    // The bin's own mean stands for every code in it; see the
+                    // module doc for why that is exact at 8 bits. An empty bin
+                    // (alpha and value 0) and a bin past the tent's reach
+                    // (weight clamped to 0) both add exactly +0.0, with no
+                    // branch for the predictor to miss.
+                    let mean = value / doctored.float.max64(alpha, 1.0)
+                    let weight = doctored.float.max64(1.0 - (mean - centre).abs() / reach, 0.0)
+                    numerator += weight * value
+                    denominator += weight * alpha
+                }
+                if denominator > 0.0 {
+                    let unit = numerator / denominator / 65535.0
+                    out[(y - r0) * w + x][channel] = (headroom.lo + headroom.span * unit).to_f32()
+                }
+            }
+            job.report((channel * len + (y - r0) + 1).to_f64() / (3 * len).to_f64(), 6)?
+        }
+    }
+}
+
+/// One row of samples into (or out of) the columns' bins: Σα and Σα·(v & 255), the code's
+/// offset within its bin. Wrapping, because the running sums are exact u32
+/// integers whose true value never leaves range (a column holds at most 201
+/// samples) even when a removal is applied before the matching addition.
+@overflow(wrap)
+fn shift(
+    line: [[f32; 4]],
+    channel: u64,
+    headroom: Headroom,
+    mut alpha_sums: [u32],
+    mut value_sums: [u32],
+    add: bool,
+) {
+    for x in 0..line.len() {
+        let value = headroom.code(line[x][channel])
+        let alpha = code(line[x][3])
+        let bin = x * 256 + (value >> 8)
+        // alpha ≤ 65535 and the offset ≤ 255, so both terms fit u32.
+        let weighted = (alpha * (value & 255)).to_u32()
+        if add {
+            alpha_sums[bin] += alpha.to_u32()
+            value_sums[bin] += weighted
+        } else {
+            alpha_sums[bin] -= alpha.to_u32()
+            value_sums[bin] -= weighted
+        }
+    }
+}
+
+/// Where column `x`'s 256 bins start, the column index clamped to the plane (clamped edges).
+fn column(x: i64, w: u64) -> u64 { std.num.clamp(x, 0, w.to_i64() - 1).to_u64() * 256 }
+
+/// The kernel histogram plus one entering column, of `sums` at `enter`.
+/// The column bins are widened to u64 here; a kernel bin holds up to 201²
+/// columns' sums, which no longer fits u32.
+@overflow(wrap)
+fn enter_column(mut kernel: [u64], sums: [u32], enter: u64) {
+    for b in 0..256 { kernel[b] += sums[enter + b].to_u64() }
+}
+
+/// The kernel histogram plus one entering column, minus one leaving column: the per-pixel term every
+/// Surface Blur pays whatever its threshold.
+@overflow(wrap)
+fn slide(mut kernel: [u64], sums: [u32], enter: u64, leave: u64) {
+    for b in 0..256 { kernel[b] = kernel[b] + sums[enter + b].to_u64() - sums[leave + b].to_u64() }
+}
+
+/// For `core/src/sampling_surface.rs`. `frame` is the plane's width and height and the band's two rows.
+/// Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_surface_rows")
+pub fn export_rows(
+    frame: [u64],
+    radius: u32,
+    threshold: f64,
+    range: [doctored.filter_kernels.SampleRange],
+    mut column_alpha: [u32],
+    mut column_value: [u32],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        surface_rows(
+            frame[0],
+            frame[1],
+            radius,
+            threshold,
+            frame[2],
+            frame[3],
+            range[0],
+            mut column_alpha,
+            mut column_value,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -110,6 +110,14 @@ impl BoxRows {
         })
     }
 
+    /// The numbers one symmetric box sum's ring holds: `min(2r+2, h)` rows, what a kernel that streams
+    /// several is lent for each.
+    pub(crate) fn ring_len(w: usize, h: usize, r: usize) -> usize {
+        let mut out = 0;
+        blood::box_ring_len(w, h, r, &mut out);
+        out
+    }
+
     /// What `new` allocates: `(min(2r+2, h) + 1)·w·8`, saturating. The row being pushed, `w·8` more,
     /// is the plans' bookkeeping.
     pub(crate) fn bytes(w: u64, h: u64, r: u64) -> u64 {

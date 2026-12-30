@@ -5,10 +5,10 @@
 //! `gaussian_blur_filter::FITTED_MIN_RADIUS` (the fitted kernel above it),
 //! Sharpen at every σ ≥ [`LEGACY_FAST_SIGMA`]. Below it both keep
 //! the image crate's kernel, byte for byte. The shared kernel family is a
-//! caller too: `sampling_gaussian::blur_bounded`
+//! caller too: the photographic filters' Gaussian
 //! (the destructive Unsharp Mask and High Pass, export sharpening and the
 //! 16-bit selected Photo filters; written for the live filters removed on
-//! 2026-10-10) runs it from `sampling_gaussian::LIVE_FAST_SIGMA` up, as one
+//! 2026-10-10) runs it from `LIVE_FAST_SIGMA` (`blood/sampling_gaussian.blood`) up, as one
 //! band over the whole plane, held to a clause against an untruncated
 //! Gaussian. [`band`] computes any `BAND_ROWS`-aligned row range over a ring
 //! of input rows.

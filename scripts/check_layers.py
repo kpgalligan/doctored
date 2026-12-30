@@ -181,7 +181,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "sampled_matting.rs",
     "sampling.rs",
     "sampling_box.rs",
-    "sampling_dehaze.rs",
     "sampling_denoise.rs",
     "sampling_develop_filter.rs",
     "sampling_disc.rs",

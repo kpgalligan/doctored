@@ -11,11 +11,16 @@ pub struct Exposure {
     inv_gamma: f32
 }
 
+/// The exposure of `stops` alone, no offset and gamma 1.
+pub fn Exposure.gain_only(stops: f32) -> Exposure needs { doctored.libm.Libm } {
+    Exposure { gain: doctored.libm.Libm.exp2f(stops), offset: 0.0, inv_gamma: 1.0 }
+}
+
 /// One straight RGB triple in [0, 1]. The defaults (0 stops, 0 offset,
 /// gamma 1) are a byte-for-byte no-op: the gain is exactly 1, the
 /// pedestal exactly 0, `powf(1.0)` is the identity, and the sRGB
 /// transfer pair round-trips every 8-bit code exactly.
-fn Exposure.apply(op: Exposure, v: f32) -> f32 needs { doctored.libm.Libm } {
+pub fn Exposure.apply(op: Exposure, v: f32) -> f32 needs { doctored.libm.Libm } {
     let lifted = doctored.adjust_math.srgb_to_linear(v) * op.gain + op.offset
     let u = doctored.float.max32(lifted, 0.0)
     doctored.adjust_math.linear_to_srgb(doctored.libm.Libm.powf(u, op.inv_gamma))
@@ -23,7 +28,7 @@ fn Exposure.apply(op: Exposure, v: f32) -> f32 needs { doctored.libm.Libm } {
 
 /// The version-2 kernel in its fixed reference linear RGB basis. The
 /// legacy encoded kernel stays untouched for persisted descriptions.
-fn Exposure.apply_linear(op: Exposure, v: f64) -> f64 needs { doctored.libm.Libm } {
+pub fn Exposure.apply_linear(op: Exposure, v: f64) -> f64 needs { doctored.libm.Libm } {
     let u = v * op.gain.to_f64() + op.offset.to_f64()
     // The reference basis can contain negative components for real
     // wide-gamut colours. Signed power extends gamma continuously;
@@ -48,7 +53,7 @@ pub struct ShadowsHighlights {
 /// One straight RGB triple with `guide` = the blurred luma of its
 /// neighbourhood (the module doc's `B`). See the module doc for why the
 /// clamp is at the end and why `w` gates the Color step.
-fn ShadowsHighlights.apply(op: ShadowsHighlights, rgb: [f32; 3], guide: f32) -> [f32; 3]
+pub fn ShadowsHighlights.apply(op: ShadowsHighlights, rgb: [f32; 3], guide: f32) -> [f32; 3]
     needs { doctored.libm.Libm }
 {
     let out = op.unclamped(rgb, guide)
@@ -67,7 +72,7 @@ fn ShadowsHighlights.apply(op: ShadowsHighlights, rgb: [f32; 3], guide: f32) -> 
 /// the expression tends to exactly that as `l → 1`, so the rule has no
 /// step at white. At `boost` 1 (Color 0, the Develop Filter's, or no band
 /// weighing the pixel) the pixel is returned bit for bit.
-fn ShadowsHighlights.apply_float(op: ShadowsHighlights, rgb: [f32; 3], guide: f32) -> [f32; 3]
+pub fn ShadowsHighlights.apply_float(op: ShadowsHighlights, rgb: [f32; 3], guide: f32) -> [f32; 3]
     needs { doctored.libm.Libm }
 {
     let l = doctored.adjust_math.luma(rgb)

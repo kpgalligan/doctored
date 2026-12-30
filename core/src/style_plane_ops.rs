@@ -70,11 +70,9 @@ use crate::job_control::JobContext;
 
 /// Gaussian sigma for an effect "size" in px (module doc).
 pub(crate) fn sigma_for_size(size_px: f32) -> f32 {
-    if size_px.is_finite() {
-        (size_px / 2.0).max(0.0)
-    } else {
-        0.0
-    }
+    let mut out = 0.0;
+    blood::sigma_for_size(size_px, &mut out);
+    out
 }
 
 /// The `feather_mask` radius that yields `sigma` (inverse of

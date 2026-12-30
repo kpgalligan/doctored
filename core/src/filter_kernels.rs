@@ -24,10 +24,12 @@
 //! is transparent black. `evaluated` in `blood/filter_kernels.blood` states the
 //! Gaussian family's float rules where it computes them.
 //!
-//! The combine steps and the range's clamps are Blood's (`blood/filter_kernels.blood`). Which
-//! neighbourhood runs is decided here, because Denoise is still Rust.
+//! The neighbourhoods, their choice, the combine steps and the range's clamps are Blood's
+//! (`blood/filter_kernels.blood`). The plans are here, and what a pass works in is allocated here.
 use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read};
 use crate::job_control::JobContext;
+use crate::precision_image::reserved_vec;
 use crate::sampling::ColorRange;
 
 /// What the evaluator does with its operator's neighborhood sample.
@@ -51,6 +53,19 @@ pub(crate) enum FilterKind {
     },
 }
 
+impl FilterKind {
+    /// Blood's code for the kind, with its two numbers.
+    fn code(self) -> (i32, f64, f64) {
+        match self {
+            FilterKind::GaussianBlur => (0, 0.0, 0.0),
+            FilterKind::UnsharpMask { amount, threshold } => (1, amount, threshold),
+            FilterKind::HighPass => (2, 0.0, 0.0),
+            FilterKind::ReduceNoise { detail, color, .. } => (3, detail, color),
+            FilterKind::DustAndScratches { threshold } => (4, threshold, 0.0),
+        }
+    }
+}
+
 /// The spatial pass one operator needs before its pointwise combine. Every
 /// other parameter an operator reads is a COMBINE parameter and stays out of
 /// this value.
@@ -70,6 +85,36 @@ pub(crate) enum Neighborhood {
         luma: bool,
         chroma: bool,
     },
+}
+
+/// A [`Neighborhood`] as Blood reads it.
+#[repr(C)]
+pub(crate) struct NeighborhoodRecord {
+    kind: u32,
+    halves: u32,
+    reach: f64,
+    luminance: f64,
+}
+
+impl Neighborhood {
+    fn record(self) -> NeighborhoodRecord {
+        let (kind, halves, reach, luminance) = match self {
+            Self::Gaussian { sigma } => (0, 0, sigma, 0.0),
+            Self::Rank { radius } => (1, 0, radius, 0.0),
+            Self::Denoise {
+                sigma,
+                luminance,
+                luma,
+                chroma,
+            } => (2, u32::from(luma) + 2 * u32::from(chroma), sigma, luminance),
+        };
+        NeighborhoodRecord {
+            kind,
+            halves,
+            reach,
+            luminance,
+        }
+    }
 }
 
 /// Straight colour from a premultiplied neighborhood average. Alpha zero has
@@ -220,7 +265,7 @@ pub(crate) fn neighborhood_plane(
 
 /// [`neighborhood_plane`] in `range` (see [`neighborhood_plan_in`]). The
 /// Denoise arm reads it too: its luminance model is not clamped to 0…1 at
-/// `Extended` (`sampling_denoise::guided_bounded_in`).
+/// `Extended` (`sampling_denoise.guided`).
 pub(crate) fn neighborhood_plane_in(
     neighborhood: Neighborhood,
     dimensions: (u32, u32),
@@ -229,37 +274,36 @@ pub(crate) fn neighborhood_plane_in(
     read: impl Fn(usize) -> [f32; 4],
     job: JobContext<'_>,
 ) -> Result<Vec<[f32; 4]>, String> {
-    match neighborhood {
-        Neighborhood::Gaussian { sigma } => crate::sampling_gaussian::blur_bounded(
-            dimensions.0,
-            dimensions.1,
-            sigma,
-            cap,
-            range,
-            premultiplied(read),
-            job,
-        ),
-        Neighborhood::Rank { radius } => {
-            crate::sampling_rank::median_bounded(dimensions.0, dimensions.1, radius, cap, read, job)
-        }
-        Neighborhood::Denoise {
-            sigma,
-            luminance,
-            luma,
-            chroma,
-        } => crate::sampling_denoise::guided_bounded_in(
-            dimensions.0,
-            dimensions.1,
-            sigma,
-            luminance,
-            luma,
-            chroma,
-            cap,
-            range,
-            read,
-            job,
-        ),
-    }
+    neighborhood_plan_in(neighborhood, dimensions, range, cap)?;
+    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
+    let (asked, range) = ([neighborhood.record()], range.record());
+    let (mut rows, mut numbers) = (0, 0);
+    blood::neighborhood_working(&asked, w, h, &range, &mut rows, &mut numbers);
+    let mut out = zeros(w * h, [0.0; 4])?;
+    let mut rows = zeros(rows * w, [0.0; 4])?;
+    let mut numbers = zeros(numbers, 0.0)?;
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::neighborhood_plane(
+        &asked,
+        w,
+        h,
+        &range,
+        &mut rows,
+        &mut numbers,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    Ok(out)
+}
+
+/// `len` values for a kernel to write, its plane or what it works in.
+pub(crate) fn zeros<T: Copy>(len: usize, zero: T) -> Result<Vec<T>, String> {
+    let mut out = reserved_vec(len)?;
+    out.resize(len, zero);
+    Ok(out)
 }
 
 /// The Gaussian's domain: `read`'s straight sample premultiplied.
@@ -287,13 +331,7 @@ pub(crate) fn evaluated_in(
     neighborhood: [f32; 4],
     range: &SampleRange,
 ) -> [f32; 4] {
-    let (code, a, b) = match kind {
-        FilterKind::GaussianBlur => (0, 0.0, 0.0),
-        FilterKind::UnsharpMask { amount, threshold } => (1, amount, threshold),
-        FilterKind::HighPass => (2, 0.0, 0.0),
-        FilterKind::ReduceNoise { detail, color, .. } => (3, detail, color),
-        FilterKind::DustAndScratches { threshold } => (4, threshold, 0.0),
-    };
+    let (code, a, b) = kind.code();
     let mut out = [0.0; 4];
     blood::filter_evaluated(
         code,
@@ -305,4 +343,31 @@ pub(crate) fn evaluated_in(
         &mut out,
     );
     out
+}
+
+/// [`evaluated_in`] over a whole plane `width` across, in place: each pixel of `plane`, its
+/// neighbourhood sample, becomes the operator's output for the source pixel `read` gives there.
+pub(crate) fn combined_in(
+    kind: FilterKind,
+    width: u32,
+    plane: &mut [[f32; 4]],
+    range: &SampleRange,
+    read: impl Fn(usize) -> [f32; 4],
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    let (code, a, b) = kind.code();
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::filter_combined(
+        code,
+        a,
+        b,
+        width as usize,
+        &range.record(),
+        plane,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    Ok(())
 }

@@ -1,0 +1,45 @@
+// CIE L*a*b* against the D50 PCS white, ported from `core/src/lab.rs`, whose module doc says why that
+// white and why nothing is adapted. A document's profile, and so the way to XYZ and back, is there.
+namespace doctored.lab
+
+/// The ICC PCS white as XYZ.
+const D50: [f32; 3] = [0.96422f32, 1.0f32, 0.82521f32]
+
+/// CIE's `epsilon` and `kappa`, in their exact rational form.
+const EPSILON: f32 = 216.0f32 / 24389.0f32
+const KAPPA: f32 = 24389.0f32 / 27.0f32
+
+/// The CIE L*a*b* companding function.
+fn f(t: f32) -> f32 needs { doctored.libm.Libm } {
+    if t > EPSILON { doctored.libm.Libm.cbrtf(t) } else { (KAPPA * t + 16.0) / 116.0 }
+}
+
+/// XYZ (already D50-adapted) to L*a*b*.
+pub fn xyz_to_lab(xyz: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    let fx = f(xyz[0] / D50[0])
+    let fy = f(xyz[1] / D50[1])
+    let fz = f(xyz[2] / D50[2])
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// `f`'s inverse, on the same `epsilon`/`kappa` pair.
+fn f_inverse(t: f32) -> f32 {
+    let cube = t * t * t
+    if cube > EPSILON { cube } else { (116.0 * t - 16.0) / KAPPA }
+}
+
+/// L*a*b* to XYZ: `xyz_to_lab`'s way back.
+fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
+    let fy = (lab[0] + 16.0) / 116.0
+    let fx = fy + lab[1] / 500.0
+    let fz = fy - lab[2] / 200.0
+    [f_inverse(fx) * D50[0], f_inverse(fy) * D50[1], f_inverse(fz) * D50[2]]
+}
+
+/// For `core/src/lab.rs`: `xyz_to_lab`, or with `back` its inverse. Answers 1; a trap answers 0.
+@export("drb_lab")
+pub fn export_lab(v: [f32], back: bool, mut out: [f32]) -> i32 needs { doctored.libm.Libm } {
+    let given = doctored.adjust_math.triple(v)
+    doctored.adjust_math.put(if back { lab_to_xyz(given) } else { xyz_to_lab(given) }, mut out)
+    1
+}

@@ -65,6 +65,24 @@ pub struct ColorRange {
     pub max: [f32; 3]
 }
 
+/// `range` widened by the visible pixels (alpha > 0) of `pixels`: per-channel RGB
+/// min/max, the clamp range
+/// of a filtered float result (D3). Hidden RGB under alpha 0 never widens
+/// it. `None` until a visible pixel is met.
+pub fn visible_range(range: Option<ColorRange>, pixels: [[f32; 4]]) -> Option<ColorRange> {
+    let out = range
+    for p in pixels {
+        if p[3] <= 0.0 { continue }
+        let r = out ?? ColorRange { min: [p[0], p[1], p[2]], max: [p[0], p[1], p[2]] }
+        for c in 0..3 {
+            r.min[c] = doctored.float.min32(r.min[c], p[c])
+            r.max[c] = doctored.float.max32(r.max[c], p[c])
+        }
+        out = .Some(r)
+    }
+    out
+}
+
 /// The extended f32 twin of `accumulate`: the same premultiplied
 /// accumulation over straight coverage in [0, 1], with no storage scale.
 pub fn accumulate_extended(mut acc: [f32], src: [f32; 4], weight: f32) {
@@ -493,4 +511,13 @@ pub fn export_resize_fields(
         )?
         1
     } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `visible_range`; `found` says whether `range` is one, before and after.
+@export("drb_visible_range")
+pub fn export_visible_range(pixels: [[f32; 4]], mut range: ColorRange, mut found: bool) -> i32 {
+    let made = visible_range(if found { .Some(range) } else { .None }, pixels)
+    found = made.is_some()
+    if made is .Some(r) { range = r }
+    1
 }

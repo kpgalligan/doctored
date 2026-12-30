@@ -918,7 +918,6 @@ pub mod ffi_artwork;
 pub mod ffi_authored_color;
 mod filter_kernels;
 mod sampling_box;
-mod sampling_dehaze;
 mod sampling_denoise;
 mod sampling_develop_filter;
 mod sampling_disc;

@@ -8,7 +8,7 @@
 //! sample, and a neighbour at one code of alpha votes as loudly as an opaque
 //! one.
 //!
-//! [`median_band`] is the one implementation: [`median_bounded`] runs it over
+//! [`median_band`] is the one implementation: `filter_kernels::neighborhood_plane_in` runs it over
 //! the whole plane.
 //!
 //! `dust_and_scratches` (threshold) reads `sampling_rank.rs` — a straight per-channel LOWER median
@@ -84,22 +84,8 @@ pub(crate) fn plan_bounded(
     Ok((n * 16 + k * 8 + k * 12 + 2 * BOOKKEEPING_BYTES, work))
 }
 
-/// The whole-plane median: [`plan_bounded`]'s refusal, then [`median_band`]
-/// over every row — the one implementation.
-pub(crate) fn median_bounded(
-    width: u32,
-    height: u32,
-    radius: f64,
-    cap: u64,
-    read: impl Fn(usize) -> [f32; 4],
-    job: JobContext<'_>,
-) -> Result<Vec<[f32; 4]>, String> {
-    plan_bounded(width, height, radius, cap)?;
-    median_band(width, height, radius, cap, 0..height, read, job)
-}
-
 /// Rows `rows` (start < end ≤ h; any start, no alignment rule) of exactly
-/// [`median_bounded`]'s plane, bit for bit: every output pixel gathers its
+/// the whole plane's median, bit for bit: every output pixel gathers its
 /// own clamped disc, so a band is the whole-plane loop over a row range.
 /// `read` takes the ABSOLUTE row-major index and is only called for rows
 /// within floor(radius) of `rows`, clamped to [0, h). Below radius 1 each

@@ -1,0 +1,15 @@
+namespace doctored.sampling_presence
+
+test "the radii stay apart and inside the filter's reach" {
+    let sides: [u32; 7] = [1, 40, 512, 2048, 6000, 12_000, 300_000]
+    for side in sides {
+        let radii = presence_radii(side, 1)
+        assert radii.fine >= 1
+        assert radii.fine < radii.mid
+        assert radii.mid <= radii.coarse && radii.coarse <= 192
+        assert radii.haze >= 2 && radii.haze <= 192
+    }
+    let reference = presence_radii(1000, 2048)
+    assert reference.fine == 1 && reference.mid == 6
+    assert reference.coarse == 40 && reference.haze == 24
+}
