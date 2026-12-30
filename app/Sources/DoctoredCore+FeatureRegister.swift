@@ -6,7 +6,7 @@ import Foundation
 /// (AutoAlignFeatures.swift). Reads only its arguments; safe on a worker.
 enum FeatureRegistration {
     /// The most inliers one call reports: the core's feature cap, which the
-    /// header states (`dr_feature_register`; master `feature_points.rs`'s
+    /// header states (`dr_feature_register`; master `feature_points.blood`'s
     /// `MAX_FEATURES`).
     static let maxPairs = 2000
 

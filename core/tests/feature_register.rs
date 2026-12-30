@@ -262,7 +262,7 @@ fn small_frames_at_fifteen_percent_overlap_register_within_two_pixels() {
     // The reach probe's B-20-15 and B-30-15: W = round(2f·tan(Δ / 1.7)),
     // H = round(2W / 3). Their overlaps, about 37 and 57 px, are narrower
     // than level 0's margin on both sides plus a descriptor window; the
-    // upsampled first level (`feature_points.rs`) halves both.
+    // upsampled first level (`feature_points.blood`) halves both.
     let photo = Grey::photo();
     for (degrees, width, height) in [(20.0f64, 250usize, 167usize), (30.0, 382, 255)] {
         let delta = degrees.to_radians();

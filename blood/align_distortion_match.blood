@@ -1,0 +1,410 @@
+// Geometric Distortion's patch matcher and homography fit, ported from
+// `core/src/align_distortion_match.rs`, whose module doc gives THE PATCH. The matcher stops wherever it reads
+// a layer: Rust fills the buffers through the document's reader, a sample a layer does not have as NaN, and
+// Blood goes on from them.
+namespace doctored.align_distortion_match
+
+/// A patch's half side, in steps: 15 × 15 samples (`core/src/align_distortion.rs`' module doc).
+pub const PATCH: i64 = 7
+/// Level 1's search, ± steps around the map's prediction (the same doc).
+pub const SEARCH: i64 = 8
+/// The least NCC a kept match has (the same doc).
+const MIN_CORRELATION: f64 = 0.9
+/// The least standard deviation of a patch's linear Y (the same doc).
+const MIN_CONTRAST: f64 = 0.004
+/// A patch's samples per side.
+const SIDE: u64 = 15
+/// Level 1's window's samples per side.
+const WINDOW: u64 = 31
+/// The largest local scale between a frame and its anchor the patch is
+/// warped across; past it the prediction is not a registration.
+const MAX_SHEAR: f64 = 2.0
+const SQRT_2: f64 = 1.41421356237309504880168872420969808
+
+/// Two points matched with each other.
+@repr(C) @derive(Copy)
+pub struct Pair {
+    p: [f64; 2]
+    q: [f64; 2]
+}
+
+/// The NCC of the patch (deviations `patch`, root sum of squares `norm`)
+/// against the window `window` (row length `stride`) read at `at` (the
+/// window index of the patch's first sample) with sample spacing `spacing`.
+fn correlation(
+    patch: [f64],
+    norm: f64,
+    window: [f64],
+    stride: u64,
+    at: u64,
+    spacing: u64,
+) -> f64 {
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    let cross: f64 = 0.0
+    for row in 0..SIDE {
+        for column in 0..SIDE {
+            let b = window[at + row * spacing * stride + column * spacing]
+            sum += b
+            squares += b * b
+            cross += patch[row * SIDE + column] * b
+        }
+    }
+    let n = (SIDE * SIDE).to_f64()
+    let variance = squares - sum * sum / n
+    // Σ(a − ā)(b − b̄) = Σ(a − ā)·b, since Σ(a − ā) = 0.
+    if variance.is_nan() || variance <= 0.0 || variance.is_infinite() { return std.f64.NAN }
+    cross / (norm * variance.sqrt())
+}
+
+/// The sub-pixel offset of a parabola's vertex through (−1, a), (0, b),
+/// (1, c), held within ±0.5.
+fn vertex(a: f64, b: f64, c: f64) -> f64 {
+    let curve = a - 2.0 * b + c
+    if curve.is_nan() || curve >= 0.0 { return 0.0 }
+    std.f64.clamp(0.5 * (a - c) / curve, -0.5, 0.5)
+}
+
+const ZERO8: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+/// Solves the 8 × 8 system `given·x = right` by Gaussian elimination with partial
+/// pivoting; `None` when it is singular.
+fn solve8(given: [[f64; 8]; 8], right: [f64; 8]) -> Option<[f64; 8]> {
+    let a = given
+    let b = right
+    for col in 0..8 {
+        // The largest, the last of equals, as Rust's `max_by` has it.
+        let pivot = col
+        for row in col + 1..8 {
+            let here = doctored.float.total_order64(a[row][col].abs())
+            if here >= doctored.float.total_order64(a[pivot][col].abs()) { pivot = row }
+        }
+        if a[pivot][col].is_nan() || a[pivot][col].abs() <= 1e-300 { return .None }
+        let lead = a[pivot]
+        a[pivot] = a[col]
+        a[col] = lead
+        let value = b[pivot]
+        b[pivot] = b[col]
+        b[col] = value
+        for row in col + 1..8 {
+            let f = a[row][col] / lead[col]
+            if f != 0.0 {
+                for k in col..8 { a[row][k] -= f * lead[k] }
+                b[row] -= f * b[col]
+            }
+        }
+    }
+    let x = ZERO8
+    for back in 0..8 {
+        let row = 7 - back
+        let sum = b[row]
+        for k in row + 1..8 { sum -= a[row][k] * x[k] }
+        x[row] = sum / a[row][row]
+    }
+    for v in x {
+        if !v.is_finite() { return .None }
+    }
+    .Some(x)
+}
+
+/// Hartley's normalisation of the pairs' `p` points, or their `q` points: the similarity taking
+/// their centroid to 0 and their mean distance from it to √2.
+fn normalise(pairs: [Pair], second: bool) -> Option<[f64; 9]> needs { doctored.libm.Libm } {
+    let n = pairs.len().to_f64()
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    for pair in pairs {
+        let p = if second { pair.q } else { pair.p }
+        sx += p[0]
+        sy += p[1]
+    }
+    let mx = sx / n
+    let my = sy / n
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for pair in pairs {
+        let p = if second { pair.q } else { pair.p }
+        sum += doctored.libm.Libm.hypot(p[0] - mx, p[1] - my)
+    }
+    let mean = sum / n
+    if mean.is_nan() || mean <= 0.0 || mean.is_infinite() { return .None }
+    let s = SQRT_2 / mean
+    .Some([s, 0.0, -s * mx, 0.0, s, -s * my, 0.0, 0.0, 1.0])
+}
+
+/// The homography taking each `pairs` point `p` to `q` in the least-squares
+/// sense (Hartley-normalised DLT, h33 = 1), scaled to m[8] = 1.
+pub fn homography(pairs: [Pair]) -> Option<[f64; 9]> needs { doctored.libm.Libm } {
+    let from = normalise(pairs, false)?
+    let to = normalise(pairs, true)?
+    let normal: [[f64; 8]; 8] = [ZERO8, ZERO8, ZERO8, ZERO8, ZERO8, ZERO8, ZERO8, ZERO8]
+    let right = ZERO8
+    for pair in pairs {
+        let u = doctored.align_vignette.apply(from, pair.p[0], pair.p[1])?
+        let v = doctored.align_vignette.apply(to, pair.q[0], pair.q[1])?
+        let rows: [[f64; 8]; 2] = [
+            [u[0], u[1], 1.0, 0.0, 0.0, 0.0, -u[0] * v[0], -u[1] * v[0]],
+            [0.0, 0.0, 0.0, u[0], u[1], 1.0, -u[0] * v[1], -u[1] * v[1]],
+        ]
+        for k in 0..2 {
+            let row = rows[k]
+            for r in 0..8 {
+                right[r] += row[r] * v[k]
+                for c in 0..8 { normal[r][c] += row[r] * row[c] }
+            }
+        }
+    }
+    let h = solve8(normal, right)?
+    let fitted: [f64; 9] = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1.0]
+    let back = doctored.align_vignette.invert(to)?
+    let m = doctored.align_vignette.product(back, doctored.align_vignette.product(fitted, from))
+    if m[8].is_nan() || m[8].abs() <= 1e-300 { return .None }
+    let out = doctored.align_vignette.divided(m, m[8])
+    if doctored.align_vignette.finite(out) { .Some(out) } else { .None }
+}
+
+/// The 2 × 2 inverse Jacobian (row-major) of the prediction `predict` at
+/// `p`, whose image is `q`, by forward differences of one pixel; `None` when
+/// it is singular, not finite, reflects, or scales by more than
+/// `MAX_SHEAR` either way.
+fn local_inverse(
+    predict: doctored.align_distortion.Prediction,
+    p: [f64; 2],
+    q: [f64; 2],
+) -> Option<[f64; 4]> needs { doctored.libm.Libm } {
+    let right = predict.at([p[0] + 1.0, p[1]])?
+    let down = predict.at([p[0], p[1] + 1.0])?
+    let a = right[0] - q[0]
+    let b = down[0] - q[0]
+    let c = right[1] - q[1]
+    let d = down[1] - q[1]
+    let det = a * d - b * c
+    if !det.is_finite() || det <= 0.0 { return .None }
+    let scale = det.sqrt()
+    if !(1.0 / MAX_SHEAR <= scale && scale <= MAX_SHEAR) { return .None }
+    .Some([d / det, -b / det, -c / det, a / det])
+}
+
+/// One candidate before its first read: the pixel's centre in its frame, and the pixel of the
+/// anchor its prediction falls in.
+@repr(C) @derive(Copy)
+pub struct Candidate {
+    centre: [f64; 2]
+    base: [i64; 2]
+}
+
+/// Where a patch reads one of its samples: the top-left of the four pixels it is bilinear over,
+/// and its place between them.
+@repr(C) @derive(Copy)
+pub struct Tap {
+    corner: [i64; 2]
+    t: f64
+    u: f64
+}
+
+/// The patch's taps for frame pixel (`px`, `py`) at step `s`: the frame sampled along the
+/// prediction's inverse Jacobian, so it lines up with the anchor's regular grid. `None` where the
+/// prediction, its Jacobian or a sample's place refuses.
+fn place_patch(
+    predict: doctored.align_distortion.Prediction,
+    px: i64,
+    py: i64,
+    s: i64,
+    mut taps: [Tap],
+) -> Option<Candidate> needs { doctored.libm.Libm } {
+    let centre: [f64; 2] = [px.to_f64() + 0.5, py.to_f64() + 0.5]
+    let q = predict.at(centre)?
+    if q[0].abs() > 9e15 || q[1].abs() > 9e15 { return .None }
+    let shear = local_inverse(predict, centre, q)?
+    for k in 0..SIDE * SIDE {
+        let dy = ((k / SIDE).to_i64() - PATCH).to_f64() * s.to_f64()
+        let dx = ((k % SIDE).to_i64() - PATCH).to_f64() * s.to_f64()
+        let x = px.to_f64() + shear[0] * dx + shear[1] * dy
+        let y = py.to_f64() + shear[2] * dx + shear[3] * dy
+        let x0 = x.floor()
+        let y0 = y.floor()
+        if !(x0.abs() < 9e15 && y0.abs() < 9e15) { return .None }
+        taps[k] = Tap { corner: [x0.to_i64(), y0.to_i64()], t: x - x0, u: y - y0 }
+    }
+    .Some(Candidate { centre, base: [q[0].floor().to_i64(), q[1].floor().to_i64()] })
+}
+
+/// The patch's deviations from its mean and their root sum of squares, from the four pixels read
+/// for each tap; `None` when one is absent or the patch is flat.
+fn weigh_patch(taps: [Tap], read: [[f64; 4]], mut patch: [f64]) -> Option<f64> {
+    for k in 0..patch.len() {
+        let t = taps[k].t
+        let u = taps[k].u
+        let top = read[k][0] * (1.0 - t) + read[k][1] * t
+        let bottom = read[k][2] * (1.0 - t) + read[k][3] * t
+        patch[k] = top * (1.0 - u) + bottom * u
+    }
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for v in patch { sum += v }
+    let mean = sum / (SIDE * SIDE).to_f64()
+    if !mean.is_finite() { return .None }
+    for v in mut patch { v -= mean }
+    let squares: f64 = -0.0
+    for v in patch { squares += v * v }
+    let norm = squares.sqrt()
+    if norm / (SIDE * SIDE).to_f64().sqrt() < MIN_CONTRAST { return .None }
+    .Some(norm)
+}
+
+/// Level 1: steps of `s` around the prediction. The best step along x and along y, or `None` when
+/// it has no score or lies on the search's edge.
+fn coarse(patch: [f64], norm: f64, window: [f64]) -> Option<[i64; 2]> {
+    let best: (f64, i64, i64) = (std.f64.NEG_INFINITY, 0, 0)
+    for oy in -SEARCH..=SEARCH {
+        for ox in -SEARCH..=SEARCH {
+            let at = (oy + SEARCH).to_u64() * WINDOW + (ox + SEARCH).to_u64()
+            let c = correlation(patch, norm, window, WINDOW, at, 1)
+            if c > best.0 { best = (c, ox, oy) }
+        }
+    }
+    if !best.0.is_finite() || best.1.abs() == SEARCH || best.2.abs() == SEARCH { return .None }
+    .Some([best.1, best.2])
+}
+
+/// Level 2: step 1 within ±`s` of level 1's best, the anchor's pixel `c`. The matched canvas point
+/// of the anchor, or `None` under `MIN_CORRELATION`, on the search's edge or beside a missing score.
+fn fine(
+    patch: [f64],
+    norm: f64,
+    window: [f64],
+    s: i64,
+    c: [i64; 2],
+    mut scores: [f64],
+) -> Option<[f64; 2]> {
+    let side = ((2 * PATCH + 2) * s + 1).to_u64()
+    let span = (2 * s + 1).to_u64()
+    let top: (f64, i64, i64) = (std.f64.NEG_INFINITY, 0, 0)
+    for ey in -s..=s {
+        for ex in -s..=s {
+            // The patch's first sample sits at (−7s + e) from the centre,
+            // i.e. index (s + e) from the window's edge.
+            let at = (ey + s).to_u64() * side + (ex + s).to_u64()
+            let found = correlation(patch, norm, window, side, at, s.to_u64())
+            scores[(ey + s).to_u64() * span + (ex + s).to_u64()] = found
+            if found > top.0 { top = (found, ex, ey) }
+        }
+    }
+    if top.0.is_nan() || top.0 < MIN_CORRELATION || top.1.abs() == s || top.2.abs() == s {
+        return .None
+    }
+    let ex = top.1
+    let ey = top.2
+    let middle = (ey + s).to_u64() * span + (ex + s).to_u64()
+    let around: [f64; 4] = [
+        scores[middle - 1],
+        scores[middle + 1],
+        scores[middle - span],
+        scores[middle + span],
+    ]
+    // A neighbour whose window left the anchor has no score, and the peak
+    // beside it no sub-pixel position.
+    for v in around {
+        if !v.is_finite() { return .None }
+    }
+    let dx = vertex(around[0], top.0, around[1])
+    let dy = vertex(around[2], top.0, around[3])
+    .Some([(c[0] + ex).to_f64() + dx + 0.5, (c[1] + ey).to_f64() + dy + 0.5])
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/align_distortion_match.rs`. Each answers 1; a trap answers 0. `found` says whether the
+// candidate goes on.
+
+/// `map` is the pair's prediction, through the lens of the coefficient in `lens`, empty for none;
+/// `taps` holds a patch's.
+@export("drb_match_place")
+pub fn export_place(
+    frames: [doctored.align_vignette.VignetteFrame],
+    grid: [doctored.align_distortion.PairGrid],
+    map: [f64],
+    lens: [f64],
+    px: i64,
+    py: i64,
+    mut taps: [Tap],
+    mut out: Candidate,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let from = doctored.align_distortion.lens_frame(frames[grid[0].i].rect)
+    let to = doctored.align_distortion.lens_frame(frames[grid[0].anchor].rect)
+    let predict = doctored.align_distortion.Prediction {
+        map: doctored.align_distortion.nine(map),
+        k: if lens.is_empty() { 0.0 } else { lens[0] },
+        lensed: !lens.is_empty(),
+        from,
+        to,
+    }
+    let placed = place_patch(predict, px, py, grid[0].step, mut taps)
+    found = placed.is_some()
+    if placed is .Some(c) { out = c }
+    1
+}
+
+@export("drb_match_weigh")
+pub fn export_weigh(
+    taps: [Tap],
+    read: [[f64; 4]],
+    mut patch: [f64],
+    mut norm: f64,
+    mut found: bool,
+) -> i32 {
+    let weighed = weigh_patch(taps, read, mut patch)
+    found = weighed.is_some()
+    if weighed is .Some(n) { norm = n }
+    1
+}
+
+@export("drb_match_coarse")
+pub fn export_coarse(
+    patch: [f64],
+    norm: f64,
+    window: [f64],
+    mut out: [i64],
+    mut found: bool,
+) -> i32 {
+    let best = coarse(patch, norm, window)
+    found = best.is_some()
+    if best is .Some(b) {
+        out[0] = b[0]
+        out[1] = b[1]
+    }
+    1
+}
+
+@export("drb_match_fine")
+pub fn export_fine(
+    patch: [f64],
+    norm: f64,
+    window: [f64],
+    s: i64,
+    c: [i64],
+    mut scores: [f64],
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    let matched = fine(patch, norm, window, s, [c[0], c[1]], mut scores)
+    found = matched.is_some()
+    if matched is .Some(p) {
+        out[0] = p[0]
+        out[1] = p[1]
+    }
+    1
+}
+
+/// For the tests: every other caller of `homography` is Blood.
+@export("drb_homography")
+pub fn export_homography(pairs: [Pair], mut out: [f64], mut found: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let map = homography(pairs)
+    found = map.is_some()
+    if map is .Some(m) {
+        for k in 0..9 { out[k] = m[k] }
+    }
+    1
+}

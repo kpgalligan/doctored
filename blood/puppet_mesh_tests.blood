@@ -1,0 +1,27 @@
+namespace doctored.puppet_mesh
+
+const HERE: Rect = Rect { x: 10, y: 20, w: 9, h: 5 }
+
+fn laid(mut cells: [[u32; 2]], mut vertices: [[f64; 2]], mut triangles: [[u32; 3]]) -> MeshFrame {
+    grid(HERE, 300, mut cells, mut vertices, mut triangles)
+}
+
+test "a grid overhangs its rect and alternates its diagonals" {
+    let cells: [[u32; 2]; 12] = [[0u32, 0]; 12]
+    let vertices: [[f64; 2]; 12] = [[0.0, 0.0]; 12]
+    let triangles: [[u32; 3]; 24] = [[0u32, 0, 0]; 24]
+    let frame = laid(mut cells, mut vertices, mut triangles)
+    assert frame.spacing == 4.0
+    assert frame.cells == 6 && frame.vertices == 12
+    assert frame.bounds.w == 12 && frame.bounds.h == 8
+    assert vertices[5] == [14.0, 24.0]
+    assert triangles[0] == [0, 1, 5] && triangles[1] == [0, 5, 4]
+    assert triangles[2] == [1, 2, 5] && triangles[3] == [2, 6, 5]
+}
+
+test "a corner snaps to itself" {
+    let vertices: [[f64; 2]; 3] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]]
+    assert snap(vertices, [0, 1, 2], [3.9, 0.2]) == 1
+    // Halfway between the first two: the lower index.
+    assert snap(vertices, [1, 0, 2], [2.0, 0.0]) == 0
+}

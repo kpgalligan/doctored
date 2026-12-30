@@ -965,11 +965,9 @@ mod precision_align_vignette;
 
 mod align_distortion;
 mod align_distortion_match;
-mod align_distortion_pair;
 pub mod doc_align_distortion;
 pub mod ffi_align_distortion;
 
-mod feature_points;
 mod feature_register;
 pub mod ffi_feature_register;
 

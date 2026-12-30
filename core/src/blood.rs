@@ -17,12 +17,18 @@ use crate::adjust_levels::{Codes8, LevelsStage};
 use crate::adjust_math::Decomposition;
 use crate::adjust_mix::{BlackAndWhite, ChannelMixer, PhotoFilter, SelectiveColor};
 use crate::adjust_tone::{Exposure, ShadowsHighlights};
+use crate::align_distortion::{self, Match};
+use crate::align_distortion_match::{Candidate, Tap};
+use crate::align_projection::LayerProjection;
+use crate::align_vignette::{Frame, PairGrid, Radial, Sample};
 use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
 use crate::job_control::JobContext;
+use crate::lens_model::ProfileRecord;
 use crate::pattern_tile::Placed;
+use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -393,6 +399,115 @@ exports! {
         slice request: BrushRequest, slice dabs: f64, val strength: f64, slice bytes: u8,
         slice wide: u16, slice place: i64, slice canvas: u32, val job: u64);
 
+    // `blood/lens_model.blood`. `found` says whether the output before it was written, here and below.
+    fn radial_map = drb_radial_map(
+        slice center: f64, val radius: f64, slice point: f64, slice radial: f64, val scale: f64,
+        edit out: f64);
+    fn radial_unmap = drb_radial_unmap(
+        slice center: f64, val radius: f64, slice point: f64, slice radial: f64, edit out: f64,
+        out found: bool);
+    fn radial_folds = drb_radial_folds(slice radial: f64, val rmax2: f64, out out: bool);
+    fn radial_monotone = drb_radial_monotone(val r2: f64, slice radial: f64, out out: bool);
+    fn vignette_radius = drb_vignette_radius(
+        slice center: f64, val width: u32, val height: u32, out out: f64);
+    fn vignette_stops = drb_vignette_stops(
+        val stops: f64, val fraction: f64, val falloff: f64, out out: f64);
+    fn profile_source = drb_profile_source(
+        slice profile: ProfileRecord, val w: u32, val h: u32, slice q: f64, val channel: usize,
+        edit out: f64, out found: bool);
+    fn profile_stops = drb_profile_stops(
+        slice profile: ProfileRecord, val w: u32, val h: u32, slice s: f64, out out: f64);
+
+    // `blood/puppet_mesh.blood`.
+    fn mesh_extent = drb_mesh_extent(
+        slice mask: u8, val pw: usize, val ph: usize, val target: u64, val job: u64,
+        out out: MaskBox, out count: u64, out spacing: u32);
+    fn mesh_build = drb_mesh_build(
+        slice mask: u8, val pw: usize, slice extent: MaskBox, slice base: i64, val spacing: u32,
+        edit cells: [u32; 2], edit vertices: [f64; 2], edit triangles: [u32; 3], val job: u64,
+        out frame: MeshFrame);
+    fn mesh_grid = drb_mesh_grid(
+        slice rect: Place, val target: u64, edit cells: [u32; 2], edit vertices: [f64; 2],
+        edit triangles: [u32; 3], out frame: MeshFrame);
+    fn outward_bounds = drb_outward_bounds(slice points: [f64; 2], out out: Place);
+    fn mesh_locate = drb_mesh_locate(
+        slice origin: f64, val spacing: f64, slice cells: [u32; 2], slice p: f64, out out: usize,
+        out found: bool);
+    fn mesh_snap = drb_mesh_snap(
+        slice vertices: [f64; 2], slice triangle: u32, slice p: f64, out out: usize);
+
+    // `blood/align_vignette.blood`. A frame, a grid or a radial is a slice of one.
+    fn vignette_radial = drb_vignette_radial(slice rect: Place, out out: Radial);
+    fn vignette_frame_stops = drb_vignette_frame_stops(
+        slice radial: Radial, val coefficient: f64, val gain: f64, val x: f64, val y: f64,
+        out out: f32);
+    fn vignette_grids = drb_vignette_grids(
+        slice frames: Frame, val most: usize, edit grids: PairGrid, val job: u64,
+        out count: usize, out capacity: usize);
+    fn vignette_place = drb_vignette_place(
+        slice grid: PairGrid, val gx: usize, val gy: usize, edit out: i64, out found: bool);
+    fn vignette_sample = drb_vignette_sample(
+        slice grid: PairGrid, slice radial: Radial, slice place: i64, slice a: f64, slice b: f64,
+        out out: Sample, out found: bool);
+    fn vignette_fit = drb_vignette_fit(
+        slice frames: Frame, slice radial: Radial, slice samples: Sample, val job: u64,
+        out fitted: f64, out gain: f64);
+    fn vignette_objective = drb_vignette_objective(
+        slice samples: Sample, val frames: usize, val a: f64, out out: f64);
+
+    // `blood/align_distortion.blood`, `blood/align_distortion_match.blood`,
+    // `blood/align_distortion_pair.blood`. Matched points are four numbers, a point and its place.
+    fn distortion_step = drb_distortion_step(slice rect: Place, out out: i64);
+    fn distortion_folds = drb_distortion_folds(slice rect: Place, val k: f64, out out: bool);
+    fn distortion_grids = drb_distortion_grids(
+        slice frames: Frame, slice anchors: usize, val most: usize,
+        edit grids: align_distortion::PairGrid, val job: u64, out capacity: usize);
+    fn distortion_solve = drb_distortion_solve(
+        slice frames: Frame, slice grids: align_distortion::PairGrid, val start: f64,
+        edit matches: Match, val from: f64, val to: f64, val job: u64, out coefficient: f64,
+        edit pairs: [f64; 9], out total: f64, out kept: u64);
+    fn distortion_chain = drb_distortion_chain(
+        slice grids: align_distortion::PairGrid, slice pairs: [f64; 9], edit maps: [f64; 9]);
+    fn match_place = drb_match_place(
+        slice frames: Frame, slice grid: align_distortion::PairGrid, slice map: f64,
+        slice lens: f64, val px: i64, val py: i64, edit taps: Tap, out out: Candidate,
+        out found: bool);
+    fn match_weigh = drb_match_weigh(
+        slice taps: Tap, slice read: [f64; 4], edit patch: f64, out norm: f64, out found: bool);
+    fn match_coarse = drb_match_coarse(
+        slice patch: f64, val norm: f64, slice window: f64, edit out: i64, out found: bool);
+    fn match_fine = drb_match_fine(
+        slice patch: f64, val norm: f64, slice window: f64, val s: i64, slice c: i64,
+        edit scores: f64, edit out: f64, out found: bool);
+    fn homography = drb_homography(slice pairs: [f64; 4], edit out: f64, out found: bool);
+    fn pair_coefficient = drb_pair_coefficient(
+        slice from: Place, slice to: Place, slice pairs: [f64; 4], out k: f64, edit map: f64,
+        out found: bool);
+
+    // `blood/align_projection.blood`. A status past 2 is a refusal (`align_projection::checked`).
+    fn projection_new = drb_projection_new(
+        val kind: u64, val focal: f64, slice rotation: f64, slice centre: f64, slice origin: f64,
+        slice source: Place, val distortion: f64, out out: LayerProjection);
+    fn projection_plane = drb_projection_plane(
+        slice map: f64, slice source: Place, val distortion: f64, out out: LayerProjection);
+    fn projection_dest_rect = drb_projection_dest_rect(
+        slice projection: LayerProjection, val most: u64, out out: Place);
+    fn projection_inverse = drb_projection_inverse(
+        slice projection: LayerProjection, slice p: f64, edit out: f64, out found: bool);
+    fn projection_forward = drb_projection_forward(
+        slice projection: LayerProjection, slice q: f64, edit out: f64, out found: bool);
+
+    // `blood/feature_points.blood` and `blood/feature_register.blood`.
+    fn feature_detect = drb_feature_detect(
+        slice samples: u8, val width: usize, val height: usize, edit places: [f64; 2],
+        edit descriptors: [f32; 64], out count: usize);
+    fn feature_register = drb_feature_register(
+        slice floating: u8, slice reference: u8, val width: u32, val height: u32, edit map: f64,
+        edit pairs: [f64; 4], out count: usize, out departure: f64, out found: bool);
+    fn feature_distance = drb_feature_distance(
+        slice a: [f32; 64], slice b: [f32; 64], out out: f32);
+    fn feature_draws = drb_feature_draws(val count: usize, val n: usize, out out: u64);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -758,6 +873,141 @@ pub mod probe {
         ) -> Result<(), String> {
             let job = JobContext::new(control);
             crate::retouch_smudge::smudge(field, rect, request, dabs, strength, selection, job)
+        }
+    }
+
+    /// The align, lens and mesh kernels, for `core/tests/blood_align.rs` and `core/tests/blood_lens.rs`,
+    /// with those only Blood calls. Those that take a job take its control here.
+    pub mod align {
+        pub use crate::align_distortion::{
+            folds, step, DistortionFit, TOO_LITTLE_OVERLAP as TOO_LITTLE_TO_MATCH,
+        };
+        pub use crate::align_projection::*;
+        pub use crate::align_vignette::{Radial, VignetteFit, VignetteFrame, TOO_LITTLE_OVERLAP};
+        pub use crate::feature_register::{
+            register, scratch_bytes, FeatureFit, Pair, MAX_FEATURES,
+        };
+        pub use crate::lens_model::*;
+        pub use crate::puppet_mesh::{
+            grid, outward_bounds, Density, MeshOptions, PuppetMesh, Rect,
+        };
+
+        use crate::job_control::{DrJobControl, JobContext};
+
+        pub fn radial_unmap(
+            center: [f64; 2],
+            radius: f64,
+            point: [f64; 2],
+            radial: [f64; 3],
+        ) -> Option<[f64; 2]> {
+            let (mut out, mut found) = ([0.0; 2], false);
+            super::radial_unmap(&center, radius, &point, &radial, &mut out, &mut found);
+            found.then_some(out)
+        }
+
+        pub fn forward(projection: &LayerProjection, q: [f64; 2]) -> Option<[f64; 2]> {
+            let (mut out, mut found) = ([0.0; 2], false);
+            let one = std::slice::from_ref(projection);
+            super::projection_forward(one, &q, &mut out, &mut found);
+            found.then_some(out)
+        }
+
+        fn flat(pairs: &[Pair]) -> Vec<[f64; 4]> {
+            let four = |&([a, b], [c, d]): &Pair| [a, b, c, d];
+            pairs.iter().map(four).collect()
+        }
+
+        pub fn homography(pairs: &[Pair]) -> Option<[f64; 9]> {
+            let (mut out, mut found) = ([0.0; 9], false);
+            super::homography(&flat(pairs), &mut out, &mut found);
+            found.then_some(out)
+        }
+
+        pub fn pair_coefficient(from: Rect, to: Rect, pairs: &[Pair]) -> Option<(f64, [f64; 9])> {
+            let (mut k, mut map, mut found) = (0.0, [0.0; 9], false);
+            let (from, to) = ([from.into()], [to.into()]);
+            super::pair_coefficient(&from, &to, &flat(pairs), &mut k, &mut map, &mut found);
+            found.then_some((k, map))
+        }
+
+        /// A frame's features: each one's place and descriptor.
+        pub fn detect(samples: &[u8], width: usize, height: usize) -> Vec<([f64; 2], [f32; 64])> {
+            let mut places = vec![[0.0; 2]; MAX_FEATURES];
+            let mut descriptors = vec![[0.0; 64]; MAX_FEATURES];
+            let mut count = 0;
+            super::feature_detect(
+                samples,
+                width,
+                height,
+                &mut places,
+                &mut descriptors,
+                &mut count,
+            );
+            places.truncate(count);
+            places.into_iter().zip(descriptors).collect()
+        }
+
+        /// The vignette fit's objective at `a` over `samples`: each one's two frames and its three
+        /// numbers. `None` when the exposure system is singular.
+        pub fn vignette_objective(
+            samples: &[([u32; 2], [f64; 3])],
+            frames: usize,
+            a: f64,
+        ) -> Option<f64> {
+            let sample = |&(pair, values)| crate::align_vignette::Sample::new(pair, values);
+            let samples: Vec<_> = samples.iter().map(sample).collect();
+            let mut out = 0.0;
+            let answer = super::vignette_objective(&samples, frames, a, &mut out);
+            (answer == super::DONE).then_some(out)
+        }
+
+        pub fn feature_distance(a: &[f32; 64], b: &[f32; 64]) -> f32 {
+            let mut out = 0.0;
+            super::feature_distance(&[*a], &[*b], &mut out);
+            out
+        }
+
+        pub fn feature_draws(count: usize, n: usize) -> u64 {
+            let mut out = 0;
+            super::feature_draws(count, n, &mut out);
+            out
+        }
+
+        pub fn fit_vignette(
+            frames: &[VignetteFrame],
+            linear: impl Fn(usize, i64, i64) -> Option<[f64; 3]>,
+            control: &DrJobControl,
+        ) -> Result<VignetteFit, String> {
+            crate::align_vignette::fit(frames, linear, JobContext::new(control))
+        }
+
+        pub fn fit_distortion(
+            frames: &[VignetteFrame],
+            anchors: &[usize],
+            linear: impl Fn(usize, i64, i64) -> Option<[f64; 3]>,
+            control: &DrJobControl,
+        ) -> Result<DistortionFit, String> {
+            crate::align_distortion::fit(frames, anchors, linear, JobContext::new(control))
+        }
+
+        pub fn build_mesh(
+            rect: Rect,
+            opaque: impl Fn(u32, u32) -> bool,
+            options: &MeshOptions,
+            control: &DrJobControl,
+        ) -> Result<PuppetMesh, String> {
+            crate::puppet_mesh::build(rect, opaque, options, JobContext::new(control))
+        }
+
+        /// `doc_select`'s contour offset, which `puppet_mesh`'s oracle calls too.
+        pub fn offset_contour(
+            mask: &mut [u8],
+            size: (usize, usize),
+            offset: f32,
+            control: &DrJobControl,
+        ) -> Result<(), String> {
+            let job = JobContext::new(control);
+            crate::doc_select::offset_contour_with_context(mask, size.0, size.1, offset, job)
         }
     }
 

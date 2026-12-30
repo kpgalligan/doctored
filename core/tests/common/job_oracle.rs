@@ -1,9 +1,12 @@
-//! The job the brush oracles run under: it counts checkpoints, can refuse one, and logs reports as
-//! `DrJobControl::record_reports` does.
+//! The job the oracles run under: it counts checkpoints, can refuse one, and logs reports as
+//! `DrJobControl::record_reports` does. `controlled` runs the live side under a control cancelled at the same
+//! checkpoint, and `same_job` compares the two.
 
 use std::cell::{Cell, RefCell};
 
-use doctored_core::job_control::Report;
+use std::time::Duration;
+
+use doctored_core::job_control::{DrJobControl, Report};
 
 #[derive(Default)]
 pub struct Job {
@@ -58,4 +61,37 @@ impl JobContext<'_> {
 
 pub fn reserved_vec<T>(count: usize) -> Result<Vec<T>, String> {
     Ok(Vec::with_capacity(count))
+}
+
+/// Runs `work` under a control cancelled exactly at checkpoint `at` (0: never), and answers the
+/// control beside its result.
+pub fn controlled<T: Send>(
+    at: u64,
+    work: impl FnOnce(&DrJobControl) -> T + Send,
+) -> (T, DrJobControl) {
+    let control = DrJobControl::default();
+    control.record_reports();
+    if at == 0 {
+        let answer = work(&control);
+        return (answer, control);
+    }
+    control.park_at(at);
+    let answer = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let answer = work(&control);
+            control.release();
+            answer
+        });
+        control.wait_parked(Duration::from_secs(60));
+        control.cancel();
+        control.release();
+        worker.join().expect("the kernel does not panic")
+    });
+    (answer, control)
+}
+
+/// The live control saw what the oracle's job did.
+pub fn same_job(control: &DrJobControl, job: &Job, case: &str) {
+    assert_eq!(control.checkpoints(), job.seen.get(), "{case}: checkpoints");
+    assert_eq!(control.reports(), *job.reports.borrow(), "{case}: reports");
 }

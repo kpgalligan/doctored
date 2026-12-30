@@ -1,0 +1,20 @@
+namespace doctored.lens_model
+
+test "no coefficient leaves a point where it is" {
+    let p: [f64; 2] = [40.0, -12.0]
+    assert radial_map([10.0, 10.0], 20.0, p, [0.0, 0.0, 0.0], 1.0) == p
+}
+
+test "a barrel folds where its slope reaches 0" {
+    assert radial_monotone(1.0, [-0.3, 0.0, 0.0])
+    assert !radial_monotone(1.2, [-0.3, 0.0, 0.0])
+    assert radial_folds([-0.3, 0.0, 0.0], 1.0)
+    assert !radial_folds([-0.1, 0.0, 0.0], 1.0)
+    assert radial_folds([0.0, 0.0, 0.0], std.f64.INFINITY)
+}
+
+test "a distortion's slope is its factor's at the centre" {
+    let lens = Distortion.PtLens { a: 0.01, b: -0.02, c: 0.03 }
+    assert distortion_factor(lens, 0.0) == distortion_slope(lens, 0.0)
+    assert tca_factor(Tca.Linear { kr: 1.01, kb: 0.99 }, 1, 0.5) == 1.0
+}

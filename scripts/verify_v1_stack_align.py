@@ -724,7 +724,7 @@ def alignment_error(g, wanted, size):
     return worst
 
 
-# The feature step's sizes (masters in core/src/feature_points.rs,
+# The feature step's sizes (masters in blood/feature_points.blood,
 # feature_register.rs and align_distortion.rs): the feature cap, a feature (x, y
 # f64 and 64 f32), a corner candidate (three f32), ANMS's candidates a feature
 # and a radius (f64), a match pair (four f64), the lens test's match record (a

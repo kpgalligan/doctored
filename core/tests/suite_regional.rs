@@ -1,14 +1,46 @@
-//! The regional render (`regional_*`) and bounded-support (`bounded_*`) test files as one binary.
+//! The regional render (`regional_*`) and bounded-support (`bounded_*`) test files as one binary, with `blood_align` and `blood_lens` (ported kernels against their oracles).
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/align_distortion_match_oracle.rs"]
+mod align_distortion_match_oracle;
+#[path = "common/align_distortion_oracle.rs"]
+mod align_distortion_oracle;
+#[path = "common/align_distortion_pair_oracle.rs"]
+mod align_distortion_pair_oracle;
+#[path = "common/align_projection_oracle.rs"]
+mod align_projection_oracle;
+#[path = "common/align_vignette_oracle.rs"]
+mod align_vignette_oracle;
 mod common;
+#[path = "common/feature_points_oracle.rs"]
+mod feature_points_oracle;
+#[path = "common/feature_register_oracle.rs"]
+mod feature_register_oracle;
 #[path = "common/float_fixture.rs"]
 mod float_fixture;
+#[path = "common/job_oracle.rs"]
+mod job_oracle;
+#[path = "common/lens_model_oracle.rs"]
+mod lens_model_oracle;
+#[path = "common/puppet_mesh_oracle.rs"]
+mod puppet_mesh_oracle;
+#[allow(dead_code)]
+#[path = "common/random_bits.rs"]
+mod random_bits;
 #[path = "common/region_plan.rs"]
 mod region_plan;
 #[path = "common/resource_report.rs"]
 mod resource_report;
+#[allow(dead_code)]
+#[path = "common/rng_oracle.rs"]
+mod rng_oracle;
+#[path = "common/sampling_gaussian_oracle.rs"]
+mod sampling_gaussian_oracle;
 
+#[path = "blood_align.rs"]
+mod blood_align;
+#[path = "blood_lens.rs"]
+mod blood_lens;
 #[path = "bounded_artwork_coverage.rs"]
 mod bounded_artwork_coverage;
 #[path = "bounded_brush_footprint.rs"]

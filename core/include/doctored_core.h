@@ -11193,7 +11193,7 @@ char *dr_precision_doc_fit_distortion(const DrPrecisionDocument *document,
     char **err_out);
 
 /* ---- Auto-Align Layers: feature registration -------------------------------
- * Feature registration (feature_points.rs / feature_register.rs).
+ * Feature registration (blood/feature_points.blood / feature_register.rs).
  * floating and reference are width x height grey bytes, row-major, unpadded;
  * 16 <= width, height <= 4096. On true map_out[9] is the row-major homography
  * (m[8] = 1) taking a floating point to the reference, continuous pixels, pixel

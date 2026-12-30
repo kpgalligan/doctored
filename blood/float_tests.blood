@@ -10,3 +10,10 @@ test "a NaN loses to a number and the sign of zero decides a tie" {
     assert min64(0.0, -0.0).to_bits() == 0x8000_0000_0000_0000
     assert max64(1.0, 2.0) == 2.0
 }
+
+test "the total order in f64 puts -0 below 0 and a NaN last" {
+    assert total_order64(-0.0) < total_order64(0.0)
+    assert total_order64(std.f64.NEG_INFINITY) < total_order64(-1.0)
+    assert total_order64(-2.0) < total_order64(-1.0)
+    assert total_order64(std.f64.INFINITY) < total_order64(std.f64.NAN)
+}

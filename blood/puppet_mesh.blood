@@ -1,0 +1,435 @@
+// Puppet Warp's mesh, ported from `core/src/puppet_mesh.rs`, whose module doc gives THE MASK, THE GRID and
+// LOCATE AND SNAP. The options' JSON is read there, and the walk over the layer's opaque pixels with the
+// mask's offset stays there; the Rust core holds the finished mesh.
+namespace doctored.puppet_mesh
+
+/// A canvas rectangle.
+@repr(C) @derive(Copy)
+pub struct Rect {
+    x: i64
+    y: i64
+    w: u32
+    h: u32
+}
+
+/// The finest cell side, in pixels (module doc).
+const MIN_SPACING: u32 = 4
+
+/// A plane-local box, its last column and row inside it.
+@repr(C) @derive(Copy)
+pub struct MaskBox {
+    x0: u64
+    y0: u64
+    x1: u64
+    y1: u64
+}
+
+/// What a finished mesh is beside its vertices, triangles and cells: the canvas position of corner
+/// (0, 0), the cell side, the vertices' outward-rounded box and the two counts (cell `k` owns
+/// triangles `2k` and `2k + 1`).
+@repr(C) @derive(Copy)
+pub struct MeshFrame {
+    origin: [f64; 2]
+    spacing: f64
+    bounds: Rect
+    vertices: u64
+    cells: u64
+}
+
+/// The outward-rounded bounding box of `points` (at least 1 × 1). It wraps as Rust's does, for no
+/// points at all.
+@overflow(wrap)
+fn outward_bounds(points: [[f64; 2]]) -> Rect {
+    let low: [f64; 2] = [std.f64.INFINITY, std.f64.INFINITY]
+    let high: [f64; 2] = [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+    for p in points {
+        for k in 0..2 {
+            low[k] = doctored.float.min64(low[k], p[k])
+            high[k] = doctored.float.max64(high[k], p[k])
+        }
+    }
+    let x0 = low[0].floor().to_i64()
+    let y0 = low[1].floor().to_i64()
+    let x1 = std.num.max(high[0].ceil().to_i64(), x0 + 1)
+    let y1 = std.num.max(high[1].ceil().to_i64(), y0 + 1)
+    Rect { x: x0, y: y0, w: side(x1 - x0), h: side(y1 - y0) }
+}
+
+/// `length` as a side, the largest one when it does not fit.
+fn side(length: i64) -> u32 {
+    if length < 0 || length > std.u32.MAX.to_i64() { std.u32.MAX } else { length.to_u32() }
+}
+
+/// The side of square cells that lays about `target` of them over `count` pixels.
+fn spacing_for(count: u64, target: u64) -> u32 {
+    std.num.max((count.to_f64() / target.to_f64()).sqrt().ceil().to_u32(), MIN_SPACING)
+}
+
+/// A side a quarter longer, rounded up.
+fn coarser(h: u32) -> u32 { (h * 5 + 3) / 4 }
+
+/// The offset mask's bounding box and count, plane-local; a byte of at least 128 is in.
+fn extent(mask: [u8], pw: u64, ph: u64, job: doctored.job.JobContext) -> (MaskBox, u64)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let count: u64 = 0
+    let b = MaskBox { x0: std.u64.MAX, y0: std.u64.MAX, x1: 0, y1: 0 }
+    for y in 0..ph {
+        job.check()?
+        for x in 0..pw {
+            if mask[y * pw + x] >= 128 {
+                count += 1
+                b.x0 = std.num.min(b.x0, x)
+                b.x1 = std.num.max(b.x1, x)
+                b.y0 = std.num.min(b.y0, y)
+                b.y1 = std.num.max(b.y1, y)
+            }
+        }
+    }
+    (b, count)
+}
+
+/// One corner row: its first vertex index and its sorted columns.
+struct CornerRow {
+    base: u64
+    cols: Vec<u32>
+}
+
+/// The mesh of `mask` over its box `b` at the first spacing from `first` that keeps at most
+/// `vertices.len()` vertices. `base` is the canvas position of the plane's corner.
+fn build(
+    mask: [u8],
+    pw: u64,
+    b: MaskBox,
+    base: [i64; 2],
+    first: u32,
+    mut cells: [[u32; 2]],
+    mut vertices: [[f64; 2]],
+    mut triangles: [[u32; 3]],
+    job: doctored.job.JobContext,
+) -> MeshFrame
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let h = first
+    loop {
+        let kept = kept_cells(h.to_u64(), b, mask, pw, mut cells, job)?
+        let corners = corner_rows(cells[0..kept], ((b.y1 - b.y0) / h.to_u64() + 1).to_u32())
+        let total: u64 = 0
+        for row in corners { total += row.cols.len() }
+        if total <= vertices.len() {
+            let origin: [f64; 2] = [
+                (base[0] + b.x0.to_i64()).to_f64(),
+                (base[1] + b.y0.to_i64()).to_f64(),
+            ]
+            let grid = cells[0..kept]
+            return assemble(origin, h.to_f64(), grid, corners, mut vertices, mut triangles)
+        }
+        h = coarser(h)
+    }
+}
+
+/// The full grid over `rect` (Perspective Warp's extension): every
+/// cell kept, square cells of side `h = max(4, ⌈√(area / t)⌉)` (`t` the
+/// Density's target) anchored at the rect's top-left and grown by a quarter
+/// while the grid would pass `vertices.len()`, split by `build`'s
+/// rule. The last row and column of cells may overhang the rect, which is not empty.
+fn grid(
+    rect: Rect,
+    target: u64,
+    mut cells: [[u32; 2]],
+    mut vertices: [[f64; 2]],
+    mut triangles: [[u32; 3]],
+) -> MeshFrame {
+    let count = rect.w.to_u64() * rect.h.to_u64()
+    let h = spacing_for(count, target)
+    let columns = div_ceil(rect.w, h)
+    let rows = div_ceil(rect.h, h)
+    while (columns.to_u64() + 1) * (rows.to_u64() + 1) > vertices.len() {
+        h = coarser(h)
+        columns = div_ceil(rect.w, h)
+        rows = div_ceil(rect.h, h)
+    }
+    let kept: u64 = 0
+    for j in 0..rows {
+        for i in 0..columns {
+            cells[kept] = [j, i]
+            kept += 1
+        }
+    }
+    let corners = corner_rows(cells[0..kept], rows)
+    let origin: [f64; 2] = [rect.x.to_f64(), rect.y.to_f64()]
+    assemble(origin, h.to_f64(), cells[0..kept], corners, mut vertices, mut triangles)
+}
+
+fn div_ceil(a: u32, b: u32) -> u32 { if a % b == 0 { a / b } else { a / b + 1 } }
+
+/// The vertices (row by row) and the two triangles of each kept cell, split
+/// by the module doc's alternating rule: `build`'s and `grid`'s shared
+/// assembly.
+fn assemble(
+    origin: [f64; 2],
+    spacing: f64,
+    cells: [[u32; 2]],
+    corners: [CornerRow],
+    mut vertices: [[f64; 2]],
+    mut triangles: [[u32; 3]],
+) -> MeshFrame {
+    let count: u64 = 0
+    for row in 0..corners.len() {
+        for col in corners[row].cols {
+            vertices[count] = [
+                origin[0] + col.to_f64() * spacing,
+                origin[1] + row.to_f64() * spacing,
+            ]
+            count += 1
+        }
+    }
+    for k in 0..cells.len() {
+        let j = cells[k][0]
+        let i = cells[k][1]
+        let tl = corner(corners, j, i)
+        let tr = corner(corners, j, i + 1)
+        let bl = corner(corners, j + 1, i)
+        let br = corner(corners, j + 1, i + 1)
+        if (i + j) % 2 == 0 {
+            triangles[2 * k] = [tl, tr, br]
+            triangles[2 * k + 1] = [tl, br, bl]
+        } else {
+            triangles[2 * k] = [tl, tr, bl]
+            triangles[2 * k + 1] = [tr, br, bl]
+        }
+    }
+    let bounds = outward_bounds(vertices[0..count])
+    MeshFrame { origin, spacing, bounds, vertices: count, cells: cells.len() }
+}
+
+/// The vertex at row `row`, column `col`: a kept cell's corner, so it is there.
+fn corner(corners: [CornerRow], row: u32, col: u32) -> u32 {
+    let r = corners[row.to_u64()]
+    let at = std.slice.partition_point(r.cols) { c => c < col }
+    assert r.cols[at] == col
+    (r.base + at).to_u32()
+}
+
+/// The kept cells at spacing `h` over the mask box `b` (plane-local, inclusive),
+/// row-major, written to `cells`; how many.
+fn kept_cells(
+    h: u64,
+    b: MaskBox,
+    mask: [u8],
+    pw: u64,
+    mut cells: [[u32; 2]],
+    job: doctored.job.JobContext,
+) -> u64
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let ncx = (b.x1 - b.x0) / h + 1
+    let ncy = (b.y1 - b.y0) / h + 1
+    let count: u64 = 0
+    let hit = Vec.filled<bool>(ncx, false)
+    for j in 0..ncy {
+        job.check()?
+        for v in mut hit { v = false }
+        let y0 = b.y0 + j * h
+        let y1 = std.num.min(y0 + h - 1, b.y1)
+        for y in y0..=y1 {
+            for x in b.x0..=b.x1 {
+                if mask[y * pw + x] >= 128 { hit[(x - b.x0) / h] = true }
+            }
+        }
+        for i in 0..ncx {
+            if hit[i] {
+                cells[count] = [j.to_u32(), i.to_u32()]
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+/// Each corner row's first vertex index and its sorted columns.
+fn corner_rows(cells: [[u32; 2]], rows: u32) -> Vec<CornerRow> {
+    let out: Vec<CornerRow> = []
+    for _ in 0..=rows { out.push(CornerRow { base: 0, cols: [] }) }
+    for cell in cells {
+        for r in cell[0].to_u64()..=cell[0].to_u64() + 1 {
+            out[r].cols.push(cell[1])
+            out[r].cols.push(cell[1] + 1)
+        }
+    }
+    let base: u64 = 0
+    for row in mut out {
+        row.cols.sort()
+        row.cols.dedup()
+        row.base = base
+        base += row.cols.len()
+    }
+    out
+}
+
+/// A finished mesh's cells, sorted, with where they lie.
+@derive(Copy)
+struct Cells {
+    origin: [f64; 2]
+    spacing: f64
+    cells: view [[u32; 2]]
+}
+
+/// The first rest triangle (index order) whose closed area holds `p`.
+fn Cells.locate(d: Cells, p: [f64; 2]) -> Option<u64> {
+    let fx = (p[0] - d.origin[0]) / d.spacing
+    let fy = (p[1] - d.origin[1]) / d.spacing
+    if !fx.is_finite() || !fy.is_finite() { return .None }
+    let ix = fx.floor()
+    let iy = fy.floor()
+    let columns: [f64; 2] = if fx == ix { [ix - 1.0, ix] } else { [ix, ix] }
+    let rows: [f64; 2] = if fy == iy { [iy - 1.0, iy] } else { [iy, iy] }
+    let last = std.u32.MAX.to_f64()
+    let best: Option<u64> = .None
+    for j in rows {
+        for i in columns {
+            if i < 0.0 || j < 0.0 || i > last || j > last { continue }
+            let row = j.to_u32()
+            let column = i.to_u32()
+            let k = std.slice.partition_point(d.cells) { c =>
+                c[0] < row || c[0] == row && c[1] < column
+            }
+            if k == d.cells.len || d.cells[k][0] != row || d.cells[k][1] != column { continue }
+            let u = fx - i
+            let v = fy - j
+            let even = (row + column) % 2 == 0
+            let first = if even { v <= u } else { u + v <= 1.0 }
+            let second = if even { u <= v } else { u + v >= 1.0 }
+            let hit: Option<u64> = if first {
+                .Some(2 * k)
+            } else if second {
+                .Some(2 * k + 1)
+            } else {
+                .None
+            }
+            if hit is .Some(t) {
+                best = if best is .Some(b) { .Some(std.num.min(b, t)) } else { .Some(t) }
+            }
+        }
+    }
+    best
+}
+
+/// The nearest vertex of `triangle` (`locate`'s) to `p`, ties to the lower
+/// index.
+fn snap(vertices: [[f64; 2]], triangle: [u32], p: [f64; 2]) -> u64 {
+    let best: Option<(f64, u64)> = .None
+    for v in triangle {
+        let q = vertices[v.to_u64()]
+        let dx = q[0] - p[0]
+        let dy = q[1] - p[1]
+        let d = dx * dx + dy * dy
+        let better = if best is .Some(b) { d < b.0 || d == b.0 && v.to_u64() < b.1 } else { true }
+        if better { best = .Some((d, v.to_u64())) }
+    }
+    let .Some(nearest) = best else { return 0 }
+    nearest.1
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/puppet_mesh.rs`. A trap answers 0.
+
+/// The mask's box, its count, and the first spacing `build` tries for `target` cells. Answers 1,
+/// or 2 when cancelled.
+@export("drb_mesh_extent")
+pub fn export_extent(
+    mask: [u8],
+    pw: u64,
+    ph: u64,
+    target: u64,
+    job: u64,
+    mut out: MaskBox,
+    mut count: u64,
+    mut spacing: u32,
+) -> i32 needs { doctored.job.Host } {
+    let found = extent(mask, pw, ph, doctored.job.JobContext { host: job }) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    out = found.0
+    count = found.1
+    spacing = spacing_for(found.1, target)
+    1
+}
+
+/// `cells` holds a cell for each the box has at `spacing`; the mesh keeps at most `vertices.len()`
+/// vertices. Answers 1, or 2 when cancelled.
+@export("drb_mesh_build")
+pub fn export_build(
+    mask: [u8],
+    pw: u64,
+    b: [MaskBox],
+    base: [i64],
+    spacing: u32,
+    mut cells: [[u32; 2]],
+    mut vertices: [[f64; 2]],
+    mut triangles: [[u32; 3]],
+    job: u64,
+    mut frame: MeshFrame,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    let at: [i64; 2] = [base[0], base[1]]
+    frame = build(
+        mask,
+        pw,
+        b[0],
+        at,
+        spacing,
+        mut cells,
+        mut vertices,
+        mut triangles,
+        control,
+    ) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}
+
+@export("drb_mesh_grid")
+pub fn export_grid(
+    rect: [Rect],
+    target: u64,
+    mut cells: [[u32; 2]],
+    mut vertices: [[f64; 2]],
+    mut triangles: [[u32; 3]],
+    mut frame: MeshFrame,
+) -> i32 {
+    frame = grid(rect[0], target, mut cells, mut vertices, mut triangles)
+    1
+}
+
+@export("drb_outward_bounds")
+pub fn export_outward_bounds(points: [[f64; 2]], mut out: Rect) -> i32 {
+    out = outward_bounds(points)
+    1
+}
+
+/// `found` says whether `out` was written.
+@export("drb_mesh_locate")
+pub fn export_locate(
+    origin: [f64],
+    spacing: f64,
+    cells: [[u32; 2]],
+    p: [f64],
+    mut out: u64,
+    mut found: bool,
+) -> i32 {
+    let mesh = Cells { origin: doctored.lens_model.pair(origin), spacing, cells }
+    let triangle = mesh.locate(doctored.lens_model.pair(p))
+    found = triangle.is_some()
+    if triangle is .Some(t) { out = t }
+    1
+}
+
+@export("drb_mesh_snap")
+pub fn export_snap(vertices: [[f64; 2]], triangle: [u32], p: [f64], mut out: u64) -> i32 {
+    out = snap(vertices, triangle, doctored.lens_model.pair(p))
+    1
+}

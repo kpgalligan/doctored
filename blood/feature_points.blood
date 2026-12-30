@@ -1,0 +1,467 @@
+// Feature points for Auto-Align's feature registration:
+// multi-scale oriented patches (Brown, Szeliski and Winder's MOPS) on one
+// grey frame. Plain numbers only; `feature_register` matches two frames'
+// features and fits the homography. Ported from the Rust module of the same name, which only the
+// registration called.
+//
+// THE PYRAMID. Level 0 is the frame's grey bytes over 255. Each next level
+// is the previous one blurred by `PYRAMID_SIGMA` (taps from
+// `sampling_gaussian.taps`, the crate's one Gaussian kernel) and
+// averaged 2 × 2, so a level pixel's centre `i + 0.5` is level-0 point
+// `(i + 0.5)·2^l` exactly. Levels stop before the short side would pass
+// below `MIN_LEVEL_SIDE`, at most `MAX_LEVELS`. A frame whose longer
+// side is under `UPSAMPLE_BELOW` is first detected on level 0 upsampled
+// 2× (bilinear, its pixel centre `i + 0.5` at level-0 point `(i + 0.5)/2`),
+// so the margin and the descriptor window halve in frame pixels;
+// that level shares the feature budget in proportion to its area too.
+//
+// THE CORNERS. On each level, the harmonic-mean Harris response
+// `det(S) / tr(S)` of the structure tensor S (gradients of the level blurred
+// by `DERIVATIVE_SIGMA`, their products blurred by `INTEGRATION_SIGMA`);
+// its 3 × 3 maxima over `RESPONSE_THRESHOLD`, far enough from the edge
+// that the descriptor's window fits (`MARGIN`), refined to sub-pixel by a
+// parabola per axis. Adaptive non-maximal suppression keeps each level's
+// share of `MAX_FEATURES` (in proportion to its area), the corners
+// farthest from any clearly stronger one, so they spread over the frame
+// instead of crowding its most textured part.
+//
+// THE DESCRIPTOR. The orientation is the gradient of the level blurred by
+// `ORIENTATION_SIGMA` at the corner. 8 × 8 samples, `DESCRIPTOR_SPACING`
+// level pixels apart on a grid turned to that orientation, bilinear on the
+// level blurred by `DESCRIPTOR_SIGMA`, made zero-mean and unit-variance
+// (so a gain or offset between the frames cancels).
+namespace doctored.feature_points
+
+/// A descriptor's values: 8 × 8.
+const DESCRIPTOR_LEN: u64 = 64
+const DESCRIPTOR_SIDE: u64 = 8
+
+/// The most features one frame keeps, over all levels (`core/src/feature_register.rs` has the same
+/// number for its buffers). Why 2000: the
+/// matcher compares every pair (2000² descriptor distances, a fraction of a
+/// second in a release build), and a frame that shares a sixth of its area
+/// with the other still keeps a few hundred corners in the overlap, many
+/// times the RANSAC fit's `MIN_INLIERS`.
+const MAX_FEATURES: u64 = 2000
+
+/// The shortest level side the pyramid builds. A 64-px level holds about
+/// one descriptor window (40 px) plus its margin; a smaller one has no room
+/// for a corner.
+const MIN_LEVEL_SIDE: u64 = 64
+
+/// At most five levels: a 2048-px frame's fifth is 128 px, already a
+/// sixteenth of the frame, and coarser levels add no corners that matter.
+const MAX_LEVELS: u64 = 5
+
+/// The blur before each halving: MOPS's σ_p = 1, enough that the 2 × 2
+/// average does not alias the next level.
+const PYRAMID_SIGMA: f64 = 1.0
+
+/// The gradient scale (MOPS's σ_d = 1): the level's own finest structure.
+const DERIVATIVE_SIGMA: f64 = 1.0
+
+/// The structure tensor's window (MOPS's σ_i = 1.5): a corner's neighbourhood
+/// of about 9 px, small enough that two corners a descriptor apart stay two.
+const INTEGRATION_SIGMA: f64 = 1.5
+
+/// The orientation's scale (MOPS's σ_o = 4.5): a corner's dominant gradient
+/// over about its descriptor's inner half, stable under a few degrees of
+/// rotation and a pixel of position error.
+const ORIENTATION_SIGMA: f64 = 4.5
+
+/// The descriptor's pre-blur: half its sample spacing, so the 5-px samples
+/// do not alias and a sub-pixel shift moves a sample by a fraction of its
+/// value (MOPS samples a level two octaves coarser; this is the same band).
+const DESCRIPTOR_SIGMA: f64 = 2.5
+
+/// The descriptor's sample spacing in level pixels (MOPS's s = 5): the
+/// window spans 40 px, wide enough to be distinctive on soft texture (cloud).
+const DESCRIPTOR_SPACING: f64 = 5.0
+
+/// The least corner response kept, on 0…1 levels. The response is about the
+/// smaller eigenvalue of the smoothed squared gradient, so 1e-6 is a gradient
+/// of about a quarter of a 8-bit level per pixel: only areas flat to the
+/// quantization (a clipped sky, the mid-grey surround) are dropped, and ANMS
+/// picks the strong, well-spread corners from the rest. MOPS's 10 on 0…255
+/// levels (10 / 255² here) was too high for soft texture: a 600 × 400 view
+/// of the cloud fixture kept 137 corners and its 30° neighbour did not
+/// register (`core/tests/feature_register.rs`); at 1e-6 they keep about 1,950
+/// each and register on 344 inliers.
+const RESPONSE_THRESHOLD: f32 = 1e-6f32
+
+/// ANMS's robustness (MOPS's c_robust = 0.9): a corner is suppressed only by
+/// one at least a tenth stronger, so two near-equal neighbours both count.
+const ROBUST: f32 = 0.9f32
+
+/// How many of a level's strongest candidates ANMS considers per feature it
+/// keeps. It is quadratic in the candidates; four times the budget keeps it
+/// at a few million comparisons while leaving it plenty to spread.
+const CANDIDATES_PER_FEATURE: u64 = 4
+
+/// The distance from a level's edge a corner must keep, in level pixels: the
+/// turned descriptor grid's corner sample is 17.5·√2 ≈ 24.7 px from its
+/// centre, plus one for the bilinear neighbour and one for rounding.
+const MARGIN: u64 = 27
+
+/// A frame whose longer side is under this many pixels is detected on its
+/// 2× upsampled level first (`upsampled`; `core/src/feature_register.rs`' memory plan has the same
+/// number). Why 512: on a small frame a
+/// narrow overlap is narrower than level 0's margin on both sides plus a
+/// descriptor window (37 and 57 px at 15 % of 250 and 382 px, against
+/// 2 × 27 + 40), so no corner fits in both frames; the upsampled level halves
+/// both in frame pixels. Below 512 px the upsampled plane's four times the
+/// pixels stay under a megapixel, the size of an ordinary level 0; a larger
+/// frame keeps its own level 0 as the finest.
+const UPSAMPLE_BELOW: u64 = 512
+
+/// One feature: its position in level-0 continuous pixels (pixel i's centre
+/// at i + 0.5) and its descriptor.
+pub struct Feature {
+    pub x: f64
+    pub y: f64
+    pub descriptor: [f32; 64]
+}
+
+/// One grey plane, row-major.
+struct Plane {
+    width: u64
+    height: u64
+    values: Vec<f32>
+}
+
+/// Bilinear at the continuous point (x, y), pixel i's centre at i + 0.5,
+/// clamped at the edges.
+fn Plane.sample(plane: Plane, x: f64, y: f64) -> f32 {
+    let w = plane.width
+    let h = plane.height
+    let fx = std.f64.clamp(x - 0.5, 0.0, (w - 1).to_f64())
+    let fy = std.f64.clamp(y - 0.5, 0.0, (h - 1).to_f64())
+    let x0 = std.num.min(fx.to_u64(), std.num.max(w, 2) - 2)
+    let y0 = std.num.min(fy.to_u64(), std.num.max(h, 2) - 2)
+    let x1 = std.num.min(x0 + 1, w - 1)
+    let y1 = std.num.min(y0 + 1, h - 1)
+    let tx = (fx - x0.to_f64()).to_f32()
+    let ty = (fy - y0.to_f64()).to_f32()
+    let a = plane.values[y0 * w + x0]
+    let b = plane.values[y0 * w + x1]
+    let c = plane.values[y1 * w + x0]
+    let d = plane.values[y1 * w + x1]
+    let top = a + (b - a) * tx
+    let bottom = c + (d - c) * tx
+    top + (bottom - top) * ty
+}
+
+/// `values` (`width × height`) blurred by `sigma`, separably, the edges
+/// clamped. The taps are the one Gaussian's; this is the one-channel twin of
+/// `core/src/sampling_gaussian.rs`' `blur_band` FIR (the master), which reads RGBA.
+fn blur(values: [f32], width: u64, height: u64, sigma: f64) -> Vec<f32>
+    needs { doctored.libm.Libm }
+{
+    let taps: Vec<f32> = []
+    for t in doctored.sampling_gaussian.taps(sigma) { taps.push(t.to_f32()) }
+    let half = (taps.len() / 2).to_i64()
+    let across = Vec.filled<f32>(values.len(), 0.0)
+    for y in 0..height {
+        for x in 0..width {
+            let sum: f32 = 0.0
+            for k in 0..taps.len() {
+                let sx = std.num.clamp(x.to_i64() + k.to_i64() - half, 0, width.to_i64() - 1)
+                sum += taps[k] * values[y * width + sx.to_u64()]
+            }
+            across[y * width + x] = sum
+        }
+    }
+    let out = Vec.filled<f32>(values.len(), 0.0)
+    for y in 0..height {
+        for k in 0..taps.len() {
+            let sy = std.num.clamp(y.to_i64() + k.to_i64() - half, 0, height.to_i64() - 1)
+            let source = sy.to_u64() * width
+            for x in 0..width { out[y * width + x] += taps[k] * across[source + x] }
+        }
+    }
+    out
+}
+
+/// The next pyramid level: `plane` blurred by `PYRAMID_SIGMA`, 2 × 2
+/// averaged (an odd last row or column dropped).
+fn halve(plane: Plane) -> Plane needs { doctored.libm.Libm } {
+    let blurred = blur(plane.values, plane.width, plane.height, PYRAMID_SIGMA)
+    let width = plane.width / 2
+    let height = plane.height / 2
+    let values = Vec.filled<f32>(width * height, 0.0)
+    for y in 0..height {
+        for x in 0..width {
+            let i = 2 * y * plane.width + 2 * x
+            values[y * width + x] = 0.25
+                * (blurred[i]
+                    + blurred[i + 1]
+                    + blurred[i + plane.width]
+                    + blurred[i + plane.width + 1])
+        }
+    }
+    Plane { width, height, values }
+}
+
+/// `plane` at twice its size, bilinear through `Plane.sample`: the new
+/// level's pixel centre `i + 0.5` is `plane`'s point `(i + 0.5) / 2`.
+fn upsampled(plane: Plane) -> Plane {
+    let width = 2 * plane.width
+    let height = 2 * plane.height
+    let values: Vec<f32> = Vec.with_capacity(width * height)
+    for y in 0..height {
+        let sy = (y.to_f64() + 0.5) / 2.0
+        for x in 0..width { values.push(plane.sample((x.to_f64() + 0.5) / 2.0, sy)) }
+    }
+    Plane { width, height, values }
+}
+
+/// The harmonic-mean Harris response `det(S) / tr(S)` of `plane` (0 where
+/// the trace is 0).
+fn response(plane: Plane) -> Vec<f32> needs { doctored.libm.Libm } {
+    let w = plane.width
+    let h = plane.height
+    let gx = Vec.filled<f32>(w * h, 0.0)
+    let gy = Vec.filled<f32>(w * h, 0.0)
+    gradients(blur(plane.values, w, h, DERIVATIVE_SIGMA), w, h, mut gx, mut gy)
+    let gxy: Vec<f32> = Vec.with_capacity(w * h)
+    for i in 0..w * h { gxy.push(gx[i] * gy[i]) }
+    let sxx = squares(move gx, w, h)
+    let syy = squares(move gy, w, h)
+    let sxy = blur(gxy, w, h, INTEGRATION_SIGMA)
+    let out: Vec<f32> = Vec.with_capacity(w * h)
+    for i in 0..w * h {
+        let a = sxx[i]
+        let b = syy[i]
+        let c = sxy[i]
+        let trace = a + b
+        out.push(if trace > 1e-12f32 { (a * b - c * c) / trace } else { 0.0 })
+    }
+    out
+}
+
+/// The central differences of `smooth`, one-sided over a doubled step at the edges.
+fn gradients(smooth: [f32], w: u64, h: u64, mut gx: [f32], mut gy: [f32]) {
+    for y in 0..h {
+        for x in 0..w {
+            let l = if x == 0 { 0 } else { x - 1 }
+            let r = std.num.min(x + 1, w - 1)
+            let u = if y == 0 { 0 } else { y - 1 }
+            let d = std.num.min(y + 1, h - 1)
+            gx[y * w + x] = 0.5 * (smooth[y * w + r] - smooth[y * w + l])
+            gy[y * w + x] = 0.5 * (smooth[d * w + x] - smooth[u * w + x])
+        }
+    }
+}
+
+/// `g` squared, then blurred by `INTEGRATION_SIGMA`.
+fn squares(move g: Vec<f32>, w: u64, h: u64) -> Vec<f32> needs { doctored.libm.Libm } {
+    for v in mut g { v *= v }
+    blur(g, w, h, INTEGRATION_SIGMA)
+}
+
+/// A corner candidate: level continuous position and response.
+@derive(Copy)
+struct Candidate {
+    x: f32
+    y: f32
+    strength: f32
+}
+
+/// The parabola vertex through (−1, a), (0, b), (1, c), held within ±0.5.
+fn vertex(a: f32, b: f32, c: f32) -> f32 {
+    let curve = a - 2.0 * b + c
+    if curve.is_nan() || curve >= 0.0 { return 0.0 }
+    std.f32.clamp(0.5 * (a - c) / curve, -0.5, 0.5)
+}
+
+/// Whether `f` at (`x`, `y`) is the largest of its 3 × 3 pixels; ties go to the first in raster
+/// order.
+fn peak(f: [f32], width: u64, x: u64, y: u64) -> bool {
+    let v = f[y * width + x]
+    for dy in 0u64..3 {
+        for dx in 0u64..3 {
+            if dx == 1 && dy == 1 { continue }
+            let n = f[(y + dy - 1) * width + x + dx - 1]
+            if n > v { return false }
+            if n == v && (dy < 1 || dy == 1 && dx < 1) { return false }
+        }
+    }
+    true
+}
+
+/// The 3 × 3 maxima of `f` over the threshold, inside the margin, at
+/// sub-pixel positions.
+fn maxima(f: [f32], width: u64, height: u64) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let lo = MARGIN
+    if width <= 2 * lo || height <= 2 * lo { return out }
+    for y in lo..height - lo {
+        for x in lo..width - lo {
+            let i = y * width + x
+            let v = f[i]
+            if v.is_nan() || v <= RESPONSE_THRESHOLD { continue }
+            if !peak(f, width, x, y) { continue }
+            out.push(Candidate {
+                x: x.to_f32() + 0.5 + vertex(f[i - 1], v, f[i + 1]),
+                y: y.to_f32() + 0.5 + vertex(f[i - width], v, f[i + width]),
+                strength: v,
+            })
+        }
+    }
+    out
+}
+
+/// Adaptive non-maximal suppression: the `keep` candidates with the largest
+/// distance to a candidate more than 1/`ROBUST` as strong.
+fn suppress(found: [Candidate], keep: u64) -> Vec<Candidate> {
+    // Strongest first; equals keep their order, as in Rust's stable sort.
+    let order: Vec<(i32, u64)> = []
+    for i in 0..found.len() { order.push((doctored.float.total_order32(found[i].strength), i)) }
+    order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let candidates: Vec<Candidate> = []
+    for k in 0..std.num.min(order.len(), keep * CANDIDATES_PER_FEATURE) {
+        candidates.push(found[order[k].1])
+    }
+    let radii: Vec<(i32, u64)> = Vec.with_capacity(candidates.len())
+    for i in 0..candidates.len() {
+        let c = candidates[i]
+        let nearest = std.f32.INFINITY
+        // Sorted strongest first: only earlier candidates can be stronger.
+        for j in 0..i {
+            let d = candidates[j]
+            if c.strength < ROBUST * d.strength {
+                let dx = c.x - d.x
+                let dy = c.y - d.y
+                nearest = doctored.float.min32(nearest, dx * dx + dy * dy)
+            }
+        }
+        radii.push((doctored.float.total_order32(nearest), i))
+    }
+    // Largest radius first; ties keep the stronger (earlier) one.
+    radii.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let out: Vec<Candidate> = []
+    for k in 0..std.num.min(radii.len(), keep) { out.push(candidates[radii[k].1]) }
+    out
+}
+
+/// The oriented descriptor at level point (x, y), or `None` on a patch with
+/// no variance.
+fn describe(oriented: Plane, patch: Plane, x: f64, y: f64) -> Option<[f32; 64]>
+    needs { doctored.libm.Libm }
+{
+    let gx = (oriented.sample(x + 1.0, y) - oriented.sample(x - 1.0, y)).to_f64()
+    let gy = (oriented.sample(x, y + 1.0) - oriented.sample(x, y - 1.0)).to_f64()
+    let norm = doctored.libm.Libm.hypot(gx, gy)
+    let c = if norm > 1e-12 { gx / norm } else { 1.0 }
+    let s = if norm > 1e-12 { gy / norm } else { 0.0 }
+    let d = [0.0f32; 64]
+    let centre = (DESCRIPTOR_SIDE.to_f64() - 1.0) / 2.0
+    for j in 0..DESCRIPTOR_SIDE {
+        for i in 0..DESCRIPTOR_SIDE {
+            let u = (i.to_f64() - centre) * DESCRIPTOR_SPACING
+            let v = (j.to_f64() - centre) * DESCRIPTOR_SPACING
+            // The grid's x axis along the gradient, its y axis across it.
+            d[j * DESCRIPTOR_SIDE + i] = patch.sample(x + c * u - s * v, y + s * u + c * v)
+        }
+    }
+    let n = DESCRIPTOR_LEN.to_f32()
+    // Rust's float `sum` starts from −0.
+    let sum: f32 = -0.0
+    for v in d { sum += v }
+    let mean = sum / n
+    let spread: f32 = -0.0
+    for v in d { spread += (v - mean) * (v - mean) }
+    let variance = spread / n
+    if variance.is_nan() || variance <= 1e-10f32 { return .None }
+    let scale = 1.0 / variance.sqrt()
+    for i in 0..DESCRIPTOR_LEN { d[i] = (d[i] - mean) * scale }
+    .Some(d)
+}
+
+/// The pyramid's level sizes for a frame.
+fn levels(width: u64, height: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    out.push((width, height))
+    while out.len() < MAX_LEVELS {
+        let (w, h) = out[out.len() - 1]
+        if std.num.min(w, h) / 2 < MIN_LEVEL_SIDE { break }
+        out.push((w / 2, h / 2))
+    }
+    out
+}
+
+fn div_ceil(a: u64, b: u64) -> u64 { if a % b == 0 { a / b } else { a / b + 1 } }
+
+/// The features of the grey frame `samples` (`width × height`, row-major),
+/// at most `MAX_FEATURES`. Empty when the frame is smaller than a level or
+/// `samples` is not `width × height` long.
+pub fn detect(samples: [u8], width: u64, height: u64) -> Vec<Feature>
+    needs { doctored.libm.Libm }
+{
+    let out: Vec<Feature> = []
+    if width < 2 || height < 2 || samples.len() != width * height { return out }
+    let sizes = levels(width, height)
+    let upsample = std.num.max(width, height) < UPSAMPLE_BELOW
+    let finer = if upsample { 4 * width * height } else { 0 }
+    let area = finer
+    for size in sizes { area += size.0 * size.1 }
+    let values: Vec<f32> = Vec.with_capacity(samples.len())
+    for v in samples { values.push(v.to_f32() / 255.0) }
+    let plane = Plane { width, height, values }
+    if upsample {
+        detect_level(upsampled(plane), 0.5, div_ceil(MAX_FEATURES * finer, area), mut out)
+    }
+    for level in 0..sizes.len() {
+        if level > 0 { plane = halve(plane) }
+        let budget = div_ceil(MAX_FEATURES * sizes[level].0 * sizes[level].1, area)
+        detect_level(plane, (1u64 << level.to_u32()).to_f64(), budget, mut out)
+    }
+    out.truncate(MAX_FEATURES)
+    out
+}
+
+/// One level's features, at most `budget`, appended to `out` at level-0
+/// positions (a level point times `to_frame`).
+fn detect_level(plane: Plane, to_frame: f64, budget: u64, mut out: Vec<Feature>)
+    needs { doctored.libm.Libm }
+{
+    let w = plane.width
+    let h = plane.height
+    let kept = suppress(maxima(response(plane), w, h), budget)
+    if kept.is_empty() { return }
+    let oriented = Plane {
+        width: w,
+        height: h,
+        values: blur(plane.values, w, h, ORIENTATION_SIGMA),
+    }
+    let patch = Plane { width: w, height: h, values: blur(plane.values, w, h, DESCRIPTOR_SIGMA) }
+    for c in kept {
+        let x = c.x.to_f64()
+        let y = c.y.to_f64()
+        if describe(oriented, patch, x, y) is .Some(descriptor) {
+            out.push(Feature { x: x * to_frame, y: y * to_frame, descriptor })
+        }
+    }
+}
+
+// -------------------------------------------------------------- the export --
+
+/// For the tests: `detect`'s caller is `feature_register`. A place and a descriptor for each of the
+/// `count` features. Answers 1; a trap answers 0.
+@export("drb_feature_detect")
+pub fn export_detect(
+    samples: [u8],
+    width: u64,
+    height: u64,
+    mut places: [[f64; 2]],
+    mut descriptors: [[f32; 64]],
+    mut count: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    let found = detect(samples, width, height)
+    count = found.len()
+    for i in 0..found.len() {
+        places[i] = [found[i].x, found[i].y]
+        descriptors[i] = found[i].descriptor
+    }
+    1
+}

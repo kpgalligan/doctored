@@ -1,0 +1,596 @@
+// Auto-Align Layers' Vignette Removal, ported from `core/src/align_vignette.rs`, whose module doc gives THE
+// MODEL, THE FIT and the numbers. The walk over the sample grids stays there, since each sample reads the
+// document's layers through a closure; every number of a sample, and the fit, are made here.
+namespace doctored.align_vignette
+
+/// The coefficients the fit searches (module doc).
+const LOWEST: f64 = -15.0 / 16.0
+const HIGHEST: f64 = 1.0
+/// The darkest linear luminance a sample may have (module doc).
+const DARK: f64 = 0.01
+/// The brightest linear luminance a sample may have (module doc).
+const BRIGHT: f64 = 0.9
+/// The evenly spaced coefficients tried before the golden-section search.
+const GRID: u64 = 65
+/// The golden-section steps: the bracket shrinks by 0.618 each, so 50 take
+/// the 0.06-wide starting bracket below 1e-11.
+const GOLDEN_STEPS: u64 = 50
+/// The exposure solve's ridge (module doc).
+const RIDGE: f64 = 1e-9
+/// The overlap probe's cells per side.
+const PROBE: u32 = 64
+
+/// One kept ratio: the two frames, d = ln Y_i − ln Y_j, and ρ_i², ρ_j².
+@repr(C) @derive(Copy)
+pub struct Sample {
+    i: u32
+    j: u32
+    d: f64
+    ri: f64
+    rj: f64
+}
+
+/// One layer of the fit: its canvas rect and its map (row-major, the layer's
+/// canvas point to the reference's).
+@repr(C)
+pub struct VignetteFrame {
+    rect: doctored.puppet_mesh.Rect
+    map: [f64; 9]
+}
+
+/// A frame's radial geometry: its centre in canvas pixels and 1/R².
+@repr(C) @derive(Copy)
+pub struct Radial {
+    centre: [f64; 2]
+    inverse_r2: f64
+}
+
+fn Radial.of(rect: doctored.puppet_mesh.Rect) -> Radial needs { doctored.libm.Libm } {
+    let local: [f64; 2] = [rect.w.to_f64() / 2.0, rect.h.to_f64() / 2.0]
+    let radius = doctored.lens_model.vignette_radius(local, rect.w, rect.h)
+    Radial {
+        centre: [rect.x.to_f64() + local[0], rect.y.to_f64() + local[1]],
+        inverse_r2: if radius > 0.0 { 1.0 / (radius * radius) } else { 0.0 },
+    }
+}
+
+/// ρ² of the canvas point (x, y).
+fn Radial.rho2(r: Radial, x: f64, y: f64) -> f64 {
+    let dx = x - r.centre[0]
+    let dy = y - r.centre[1]
+    (dx * dx + dy * dy) * r.inverse_r2
+}
+
+/// The correction in stops at the canvas point (x, y) of this frame's
+/// layer: log2(gain) − log2 V(ρ), V held at `lens_model`'s 1/16 floor
+/// (which the coefficients' range already keeps it above at every pixel
+/// centre).
+fn Radial.stops(r: Radial, coefficient: f64, gain: f64, x: f64, y: f64) -> f32
+    needs { doctored.libm.Libm }
+{
+    let falloff = doctored.lens_model.pa_falloff([coefficient, 0.0, 0.0], r.rho2(x, y))
+    let held = doctored.float.max64(falloff, 1.0 / 16.0)
+    (doctored.libm.Libm.log2(gain) - doctored.libm.Libm.log2(held)).to_f32()
+}
+
+pub fn product(a: [f64; 9], b: [f64; 9]) -> [f64; 9] {
+    let out: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for r in 0..3 {
+        for c in 0..3 {
+            // Rust's float `sum` starts from −0.
+            let sum: f64 = -0.0
+            for k in 0..3 { sum += a[r * 3 + k] * b[k * 3 + c] }
+            out[r * 3 + c] = sum
+        }
+    }
+    out
+}
+
+/// `m` with every entry divided by `by`.
+pub fn divided(m: [f64; 9], by: f64) -> [f64; 9] {
+    let out = m
+    for k in 0..9 { out[k] = m[k] / by }
+    out
+}
+
+pub fn finite(m: [f64; 9]) -> bool {
+    for v in m {
+        if !v.is_finite() { return false }
+    }
+    true
+}
+
+/// The adjugate, whose division by the determinant is the inverse.
+pub fn adjugate(m: [f64; 9]) -> [f64; 9] {
+    [
+        m[4] * m[8] - m[5] * m[7],
+        m[2] * m[7] - m[1] * m[8],
+        m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8],
+        m[0] * m[8] - m[2] * m[6],
+        m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6],
+        m[1] * m[6] - m[0] * m[7],
+        m[0] * m[4] - m[1] * m[3],
+    ]
+}
+
+pub fn invert(m: [f64; 9]) -> Option<[f64; 9]> {
+    let cofactor = adjugate(m)
+    let det = m[0] * cofactor[0] + m[1] * cofactor[3] + m[2] * cofactor[6]
+    if !det.is_finite() || det == 0.0 { return .None }
+    let out = divided(cofactor, det)
+    if finite(out) { .Some(out) } else { .None }
+}
+
+pub fn apply(m: [f64; 9], x: f64, y: f64) -> Option<[f64; 2]> {
+    let w = m[6] * x + m[7] * y + m[8]
+    if !w.is_finite() || w <= 0.0 { return .None }
+    let p: [f64; 2] = [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w]
+    if p[0].is_finite() && p[1].is_finite() { .Some(p) } else { .None }
+}
+
+fn inside(rect: doctored.puppet_mesh.Rect, p: [f64; 2]) -> bool {
+    let x0 = rect.x.to_f64()
+    let y0 = rect.y.to_f64()
+    p[0] >= x0 && p[1] >= y0 && p[0] <= x0 + rect.w.to_f64() && p[1] <= y0 + rect.h.to_f64()
+}
+
+/// One pair's sampling grid: the pixel box of frame i it walks and its
+/// counts per side.
+@repr(C)
+pub struct PairGrid {
+    i: u64
+    j: u64
+    map: [f64; 9]
+    origin: [i64; 2]
+    size: [f64; 2]
+    count: [u64; 2]
+}
+
+/// What `overlap` finds.
+@derive(Copy)
+pub struct Overlap {
+    pub origin: [i64; 2]
+    pub size: [f64; 2]
+    pub area: f64
+}
+
+/// The part of the rect `from` the probe finds inside the rect `to` through
+/// `map`: its pixel box (x0, y0, w, h), a cell beyond the outermost hit on
+/// each side and clamped to the rect, and its estimated area in pixels.
+pub fn overlap(
+    from: doctored.puppet_mesh.Rect,
+    to: doctored.puppet_mesh.Rect,
+    map: [f64; 9],
+) -> Option<Overlap> {
+    let w = from.w
+    let h = from.h
+    if w == 0 || h == 0 { return .None }
+    let nx = std.num.min(PROBE, w)
+    let ny = std.num.min(PROBE, h)
+    let cw = w.to_f64() / nx.to_f64()
+    let ch = h.to_f64() / ny.to_f64()
+    let hits: u64 = 0
+    let low: [u32; 2] = [std.u32.MAX, std.u32.MAX]
+    let high: [u32; 2] = [0, 0]
+    for gy in 0..ny {
+        for gx in 0..nx {
+            let x = from.x.to_f64() + (gx.to_f64() + 0.5) * cw
+            let y = from.y.to_f64() + (gy.to_f64() + 0.5) * ch
+            let .Some(q) = apply(map, x, y) else { continue }
+            if inside(to, q) {
+                hits += 1
+                low = [std.num.min(low[0], gx), std.num.min(low[1], gy)]
+                high = [std.num.max(high[0], gx), std.num.max(high[1], gy)]
+            }
+        }
+    }
+    if hits == 0 { return .None }
+    let first: [u32; 2] = [low[0] - std.num.min(low[0], 1), low[1] - std.num.min(low[1], 1)]
+    let last: [u32; 2] = [std.num.min(high[0] + 2, nx), std.num.min(high[1] + 2, ny)]
+    let left = (first[0].to_f64() * cw).floor()
+    let top = (first[1].to_f64() * ch).floor()
+    let right = doctored.float.min64((last[0].to_f64() * cw).ceil(), w.to_f64())
+    let bottom = doctored.float.min64((last[1].to_f64() * ch).ceil(), h.to_f64())
+    let area = hits.to_f64() / (nx * ny).to_f64() * w.to_f64() * h.to_f64()
+    .Some(Overlap {
+        origin: [from.x + left.to_i64(), from.y + top.to_i64()],
+        size: [right - left, bottom - top],
+        area,
+    })
+}
+
+/// A box's counts per side for `budget` samples (THE FIT): evenly spaced, at least one a side.
+pub fn counts(w: f64, h: f64, budget: f64) -> [u64; 2] {
+    let spacing = doctored.float.max64((w * h / budget).sqrt(), 1.0)
+    let nx = std.num.clamp((w / spacing).floor().to_u64(), 1, w.to_u64())
+    let ny = std.num.min(
+        std.num.clamp((h / spacing).floor().to_u64(), 1, h.to_u64()),
+        std.num.max(budget.to_u64() / nx, 1),
+    )
+    [nx, ny]
+}
+
+/// A pair whose overlap was found.
+struct Found {
+    i: u64
+    j: u64
+    map: [f64; 9]
+    part: Overlap
+}
+
+/// Every overlapping pair's grid, at most `most` samples together, written to `grids`: how many,
+/// and the samples they walk.
+fn pair_grids(
+    frames: [VignetteFrame],
+    most: u64,
+    mut grids: [PairGrid],
+    job: doctored.job.JobContext,
+) -> (u64, u64)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let n = frames.len()
+    let inverses: Vec<Option<[f64; 9]>> = []
+    for f in frames { inverses.push(invert(f.map)) }
+    let found: Vec<Found> = []
+    for i in 0..n {
+        for j in i + 1..n {
+            job.check()?
+            let .Some(inverse) = inverses[j] else { continue }
+            let map = product(inverse, frames[i].map)
+            if overlap(frames[i].rect, frames[j].rect, map) is .Some(part) {
+                found.push(Found { i, j, map, part })
+            }
+        }
+    }
+    // Rust's float `sum` starts from −0.
+    let total: f64 = -0.0
+    for f in found { total += f.part.area }
+    let laid: u64 = 0
+    let capacity: u64 = 0
+    for f in found {
+        let budget = (most.to_f64() * f.part.area / total).floor()
+        if budget.is_nan() || budget < 1.0 { continue }
+        let size = f.part.size
+        let count = counts(size[0], size[1], budget)
+        capacity += count[0] * count[1]
+        grids[laid] = PairGrid { i: f.i, j: f.j, map: f.map, origin: f.part.origin, size, count }
+        laid += 1
+    }
+    (laid, capacity)
+}
+
+/// The pixel of frame i at grid place (`gx`, `gy`) and the nearest pixel of frame j it maps to, or
+/// `None` where it maps nowhere.
+fn PairGrid.place(grid: PairGrid, gx: u64, gy: u64) -> Option<[i64; 4]> {
+    let nx = grid.count[0].to_f64()
+    let ny = grid.count[1].to_f64()
+    let py = grid.origin[1] + ((gy.to_f64() + 0.5) * grid.size[1] / ny).to_i64()
+    let px = grid.origin[0] + ((gx.to_f64() + 0.5) * grid.size[0] / nx).to_i64()
+    let .Some(q) = apply(grid.map, px.to_f64() + 0.5, py.to_f64() + 0.5) else { return .None }
+    let qx = q[0].floor()
+    let qy = q[1].floor()
+    if qx.abs() > 9e15 || qy.abs() > 9e15 { return .None }
+    .Some([px, py, qx.to_i64(), qy.to_i64()])
+}
+
+/// The ratio of the linear pixels `a` and `b` at `place`, or `None` when either luminance is
+/// outside (`DARK`, `BRIGHT`).
+fn PairGrid.sample(
+    grid: PairGrid,
+    radial: [Radial],
+    place: [i64; 4],
+    a: [f64; 3],
+    b: [f64; 3],
+) -> Option<Sample> needs { doctored.libm.Libm } {
+    let ya = (a[0] + a[1] + a[2]) / 3.0
+    let yb = (b[0] + b[1] + b[2]) / 3.0
+    if !(ya > DARK && ya < BRIGHT && yb > DARK && yb < BRIGHT) { return .None }
+    let at = radial[grid.i]
+    let other = radial[grid.j]
+    .Some(Sample {
+        i: grid.i.to_u32(),
+        j: grid.j.to_u32(),
+        d: doctored.libm.Libm.log(ya) - doctored.libm.Libm.log(yb),
+        ri: at.rho2(place[0].to_f64() + 0.5, place[1].to_f64() + 0.5),
+        rj: other.rho2(place[2].to_f64() + 0.5, place[3].to_f64() + 0.5),
+    })
+}
+
+/// The Cholesky factor (lower, row-major) of the symmetric positive
+/// definite `m × m` matrix `a`, or `None` when a pivot is not positive.
+fn cholesky(a: [f64], m: u64) -> Option<Vec<f64>> {
+    let l = Vec.filled<f64>(m * m, 0.0)
+    for i in 0..m {
+        for j in 0..=i {
+            let sum = a[i * m + j]
+            for k in 0..j { sum -= l[i * m + k] * l[j * m + k] }
+            if i == j {
+                if sum.is_nan() || sum <= 0.0 { return .None }
+                l[i * m + i] = sum.sqrt()
+            } else {
+                l[i * m + j] = sum / l[j * m + j]
+            }
+        }
+    }
+    .Some(l)
+}
+
+/// Solves L·Lᵀ·x = b in place.
+fn solve(l: [f64], m: u64, mut b: [f64]) {
+    for i in 0..m {
+        let sum = b[i]
+        for k in 0..i { sum -= l[i * m + k] * b[k] }
+        b[i] = sum / l[i * m + i]
+    }
+    for back in 0..m {
+        let i = m - 1 - back
+        let sum = b[i]
+        for k in i + 1..m { sum -= l[k * m + i] * b[k] }
+        b[i] = sum / l[i * m + i]
+    }
+}
+
+/// The exposures' normal equations, the first frame's removed: the matrix and its factor, `m` a
+/// side.
+struct Exposures {
+    m: u64
+    laplacian: Vec<f64>
+    factor: Vec<f64>
+}
+
+/// The exposure system has no factor.
+@derive(Copy)
+struct Singular { row: u32 = 0 }
+
+fn exposures(samples: [Sample], frames: u64) -> Exposures fails { Singular } {
+    let m = frames - 1
+    let normal = Vec.filled<f64>(m * m, 0.0)
+    for s in samples {
+        let i = s.i.to_u64()
+        let j = s.j.to_u64()
+        if i > 0 { normal[(i - 1) * m + i - 1] += 1.0 }
+        if j > 0 { normal[(j - 1) * m + j - 1] += 1.0 }
+        if i > 0 && j > 0 {
+            normal[(i - 1) * m + j - 1] -= 1.0
+            normal[(j - 1) * m + i - 1] -= 1.0
+        }
+    }
+    let laplacian = normal.clone()
+    for k in 0..m { normal[k * m + k] += RIDGE }
+    let .Some(factor) = cholesky(normal, m) else { fail Singular {} }
+    Exposures { m, laplacian, factor }
+}
+
+/// The residual Σ(t − e_i + e_j)² expanded: Σt² − 2·e·B + eᵀ·L·e, with
+/// B the normal equations' right side; e (first frame 0) solves them.
+fn Exposures.objective(
+    system: Exposures,
+    samples: [Sample],
+    a: f64,
+    job: doctored.job.JobContext,
+) -> f64
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled }
+{
+    let m = system.m
+    let k: [f64; 3] = [a, 0.0, 0.0]
+    let squares: f64 = 0.0
+    let b = Vec.filled<f64>(m + 1, 0.0)
+    for index in 0..samples.len() {
+        job.every(index)?
+        let s = samples[index]
+        let t = s.d
+            - doctored.libm.Libm.log(doctored.lens_model.pa_falloff(k, s.ri))
+            + doctored.libm.Libm.log(doctored.lens_model.pa_falloff(k, s.rj))
+        squares += t * t
+        b[s.i.to_u64()] += t
+        b[s.j.to_u64()] -= t
+    }
+    let right = b[1..].to_vec()
+    let e = right.clone()
+    solve(system.factor, m, mut e)
+    // Rust's float `sum` starts from −0.
+    let along: f64 = -0.0
+    for r in 0..m { along += e[r] * right[r] }
+    let quadratic: f64 = 0.0
+    for r in 0..m {
+        let row: f64 = -0.0
+        for c in 0..m { row += system.laplacian[r * m + c] * e[c] }
+        quadratic += e[r] * row
+    }
+    squares - 2.0 * along + quadratic
+}
+
+/// The place of the smallest score in `total_order64`'s order, the first of equals.
+pub fn lowest(scores: [f64]) -> u64 {
+    let best: u64 = 0
+    for k in 1..scores.len() {
+        let here = doctored.float.total_order64(scores[k])
+        if here < doctored.float.total_order64(scores[best]) { best = k }
+    }
+    best
+}
+
+/// `count` evenly spaced values from `low` to `high`.
+pub fn spread(low: f64, high: f64, count: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 0..count { out.push(low + (high - low) * k.to_f64() / (count - 1).to_f64()) }
+    out
+}
+
+/// The fit's coefficient from its samples: the grid, then the golden-section search.
+fn coefficient(samples: [Sample], frames: u64, job: doctored.job.JobContext) -> f64
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled, Singular }
+{
+    job.report(0.5, 2)?
+    let system = exposures(samples, frames)?
+    let values = spread(LOWEST, HIGHEST, GRID)
+    let scores: Vec<f64> = []
+    for k in 0..GRID {
+        scores.push(system.objective(samples, values[k], job)?)
+        job.report(0.5 + 0.25 * (k + 1).to_f64() / GRID.to_f64(), 2)?
+    }
+    let best = lowest(scores)
+    let a = values[best - std.num.min(best, 1)]
+    let b = values[std.num.min(best + 1, GRID - 1)]
+    let ratio = (5.0f64.sqrt() - 1.0) / 2.0
+    let c = b - ratio * (b - a)
+    let d = a + ratio * (b - a)
+    let ec = system.objective(samples, c, job)?
+    let ed = system.objective(samples, d, job)?
+    for step in 0..GOLDEN_STEPS {
+        if ec < ed {
+            b = d
+            d = c
+            ed = ec
+            c = b - ratio * (b - a)
+            ec = system.objective(samples, c, job)?
+        } else {
+            a = c
+            c = d
+            ec = ed
+            d = a + ratio * (b - a)
+            ed = system.objective(samples, d, job)?
+        }
+        job.report(0.75 + 0.25 * (step + 1).to_f64() / GOLDEN_STEPS.to_f64(), 2)?
+    }
+    (a + b) / 2.0
+}
+
+/// The mean of V over every pixel centre: V is affine in ρ², so it is V
+/// at each frame's mean ρ², whose closed form is ((w² − 1)/12 +
+/// (h² − 1)/12)/R² (the variance of w evenly spaced centres is
+/// (w² − 1)/12).
+fn mean_falloff(frames: [VignetteFrame], radial: [Radial], coefficient: f64) -> f64 {
+    let weighted: f64 = 0.0
+    let pixels: f64 = 0.0
+    for k in 0..frames.len() {
+        let w = frames[k].rect.w.to_f64()
+        let h = frames[k].rect.h.to_f64()
+        let mean_r2 = ((w * w - 1.0) / 12.0 + (h * h - 1.0) / 12.0) * radial[k].inverse_r2
+        weighted += w * h * doctored.lens_model.pa_falloff([coefficient, 0.0, 0.0], mean_r2)
+        pixels += w * h
+    }
+    if pixels > 0.0 { weighted / pixels } else { 1.0 }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/align_vignette.rs`. A trap answers 0; `found` says whether `out` was written.
+
+@export("drb_vignette_radial")
+pub fn export_radial(rect: [doctored.puppet_mesh.Rect], mut out: Radial) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = Radial.of(rect[0])
+    1
+}
+
+@export("drb_vignette_frame_stops")
+pub fn export_stops(
+    radial: [Radial],
+    coefficient: f64,
+    gain: f64,
+    x: f64,
+    y: f64,
+    mut out: f32,
+) -> i32 needs { doctored.libm.Libm } {
+    let r = radial[0]
+    out = r.stops(coefficient, gain, x, y)
+    1
+}
+
+/// `grids` holds one for each pair of frames; `count` is how many were laid and `capacity` the
+/// samples they walk. Answers 1, or 2 when cancelled.
+@export("drb_vignette_grids")
+pub fn export_grids(
+    frames: [VignetteFrame],
+    most: u64,
+    mut grids: [PairGrid],
+    job: u64,
+    mut count: u64,
+    mut capacity: u64,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    let laid = pair_grids(frames, most, mut grids, control) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    count = laid.0
+    capacity = laid.1
+    1
+}
+
+@export("drb_vignette_place")
+pub fn export_place(
+    grid: [PairGrid],
+    gx: u64,
+    gy: u64,
+    mut out: [i64],
+    mut found: bool,
+) -> i32 {
+    let place = grid[0].place(gx, gy)
+    found = place.is_some()
+    if place is .Some(p) {
+        for k in 0..4 { out[k] = p[k] }
+    }
+    1
+}
+
+@export("drb_vignette_sample")
+pub fn export_sample(
+    grid: [PairGrid],
+    radial: [Radial],
+    place: [i64],
+    a: [f64],
+    b: [f64],
+    mut out: Sample,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let at: [i64; 4] = [place[0], place[1], place[2], place[3]]
+    let one = doctored.lens_model.triple(a)
+    let two = doctored.lens_model.triple(b)
+    let kept = grid[0].sample(radial, at, one, two)
+    found = kept.is_some()
+    if kept is .Some(s) { out = s }
+    1
+}
+
+/// The fitted falloff: `fitted` its coefficient, `gain` the mean of V over every
+/// pixel centre of every frame. Answers 1, 2 when cancelled or 3 when the exposure system is
+/// singular.
+@export("drb_vignette_fit")
+pub fn export_fit(
+    frames: [VignetteFrame],
+    radial: [Radial],
+    samples: [Sample],
+    job: u64,
+    mut fitted: f64,
+    mut gain: f64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let control = doctored.job.JobContext { host: job }
+    let a = coefficient(samples, frames.len(), control) catch {
+        doctored.job.Cancelled { .. } => return 2,
+        Singular { .. } => return 3,
+    }
+    fitted = a
+    gain = mean_falloff(frames, radial, a)
+    1
+}
+
+/// For the tests: `Exposures.objective` at `a`, which moves the fit's answer by less than one bit.
+/// Answers 1, or 3 when the exposure system is singular.
+@export("drb_vignette_objective")
+pub fn export_objective(samples: [Sample], frames: u64, a: f64, mut out: f64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    let system = exposures(samples, frames) catch {
+        Singular { .. } => return 3
+    }
+    out = system.objective(samples, a, doctored.job.NONE) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}

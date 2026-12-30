@@ -309,7 +309,7 @@ Detail belongs in the source file's own header comment.
 - `ops_spatial.rs` / `sampling_surface.rs` — Box Blur, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths, and `filter_op`, the ONE byte filter dispatch.
 - `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds / Difference Clouds and Offset, three more `SpatialKernel` arms on the same route.
 - `sampling_motion.rs` — Motion Blur: the mean of `distance + 1` bilinear samples along a line, a `SpatialKernel` arm.
-- `lens_model.rs` — the radial lens model RAW development and Lens Correction share, plus Lensfun's poly3/poly5/ptlens, TCA and pa models as `LensProfile`.
+- `lens_model.rs` — the radial lens model RAW and Lens Correction share, and Lensfun's models as `LensProfile` (its JSON is here); the math is `blood/lens_model.blood`.
 - `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching and interpolation to a profile JSON. No pixel work.
 - `lens_interp.rs` — `lens_db`'s interpolation of a Lensfun lens's distortion, TCA and pa rows at a focal length, f-number and distance.
 - `sampling_lens.rs` — Lens Correction: distortion, chromatic aberration, vignette, perspective/angle/scale, a Lensfun profile, Auto Scale's fill scale; a `SpatialKernel` arm.
@@ -322,20 +322,18 @@ Detail belongs in the source file's own header comment.
 - `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel.
 - `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle.
 - `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain.
-- `puppet_mesh.rs` / `puppet_cholesky.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp kernels: alpha mesh, RCM envelope Cholesky, ARAP solve, pose map and render.
+- `puppet_mesh.rs` / `puppet_cholesky.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp kernels: mesh (`blood/puppet_mesh.blood`), envelope Cholesky, ARAP solve, pose map, render.
 - `doc_puppet.rs` / `precision_puppet.rs` / `selected_pixels_puppet.rs` / `ffi_puppet.rs` — Puppet Warp's byte and typed (CMYK too) layer edits, the selection float form, the FFI.
 - `perspective_plane.rs` / `perspective_mesh.rs` / `perspective_warp.rs` — Perspective Warp kernels: quads, joins, straighten, homographies; the plane mesh; the ARAP extension and map.
 - `doc_perspective_warp.rs` / `precision_perspective_warp.rs` / `selected_pixels_perspective.rs` / `ffi_perspective_warp.rs` — Perspective Warp's byte and typed layer edits, float form, FFI.
-- `align_projection.rs` — KERNEL: Auto-Align's Cylindrical, Spherical and lens plane: a layer onto the surface or plane map; pixel-centre clip, pixel-span rect.
+- `align_projection.rs` — KERNEL: Auto-Align's Cylindrical, Spherical and lens plane, a layer onto each, clip and rect; the maps are `blood/align_projection.blood`.
 - `doc_align_projection.rs` / `precision_align_projection.rs` / `ffi_align_projection.rs` — the `project_layer` request, byte and typed edits, FFI.
-- `align_vignette.rs` — KERNEL: Auto-Align's Vignette Removal: one 1 + a·ρ² falloff fitted to the overlaps; the per-pixel stops.
+- `align_vignette.rs` — KERNEL: Auto-Align's Vignette Removal: one 1 + a·ρ² falloff for the stack. The walk that reads layers is here, the fit `blood/align_vignette.blood`.
 - `doc_align_vignette.rs` / `precision_align_vignette.rs` / `ffi_align_vignette.rs` — the `remove_vignette` request, byte and typed edits, FFI.
-- `align_distortion.rs` — KERNEL: Auto-Align's Geometric Distortion: patch matches, one radial k for the stack, the refined maps; `folds`.
-- `align_distortion_match.rs` — KERNEL: Geometric Distortion's NCC patch matcher (Jacobian-warped patch, two levels, sub-pixel) and DLT homography.
-- `align_distortion_pair.rs` — KERNEL: the lens test's one-pair radial k and corrected homography, through `align_distortion`'s search.
+- `align_distortion.rs` — KERNEL: Auto-Align's Geometric Distortion: one radial k and the refined maps; `folds`. The candidates' walk is here, the fit `blood/align_distortion.blood`.
+- `align_distortion_match.rs` — KERNEL: Geometric Distortion's NCC patch matcher: the layer reads; its steps and the DLT are `blood/align_distortion_match.blood`.
 - `doc_align_distortion.rs` / `ffi_align_distortion.rs` — the `fit_distortion` request, byte and typed read-only fits, FFI.
-- `feature_points.rs` — KERNEL: Auto-Align's feature corners: grey pyramid, Harris, ANMS, oriented 8×8 patch descriptors.
-- `feature_register.rs` / `ffi_feature_register.rs` — KERNEL: feature matching, RANSAC homography, the lens test's departure; FFI.
+- `feature_register.rs` / `ffi_feature_register.rs` — KERNEL: feature registration's sizes, memory plan and FFI; corners, RANSAC and lens test are `blood/feature_*.blood`.
 - `selected_adjustment.rs` / `selected_filter.rs` / `selected_auto_levels.rs` / `ffi_selected_adjustment.rs` — captured native destructive tone and spatial requests.
 - `ffi_selected_auto.rs` — `dr_image_selected_auto_levels`: Levels JSON from a byte image's coverage-weighted Auto (`ops_auto::selected_auto_levels`); empty coverage is whole-image Auto.
 - `equalize.rs` — KERNEL: Equalize's weighted summed histogram, its table (EQ-SUM-MIN) and the request's scope.

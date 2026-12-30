@@ -1,0 +1,412 @@
+// Auto-Align Layers' Cylindrical and Spherical projections and the lens-corrected plane, ported from
+// `core/src/align_projection.rs`, whose module doc gives THE CONVENTION, THE LENS, THE PLANE, THE CLIP, THE
+// DESTINATION and the epsilons. The resample through the inverse map is `puppet_render`'s, still Rust.
+namespace doctored.align_projection
+
+/// The ray-behind-the-camera cut, relative to |r| (module doc).
+const HORIZON: f64 = 1e-9
+/// The no-longitude cut, relative to |d| (module doc).
+const POLE: f64 = 1e-12
+/// The largest entry of RRᵀ − I a rotation may have (module doc).
+const ORTHONORMAL: f64 = 1e-6
+/// The perimeter walk's spacing, in layer pixels (module doc).
+const PERIMETER_STEP: f64 = 0.5
+/// Widening of the pixel-span rule, in px; the half-pixel walk's chord error
+/// is step²/(8ρ) (0.0003 px at ρ = 100) (module doc).
+const RECT_SLACK: f64 = 0.01
+/// The 3×3 identity, row-major: `map` and `unmap` on the surfaces.
+const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+
+/// The surfaces' codes (`ProjectionKind` in the Rust core).
+const SPHERICAL: u64 = 1
+const PLANE: u64 = 2
+
+/// One layer's reprojection (module doc), which the Rust core holds.
+@repr(C)
+pub struct LayerProjection {
+    /// 0 cylindrical, 1 spherical, 2 plane.
+    kind: u64
+    focal: f64
+    rotation: [f64; 9]
+    centre: [f64; 2]
+    origin: [f64; 2]
+    source: doctored.puppet_mesh.Rect
+    distortion: f64
+    /// The plane's corrected point to destination; identity on the surfaces.
+    map: [f64; 9]
+    /// `map`'s inverse.
+    unmap: [f64; 9]
+}
+
+/// Why a projection or its rect is refused.
+@derive(Copy, Eq)
+enum Refusal {
+    Focal
+    Centre
+    Rotation
+    Map
+    FarSide
+    PixelLimit
+}
+
+/// The refusal's code, past the statuses 1 and 2.
+fn Refusal.code(r: Refusal) -> i32 {
+    match r {
+        .Focal => 3,
+        .Centre => 4,
+        .Rotation => 5,
+        .Map => 6,
+        .FarSide => 7,
+        .PixelLimit => 8,
+    }
+}
+
+fn rotate(m: [f64; 9], v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+        m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+        m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+    ]
+}
+
+fn rotate_transposed(m: [f64; 9], v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
+        m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
+        m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
+    ]
+}
+
+fn length(v: [f64; 3]) -> f64 { (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() }
+
+/// The homography `m` at `p`, or `None` where its w is not above 0 or the
+/// result is not finite.
+fn apply(m: [f64; 9], p: [f64; 2]) -> Option<[f64; 2]> {
+    let w = m[6] * p[0] + m[7] * p[1] + m[8]
+    if w.is_nan() || w <= 0.0 { return .None }
+    let out: [f64; 2] = [
+        (m[0] * p[0] + m[1] * p[1] + m[2]) / w,
+        (m[3] * p[0] + m[4] * p[1] + m[5]) / w,
+    ]
+    if out[0].is_finite() && out[1].is_finite() { .Some(out) } else { .None }
+}
+
+/// The pixel-span rule along one axis (the module doc): the first pixel and
+/// the count whose centres lie in [lo, hi], widened by `RECT_SLACK`, at
+/// least one.
+fn pixel_span(lo: f64, hi: f64) -> (i64, i64) {
+    let first = (lo - 0.5 - RECT_SLACK).ceil().to_i64()
+    let end = std.num.max((hi - 0.5 + RECT_SLACK).floor().to_i64() + 1, first + 1)
+    (first, end - first)
+}
+
+/// The projection, refusing a focal that is not finite or not above 0
+/// and a rotation that is not finite, not orthonormal within
+/// `ORTHONORMAL` or a reflection. `centre` and `origin` must be finite;
+/// `distortion` is the lens coefficient (module doc), checked by the
+/// adapter (`align_distortion.folds`).
+fn LayerProjection.new(
+    kind: u64,
+    focal: f64,
+    rotation: [f64; 9],
+    centre: [f64; 2],
+    origin: [f64; 2],
+    source: doctored.puppet_mesh.Rect,
+    distortion: f64,
+) -> LayerProjection fails { Refusal } {
+    if !focal.is_finite() || focal <= 0.0 { fail .Focal }
+    for k in 0..2 {
+        if !centre[k].is_finite() || !origin[k].is_finite() { fail .Centre }
+    }
+    let r = rotation
+    if !doctored.align_vignette.finite(r) { fail .Rotation }
+    for i in 0..3 {
+        for j in 0..3 {
+            // Rust's float `sum` starts from −0.
+            let dot: f64 = -0.0
+            for k in 0..3 { dot += r[i * 3 + k] * r[j * 3 + k] }
+            let want = if i == j { 1.0 } else { 0.0 }
+            if (dot - want).abs() > ORTHONORMAL { fail .Rotation }
+        }
+    }
+    let det = r[0] * (r[4] * r[8] - r[5] * r[7])
+        - r[1] * (r[3] * r[8] - r[5] * r[6])
+        + r[2] * (r[3] * r[7] - r[4] * r[6])
+    if det <= 0.0 { fail .Rotation }
+    LayerProjection {
+        kind,
+        focal,
+        rotation,
+        centre,
+        origin,
+        source,
+        distortion,
+        map: IDENTITY,
+        unmap: IDENTITY,
+    }
+}
+
+/// The plane (module doc): `map` takes the layer's CORRECTED canvas point
+/// to the destination. Refuses a map that is not finite or whose
+/// determinant is not above 0 (or whose inverse is not finite).
+/// `distortion` is checked by the adapter, as on the surfaces.
+fn LayerProjection.plane(
+    map: [f64; 9],
+    source: doctored.puppet_mesh.Rect,
+    distortion: f64,
+) -> LayerProjection fails { Refusal } {
+    if !doctored.align_vignette.finite(map) { fail .Map }
+    let adjugate = doctored.align_vignette.adjugate(map)
+    let det = map[0] * adjugate[0] + map[1] * adjugate[3] + map[2] * adjugate[6]
+    if det.is_nan() || det <= 0.0 { fail .Map }
+    let unmap = doctored.align_vignette.divided(adjugate, det)
+    if !doctored.align_vignette.finite(unmap) { fail .Map }
+    LayerProjection {
+        kind: PLANE,
+        focal: 0.0,
+        rotation: IDENTITY,
+        centre: [0.0, 0.0],
+        origin: [0.0, 0.0],
+        source,
+        distortion,
+        map,
+        unmap,
+    }
+}
+
+/// Whether the canvas point `q` lies in the layer's pixel-centre rect
+/// (closed): the module doc's clip.
+fn LayerProjection.inside(p: LayerProjection, q: [f64; 2]) -> bool {
+    let s = p.source
+    let x0 = s.x.to_f64() + 0.5
+    let y0 = s.y.to_f64() + 0.5
+    let x1 = s.x.to_f64() + s.w.to_f64() - 0.5
+    let y1 = s.y.to_f64() + s.h.to_f64() - 0.5
+    q[0] >= x0 && q[1] >= y0 && q[0] <= x1 && q[1] <= y1
+}
+
+/// The pinhole (on the plane, corrected) point the destination point `p`
+/// comes from, before the lens and the clip of the source point.
+fn LayerProjection.pinhole(l: LayerProjection, p: [f64; 2]) -> Option<[f64; 2]>
+    needs { doctored.libm.Libm }
+{
+    if l.kind == PLANE {
+        let u = apply(l.unmap, p)?
+        return if l.inside(u) { .Some(u) } else { .None }
+    }
+    let f = l.focal
+    let theta = (p[0] - l.origin[0]) / f
+    let down = (p[1] - l.origin[1]) / f
+    if theta.is_nan() || theta.abs() > std.f64.PI { return .None }
+    let turn = doctored.libm.Libm.sin_cos(theta)
+    let d: [f64; 3] = if l.kind == SPHERICAL {
+        if down.is_nan() || down.abs() > std.f64.HALF_PI { return .None }
+        let tilt = doctored.libm.Libm.sin_cos(down)
+        [turn.sin * tilt.cos, tilt.sin, turn.cos * tilt.cos]
+    } else {
+        [turn.sin, down, turn.cos]
+    }
+    let r = rotate(l.rotation, d)
+    if r[2].is_nan() || r[2] <= HORIZON * length(r) { return .None }
+    .Some([l.centre[0] + f * r[0] / r[2], l.centre[1] + f * r[1] / r[2]])
+}
+
+/// The canvas point of the layer that the destination point `p` comes
+/// from, or `None` where the module doc's clip says there is none.
+fn LayerProjection.inverse(l: LayerProjection, p: [f64; 2]) -> Option<[f64; 2]>
+    needs { doctored.libm.Libm }
+{
+    let q = l.pinhole(p)?
+    if l.distortion != 0.0 {
+        let lens = doctored.align_distortion.lens_frame(l.source)
+        let x = (q[0] - lens.centre[0]) / lens.radius
+        let y = (q[1] - lens.centre[1]) / lens.radius
+        let radial: [f64; 3] = [l.distortion, 0.0, 0.0]
+        if !doctored.lens_model.radial_monotone(x * x + y * y, radial) { return .None }
+        q = doctored.lens_model.radial_map(lens.centre, lens.radius, q, radial, 1.0)
+    }
+    if q[0].is_finite() && q[1].is_finite() && l.inside(q) { .Some(q) } else { .None }
+}
+
+/// The destination point the layer's canvas point `given` goes to, the exact
+/// inverse of `inverse`; `None` for a ray at a pole, a point with
+/// no corrected preimage, or on the plane a point whose w is not above 0.
+fn LayerProjection.forward(l: LayerProjection, given: [f64; 2]) -> Option<[f64; 2]>
+    needs { doctored.libm.Libm }
+{
+    let f = l.focal
+    let q = given
+    if l.distortion != 0.0 {
+        q = doctored.align_distortion.lens_frame(l.source).unmap(given, [l.distortion, 0.0, 0.0])?
+    }
+    if l.kind == PLANE { return apply(l.map, q) }
+    let ray: [f64; 3] = [(q[0] - l.centre[0]) / f, (q[1] - l.centre[1]) / f, 1.0]
+    let d = rotate_transposed(l.rotation, ray)
+    let around = doctored.libm.Libm.hypot(d[0], d[2])
+    if around.is_nan() || around <= POLE * length(d) { return .None }
+    let theta = doctored.libm.Libm.atan2(d[0], d[2])
+    let down = if l.kind == SPHERICAL {
+        doctored.libm.Libm.atan2(d[1], around)
+    } else {
+        d[1] / around
+    }
+    let p: [f64; 2] = [l.origin[0] + f * theta, l.origin[1] + f * down]
+    if p[0].is_finite() && p[1].is_finite() { .Some(p) } else { .None }
+}
+
+/// The destination rect: the pixel-span of the clip rect's image (the
+/// module doc). Refuses `FarSide` for a perimeter that crosses the
+/// seam or meets a pole (on the plane, a corner whose w is not above 0),
+/// and `PixelLimit` for a rect past `most` pixels or an origin
+/// past i32.
+fn LayerProjection.dest_rect(l: LayerProjection, most: u64) -> doctored.puppet_mesh.Rect
+    needs { doctored.libm.Libm }
+    fails { Refusal }
+{
+    let s = l.source
+    let x0 = s.x.to_f64() + 0.5
+    let y0 = s.y.to_f64() + 0.5
+    let x1 = s.x.to_f64() + s.w.to_f64() - 0.5
+    let y1 = s.y.to_f64() + s.h.to_f64() - 0.5
+    let corners: [[f64; 2]; 4] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    let points: Vec<[f64; 2]> = []
+    if l.kind == PLANE {
+        for corner in corners {
+            let .Some(p) = apply(l.map, corner) else { fail .FarSide }
+            points.push(p)
+        }
+    } else {
+        let last_theta: Option<f64> = .None
+        for side in 0..4 {
+            let a = corners[side]
+            let b = corners[(side + 1) % 4]
+            let span = doctored.float.max64((b[0] - a[0]).abs(), (b[1] - a[1]).abs())
+            let steps = std.num.max((span / PERIMETER_STEP).ceil().to_u64(), 1)
+            for k in 0..steps {
+                let t = k.to_f64() / steps.to_f64()
+                let q: [f64; 2] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                let .Some(p) = l.forward(q) else { fail .FarSide }
+                let theta = (p[0] - l.origin[0]) / l.focal
+                if last_theta is .Some(last) {
+                    if (theta - last).abs() > std.f64.PI { fail .FarSide }
+                }
+                last_theta = .Some(theta)
+                points.push(p)
+            }
+        }
+        // The walk closes on the first corner.
+        let first = (points[0][0] - l.origin[0]) / l.focal
+        if last_theta is .Some(last) {
+            if (first - last).abs() > std.f64.PI { fail .FarSide }
+        }
+    }
+    // Past i32 either way is past the limit, and keeps the span's integer
+    // arithmetic from overflowing.
+    let furthest = std.i32.MAX.to_f64()
+    for p in points {
+        if p[0].abs() > furthest || p[1].abs() > furthest { fail .PixelLimit }
+    }
+    let low: [f64; 2] = [std.f64.INFINITY, std.f64.INFINITY]
+    let high: [f64; 2] = [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+    for p in points {
+        for k in 0..2 {
+            low[k] = doctored.float.min64(low[k], p[k])
+            high[k] = doctored.float.max64(high[k], p[k])
+        }
+    }
+    let (dx, dw) = pixel_span(low[0], high[0])
+    let (dy, dh) = pixel_span(low[1], high[1])
+    if dw.to_u64() * dh.to_u64() > most { fail .PixelLimit }
+    if dx < std.i32.MIN.to_i64() || dx > std.i32.MAX.to_i64() { fail .PixelLimit }
+    if dy < std.i32.MIN.to_i64() || dy > std.i32.MAX.to_i64() { fail .PixelLimit }
+    doctored.puppet_mesh.Rect { x: dx, y: dy, w: dw.to_u32(), h: dh.to_u32() }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/align_projection.rs`. A trap answers 0; `found` says whether `out` was written.
+
+/// Answers 1, or a refusal's code.
+@export("drb_projection_new")
+pub fn export_new(
+    kind: u64,
+    focal: f64,
+    rotation: [f64],
+    centre: [f64],
+    origin: [f64],
+    source: [doctored.puppet_mesh.Rect],
+    distortion: f64,
+    mut out: LayerProjection,
+) -> i32 {
+    out = LayerProjection.new(
+        kind,
+        focal,
+        doctored.align_distortion.nine(rotation),
+        doctored.lens_model.pair(centre),
+        doctored.lens_model.pair(origin),
+        source[0],
+        distortion,
+    ) catch {
+        e => return e.code()
+    }
+    1
+}
+
+/// Answers 1, or a refusal's code.
+@export("drb_projection_plane")
+pub fn export_plane(
+    map: [f64],
+    source: [doctored.puppet_mesh.Rect],
+    distortion: f64,
+    mut out: LayerProjection,
+) -> i32 {
+    out = LayerProjection.plane(doctored.align_distortion.nine(map), source[0], distortion) catch {
+        e => return e.code()
+    }
+    1
+}
+
+@export("drb_projection_inverse")
+pub fn export_inverse(
+    projection: [LayerProjection],
+    p: [f64],
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let q = projection[0].inverse(doctored.lens_model.pair(p))
+    found = q.is_some()
+    if q is .Some(point) {
+        out[0] = point[0]
+        out[1] = point[1]
+    }
+    1
+}
+
+/// For the tests: `forward`'s caller is `dest_rect`.
+@export("drb_projection_forward")
+pub fn export_forward(
+    projection: [LayerProjection],
+    q: [f64],
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let p = projection[0].forward(doctored.lens_model.pair(q))
+    found = p.is_some()
+    if p is .Some(point) {
+        out[0] = point[0]
+        out[1] = point[1]
+    }
+    1
+}
+
+/// Answers 1, or a refusal's code.
+@export("drb_projection_dest_rect")
+pub fn export_dest_rect(
+    projection: [LayerProjection],
+    most: u64,
+    mut out: doctored.puppet_mesh.Rect,
+) -> i32 needs { doctored.libm.Libm } {
+    out = projection[0].dest_rect(most) catch {
+        e => return e.code()
+    }
+    1
+}

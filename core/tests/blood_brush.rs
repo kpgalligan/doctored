@@ -4,14 +4,12 @@
 //! checkpoints, reports and cancels. `blood_retouch.rs` has the retouch kernels.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use doctored_core::blood::probe::brush as live;
 use doctored_core::brush_coverage::{band_bound, footprint, BrushRequest};
-use doctored_core::job_control::DrJobControl;
 use serde_json::{json, Value};
 
-use crate::job_oracle::{Job, JobContext};
+use crate::job_oracle::{controlled, same_job, Job, JobContext};
 use crate::random_bits::{bit, bit64, bits, bits64, Random};
 use crate::{
     adjust_curves_oracle, brush_colour_oracle, brush_coverage_oracle, brush_dual_oracle,
@@ -47,39 +45,6 @@ fn any(random: &mut Random, scale: f64) -> f64 {
         3 => (random.below(41) as f64 - 20.0) / 2.0,
         _ => (unit(random) * 2.0 - 1.0) * scale,
     }
-}
-
-/// Runs `work` under a control cancelled exactly at checkpoint `at` (0: never), and answers the
-/// control beside its result.
-pub fn controlled<T: Send>(
-    at: u64,
-    work: impl FnOnce(&DrJobControl) -> T + Send,
-) -> (T, DrJobControl) {
-    let control = DrJobControl::default();
-    control.record_reports();
-    if at == 0 {
-        let answer = work(&control);
-        return (answer, control);
-    }
-    control.park_at(at);
-    let answer = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| {
-            let answer = work(&control);
-            control.release();
-            answer
-        });
-        control.wait_parked(Duration::from_secs(60));
-        control.cancel();
-        control.release();
-        worker.join().expect("the kernel does not panic")
-    });
-    (answer, control)
-}
-
-/// The live control saw what the oracle's job did.
-pub fn same_job(control: &DrJobControl, job: &Job, case: &str) {
-    assert_eq!(control.checkpoints(), job.seen.get(), "{case}: checkpoints");
-    assert_eq!(control.reports(), *job.reports.borrow(), "{case}: reports");
 }
 
 #[test]

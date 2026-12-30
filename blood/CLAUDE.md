@@ -36,6 +36,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A function as an argument crosses as a code** Blood looks up (`blend_exports.blood`'s `kind_from`),
   never as a pointer, so a kernel runs whole on one side. A caller's closure that reads pixels stays in
   Rust, and what it reads crosses a row at a time (`retouch_brush`). Port what a kernel calls before it.
+- **A document's reader stays in Rust.** A kernel that reads layers through a closure is cut at its reads:
+  Blood says where to read, Rust fills a buffer (an absent sample as NaN where the kernel then refuses it
+  the same way), Blood goes on (`align_distortion_match`).
+- **A number an answer hides gets an export for its test.** A search settles before its objective's last
+  bits do, and a distance that is only compared never shows them, so the test reads them directly
+  (`drb_vignette_objective`, `drb_feature_distance`).
 - **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
   the code move to Blood. A Rust module only Blood would call is removed, its doc moving too, with
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.

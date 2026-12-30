@@ -1,0 +1,26 @@
+namespace doctored.align_vignette
+
+const TURN: [f64; 9] = [0.0, -1.0, 3.0, 1.0, 0.0, 5.0, 0.0, 0.0, 1.0]
+
+test "a map and its inverse cancel" {
+    let .Some(back) = invert(TURN) else { fail std.NotFound {} }
+    assert product(back, TURN) == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    let .Some(p) = apply(TURN, 2.0, 7.0) else { fail std.NotFound {} }
+    assert p == [-4.0, 7.0]
+}
+
+test "a map with no inverse is refused" {
+    assert invert([1.0, 2.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 1.0]).is_none()
+}
+
+test "a factored system solves" {
+    let a: [f64; 4] = [4.0, 2.0, 2.0, 5.0]
+    let .Some(l) = cholesky(a, 2) else { fail std.NotFound {} }
+    let b: [f64; 2] = [8.0, 12.0]
+    solve(l, 2, mut b)
+    assert b == [1.0, 2.0]
+}
+
+test "the first of equal scores is the lowest" {
+    assert lowest([3.0, 1.0, 1.0, std.f64.NAN]) == 1
+}

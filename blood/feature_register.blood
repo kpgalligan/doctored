@@ -1,0 +1,269 @@
+// Auto-Align's feature registration, ported from `core/src/feature_register.rs`, whose module doc gives THE
+// LENS TEST, THE MATCHES and THE FIT.
+namespace doctored.feature_register
+
+/// Lowe's ratio test at 0.8: a match whose second-best candidate is nearly as
+/// close is ambiguous (repeated texture, a cloud field) and would mostly add
+/// outliers to RANSAC.
+const RATIO: f32 = 0.8f32
+
+/// The inlier distance, frame pixels. A corner's sub-pixel position is good
+/// to about half a pixel at level 0 and a pixel or two on coarser levels;
+/// 3 px keeps those while rejecting a wrong match, which lands tens of
+/// pixels away.
+const INLIER_DISTANCE: f64 = 3.0
+
+/// The fewest inliers an estimate is taken on. Four points always fit some
+/// homography; 24 consistent matches (six times the minimum sample) do not
+/// happen by chance among a few hundred mutual ratio-test matches, while a
+/// real overlap of a sixth of a 600 × 400 frame keeps several dozen.
+const MIN_INLIERS: u64 = 24
+
+/// RANSAC's iteration cap. At a 15 % inlier share an all-inlier sample of
+/// four needs about 13,000 draws for 0.999, but a share that low is mostly
+/// an unrelated pair; 4096 covers a 20 % share (4,300 at 0.999 is within
+/// a few percent) and bounds the work at about 8 million transforms.
+const MAX_ITERATIONS: u64 = 4096
+
+/// The adaptive stop: the probability that some sample drawn so far was all
+/// inliers, given the best share found.
+const CONFIDENCE: f64 = 0.999
+
+/// The fixed seed: a registration answers the same on every run.
+const SEED: u64 = 0x5EED_0564_FEA7_0001
+
+/// A sample triple is collinear when twice its triangle's area is under this
+/// many square pixels: its homography is ill-conditioned.
+const COLLINEAR_AREA: f64 = 4.0
+
+/// One registration's answer (`core/src/feature_register.rs`, `FeatureFit`), but for the departure.
+struct FeatureFit {
+    map: [f64; 9]
+    pairs: Vec<doctored.align_distortion_match.Pair>
+}
+
+fn distance(a: [f32; 64], b: [f32; 64]) -> f32 {
+    // Rust's float `sum` starts from −0.
+    let sum: f32 = -0.0
+    for i in 0..64 { sum += (a[i] - b[i]) * (a[i] - b[i]) }
+    sum
+}
+
+/// A floating feature's nearest reference feature, its distance and the second nearest's.
+@derive(Copy)
+struct Nearest {
+    best: u64
+    first: f32
+    second: f32
+}
+
+/// The mutual ratio-test matches, floating point to reference point.
+fn matches(
+    floating: [doctored.feature_points.Feature],
+    reference: [doctored.feature_points.Feature],
+) -> Vec<doctored.align_distortion_match.Pair> {
+    let out: Vec<doctored.align_distortion_match.Pair> = []
+    if reference.len() < 2 { return out }
+    // Per floating feature: best index, best and second distance. Per
+    // reference feature: the nearest floating index.
+    let rows: Vec<Nearest> = Vec.with_capacity(floating.len())
+    let columns = Vec.filled<(f32, u64)>(reference.len(), (std.f32.INFINITY, std.u64.MAX))
+    for i in 0..floating.len() {
+        let n = Nearest { best: std.u64.MAX, first: std.f32.INFINITY, second: std.f32.INFINITY }
+        for j in 0..reference.len() {
+            let d = distance(floating[i].descriptor, reference[j].descriptor)
+            if d < n.first {
+                n.second = n.first
+                n.first = d
+                n.best = j
+            } else if d < n.second {
+                n.second = d
+            }
+            if d < columns[j].0 { columns[j] = (d, i) }
+        }
+        rows.push(n)
+    }
+    for i in 0..rows.len() {
+        let n = rows[i]
+        if n.best == std.u64.MAX || columns[n.best].1 != i { continue }
+        if n.first < RATIO * RATIO * n.second {
+            out.push(doctored.align_distortion_match.Pair {
+                p: [floating[i].x, floating[i].y],
+                q: [reference[n.best].x, reference[n.best].y],
+            })
+        }
+    }
+    out
+}
+
+fn collinear(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() < COLLINEAR_AREA
+}
+
+fn degenerate(p: [[f64; 2]; 4]) -> bool {
+    collinear(p[1], p[2], p[3])
+        || collinear(p[0], p[2], p[3])
+        || collinear(p[0], p[1], p[3])
+        || collinear(p[0], p[1], p[2])
+}
+
+/// The pairs `map` carries within `INLIER_DISTANCE`.
+fn inliers(
+    map: [f64; 9],
+    pairs: [doctored.align_distortion_match.Pair],
+) -> Vec<doctored.align_distortion_match.Pair> {
+    let limit = INLIER_DISTANCE * INLIER_DISTANCE
+    let out: Vec<doctored.align_distortion_match.Pair> = []
+    for pair in pairs {
+        let .Some(m) = doctored.align_vignette.apply(map, pair.p[0], pair.p[1]) else { continue }
+        let dx = m[0] - pair.q[0]
+        let dy = m[1] - pair.q[1]
+        if dx * dx + dy * dy <= limit { out.push(pair) }
+    }
+    out
+}
+
+/// How many draws make an all-inlier sample `CONFIDENCE` likely when `count` of `n` pairs are
+/// inliers, at most `MAX_ITERATIONS`.
+fn draws_for(count: u64, n: u64) -> u64 needs { doctored.libm.Libm } {
+    let share = count.to_f64() / n.to_f64()
+    let square = share * share
+    let all = square * square
+    if all >= 1.0 { return 0 }
+    if all <= 0.0 { return MAX_ITERATIONS }
+    let draws = doctored.libm.Libm.log(1.0 - CONFIDENCE) / doctored.libm.Libm.log(1.0 - all)
+    if !draws.is_finite() { return MAX_ITERATIONS }
+    doctored.float.min64(draws.ceil(), MAX_ITERATIONS.to_f64()).to_u64()
+}
+
+/// Four different pairs.
+fn draw(
+    mut rng: doctored.rng.SplitMix64,
+    pairs: [doctored.align_distortion_match.Pair],
+) -> [doctored.align_distortion_match.Pair; 4] {
+    let pick: [u64; 4] = [0, 0, 0, 0]
+    let k: u64 = 0
+    while k < 4 {
+        let candidate = rng.below(pairs.len())
+        let fresh = for i in 0..k {
+            if pick[i] == candidate { break false }
+        } else {
+            true
+        }
+        if fresh {
+            pick[k] = candidate
+            k += 1
+        }
+    }
+    [pairs[pick[0]], pairs[pick[1]], pairs[pick[2]], pairs[pick[3]]]
+}
+
+/// RANSAC, then the two refits (module doc).
+fn fit(pairs: [doctored.align_distortion_match.Pair]) -> Option<FeatureFit>
+    needs { doctored.libm.Libm }
+{
+    let n = pairs.len()
+    if n < MIN_INLIERS { return .None }
+    let rng = doctored.rng.SplitMix64 { state: SEED }
+    let best: Option<([f64; 9], u64)> = .None
+    let needed = MAX_ITERATIONS
+    let iteration: u64 = 0
+    while iteration < std.num.min(needed, MAX_ITERATIONS) {
+        iteration += 1
+        let sample = draw(mut rng, pairs)
+        if degenerate([sample[0].p, sample[1].p, sample[2].p, sample[3].p]) { continue }
+        if degenerate([sample[0].q, sample[1].q, sample[2].q, sample[3].q]) { continue }
+        let .Some(map) = doctored.align_distortion_match.homography(sample) else { continue }
+        let count = inliers(map, pairs).len()
+        let better = if best is .Some(b) { count > b.1 } else { true }
+        if better {
+            best = .Some((map, count))
+            needed = draws_for(count, n)
+        }
+    }
+    let map = best?.0
+    for _ in 0..2 {
+        let kept = inliers(map, pairs)
+        if kept.len() < MIN_INLIERS { return .None }
+        map = doctored.align_distortion_match.homography(kept)?
+    }
+    let kept = inliers(map, pairs)
+    if kept.len() < MIN_INLIERS || !doctored.align_vignette.finite(map) { return .None }
+    .Some(FeatureFit { map, pairs: kept })
+}
+
+/// THE LENS TEST's departure (module doc) of the pairs between two frames at
+/// `frame`: the worst inlier's distance between the lens model's prediction
+/// and the plain homography's, frame pixels. `None` when no lens model or no plain
+/// homography fits, or a prediction leaves the finite numbers.
+fn lens_departure(
+    frame: doctored.puppet_mesh.Rect,
+    pairs: [doctored.align_distortion_match.Pair],
+) -> Option<f64> needs { doctored.job.Host, doctored.libm.Libm } {
+    let (k, corrected) = doctored.align_distortion_pair.pair_coefficient(frame, frame, pairs)?
+    let plain = doctored.align_distortion_match.homography(pairs)?
+    let lens = doctored.align_distortion.lens_frame(frame)
+    let radial: [f64; 3] = [k, 0.0, 0.0]
+    let worst: f64 = 0.0
+    for pair in pairs {
+        let h = doctored.align_vignette.apply(plain, pair.p[0], pair.p[1])?
+        let u = lens.unmap(pair.p, radial)?
+        let v = doctored.align_vignette.apply(corrected, u[0], u[1])?
+        let seen = doctored.lens_model.radial_map(lens.centre, lens.radius, v, radial, 1.0)
+        let distance = doctored.libm.Libm.hypot(seen[0] - h[0], seen[1] - h[1])
+        if !distance.is_finite() { return .None }
+        worst = doctored.float.max64(worst, distance)
+    }
+    .Some(worst)
+}
+
+// ------------------------------------------------------------- the exports --
+
+/// For `core/src/feature_register.rs`, which checks the sizes: the homography taking `floating`'s
+/// points to `reference`'s (both grey, `width × height`, row-major) in `map`, its `count` inliers
+/// in `pairs`, which has room for every feature, and the lens test's `departure`, NaN when no lens
+/// model fits. Answers 1; `found` is false when no estimate has `MIN_INLIERS` inliers. A trap
+/// answers 0. Deterministic.
+@export("drb_feature_register")
+pub fn register(
+    floating: [u8],
+    reference: [u8],
+    width: u32,
+    height: u32,
+    mut map: [f64],
+    mut pairs: [doctored.align_distortion_match.Pair],
+    mut count: u64,
+    mut departure: f64,
+    mut found: bool,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    found = false
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let first = doctored.feature_points.detect(floating, w, h)
+    if first.len() < MIN_INLIERS { return 1 }
+    let second = doctored.feature_points.detect(reference, w, h)
+    let .Some(fitted) = fit(matches(first, second)) else { return 1 }
+    // Both frames are the same size at the origin: the lens is centred on
+    // each (`align_distortion.lens_frame`).
+    let frame = doctored.puppet_mesh.Rect { x: 0, y: 0, w: width, h: height }
+    departure = lens_departure(frame, fitted.pairs) ?? std.f64.NAN
+    count = fitted.pairs.len()
+    for i in 0..count { pairs[i] = fitted.pairs[i] }
+    for i in 0..9 { map[i] = fitted.map[i] }
+    found = true
+    1
+}
+
+/// For the tests: two descriptors' squared distance, which the matcher only compares.
+@export("drb_feature_distance")
+pub fn export_distance(a: [[f32; 64]], b: [[f32; 64]], mut out: f32) -> i32 {
+    out = distance(a[0], b[0])
+    1
+}
+
+/// For the tests: the draws RANSAC allows itself with `count` of `n` pairs inliers.
+@export("drb_feature_draws")
+pub fn export_draws(count: u64, n: u64, mut out: u64) -> i32 needs { doctored.libm.Libm } {
+    out = draws_for(count, n)
+    1
+}

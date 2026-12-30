@@ -1,19 +1,15 @@
-//! The lens test's one-pair fit (phase 3a, `feature_register`): the
-//! radial coefficient of `align_distortion`'s THE MODEL fitted to one pair's
-//! matches by THE FIT's own search, and the homography between the corrected
-//! points. Split from `align_distortion` (its soft size cap); it builds that
-//! module's one-pair `Model` and routes through its `search` and `refine`, so
-//! the objective and the search have one implementation.
-use crate::align_distortion::{
+//! The Rust kernel `blood/align_distortion_pair.blood` replaced, kept as its oracle: the core's own code as it stood.
+
+use crate::align_distortion_oracle::{
     lens_frame, step, Match, Model, PairGrid, COEFFICIENT_RANGE, GRID, MIN_PAIR_MATCHES,
 };
-use crate::align_vignette::VignetteFrame;
-use crate::job_control::JobContext;
-use crate::puppet_mesh::Rect;
+use crate::align_vignette_oracle::VignetteFrame;
+use crate::job_oracle::{Job, JobContext};
+use crate::puppet_mesh_oracle::Rect;
 
 /// [`pair_coefficient`]'s working bytes for `count` pairs: a match record
 /// each, and one evaluation's corrected points.
-pub(crate) fn pair_coefficient_bytes(count: usize) -> u64 {
+pub fn pair_coefficient_bytes(count: usize) -> u64 {
     let each = std::mem::size_of::<Match>() + std::mem::size_of::<([f64; 2], [f64; 2])>();
     (count as u64).saturating_mul(each as u64)
 }
@@ -25,7 +21,7 @@ pub(crate) fn pair_coefficient_bytes(count: usize) -> u64 {
 /// homography between the corrected points at that k. There is no outlier
 /// cut: the caller's pairs are already a model's inliers. `None` under
 /// [`MIN_PAIR_MATCHES`] pairs, or when every coefficient scores +∞.
-pub(crate) fn pair_coefficient(
+pub fn pair_coefficient(
     from: Rect,
     to: Rect,
     pairs: &[([f64; 2], [f64; 2])],
@@ -44,6 +40,7 @@ pub(crate) fn pair_coefficient(
             map: identity,
         },
     ];
+    let idle = Job::default();
     // One pair, frame 1 against frame 0; only `i` and `anchor` are read
     // outside the matching, which this fit does not run.
     let model = Model {
@@ -58,7 +55,7 @@ pub(crate) fn pair_coefficient(
             count: [0, 0],
         }],
         lenses: frames.iter().map(|f| lens_frame(f.rect)).collect(),
-        job: JobContext::NONE,
+        job: JobContext(&idle),
     };
     let mut matches: Vec<Match> = pairs
         .iter()

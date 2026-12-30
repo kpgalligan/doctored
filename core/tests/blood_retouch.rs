@@ -4,8 +4,8 @@
 
 use doctored_core::blood::probe::brush as live;
 
-use crate::blood_brush::{controlled, dabs, request, same_job};
-use crate::job_oracle::{Job, JobContext};
+use crate::blood_brush::{dabs, request};
+use crate::job_oracle::{controlled, same_job, Job, JobContext};
 use crate::random_bits::{bit, bit64, bits, Random, EDGES};
 use crate::{
     retouch_brush_oracle, retouch_coverage_oracle, retouch_encoding_oracle, retouch_smudge_oracle,

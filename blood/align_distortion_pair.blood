@@ -1,0 +1,89 @@
+// The lens test's one-pair fit (`feature_register`): the radial coefficient of Geometric Distortion's THE
+// MODEL (`core/src/align_distortion.rs`' module doc) fitted to one pair's matches by THE FIT's own search, and
+// the homography between the corrected points. It builds `align_distortion`'s one-pair `Model` and routes
+// through its `search` and `refine`, so the objective and the search have one implementation.
+namespace doctored.align_distortion_pair
+
+/// The lens test's model: the k of THE MODEL fitted to one pair's matches
+/// `pairs` (a point of the frame at `from`, its place in the frame at `to`),
+/// each point undistorted about its own frame's lens, by THE FIT's search
+/// (the grid over the coefficients' range, then `Model.refine`), and the
+/// homography between the corrected points at that k. There is no outlier
+/// cut: the caller's pairs are already a model's inliers. `None` under
+/// `MIN_PAIR_MATCHES` pairs, or when every coefficient scores +∞.
+pub fn pair_coefficient(
+    from: doctored.puppet_mesh.Rect,
+    to: doctored.puppet_mesh.Rect,
+    pairs: [doctored.align_distortion_match.Pair],
+) -> Option<(f64, [f64; 9])> needs { doctored.job.Host, doctored.libm.Libm } {
+    if pairs.len() < doctored.align_distortion.MIN_PAIR_MATCHES { return .None }
+    let identity: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    let frames: Vec<doctored.align_vignette.VignetteFrame> = []
+    frames.push(doctored.align_vignette.VignetteFrame { rect: to, map: identity })
+    frames.push(doctored.align_vignette.VignetteFrame { rect: from, map: identity })
+    // One pair, frame 1 against frame 0; only `i` and `anchor` are read
+    // outside the matching, which this fit does not run.
+    let grids: Vec<doctored.align_distortion.PairGrid> = []
+    grids.push(doctored.align_distortion.PairGrid {
+        i: 1,
+        anchor: 0,
+        map: identity,
+        step: doctored.align_distortion.step(from),
+        origin: [0, 0],
+        size: [0, 0],
+        count: [0, 0],
+    })
+    let matches: Vec<doctored.align_distortion.Match> = []
+    for pair in pairs {
+        matches.push(doctored.align_distortion.Match {
+            pair: 0,
+            from: pair.p,
+            to: pair.q,
+            from_u: pair.p,
+            to_u: pair.q,
+        })
+    }
+    let fitted = fit(frames, grids, mut matches) catch {
+        doctored.job.Cancelled { .. } => return .None,
+        doctored.align_distortion.TooLittleOverlap { .. } => return .None,
+    }
+    if fitted.0.is_finite() { .Some(fitted) } else { .None }
+}
+
+/// The grid and the golden-section search over the one pair of `grids`.
+fn fit(
+    frames: [doctored.align_vignette.VignetteFrame],
+    grids: [doctored.align_distortion.PairGrid],
+    mut matches: [doctored.align_distortion.Match],
+) -> (f64, [f64; 9])
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled, doctored.align_distortion.TooLittleOverlap }
+{
+    let model = doctored.align_distortion.Model { frames, grids, job: doctored.job.NONE }
+    let values = doctored.align_distortion.grid_values()
+    let best = model.search(values, mut matches)?
+    let (coefficient, fitted) = model.refine(values, best, mut matches)?
+    (coefficient, fitted.maps[0])
+}
+
+// -------------------------------------------------------------- the export --
+
+/// For the tests: `pair_coefficient`'s caller is `feature_register`. Answers 1; `found` says whether
+/// `k` and `map` were written.
+@export("drb_pair_coefficient")
+pub fn export_pair_coefficient(
+    from: [doctored.puppet_mesh.Rect],
+    to: [doctored.puppet_mesh.Rect],
+    pairs: [doctored.align_distortion_match.Pair],
+    mut k: f64,
+    mut map: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let fitted = pair_coefficient(from[0], to[0], pairs)
+    found = fitted.is_some()
+    if fitted is .Some(f) {
+        k = f.0
+        for i in 0..9 { map[i] = f.1[i] }
+    }
+    1
+}

@@ -36,22 +36,72 @@
 //! (in index order) whose closed area holds a point, from the one to four
 //! cells whose closed squares hold it; [`PuppetMesh::snap`] the nearest
 //! vertex of that triangle, ties to the lower index.
+//!
+//! The grid, the mesh and the point queries are `blood/puppet_mesh.blood`'s. Rust keeps the options, the
+//! memory plan, the finished mesh, and THE MASK: its walk reads the caller's `opaque`, its offset is
+//! `doc_select`'s.
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::blood::{self, DONE};
 use crate::doc_select::offset_contour_with_context;
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::precision_image::reserved_vec;
 
 /// A canvas rectangle `(x, y, w, h)`.
-pub(crate) type Rect = (i64, i64, u32, u32);
+pub type Rect = (i64, i64, u32, u32);
+
+/// A [`Rect`] as Blood reads it.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub struct Place {
+    x: i64,
+    y: i64,
+    w: u32,
+    h: u32,
+}
+
+impl From<Rect> for Place {
+    fn from((x, y, w, h): Rect) -> Self {
+        Self { x, y, w, h }
+    }
+}
+
+impl Place {
+    pub(crate) fn rect(self) -> Rect {
+        (self.x, self.y, self.w, self.h)
+    }
+}
+
+/// The offset mask's bounding box, plane-local and inclusive, for Blood.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct MaskBox {
+    x0: u64,
+    y0: u64,
+    x1: u64,
+    y1: u64,
+}
+
+/// What Blood answers of a finished mesh beside its vertices, triangles and cells.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct MeshFrame {
+    /// Canvas position of corner (0, 0).
+    origin: [f64; 2],
+    spacing: f64,
+    bounds: Place,
+    vertices: u64,
+    cells: u64,
+}
 
 /// The most vertices a mesh keeps; see the module doc. At 3000 the solver's
 /// envelope is at most 36 MB however the vertices are ordered
 /// (`puppet_arap::SOLVER_BYTES`), and a solve stays interactive.
 pub(crate) const MAX_MESH_VERTICES: usize = 3000;
-/// The finest cell side, in pixels; see the module doc.
+/// The finest cell side, in pixels, for the memory plan (module doc; `blood/puppet_mesh.blood` lays
+/// with the same).
 const MIN_SPACING: u32 = 4;
 /// The largest Expansion magnitude, in pixels.
 pub(crate) const MAX_EXPANSION: i32 = 100;
@@ -64,7 +114,7 @@ const EXPANSION_REFUSAL: &str =
 
 /// The options bar's Density.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Density {
+pub enum Density {
     Fewer,
     Normal,
     More,
@@ -97,9 +147,9 @@ impl Density {
 
 /// Density and Expansion: everything the mesh depends on besides the pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MeshOptions {
-    pub(crate) density: Density,
-    pub(crate) expansion: i32,
+pub struct MeshOptions {
+    pub density: Density,
+    pub expansion: i32,
 }
 
 /// A whole number within `±limit`, or `None`. JSON writes `2` and `2.0` for
@@ -183,25 +233,10 @@ pub(crate) fn mesh_plan_bytes(rect: Rect, options: &MeshOptions) -> Result<u64, 
 }
 
 /// The outward-rounded bounding box of `points` (at least 1 × 1).
-pub(crate) fn outward_bounds(points: &[[f64; 2]]) -> Rect {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for p in points {
-        for k in 0..2 {
-            low[k] = low[k].min(p[k]);
-            high[k] = high[k].max(p[k]);
-        }
-    }
-    let x0 = low[0].floor() as i64;
-    let y0 = low[1].floor() as i64;
-    let x1 = (high[0].ceil() as i64).max(x0 + 1);
-    let y1 = (high[1].ceil() as i64).max(y0 + 1);
-    (
-        x0,
-        y0,
-        u32::try_from(x1 - x0).unwrap_or(u32::MAX),
-        u32::try_from(y1 - y0).unwrap_or(u32::MAX),
-    )
+pub fn outward_bounds(points: &[[f64; 2]]) -> Rect {
+    let mut out = Place::default();
+    blood::outward_bounds(points, &mut out);
+    out.rect()
 }
 
 struct MeshData {
@@ -210,9 +245,9 @@ struct MeshData {
     /// Canvas position of corner (0, 0).
     origin: [f64; 2],
     spacing: f64,
-    /// Kept cells `(row, column)`, row-major; cell `k` owns triangles `2k`
+    /// Kept cells `[row, column]`, row-major; cell `k` owns triangles `2k`
     /// and `2k + 1`.
-    cells: Vec<(u32, u32)>,
+    cells: Vec<[u32; 2]>,
     rect: Rect,
 }
 
@@ -272,42 +307,49 @@ pub(crate) fn build(
     if options.expansion != 0 {
         offset_contour_with_context(&mut mask, pw, ph, options.expansion as f32, job)?;
     }
-    // The offset mask's bounding box and count, plane-local.
-    let mut count = 0u64;
-    let (mut mx0, mut my0, mut mx1, mut my1) = (usize::MAX, usize::MAX, 0, 0);
-    for y in 0..ph {
-        job.check()?;
-        for x in 0..pw {
-            if mask[y * pw + x] >= 128 {
-                count += 1;
-                mx0 = mx0.min(x);
-                mx1 = mx1.max(x);
-                my0 = my0.min(y);
-                my1 = my1.max(y);
-            }
-        }
+    let (mut extent, mut count, mut spacing) = (MaskBox::default(), 0, 0);
+    let host = blood::host(&job);
+    let target = options.density.target();
+    let answer = blood::mesh_extent(
+        &mask,
+        pw,
+        ph,
+        target,
+        host,
+        &mut extent,
+        &mut count,
+        &mut spacing,
+    );
+    if answer == blood::CANCELLED {
+        return Err(CANCELLED.into());
     }
     if count == 0 {
         return Err(empty_refusal(options.expansion));
     }
-    let inside = |x: usize, y: usize| mask[y * pw + x] >= 128;
-    let target = options.density.target();
-    let mut h = ((count as f64 / target as f64).sqrt().ceil() as u32).max(MIN_SPACING);
-    let (cells, corners) = loop {
-        let cells = kept_cells(h as usize, (mx0, my0, mx1, my1), &inside, job)?;
-        let corners = corner_rows(&cells, ((my1 - my0) / h as usize + 1) as u32);
-        let total: usize = corners.iter().map(|(_, cols)| cols.len()).sum();
-        if total <= MAX_MESH_VERTICES {
-            break (cells, corners);
-        }
-        h = (h * 5).div_ceil(4);
-    };
-    drop(mask);
-    let origin = [
-        (rect.0 + i64::from(bx0) - i64::from(g) + mx0 as i64) as f64,
-        (rect.1 + i64::from(by0) - i64::from(g) + my0 as i64) as f64,
+    // The first spacing keeps the most cells: one a mask pixel, or every cell of the box.
+    let across = |low: u64, high: u64| (high - low) / u64::from(spacing) + 1;
+    let every = across(extent.x0, extent.x1).saturating_mul(across(extent.y0, extent.y1));
+    let mut cells: Vec<[u32; 2]> = Vec::new();
+    let most = every.min(count) as usize;
+    cells
+        .try_reserve_exact(most)
+        .map_err(|_| "could not allocate the puppet warp mesh")?;
+    cells.resize(most, [0; 2]);
+    let base = [
+        rect.0 + i64::from(bx0) - i64::from(g),
+        rect.1 + i64::from(by0) - i64::from(g),
     ];
-    Ok(assemble(origin, f64::from(h), cells, &corners))
+    let extent = [extent];
+    finish(cells, |cells, vertices, triangles, frame| {
+        let answer = blood::mesh_build(
+            &mask, pw, &extent, &base, spacing, cells, vertices, triangles, host, frame,
+        );
+        if answer == blood::CANCELLED {
+            return Err(CANCELLED.into());
+        }
+        debug_assert_eq!(answer, DONE);
+        Ok(())
+    })
 }
 
 /// The full grid over `rect` (Perspective Warp's extension): every
@@ -315,216 +357,84 @@ pub(crate) fn build(
 /// Density's target) anchored at the rect's top-left and grown by a quarter
 /// while the grid would pass [`MAX_MESH_VERTICES`], split by [`build`]'s
 /// rule. The last row and column of cells may overhang the rect.
-pub(crate) fn grid(rect: Rect, density: Density) -> Result<PuppetMesh, String> {
+pub fn grid(rect: Rect, density: Density) -> Result<PuppetMesh, String> {
     if rect.2 == 0 || rect.3 == 0 {
         return Err("a mesh grid needs a non-empty rect".into());
     }
-    let count = u64::from(rect.2) * u64::from(rect.3);
-    let mut h = ((count as f64 / density.target() as f64).sqrt().ceil() as u32).max(MIN_SPACING);
-    let (columns, rows) = loop {
-        let columns = rect.2.div_ceil(h);
-        let rows = rect.3.div_ceil(h);
-        if (columns as usize + 1) * (rows as usize + 1) <= MAX_MESH_VERTICES {
-            break (columns, rows);
-        }
-        h = (h * 5).div_ceil(4);
-    };
-    let cells: Vec<(u32, u32)> = (0..rows)
-        .flat_map(|j| (0..columns).map(move |i| (j, i)))
-        .collect();
-    let corners = corner_rows(&cells, rows);
-    Ok(assemble(
-        [rect.0 as f64, rect.1 as f64],
-        f64::from(h),
-        cells,
-        &corners,
-    ))
+    let cells = vec![[0; 2]; MAX_MESH_VERTICES];
+    finish(cells, |cells, vertices, triangles, frame| {
+        let target = density.target();
+        blood::mesh_grid(&[rect.into()], target, cells, vertices, triangles, frame);
+        Ok(())
+    })
 }
 
-/// The vertices (row by row) and the two triangles of each kept cell, split
-/// by the module doc's alternating rule: [`build`]'s and [`grid`]'s shared
-/// assembly.
-fn assemble(
-    origin: [f64; 2],
-    spacing: f64,
-    cells: Vec<(u32, u32)>,
-    corners: &[(usize, Vec<u32>)],
-) -> PuppetMesh {
-    let mut vertices = Vec::new();
-    for (row, (_, cols)) in corners.iter().enumerate() {
-        for &col in cols {
-            vertices.push([
-                origin[0] + f64::from(col) * spacing,
-                origin[1] + row as f64 * spacing,
-            ]);
-        }
-    }
-    let index = |row: u32, col: u32| -> u32 {
-        let (base, cols) = &corners[row as usize];
-        let at = cols.binary_search(&col).expect("a kept cell's corner");
-        (*base + at) as u32
-    };
-    let mut triangles = Vec::with_capacity(cells.len() * 2);
-    for &(j, i) in &cells {
-        let tl = index(j, i);
-        let tr = index(j, i + 1);
-        let bl = index(j + 1, i);
-        let br = index(j + 1, i + 1);
-        if (i + j).is_multiple_of(2) {
-            triangles.push([tl, tr, br]);
-            triangles.push([tl, br, bl]);
-        } else {
-            triangles.push([tl, tr, bl]);
-            triangles.push([tr, br, bl]);
-        }
-    }
-    let rect = outward_bounds(&vertices);
-    PuppetMesh {
+/// The mesh `lay` writes: its cells, vertices, triangles and frame. A cell owns its top-left
+/// vertex, so there are never more cells than vertices.
+fn finish(
+    mut cells: Vec<[u32; 2]>,
+    lay: impl FnOnce(
+        &mut [[u32; 2]],
+        &mut [[f64; 2]],
+        &mut [[u32; 3]],
+        &mut MeshFrame,
+    ) -> Result<(), String>,
+) -> Result<PuppetMesh, String> {
+    let mut vertices = vec![[0.0; 2]; MAX_MESH_VERTICES];
+    let mut triangles = vec![[0; 3]; 2 * MAX_MESH_VERTICES];
+    let mut frame = MeshFrame::default();
+    lay(&mut cells, &mut vertices, &mut triangles, &mut frame)?;
+    vertices.truncate(frame.vertices as usize);
+    vertices.shrink_to_fit();
+    cells.truncate(frame.cells as usize);
+    cells.shrink_to_fit();
+    triangles.truncate(2 * cells.len());
+    triangles.shrink_to_fit();
+    Ok(PuppetMesh {
         data: Arc::new(MeshData {
             vertices,
             triangles,
-            origin,
-            spacing,
+            origin: frame.origin,
+            spacing: frame.spacing,
             cells,
-            rect,
+            rect: frame.bounds.rect(),
         }),
-    }
-}
-
-/// The kept cells at spacing `h` over the mask box (plane-local, inclusive),
-/// row-major.
-fn kept_cells(
-    h: usize,
-    (mx0, my0, mx1, my1): (usize, usize, usize, usize),
-    inside: &impl Fn(usize, usize) -> bool,
-    job: JobContext<'_>,
-) -> Result<Vec<(u32, u32)>, String> {
-    let ncx = (mx1 - mx0) / h + 1;
-    let ncy = (my1 - my0) / h + 1;
-    let mut cells = Vec::new();
-    let mut hit = vec![false; ncx];
-    for j in 0..ncy {
-        job.check()?;
-        hit.iter_mut().for_each(|v| *v = false);
-        let y0 = my0 + j * h;
-        let y1 = (y0 + h - 1).min(my1);
-        for y in y0..=y1 {
-            for x in mx0..=mx1 {
-                if inside(x, y) {
-                    hit[(x - mx0) / h] = true;
-                }
-            }
-        }
-        for (i, &kept) in hit.iter().enumerate() {
-            if kept {
-                cells
-                    .try_reserve(1)
-                    .map_err(|_| "could not allocate the puppet warp mesh")?;
-                cells.push((j as u32, i as u32));
-            }
-        }
-    }
-    Ok(cells)
-}
-
-/// Each corner row's first vertex index and its sorted columns.
-fn corner_rows(cells: &[(u32, u32)], rows: u32) -> Vec<(usize, Vec<u32>)> {
-    let mut out: Vec<(usize, Vec<u32>)> = (0..=rows).map(|_| (0, Vec::new())).collect();
-    for &(j, i) in cells {
-        for r in [j, j + 1] {
-            let cols = &mut out[r as usize].1;
-            cols.push(i);
-            cols.push(i + 1);
-        }
-    }
-    let mut base = 0;
-    for (start, cols) in &mut out {
-        cols.sort_unstable();
-        cols.dedup();
-        *start = base;
-        base += cols.len();
-    }
-    out
+    })
 }
 
 impl PuppetMesh {
-    pub(crate) fn vertices(&self) -> &[[f64; 2]] {
+    pub fn vertices(&self) -> &[[f64; 2]] {
         &self.data.vertices
     }
 
-    pub(crate) fn triangles(&self) -> &[[u32; 3]] {
+    pub fn triangles(&self) -> &[[u32; 3]] {
         &self.data.triangles
     }
 
     /// The cell side in pixels.
-    pub(crate) fn spacing(&self) -> f64 {
+    pub fn spacing(&self) -> f64 {
         self.data.spacing
     }
 
     /// The first rest triangle (index order) whose closed area holds `p`.
-    pub(crate) fn locate(&self, p: [f64; 2]) -> Option<usize> {
+    pub fn locate(&self, p: [f64; 2]) -> Option<usize> {
         let d = &self.data;
-        let fx = (p[0] - d.origin[0]) / d.spacing;
-        let fy = (p[1] - d.origin[1]) / d.spacing;
-        if !fx.is_finite() || !fy.is_finite() {
-            return None;
-        }
-        let (ix, iy) = (fx.floor(), fy.floor());
-        let columns = if fx == ix { [ix - 1.0, ix] } else { [ix, ix] };
-        let rows = if fy == iy { [iy - 1.0, iy] } else { [iy, iy] };
-        let mut best: Option<usize> = None;
-        for &j in &rows {
-            for &i in &columns {
-                if i < 0.0 || j < 0.0 || i > f64::from(u32::MAX) || j > f64::from(u32::MAX) {
-                    continue;
-                }
-                let key = (j as u32, i as u32);
-                let Ok(k) = d.cells.binary_search(&key) else {
-                    continue;
-                };
-                let (u, v) = (fx - i, fy - j);
-                let even = (key.0 + key.1).is_multiple_of(2);
-                let (first, second) = if even {
-                    (v <= u, u <= v)
-                } else {
-                    (u + v <= 1.0, u + v >= 1.0)
-                };
-                let hit = if first {
-                    Some(2 * k)
-                } else if second {
-                    Some(2 * k + 1)
-                } else {
-                    None
-                };
-                if let Some(t) = hit {
-                    best = Some(best.map_or(t, |b| b.min(t)));
-                }
-            }
-        }
-        best
+        let (mut out, mut found) = (0, false);
+        blood::mesh_locate(&d.origin, d.spacing, &d.cells, &p, &mut out, &mut found);
+        found.then_some(out)
     }
 
     /// The nearest vertex of [`Self::locate`]'s triangle, ties to the lower
     /// index.
-    pub(crate) fn snap(&self, p: [f64; 2]) -> Option<usize> {
+    pub fn snap(&self, p: [f64; 2]) -> Option<usize> {
         let t = self.locate(p)?;
-        let mut best: Option<(f64, usize)> = None;
-        for &v in &self.data.triangles[t] {
-            let q = self.data.vertices[v as usize];
-            let d = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
-            let better = match best {
-                None => true,
-                Some((bd, bv)) => d < bd || d == bd && (v as usize) < bv,
-            };
-            if better {
-                best = Some((d, v as usize));
-            }
-        }
-        best.map(|(_, v)| v)
+        let mut out = 0;
+        blood::mesh_snap(&self.data.vertices, &self.data.triangles[t], &p, &mut out);
+        Some(out)
     }
 
     /// `{"vertices":[[x,y]],"triangles":[[a,b,c]],"rect":[x,y,w,h]}`.
-    pub(crate) fn describe(&self) -> Value {
+    pub fn describe(&self) -> Value {
         let d = &self.data;
         json!({
             "vertices": d.vertices,

@@ -69,8 +69,8 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 31 are ported (two
-of them, `adjust_bw8` and `vibrance_law`, are Blood alone).
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 40 are ported (four
+of them, `adjust_bw8`, `vibrance_law`, `feature_points` and `align_distortion_pair`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -98,9 +98,23 @@ of them, `adjust_bw8` and `vibrance_law`, are Blood alone).
   Time against Rust, best of 7: a stroke 1.2, Smudge 1.1 to 1.3, Blur and Sharpen 1.3 to 1.4, the
   Sponge 1.6. One draw of `rng` or one `CoveragePlane` read from Rust costs about 5 ns more, so noise,
   clouds and PatchMatch are slower until they are ported.
+- 3d, align: `lens_model`, `puppet_mesh`, `align_vignette`, `align_distortion`, `align_distortion_match`,
+  `align_distortion_pair`, `align_projection`, `feature_points`, `feature_register`. What stays Rust in
+  them: every walk that reads a document through a closure (the two fits' samples and patches, the mesh's
+  opaque pixels), a profile's and the mesh options' JSON, the memory plans, and the mesh mask's offset,
+  which is `doc_select`'s. The three walks go with Phase 5. The resample through a projection is
+  `puppet_render`'s (3j), which now calls Blood for each pixel.
+  Tested: `core/tests/blood_lens.rs`, `core/tests/blood_align.rs`, `make gate`, and the stack align,
+  stack projection, stack reach, Merge Panorama, Auto-Blend panorama, Lens Correction, Puppet Warp and
+  Perspective Warp drives on the Release app. The Lensfun and float RAW drives, and the real-photograph
+  cases of the stack drives, did not run (their fixtures were absent), so only the Rust suite covers a
+  Lensfun profile and the RAW lens map.
+  Time against Rust, best of 7: a registration 1.1, the vignette fit 1.1, the distortion fit 1.15, a
+  6-megapixel mask's mesh 1.05. One crossing a pixel: a projected pixel 25 ns against 10, a vignette's stops
+  17 against 5, `radial_map` 11 against 1.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: align, matting, sampling, style and the rest.
+- Next: sampling, the photo operations, HDR, matting, warps, style and the rest.
 
 ## Open, upstream
 

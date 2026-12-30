@@ -1,0 +1,379 @@
+// The radial lens model and the Lensfun profile models, ported from `core/src/lens_model.rs`, whose module
+// doc gives the coordinates, the sources and the arithmetic. A profile's JSON is read there.
+namespace doctored.lens_model
+
+/// `1 + r2·(k1 + r2·(k2 + r2·k3))`: the radial factor in RAW's Horner order.
+fn radial_factor(r2: f64, radial: [f64; 3]) -> f64 {
+    1.0 + r2 * (radial[0] + r2 * (radial[1] + r2 * radial[2]))
+}
+
+/// The source position of `point` under the radial map about `center` with
+/// normalising `radius`; `scale` is the per-channel lateral (TCA) scale, 1 for
+/// green.
+pub fn radial_map(
+    center: [f64; 2],
+    radius: f64,
+    point: [f64; 2],
+    radial: [f64; 3],
+    scale: f64,
+) -> [f64; 2] {
+    let q: [f64; 2] = [(point[0] - center[0]) / radius, (point[1] - center[1]) / radius]
+    let r2 = q[0] * q[0] + q[1] * q[1]
+    let d = radial_factor(r2, radial)
+    [center[0] + radius * q[0] * d * scale, center[1] + radius * q[1] * d * scale]
+}
+
+/// The inverse of `radial_map` at scale 1: the `u` with `radial_map(center,
+/// radius, u, radial, 1.0) == point`, or `None`. Along the ray through `point`
+/// it solves `ρ·f(ρ²) = ρ_s` by Newton from `ρ = ρ_s` (the identity's answer,
+/// so a small coefficient converges in a few steps), at most 20 steps to
+/// `|Δρ| ≤ 1e-12`; the derivative is `radial_monotone`'s, so a step that
+/// lands past the first fold, where the map stops being one-to-one, refuses
+/// rather than returning the mirrored band's preimage. `None` also when the
+/// iteration does not converge or leaves the finite numbers.
+pub fn radial_unmap(
+    center: [f64; 2],
+    radius: f64,
+    point: [f64; 2],
+    radial: [f64; 3],
+) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    let q: [f64; 2] = [(point[0] - center[0]) / radius, (point[1] - center[1]) / radius]
+    let target = doctored.libm.Libm.hypot(q[0], q[1])
+    if !target.is_finite() { return .None }
+    if target == 0.0 { return .Some(point) }
+    let rho = target
+    for _ in 0..20 {
+        let r2 = rho * rho
+        if !radial_monotone(r2, radial) { return .None }
+        let slope = 1.0 + r2 * (3.0 * radial[0] + r2 * (5.0 * radial[1] + r2 * 7.0 * radial[2]))
+        let step = (rho * radial_factor(r2, radial) - target) / slope
+        rho -= step
+        if !rho.is_finite() || rho < 0.0 { return .None }
+        if step.abs() <= 1e-12 {
+            if !radial_monotone(rho * rho, radial) { return .None }
+            let s = rho / target
+            return .Some([center[0] + radius * q[0] * s, center[1] + radius * q[1] * s])
+        }
+    }
+    .None
+}
+
+/// Whether the map may fold within normalised radius² `rmax2`: a nonfinite
+/// radius, or a bound on the derivative's departure, `3|k1|r² + 5|k2|r⁴ +
+/// 7|k3|r⁶`, above one half. RAW's plan-level refusal: it keeps a camera profile
+/// well inside its monotone range over the whole frame.
+pub fn radial_folds(radial: [f64; 3], rmax2: f64) -> bool {
+    if !rmax2.is_finite() { return true }
+    3.0 * radial[0].abs() * rmax2
+        + 5.0 * radial[1].abs() * (rmax2 * rmax2)
+        + 7.0 * radial[2].abs() * (rmax2 * (rmax2 * rmax2))
+        > 0.5
+}
+
+/// Whether the map is still increasing at normalised radius² `r2`:
+/// `d(r·f(r²))/dr = 1 + r2·(3k1 + r2·(5k2 + r2·7k3)) > 0`. Past the first radius
+/// where it fails, a larger output radius reads a SMALLER source radius, so the
+/// picture would fold back on itself as a mirrored band; a point there is
+/// outside the corrected picture. The per-point test the filter uses, where
+/// Scale and Perspective can carry a point past any whole-frame bound.
+pub fn radial_monotone(r2: f64, radial: [f64; 3]) -> bool {
+    1.0 + r2 * (3.0 * radial[0] + r2 * (5.0 * radial[1] + r2 * 7.0 * radial[2])) > 0.0
+}
+
+/// The radial vignette's normalising radius: the distance from `center` to the
+/// farthest pixel centre of a `width`×`height` frame, so the farthest corner
+/// pixel is at fraction 1.
+pub fn vignette_radius(center: [f64; 2], width: u32, height: u32) -> f64
+    needs { doctored.libm.Libm }
+{
+    let farthest: f64 = 0.0
+    let xs: [f64; 2] = [0.5, width.to_f64() - 0.5]
+    let ys: [f64; 2] = [0.5, height.to_f64() - 0.5]
+    for x in xs {
+        for y in ys {
+            let d = doctored.libm.Libm.hypot(x - center[0], y - center[1])
+            farthest = doctored.float.max64(farthest, d)
+        }
+    }
+    farthest
+}
+
+/// The vignette's exposure in stops at `fraction` of its radius: `stops ·
+/// fraction^falloff`, so the centre is untouched and the farthest corner gets
+/// the full `stops`; a larger `falloff` keeps the middle clearer.
+fn vignette_stops(stops: f64, fraction: f64, falloff: f64) -> f64 needs { doctored.libm.Libm } {
+    stops * doctored.libm.Libm.pow(fraction, falloff)
+}
+
+/// A Lensfun distortion model (`r_d = r_u · factor(r_u)`).
+@derive(Copy)
+enum Distortion {
+    /// `factor = 1 − k1 + k1·r²`.
+    Poly3 { k1: f64 }
+    /// `factor = 1 + k1·r² + k2·r⁴`.
+    Poly5 { k1: f64, k2: f64 }
+    /// `factor = a·r³ + b·r² + c·r + 1 − a − b − c`.
+    PtLens { a: f64, b: f64, c: f64 }
+}
+
+/// A Lensfun transverse chromatic aberration model, on the distorted radius:
+/// red and blue are scaled about the centre, green is the reference.
+@derive(Copy)
+enum Tca {
+    /// `r · k` per channel.
+    Linear { kr: f64, kb: f64 }
+    /// `r · (b·r² + c·r + v)` per channel, each `[v, c, b]`.
+    Poly3 { red: [f64; 3], blue: [f64; 3] }
+}
+
+/// `r_d / r_u` at undistorted calibration radius `r`.
+fn distortion_factor(d: Distortion, r: f64) -> f64 {
+    match d {
+        .Poly3(k1) => 1.0 - k1 + k1 * r * r,
+        .Poly5 { k1, k2 } => {
+            let r2 = r * r
+            1.0 + r2 * (k1 + r2 * k2)
+        },
+        .PtLens { a, b, c } => ((a * r + b) * r + c) * r + 1.0 - a - b - c,
+    }
+}
+
+/// `d(r·factor(r))/dr`: where it is not positive, a larger corrected radius
+/// reads a smaller source radius and the picture folds back on itself, so a
+/// point there is outside the corrected picture (`radial_monotone`'s rule).
+fn distortion_slope(d: Distortion, r: f64) -> f64 {
+    match d {
+        .Poly3(k1) => 1.0 - k1 + 3.0 * k1 * r * r,
+        .Poly5 { k1, k2 } => {
+            let r2 = r * r
+            1.0 + r2 * (3.0 * k1 + r2 * 5.0 * k2)
+        },
+        .PtLens { a, b, c } => {
+            ((4.0 * a * r + 3.0 * b) * r + 2.0 * c) * r + 1.0 - a - b - c
+        },
+    }
+}
+
+/// The lateral scale of `channel` (0 red, 1 green, 2 blue) at distorted
+/// calibration radius `r`; green is always 1.
+fn tca_factor(t: Tca, channel: u64, r: f64) -> f64 {
+    match t {
+        .Linear { kr, kb } => if channel == 0 { kr } else if channel == 2 { kb } else { 1.0 },
+        .Poly3 { red, blue } => {
+            if channel == 0 {
+                (red[2] * r + red[1]) * r + red[0]
+            } else if channel == 2 {
+                (blue[2] * r + blue[1]) * r + blue[0]
+            } else {
+                1.0
+            }
+        },
+    }
+}
+
+/// The PanoTools `pa` falloff `1 + k1·r² + k2·r⁴ + k3·r⁶` at `r2 = r²`: the
+/// measured brightness relative to the centre. It is RAW's radial polynomial,
+/// so it is `radial_factor`.
+pub fn pa_falloff(k: [f64; 3], r2: f64) -> f64 { radial_factor(r2, k) }
+
+/// The darkest falloff a profile corrects: four stops. A coefficient set that
+/// predicts less (or a nonpositive value, far outside the calibrated radius)
+/// is held there rather than dividing by a vanishing number.
+const MIN_FALLOFF: f64 = 1.0 / 16.0
+
+/// A resolved Lensfun profile as the Rust core passes it: a model's numbers with its code, 0 for an
+/// absent one. A distortion is 1 poly3, 2 poly5 or 3 ptlens; a TCA 1 linear or 2 poly3 (red's
+/// three, then blue's); `has_vignetting` is 0 or 1.
+@repr(C)
+pub struct ProfileRecord {
+    distortion_kind: u32
+    tca_kind: u32
+    distortion: [f64; 3]
+    tca: [f64; 6]
+    has_vignetting: u64
+    vignetting: [f64; 3]
+    /// The image's camera crop factor (Ci).
+    crop_factor: f64
+    /// The crop factor of the camera the lens was calibrated on (Cc).
+    calibration_crop_factor: f64
+    /// The calibration frame's long/short aspect (Ac).
+    aspect_ratio: f64
+    /// The optical centre's offset from the plane's centre, in half shorter
+    /// sides.
+    center: [f64; 2]
+}
+
+fn ProfileRecord.distortion_model(p: ProfileRecord) -> Option<Distortion> {
+    let d = p.distortion
+    match p.distortion_kind {
+        1 => .Some(Distortion.Poly3(d[0])),
+        2 => .Some(Distortion.Poly5 { k1: d[0], k2: d[1] }),
+        3 => .Some(Distortion.PtLens { a: d[0], b: d[1], c: d[2] }),
+        _ => .None,
+    }
+}
+
+fn ProfileRecord.tca_model(p: ProfileRecord) -> Option<Tca> {
+    let t = p.tca
+    match p.tca_kind {
+        1 => .Some(Tca.Linear { kr: t[0], kb: t[1] }),
+        2 => .Some(Tca.Poly3 { red: [t[0], t[1], t[2]], blue: [t[3], t[4], t[5]] }),
+        _ => .None,
+    }
+}
+
+/// The optical centre, the plane's half shorter side and the factor from
+/// half-short-side units of the plane to calibration units (module notes
+/// above).
+fn ProfileRecord.frame(p: ProfileRecord, dims: (u32, u32)) -> ([f64; 2], f64, f64) {
+    let w = dims.0.to_f64()
+    let h = dims.1.to_f64()
+    let short = doctored.float.min64(w, h)
+    let half = short / 2.0
+    let c: [f64; 2] = [w / 2.0 + p.center[0] * half, h / 2.0 + p.center[1] * half]
+    let plane_aspect = if short > 0.0 { doctored.float.max64(w, h) / short } else { 1.0 }
+    let scale = (p.calibration_crop_factor / p.crop_factor)
+        * (1.0 + p.aspect_ratio * p.aspect_ratio).sqrt()
+        / (1.0 + plane_aspect * plane_aspect).sqrt()
+    (c, half, scale)
+}
+
+/// The source position, in plane pixels, of corrected point `q` for
+/// colour `channel` on a plane of `dims`: the distortion, then the
+/// channel's TCA on the distorted radius (the inverse of Lensfun's
+/// correction order). `None` past the distortion's fold.
+fn ProfileRecord.source(
+    p: ProfileRecord,
+    dims: (u32, u32),
+    q: [f64; 2],
+    channel: u64,
+) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    let (c, half, scale) = p.frame(dims)
+    if half <= 0.0 { return .Some(q) }
+    let d: [f64; 2] = [q[0] - c[0], q[1] - c[1]]
+    let r = doctored.libm.Libm.hypot(d[0], d[1]) / half * scale
+    if !r.is_finite() { return .None }
+    let factor: f64 = 1.0
+    if p.distortion_model() is .Some(distortion) {
+        if distortion_slope(distortion, r) <= 0.0 { return .None }
+        factor = distortion_factor(distortion, r)
+    }
+    if p.tca_model() is .Some(tca) { factor *= tca_factor(tca, channel, r * factor) }
+    .Some([c[0] + d[0] * factor, c[1] + d[1] * factor])
+}
+
+/// The correction in stops at source point `s`: the falloff `V` there is
+/// divided out, so `−log2 max(V, 1/16)`; 0 without vignetting.
+fn ProfileRecord.vignette_stops(p: ProfileRecord, dims: (u32, u32), s: [f64; 2]) -> f64
+    needs { doctored.libm.Libm }
+{
+    if p.has_vignetting == 0 { return 0.0 }
+    let (c, half, scale) = p.frame(dims)
+    if half <= 0.0 { return 0.0 }
+    let r = doctored.libm.Libm.hypot(s[0] - c[0], s[1] - c[1]) / half * scale
+    let rv2 = r * r / (1.0 + p.aspect_ratio * p.aspect_ratio)
+    let falloff = pa_falloff(p.vignetting, rv2)
+    if falloff.is_nan() { return 0.0 }
+    -doctored.libm.Libm.log2(doctored.float.max64(falloff, MIN_FALLOFF))
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lens_model.rs`. Each answers 1; a trap answers 0. `found` says whether `out` was
+// written.
+
+pub fn pair(p: [f64]) -> [f64; 2] { [p[0], p[1]] }
+
+pub fn triple(p: [f64]) -> [f64; 3] { [p[0], p[1], p[2]] }
+
+@export("drb_radial_map")
+pub fn export_map(
+    center: [f64],
+    radius: f64,
+    point: [f64],
+    radial: [f64],
+    scale: f64,
+    mut out: [f64],
+) -> i32 {
+    let mapped = radial_map(pair(center), radius, pair(point), triple(radial), scale)
+    out[0] = mapped[0]
+    out[1] = mapped[1]
+    1
+}
+
+/// For the tests: every other caller of `radial_unmap` is Blood.
+@export("drb_radial_unmap")
+pub fn export_unmap(
+    center: [f64],
+    radius: f64,
+    point: [f64],
+    radial: [f64],
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let mapped = radial_unmap(pair(center), radius, pair(point), triple(radial))
+    found = mapped.is_some()
+    if mapped is .Some(u) {
+        out[0] = u[0]
+        out[1] = u[1]
+    }
+    1
+}
+
+@export("drb_radial_folds")
+pub fn export_folds(radial: [f64], rmax2: f64, mut out: bool) -> i32 {
+    out = radial_folds(triple(radial), rmax2)
+    1
+}
+
+@export("drb_radial_monotone")
+pub fn export_monotone(r2: f64, radial: [f64], mut out: bool) -> i32 {
+    out = radial_monotone(r2, triple(radial))
+    1
+}
+
+@export("drb_vignette_radius")
+pub fn export_vignette_radius(center: [f64], width: u32, height: u32, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = vignette_radius(pair(center), width, height)
+    1
+}
+
+@export("drb_vignette_stops")
+pub fn export_vignette_stops(stops: f64, fraction: f64, falloff: f64, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = vignette_stops(stops, fraction, falloff)
+    1
+}
+
+@export("drb_profile_source")
+pub fn export_profile_source(
+    profile: [ProfileRecord],
+    w: u32,
+    h: u32,
+    q: [f64],
+    channel: u64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let source = profile[0].source((w, h), pair(q), channel)
+    found = source.is_some()
+    if source is .Some(s) {
+        out[0] = s[0]
+        out[1] = s[1]
+    }
+    1
+}
+
+@export("drb_profile_stops")
+pub fn export_profile_stops(
+    profile: [ProfileRecord],
+    w: u32,
+    h: u32,
+    s: [f64],
+    mut out: f64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = profile[0].vignette_stops((w, h), pair(s))
+    1
+}

@@ -46,6 +46,14 @@ fn taps_of(sigma: f64, half: i64, mut weights: [f64]) needs { doctored.libm.Libm
     for i in 0..weights.len() { weights[i] /= sum }
 }
 
+/// The normalized taps of a Gaussian of `sigma` at its own `ceil(3σ)`: Rust's `gaussian_taps`.
+pub fn taps(sigma: f64) -> Vec<f64> needs { doctored.libm.Libm } {
+    let half = half_width(sigma, false)
+    let weights = Vec.filled<f64>((2 * half + 1).to_u64(), 0.0)
+    taps_of(sigma, half, mut weights)
+    weights
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/sampling_gaussian.rs`. Each answers 1; a trap answers 0.
 

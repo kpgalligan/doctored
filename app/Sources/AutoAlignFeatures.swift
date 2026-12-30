@@ -71,11 +71,11 @@ extension AutoAlign {
     }
 
     /// The longer frame side below which the core detects on a 2× upsampled
-    /// level first: `feature_points.rs`'s `UPSAMPLE_BELOW` (the master).
+    /// level first: `feature_points.blood`'s `UPSAMPLE_BELOW` (the master).
     static let featureUpsampleBelow = 512
 
     /// How far from a frame's edge the core detects no feature, in frame
-    /// pixels: `feature_points.rs`'s `MARGIN` (the master), 27 pixels of the
+    /// pixels: `feature_points.blood`'s `MARGIN` (the master), 27 pixels of the
     /// finest level, so a descriptor's turned window fits. That is 27 frame
     /// pixels, or 13.5 when the longer side is under `featureUpsampleBelow`
     /// and the finest level is the upsampled one. Inside that border neither

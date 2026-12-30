@@ -67,7 +67,7 @@ EDR display shipped in v1.x.
   Preset popup. A recorded call keeps the preset's explicit values, never its name
   (`HdrToningPreset.recordedArguments` in `ActionRecorder.recordAgentCall`).
 - **One implementation per algorithm.** Registration is Vision, then the core's feature fallback
-  (`feature_points.rs`, `feature_register.rs`, `dr_feature_register`), which also cross-checks Vision; the warp
+  (`blood/feature_points.blood`, `feature_register.rs`, `dr_feature_register`), which also cross-checks Vision; the warp
   is the core's, solving its own homography from `source_rect` and `quad`. Swift's `Homography` converts
   Vision's matrix and projects four corners; it resamples nothing. A later item calls `AutoAlign.register`.
 - **Never warp on an estimate nothing vouches for.** `AutoAlign.register` answers nil unless an estimate reaches
@@ -81,7 +81,7 @@ EDR display shipped in v1.x.
   `isUsable` over its overlap (`Homography.overlap(in:)`) and it reaches the agreement score. A frame under
   512 px is detected on its 2× upsampled level first. Collage and Reposition take the higher-scoring
   vouched one of Vision's answer and the inliers' own reduction (`inlierReduction`). THE LENS TEST: when
-  `align_distortion_pair::pair_coefficient`'s H + k departs from H by 1.0 px or more at the inliers, Geometric
+  `blood/align_distortion_pair.blood`'s H + k departs from H by 1.0 px or more at the inliers, Geometric
   Distortion off refuses the layer (`AutoAlign.lensRefusal`); on, the bound is 8.0 px. The departure is
   measured at the inliers. Collage and Reposition with Geometric Distortion register as Perspective
   and reduce after the fit

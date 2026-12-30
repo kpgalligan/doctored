@@ -22,6 +22,7 @@ pub extern service Libm {
     fn exp(x: f64) -> f64 = "exp";
     /// Rust's `ln`.
     fn log(x: f64) -> f64 = "log";
+    fn log2(x: f64) -> f64 = "log2";
     /// Rust's `sin_cos`, and its `sin` beside a `cos` of the same value: rustc joins the two into
     /// this call, whose sine is not always `sin`'s to the last bit (33,513 of 20 million).
     fn sin_cos(x: f64) -> SinCos = "__sincos_stret";

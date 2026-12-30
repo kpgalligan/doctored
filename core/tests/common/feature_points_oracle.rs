@@ -1,38 +1,9 @@
-//! Feature points for Auto-Align's feature registration:
-//! multi-scale oriented patches (Brown, Szeliski and Winder's MOPS) on one
-//! grey frame. Plain numbers only; `feature_register` matches two frames'
-//! features and fits the homography.
-//!
-//! THE PYRAMID. Level 0 is the frame's grey bytes over 255. Each next level
-//! is the previous one blurred by [`PYRAMID_SIGMA`] (taps from
-//! `sampling_gaussian::gaussian_taps`, the crate's one Gaussian kernel) and
-//! averaged 2 × 2, so a level pixel's centre `i + 0.5` is level-0 point
-//! `(i + 0.5)·2^l` exactly. Levels stop before the short side would pass
-//! below [`MIN_LEVEL_SIDE`], at most [`MAX_LEVELS`]. A frame whose longer
-//! side is under [`UPSAMPLE_BELOW`] is first detected on level 0 upsampled
-//! 2× (bilinear, its pixel centre `i + 0.5` at level-0 point `(i + 0.5)/2`),
-//! so the margin and the descriptor window halve in frame pixels;
-//! that level shares the feature budget in proportion to its area too.
-//!
-//! THE CORNERS. On each level, the harmonic-mean Harris response
-//! `det(S) / tr(S)` of the structure tensor S (gradients of the level blurred
-//! by [`DERIVATIVE_SIGMA`], their products blurred by [`INTEGRATION_SIGMA`]);
-//! its 3 × 3 maxima over [`RESPONSE_THRESHOLD`], far enough from the edge
-//! that the descriptor's window fits ([`MARGIN`]), refined to sub-pixel by a
-//! parabola per axis. Adaptive non-maximal suppression keeps each level's
-//! share of [`MAX_FEATURES`] (in proportion to its area), the corners
-//! farthest from any clearly stronger one, so they spread over the frame
-//! instead of crowding its most textured part.
-//!
-//! THE DESCRIPTOR. The orientation is the gradient of the level blurred by
-//! [`ORIENTATION_SIGMA`] at the corner. 8 × 8 samples, [`DESCRIPTOR_SPACING`]
-//! level pixels apart on a grid turned to that orientation, bilinear on the
-//! level blurred by [`DESCRIPTOR_SIGMA`], made zero-mean and unit-variance
-//! (so a gain or offset between the frames cancels).
-use crate::sampling_gaussian::gaussian_taps;
+//! The Rust kernel `blood/feature_points.blood` replaced, kept as its oracle: the core's own code as it stood.
+
+use crate::sampling_gaussian_oracle::gaussian_taps_in;
 
 /// A descriptor's values: 8 × 8.
-pub(crate) const DESCRIPTOR_LEN: usize = DESCRIPTOR_SIDE * DESCRIPTOR_SIDE;
+pub const DESCRIPTOR_LEN: usize = DESCRIPTOR_SIDE * DESCRIPTOR_SIDE;
 const DESCRIPTOR_SIDE: usize = 8;
 
 /// The most features one frame keeps, over all levels. Why 2000: the
@@ -40,7 +11,7 @@ const DESCRIPTOR_SIDE: usize = 8;
 /// second in a release build), and a frame that shares a sixth of its area
 /// with the other still keeps a few hundred corners in the overlap, many
 /// times the RANSAC fit's `MIN_INLIERS`.
-pub(crate) const MAX_FEATURES: usize = 2000;
+pub const MAX_FEATURES: usize = 2000;
 
 /// The shortest level side the pyramid builds. A 64-px level holds about
 /// one descriptor window (40 px) plus its margin; a smaller one has no room
@@ -109,14 +80,14 @@ const MARGIN: f64 = 27.0;
 /// both in frame pixels. Below 512 px the upsampled plane's four times the
 /// pixels stay under a megapixel, the size of an ordinary level 0; a larger
 /// frame keeps its own level 0 as the finest.
-pub(crate) const UPSAMPLE_BELOW: usize = 512;
+pub const UPSAMPLE_BELOW: usize = 512;
 
 /// One feature: its position in level-0 continuous pixels (pixel i's centre
 /// at i + 0.5) and its descriptor.
-pub(crate) struct Feature {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) descriptor: [f32; DESCRIPTOR_LEN],
+pub struct Feature {
+    pub x: f64,
+    pub y: f64,
+    pub descriptor: [f32; DESCRIPTOR_LEN],
 }
 
 /// One grey plane, row-major.
@@ -148,7 +119,7 @@ impl Plane {
 /// clamped. The taps are `gaussian_taps`'s; this is the one-channel twin of
 /// `sampling_gaussian::blur_band`'s FIR (the master), which reads RGBA.
 fn blur(values: &[f32], width: usize, height: usize, sigma: f64) -> Option<Vec<f32>> {
-    let taps: Vec<f32> = gaussian_taps(sigma)
+    let taps: Vec<f32> = gaussian_taps_in(sigma, false)
         .ok()?
         .into_iter()
         .map(|t| t as f32)
@@ -390,7 +361,7 @@ fn levels(width: usize, height: usize) -> Vec<(usize, usize)> {
 /// The features of the grey frame `samples` (`width × height`, row-major),
 /// at most [`MAX_FEATURES`]. Empty when the frame is smaller than a level or
 /// `samples` is not `width × height` long.
-pub(crate) fn detect(samples: &[u8], width: usize, height: usize) -> Vec<Feature> {
+pub fn detect(samples: &[u8], width: usize, height: usize) -> Vec<Feature> {
     let mut out = Vec::new();
     if width < 2 || height < 2 || samples.len() != width.saturating_mul(height) {
         return out;
@@ -476,7 +447,7 @@ fn detect_level(plane: &Plane, to_frame: f64, budget: usize, out: &mut Vec<Featu
 /// ([`UPSAMPLE_BELOW`], four times the pixels), the finest level's local
 /// maxima (at most a quarter of its pixels, 12 bytes each, twice over for
 /// the vector's growth), ANMS's radii and the features.
-pub(crate) fn detect_scratch_bytes(width: usize, height: usize) -> u64 {
+pub fn detect_scratch_bytes(width: usize, height: usize) -> u64 {
     let pixels = (width as u64).saturating_mul(height as u64);
     let float = std::mem::size_of::<f32>() as u64;
     let (finest, beside) = if width.max(height) < UPSAMPLE_BELOW {

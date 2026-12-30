@@ -60,6 +60,12 @@ pub fn total_order32(v: f32) -> i32 {
     bits ^ ((bits >> 31).to_u32() >> 1).to_i32()
 }
 
+/// `total_order32` in f64.
+pub fn total_order64(v: f64) -> i64 {
+    let bits = v.to_bits().to_i64()
+    bits ^ ((bits >> 63).to_u64() >> 1).to_i64()
+}
+
 /// Rust's `to_radians`.
 @inline(always)
 pub fn radians64(degrees: f64) -> f64 { degrees * (std.f64.PI / 180.0) }
