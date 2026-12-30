@@ -1,0 +1,46 @@
+namespace doctored.blend
+
+fn unit(mut random: std.Tape) -> f32 { random.pick(65536).to_f32() / 65535.0 }
+
+test "every separable function stays in range" (seed: u64, mut random: std.Tape) {
+    let cb = unit(mut random)
+    let cs = unit(mut random)
+    let separable: u64 = 0
+    for code in 0..28 {
+        let assert .Some(mode) = BlendMode.from_c(code.to_i32())
+        if blend_kind_byte(mode, true) is .Separable(f) {
+            separable += 1
+            let v = f(cb, cs)
+            assert v >= -0.000001 && v <= 1.000001
+        }
+    }
+    assert separable == 21
+}
+
+test "a code past the table is no mode" {
+    assert BlendMode.from_c(28).is_none()
+    assert BlendMode.from_c(-1).is_none()
+}
+
+test "SetSat keeps the order of equal channels" {
+    assert set_sat([0.5, 0.5, 0.5], 0.75) == [0.0, 0.0, 0.0]
+    assert set_sat([0.0, 0.5, 0.5], 0.75) == [0.0, 0.75, 0.75]
+}
+
+test "a clear overlay leaves the pixel and an opaque one replaces it" {
+    let dp: [u8; 4] = [10, 20, 30, 40]
+    paint_pixel(mut dp, [0, 0, 0, 0], false, 1.0)
+    assert dp == [10, 20, 30, 40]
+    paint_pixel(mut dp, [1, 2, 3, 255], false, 1.0)
+    assert dp == [1, 2, 3, 255]
+    paint_pixel(mut dp, [0, 0, 0, 255], true, 1.0)
+    assert dp == [1, 2, 3, 0]
+}
+
+test "a gate's ends are its two inputs" {
+    let out: [f32; 4] = [0.1, 0.2, 0.3, 0.4]
+    gate_planes(mut out, [0.5, 0.6, 0.7, 0.8], 0.0)
+    assert out == [0.1, 0.2, 0.3, 0.4]
+    gate_planes(mut out, [0.5, 0.6, 0.7, 0.8], 1.0)
+    assert out == [0.5, 0.6, 0.7, 0.8]
+}

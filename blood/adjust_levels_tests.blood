@@ -1,0 +1,29 @@
+namespace doctored.adjust_levels
+
+test "the identity stage is one and changes nothing" {
+    provide { doctored.libm.Libm } {
+        let assert .Some(stage) = LevelsStage.parse([0.0, 1.0, 1.0, 0.0, 1.0])
+        assert stage.is_identity()
+        assert stage.apply(0.25) == 0.25
+    }
+}
+
+test "a stage refuses points out of order and out of range" {
+    provide { doctored.libm.Libm } {
+        assert LevelsStage.parse([0.5, 0.5, 1.0, 0.0, 1.0]).is_none()
+        assert LevelsStage.parse([0.0, 1.0, 0.05, 0.0, 1.0]).is_none()
+        assert LevelsStage.parse([0.0, 1.0, 1.0, 0.0, 1.5]).is_none()
+        assert LevelsStage.input(std.f32.NAN, 1.0, 1.0).is_none()
+    }
+}
+
+test "the memo is the 8-bit stage" (seed: u64, mut random: std.Tape) {
+    provide { doctored.libm.Libm } {
+        let gamma = (10 + random.pick(990)).to_f64() / 100.0
+        let assert .Some(stage) = LevelsStage.parse([0.1, 0.9, gamma, 0.2, 0.7])
+        let memo = Codes8 { lo: 0.0, hi: 0.0, out: [0.0; 256] }
+        memo.fill(stage)
+        let v = random.pick(65536).to_f32() / 65535.0
+        assert memo.apply(stage, v) == stage.apply8(v)
+    }
+}

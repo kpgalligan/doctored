@@ -16,7 +16,7 @@ The per-file indexes are `core/MODULES.md` (Rust modules) and `app/FILES.md` (Sw
 make app        # cargo build --release + xcodegen + xcodebuild → build/Build/Products/Release/Doctored.app (Release; once per batch at the final gate)
 make app-debug  # cargo build --release + xcodegen + xcodebuild Debug → build/Build/Products/Debug/Doctored.app; the loop's Swift check and the app drives use
 make rust       # cd core && cargo build --release: the release core archive (core/target/release/libdoctored_core.a) the probes compile against
-make blood-test # the Blood half of the core (blood/): check, lint, tests in the VM and as release code; core/build.rs builds and links it, so every cargo build needs Blood installed (~/.blood)
+make blood-test # the Blood half of the core (blood/): check, lint, tests in the VM (native where one calls the system math library) and as release code; core/build.rs builds and links it, so every cargo build needs Blood installed (~/.blood)
 make test       # the whole Rust suite through scripts/run_tests.py: one build, the standalone test binaries four at a time with the serial suite beside them, the other suites one at a time, then the solo list one at a time; lists every failing binary
 make t F=<file> T=<filter>  # one Rust test file, whichever binary holds it (scripts/run_test_file.py); T is optional; fails when no test runs
 make test-serial  # the whole Rust suite as plain cargo (cd core && cargo test --release)

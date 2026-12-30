@@ -59,7 +59,7 @@
 
 use serde_json::Value;
 
-use crate::blend::{blend_kind, BlendKind, BlendMode, LUMA_B, LUMA_G, LUMA_R};
+use crate::blend::{blend_kind, BlendKind, BlendMode, Separable, LUMA_B, LUMA_G, LUMA_R};
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
 use crate::precision_selection_refine::refine;
@@ -563,13 +563,13 @@ pub(crate) fn pixel(
     if o <= 0.0 {
         return [0.0; 4];
     }
-    let blend: fn(f32, f32) -> f32 = match blend_kind(match p.lighting_mode {
+    let blend = match blend_kind(match p.lighting_mode {
         LightingMode::Multiply => BlendMode::Multiply,
         LightingMode::Screen => BlendMode::Screen,
     }) {
         BlendKind::Separable(b) => b,
         // Multiply and Screen are separable (`blend::blend_kind`).
-        _ => |cb: f32, _| cb,
+        _ => Separable::Rust(|cb, _| cb),
     };
     let color = crate::opacity_byte::quantized(p.color_adjustment / 100.0) * COLOR_TRANSFER;
     let lighting = crate::opacity_byte::quantized(p.lighting / 100.0);
@@ -577,7 +577,7 @@ pub(crate) fn pixel(
     let mut out = [0.0f32; 4];
     for c in 0..3 {
         let f1 = (fg[c] + color * h.cast_shift[c]).clamp(0.0, 1.0);
-        let f2 = f1 + lighting * (blend(f1, h.sky_mean[c]) - f1);
+        let f2 = f1 + lighting * (blend.at(f1, h.sky_mean[c]) - f1);
         let f3 = f2 + edge * (sky[c] - f2);
         out[c] = ((m * sky[c] + (1.0 - m) * a * f3) / o).clamp(0.0, 1.0);
     }

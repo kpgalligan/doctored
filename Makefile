@@ -16,7 +16,7 @@ BLOOD ?= $(shell test -x $(HOME)/.blood/bin/blood && echo $(HOME)/.blood/bin/blo
 blood-test:
 	cd blood && $(BLOOD) check
 	cd blood && $(BLOOD) lint
-	cd blood && $(BLOOD) test --engine vm
+	cd blood && BLOOD_TEST_VM=1 $(BLOOD) test
 	cd blood && $(BLOOD) test --release
 
 # The whole suite: the standalone test executables four at a time with the

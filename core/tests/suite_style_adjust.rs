@@ -1,6 +1,10 @@
-//! The layer-style and adjustment test files as one binary: `style`, `style_*`, `blend_if_*`, `adjust_*`, `adjustment_*`, `calibrated_*`, `evaluation_*`, `scoped_*`, and the two native adjustment files.
+//! The layer-style and adjustment test files as one binary: `style`, `style_*`, `blend_if_*`, `adjust_*`, `adjustment_*`, `calibrated_*`, `evaluation_*`, `scoped_*`, the two native adjustment files, and `blood_*` (each ported kernel against its oracle).
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/adjust_levels_oracle.rs"]
+mod adjust_levels_oracle;
+#[path = "common/blend_oracle.rs"]
+mod blend_oracle;
 #[path = "common/bw_tint8_reference.rs"]
 mod bw_tint8_reference;
 #[path = "common/cmyk_fixture.rs"]
@@ -22,8 +26,12 @@ mod identify_578;
 mod identity;
 #[path = "common/linear_oracle.rs"]
 mod linear_oracle;
+#[path = "common/poisson_oracle.rs"]
+mod poisson_oracle;
 #[path = "common/psd_descriptor_fixture.rs"]
 mod psd_descriptor_fixture;
+#[path = "common/random_bits.rs"]
+mod random_bits;
 #[path = "common/vibrance_reference.rs"]
 mod vibrance_reference;
 
@@ -75,6 +83,12 @@ mod adjustment_tests;
 mod blend_if_gray_parity;
 #[path = "blend_if_multichannel.rs"]
 mod blend_if_multichannel;
+#[path = "blood_blend.rs"]
+mod blood_blend;
+#[path = "blood_levels.rs"]
+mod blood_levels;
+#[path = "blood_poisson.rs"]
+mod blood_poisson;
 #[path = "calibrated_adjustment_tests.rs"]
 mod calibrated_adjustment_tests;
 #[path = "calibrated_stored_fixture.rs"]

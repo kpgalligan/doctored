@@ -1,0 +1,57 @@
+// The toe of Color Balance and Levels, ported from `core/src/adjust_color_balance.rs`, whose module
+// doc gives its form and constants ("Why the toe, and why x0"). The rest of that module is Rust.
+namespace doctored.adjust_color_balance
+
+/// The cubic Hermite below x0: its end, start slope, end value and end
+/// slope; also Levels' toe (#2).
+@repr(C) @derive(Copy)
+pub struct Toe {
+    pub x0: f64
+    pub s0: f64
+    pub p1: f64
+    pub m1: f64
+}
+
+/// The toe of a stage with this gamma: `None` unless `gamma > 1` (a NaN
+/// gamma gives `None`).
+pub fn Toe.new(gamma: f64) -> Option<Toe> needs { doctored.libm.Libm } {
+    let p = 1.0 / gamma
+    if !(gamma > 1.0) { return .None }
+    let x0 = 2.0 * doctored.libm.Libm.exp2(gamma / (p - 1.0))
+    .Some(Toe {
+        x0,
+        s0: doctored.libm.Libm.exp2(gamma),
+        p1: doctored.libm.Libm.pow(x0, p),
+        m1: p * doctored.libm.Libm.pow(x0, p - 1.0),
+    })
+}
+
+/// The Hermite at `y` when `y < x0`; `None` at `y >= x0`, where
+/// `y^(1/gamma)` applies.
+pub fn Toe.value(toe: Toe, y: f64) -> Option<f64> {
+    if !(y < toe.x0) { return .None }
+    let u = y / toe.x0
+    .Some((u * u * u - 2.0 * u * u + u) * toe.x0 * toe.s0
+        + (-2.0 * u * u * u + 3.0 * u * u) * toe.p1
+        + (u * u * u - u * u) * toe.x0 * toe.m1)
+}
+
+/// `Toe.new` for the Rust core: `found` says whether `toe[0]` was written.
+@export("drb_toe_new")
+pub fn export_toe_new(gamma: f64, mut toe: [Toe], mut found: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = Toe.new(gamma)
+    found = made.is_some()
+    if made is .Some(curve) { toe[0] = curve }
+    1
+}
+
+/// `Toe.value` for the Rust core: `found` says whether `out` was written.
+@export("drb_toe_value")
+pub fn export_toe_value(toe: [Toe], y: f64, mut out: f64, mut found: bool) -> i32 {
+    let value = toe[0].value(y)
+    found = value.is_some()
+    if value is .Some(v) { out = v }
+    1
+}

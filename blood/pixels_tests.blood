@@ -1,0 +1,15 @@
+namespace doctored.pixels
+
+test "a pixel lands at its row and column" {
+    let image = Image.from_pixel<[u16; 4]>(3, 2, [0, 0, 0, 65535])
+    image.put_pixel(2, 1, [1, 2, 3, 4])
+    assert image.get_pixel(2, 1) == [1, 2, 3, 4]
+    assert image.dimensions() == (3, 2)
+    let raw = image.into_raw()
+    assert raw[5] == [1, 2, 3, 4]
+    assert raw[4] == [0, 0, 0, 65535]
+}
+
+test "the wrong number of pixels is no image" {
+    assert Image.from_raw<[u8; 4]>(2, 2, [[0, 0, 0, 0]]).is_none()
+}

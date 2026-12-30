@@ -1470,11 +1470,11 @@ pub(crate) fn adjusted_target16(
     }
     let effective = match kind {
         BlendKind::Separable(f) => [
-            f(cb[0], adjusted[0]),
-            f(cb[1], adjusted[1]),
-            f(cb[2], adjusted[2]),
+            f.at(cb[0], adjusted[0]),
+            f.at(cb[1], adjusted[1]),
+            f.at(cb[2], adjusted[2]),
         ],
-        BlendKind::NonSeparable(f) => f(cb, adjusted),
+        BlendKind::NonSeparable(f) => f.at(cb, adjusted),
         BlendKind::Dissolve => unreachable!("dissolve handled above"),
     };
     if effective.iter().any(|c| !c.is_finite()) {

@@ -9,7 +9,9 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 - Phases 0 to 2 are approved; each ends with a go or no-go from the owner, and the phases after the
   pilot are decided on its results.
 - The app, `doctored_core.h` and the `dr_*` functions do not change.
-- Pixels match bit for bit. There are no standing exceptions.
+- Pixels match bit for bit. The one exception: any NaN equals any other. Which NaN an operation on two
+  answers is the compiler's choice, Rust's own varies with the optimization level, and no document
+  stores one.
 - Code is ported as it stands, not rewritten, and there is no speed limit on this branch.
 - Each phase is committed and pushed when `make gate` passes.
 - `main` is merged in weekly. `publish.yml` does not install Blood, so the branch is never pushed to
@@ -46,10 +48,31 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
   escape as U+FFFD.
 - An environment entry that is not UTF-8 is not passed on to a launched instance.
 
+## Phase 2
+
+- `blend.rs`, `adjust_levels.rs` and `poisson.rs` run in Blood, with the toe Levels shares with Color
+  Balance. Rust keeps what the rest of the core reads as Rust: `BlendMode`, the luma constants, the
+  JSON of a Levels and `Region`.
+- `core/tests/blood_{blend,levels,poisson}.rs` hold each to the Rust it replaced: values, checkpoint
+  counts, cancels and errors.
+- `blood/pixels.blood` has the pixel types. These three kernels borrow every pixel, so its owned
+  `Image` is first used in Phase 3.
+- `powf`, `pow`, `exp2` and `cosf` are the system's (`blood/libm.blood`). Blood's own differ from them
+  in the last bit.
+- Built and tested: `make gate`, and the retouch, spot-heal type and native adjustment drives on the
+  Release app.
+- Time against Rust on an M-series Mac, best of 9. A kernel that takes the whole buffer keeps pace:
+  compositing 1 MP 1.00 to 1.15, a million-unknown heal 1.08. One called for each pixel pays for the
+  crossing, about 14 ns: compositing 2.0 to 6.4, Levels 2.1 (16-bit) and 3.5 (8-bit). Those crossings
+  go when the loops around them are ported.
+- The float and Lab blend variants are Rust still, so a Blood compositing step calls them back for
+  each pixel. Phase 3 should port `blend_float.rs` and `lab_blend.rs` first.
+
 ## Open, upstream
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
   Phase 5 needs an answer, since Blood would then own document pixels.
+- Blood 0.0.26 refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
 - Two compiler faults with workarounds:
   [#535](https://github.com/anomalyco/blood/issues/535) and
   [#1770](https://github.com/anomalyco/blood/issues/1770).

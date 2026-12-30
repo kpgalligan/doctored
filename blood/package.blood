@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.26"
     caps: []
-    ffi: Ffi { symbols: ["drb_*"] }
+    ffi: Ffi { symbols: ["drb_*", "powf", "pow", "exp2", "cosf"] }
 }

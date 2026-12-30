@@ -3,10 +3,6 @@
 // known compiler faults a new Blood version has to be checked against. The app never calls one.
 namespace doctored.boundary
 
-extern service Host {
-    fn checkpoint(context: u64, done: u64) -> i32 = "drb_host_checkpoint";
-}
-
 /// Allocates `bytes` on the heap, then reads past the end when `trap` is set.
 @export("drb_probe_allocate")
 pub fn allocate(bytes: u64, trap: bool) -> i32 {
@@ -18,13 +14,15 @@ pub fn allocate(bytes: u64, trap: bool) -> i32 {
 /// Sums `samples` into `total`, asking the host every `interval` samples whether to go on.
 /// Answers 1 when done and 2 when the host cancelled, which leaves `total` alone.
 @export("drb_probe_sum")
-pub fn sum(samples: [u16], context: u64, interval: u64, mut total: [u64]) -> i32 {
+pub fn sum(samples: [u16], context: u64, interval: u64, mut total: [u64]) -> i32
+    needs { doctored.job.Host }
+{
     let held = Vec.with_capacity<u64>(samples.len())
     let running: u64 = 0
+    let job = doctored.job.JobContext { host: context }
     for i in 0..samples.len() {
         if i % interval == 0 {
-            let go = provide { Host } { Host.checkpoint(context, i) }
-            if go == 0 { return 2 }
+            job.check() catch { doctored.job.Cancelled { .. } => return 2 }
         }
         running += samples[i].to_u64()
         held.push(running)

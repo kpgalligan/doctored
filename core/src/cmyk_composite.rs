@@ -149,10 +149,12 @@ pub(crate) fn ink_blended(mode: BlendMode, cb: [f32; 4], cs: [f32; 4]) -> [f32; 
             }
         }
         _ => match blend_kind(mode) {
-            BlendKind::Separable(f) => std::array::from_fn(|c| 1.0 - f(1.0 - cb[c], 1.0 - cs[c])),
+            BlendKind::Separable(f) => {
+                std::array::from_fn(|c| 1.0 - f.at(1.0 - cb[c], 1.0 - cs[c]))
+            }
             BlendKind::NonSeparable(f) => {
                 let (lb, ls) = (l(cb), l(cs));
-                let out = f([lb[0], lb[1], lb[2]], [ls[0], ls[1], ls[2]]);
+                let out = f.at([lb[0], lb[1], lb[2]], [ls[0], ls[1], ls[2]]);
                 let k = if mode == BlendMode::Luminosity {
                     cs[3]
                 } else {

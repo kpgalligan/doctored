@@ -3,23 +3,33 @@
 Applies to everything under `blood/`, the Blood package `doctored`. `core/build.rs` builds it as a
 static archive inside `libdoctored_core.a`, so the app's link line does not change. The plan, the
 phases and the open items are in `designs/blood-port-status.md`. `make blood-test` checks, lints and
-tests it (VM, then release code); `make gate` runs that as `blood-tests`. The compiler is the version
-`package.blood` pins, from `$BLOOD`, `~/.blood/bin/blood` or `PATH`.
+tests it (the VM, or native code for a test that calls an extern service; then release code);
+`make gate` runs that as `blood-tests`. The compiler is the version `package.blood` pins, from
+`$BLOOD`, `~/.blood/bin/blood` or `PATH`.
 
 ## Rules
 
 - **Pixels match the Rust kernel bit for bit.** The replaced Rust moves to
   `core/tests/common/<module>_oracle.rs` and a core test compares the two over every input it can
-  enumerate. A difference stops the work until the owner decides; no tolerance is added.
+  enumerate. A difference stops the work until the owner decides; no tolerance is added. Decided:
+  any NaN equals any other NaN; every number, zeros' signs included, matches.
 - **One live implementation.** The Rust module becomes a thin adapter over the Blood export.
 - **The boundary is `core/src/blood.rs` alone.** Exports are `drb_<name>`, take slices and numbers,
-  and answer a nonzero status (1 done, 2 cancelled). A trap answers 0, which `blood::status` turns
-  into a panic, so the FFI answers "internal error" as for a Rust panic. `boundary.blood` holds the
-  probes and the canaries for known compiler faults; the app never calls one.
+  and answer a nonzero status (1 done, 2 cancelled, more where a kernel has its own refusals); a
+  result goes out through a `mut` argument. Rust declares one as a line of the `exports!` table. A
+  trap answers 0, which `blood::status` turns into a panic, so the FFI answers "internal error" as
+  for a Rust panic. `boundary.blood` holds the probes and the canaries for known compiler faults;
+  the app never calls one.
 - **A kernel borrows its large buffers from the caller.** A trap never frees what the Blood call
-  owned (anomalyco/blood issue 950).
-- **Cancellation** is the host's: a kernel calls `drb_host_checkpoint` with the context it was
-  given, at the points the Rust kernel polled, and answers 2 when told to stop.
+  owned (anomalyco/blood issue 950). Working memory the Rust kernel allocated (`poisson`'s grids) is
+  allocated in Blood the same way. Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
+  owned `Image`); a struct both sides hold is `@repr(C)` here and `#[repr(C)]` there.
+- **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
+  Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
+- **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust
+  calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`.
+- **A function still in Rust that a Blood kernel needs** is called back (`drb_host_blend`), so the
+  kernel has one implementation; the callback goes when that function is ported.
 - **Constants**: an f32 literal takes its `f32` suffix (an annotated one can round wrong, issue 535)
   and an f16 constant is written as raw bits. A comparison that can meet a signaling NaN is not
   joined to another with `||` (issue 1770).

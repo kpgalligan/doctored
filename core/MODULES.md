@@ -71,7 +71,7 @@ Detail belongs in the source file's own header comment.
 - `durable_file.rs` — the core's one flush policy: `dr_image::save_atomically` and the tile pool's appends (`tile_pool`) call it; never add a writer-local `sync_all`.
 - `doc.rs` — layer model, compositing/projection, document ops, layer masks. **Full — no new concerns.** A new feature area gets a new module.
 - `document_clone.rs` — byte document deep-copy estimates (pixels, profiles, styles, masks `Arc`-shared; records and names copied) and bounded temporary capacity views for plans.
-- `blend.rs` — `BlendMode` + blend math, `blend_kind_byte` (8-bit Darker/Lighter Color, Vivid/Linear Light, Divide on codes), `LUMA_*`, `lum_fixed`, source-over/erase, THE frozen-alpha rule.
+- `blend.rs` — `BlendMode`, `LUMA_*` and the Rust face of the blend math in `blood/blend.blood`: `blend_kind_byte`, `lum_fixed`, the W3C step, source-over/erase, THE frozen-alpha rule.
 - `clip_unit.rs` — KERNEL: the clip unit's rule: CL2's Open / Settle / Close of the footprint-relative alpha; CL3's `unit_fill`, a base's Fill paid once by the opened unit.
 - `blend_fill.rs` — KERNEL: Fill on Color/Linear Burn, Color/Linear Dodge, Vivid/Linear Light: the source pulled to the neutral (code 128 at 8 bits, `fill_blend_byte`), the split composite.
 - `blend_float.rs` — `blend_kind_at`: float blend variants (unclamped Linear Dodge/Subtract/Burn/Light, floored Divide; HSL with no ClipColor), else `blend_kind`.
@@ -204,7 +204,7 @@ Detail belongs in the source file's own header comment.
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Localized Color Clusters' weight.
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
-- `blood.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): every Blood export's declaration, the trap rule, the callback and the test probes.
+- `blood.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the two callbacks (checkpoint, blend function) and the test probes.
 - `brush_overlay.rs` — native brush u16 coverage, RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil); the rule is `blood/brush_overlay.blood`.
 - `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes), native paint tools, gradient field.
 - `brush_colour.rs` / `ffi_brush_colour.rs` — kernel: colour dynamics, each dab's seeded ink (mix, HSL or Lab-L jitter) accumulated per pixel beside coverage; its handle and u16/overlay.
@@ -236,7 +236,7 @@ Detail belongs in the source file's own header comment.
 - `layer_detail.rs` — kernel: frequency separation's detail at 32 bits (`t − s`) and under linear light (the scaled Subtract on decoded components); both bounds.
 - `precision_layer_detail.rs` — the typed `layer_detail` edit (`LayerDetailEdit`): the adapter over `layer_detail`, its refusals and measured admission.
 - `doc_scope.rs` / `ffi_scope.rs` — full-storage destructive result writeback through canvas selection coverage for pixels, masks, RGBA planes and saved channels.
-- `poisson.rs` — the ONE membrane (Poisson) solver every healing op shares: free functions over window-sized buffers, red-black multigrid, and the one classification rule stated on `Region`.
+- `poisson.rs` — the ONE membrane (Poisson) solver every healing op shares: `Region`, the one classification rule, and the calls into the solver, `blood/poisson.blood`.
 - `doc_heal.rs` — healing on the document: `heal_layer`, the shared write-back `heal_window_into_pixels_with_context`, two measured caps. The component items live in `heal_components.rs`.
 - `heal_components.rs` — a `#[path]` submodule of `doc_heal`: `Component`, the one 4-connected `components_with_context` walk the healing family shares, and `component_count_bound`.
 - `heal_writeback.rs` — the healing family's ONE membrane source/destination writeback at byte and u16 depth; alpha and off-canvas storage stay exact.
@@ -358,14 +358,14 @@ Detail belongs in the source file's own header comment.
 - `adjust_calibrated.rs` / `ffi_calibrated.rs` — `document_v2` Exposure and White Balance bound to the document's matrix/TRC profile; `dr_doc_adjust_image` and the calibrated refusals.
 - `adjust_guide.rs` — the shared alpha-weighted tone guide: byte storage keeps its blur and rounding, typed storage f32 coverage, one Gaussian on the reduced guide grid.
 - `adjust_precision.rs` / `adjust_precision_plan.rs` — the typed precision-v1 preparation of the same kernels (continuous Curves and ICC encoding, f32 guides); the guide's work plan.
-- `adjust_levels.rs` / `levels_native.rs` — the `levels` adjustment's payload: a master stage plus optional `r`/`g`/`b` stages, the channel's stage applied BEFORE the master's.
+- `adjust_levels.rs` / `levels_native.rs` — the `levels` payload: a master stage plus optional `r`/`g`/`b` stages, each channel's BEFORE the master's; the kernel is `blood/adjust_levels.blood`.
 - `adjust_curves.rs` / `curves_native.rs` — the `curves` adjustment's payload: point lists, or the 256-entry MAP form a Photoshop pencil curve imports as; native words 63/64.
 - `adjust_lut.rs` — `color_lookup`: the `.cube` parser, the stored table, the tetrahedral 3D lookup, every table at 32 bits and the parse memo.
 - `adjust_float.rs` — each adjustment's 32-bit float form (`FloatForm`): fitted, closed and display forms, derived at parse; a thin adapter. Fits in its doc.
 - `adjust_photo_filter.rs` — Photo Filter at 8/16 bits bound to the profile's D50 PCS (`BoundPhotoFilter`, `pcs_ratio`); adapter over `adjust_mix`. Fits in its doc.
 - `adjust_vibrance.rs` — Vibrance at 8/16 bits bound to the profile's TRC (`BoundVibrance`); adapter over `adjust_color`'s kernel. Fits in its doc.
 - `vibrance_law.rs` — kernel: the Vibrance law (V3t-P), K and A/M tables over linear chroma × √max at five slider knots, a skin term above 0; read by `adjust_color`.
-- `adjust_color_balance.rs` — Color Balance as measured against Photoshop (take6): per-channel Levels, whole units, 32-bit stage end slopes. Kernel; form in its doc.
+- `adjust_color_balance.rs` — Color Balance as measured (take6): per-channel Levels, whole units, 32-bit stage end slopes. Kernel; its toe is `blood/adjust_color_balance.blood`.
 - `adjust_bw8.rs` — kernel: Black & White's 8-bit Tint on integers (h8a-LE): `gray8` on codes, `tint8` over `set_lum8` (also Photo Filter's 8-bit Preserve Luminosity).
 - `adjust_hue_saturation.rs` — Hue/Saturation as measured against Photoshop (take4's R0) at 8/16 bits, C16 Colorize, the 32-bit closed forms. Kernel; form in its doc.
 - `oklab.rs` — KERNEL leaf: Oklab to and from linear sRGB (Ottosson's published M1/M2 and inverses, f32); the Gradient Map's Perceptual method.

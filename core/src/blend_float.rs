@@ -53,7 +53,7 @@
 //! outside the extended range is refused downstream
 //! (`precision_image::extended_pixel`); nothing here repairs one.
 
-use crate::blend::{blend_kind, lum, sat, set_sat, BlendKind, BlendMode};
+use crate::blend::{blend_kind, lum, sat, set_sat, BlendKind, BlendMode, NonSeparable, Separable};
 
 /// The blend behaviour for `mode` at the scene's depth. `float == false` is
 /// `blend::blend_kind(mode)` untouched, so every byte and u16 caller stays
@@ -66,15 +66,15 @@ pub(crate) fn blend_kind_at(mode: BlendMode, float: bool) -> BlendKind {
         return blend_kind(mode);
     }
     match mode {
-        BlendMode::Addition => BlendKind::Separable(b_addition_float),
-        BlendMode::Subtract => BlendKind::Separable(b_subtract_float),
-        BlendMode::LinearBurn => BlendKind::Separable(b_linear_burn_float),
-        BlendMode::LinearLight => BlendKind::Separable(b_linear_light_float),
-        BlendMode::Divide => BlendKind::Separable(b_divide_float),
-        BlendMode::Hue => BlendKind::NonSeparable(b_hue_float),
-        BlendMode::Saturation => BlendKind::NonSeparable(b_saturation_float),
-        BlendMode::Color => BlendKind::NonSeparable(b_color_float),
-        BlendMode::Luminosity => BlendKind::NonSeparable(b_luminosity_float),
+        BlendMode::Addition => BlendKind::Separable(Separable::Rust(b_addition_float)),
+        BlendMode::Subtract => BlendKind::Separable(Separable::Rust(b_subtract_float)),
+        BlendMode::LinearBurn => BlendKind::Separable(Separable::Rust(b_linear_burn_float)),
+        BlendMode::LinearLight => BlendKind::Separable(Separable::Rust(b_linear_light_float)),
+        BlendMode::Divide => BlendKind::Separable(Separable::Rust(b_divide_float)),
+        BlendMode::Hue => BlendKind::NonSeparable(NonSeparable::Rust(b_hue_float)),
+        BlendMode::Saturation => BlendKind::NonSeparable(NonSeparable::Rust(b_saturation_float)),
+        BlendMode::Color => BlendKind::NonSeparable(NonSeparable::Rust(b_color_float)),
+        BlendMode::Luminosity => BlendKind::NonSeparable(NonSeparable::Rust(b_luminosity_float)),
         _ => blend_kind(mode),
     }
 }
@@ -88,8 +88,8 @@ pub(crate) fn effect_blend_kind_at(mode: BlendMode, float: bool) -> BlendKind {
         return blend_kind(mode);
     }
     match mode {
-        BlendMode::Darken => BlendKind::Separable(b_darken_effect_float),
-        BlendMode::Lighten => BlendKind::Separable(b_lighten_effect_float),
+        BlendMode::Darken => BlendKind::Separable(Separable::Rust(b_darken_effect_float)),
+        BlendMode::Lighten => BlendKind::Separable(Separable::Rust(b_lighten_effect_float)),
         _ => blend_kind_at(mode, true),
     }
 }

@@ -91,9 +91,11 @@ struct ChannelCurve {
 }
 
 /// The cubic Hermite below x0 (module doc "Why the toe"): its end, start
-/// slope, end value and end slope; also Levels' toe (#2).
+/// slope, end value and end slope; also Levels' toe (#2). Its arithmetic is
+/// Blood's (`blood/adjust_color_balance.blood`, which shares this layout).
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Toe {
+#[repr(C)]
+pub struct Toe {
     x0: f64,
     s0: f64,
     p1: f64,
@@ -101,30 +103,28 @@ pub(crate) struct Toe {
 }
 
 impl Toe {
+    /// No toe's numbers, for a stage that has none.
+    pub(crate) const NONE: Toe = Toe {
+        x0: 0.0,
+        s0: 0.0,
+        p1: 0.0,
+        m1: 0.0,
+    };
+
     /// The toe of a stage with this gamma: `None` unless `gamma > 1` (a NaN
     /// gamma gives `None`).
-    pub(crate) fn new(gamma: f64) -> Option<Toe> {
-        let p = 1.0 / gamma;
-        (gamma > 1.0).then(|| {
-            let x0 = 2.0 * 2f64.powf(gamma / (p - 1.0));
-            Toe {
-                x0,
-                s0: 2f64.powf(gamma),
-                p1: x0.powf(p),
-                m1: p * x0.powf(p - 1.0),
-            }
-        })
+    pub fn new(gamma: f64) -> Option<Toe> {
+        let (mut toe, mut found) = ([Toe::NONE], false);
+        crate::blood::toe_new(gamma, &mut toe, &mut found);
+        found.then_some(toe[0])
     }
 
     /// The Hermite at `y` when `y < x0`; `None` at `y >= x0`, where
     /// `y^(1/gamma)` applies.
-    pub(crate) fn value(&self, y: f64) -> Option<f64> {
-        (y < self.x0).then(|| {
-            let u = y / self.x0;
-            (u * u * u - 2.0 * u * u + u) * self.x0 * self.s0
-                + (-2.0 * u * u * u + 3.0 * u * u) * self.p1
-                + (u * u * u - u * u) * self.x0 * self.m1
-        })
+    pub fn value(&self, y: f64) -> Option<f64> {
+        let (mut out, mut found) = (0.0, false);
+        crate::blood::toe_value(&[*self], y, &mut out, &mut found);
+        found.then_some(out)
     }
 }
 

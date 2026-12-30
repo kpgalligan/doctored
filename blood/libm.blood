@@ -1,0 +1,12 @@
+// The system math library, the one Rust's `powf`, `exp2` and `cos` call. Blood's own (`std.math`)
+// round some results the other way, so a ported kernel calls these. The interpreter cannot.
+namespace doctored.libm
+
+pub extern service Libm {
+    fn powf(x: f32, y: f32) -> f32 = "powf";
+    /// Not for a constant base of 2: rustc turns `2f64.powf(y)` into `exp2(y)`, so a port of it
+    /// calls that.
+    fn pow(x: f64, y: f64) -> f64 = "pow";
+    fn exp2(x: f64) -> f64 = "exp2";
+    fn cosf(x: f32) -> f32 = "cosf";
+}

@@ -36,7 +36,7 @@
 //! An alpha-0 pixel of `t` is the caller's to skip; each function keeps
 //! `t`'s alpha.
 
-use crate::blend::{BlendKind, BlendMode};
+use crate::blend::{BlendKind, BlendMode, Separable};
 use crate::plane_scale_offset::PlaneBlend;
 use crate::sampling_linear::LinearCodes;
 
@@ -44,7 +44,7 @@ use crate::sampling_linear::LinearCodes;
 /// separable function `blend_float::blend_kind_at(Subtract, true)` hands
 /// back. `None` would mean the table no longer gives a separable Subtract,
 /// which the adapter refuses rather than computing a second copy.
-pub(crate) fn float_subtract() -> Option<fn(f32, f32) -> f32> {
+pub(crate) fn float_subtract() -> Option<Separable> {
     match crate::blend_float::blend_kind_at(BlendMode::Subtract, true) {
         BlendKind::Separable(subtract) => Some(subtract),
         _ => None,
@@ -53,11 +53,11 @@ pub(crate) fn float_subtract() -> Option<fn(f32, f32) -> f32> {
 
 /// One float pixel's detail (module doc, `# Difference`): `t − s` per colour
 /// component through `subtract` ([`float_subtract`]), `t`'s alpha kept.
-pub(crate) fn difference(subtract: fn(f32, f32) -> f32, t: [f32; 4], s: [f32; 4]) -> [f32; 4] {
+pub(crate) fn difference(subtract: Separable, t: [f32; 4], s: [f32; 4]) -> [f32; 4] {
     [
-        subtract(t[0], s[0]),
-        subtract(t[1], s[1]),
-        subtract(t[2], s[2]),
+        subtract.at(t[0], s[0]),
+        subtract.at(t[1], s[1]),
+        subtract.at(t[2], s[2]),
         t[3],
     ]
 }

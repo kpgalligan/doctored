@@ -1,0 +1,318 @@
+// The Levels kernel, ported from `core/src/adjust_levels.rs`, whose module doc gives the stage's
+// form, the order of the stages, the toe and the 8-bit rounding, and what each was measured by.
+// The JSON of a stage stays there: a stage arrives here as its five numbers.
+namespace doctored.adjust_levels
+
+/// How close (in codes) a value must be to an integer for
+/// `LevelsStage.apply8` to read it as that code. A byte `v = code/255`
+/// in f32 lands within about 2e-5 code of it and a parsed point `k/255`
+/// within about 3e-5, so 1e-3 catches every one; a real-valued channel
+/// output that close to a code is read as it, a shift of at most 1e-3 code
+/// before the stage's own roundings (the runner snaps the same way).
+const CODE_SNAP: f64 = 1e-3f64
+
+fn snap_code(c: f64) -> f64 {
+    let r = c.round()
+    if (c - r).abs() <= CODE_SNAP { r } else { c }
+}
+
+/// One stage's curve on its input position `t`: `position` clamped to [0, 1], then
+/// the toe's Hermite below its x0 (in f64, narrowed to f32) and
+/// `t.powf(inv_gamma)` elsewhere; with no toe exactly
+/// `t.clamp(0, 1).powf(inv_gamma)`, the curve before the toe. THE one
+/// statement of the Levels curve at 8 and 16 bits (the adjustment, the Auto
+/// commands' `ops_filters::levels_channels` and the typed `LevelsChannels`).
+pub fn stage_curve(position: f32, inv_gamma: f32, toe: Option<doctored.adjust_color_balance.Toe>) -> f32
+    needs { doctored.libm.Libm }
+{
+    let t = std.f32.clamp(position, 0.0, 1.0)
+    if toe is .Some(hermite) {
+        if hermite.value(t.to_f64()) is .Some(v) { return v.to_f32() }
+    }
+    doctored.libm.Libm.powf(t, inv_gamma)
+}
+
+/// One parsed stage: the input black point and range, the reciprocal gamma,
+/// the output black point and (signed) range, and the toe, read only when
+/// `has_toe` is 1. The Rust core holds these (`adjust_levels::LevelsStage`).
+@repr(C) @derive(Copy)
+pub struct LevelsStage {
+    black: f32
+    range: f32
+    inv_gamma: f32
+    out_black: f32
+    out_range: f32
+    has_toe: u32
+    toe: doctored.adjust_color_balance.Toe
+}
+
+fn LevelsStage.toe_of(s: LevelsStage) -> Option<doctored.adjust_color_balance.Toe> {
+    if s.has_toe == 0 { .None } else { .Some(s.toe) }
+}
+
+/// The five numbers of one stage (`black`, `white`, `gamma`, `output_black`,
+/// `output_white`). `None` on any value outside the module doc's ranges.
+fn LevelsStage.parse(params: [f64; 5]) -> Option<LevelsStage> needs { doctored.libm.Libm } {
+    let black = params[0].to_f32()
+    let white = params[1].to_f32()
+    let gamma = params[2].to_f32()
+    let out_black = params[3].to_f32()
+    let out_white = params[4].to_f32()
+    // The input condition is `LevelsStage.input`'s, the one
+    // `ops_filters::levels_channels` keeps per channel; the output pair
+    // only has to lie in [0, 1].
+    if !within(out_black, 0.0, 1.0) { return .None }
+    if !within(out_white, 0.0, 1.0) { return .None }
+    let .Some(input) = LevelsStage.input(black, white, gamma) else { return .None }
+    let stage = input
+    stage.out_black = out_black
+    stage.out_range = out_white - out_black
+    .Some(stage)
+}
+
+/// `lo <= v <= hi`, false for a NaN. Two tests, not one joined (`blood/CLAUDE.md`, "Constants").
+fn within(v: f32, lo: f32, hi: f32) -> bool {
+    if !(v >= lo) { return false }
+    v <= hi
+}
+
+/// The input half of a stage, its output line the identity: `None`
+/// unless `0 <= black < white <= 1` and gamma is in [0.1, 10] (NaN fails
+/// every comparison).
+fn LevelsStage.input(black: f32, white: f32, gamma: f32) -> Option<LevelsStage>
+    needs { doctored.libm.Libm }
+{
+    if !(black >= 0.0) { return .None }
+    if !(black < white) { return .None }
+    if !(white <= 1.0) { return .None }
+    if !within(gamma, 0.1f32, 10.0) { return .None }
+    let toe = doctored.adjust_color_balance.Toe.new(gamma.to_f64())
+    .Some(LevelsStage {
+        black,
+        range: white - black,
+        inv_gamma: 1.0 / gamma,
+        out_black: 0.0,
+        out_range: 1.0,
+        has_toe: if toe.is_some() { 1 } else { 0 },
+        toe: toe ?? doctored.adjust_color_balance.Toe { x0: 0.0, s0: 0.0, p1: 0.0, m1: 0.0 },
+    })
+}
+
+fn LevelsStage.is_identity(s: LevelsStage) -> bool {
+    s.black == 0.0
+        && s.range == 1.0
+        && s.inv_gamma == 1.0
+        && s.out_black == 0.0
+        && s.out_range == 1.0
+        && s.has_toe == 0
+}
+
+fn LevelsStage.apply(s: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
+    let t = stage_curve((v - s.black) / s.range, s.inv_gamma, s.toe_of())
+    if s.out_black == 0.0 && s.out_range == 1.0 { t } else { s.out_black + s.out_range * t }
+}
+
+/// The 8-bit form of `LevelsStage.apply` (module doc, R8(h,h,x)), in
+/// f64 on codes: `c = 255·v`, `in_lo = 255·black` and `in_hi =
+/// 255·(black + range)`, each snapped to its nearest integer only within
+/// `CODE_SNAP` (a byte input or a code-valued point lands there; a
+/// real-valued channel output stays real); `s = clamp((c − in_lo)·255 /
+/// (in_hi − in_lo), 0, 255)` rounded half up to a code; the curve
+/// (`stage_curve`) at that code, rounded half up to a code; then the
+/// output line. Two points closer than `CODE_SNAP` that snap to one
+/// code keep their unsnapped values, so the span is never zero. The
+/// statements are split into `span8`, `code8` and `value8` so `Codes8` can
+/// memoize the output half.
+fn LevelsStage.apply8(s: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
+    s.value8(code8(s.span8(), v))
+}
+
+/// `apply8`'s snapped input span `(in_lo, in_hi)`.
+fn LevelsStage.span8(s: LevelsStage) -> (f64, f64) {
+    let lo = 255.0 * s.black.to_f64()
+    let hi = 255.0 * (s.black.to_f64() + s.range.to_f64())
+    let l = snap_code(lo)
+    let h = snap_code(hi)
+    if h > l { (l, h) } else { (lo, hi) }
+}
+
+/// `apply8`'s input half: the code `s` rounds to, an integer in
+/// 0..=255, or NaN for a NaN `v` (the clamp passes NaN through).
+fn code8(span: (f64, f64), v: f32) -> f64 {
+    let (in_lo, in_hi) = span
+    let c = snap_code(255.0 * v.to_f64())
+    let s = std.f64.clamp((c - in_lo) * 255.0 / (in_hi - in_lo), 0.0, 255.0)
+    (s + 0.5).floor()
+}
+
+/// `apply8`'s output half at `code`: the curve, rounded half up
+/// to a code, then the output line.
+fn LevelsStage.value8(s: LevelsStage, code: f64) -> f32 needs { doctored.libm.Libm } {
+    let f = stage_curve((code / 255.0).to_f32(), s.inv_gamma, s.toe_of()).to_f64()
+    let f = (255.0 * f + 0.5).floor() / 255.0
+    (s.out_black.to_f64() + s.out_range.to_f64() * f).to_f32()
+}
+
+/// The 32-bit float form of `LevelsStage.apply`, its master: the same
+/// stage with every clamp removed and the power taken signed,
+/// `t = (v - black) / (white - black)`, `sgn(t)·|t|^(1/gamma)`, then the
+/// output line. Photoshop 26.10.0's 32-bit Levels, measured (take2:
+/// within 1.5e-6 relative over every patch, profile and set).
+fn LevelsStage.apply_float(s: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
+    let t = (v - s.black) / s.range
+    let p = t.signum() * doctored.libm.Libm.powf(t.abs(), s.inv_gamma)
+    if s.out_black == 0.0 && s.out_range == 1.0 { p } else { s.out_black + s.out_range * p }
+}
+
+/// `LevelsStage.apply8` memoized for one stage (13A-latency): its input
+/// span snapped once and its output half at each of the 256 codes the input
+/// half rounds to, so a component costs the input half and one load instead
+/// of the curve's power. Bit for bit `apply8`: the table is filled by
+/// `LevelsStage.value8` itself at each code, and a code outside 0..=255
+/// (a NaN input) takes `value8` directly.
+@repr(C)
+pub struct Codes8 {
+    lo: f64
+    hi: f64
+    out: [f32; 256]
+}
+
+fn Codes8.fill(mut memo: Codes8, stage: LevelsStage) needs { doctored.libm.Libm } {
+    let (lo, hi) = stage.span8()
+    memo.lo = lo
+    memo.hi = hi
+    for code in 0..256 { memo.out[code] = stage.value8(code.to_f64()) }
+}
+
+fn Codes8.apply(memo: Codes8, stage: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
+    let code = code8((memo.lo, memo.hi), v)
+    if code >= 0.0 && code <= 255.0 { memo.out[code.to_u64()] } else { stage.value8(code) }
+}
+
+/// The master's place in a Levels' stages, after red, green and blue.
+const MASTER: u64 = 3
+
+/// One straight RGB triple in [0, 1]: each channel's stage, then the
+/// master's (the module doc's measured order), through
+/// `LevelsStage.apply8` in the 8-bit form (its `Codes8` memo), the
+/// channel's output passed on unrounded. Identity stages are skipped.
+/// `stages` are red, green, blue and the master; `codes` holds a memo for
+/// each in the 8-bit form and is empty in the 16-bit one.
+fn apply(stages: [LevelsStage], codes: [Codes8], rgb: [f32; 3]) -> [f32; 3]
+    needs { doctored.libm.Libm }
+{
+    let out = rgb
+    for c in 0..3 {
+        if !stages[c].is_identity() { out[c] = run(stages, codes, c, out[c]) }
+        if !stages[MASTER].is_identity() { out[c] = run(stages, codes, MASTER, out[c]) }
+    }
+    out
+}
+
+fn run(stages: [LevelsStage], codes: [Codes8], at: u64, v: f32) -> f32
+    needs { doctored.libm.Libm }
+{
+    if codes.is_empty() { stages[at].apply(v) } else { codes[at].apply(stages[at], v) }
+}
+
+/// The 32-bit float form of `apply`, its master: the same
+/// order and the same skipped identity stages, each stage through
+/// `LevelsStage.apply_float`, on stored linear values with no clamp.
+fn apply_float(stages: [LevelsStage], rgb: [f32; 3]) -> [f32; 3] needs { doctored.libm.Libm } {
+    let out = rgb
+    for c in 0..3 {
+        if !stages[c].is_identity() { out[c] = stages[c].apply_float(out[c]) }
+        if !stages[MASTER].is_identity() { out[c] = stages[MASTER].apply_float(out[c]) }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_levels.rs`. Each answers 1; a trap answers 0. A `toe` is empty for none, and
+// `found` says whether `stage[0]` was written.
+
+@export("drb_levels_stage_curve")
+pub fn export_stage_curve(
+    t: f32,
+    inv_gamma: f32,
+    toe: [doctored.adjust_color_balance.Toe],
+    mut out: f32,
+) -> i32 needs { doctored.libm.Libm } {
+    out = stage_curve(t, inv_gamma, if toe.is_empty() { .None } else { .Some(toe[0]) })
+    1
+}
+
+fn put(made: Option<LevelsStage>, mut stage: [LevelsStage], mut found: bool) {
+    found = made.is_some()
+    if made is .Some(parsed) { stage[0] = parsed }
+}
+
+@export("drb_levels_stage_parse")
+pub fn export_parse(params: [f64], mut stage: [LevelsStage], mut found: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let five: [f64; 5] = [params[0], params[1], params[2], params[3], params[4]]
+    put(LevelsStage.parse(five), mut stage, mut found)
+    1
+}
+
+@export("drb_levels_stage_input")
+pub fn export_input(
+    black: f32,
+    white: f32,
+    gamma: f32,
+    mut stage: [LevelsStage],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    put(LevelsStage.input(black, white, gamma), mut stage, mut found)
+    1
+}
+
+@export("drb_levels_stage_is_identity")
+pub fn export_is_identity(stage: [LevelsStage], mut out: bool) -> i32 {
+    out = stage[0].is_identity()
+    1
+}
+
+@export("drb_levels_stage_apply")
+pub fn export_stage_apply(stage: [LevelsStage], v: f32, mut out: f32) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = stage[0].apply(v)
+    1
+}
+
+@export("drb_levels_stage_apply8")
+pub fn export_stage_apply8(stage: [LevelsStage], v: f32, mut out: f32) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = stage[0].apply8(v)
+    1
+}
+
+/// Fills `codes`, one memo per stage. An identity stage's is filled too, and never read.
+@export("drb_levels_codes8")
+pub fn export_codes8(stages: [LevelsStage], mut codes: [Codes8]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for at in 0..stages.len() { codes[at].fill(stages[at]) }
+    1
+}
+
+@export("drb_levels_apply")
+pub fn export_apply(stages: [LevelsStage], codes: [Codes8], mut rgb: [f32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let out = apply(stages, codes, [rgb[0], rgb[1], rgb[2]])
+    for c in 0..3 { rgb[c] = out[c] }
+    1
+}
+
+@export("drb_levels_apply_float")
+pub fn export_apply_float(stages: [LevelsStage], mut rgb: [f32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let out = apply_float(stages, [rgb[0], rgb[1], rgb[2]])
+    for c in 0..3 { rgb[c] = out[c] }
+    1
+}

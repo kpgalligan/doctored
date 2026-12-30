@@ -1,0 +1,19 @@
+// The solver polls the host, which only the core links, so `core/tests/blood_poisson.rs` runs it;
+// these are the parts that ask nothing.
+namespace doctored.poisson
+
+test "the budget is linear in the unknowns" {
+    assert sweep_budget(0) == 33280
+    assert sweep_budget(1000) - sweep_budget(0) == 106000
+}
+
+test "a corner pixel has two neighbours inside" {
+    let inside = [neighbor.0 for neighbor in neighbors(0, 0, 0, 3, 3)]
+    assert inside.view_of() == [false, true, false, true]
+}
+
+test "a stencil sums the neighbours its mask names" {
+    let u: [f32; 9] = [0.0, 1.0, 0.0, 2.0, 9.0, 4.0, 0.0, 8.0, 0.0]
+    assert stencil_sum(0.5, u, 4, 3, 15) == 15.5
+    assert stencil_sum(0.0, u, 4, 3, 6) == 5.0
+}

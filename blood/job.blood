@@ -1,0 +1,29 @@
+// The host's side of a running kernel, ported from `core/src/job_control.rs`'s `JobContext`.
+namespace doctored.job
+
+pub extern service Host {
+    fn checkpoint(context: u64, done: u64) -> i32 = "drb_host_checkpoint";
+}
+
+/// The host answered no: the kernel stops and its export answers 2.
+@derive(Copy)
+pub struct Cancelled { stage: u32 = 0 }
+
+/// Dense numerical passes poll once in this many cells (`job_control::EVERY_INTERVAL`).
+const EVERY_INTERVAL: u64 = 4096
+
+/// The `&JobContext` the Rust caller holds, as an integer; 0 is no host, which never cancels.
+@derive(Copy)
+pub struct JobContext { host: u64 }
+
+pub const NONE: JobContext = JobContext { host: 0 }
+
+pub fn JobContext.check(c: JobContext) needs { Host } fails { Cancelled } {
+    if c.host == 0 { return }
+    let go = Host.checkpoint(c.host, 0)
+    if go == 0 { fail Cancelled {} }
+}
+
+pub fn JobContext.every(c: JobContext, index: u64) needs { Host } fails { Cancelled } {
+    if index & (EVERY_INTERVAL - 1) == 0 { c.check()? }
+}

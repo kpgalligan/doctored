@@ -1,0 +1,44 @@
+// The port's pixel types. A pixel is a fixed array of its components, as in the Rust core:
+// `[u8; 4]`, `[u16; 4]` and `[f32; 4]` are straight RGBA at 8, 16 and 32 bits. A kernel that
+// borrows its pixels takes a slice of them, `[[f32; 4]]`, row 0 at the top; the Rust side passes
+// `&[[f32; 4]]` as it is. `Image` is the owned buffer, with the names of the `image` crate's
+// `ImageBuffer`, which it stands in for as kernels that return an image are ported.
+namespace doctored.pixels
+
+/// Owned pixels, `width * height` of them, row by row from the top.
+pub struct Image<P> {
+    priv width: u32
+    priv height: u32
+    priv pixels: Vec<P>
+}
+
+/// Every pixel `pixel`.
+pub fn Image.from_pixel<P: Copy>(width: u32, height: u32, move pixel: P) -> Image<P> {
+    Image { width, height, pixels: Vec.filled(width.to_u64() * height.to_u64(), move pixel) }
+}
+
+/// `pixels` as an image, `None` unless there is one for each position.
+pub fn Image.from_raw<P>(width: u32, height: u32, move pixels: Vec<P>) -> Option<Image<P>> {
+    if pixels.len() != width.to_u64() * height.to_u64() { return .None }
+    .Some(Image { width, height, pixels })
+}
+
+pub fn Image.dimensions<P>(image: Image<P>) -> (u32, u32) { (image.width, image.height) }
+
+/// The row-major index of `(x, y)`; a position outside the image traps.
+priv fn index<P>(image: Image<P>, x: u32, y: u32) -> u64
+    requires x < image.width && y < image.height
+{
+    y.to_u64() * image.width.to_u64() + x.to_u64()
+}
+
+pub fn Image.get_pixel<P: Copy>(image: Image<P>, x: u32, y: u32) -> P {
+    image.pixels[index(image, x, y)]
+}
+
+pub fn Image.put_pixel<P: Copy>(mut image: Image<P>, x: u32, y: u32, pixel: P) {
+    let at = index(image, x, y)
+    image.pixels[at] = pixel
+}
+
+pub fn Image.into_raw<P>(move image: Image<P>) -> Vec<P> { image.pixels }

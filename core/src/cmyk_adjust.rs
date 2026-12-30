@@ -153,10 +153,9 @@ fn stage(params: &Map<String, Value>, what: &str) -> Result<LevelsStage, String>
         return Err(format!("unknown CMYK levels {what} parameter {key}"));
     }
     // A CMYK stage keeps the pure power (no toe: #2 measured RGB only).
-    let mut stage = LevelsStage::parse(params)
+    let stage = LevelsStage::parse(params)
         .ok_or_else(|| format!("invalid CMYK levels {what} parameters"))?;
-    stage.toe = None;
-    Ok(stage)
+    Ok(stage.without_toe())
 }
 
 /// A curve through `(0, 0)`, `(255, 255)` and only diagonal points: the

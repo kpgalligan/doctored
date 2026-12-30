@@ -36,7 +36,7 @@
 
 use crate::blend::{
     b_addition, b_hard_mix, b_linear_burn, b_multiply, b_screen, b_vivid_light, blend_kind,
-    BlendKind, BlendMode,
+    BlendKind, BlendMode, NonSeparable,
 };
 use crate::blend_fill::{fill_blend, FillBlend};
 use crate::blend_float::blend_kind_at;
@@ -232,19 +232,29 @@ fn lab_luminosity(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
 /// a Lab arm where the take's verdict is not C0, else `blend::blend_kind`.
 pub(crate) fn lab_blend_kind(mode: BlendMode, grid: LabGrid) -> BlendKind {
     match (mode, grid) {
-        (BlendMode::Multiply, _) => BlendKind::NonSeparable(lab_multiply),
-        (BlendMode::Screen, _) => BlendKind::NonSeparable(lab_screen),
-        (BlendMode::LinearBurn, _) => BlendKind::NonSeparable(lab_linear_burn),
-        (BlendMode::Addition, _) => BlendKind::NonSeparable(lab_linear_dodge),
-        (BlendMode::VividLight, LabGrid::Eight) => BlendKind::NonSeparable(lab_vivid_light8),
-        (BlendMode::VividLight, LabGrid::Sixteen) => BlendKind::NonSeparable(lab_vivid_light16),
-        (BlendMode::HardMix, LabGrid::Sixteen) => BlendKind::NonSeparable(lab_hard_mix16),
-        (BlendMode::DarkerColor, _) => BlendKind::NonSeparable(lab_darker_color),
-        (BlendMode::LighterColor, _) => BlendKind::NonSeparable(lab_lighter_color),
-        (BlendMode::Hue, _) => BlendKind::NonSeparable(lab_hue),
-        (BlendMode::Saturation, _) => BlendKind::NonSeparable(lab_saturation),
-        (BlendMode::Color, _) => BlendKind::NonSeparable(lab_color),
-        (BlendMode::Luminosity, _) => BlendKind::NonSeparable(lab_luminosity),
+        (BlendMode::Multiply, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_multiply)),
+        (BlendMode::Screen, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_screen)),
+        (BlendMode::LinearBurn, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_linear_burn)),
+        (BlendMode::Addition, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_linear_dodge)),
+        (BlendMode::VividLight, LabGrid::Eight) => {
+            BlendKind::NonSeparable(NonSeparable::Rust(lab_vivid_light8))
+        }
+        (BlendMode::VividLight, LabGrid::Sixteen) => {
+            BlendKind::NonSeparable(NonSeparable::Rust(lab_vivid_light16))
+        }
+        (BlendMode::HardMix, LabGrid::Sixteen) => {
+            BlendKind::NonSeparable(NonSeparable::Rust(lab_hard_mix16))
+        }
+        (BlendMode::DarkerColor, _) => {
+            BlendKind::NonSeparable(NonSeparable::Rust(lab_darker_color))
+        }
+        (BlendMode::LighterColor, _) => {
+            BlendKind::NonSeparable(NonSeparable::Rust(lab_lighter_color))
+        }
+        (BlendMode::Hue, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_hue)),
+        (BlendMode::Saturation, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_saturation)),
+        (BlendMode::Color, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_color)),
+        (BlendMode::Luminosity, _) => BlendKind::NonSeparable(NonSeparable::Rust(lab_luminosity)),
         _ => blend_kind(mode),
     }
 }

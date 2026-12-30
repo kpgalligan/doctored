@@ -1,0 +1,208 @@
+// `blend` for the Rust core (`core/src/blend.rs`). Each answers 1 (`composite_buffer_into` 2 when
+// cancelled); a trap answers 0.
+//
+// A kind crosses as `code` and `function`. `function` is 0, or a Rust blend function's address for
+// `drb_host_blend`. `code` is a `BlendMode` value, plus 32 for its 8-bit variant; 28 is Behind.
+namespace doctored.blend
+
+const BEHIND: i32 = 28
+const BYTE: i32 = 32
+
+fn kind_from(code: i32, function: u64) -> BlendKind {
+    if function != 0 { return .Host(function) }
+    if code == BEHIND { return .Separable(b_behind) }
+    let known = BlendMode.from_c(code & (BYTE - 1))
+    assert known.is_some()
+    let mode = known ?? .Normal
+    if code & BYTE != 0 { blend_kind_byte(mode, true) } else { blend_kind(mode) }
+}
+
+/// `class`: 0 separable, 1 non-separable, 2 Dissolve.
+@export("drb_blend_class")
+pub fn export_class(code: i32, mut class: i32) -> i32 {
+    class = match kind_from(code, 0) {
+        .Separable(_) => 0,
+        .NonSeparable(_) => 1,
+        .Dissolve => 2,
+        .Host(_) => 3,
+    }
+    1
+}
+
+@export("drb_blend_separable")
+pub fn export_separable(code: i32, cb: f32, cs: f32, mut out: f32) -> i32 {
+    let .Separable(f) = kind_from(code, 0) else {
+        assert false
+        return 0
+    }
+    out = f(cb, cs)
+    1
+}
+
+fn triple(c: [f32]) -> [f32; 3] { [c[0], c[1], c[2]] }
+
+fn put(c: [f32; 3], mut out: [f32]) { for i in 0..3 { out[i] = c[i] } }
+
+@export("drb_blend_nonseparable")
+pub fn export_nonseparable(code: i32, cb: [f32], cs: [f32], mut out: [f32]) -> i32 {
+    let .NonSeparable(f) = kind_from(code, 0) else {
+        assert false
+        return 0
+    }
+    put(f(triple(cb), triple(cs)), mut out)
+    1
+}
+
+@export("drb_luma_code")
+pub fn export_luma_code(p: [u16], mut out: u16) -> i32 {
+    out = luma_code([p[0], p[1], p[2], p[3]])
+    1
+}
+
+@export("drb_lum_fixed")
+pub fn export_lum_fixed(c: [u32], mut out: u32) -> i32 {
+    out = lum_fixed([c[0], c[1], c[2]])
+    1
+}
+
+@export("drb_lum")
+pub fn export_lum(c: [f32], mut out: f32) -> i32 {
+    out = lum(triple(c))
+    1
+}
+
+@export("drb_sat")
+pub fn export_sat(c: [f32], mut out: f32) -> i32 {
+    out = sat(triple(c))
+    1
+}
+
+@export("drb_set_sat")
+pub fn export_set_sat(c: [f32], s: f32, mut out: [f32]) -> i32 {
+    put(set_sat(triple(c), s), mut out)
+    1
+}
+
+/// `clipped`: bit 0 low, bit 1 high.
+@export("drb_set_lum_within")
+pub fn export_set_lum(c: [f32], l: f32, ceiling: f32, mut out: [f32], mut clipped: u32) -> i32 {
+    let (moved, sides) = set_lum_within(triple(c), l, ceiling)
+    put(moved, mut out)
+    clipped = sides_bits(sides)
+    1
+}
+
+fn sides_bits(sides: Clipped) -> u32 {
+    (if sides.low { 1u32 } else { 0 }) | (if sides.high { 2u32 } else { 0 })
+}
+
+@export("drb_dissolve_threshold")
+pub fn export_dissolve_threshold(x: i64, y: i64, mut out: f32) -> i32 {
+    out = dissolve_threshold(x, y)
+    1
+}
+
+@export("drb_composite_source_into")
+pub fn export_source_into(
+    mut acc: [[f32; 4]],
+    ai: u64,
+    cs: [f32],
+    sa: f32,
+    code: i32,
+    function: u64,
+    x: i64,
+    y: i64,
+) -> i32 needs { Host } {
+    composite_source_into(mut acc, ai, triple(cs), sa, kind_from(code, function), (x, y))
+    1
+}
+
+@export("drb_composite_blended")
+pub fn export_blended(mut dst: [f32], cs: [f32], blended: [f32], sa: f32) -> i32 {
+    composite_blended(mut dst, cs, blended, sa)
+    1
+}
+
+@export("drb_composite_blended_split")
+pub fn export_blended_split(
+    mut dst: [f32],
+    cs: [f32],
+    blended: [f32],
+    sa_bare: f32,
+    sa_over: f32,
+) -> i32 {
+    composite_blended_split(mut dst, cs, blended, sa_bare, sa_over)
+    1
+}
+
+@export("drb_composite_source_frozen")
+pub fn export_source_frozen(
+    mut px: [[f32; 4]],
+    cs: [f32],
+    sa: f32,
+    code: i32,
+    function: u64,
+    x: i64,
+    y: i64,
+) -> i32 needs { Host } {
+    composite_source_frozen(mut px, triple(cs), sa, kind_from(code, function), (x, y))
+    1
+}
+
+@export("drb_composite_buffer_into")
+pub fn export_buffer_into(
+    mut acc: [[f32; 4]],
+    buf: [[f32; 4]],
+    acc_w: u32,
+    acc_h: u32,
+    origin_x: i32,
+    origin_y: i32,
+    code: i32,
+    function: u64,
+    opacity: f32,
+    job: u64,
+) -> i32 needs { Host, doctored.job.Host } {
+    let kind = kind_from(code, function)
+    let context = doctored.job.JobContext { host: job }
+    composite_buffer_into(
+        mut acc,
+        buf,
+        acc_w,
+        acc_h,
+        (origin_x, origin_y),
+        kind,
+        opacity,
+        context,
+    ) catch { doctored.job.Cancelled { .. } => return 2 }
+    1
+}
+
+@export("drb_source_over_rgba8")
+pub fn export_source_over(mut dp: [u8], scp: [f32], sa: f32) -> i32 {
+    source_over_rgba8(mut dp, triple(scp), sa)
+    1
+}
+
+@export("drb_paint_pixel")
+pub fn export_paint_pixel(mut dp: [u8], sp: [u8], erase: bool, a: f32) -> i32 {
+    paint_pixel(mut dp, [sp[0], sp[1], sp[2], sp[3]], erase, a)
+    1
+}
+
+@export("drb_erase_alpha")
+pub fn export_erase_alpha(destination: f32, coverage: f32, mut out: f32) -> i32 {
+    out = erase_alpha(destination, coverage)
+    1
+}
+
+@export("drb_mix_adjusted_rgb")
+pub fn export_mix_adjusted(mut out: [f32], effective: [f32], k: f32) -> i32 {
+    mix_adjusted_rgb(mut out, effective, k)
+    1
+}
+
+@export("drb_gate_planes")
+pub fn export_gate_planes(mut out: [f32], evaluated: [f32], t: f32) -> i32 {
+    gate_planes(mut out, evaluated, t)
+    1
+}

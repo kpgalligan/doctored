@@ -129,9 +129,9 @@ fn blend_target(s: Rgb, ink: Rgb, mode: BlendMode) -> Rgb {
     let code = |v: f32| (f64::from(v).clamp(0.0, 1.0) * 255.0).round() as u8;
     match blend_kind(mode) {
         BlendKind::Separable(b) => {
-            [0, 1, 2].map(|c| code(b(f32::from(s[c]) / 255.0, f32::from(ink[c]) / 255.0)))
+            [0, 1, 2].map(|c| code(b.at(f32::from(s[c]) / 255.0, f32::from(ink[c]) / 255.0)))
         }
-        BlendKind::NonSeparable(b) => b(unit(s), unit(ink)).map(code),
+        BlendKind::NonSeparable(b) => b.at(unit(s), unit(ink)).map(code),
         BlendKind::Dissolve => ink,
     }
 }

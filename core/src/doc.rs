@@ -689,11 +689,11 @@ pub(crate) fn adjusted_target(
     match kind {
         BlendKind::Dissolve => adjusted,
         BlendKind::Separable(f) => [
-            f(cb[0], adjusted[0]),
-            f(cb[1], adjusted[1]),
-            f(cb[2], adjusted[2]),
+            f.at(cb[0], adjusted[0]),
+            f.at(cb[1], adjusted[1]),
+            f.at(cb[2], adjusted[2]),
         ],
-        BlendKind::NonSeparable(f) => f(cb, adjusted),
+        BlendKind::NonSeparable(f) => f.at(cb, adjusted),
     }
 }
 
