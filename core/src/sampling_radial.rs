@@ -80,11 +80,9 @@ pub(crate) enum RadialQuality {
 pub(crate) const RADIAL_NEAREST_WORK_PER_SAMPLE: u64 = 33;
 pub(crate) const RADIAL_BILINEAR_WORK_PER_SAMPLE: u64 = 37;
 
-/// A blur's numbers as Blood takes them: the amount, the method and the quality by their places, and
-/// the frame.
-fn ask(amount: u32, method: RadialMethod, quality: RadialQuality, f: Frame) -> [u32; 7] {
-    let (method, quality) = (method as u32, quality as u32);
-    [amount, method, quality, f.x, f.y, f.width, f.height]
+/// A blur's numbers as Blood takes them: the amount, and the method and the quality by their places.
+fn ask(amount: u32, method: RadialMethod, quality: RadialQuality) -> [u32; 3] {
+    [amount, method as u32, quality as u32]
 }
 
 /// `(scratch, work)` refused before any allocation. The work is a bound for
@@ -110,8 +108,8 @@ pub(crate) fn radial_plan(
         _ => RADIAL_BILINEAR_WORK_PER_SAMPLE,
     };
     let mut work = 0;
-    let ask = ask(amount, method, quality, f);
-    blood::radial_work(&ask, per_sample, cap, &mut work);
+    let ask = ask(amount, method, quality);
+    blood::radial_work(&ask, &[f], per_sample, cap, &mut work);
     if work > cap {
         return Err("radial blur exceeds the bounded pixel-work limit".into());
     }
@@ -166,8 +164,9 @@ pub(crate) fn radial_plane(
     let answer = blood::radial_plane(
         w,
         h,
-        &ask(amount, method, quality, f),
+        &ask(amount, method, quality),
         &[center.0, center.1],
+        &[f],
         &range.record(),
         &mut out,
         host.context(),

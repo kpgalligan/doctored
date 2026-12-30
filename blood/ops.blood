@@ -1,0 +1,140 @@
+// The byte loops of the flat-image operations, ported from `core/src/ops.rs`: straight RGBA8, a pixel in
+// four. The turns, the flips, the crop and the resize there are the `image` crate's and `sampling`'s.
+namespace doctored.ops
+
+/// A normalized sample as its byte.
+fn code(v: f32) -> u8 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+
+/// Applies brightness, then contrast, then saturation, per pixel in
+/// normalized [0, 1] space. Each control is clamped to [-1, 1]; 0 is the
+/// identity. Alpha is untouched.
+pub fn adjust(
+    mut px: [u8],
+    given_brightness: f32,
+    contrast: f32,
+    saturation: f32,
+) {
+    let brightness = std.f32.clamp(given_brightness, -1.0, 1.0)
+    let contrast_slope = doctored.float.max32(1.0 + std.f32.clamp(contrast, -1.0, 1.0), 0.0)
+    let saturation_scale = doctored.float.max32(1.0 + std.f32.clamp(saturation, -1.0, 1.0), 0.0)
+    for i in 0..px.len() / 4 {
+        let ch: [f32; 3] = [0.0, 0.0, 0.0]
+        for c in 0..3 {
+            ch[c] = px[4 * i + c].to_f32() / 255.0
+            ch[c] += brightness
+            ch[c] = (ch[c] - 0.5) * contrast_slope + 0.5
+        }
+        let luma = doctored.adjust_math.luma(ch)
+        for c in 0..3 { px[4 * i + c] = code(luma + (ch[c] - luma) * saturation_scale) }
+    }
+}
+
+pub fn grayscale(mut px: [u8]) {
+    for i in 0..px.len() / 4 {
+        let rgb: [f32; 3] = [px[4 * i].to_f32(), px[4 * i + 1].to_f32(), px[4 * i + 2].to_f32()]
+        let luma = std.f32.clamp(doctored.adjust_math.luma(rgb), 0.0, 255.0).round().to_u8()
+        for c in 0..3 { px[4 * i + c] = luma }
+    }
+}
+
+/// The byte inversion (RGB → 255 − c, alpha untouched); `adjust.rs`'s float Invert is its twin.
+pub fn invert(mut px: [u8]) {
+    for i in 0..px.len() / 4 {
+        for c in 0..3 { px[4 * i + c] = 255 - px[4 * i + c] }
+    }
+}
+
+pub fn sepia(mut px: [u8]) {
+    for i in 0..px.len() / 4 {
+        let r = px[4 * i].to_f32()
+        let g = px[4 * i + 1].to_f32()
+        let b = px[4 * i + 2].to_f32()
+        let toned: [f32; 3] = [
+            0.393f32 * r + 0.769f32 * g + 0.189f32 * b,
+            0.349f32 * r + 0.686f32 * g + 0.168f32 * b,
+            0.272f32 * r + 0.534f32 * g + 0.131f32 * b,
+        ]
+        for c in 0..3 {
+            px[4 * i + c] = doctored.float.min32(toned[c], 255.0).round().to_u8()
+        }
+    }
+}
+
+/// Multiplies each pixel's alpha by a full-frame u8 coverage mask (`mask`,
+/// row-major, one byte per pixel — the selection convention: 0 hides, 255
+/// keeps, intermediate values scale proportionally, so an anti-aliased or
+/// feathered edge fades out across the fringe). The keep-side twin of
+/// `DrDocument::clear_selection`, and the same integer rounding: only ALPHA
+/// scales (pixels are straight alpha, so scaling color would darken the
+/// surviving fringe); where the scaled alpha lands on 0 the color drops too.
+/// Full-coverage (255) pixels pass through byte-for-byte — an all-255 mask
+/// returns an identical copy, like a full-image `crop` — so an already
+/// transparent pixel keeps its latent color there, and only there.
+pub fn apply_mask(mut px: [u8], mask: [u8]) {
+    for i in 0..mask.len() {
+        if mask[i] == 255 { continue }
+        // round(alpha * coverage / 255) in integers; the +127 is the half
+        // step, and no product of two u8s can land exactly on a .5 tie
+        // (255 is odd).
+        let kept = px[4 * i + 3].to_u32() * mask[i].to_u32()
+        let alpha = ((kept + 127) / 255).to_u8()
+        px[4 * i + 3] = alpha
+        if alpha == 0 {
+            // Fully hidden: remove all color too.
+            for c in 0..3 { px[4 * i + c] = 0 }
+        }
+    }
+}
+
+/// Unsharp-mask sharpen at threshold 0 over `blurred`, the shared alpha-correct blur of `px`: the
+/// existing threshold-zero formula, alpha included.
+pub fn sharpen(mut px: [u8], blurred: [u8]) {
+    for i in 0..px.len() / 4 {
+        for c in 0..4 {
+            let v = 2 * px[4 * i + c].to_i32() - blurred[4 * i + c].to_i32()
+            px[4 * i + c] = std.num.clamp(v, 0, 255).to_u8()
+        }
+        if px[4 * i + 3] == 0 {
+            for c in 0..3 { px[4 * i + c] = 0 }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/ops.rs`: `px` is the output, a copy of the input. Each answers 1; a trap answers 0.
+
+@export("drb_ops_adjust")
+pub fn export_adjust(mut px: [u8], brightness: f32, contrast: f32, saturation: f32) -> i32 {
+    adjust(mut px, brightness, contrast, saturation)
+    1
+}
+
+@export("drb_ops_grayscale")
+pub fn export_grayscale(mut px: [u8]) -> i32 {
+    grayscale(mut px)
+    1
+}
+
+@export("drb_ops_invert")
+pub fn export_invert(mut px: [u8]) -> i32 {
+    invert(mut px)
+    1
+}
+
+@export("drb_ops_sepia")
+pub fn export_sepia(mut px: [u8]) -> i32 {
+    sepia(mut px)
+    1
+}
+
+@export("drb_ops_apply_mask")
+pub fn export_apply_mask(mut px: [u8], mask: [u8]) -> i32 {
+    apply_mask(mut px, mask)
+    1
+}
+
+@export("drb_ops_sharpen")
+pub fn export_sharpen(mut px: [u8], blurred: [u8]) -> i32 {
+    sharpen(mut px, blurred)
+    1
+}

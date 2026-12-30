@@ -33,6 +33,15 @@ mod blend_float_oracle;
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
 #[allow(dead_code)]
+#[path = "common/depth_blur_oracle.rs"]
+mod depth_blur_oracle;
+#[allow(dead_code)]
+#[path = "common/doc_select_oracle.rs"]
+mod doc_select_oracle;
+#[allow(dead_code)]
+#[path = "common/edge_refine_oracle.rs"]
+mod edge_refine_oracle;
+#[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
 #[allow(dead_code)]
@@ -63,8 +72,23 @@ mod lens_interp_oracle;
 #[path = "common/lens_model_oracle.rs"]
 mod lens_model_oracle;
 #[allow(dead_code)]
+#[path = "common/liquify_oracle.rs"]
+mod liquify_oracle;
+#[allow(dead_code)]
 #[path = "common/local_detail_oracle.rs"]
 mod local_detail_oracle;
+#[allow(dead_code)]
+#[path = "common/ops_filters_oracle.rs"]
+mod ops_filters_oracle;
+#[allow(dead_code)]
+#[path = "common/ops_oracle.rs"]
+mod ops_oracle;
+#[allow(dead_code)]
+#[path = "common/ops_photographic_oracle.rs"]
+mod ops_photographic_oracle;
+#[allow(dead_code)]
+#[path = "common/ops_spatial_oracle.rs"]
+mod ops_spatial_oracle;
 #[allow(dead_code)]
 #[path = "common/plane_blur_oracle.rs"]
 mod plane_blur_oracle;
@@ -83,6 +107,12 @@ mod raw_local_range_oracle;
 #[allow(dead_code)]
 #[path = "common/raw_local_tone_oracle.rs"]
 mod raw_local_tone_oracle;
+#[allow(dead_code)]
+#[path = "common/reference_point_oracle.rs"]
+mod reference_point_oracle;
+#[allow(dead_code)]
+#[path = "common/render_clouds_oracle.rs"]
+mod render_clouds_oracle;
 #[allow(dead_code)]
 #[path = "common/rng_oracle.rs"]
 mod rng_oracle;
@@ -144,6 +174,9 @@ mod sampling_surface_oracle;
 #[path = "common/sampling_walk_oracle.rs"]
 mod sampling_walk_oracle;
 #[allow(dead_code)]
+#[path = "common/style_composite_oracle.rs"]
+mod style_composite_oracle;
+#[allow(dead_code)]
 #[path = "common/thumbnail_reduce_oracle.rs"]
 mod thumbnail_reduce_oracle;
 #[allow(dead_code)]
@@ -156,6 +189,12 @@ mod blood_detail;
 mod blood_develop;
 #[path = "blood_gaussian.rs"]
 mod blood_gaussian;
+#[path = "blood_liquify.rs"]
+mod blood_liquify;
+#[path = "blood_ops.rs"]
+mod blood_ops;
+#[path = "blood_refine.rs"]
+mod blood_refine;
 #[path = "blood_sampling.rs"]
 mod blood_sampling;
 #[path = "blood_spatial.rs"]

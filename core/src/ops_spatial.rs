@@ -94,21 +94,25 @@
 //! `GRAIN_RMS_PER_AMOUNT` (0.001) × 4Y(1−Y). Both colour-only filters leave alpha exact and alpha-0
 //! pixels untouched. Tests and the `#[ignore]`d calibration probe: `tests/spatial_filters.rs`; the
 //! measurements are in `designs/phase-9f-selected-tone-status.md`.
-use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
+//!
+//! The frame, the combine steps, Box Blur, Tilt-Shift's radius and Add Grain are Blood's
+//! (`blood/ops_spatial.blood`); the other planes are their own modules'. The plans, the parsing and the choice
+//! of a plane are here.
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read, Values};
 use crate::depth_blur::DepthBlur;
 use crate::develop_filter_masks::DevelopFilterMasked;
-use crate::filter_kernels::{neighborhood_plan, straight};
+use crate::filter_kernels::{neighborhood_plan, zeros};
 use crate::filter_kernels::{FilterKind, Neighborhood, SampleRange};
 use crate::job_control::JobContext;
 use crate::liquify::LiquifyStroke;
-use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
-use crate::render_clouds::{clouds_combine, clouds_plan, clouds_plane};
-use crate::rng::SplitMix64;
-use crate::sampling::Unorm;
-use crate::sampling_box::{box_sum, BoxRows};
+use crate::ops_photographic::valid;
+use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
+use crate::render_clouds::{clouds_plan, clouds_plane};
+use crate::sampling_box::BoxRows;
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_disc::{disc_plan, disc_plane, DiscWeight};
-use crate::sampling_gaussian::{destructive_work_cap, gaussian_taps, CONTROLLED_JOB_WORK};
+use crate::sampling_disc::{self, disc_plan, disc_plane, DiscWeight};
+use crate::sampling_gaussian::{destructive_work_cap, CONTROLLED_JOB_WORK};
 use crate::sampling_gaussian_fast::MAX_SIGMA;
 use crate::sampling_lens::LensCorrection;
 use crate::sampling_motion::{motion_plan, motion_plane};
@@ -120,12 +124,6 @@ use crate::selected_filter::SelectedFilter;
 use image::RgbaImage;
 use serde_json::{Map, Value};
 
-/// Normalized RMS of the grain at mid-grey (Y = 0.5) per Amount unit. Frozen
-/// at 0.001, so Amount 100 is an RMS of 0.1 — 25.5 8-bit levels — which is the
-/// heavy end of film grain, and the default 25 (≈ 6.4 levels) a visible but
-/// ordinary one. The plane is unit-variance by construction, so this constant
-/// IS the RMS and needs no measured calibration.
-pub(crate) const GRAIN_RMS_PER_AMOUNT: f64 = 0.001;
 /// The `params_json` ceiling of `dr_image_filter_op`: every op but `liquify`
 /// and `depth_blur` takes at most thirteen short values, so this only bounds a hostile caller.
 pub(crate) const FILTER_OP_PARAMS_MAX_BYTES: usize = 65_536;
@@ -157,7 +155,8 @@ const BOX_BLUR_BYTES_PER_PIXEL: u64 = 24;
 /// The rectangle, in the plane's own pixels, that Offset shifts and wraps
 /// within and that Radial Blur's centre is relative to. Never recorded: a
 /// replayed step derives it from the selection and placement at run time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Frame {
     pub x: u32,
     pub y: u32,
@@ -173,25 +172,16 @@ pub(crate) fn coverage_frame(
     weight: impl Fn(usize) -> u16,
 ) -> Option<Frame> {
     let (w, h) = dimensions;
-    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0_u32, 0_u32);
-    let mut i = 0_usize;
-    for y in 0..h {
-        for x in 0..w {
-            if weight(i) > 0 {
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x);
-                y1 = y1.max(y);
-            }
-            i += 1;
+    let weights = |start: usize, row: &mut [f64]| {
+        for (i, value) in (start..).zip(row) {
+            *value = f64::from(weight(i));
         }
-    }
-    (x0 <= x1 && y0 <= y1).then(|| Frame {
-        x: x0,
-        y: y0,
-        width: x1 - x0 + 1,
-        height: y1 - y0 + 1,
-    })
+    };
+    let (mut frame, mut found) = (Frame::default(), false);
+    let host = Hosted::<Values>::new(&weights);
+    let answer = blood::coverage_frame(w, h, host.context(), &mut frame, &mut found);
+    host.settle(answer).ok()?;
+    found.then_some(frame)
 }
 
 /// `frame`, refused when it is empty or not inside the plane, or the whole
@@ -200,22 +190,17 @@ pub(crate) fn frame_or_plane(
     frame: Option<Frame>,
     dimensions: (u32, u32),
 ) -> Result<Frame, String> {
-    let Some(f) = frame else {
-        return Ok(Frame {
-            x: 0,
-            y: 0,
-            width: dimensions.0,
-            height: dimensions.1,
-        });
-    };
-    if f.width == 0
-        || f.height == 0
-        || u64::from(f.x) + u64::from(f.width) > u64::from(dimensions.0)
-        || u64::from(f.y) + u64::from(f.height) > u64::from(dimensions.1)
-    {
-        return Err("region must be a non-empty rectangle inside the image".into());
-    }
-    Ok(f)
+    let (mut out, mut found) = (Frame::default(), false);
+    blood::frame_or_plane(
+        frame.as_slice(),
+        dimensions.0,
+        dimensions.1,
+        &mut out,
+        &mut found,
+    );
+    found
+        .then_some(out)
+        .ok_or_else(|| "region must be a non-empty rectangle inside the image".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,31 +274,27 @@ pub(crate) enum SpatialKernel {
     SmartSharpen(SmartSharpen),
 }
 
-/// Tilt-Shift's blur radius at pixel `(x, y)`: `radius · clamp((d − focus·H) /
-/// (transition·H), 0, 1)`, `d` the distance in pixels from the pixel's centre
-/// to the focus line and `H` the plane's height; a step at `transition` 0. The
-/// line's direction is `(cos θ, −sin θ)` (0 is horizontal, positive
-/// counterclockwise on the y-down plane), so its normal is `(sin θ, cos θ)`.
-fn tilt_shift_radius(
-    dimensions: (u32, u32),
-    kernel: (u32, (f64, f64), f64, f64, f64),
-) -> impl Fn(usize, usize) -> f64 {
-    let (radius, center, angle, focus, transition) = kernel;
-    let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
-    let (cx, cy) = (center.0 * w, center.1 * h);
-    let (sin, cos) = angle.to_radians().sin_cos();
-    let (clear, ramp) = (focus * h, transition * h);
-    move |x, y| {
-        let d = ((x as f64 + 0.5 - cx) * sin + (y as f64 + 0.5 - cy) * cos).abs() - clear;
-        let t = if ramp > 0.0 {
-            (d / ramp).clamp(0.0, 1.0)
-        } else if d > 0.0 {
-            1.0
-        } else {
-            0.0
-        };
-        f64::from(radius) * t
-    }
+/// Tilt-Shift's settings as Blood reads them: `center` as plane fractions, `angle` in degrees, `focus`
+/// and `transition` as fractions of the plane's height.
+#[repr(C)]
+pub(crate) struct TiltShift {
+    pub radius: f64,
+    pub center: [f64; 2],
+    pub angle: f64,
+    pub focus: f64,
+    pub transition: f64,
+}
+
+/// What a kernel's combine step reads, for Blood: the step (0 a premultiplied mean, 1 Surface Blur,
+/// 2 Add Grain, 3 Clouds, 4 a plane that is the final sample) and its numbers.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct CombineRecord {
+    amount: f64,
+    foreground: [f32; 3],
+    background: [f32; 3],
+    difference: u32,
+    kind: u32,
 }
 
 /// The Gaussian tap count `gaussian_taps(size)` will return, without allocating.
@@ -503,15 +484,16 @@ impl SpatialKernel {
                 angle,
                 focus,
                 transition,
-            } => disc_plane(
-                read,
-                dimensions,
-                tilt_shift_radius(dimensions, (radius, center, angle, focus, transition)),
-                radius,
-                DiscWeight::Even,
-                alpha_floor,
-                job,
-            ),
+            } => {
+                let tilt = TiltShift {
+                    radius: f64::from(radius),
+                    center: center.into(),
+                    angle,
+                    focus,
+                    transition,
+                };
+                tilt_shift_plane(read, dimensions, radius, &tilt, alpha_floor, job)
+            }
             Self::LensCorrection(lens) => lens.plane(read, dimensions, cap, range, job),
             Self::Presence(presence) => presence.plane_in(read, dimensions, cap, range, job),
             Self::DevelopFilter(develop_filter) => {
@@ -525,6 +507,36 @@ impl SpatialKernel {
     /// 8- and 16-bit form: [`Self::combine_in`] at `SampleRange::Unit`.
     pub(crate) fn combine(&self, source: [f32; 4], sample: [f32; 4]) -> [f32; 4] {
         self.combine_in(source, sample, &SampleRange::Unit)
+    }
+
+    /// The step [`Self::combine_in`] runs, as Blood reads it.
+    fn step(&self) -> CombineRecord {
+        let step = |kind| CombineRecord {
+            kind,
+            ..CombineRecord::default()
+        };
+        match *self {
+            Self::BoxBlur { .. }
+            | Self::RadialBlur { .. }
+            | Self::MotionBlur { .. }
+            | Self::LensBlur { .. }
+            | Self::TiltShift { .. } => step(0),
+            Self::SurfaceBlur { .. } => step(1),
+            Self::AddGrain { amount, .. } => CombineRecord { amount, ..step(2) },
+            Self::Clouds {
+                foreground,
+                background,
+                difference,
+                ..
+            } => CombineRecord {
+                foreground: foreground.map(f32::from),
+                background: background.map(f32::from),
+                difference: difference.into(),
+                ..step(3)
+            },
+            Self::Offset { .. } | Self::LensCorrection(_) => step(4),
+            Self::Presence(_) | Self::DevelopFilter(_) | Self::SmartSharpen(_) => step(4),
+        }
     }
 
     /// [`Self::combine`] in `range`. The five means are non-negative weights
@@ -555,61 +567,53 @@ impl SpatialKernel {
         sample: [f32; 4],
         range: &SampleRange,
     ) -> [f32; 4] {
-        match *self {
-            Self::BoxBlur { .. }
-            | Self::RadialBlur { .. }
-            | Self::MotionBlur { .. }
-            | Self::LensBlur { .. }
-            | Self::TiltShift { .. } => {
-                let mut out = straight(sample);
-                if out[3] > 0.0 {
-                    for (c, v) in out.iter_mut().take(3).enumerate() {
-                        *v = range.resampled(c, f64::from(*v)) as f32;
-                    }
-                }
-                if matches!(range, SampleRange::Extended { .. }) {
-                    out[3] = out[3].min(1.0);
-                }
-                out
-            }
-            Self::SurfaceBlur { .. } => {
-                if source[3] <= 0.0 {
-                    return source;
-                }
-                [sample[0], sample[1], sample[2], source[3]]
-            }
-            Self::AddGrain { amount, .. } => {
-                if source[3] <= 0.0 {
-                    return source;
-                }
-                let y = f64::from(LUMA_R) * f64::from(source[0])
-                    + f64::from(LUMA_G) * f64::from(source[1])
-                    + f64::from(LUMA_B) * f64::from(source[2]);
-                // 4Y(1−Y) is 1 at mid-grey, where the RMS constant is stated,
-                // and 0 at black and white: grain lives in the midtones, as on
-                // film, and never lifts a black or dents a white.
-                let delta = amount
-                    * GRAIN_RMS_PER_AMOUNT
-                    * f64::from(sample[0])
-                    * 4.0
-                    * y.clamp(0.0, 1.0)
-                    * (1.0 - y.clamp(0.0, 1.0));
-                let mut out = source;
-                for c in out.iter_mut().take(3) {
-                    *c = range.color(f64::from(*c) + delta) as f32;
-                }
-                out
-            }
-            Self::Clouds {
-                foreground,
-                background,
-                difference,
-                ..
-            } => clouds_combine(source, sample[0], foreground, background, difference),
-            Self::Offset { .. } | Self::LensCorrection(_) => sample,
-            Self::Presence(_) | Self::DevelopFilter(_) | Self::SmartSharpen(_) => sample,
-        }
+        let mut out = [source];
+        self.combine_run(&mut out, &[sample], range);
+        out[0]
     }
+
+    /// [`Self::combine_in`] over a run: `pixels` are the straight sources, each replaced by its output,
+    /// and `plane` their samples.
+    pub(crate) fn combine_run(
+        &self,
+        pixels: &mut [[f32; 4]],
+        plane: &[[f32; 4]],
+        range: &SampleRange,
+    ) {
+        blood::spatial_combined(&[self.step()], &range.record(), plane, pixels);
+    }
+}
+
+/// Tilt-Shift's disc mean, its radius `tilt`'s at each pixel and `max_radius` at most.
+fn tilt_shift_plane(
+    read: impl Fn(usize) -> [f32; 4],
+    dimensions: (u32, u32),
+    max_radius: u32,
+    tilt: &TiltShift,
+    alpha_floor: f64,
+    job: JobContext<'_>,
+) -> Result<Vec<[f32; 4]>, String> {
+    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
+    let (spans, ring) = sampling_disc::working(w, max_radius);
+    let mut spans = zeros(spans, 0)?;
+    let mut ring = zeros(ring, [0.0; 5])?;
+    let mut out = zeros(w * h, [0.0; 4])?;
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::tilt_shift_plane(
+        w,
+        h,
+        max_radius as usize,
+        std::slice::from_ref(tilt),
+        alpha_floor,
+        &mut spans,
+        &mut ring,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    Ok(out)
 }
 
 fn box_plane(
@@ -621,60 +625,27 @@ fn box_plane(
 ) -> Result<Vec<[f32; 4]>, String> {
     let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
     let r = radius as usize;
-    let premultiplied = |i: usize, c: usize| {
-        let p = read(i);
-        if c == 3 {
-            f64::from(p[3])
-        } else {
-            f64::from(p[c]) * f64::from(p[3])
-        }
-    };
-    let count = ((2 * r + 1) * (2 * r + 1)) as f64;
-    // Below half a 16-bit code the mean alpha quantizes to transparent at
-    // either depth, and that is also where the sliding sums' rounding drift
-    // can be the size of the signal: dividing drift by drift would invent a
-    // colour for a pixel nobody can see, so it is stored as transparent black.
-    // `floor` is that half code (`SampleRange::alpha_floor`); a float layer
-    // passes its own 2^-24, which is still far above the drift.
-    // One binary64 sum lives at a time: alpha first, straight into the
-    // output, then each colour channel written where the stored alpha is not
-    // 0.0. That test is the floor test, because a mean at or above the floor
-    // rounds to a positive f32, so the output is bit-identical to holding all
-    // four sums at once.
-    let alpha = box_sum(|i| premultiplied(i, 3), w, h, r, job)?;
-    job.report(1.0 / 5.0, 6)?;
-    let mut out = reserved_vec(w * h)?;
-    for (i, a) in alpha.iter().enumerate() {
-        job.every(i)?;
-        let mean = a / count;
-        out.push(if mean < floor {
-            [0.0; 4]
-        } else {
-            [0.0, 0.0, 0.0, mean as f32]
-        });
-    }
-    drop(alpha);
-    for c in 0..3 {
-        let sum = box_sum(|i| premultiplied(i, c), w, h, r, job)?;
-        for (i, (pixel, s)) in out.iter_mut().zip(&sum).enumerate() {
-            job.every(i)?;
-            if pixel[3] != 0.0 {
-                pixel[c] = (s / count) as f32;
-            }
-        }
-        job.report((c + 2) as f64 / 5.0, 6)?;
-    }
+    // One binary64 sum lives at a time, beside the plane.
+    let mut ring = zeros(BoxRows::ring_len(w, h, r), 0.0)?;
+    let mut column = zeros(w, 0.0)?;
+    let mut sum = zeros(w * h, 0.0)?;
+    let mut out = zeros(w * h, [0.0; 4])?;
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::box_plane(
+        w,
+        h,
+        r,
+        floor,
+        &mut ring,
+        &mut column,
+        &mut sum,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(out)
-}
-
-/// One positional standard-normal draw (Box–Muller). `u1` is in (0, 1] so the
-/// logarithm is finite; 53 bits is the binary64 mantissa.
-fn normal_at(seed: u64, x: usize, y: usize) -> f64 {
-    let mut rng = SplitMix64::at(seed, x as u64, y as u64, 0);
-    let scale = (1_u64 << 53) as f64;
-    let u1 = ((rng.next_u64() >> 11) + 1) as f64 / scale;
-    let u2 = (rng.next_u64() >> 11) as f64 / scale;
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
 }
 
 fn grain_plane(
@@ -686,51 +657,20 @@ fn grain_plane(
 ) -> Result<Vec<[f32; 4]>, String> {
     let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
     let n = w * h;
-    let taps = gaussian_taps(size)?;
-    let half = (taps.len() / 2) as i64;
-    let mut noise: Vec<f32> = reserved_vec(n)?;
-    for i in 0..n {
-        job.every(i)?;
-        noise.push(normal_at(seed, i % w, i / w) as f32);
-    }
-    job.report(0.3, 6)?;
-    let mut horizontal: Vec<f32> = reserved_vec(n)?;
-    for y in 0..h {
-        job.check()?;
-        for x in 0..w {
-            let mut acc = 0.0_f64;
-            for (j, weight) in taps.iter().enumerate() {
-                let sx = (x as i64 + j as i64 - half).clamp(0, w as i64 - 1) as usize;
-                acc += weight * f64::from(noise[y * w + sx]);
-            }
-            horizontal.push(acc as f32);
-        }
-    }
-    job.report(0.6, 6)?;
-    // A separable blur of unit white noise has variance (Σk²)², so dividing by
-    // Σk² restores unit variance. The rough field is the white noise itself,
-    // whose covariance with the blurred field is k[mid]²/Σk²; the mix is
-    // renormalized by that, so every roughness has the same RMS and Amount
-    // means one thing.
-    let energy: f64 = taps.iter().map(|k| k * k).sum();
-    let rough = roughness / 100.0;
-    let smooth = 1.0 - rough;
-    let mid = taps[half as usize];
-    let norm = (smooth * smooth + rough * rough + 2.0 * rough * smooth * mid * mid / energy).sqrt();
-    let mut out = reserved_vec(n)?;
-    for y in 0..h {
-        job.check()?;
-        for x in 0..w {
-            let mut acc = 0.0_f64;
-            for (j, weight) in taps.iter().enumerate() {
-                let sy = (y as i64 + j as i64 - half).clamp(0, h as i64 - 1) as usize;
-                acc += weight * f64::from(horizontal[sy * w + x]);
-            }
-            let s = acc / energy;
-            let z = f64::from(noise[y * w + x]);
-            out.push([((smooth * s + rough * z) / norm) as f32, 0.0, 0.0, 0.0]);
-        }
-    }
+    let mut noise: Vec<f32> = zeros(n, 0.0)?;
+    let mut horizontal: Vec<f32> = zeros(n, 0.0)?;
+    let mut out = zeros(n, [0.0; 4])?;
+    blood::finished(blood::grain_plane(
+        w,
+        h,
+        size,
+        roughness,
+        seed,
+        &mut noise,
+        &mut horizontal,
+        &mut out,
+        blood::host(&job),
+    ))?;
     Ok(out)
 }
 
@@ -973,13 +913,8 @@ pub(crate) fn filter_op_in(
                 return Ok(None);
             };
             // Quantized as the spatial arms below are; there is no combine.
-            let mut out: Vec<u8> = reserved_vec(raw.len() * 4)?;
-            for sample in &plane {
-                if sample.iter().any(|v| !v.is_finite()) {
-                    return Err("filter produced an invalid component".into());
-                }
-                out.extend_from_slice(&sample.map(|v| u8::quantize(v * 255.0)));
-            }
+            let mut out: Vec<u8> = zeros(raw.len() * 4, 0)?;
+            valid(blood::stored_bytes(&plane, &mut out))?;
             return RgbaImage::from_raw(dimensions.0, dimensions.1, out)
                 .map(Some)
                 .ok_or_else(|| "invalid filtered image dimensions".into());
@@ -1005,14 +940,13 @@ pub(crate) fn spatial_bytes(
     let raw = img.as_raw().as_chunks::<4>().0;
     let unit = |p: &[u8; 4]| p.map(|v| f32::from(v) / 255.0);
     let plane = kernel.plane(|i| unit(&raw[i]), dimensions, cap, job)?;
-    let mut out: Vec<u8> = reserved_vec(raw.len() * 4)?;
-    for (pixel, sample) in raw.iter().zip(&plane) {
-        let value = kernel.combine(unit(pixel), *sample);
-        if value.iter().any(|v| !v.is_finite()) {
-            return Err("filter produced an invalid component".into());
-        }
-        out.extend_from_slice(&value.map(|v| u8::quantize(v * 255.0)));
-    }
+    let mut out: Vec<u8> = zeros(raw.len() * 4, 0)?;
+    valid(blood::spatial_bytes(
+        &[kernel.step()],
+        img,
+        &plane,
+        &mut out,
+    ))?;
     RgbaImage::from_raw(dimensions.0, dimensions.1, out)
         .ok_or_else(|| "invalid filtered image dimensions".into())
 }

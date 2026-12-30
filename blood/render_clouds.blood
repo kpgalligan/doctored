@@ -1,0 +1,116 @@
+// Clouds and Difference Clouds, ported from `core/src/render_clouds.rs`, whose module doc has the octaves,
+// the gain and the mix. Its plan is there.
+namespace doctored.render_clouds
+
+/// Eight octaves take the finest lattice to a two-pixel period, below which
+/// value noise only adds aliasing.
+const CLOUD_OCTAVES: u32 = 8
+/// The coarsest lattice period in pixels: about the size of the largest
+/// cloud forms, independent of the image size.
+const CLOUD_BASE_PERIOD: f64 = 256.0
+/// The stretch about ½: the 0.5^o-weighted mean of eight independent uniform
+/// octaves has a standard deviation of about 0.17, so ×2 spreads the bulk of
+/// it over most of [0, 1] with only a little clipped at each end.
+const CLOUD_GAIN: f64 = 2.0
+/// High contrast doubles the stretch, which clips the outer tails to pure
+/// foreground and background.
+const CLOUD_HIGH_CONTRAST_GAIN: f64 = 4.0
+
+/// The lattice value at `(ix, iy)` of octave `o`, uniform in [0, 1).
+fn lattice(seed: u64, ix: u64, iy: u64, octave: u32) -> f64 {
+    let rng = doctored.rng.SplitMix64.at(seed, ix, iy, octave.to_u64())
+    rng.next_unit_f64()
+}
+
+/// Smoothstep: zero slope at both lattice points, so the octave has no creases.
+fn smooth(t: f64) -> f64 { t * t * (3.0 - 2.0 * t) }
+
+/// The cloud value in [0, 1] at plane pixel `(x, y)`.
+pub fn cloud_value(seed: u64, x: u32, y: u32, high_contrast: bool) -> f64 {
+    let sum: f64 = 0.0
+    let weights: f64 = 0.0
+    let weight: f64 = 1.0
+    for octave in 0..CLOUD_OCTAVES {
+        let period = CLOUD_BASE_PERIOD / (1u32 << octave).to_f64()
+        let u = (x.to_f64() + 0.5) / period
+        let v = (y.to_f64() + 0.5) / period
+        let fu = u.floor()
+        let fv = v.floor()
+        let ix = fu.to_u64()
+        let iy = fv.to_u64()
+        let sx = smooth(u - fu)
+        let sy = smooth(v - fv)
+        let left = lattice(seed, ix, iy, octave)
+        let top = left + sx * (lattice(seed, ix + 1, iy, octave) - left)
+        let under = lattice(seed, ix, iy + 1, octave)
+        let bottom = under + sx * (lattice(seed, ix + 1, iy + 1, octave) - under)
+        sum += weight * (top + sy * (bottom - top))
+        weights += weight
+        weight *= 0.5
+    }
+    let gain = if high_contrast { CLOUD_HIGH_CONTRAST_GAIN } else { CLOUD_GAIN }
+    std.f64.clamp(0.5 + gain * (sum / weights - 0.5), 0.0, 1.0)
+}
+
+/// The plane: `[t, 0, 0, 0]` per pixel, `t` the cloud value.
+pub fn clouds_plane(
+    w: u32,
+    h: u32,
+    seed: u64,
+    high_contrast: bool,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let t = cloud_value(seed, x, y, high_contrast).to_f32()
+            out[y.to_u64() * w.to_u64() + x.to_u64()] = [t, 0.0, 0.0, 0.0]
+        }
+        if y % 64 == 63 { job.report((y + 1).to_f64() / h.to_f64(), 6)? }
+    }
+}
+
+/// One output pixel from its straight source and cloud value `t`; the colours are bytes.
+pub fn clouds_combine(
+    source: [f32; 4],
+    t: f32,
+    foreground: [f32; 3],
+    background: [f32; 3],
+    difference: bool,
+) -> [f32; 4] {
+    if difference && source[3] <= 0.0 { return source }
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    for c in 0..3 {
+        out[c] = (foreground[c] + (background[c] - foreground[c]) * t) / 255.0
+        if difference { out[c] = (source[c] - out[c]).abs() }
+    }
+    if difference { out[3] = source[3] }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/render_clouds.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_clouds_plane")
+pub fn export_plane(
+    w: u32,
+    h: u32,
+    seed: u64,
+    high_contrast: bool,
+    mut out: [[f32; 4]],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        clouds_plane(w, h, seed, high_contrast, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The value before the plane rounds it, for the test that holds it to the Rust it replaced.
+@export("drb_cloud_value")
+pub fn export_value(seed: u64, x: u32, y: u32, high_contrast: bool, mut out: f64) -> i32 {
+    out = cloud_value(seed, x, y, high_contrast)
+    1
+}

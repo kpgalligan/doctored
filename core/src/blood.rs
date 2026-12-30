@@ -26,13 +26,16 @@ use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
+use crate::depth_blur;
 use crate::doc_transform::SourceMap;
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
 use crate::job_control::JobContext;
 use crate::lens_db::Met;
 use crate::lens_interp::Between;
 use crate::lens_model::ProfileRecord;
+use crate::liquify;
 use crate::local_detail;
+use crate::ops_spatial;
 use crate::pattern_tile::Placed;
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 use crate::raw_local_range::{ColorRecord, LuminanceRecord};
@@ -640,10 +643,11 @@ exports! {
         val threshold: f64, val alpha_floor: f64, edit spans: u32, edit ring: [f64; 5],
         edit out: [f32; 4], slice contexts: u64, val job: u64);
     fn radial_work = drb_radial_work(
-        slice ask: u32, val per_sample: u64, val most: u64, out out: u64);
+        slice ask: u32, slice frame: ops_spatial::Frame, val per_sample: u64, val most: u64,
+        out out: u64);
     fn radial_plane = drb_radial_plane(
-        val w: usize, val h: usize, slice ask: u32, slice center: f64, slice range: RangeRecord,
-        edit out: [f32; 4], val context: u64, val job: u64);
+        val w: usize, val h: usize, slice ask: u32, slice center: f64,
+        slice frame: ops_spatial::Frame, slice range: RangeRecord, edit out: [f32; 4], val context: u64, val job: u64);
     fn sample_corners = drb_sample_corners(
         val w: usize, val h: usize, val qx: f64, val qy: f64, val interpolate: bool,
         edit at: usize, edit weight: f64);
@@ -653,7 +657,7 @@ exports! {
         edit out: [f32; 4], val context: u64, val job: u64);
     fn offset_plane = drb_offset_plane(
         val w: usize, val h: usize, slice offsets: i64, val edge: i32, val fill: f32,
-        slice frame: u32, edit out: [f32; 4], val context: u64, val job: u64);
+        slice frame: ops_spatial::Frame, edit out: [f32; 4], val context: u64, val job: u64);
 
     // `blood/plane_scale_offset.blood` (a status past 2 is a refusal), `blood/plane_swatch.blood`,
     // `blood/layer_detail.blood` and `blood/thumbnail_reduce.blood`.
@@ -788,6 +792,163 @@ exports! {
         slice lenses: Met, slice focal: f64, slice crop: f64, edit order: usize, out count: usize);
     fn lens_off_frame = drb_lens_off_frame(slice plane: f64, slice frame: f64, out out: bool);
 
+    // `blood/ops.blood`, `blood/ops_filters.blood` and `blood/ops_photographic.blood`. `px` is the output,
+    // a copy of the input. A status of 3 is an invalid component.
+    fn ops_adjust = drb_ops_adjust(
+        edit px: u8, val brightness: f32, val contrast: f32, val saturation: f32);
+    fn ops_grayscale = drb_ops_grayscale(edit px: u8);
+    fn ops_invert = drb_ops_invert(edit px: u8);
+    fn ops_sepia = drb_ops_sepia(edit px: u8);
+    fn ops_apply_mask = drb_ops_apply_mask(edit px: u8, slice mask: u8);
+    fn ops_sharpen = drb_ops_sharpen(edit px: u8, slice blurred: u8);
+    fn hue_rotate_matrix = drb_hue_rotate_matrix(val degrees: f32, edit out: [f32; 3]);
+    fn hue_rotate = drb_hue_rotate(edit px: u8, val degrees: f32);
+    fn levels_channels = drb_levels_channels(edit px: u8, slice stages: LevelsStage);
+    fn threshold_bytes = drb_threshold_bytes(edit px: u8, val level: f32);
+    fn posterize_bytes = drb_posterize_bytes(edit px: u8, val levels: u32);
+    fn pixelate_bytes = drb_pixelate_bytes(
+        slice px: u8, val w: usize, val h: usize, val block: usize, edit out: u8);
+    fn noise_bytes = drb_noise_bytes(edit px: u8, val amount: f32, val seed: u64);
+    fn noise_deltas = drb_noise_deltas(out state: u64, val amount: f32, edit out: f32);
+    fn noise_relative = drb_noise_relative(out state: u64, val amount: f32, edit rgb: f32);
+    fn relief_bytes = drb_relief_bytes(
+        slice px: u8, val w: usize, val h: usize, val emboss: bool, edit out: u8);
+    fn sobel_gradient = drb_sobel_gradient(slice at: f32, edit out: f32);
+    fn relief_plane = drb_relief_plane(
+        val w: usize, val h: usize, val emboss: bool, slice range: RangeRecord,
+        edit out: [f32; 4], val context: u64, val job: u64);
+    fn pixelate_mean = drb_pixelate_mean(slice sums: u64, val count: u64, edit out: f64);
+    fn pixelate_plane = drb_pixelate_plane(
+        val w: usize, val h: usize, val block: usize, edit out: [f32; 4], val context: u64,
+        val job: u64);
+    fn photo_combined = drb_photo_combined(
+        val kind: i32, val a: f64, val b: f64, slice source: u8, slice plane: [f32; 4],
+        edit out: u8);
+    fn unit_samples_u8 = drb_unit_samples_u8(slice samples: u8, edit out: [f32; 4]);
+    fn unit_samples_u16 = drb_unit_samples_u16(slice samples: u16, edit out: [f32; 4]);
+    fn photo_combined_straight_u8 = drb_photo_combined_straight_u8(
+        val kind: i32, val a: f64, val b: f64, slice straight: [f32; 4], slice plane: [f32; 4],
+        edit out: u8);
+    fn photo_combined_straight_u16 = drb_photo_combined_straight_u16(
+        val kind: i32, val a: f64, val b: f64, slice straight: [f32; 4], slice plane: [f32; 4],
+        edit out: u16);
+    fn stored_bytes = drb_stored_bytes(slice plane: [f32; 4], edit out: u8);
+
+    // `blood/ops_spatial.blood` and `blood/render_clouds.blood`. A status of 3 is an invalid component.
+    fn coverage_frame = drb_coverage_frame(
+        val w: u32, val h: u32, val context: u64, out out: ops_spatial::Frame, out found: bool);
+    fn frame_or_plane = drb_frame_or_plane(
+        slice frame: ops_spatial::Frame, val w: u32, val h: u32, out out: ops_spatial::Frame,
+        out found: bool);
+    fn spatial_combined = drb_spatial_combined(
+        slice how: ops_spatial::CombineRecord, slice range: RangeRecord, slice plane: [f32; 4],
+        edit pixels: [f32; 4]);
+    fn spatial_bytes = drb_spatial_bytes(
+        slice how: ops_spatial::CombineRecord, slice source: u8, slice plane: [f32; 4],
+        edit out: u8);
+    fn tilt_shift_plane = drb_tilt_shift_plane(
+        val w: usize, val h: usize, val reach: usize, slice tilt: ops_spatial::TiltShift,
+        val alpha_floor: f64, edit spans: u32, edit ring: [f64; 5], edit out: [f32; 4],
+        val context: u64, val job: u64);
+    fn box_plane = drb_box_plane(
+        val w: usize, val h: usize, val radius: usize, val floor: f64, edit ring: f64,
+        edit column: f64, edit sum: f64, edit out: [f32; 4], val context: u64, val job: u64);
+    fn grain_plane = drb_grain_plane(
+        val w: usize, val h: usize, val size: f64, val roughness: f64, val seed: u64,
+        edit noise: f32, edit horizontal: f32, edit out: [f32; 4], val job: u64);
+    fn spatial_numbers = drb_spatial_numbers(
+        val seed: u64, slice at: usize, slice tilt: ops_spatial::TiltShift, slice size: usize,
+        val grain: f32, slice lumas: f64, slice mix: f64, edit out: f64);
+    fn clouds_plane = drb_clouds_plane(
+        val w: u32, val h: u32, val seed: u64, val high_contrast: bool, edit out: [f32; 4],
+        val job: u64);
+    fn cloud_value = drb_cloud_value(
+        val seed: u64, val x: u32, val y: u32, val high_contrast: bool, out out: f64);
+
+    // `blood/reference_point.blood`, `blood/style_composite.blood`, `blood/doc_select.blood` and
+    // `blood/edge_refine.blood` (3 is an area value that is none of the three; no area is empty).
+    fn rotate_canvas_map = drb_rotate_canvas_map(
+        slice matrix: f64, val w: u32, val h: u32, edit out: f64);
+    fn reference_mapped = drb_reference_mapped(
+        slice point: i32, slice matrix: f64, edit out: i32, out found: bool);
+    fn reference_mapped_anchor = drb_reference_mapped_anchor(
+        slice anchor: i32, slice matrix: f64, slice offsets: i32, edit out: i32, out found: bool);
+    fn reference_turn = drb_reference_turn(slice matrix: f64, out out: u32, out found: bool);
+    fn mix_premultiplied = drb_mix_premultiplied(
+        slice backdrop: f32, slice packaged: f32, val t: f32, val clamped: bool, edit out: f32);
+    fn signed_distance = drb_signed_distance(
+        val w: usize, val h: usize, edit out: f32, val context: u64, val job: u64);
+    fn area_includes = drb_area_includes(slice area: u8, out out: bool);
+    fn edge_refine = drb_edge_refine(
+        slice coverage: f32, slice area: u8, val w: usize, val h: usize, val radius: f32,
+        val smart: bool, edit out: f32, val context: u64, val job: u64);
+
+    // `blood/liquify.blood`. `plane` is the field's plane, `sizes` a picture's and then a rectangle of it.
+    fn liquify_grid = drb_liquify_grid(val w: u32, val h: u32, out out: liquify::Grid);
+    fn liquify_work = drb_liquify_work(
+        slice grid: liquify::Grid, slice stroke: liquify::StrokeRecord, slice points: [f64; 2],
+        out work: u64, out area: usize);
+    fn liquify_apply = drb_liquify_apply(
+        slice grid: liquify::Grid, slice stroke: liquify::StrokeRecord, slice points: [f64; 2],
+        edit displacement: [f32; 2], edit freeze: f32, edit scratch: [f32; 2], out polled: u64,
+        slice progress: u64, val job: u64);
+    fn liquify_is_identity = drb_liquify_is_identity(slice displacement: [f32; 2], out out: bool);
+    fn liquify_render = drb_liquify_render(
+        slice grid: liquify::Grid, slice plane: u32, slice displacement: [f32; 2],
+        slice sizes: u32, slice range: RangeRecord, edit out: [f32; 4], slice contexts: u64,
+        val job: u64);
+    fn liquify_band_len = drb_liquify_band_len(val width: u32, val rows: u32, out out: usize);
+    fn liquify_render_bytes = drb_liquify_render_bytes(
+        slice grid: liquify::Grid, slice plane: u32, slice displacement: [f32; 2],
+        slice image: u8, slice sizes: u32, edit band: [f32; 4], edit out: u8);
+    fn liquify_freeze = drb_liquify_freeze(
+        slice grid: liquify::Grid, slice plane: u32, slice freeze: f32, val w: u32, val h: u32,
+        edit out: u8);
+    fn liquify_numbers = drb_liquify_numbers(
+        slice grid: liquify::Grid, slice stroke: liquify::StrokeRecord,
+        slice displacement: [f32; 2], slice freeze: f32, slice dab: f64, slice node: usize,
+        slice point: f64, edit out: f64);
+
+    // `blood/depth_blur.blood`. A subject that is not there is empty; `contexts` are the hosts of the
+    // plane's pixels and of its display encoding, 0 for none.
+    fn depth_normalize = drb_depth_normalize(edit raw: f32);
+    fn depth_max_radius = drb_depth_max_radius(val w: u32, val h: u32, out out: u32);
+    fn depth_field_size = drb_depth_field_size(
+        val fw: usize, val fh: usize, out k: usize, out w: usize, out h: usize);
+    fn depth_subject_median = drb_depth_subject_median(
+        slice nearness: f32, slice subject: u8, edit weighted: [f64; 2], out out: f64,
+        out found: bool);
+    fn depth_at = drb_depth_at(
+        slice nearness: f32, slice subject: u8, val w: usize, val h: usize, val u: f64,
+        val v: f64, edit out: f64);
+    fn depth_reduced_guide = drb_depth_reduced_guide(
+        val plane_width: usize, slice frame: usize, val c: usize, val k: u32, edit channel: u8,
+        edit small: u8, slice contexts: u64, val job: u64);
+    fn depth_resampled = drb_depth_resampled(
+        slice nearness: f32, slice subject: u8, slice sizes: usize, val of_subject: bool,
+        edit out: f32, val job: u64);
+    fn depth_refined = drb_depth_refined(
+        val plane_width: usize, slice frame: usize, slice sizes: usize, slice reduced: u8,
+        slice area: u8, slice coarse: f32, edit out: f32, slice contexts: u64, val job: u64);
+    fn depth_map = drb_depth_map(
+        slice scene: depth_blur::Scene, slice nearness: f32, edit out: [f32; 4],
+        slice contexts: u64, val job: u64);
+    fn depth_disc = drb_depth_disc(
+        slice scene: depth_blur::Scene, slice nearness: f32, slice subject: f32,
+        val alpha_floor: f64, edit spans: u32, edit ring: [f64; 5], edit out: [f32; 4],
+        val context: u64, val job: u64);
+    fn depth_blurred = drb_depth_blurred(
+        slice scene: depth_blur::Scene, slice nearness: f32, slice subject: f32,
+        slice range: RangeRecord, edit plane: [f32; 4], val context: u64, val job: u64);
+    fn depth_own = drb_depth_own(
+        val w: usize, edit out: [f32; 4], val context: u64, val job: u64);
+    fn depth_toned = drb_depth_toned(
+        slice scene: depth_blur::Scene, slice nearness: f32, val haze: f64, slice front: Stages,
+        edit out: [f32; 4], val back: u64, val job: u64);
+    fn depth_numbers = drb_depth_numbers(
+        slice scene: depth_blur::Scene, slice nearness: f32, slice subject: f32, val x: usize,
+        val y: usize, edit out: f64, out found: bool);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -880,6 +1041,10 @@ pub mod probe_sampling;
 #[doc(hidden)]
 #[path = "blood_probe_detail.rs"]
 pub mod probe_detail;
+
+#[doc(hidden)]
+#[path = "blood_probe_ops.rs"]
+pub mod probe_ops;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
@@ -1329,6 +1494,7 @@ pub mod probe {
     }
 
     pub use super::probe_detail as detail;
+    pub use super::probe_ops as ops;
     pub use super::probe_sampling as sampling;
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.

@@ -36,6 +36,11 @@ impl SplitMix64 {
         SplitMix64(seed)
     }
 
+    /// Where the stream stands, for a Blood kernel that goes on drawing from it.
+    pub(crate) fn state(&mut self) -> &mut u64 {
+        &mut self.0
+    }
+
     /// A stream addressed by `seed` and up to three coordinates.
     pub fn at(seed: u64, a: u64, b: u64, c: u64) -> Self {
         let mut state = 0;

@@ -9,6 +9,13 @@ pub struct SinCos {
     pub cos: f64
 }
 
+/// What `sin_cosf` answers.
+@repr(C) @derive(Copy)
+pub struct SinCosF {
+    pub sin: f32
+    pub cos: f32
+}
+
 pub extern service Libm {
     fn powf(x: f32, y: f32) -> f32 = "powf";
     /// Not for a constant base of 2: rustc turns `2f64.powf(y)` into `exp2(y)`, so a port of it
@@ -30,5 +37,8 @@ pub extern service Libm {
     /// Rust's `sin_cos`, and its `sin` beside a `cos` of the same value: rustc joins the two into
     /// this call, whose sine is not always `sin`'s to the last bit (33,513 of 20 million).
     fn sin_cos(x: f64) -> SinCos = "__sincos_stret";
+    /// `sin_cos` in f32.
+    fn sin_cosf(x: f32) -> SinCosF = "__sincosf_stret";
+    fn cos(x: f64) -> f64 = "cos";
     fn atan2(y: f64, x: f64) -> f64 = "atan2";
 }

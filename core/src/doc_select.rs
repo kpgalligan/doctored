@@ -11,6 +11,8 @@
 //! coverage at anti-aliased edges).
 
 use crate::blend::{blend_kind, composite_source_frozen, source_over_rgba8, BlendMode};
+use crate::blood;
+use crate::blood_host::{Hosted, Values};
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
 use crate::layer_rect::{coverage_rect, nonzero_rect, rect_image};
@@ -650,123 +652,24 @@ pub(crate) fn signed_distance_field_with_context(
 }
 
 // The scalar depth only chooses membership; both byte and native coverage
-// use this one Euclidean contour definition and distance-transform walk.
+// use this one Euclidean contour definition and distance-transform walk
+// (`blood/doc_select.blood`).
 pub(crate) fn signed_distance_from_membership(
     w: usize,
     h: usize,
     inside: impl Fn(usize) -> bool,
     control: crate::job_control::JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    control.check()?;
-    let len = w * h;
-    let mut to_outside = vec![0f32; len];
-    let mut to_inside = vec![0f32; len];
-    for i in 0..len {
-        control.every(i)?;
-        if inside(i) {
-            to_outside[i] = f32::INFINITY;
-        } else {
-            to_inside[i] = f32::INFINITY;
+    let mut out = vec![0f32; w * h];
+    let member = |start: usize, row: &mut [f64]| {
+        for (i, value) in (start..).zip(row) {
+            *value = f64::from(u8::from(inside(i)));
         }
-    }
-    edt_squared(&mut to_outside, w, h, control)?;
-    edt_squared(&mut to_inside, w, h, control)?;
-    for i in 0..len {
-        control.every(i)?;
-        to_outside[i] = if inside(i) {
-            to_outside[i].sqrt() - 0.5
-        } else {
-            0.5 - to_inside[i].sqrt()
-        };
-    }
-    Ok(to_outside)
-}
-
-/// Exact squared Euclidean distance transform, columns then rows through
-/// the 1-D lower-envelope pass (Felzenszwalb–Huttenlocher). On input,
-/// `grid` holds 0 at site pixels and `+inf` elsewhere; on output, each
-/// cell is the squared distance to its nearest site (`+inf` when the grid
-/// has no sites at all).
-fn edt_squared(
-    grid: &mut [f32],
-    w: usize,
-    h: usize,
-    control: crate::job_control::JobContext<'_>,
-) -> Result<(), String> {
-    let n = w.max(h);
-    let mut f = vec![0f32; n];
-    let mut d = vec![0f32; n];
-    let mut v = vec![0usize; n];
-    let mut z = vec![0f64; n + 1];
-    for x in 0..w {
-        control.check()?;
-        for y in 0..h {
-            f[y] = grid[y * w + x];
-        }
-        edt_1d(&f[..h], &mut d[..h], &mut v, &mut z);
-        for y in 0..h {
-            grid[y * w + x] = d[y];
-        }
-    }
-    for y in 0..h {
-        control.check()?;
-        f[..w].copy_from_slice(&grid[y * w..(y + 1) * w]);
-        edt_1d(&f[..w], &mut d[..w], &mut v, &mut z);
-        grid[y * w..(y + 1) * w].copy_from_slice(&d[..w]);
-    }
-    Ok(())
-}
-
-/// One 1-D pass of the Felzenszwalb–Huttenlocher transform:
-/// `d[q] = min_p (q - p)^2 + f[p]`. `+inf` entries in `f` never seed a
-/// parabola (a line with no finite entry comes back all `+inf`), which is
-/// what makes a site-free grid legal. `v` and `z` are scratch for the
-/// lower envelope: parabola vertices and the boundaries between them.
-fn edt_1d(f: &[f32], d: &mut [f32], v: &mut [usize], z: &mut [f64]) {
-    let n = f.len();
-    let mut k = 0usize;
-    let mut seeded = false;
-    for q in 0..n {
-        if f[q] == f32::INFINITY {
-            continue;
-        }
-        if !seeded {
-            seeded = true;
-            v[0] = q;
-            z[0] = f64::NEG_INFINITY;
-            z[1] = f64::INFINITY;
-            continue;
-        }
-        // Intersection of q's parabola with the rightmost one kept; pop
-        // envelopes it fully covers. `s` is finite (finite f, q > p), so
-        // the loop stops at z[0] = -inf at the latest and k never wraps.
-        let mut s;
-        loop {
-            let p = v[k];
-            s = ((f64::from(f[q]) + (q * q) as f64) - (f64::from(f[p]) + (p * p) as f64))
-                / ((2 * q) as f64 - (2 * p) as f64);
-            if s > z[k] {
-                break;
-            }
-            k -= 1;
-        }
-        k += 1;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = f64::INFINITY;
-    }
-    if !seeded {
-        d[..n].fill(f32::INFINITY);
-        return;
-    }
-    let mut k = 0usize;
-    for (q, dq) in d.iter_mut().enumerate().take(n) {
-        while z[k + 1] < q as f64 {
-            k += 1;
-        }
-        let p = v[k];
-        *dq = (q as f32 - p as f32).powi(2) + f[p];
-    }
+    };
+    let host = Hosted::<Values>::new(&member);
+    let answer = blood::signed_distance(w, h, &mut out, host.context(), blood::host(&control));
+    host.settle(answer)?;
+    Ok(out)
 }
 
 /// Coverage of the layer pixel (px_x, px_y) under the optional canvas

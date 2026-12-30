@@ -1,0 +1,150 @@
+// The signed distance to a selection's contour, ported from `core/src/doc_select.rs`, whose section comment has
+// the contour it measures to. The scalar depth only chooses membership; both byte and native coverage
+// use this one Euclidean contour definition and distance-transform walk. The rest of that module is Rust
+// still.
+namespace doctored.doc_select
+
+/// The signed Euclidean distance from every pixel center to the contour of the pixels `inside` finds
+/// (a row's, `inside(start, mut out)`): positive inside, negative outside, `+inf`/`-inf` when there are
+/// no outside (resp. inside) pixels at all.
+pub fn signed_distance(
+    w: u64,
+    h: u64,
+    mut to_outside: [f32],
+    job: doctored.job.JobContext,
+    inside: (u64, mut [bool]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    job.check()?
+    let to_inside: Vec<f32> = Vec.filled(w * h, 0.0)
+    let member: Vec<bool> = Vec.filled(w, false)
+    for y in 0..h {
+        inside(y * w, mut member)?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            to_outside[i] = if member[x] { std.f32.INFINITY } else { 0.0 }
+            to_inside[i] = if member[x] { 0.0 } else { std.f32.INFINITY }
+        }
+    }
+    let n = std.num.max(w, h)
+    let line = Line {
+        f: Vec.filled(n, 0.0),
+        d: Vec.filled(n, 0.0),
+        v: Vec.filled(n, 0),
+        z: Vec.filled(n + 1, 0.0),
+    }
+    edt_squared(mut to_outside, w, h, mut line, job)?
+    edt_squared(mut to_inside, w, h, mut line, job)?
+    for y in 0..h {
+        inside(y * w, mut member)?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            to_outside[i] = if member[x] {
+                to_outside[i].sqrt() - 0.5
+            } else {
+                0.5 - to_inside[i].sqrt()
+            }
+        }
+    }
+}
+
+/// One line of the transform: its values, its distances, and the lower envelope's parabola vertices and
+/// the boundaries between them.
+struct Line {
+    f: Vec<f32>
+    d: Vec<f32>
+    v: Vec<u64>
+    z: Vec<f64>
+}
+
+/// Exact squared Euclidean distance transform, columns then rows through
+/// the 1-D lower-envelope pass (Felzenszwalb–Huttenlocher). On input,
+/// `grid` holds 0 at site pixels and `+inf` elsewhere; on output, each
+/// cell is the squared distance to its nearest site (`+inf` when the grid
+/// has no sites at all).
+fn edt_squared(
+    mut grid: [f32],
+    w: u64,
+    h: u64,
+    mut line: Line,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for x in 0..w {
+        job.check()?
+        for y in 0..h { line.f[y] = grid[y * w + x] }
+        edt_1d(mut line, h)
+        for y in 0..h { grid[y * w + x] = line.d[y] }
+    }
+    for y in 0..h {
+        job.check()?
+        for x in 0..w { line.f[x] = grid[y * w + x] }
+        edt_1d(mut line, w)
+        for x in 0..w { grid[y * w + x] = line.d[x] }
+    }
+}
+
+/// One 1-D pass of the Felzenszwalb–Huttenlocher transform over a line's first `n`:
+/// `d[q] = min_p (q - p)^2 + f[p]`. `+inf` entries in `f` never seed a
+/// parabola (a line with no finite entry comes back all `+inf`), which is
+/// what makes a site-free grid legal.
+fn edt_1d(mut line: Line, n: u64) {
+    let k: u64 = 0
+    let seeded = false
+    for q in 0..n {
+        if line.f[q] == std.f32.INFINITY { continue }
+        if !seeded {
+            seeded = true
+            line.v[0] = q
+            line.z[0] = -std.f64.INFINITY
+            line.z[1] = std.f64.INFINITY
+            continue
+        }
+        // Intersection of q's parabola with the rightmost one kept; pop
+        // envelopes it fully covers. `s` is finite (finite f, q > p), so
+        // the loop stops at z[0] = -inf at the latest and k never wraps.
+        let s = meets(line.f, line.v[k], q)
+        while !(s > line.z[k]) {
+            k -= 1
+            s = meets(line.f, line.v[k], q)
+        }
+        k += 1
+        line.v[k] = q
+        line.z[k] = s
+        line.z[k + 1] = std.f64.INFINITY
+    }
+    if !seeded {
+        for q in 0..n { line.d[q] = std.f32.INFINITY }
+        return
+    }
+    k = 0
+    for q in 0..n {
+        while line.z[k + 1] < q.to_f64() { k += 1 }
+        let p = line.v[k]
+        let across = q.to_f32() - p.to_f32()
+        line.d[q] = across * across + line.f[p]
+    }
+}
+
+/// Where the parabolas of `p` and `q` meet.
+fn meets(f: [f32], p: u64, q: u64) -> f64 {
+    ((f[q].to_f64() + (q * q).to_f64()) - (f[p].to_f64() + (p * p).to_f64()))
+        / ((2 * q).to_f64() - (2 * p).to_f64())
+}
+
+/// For `core/src/doc_select.rs`. `context` answers a row's membership, not 0 inside. Answers 1, or 2 when
+/// cancelled; a trap answers 0.
+@export("drb_signed_distance")
+pub fn export_signed_distance(w: u64, h: u64, mut out: [f32], context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    let host = doctored.job.JobContext { host: job }
+    let given: Vec<f64> = Vec.filled(w, 0.0)
+    try {
+        signed_distance(w, h, mut out, host, { start, mut member => {
+            doctored.source.values(context, start, mut given)?
+            for x in 0..member.len() { member[x] = given[x] != 0.0 }
+        } })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

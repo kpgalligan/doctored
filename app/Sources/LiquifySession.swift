@@ -15,7 +15,7 @@ import AppKit
 /// field they build and the preview rendered through it.
 struct LiquifySession {
     /// The longest side of the preview proxy, and of the core's field grid
-    /// (`liquify::FIELD_MAX_SIDE`).
+    /// (`FIELD_MAX_SIDE`, `blood/liquify.blood`).
     static let proxyMaxSide = 2048
 
     /// The layer being liquified, its raster's size and its canvas offset.

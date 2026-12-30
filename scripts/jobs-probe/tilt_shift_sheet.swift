@@ -260,7 +260,7 @@ private func tsOverlay(_ well: NSView, _ what: String) throws -> (mask: [Bool], 
 }
 
 /// The oracle, from the kernel's distance `|(x − cx)·sin θ + (y − cy)·cos θ| − focus·H`
-/// (`tilt_shift_radius`): in the well's points (H its height) the band's lines are
+/// (`TiltShiftRadius`): in the well's points (H its height) the band's lines are
 /// `(x − cx)·sin θ + (y − cy)·cos θ = k·H` for k = 0, ±focus, ±(focus + transition). Outside a
 /// 2 pt margin and a 10 pt disc around the cross, each line with at least 10 pt in the well has
 /// overlay pixels within 1.5 pt along at least a third of it (sampled every 0.5 pt), and no overlay

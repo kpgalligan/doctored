@@ -30,6 +30,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
   Rust side wraps its closure in `blood_host::Hosted` and settles the answer with it, so its error or
   panic comes back as it was. Rust's threads stay Rust's: a kernel takes one band or tile.
+- **A document's transfer stays in Rust** and is asked for a row or a batch at a time: `source.recolour` (`blood_host`'s
+  `Recolour`) takes straight samples through it in place, each alpha kept. What two closures of one call
+  share is a `std.cell.Cell`; a `mut` capture in both is refused.
 - **Buffers of a whole plane, a ring or a window are lent** where Rust had a message for a failed allocation;
   a kernel allocates its own rows, and what Rust took with `vec!`.
 - **A filter of several stages keeps its order in Rust**, with its plan: each stage is an export that borrows
@@ -44,6 +47,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   another back to its caller may be refused as a borrow, and is then written once for each type.
 - **A binary64 answer an f32 or a byte hides** is tested where rounding is all that is left: an opaque ramp
   through 0 (`core/tests/common/kernel_parity.rs`), or an export of the sums.
+- **A step that compares bits can turn a NaN's payload into a number** (`DisplayEncoding::decode_changed`): of two
+  NaNs in one pixel, which an operation answers is the compiler's choice, and Rust's own builds differ, so
+  such a test gives every NaN of its input one payload, and says so.
 - The port's tests from batch 3e on are mounted in `core/tests/suite_blood.rs`.
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
@@ -52,8 +58,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust
   calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`,
   `4f64.powf(y)` into `exp2(2y)`,
-  and `sin_cos`, or a `sin` beside a `cos` of the same value, into one call (`Libm.sin_cos`) whose
-  sine is not always `sin`'s.
+  and `sin_cos`, or a `sin` beside a `cos` of the same value, into one call (`Libm.sin_cos`, in f32
+  `sin_cosf`) whose sine is not always `sin`'s.
 - **A function as an argument crosses as a code** Blood looks up (`blend_exports.blood`'s `kind_from`),
   never as a pointer, so a kernel runs whole on one side. A caller's closure that reads pixels stays in
   Rust, and what it reads crosses a row at a time (`retouch_brush`). Port what a kernel calls before it.

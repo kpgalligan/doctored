@@ -1,0 +1,24 @@
+namespace doctored.reference_point
+
+test "a point follows its map, rounded away from zero, and stops at i32's ends" {
+    let scaled: [f64; 6] = [1.5583333333333333, 0.0, 0.0, 1.5875, 0.0, 0.0]
+    assert (mapped([7, 3], scaled) ?? [0, 0]) == [11, 5]
+    let half: [f64; 6] = [1.0, 0.0, 0.0, 1.0, -0.5, 0.5]
+    assert (mapped([0, 0], half) ?? [0, 0]) == [-1, 1]
+    let far: [f64; 6] = [1e9, 0.0, 0.0, -1e9, 0.0, 0.0]
+    assert (mapped([9, 9], far) ?? [0, 0]) == [2147483647, -2147483648]
+    let none: [f64; 6] = [std.f64.NAN, 0.0, 0.0, 1.0, 0.0, 0.0]
+    assert mapped([1, 1], none).is_none()
+}
+
+test "an anchor keeps its distance from the offset under a translation" {
+    let moved: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 20.0, -4.0]
+    assert (mapped_anchor([3, 5], moved, [10, 10], [30, 6]) ?? [0, 0]) == [3, 5]
+}
+
+test "a turn is read from the linear part, rounded" {
+    let right: [f64; 6] = [1e-9, 1.0, -1.0, -1e-9, 80.0, 0.0]
+    assert (turn(right) ?? 9) == 0
+    assert (turn([1.0, 0.0, 0.0, -1.0, 0.0, 50.0]) ?? 9) == 4
+    assert turn([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_none()
+}

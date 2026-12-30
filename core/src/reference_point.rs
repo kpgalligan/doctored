@@ -52,11 +52,15 @@
 //! op in Doctored therefore agree to the pixel, and a round trip through
 //! PSD is exact. Repeated resizes round once per op, as layer offsets do
 //! (`doc::scaled_offset`).
+//!
+//! The maps and the choice of a turn are Blood's (`blood/reference_point.blood`); the turned tile is made
+//! here, by the `image` crate's turns.
 
 use std::sync::Arc;
 
 use image::RgbaImage;
 
+use crate::blood;
 use crate::pattern_tile::PatternTile;
 
 /// The edit a point is carried through. Every variant is a family a take
@@ -108,11 +112,9 @@ fn rule(op: ReferenceOp) -> Option<Rule> {
 /// `doc_rotate::rotated_canvas`'s, `[a, b, c, d, tx, ty]`; the map Photoshop's
 /// fxrp follows under a filtered Rotate Canvas (module doc).
 pub(crate) fn rotate_canvas_map(matrix: [f64; 6], before: (u32, u32)) -> [f64; 6] {
-    let [a, b, c, d, tx, ty] = matrix;
-    let (w, h) = (f64::from(before.0), f64::from(before.1));
-    let fx = (a * w / 2.0 + c * h / 2.0 + tx) - (w * a.abs() + h * b.abs()) / 2.0;
-    let fy = (b * w / 2.0 + d * h / 2.0 + ty) - (w * b.abs() + h * a.abs()) / 2.0;
-    [a, b, c, d, tx + fy, ty + fx]
+    let mut out = [0.0; 6];
+    blood::rotate_canvas_map(&matrix, before.0, before.1, &mut out);
+    out
 }
 
 /// `point` after `op`, whose canvas map is `matrix` (`[a, b, c, d, tx, ty]`:
@@ -122,11 +124,9 @@ pub(crate) fn rotate_canvas_map(matrix: [f64; 6], before: (u32, u32)) -> [f64; 6
 pub(crate) fn mapped(op: ReferenceOp, point: (i32, i32), matrix: [f64; 6]) -> Option<(i32, i32)> {
     match rule(op)? {
         Rule::Point => {
-            let (x, y) = (f64::from(point.0), f64::from(point.1));
-            let mx = matrix[0] * x + matrix[2] * y + matrix[4];
-            let my = matrix[1] * x + matrix[3] * y + matrix[5];
-            (mx.is_finite() && my.is_finite())
-                .then(|| (saturated(mx.round()), saturated(my.round())))
+            let (mut out, mut found) = ([0; 2], false);
+            blood::reference_mapped(&[point.0, point.1], &matrix, &mut out, &mut found);
+            found.then_some((out[0], out[1]))
         }
     }
 }
@@ -144,15 +144,19 @@ pub(crate) fn mapped_anchor(
     before_offset: (i32, i32),
     after_offset: (i32, i32),
 ) -> Option<[i32; 2]> {
-    let followed = (
-        difference(before_offset.0, anchor[0]),
-        difference(before_offset.1, anchor[1]),
-    );
-    let moved = mapped(op, followed, matrix)?;
-    Some([
-        difference(after_offset.0, moved.0),
-        difference(after_offset.1, moved.1),
-    ])
+    match rule(op)? {
+        Rule::Point => {
+            let offsets = [
+                before_offset.0,
+                before_offset.1,
+                after_offset.0,
+                after_offset.1,
+            ];
+            let (mut out, mut found) = ([0; 2], false);
+            blood::reference_mapped_anchor(&anchor, &matrix, &offsets, &mut out, &mut found);
+            found.then_some(out)
+        }
+    }
 }
 
 /// A linked fill's tile after `op` (module doc): QuarterTurn and Flip only.
@@ -173,15 +177,16 @@ pub(crate) fn turned_tile(
     if !matches!(op, ReferenceOp::QuarterTurn | ReferenceOp::Flip) {
         return None;
     }
-    let linear = [matrix[0], matrix[1], matrix[2], matrix[3]].map(f64::round);
-    let forms: [([f64; 4], Turn); 5] = [
-        ([0.0, 1.0, -1.0, 0.0], crate::ops::rotate90),
-        ([-1.0, 0.0, 0.0, -1.0], crate::ops::rotate180),
-        ([0.0, -1.0, 1.0, 0.0], crate::ops::rotate270),
-        ([-1.0, 0.0, 0.0, 1.0], crate::ops::flip_horizontal),
-        ([1.0, 0.0, 0.0, -1.0], crate::ops::flip_vertical),
+    let turns: [Turn; 5] = [
+        crate::ops::rotate90,
+        crate::ops::rotate180,
+        crate::ops::rotate270,
+        crate::ops::flip_horizontal,
+        crate::ops::flip_vertical,
     ];
-    let (_, turn) = forms.iter().find(|(form, _)| *form == linear)?;
+    let (mut code, mut found) = (0, false);
+    blood::reference_turn(&matrix, &mut code, &mut found);
+    let turn = found.then(|| turns[code as usize])?;
     let image = RgbaImage::from_raw(tile.width, tile.height, tile.rgba.to_vec())?;
     let turned = turn(&image);
     let samples = match tile.samples.as_deref() {
@@ -209,11 +214,3 @@ pub(crate) fn turned_tile(
 
 /// One exact turn of an image (`ops`).
 type Turn = fn(&RgbaImage) -> RgbaImage;
-
-fn saturated(v: f64) -> i32 {
-    v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
-}
-
-fn difference(a: i32, b: i32) -> i32 {
-    (i64::from(a) - i64::from(b)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}

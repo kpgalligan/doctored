@@ -42,6 +42,15 @@ pub(crate) trait Unorm: Copy + Default + PartialEq {
     fn straight(acc: &[f32], out: &mut [Self]);
     /// `sampling_linear`'s finish: the colour in linear light, and the alpha as a code.
     fn straight_linear(acc: &[f32; 4], linear: &mut [f32; 3]) -> Self;
+    /// `ops_photographic`'s flat samples as normalized pixels, and its combine step back to them; the
+    /// filter kind is its code with its two numbers, the answer Blood's status.
+    fn unit_samples(samples: &[Self], out: &mut [[f32; 4]]);
+    fn combined_straight(
+        kind: (i32, f64, f64),
+        straight: &[[f32; 4]],
+        plane: &[[f32; 4]],
+        out: &mut [Self],
+    ) -> i32;
 }
 impl Unorm for u8 {
     const MAX: f32 = 255.0;
@@ -61,6 +70,17 @@ impl Unorm for u8 {
         let mut alpha = 0;
         blood::straight_linear_u8(acc, linear, &mut alpha);
         alpha
+    }
+    fn unit_samples(samples: &[Self], out: &mut [[f32; 4]]) {
+        blood::unit_samples_u8(samples, out);
+    }
+    fn combined_straight(
+        (code, a, b): (i32, f64, f64),
+        straight: &[[f32; 4]],
+        plane: &[[f32; 4]],
+        out: &mut [Self],
+    ) -> i32 {
+        blood::photo_combined_straight_u8(code, a, b, straight, plane, out)
     }
 }
 impl Unorm for u16 {
@@ -83,6 +103,17 @@ impl Unorm for u16 {
         let mut alpha = 0;
         blood::straight_linear_u16(acc, linear, &mut alpha);
         alpha
+    }
+    fn unit_samples(samples: &[Self], out: &mut [[f32; 4]]) {
+        blood::unit_samples_u16(samples, out);
+    }
+    fn combined_straight(
+        (code, a, b): (i32, f64, f64),
+        straight: &[[f32; 4]],
+        plane: &[[f32; 4]],
+        out: &mut [Self],
+    ) -> i32 {
+        blood::photo_combined_straight_u16(code, a, b, straight, plane, out)
     }
 }
 

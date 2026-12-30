@@ -48,6 +48,9 @@ pub(crate) type Runs<'a> = dyn Fn(u32, &mut [u8], &mut [u32]) -> usize + 'a;
 /// Gives each straight sample its vignette gain of the second slice's stops.
 pub(crate) type Gains<'a> = dyn Fn(&mut [[f32; 4]], &[f32]) + 'a;
 
+/// Takes straight samples through the caller's own transfer, each one's alpha kept.
+pub(crate) type Recolour<'a> = dyn Fn(&mut [[f32; 4]]) + 'a;
+
 /// The closures of a spatial walk in the precision `W` (`blood/sampling_walk.blood` says when each
 /// is asked).
 pub(crate) trait Walk<W> {
@@ -286,6 +289,15 @@ extern "C" fn drb_host_gain(
     let (rgb, stops) = unsafe { (lent_mut(rgb, len), lent(stops, count)) };
     host.call(|gain| {
         gain(rgb, stops);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_recolour(context: u64, rgba: *mut [f32; 4], len: usize) -> i32 {
+    let (host, rgba) = unsafe { (hosted::<Recolour>(context), lent_mut(rgba, len)) };
+    host.call(|recolour| {
+        recolour(rgba);
         Ok(())
     })
 }

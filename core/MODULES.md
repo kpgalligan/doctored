@@ -155,7 +155,7 @@ Detail belongs in the source file's own header comment.
 - `spot_cmyk.rs` — a spot ink's CMYK through the document profile and the on-paper composite with spot inks overprinted in ink; its plan term.
 - `spot_merge.rs` — Merge Spot Channel (flatten, bake one ink, delete) and alpha ↔ spot (plane inverted) at byte and typed depth; the typed plan.
 - `ffi_spot_merge.rs` — merge and kind change at both depths, the typed merge plan, the doc/image region overprint.
-- `reference_point.rs` (KERNEL) — the reference point and linked anchors under a canvas op or Free Transform (POINT, Rotate's `rotate_canvas_map`, the box margins swapped); turned tiles.
+- `reference_point.rs` (KERNEL) — the reference point and linked anchors under a canvas op or Free Transform (POINT, Rotate's `rotate_canvas_map`, margins swapped); turned tiles. Maps in `blood/`.
 - `doc_reference.rs` — the adapter: `follow_layer`/`follow_record` (point, anchors, `TurnedTiles`), each canvas edit's map; `turn_pattern`.
 - `ffi_layer_reference.rs` — `dr_doc_layer_reference_x`/`_y`: a byte layer's `fxrp`; `dr_turn_pattern`, a fill layer's turned tile.
 - `precision_lock.rs` — LOCKS/LINKS: `PrecisionDocumentLayer.locks` / `.link`, `lock_block`, `with_layer_locks`, `link_layers` / `unlink_layers`, `lock_refusal` / `under_locks` / `lock_sentence`.
@@ -198,7 +198,7 @@ Detail belongs in the source file's own header comment.
 - `edge_map.rs` — `DrEdgeMap`, the tracer's per-capture memo of edge samples in 16×16 tiles (`dr_edge_map_create`/`_free`); never changes a trace.
 - `selection_tools.rs` / `selection_refine.rs` / `ffi_selection_tools.rs` — profile-aware Color Range, Quick Selection's adapter, selection affine transforms, box reduce, Select and Mask's refinement.
 - `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill.
-- `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius.
+- `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
 - `selection_region.rs` / `selection_similar.rs` — `flood` behind the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar; the key form (`halved_keys`, Lab's too) and per-key trim (`TRIM_DIVISOR`).
 - `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage.
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Localized Color Clusters' weight.
@@ -302,12 +302,12 @@ Detail belongs in the source file's own header comment.
 - `doc_preservation.rs` / `ffi_preservation.rs` — whether a flat save keeps the document's editable state (`dr_doc_flat_save_losses`), in step with the native schema; pixels scanned once per raster.
 - `flat_state.rs` — the ONE inventory of editable state a flat file drops, and its loss lines in order; the byte and typed lists both fill it.
 - `precision_preservation.rs` — a typed document's flat-file losses from `flat_state` plus its pixel lines, scanned once per plane (`dr_precision_doc_flat_state_losses`).
-- `ops.rs` / `ops_filters.rs` / `ops_photographic.rs` — flat-image ops/filters (`pub(crate)`, pure, clone-then-mutate); `ops_photographic.rs`: the photographic filters over `filter_kernels.rs`.
+- `ops.rs` / `ops_filters.rs` / `ops_photographic.rs` — flat-image ops/filters (pure, clone-then-mutate), loops in `blood/`; `ops_photographic.rs`: photographic filters over `filter_kernels.rs`.
 - `ops_auto.rs` / `ops_stats.rs` — Auto Tone, Auto Contrast and Auto Color as derived Levels parameters; the histogram (Info, Levels/Curves plots) and the eyedropper's block sample.
 - `scoped_auto.rs` — Levels Auto Tone / Auto Color over a BACKDROP (the scoped-analysis `auto` field) at 8 and 16 bits; the math is `ops_auto`'s, this picks the voters.
 - `lab.rs` — the CIE L*a*b* readout: one straight RGB triple through the document's own profile against the D50 PCS white (`dr_doc_lab`); Lab's arithmetic is `blood/lab.blood`.
-- `ops_spatial.rs` / `sampling_surface.rs` — Box, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths; `filter_op`, the ONE byte filter dispatch. Surface Blur's histograms are `blood/`'s.
-- `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds and Offset, three more `SpatialKernel` arms; the first and last in `blood/`, with the one bilinear read.
+- `ops_spatial.rs` / `sampling_surface.rs` — Box, Surface Blur and Add Grain: ONE `SpatialKernel` at both depths; `filter_op`, the ONE byte filter dispatch. Planes and combine steps in `blood/`.
+- `sampling_radial.rs` / `render_clouds.rs` / `sampling_offset.rs` — Radial Blur, Clouds and Offset, three more `SpatialKernel` arms; all in `blood/`, with the one bilinear read.
 - `sampling_motion.rs` — Motion Blur: the mean of `distance + 1` bilinear samples along a line, a `SpatialKernel` arm (`blood/sampling_motion.blood`).
 - `lens_model.rs` — the radial lens model RAW and Lens Correction share, and Lensfun's models as `LensProfile` (its JSON is here); the math is `blood/lens_model.blood`.
 - `lens_db.rs` — the bundled Lensfun database (CC BY-SA 3.0, `data/lensfun/`): EXIF camera/lens matching to a profile JSON; the ranking's numbers are `blood/lens_db.blood`.
@@ -320,8 +320,8 @@ Detail belongs in the source file's own header comment.
 - `local_detail.rs` — kernel: a local's Sharpness and Noise Reduction as Reduce Noise, then Smart Sharpen or Gaussian Blur; plan, order; numbers in `blood/local_detail.blood`.
 - `sampling_develop_filter.rs` — Develop Filter: 13 Develop controls as existing ops and Presence in one order; ops, plan here; mappings, stages in `blood/sampling_develop_filter.blood`.
 - `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel (`blood/sampling_disc.blood`).
-- `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle.
-- `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain.
+- `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle; dabs and render in `blood/`.
+- `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain; its stages in `blood/`.
 - `puppet_mesh.rs` / `puppet_cholesky.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp kernels: mesh (`blood/puppet_mesh.blood`), envelope Cholesky, ARAP solve, pose map, render.
 - `doc_puppet.rs` / `precision_puppet.rs` / `selected_pixels_puppet.rs` / `ffi_puppet.rs` — Puppet Warp's byte and typed (CMYK too) layer edits, the selection float form, the FFI.
 - `perspective_plane.rs` / `perspective_mesh.rs` / `perspective_warp.rs` — Perspective Warp kernels: quads, joins, straighten, homographies; the plane mesh; the ARAP extension and map.

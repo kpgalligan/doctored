@@ -132,7 +132,7 @@ final class FilterNoteAccessory: FilterSheetAccessory {
 
 /// Tilt-Shift's band as its Blur Center well draws it: the focus line through
 /// the centre at `angle`, the two Focus edges and the two Transition edges. The
-/// kernel (`tilt_shift_radius`, `core/src/ops_spatial.rs`) reads both distances
+/// kernel (`TiltShiftRadius`, `blood/ops_spatial.blood`) reads both distances
 /// as fractions of the frame's HEIGHT at any angle.
 struct TiltShiftBand: Equatable {
     /// Degrees, 0 horizontal, positive counterclockwise.
@@ -278,7 +278,7 @@ private final class CenterWell: NSView {
 
     /// The band's five lines, each in the cross's stroke pair: the focus line and the Focus
     /// edges solid, the Transition edges dashed. The kernel's distance
-    /// `|(x − cx)·sin θ + (y − cy)·cos θ| − focus·H` (`tilt_shift_radius`) divided by H is, in
+    /// `|(x − cx)·sin θ + (y − cy)·cos θ| − focus·H` (`TiltShiftRadius`) divided by H is, in
     /// frame fractions `(u, v)` from the top left, `(u − cx)·a·sin θ + (v − cy)·cos θ = k` for
     /// k = 0, ±focus, ±(focus + transition), a the frame's aspect. In units of the height
     /// (X = u·a) each line runs from its foot `(cx·a + k·sin θ, cy + k·cos θ)` along

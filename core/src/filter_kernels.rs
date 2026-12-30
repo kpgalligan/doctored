@@ -55,7 +55,7 @@ pub(crate) enum FilterKind {
 
 impl FilterKind {
     /// Blood's code for the kind, with its two numbers.
-    fn code(self) -> (i32, f64, f64) {
+    pub(crate) fn code(self) -> (i32, f64, f64) {
         match self {
             FilterKind::GaussianBlur => (0, 0.0, 0.0),
             FilterKind::UnsharpMask { amount, threshold } => (1, amount, threshold),
@@ -115,12 +115,6 @@ impl Neighborhood {
             luminance,
         }
     }
-}
-
-/// Straight colour from a premultiplied neighborhood average. Alpha zero has
-/// no colour to recover.
-pub(crate) fn straight(value: [f32; 4]) -> [f32; 4] {
-    SampleRange::Unit.straight(value)
 }
 
 /// The sample domain a kernel finishes in: the two depths' clamps and alpha
@@ -197,7 +191,8 @@ impl SampleRange {
     }
 
     /// Straight colour from a premultiplied Gaussian-family sample. `Unit`
-    /// is [`straight`], `Extended` `sampling::straight_extended`.
+    /// divides by the alpha, and alpha zero has no colour to recover;
+    /// `Extended` is `sampling::straight_extended`.
     pub(crate) fn straight(&self, premultiplied: [f32; 4]) -> [f32; 4] {
         let mut out = [0.0; 4];
         blood::filter_straight(&self.record(), &premultiplied, &mut out);

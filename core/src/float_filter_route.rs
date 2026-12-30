@@ -43,7 +43,7 @@ use crate::float_adjust_apply::NOT_U16;
 use crate::float_filter_apply::PLAN_RANGE;
 use crate::job_control::JobContext;
 use crate::liquify::LiquifyStroke;
-use crate::ops_filters::{noise_delta, noise_relative, pixelate_plane_f32, relief_plane};
+use crate::ops_filters::{noise_relative, pixelate_plane_f32, relief_plane};
 use crate::ops_spatial::{Frame, SpatialKernel};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::BOOKKEEPING_BYTES;
@@ -424,9 +424,7 @@ impl Route {
             Self::DepthBlur(_) => plane,
             Self::Noise { amount, .. } => {
                 let mut out = source;
-                for c in out.iter_mut().take(3) {
-                    *c = noise_relative(*c, noise_delta(rng, *amount));
-                }
+                noise_relative(&mut out[..3], rng, *amount);
                 out
             }
         }

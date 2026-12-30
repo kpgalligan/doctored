@@ -1,0 +1,825 @@
+// Liquify's field, its strokes and the render through it, ported from `core/src/liquify.rs`, whose module doc
+// has the field, the dabs, each tool and what a render reads. The Rust core holds a field's nodes and lends
+// them here; the strokes' JSON, the plan and the refusals are there.
+namespace doctored.liquify
+
+/// The most nodes a field keeps along its longer side. 2048 is the workspace
+/// proxy's longest side too, so a proxy pixel never falls between two nodes of
+/// a coarser grid than it can show, and a full field is 4.2 million nodes
+/// (80 MiB at the plan's 20 bytes a node) however large the plane.
+const FIELD_MAX_SIDE: u32 = 2048
+/// Pucker's and Bloat's step per unit-weight dab, as a fraction of the node's
+/// distance from the dab centre: ten dabs at full strength move a point about
+/// two thirds of the way in, so a brush held at full Pressure acts within about
+/// three seconds at the workspace's three dwells a second without collapsing in
+/// one dab.
+const RATE: f64 = 0.1
+/// Twirl's angle per unit-weight dab, in radians (8.6°): a quarter turn takes
+/// about ten full-strength dabs, the same pace as `RATE`.
+const TWIRL_RADIANS: f64 = 0.15
+
+/// Rows of one `render_bytes` band: the float samples of a
+/// band are quantized into the output before the next is rendered, so the
+/// byte render holds 16 bytes a pixel for one band, never for the picture.
+const RENDER_BAND_ROWS: u64 = 64
+
+@derive(Copy, Eq)
+enum LiquifyTool {
+    ForwardWarp
+    Pucker
+    Bloat
+    TwirlClockwise
+    TwirlCounterclockwise
+    Reconstruct
+    Freeze
+    Thaw
+}
+
+/// The tool of `code` (`liquify::LiquifyTool`'s order); an unknown one traps.
+fn LiquifyTool.from_code(code: u32) -> LiquifyTool {
+    let tools: [LiquifyTool; 8] = [
+        .ForwardWarp,
+        .Pucker,
+        .Bloat,
+        .TwirlClockwise,
+        .TwirlCounterclockwise,
+        .Reconstruct,
+        .Freeze,
+        .Thaw,
+    ]
+    tools[code.to_u64()]
+}
+
+/// One stroke in PLANE pixels, but for its points. `size` is the brush diameter (1…5000),
+/// `strength` and `density` are 0…1, and a `continued` stroke has no dab at
+/// its point 0 (it carries on from a stroke that ended there).
+@repr(C) @derive(Copy)
+pub struct Stroke {
+    size: f64
+    strength: f64
+    density: f64
+    tool: u32
+    continued: u32
+}
+
+/// The node grid of a plane (module doc, THE FIELD).
+@repr(C) @derive(Copy)
+pub struct Grid {
+    cell: u32
+    columns: u32
+    rows: u32
+}
+
+/// A brush's radius and the step between its dabs.
+@derive(Copy)
+struct Brush {
+    radius: f64
+    step: f64
+}
+
+fn div_ceil(a: u32, b: u32) -> u32 { a / b + (if a % b == 0 { 0 } else { 1 }) }
+
+fn Grid.over(w: u32, h: u32) -> Grid {
+    let cell = std.num.max(div_ceil(std.num.max(w, h), FIELD_MAX_SIDE), 1)
+    Grid { cell, columns: div_ceil(w, cell), rows: div_ceil(h, cell) }
+}
+
+/// `(r, step)` of a brush of diameter `size` (module doc, A STROKE).
+fn Grid.brush(grid: Grid, size: f64) -> Brush {
+    let cell = grid.cell.to_f64()
+    let radius = doctored.float.max64(size / 2.0, 1.5 * cell)
+    Brush { radius, step: doctored.float.max64(cell, radius / 4.0) }
+}
+
+/// The nodes of a dab's box: `min(b,
+/// columns)·min(b, rows)`, `b = 2·⌈r / cell⌉ + 1` the most nodes a dab's
+/// disc spans along an axis.
+fn Grid.dab_area(grid: Grid, size: f64) -> u64 {
+    let span = 2 * (grid.brush(size).radius / grid.cell.to_f64()).ceil().to_u64() + 1
+    std.num.min(span, grid.columns.to_u64()) * std.num.min(span, grid.rows.to_u64())
+}
+
+/// The summed dab boxes of a stroke: its dab count times `dab_area`. Saturating.
+fn Grid.work(grid: Grid, stroke: Stroke, points: [[f64; 2]]) -> u64
+    needs { doctored.libm.Libm }
+{
+    let step = grid.brush(stroke.size).step
+    let dabs: u64 = if stroke.continued == 0 { 1 } else { 0 }
+    for i in 1..points.len() {
+        let reach = length(points[i - 1], points[i])
+        dabs = std.u64.saturating_add(dabs, segment_dabs(reach, step))
+    }
+    std.u64.saturating_mul(dabs, grid.dab_area(stroke.size))
+}
+
+fn length(from: [f64; 2], to: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.hypot(to[0] - from[0], to[1] - from[1])
+}
+
+/// The dabs of a segment of `length`: `⌈length / step⌉`, and one for a dwell.
+fn segment_dabs(reach: f64, step: f64) -> u64 {
+    if reach == 0.0 { 1 } else { std.num.max((reach / step).ceil().to_u64(), 1) }
+}
+
+/// How far a job of strokes is: the strokes' summed work, what is done before this one, and its own.
+@derive(Copy)
+struct Progress {
+    done: u64
+    work: u64
+    total: u64
+}
+
+/// One dab's place: its centre, the motion it carries and its weight.
+@derive(Copy)
+struct Dab {
+    centre: [f64; 2]
+    motion: [f64; 2]
+    weight: f64
+}
+
+/// Applies one stroke to the nodes, in place. `scratch` holds a dab's box; `polled` counts node rows
+/// across the whole job, and every 64th polls it, so a cancel waits for at most
+/// 64 rows of nodes whatever the brush size.
+fn apply(
+    grid: Grid,
+    stroke: Stroke,
+    points: [[f64; 2]],
+    mut displacement: [[f32; 2]],
+    mut freeze: [f32],
+    mut scratch: [[f32; 2]],
+    mut polled: u64,
+    progress: Progress,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let step = grid.brush(stroke.size).step
+    let segments = std.num.max(points.len(), 2) - 1
+    if stroke.continued == 0 {
+        let still = Dab { centre: points[0], motion: [0.0, 0.0], weight: 1.0 }
+        lay(grid, stroke, still, mut displacement, mut freeze, mut scratch, mut polled, job)?
+    }
+    for index in 0..points.len() - 1 {
+        let from = points[index]
+        let to = points[index + 1]
+        let reach = length(from, to)
+        if reach == 0.0 {
+            let dwell = Dab { centre: to, motion: [0.0, 0.0], weight: 1.0 }
+            lay(grid, stroke, dwell, mut displacement, mut freeze, mut scratch, mut polled, job)?
+        } else {
+            let count = segment_dabs(reach, step)
+            let k = count.to_f64()
+            for j in 1..=count {
+                let along = j.to_f64() / k
+                let dab = Dab {
+                    centre: [
+                        from[0] + (to[0] - from[0]) * along,
+                        from[1] + (to[1] - from[1]) * along,
+                    ],
+                    motion: [(to[0] - from[0]) / k, (to[1] - from[1]) / k],
+                    weight: reach / (k * step),
+                }
+                lay(grid, stroke, dab, mut displacement, mut freeze, mut scratch, mut polled, job)?
+            }
+        }
+        if progress.total > 0 {
+            let part = progress.work.to_f64() * (index + 1).to_f64() / segments.to_f64()
+            job.report((progress.done.to_f64() + part) / progress.total.to_f64(), 6)?
+        }
+    }
+}
+
+/// The nodes `lo..=hi` along an axis of `count` whose centre can lie within `radius` of `c`.
+@derive(Copy)
+struct Span {
+    lo: u64
+    hi: u64
+}
+
+fn Grid.span(grid: Grid, c: f64, radius: f64, count: u32) -> Option<Span> {
+    let cell = grid.cell.to_f64()
+    // `to_i64` saturates, and the clamp follows.
+    let lo = std.num.max(((c - radius) / cell - 0.5).ceil().to_i64(), 0)
+    let hi = std.num.min(((c + radius) / cell - 0.5).floor().to_i64(), count.to_i64() - 1)
+    if lo > hi { return .None }
+    .Some(Span { lo: lo.to_u64(), hi: hi.to_u64() })
+}
+
+/// A node inside a dab's disc: its place from the centre, and `strength·falloff` there.
+@derive(Copy)
+struct Reached {
+    u: [f64; 2]
+    amount: f64
+}
+
+fn reach_node(
+    grid: Grid,
+    stroke: Stroke,
+    centre: [f64; 2],
+    i: u64,
+    j: u64,
+) -> Option<Reached> needs { doctored.libm.Libm } {
+    let cell = grid.cell.to_f64()
+    let full = 0.9 * stroke.density
+    let u: [f64; 2] = [
+        (i.to_f64() + 0.5) * cell - centre[0],
+        (j.to_f64() + 0.5) * cell - centre[1],
+    ]
+    let t = doctored.libm.Libm.hypot(u[0], u[1]) / grid.brush(stroke.size).radius
+    if t >= 1.0 { return .None }
+    let falloff: f64 = if t <= full {
+        1.0
+    } else {
+        let s = (1.0 - t) / (1.0 - full)
+        s * s * (3.0 - 2.0 * s)
+    }
+    .Some(Reached { u, amount: stroke.strength * falloff })
+}
+
+fn poll(mut polled: u64, job: doctored.job.JobContext) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    polled += 1
+    if polled & 63 == 0 { job.check()? }
+}
+
+/// One dab (module doc, A DAB). `scratch` is the copy of the box a
+/// moving tool rewrites.
+fn lay(
+    grid: Grid,
+    stroke: Stroke,
+    dab: Dab,
+    mut displacement: [[f32; 2]],
+    mut freeze: [f32],
+    mut scratch: [[f32; 2]],
+    mut polled: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let radius = grid.brush(stroke.size).radius
+    let .Some(across) = grid.span(dab.centre[0], radius, grid.columns) else { return }
+    let .Some(down) = grid.span(dab.centre[1], radius, grid.rows) else { return }
+    let columns = grid.columns.to_u64()
+    let tool = LiquifyTool.from_code(stroke.tool)
+    match tool {
+        .Freeze | .Thaw => {
+            for j in down.lo..=down.hi {
+                poll(mut polled, job)?
+                for i in across.lo..=across.hi {
+                    let .Some(node) = reach_node(grid, stroke, dab.centre, i, j) else { continue }
+                    let at = j * columns + i
+                    freeze[at] = frozen(tool, freeze[at], node, dab.weight).to_f32()
+                }
+            }
+        }
+        .Reconstruct => {
+            for j in down.lo..=down.hi {
+                poll(mut polled, job)?
+                for i in across.lo..=across.hi {
+                    let .Some(node) = reach_node(grid, stroke, dab.centre, i, j) else { continue }
+                    let at = j * columns + i
+                    let d = restored(displacement[at], freeze[at], node, dab.weight)
+                    displacement[at] = [d[0].to_f32(), d[1].to_f32()]
+                }
+            }
+        }
+        .ForwardWarp | .Pucker | .Bloat | .TwirlClockwise | .TwirlCounterclockwise => {
+            // Every read is of the field before this dab, so the new
+            // values of the box are collected first and stored after.
+            let width = across.hi - across.lo + 1
+            for j in down.lo..=down.hi {
+                poll(mut polled, job)?
+                for i in across.lo..=across.hi {
+                    let at = j * columns + i
+                    let value = displacement[at]
+                    if moved(grid, stroke, dab, displacement, freeze[at], i, j) is .Some(d) {
+                        value = [d[0].to_f32(), d[1].to_f32()]
+                    }
+                    scratch[(j - down.lo) * width + i - across.lo] = value
+                }
+            }
+            for j in down.lo..=down.hi {
+                for i in across.lo..=across.hi {
+                    displacement[j * columns + i] = scratch[(j - down.lo) * width + i - across.lo]
+                }
+            }
+        }
+    }
+}
+
+/// A node's freeze after a Freeze or Thaw dab.
+fn frozen(tool: LiquifyTool, given: f32, node: Reached, weight: f64) -> f64 {
+    let step = doctored.float.min64(node.amount * weight, 1.0)
+    let before = given.to_f64()
+    if tool == .Freeze { before + (1.0 - before) * step } else { before * (1.0 - step) }
+}
+
+/// A node's displacement after a Reconstruct dab.
+fn restored(d: [f32; 2], freeze: f32, node: Reached, weight: f64) -> [f64; 2] {
+    let a = node.amount * (1.0 - freeze.to_f64())
+    let keep = 1.0 - doctored.float.min64(a * weight, 1.0)
+    [d[0].to_f64() * keep, d[1].to_f64() * keep]
+}
+
+/// Node `(i, j)`'s displacement after a moving tool's dab, `D(q + e) + e`; `None` where it stays.
+fn moved(
+    grid: Grid,
+    stroke: Stroke,
+    dab: Dab,
+    displacement: [[f32; 2]],
+    freeze: f32,
+    i: u64,
+    j: u64,
+) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    let .Some(node) = reach_node(grid, stroke, dab.centre, i, j) else { return .None }
+    let cell = grid.cell.to_f64()
+    let u = node.u
+    let a = node.amount * (1.0 - freeze.to_f64())
+    let tool = LiquifyTool.from_code(stroke.tool)
+    let e: [f64; 2] = match tool {
+        .ForwardWarp => [-a * dab.motion[0], -a * dab.motion[1]],
+        .Pucker => [a * dab.weight * RATE * u[0], a * dab.weight * RATE * u[1]],
+        .Bloat => [-a * dab.weight * RATE * u[0], -a * dab.weight * RATE * u[1]],
+        _ => {
+            // Content turning clockwise on the y-down
+            // plane is sampled from the point the standard
+            // rotation by −θ reaches.
+            let theta = a * dab.weight * TWIRL_RADIANS
+            let turn = doctored.libm.Libm.sin_cos(if tool == .TwirlClockwise { -theta } else { theta })
+            [
+                u[0] * turn.cos - u[1] * turn.sin - u[0],
+                u[0] * turn.sin + u[1] * turn.cos - u[1],
+            ]
+        }
+    }
+    if e[0] == 0.0 && e[1] == 0.0 { return .None }
+    let point: [f64; 2] = [(i.to_f64() + 0.5) * cell + e[0], (j.to_f64() + 0.5) * cell + e[1]]
+    let d = displacement_at(grid, displacement, point)
+    .Some([d[0] + e[0], d[1] + e[1]])
+}
+
+/// Four nodes and their bilinear weights.
+@derive(Copy)
+struct Corners {
+    at: [u64; 4]
+    weight: [f64; 4]
+}
+
+/// The two nodes around `v` along an axis of `count`, and how far it is past the first.
+@derive(Copy)
+struct Axis {
+    lo: u64
+    hi: u64
+    t: f64
+}
+
+fn axis(v: f64, cell: f64, count: u32) -> Axis {
+    let f = v / cell - 0.5
+    let base = f.floor()
+    let last = count.to_i64() - 1
+    // `to_i64` saturates for a point far outside the plane.
+    let lo = std.num.clamp(base.to_i64(), 0, last)
+    let hi = std.num.clamp(std.i64.saturating_add(base.to_i64(), 1), 0, last)
+    Axis { lo: lo.to_u64(), hi: hi.to_u64(), t: f - base }
+}
+
+/// The four nodes around the plane point `p` and their bilinear weights,
+/// node indexes clamped at the borders.
+fn Grid.corners(grid: Grid, p: [f64; 2]) -> Corners {
+    let cell = grid.cell.to_f64()
+    let x = axis(p[0], cell, grid.columns)
+    let y = axis(p[1], cell, grid.rows)
+    let columns = grid.columns.to_u64()
+    Corners {
+        at: [
+            y.lo * columns + x.lo,
+            y.lo * columns + x.hi,
+            y.hi * columns + x.lo,
+            y.hi * columns + x.hi,
+        ],
+        weight: [(1.0 - x.t) * (1.0 - y.t), x.t * (1.0 - y.t), (1.0 - x.t) * y.t, x.t * y.t],
+    }
+}
+
+fn displacement_at(grid: Grid, displacement: [[f32; 2]], p: [f64; 2]) -> [f64; 2] {
+    let out: [f64; 2] = [0.0, 0.0]
+    let four = grid.corners(p)
+    for k in 0..4 {
+        let d = displacement[four.at[k]]
+        out[0] += four.weight[k] * d[0].to_f64()
+        out[1] += four.weight[k] * d[1].to_f64()
+    }
+    out
+}
+
+/// Whether every node's displacement is zero: a render would return its
+/// source. The freeze does not count; it changes no pixel by itself.
+fn is_identity(displacement: [[f32; 2]]) -> bool {
+    for d in displacement {
+        if d[0] != 0.0 { return false }
+        if d[1] != 0.0 { return false }
+    }
+    true
+}
+
+/// A render's sizes: the picture's, and the rectangle of it (x, y, width, height) asked for.
+@derive(Copy)
+pub struct View {
+    source: [u32; 2]
+    rect: [u32; 4]
+}
+
+/// `view.rect`, inside a picture of the plane,
+/// rendered through the field (module doc, THE RENDER): `width·height`
+/// straight samples, row-major, colour clamped to 0…1 at
+/// 8 and 16 bits. In a float layer (an extended `range`) Catmull-Rom's
+/// negative lobes are bounded by the layer's visible range instead
+/// (`SampleRange.resampled`, D3 in `float_document`'s module doc) and
+/// the transparent floor is 2^-24. The picture may be any size: a pixel
+/// centre is scaled to the plane of `plane` to read `D`, and the displaced point is
+/// scaled back. Progress 0…1 over the rect's rows. `own(at, mut out)` gives the
+/// picture's straight pixels and `taps` the ones to weigh. They differ for a linear-light 8- or 16-bit
+/// document, whose taps are decoded before the premultiplied sum; `encoded` encodes its clamped
+/// results once. An untouched pixel is still `own`'s.
+pub fn render(
+    grid: Grid,
+    plane: [u32; 2],
+    displacement: [[f32; 2]],
+    view: View,
+    range: doctored.filter_kernels.SampleRange,
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    own: ([u64], mut [[f32; 4]]) -> () fails E,
+    taps: ([u64], mut [[f32; 4]]) -> () fails E,
+    encoded: (mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let sw = view.source[0].to_f64()
+    let sh = view.source[1].to_f64()
+    let rw = view.rect[2].to_u64()
+    let scale: [f64; 2] = [plane[0].to_f64() / sw, plane[1].to_f64() / sh]
+    // Below half a 16-bit code the alpha quantizes to transparent at
+    // either depth, and dividing a colour sum by it would invent a colour
+    // nobody can see (`ops_spatial.box_plane`'s floor). A float layer's
+    // floor is 2^-24 (`SampleRange.alpha_floor`).
+    let floor = range.alpha_floor()
+    // Set by the map for each pixel of a row's batch and read by the writes
+    // that follow it: the walk calls them in that order, never across a row.
+    let untouched: Vec<std.cell.Cell<bool>> = Vec.with_capacity(rw)
+    for _ in 0..rw { untouched.push(std.cell.Cell.new(false)) }
+    let samples: Vec<[f32; 4]> = []
+    let kept: Vec<[f32; 4]> = []
+    let still: Vec<u64> = []
+    let lit: Vec<u64> = []
+    let colours: Vec<[f32; 4]> = []
+    doctored.sampling_walk.map(
+        view.source,
+        [view.rect[2], view.rect[3]],
+        .Bicubic,
+        5,
+        job,
+        { x, y, mut places => {
+            for k in 0..places.len() {
+                let column = x.to_u64() + k
+                let centre: [f64; 2] = [
+                    view.rect[0].to_f64() + (column.to_f64() + 0.5),
+                    view.rect[1].to_f64() + (y.to_f64() + 0.5),
+                ]
+                let d = displacement_at(
+                    grid,
+                    displacement,
+                    [centre[0] * scale[0], centre[1] * scale[1]],
+                )
+                let stays = d[0] == 0.0 && d[1] == 0.0
+                untouched[column].set(stays)
+                places[k] = if stays {
+                    centre
+                } else {
+                    // Clamped to the pixel centres, so a point beyond the picture
+                    // samples the edge pixel itself.
+                    [
+                        std.f64.clamp(centre[0] + d[0] / scale[0], 0.5, sw - 0.5),
+                        std.f64.clamp(centre[1] + d[1] / scale[1], 0.5, sh - 0.5),
+                    ]
+                }
+            }
+        } },
+        { at, ends, weights, mut acc => {
+            while samples.len() < at.len() { samples.push([0.0, 0.0, 0.0, 0.0]) }
+            taps(at, mut samples.items.slice_mut(0, at.len()))?
+            gather(samples, ends, weights, mut acc)
+        } },
+        { to, acc => {
+            still.clear()
+            lit.clear()
+            colours.clear()
+            for k in 0..to.len() {
+                let column = to[k] % rw
+                if untouched[column].get() {
+                    let row = view.rect[1].to_u64() + to[k] / rw
+                    still.push(row * view.source[0].to_u64() + view.rect[0].to_u64() + column)
+                    continue
+                }
+                if finished(acc[5 * k..5 * k + 5], floor, range) is .Some(p) {
+                    lit.push(to[k])
+                    colours.push(p)
+                } else {
+                    out[to[k]] = [0.0, 0.0, 0.0, 0.0]
+                }
+            }
+            if colours.len() > 0 {
+                encoded(mut colours)?
+                for k in 0..lit.len() { out[lit[k]] = colours[k] }
+            }
+            if still.len() > 0 {
+                while kept.len() < still.len() { kept.push([0.0, 0.0, 0.0, 0.0]) }
+                own(still, mut kept.items.slice_mut(0, still.len()))?
+                let next: u64 = 0
+                for i in to {
+                    if untouched[i % rw].get() {
+                        out[i] = kept[next]
+                        next += 1
+                    }
+                }
+            }
+        } },
+    )?
+}
+
+/// The walk's `gather`: premultiplied, as `doc_warp::render_pixels` accumulates; the
+/// fifth sum is the weight of the taps that were inside.
+fn gather(samples: [[f32; 4]], ends: [u64], weights: [f64], mut acc: [f64]) {
+    let from: u64 = 0
+    for k in 0..ends.len() {
+        for t in from..ends[k] {
+            let p = samples[t]
+            let alpha = weights[t] * p[3].to_f64()
+            for c in 0..3 { acc[5 * k + c] += alpha * p[c].to_f64() }
+            acc[5 * k + 3] += alpha
+            acc[5 * k + 4] += weights[t]
+        }
+        from = ends[k]
+    }
+}
+
+/// An accumulator as a straight sample; `None` is transparent black.
+fn finished(acc: [f64], floor: f64, range: doctored.filter_kernels.SampleRange)
+    -> Option<[f32; 4]>
+{
+    if acc[4] <= 0.0 { return .None }
+    if acc[3] / acc[4] < floor { return .None }
+    .Some([
+        range.resampled(0, acc[0] / acc[3]).to_f32(),
+        range.resampled(1, acc[1] / acc[3]).to_f32(),
+        range.resampled(2, acc[2] / acc[3]).to_f32(),
+        doctored.float.min64(acc[3] / acc[4], 1.0).to_f32(),
+    ])
+}
+
+/// The bytes of `render` for the workspace's preview: `view.rect` of `image`, a picture of the plane at any
+/// size, into `out`, a picture of the same size. `band` holds `RENDER_BAND_ROWS` rows of the rectangle.
+/// Samples are quantized as the filters quantize their own; false where one is not finite.
+fn render_bytes(
+    grid: Grid,
+    plane: [u32; 2],
+    displacement: [[f32; 2]],
+    image: [u8],
+    view: View,
+    mut band: [[f32; 4]],
+    mut out: [u8],
+) -> bool needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let w = view.source[0].to_u64()
+    let left = view.rect[0].to_u64()
+    let rw = view.rect[2].to_u64()
+    let bottom = view.rect[1].to_u64() + view.rect[3].to_u64()
+    let top = view.rect[1].to_u64()
+    while top < bottom {
+        let rows = std.num.min(RENDER_BAND_ROWS, bottom - top)
+        let part = View {
+            source: view.source,
+            rect: [view.rect[0], top.to_u32(), view.rect[2], rows.to_u32()],
+        }
+        render(
+            grid,
+            plane,
+            displacement,
+            part,
+            doctored.filter_kernels.UNIT,
+            mut band[0..rows * rw],
+            doctored.job.NONE,
+            { at, mut samples => unit_pixels(image, at, mut samples) },
+            { at, mut samples => unit_pixels(image, at, mut samples) },
+            { mut _ => {} },
+        )?
+        for y in 0..rows {
+            for x in 0..rw {
+                let i = 4 * ((top + y) * w + left + x)
+                if !doctored.ops_photographic.stored(band[y * rw + x], mut out[i..i + 4]) {
+                    return false
+                }
+            }
+        }
+        top += rows
+    }
+    true
+}
+
+fn unit_pixels(image: [u8], at: [u64], mut samples: [[f32; 4]]) {
+    for k in 0..at.len() {
+        samples[k] = doctored.ops_photographic.unit(image[4 * at[k]..4 * at[k] + 4])
+    }
+}
+
+/// The freeze as coverage 0…255, sampled at the pixel centres of a `w` × `h`
+/// picture of the plane, row-major.
+fn freeze_coverage(
+    grid: Grid,
+    plane: [u32; 2],
+    freeze: [f32],
+    w: u32,
+    h: u32,
+    mut out: [u8],
+) {
+    let across = plane[0].to_f64() / w.to_f64()
+    let down = plane[1].to_f64() / h.to_f64()
+    let i: u64 = 0
+    for y in 0..h {
+        for x in 0..w {
+            let p: [f64; 2] = [(x.to_f64() + 0.5) * across, (y.to_f64() + 0.5) * down]
+            let frozen = freeze_at(grid, freeze, p)
+            out[i] = std.f64.clamp((frozen * 255.0).round(), 0.0, 255.0).to_u8()
+            i += 1
+        }
+    }
+}
+
+fn freeze_at(grid: Grid, freeze: [f32], p: [f64; 2]) -> f64 {
+    let four = grid.corners(p)
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for k in 0..4 { sum += four.weight[k] * freeze[four.at[k]].to_f64() }
+    sum
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/liquify.rs`. A `grid`, a `stroke` and a `range` are slices of one, `plane` is the field's
+// plane. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_liquify_grid")
+pub fn export_grid(w: u32, h: u32, mut out: Grid) -> i32 {
+    out = Grid.over(w, h)
+    1
+}
+
+/// A stroke's summed dab boxes, and the nodes of one.
+@export("drb_liquify_work")
+pub fn export_work(
+    grid: [Grid],
+    stroke: [Stroke],
+    points: [[f64; 2]],
+    mut work: u64,
+    mut area: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    work = grid[0].work(stroke[0], points)
+    area = grid[0].dab_area(stroke[0].size)
+    1
+}
+
+/// `progress` is the work done before this stroke, its own, and the whole job's.
+@export("drb_liquify_apply")
+pub fn export_apply(
+    grid: [Grid],
+    stroke: [Stroke],
+    points: [[f64; 2]],
+    mut displacement: [[f32; 2]],
+    mut freeze: [f32],
+    mut scratch: [[f32; 2]],
+    mut polled: u64,
+    progress: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let far = Progress { done: progress[0], work: progress[1], total: progress[2] }
+    try {
+        apply(
+            grid[0],
+            stroke[0],
+            points,
+            mut displacement,
+            mut freeze,
+            mut scratch,
+            mut polled,
+            far,
+            host,
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_liquify_is_identity")
+pub fn export_is_identity(displacement: [[f32; 2]], mut out: bool) -> i32 {
+    out = is_identity(displacement)
+    1
+}
+
+/// `sizes` are the picture's width and height, then the rectangle; `contexts` the hosts of the picture's
+/// pixels, of its taps, and of the encode, 0 where the taps are the pixels themselves.
+@export("drb_liquify_render")
+pub fn export_render(
+    grid: [Grid],
+    plane: [u32],
+    displacement: [[f32; 2]],
+    sizes: [u32],
+    range: [doctored.filter_kernels.SampleRange],
+    mut out: [[f32; 4]],
+    contexts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let view = View {
+        source: [sizes[0], sizes[1]],
+        rect: [sizes[2], sizes[3], sizes[4], sizes[5]],
+    }
+    try {
+        render(
+            grid[0],
+            [plane[0], plane[1]],
+            displacement,
+            view,
+            range[0],
+            mut out,
+            host,
+            { at, mut samples => doctored.source.pixels_at(contexts[0], at, mut samples)? },
+            { at, mut samples => doctored.source.pixels_at(contexts[1], at, mut samples)? },
+            { mut colours => {
+                if contexts[2] != 0 { doctored.source.recolour(contexts[2], mut colours)? }
+            } },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// 3 where a sample is not finite.
+@export("drb_liquify_render_bytes")
+pub fn export_render_bytes(
+    grid: [Grid],
+    plane: [u32],
+    displacement: [[f32; 2]],
+    image: [u8],
+    sizes: [u32],
+    mut band: [[f32; 4]],
+    mut out: [u8],
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let view = View {
+        source: [sizes[0], sizes[1]],
+        rect: [sizes[2], sizes[3], sizes[4], sizes[5]],
+    }
+    let over: [u32; 2] = [plane[0], plane[1]]
+    try {
+        if render_bytes(grid[0], over, displacement, image, view, mut band, mut out)? { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Pixels of a `render_bytes` band for a rectangle `width` across and `rows` down.
+@export("drb_liquify_band_len")
+pub fn export_band_len(width: u32, rows: u32, mut out: u64) -> i32 {
+    out = std.num.min(RENDER_BAND_ROWS, rows.to_u64()) * width.to_u64()
+    1
+}
+
+@export("drb_liquify_freeze")
+pub fn export_freeze(
+    grid: [Grid],
+    plane: [u32],
+    freeze: [f32],
+    w: u32,
+    h: u32,
+    mut out: [u8],
+) -> i32 {
+    freeze_coverage(grid[0], [plane[0], plane[1]], freeze, w, h, mut out)
+    1
+}
+
+/// Numbers the field and the coverage round away, for the test that holds them to the Rust they
+/// replaced: the displacement and the freeze at a plane point, and a moving tool's new displacement at a
+/// node under one dab (its centre, its motion and its weight), NaN where the node stays.
+@export("drb_liquify_numbers")
+pub fn export_numbers(
+    grid: [Grid],
+    stroke: [Stroke],
+    displacement: [[f32; 2]],
+    freeze: [f32],
+    dab: [f64],
+    node: [u64],
+    point: [f64],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let p: [f64; 2] = [point[0], point[1]]
+    let d = displacement_at(grid[0], displacement, p)
+    let laid = Dab { centre: [dab[0], dab[1]], motion: [dab[2], dab[3]], weight: dab[4] }
+    let own = freeze[node[1] * grid[0].columns.to_u64() + node[0]]
+    let next = moved(grid[0], stroke[0], laid, displacement, own, node[0], node[1])
+        ?? [std.f64.NAN, std.f64.NAN]
+    out[0] = d[0]
+    out[1] = d[1]
+    out[2] = freeze_at(grid[0], freeze, p)
+    out[3] = next[0]
+    out[4] = next[1]
+    1
+}

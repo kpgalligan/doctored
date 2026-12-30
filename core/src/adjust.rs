@@ -383,7 +383,7 @@ pub(crate) enum Adjustment {
     Posterize { levels: u32, top: u32 },
     /// Per-channel curves through cached LUTs.
     Curves(Box<CurveLuts>),
-    /// Channel inversion, mirroring `ops::invert_pixel`.
+    /// Channel inversion, mirroring `ops::invert`.
     Invert,
     /// Rec. 709 grayscale, mirroring `ops::grayscale`.
     Grayscale,
@@ -740,7 +740,7 @@ impl Adjustment {
             Adjustment::Posterize { levels, top } => rgb.map(|v| posterize(v, *levels, *top)),
             // `adjust_curves`: the per-channel table, then the master one.
             Adjustment::Curves(luts) => luts.apply(rgb),
-            // Floating-point twin of the byte kernel `ops::invert_pixel`.
+            // Floating-point twin of the byte kernel `ops::invert`.
             Adjustment::Invert => rgb.map(|v| 1.0 - v),
             // `ops::grayscale`: Rec. 709 luma on every channel.
             Adjustment::Grayscale => {

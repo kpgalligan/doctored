@@ -1,0 +1,47 @@
+// The one premultiplied mix, ported from `core/src/style_composite.rs`, whose module doc says what it packages.
+// The rest of that module is Rust still.
+namespace doctored.style_composite
+
+/// `backdrop + (packaged - backdrop) x t` in premultiplied space, returned straight; transparent black
+/// when the mixed alpha is 0. Any number of planes, the LAST one alpha: four for RGBA and five for a CMYK
+/// document's CMYKA (#1, `cmyk_style_row`: the layer-opacity package and D3's `mix`). `clamped` holds the
+/// colour to [0, 1]: a 32-bit float scene mixes extended-range
+/// colour, which the clamp would cut — the 32-bit package model, measured
+/// against Photoshop, keeps a 4.0 backdrop and a 2.0 source unclamped
+/// (`float_styles.py`). Every byte and 16-bit caller clamps.
+pub fn mix_premultiplied(
+    backdrop: [f32],
+    packaged: [f32],
+    t: f32,
+    clamped: bool,
+    mut out: [f32],
+) {
+    let a = out.len() - 1
+    let ba = backdrop[a]
+    let pa = packaged[a]
+    let alpha = ba + (pa - ba) * t
+    if alpha <= 0.0 {
+        for c in 0..=a { out[c] = 0.0 }
+        return
+    }
+    for c in 0..a {
+        let b = backdrop[c] * ba
+        let p = packaged[c] * pa
+        let v = (b + (p - b) * t) / alpha
+        out[c] = if clamped { std.f32.clamp(v, 0.0, 1.0) } else { v }
+    }
+    out[a] = doctored.float.min32(alpha, 1.0)
+}
+
+/// For `core/src/style_composite.rs`. Answers 1; a trap answers 0.
+@export("drb_mix_premultiplied")
+pub fn export_mix(
+    backdrop: [f32],
+    packaged: [f32],
+    t: f32,
+    clamped: bool,
+    mut out: [f32],
+) -> i32 {
+    mix_premultiplied(backdrop, packaged, t, clamped, mut out)
+    1
+}

@@ -2,7 +2,7 @@
 tip (issue #90).
 
 The explainer draws the filter's geometry (graphics/dr-tiltshift.js: a drawn city, the focus
-line and its cross, the Focus band and the Transition ramp, as core tilt_shift_radius computes
+line and its cross, the Focus band and the Transition ramp, as the core's TiltShiftRadius computes
 them); the app beats then do it in Doctored through the demo driver. Filters > Blur >
 Tilt-Shift... (EditorViewController.showTiltShift, MotionLensBlurSheets.swift) opens a
 SliderSheetController titled Tilt-Shift: four sliders on the house grid, labelled "Blur:" (1-100

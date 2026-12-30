@@ -179,6 +179,7 @@ use crate::blend::{
     blend_kind_byte, composite_buffer_into, composite_source_into, BlendKind, BlendMode,
 };
 use crate::blend_fill::{fill_blend_byte, FillBlend};
+use crate::blood;
 use crate::clip_unit::{clip_alpha, clip_pass, unit_fill, ClipStep};
 use crate::doc::{composite_layer_into, DrDocument, Layer};
 use crate::doc_evaluation::{encoded_view, ByteTransfer};
@@ -1264,8 +1265,7 @@ pub(crate) fn mix_premultiplied_in(
 }
 
 /// [`mix_premultiplied_in`] over `N` planes, the LAST one alpha: the ONE
-/// premultiplied mix, `N = 4` for RGBA (statement for statement the body
-/// above always ran) and `N = 5` for a CMYK document's CMYKA (#1,
+/// premultiplied mix (`blood/style_composite.blood`), `N = 4` for RGBA and `N = 5` for a CMYK document's CMYKA (#1,
 /// `cmyk_style_row`: the layer-opacity package and D3's `mix`).
 pub(crate) fn mix_premultiplied_planes<const N: usize>(
     backdrop: [f32; N],
@@ -1273,20 +1273,8 @@ pub(crate) fn mix_premultiplied_planes<const N: usize>(
     t: f32,
     clamp: bool,
 ) -> [f32; N] {
-    let a = N - 1;
-    let (ba, pa) = (backdrop[a], packaged[a]);
-    let alpha = ba + (pa - ba) * t;
-    if alpha <= 0.0 {
-        return [0.0; N];
-    }
-    let mut out = [0.0f32; N];
-    for c in 0..a {
-        let b = backdrop[c] * ba;
-        let p = packaged[c] * pa;
-        let v = (b + (p - b) * t) / alpha;
-        out[c] = if clamp { v.clamp(0.0, 1.0) } else { v };
-    }
-    out[a] = alpha.min(1.0);
+    let mut out = [0.0; N];
+    blood::mix_premultiplied(&backdrop, &packaged, t, clamp, &mut out);
     out
 }
 

@@ -63,12 +63,12 @@ fn sample_count(length: f64, density: f64, cap: u64) -> u64 {
 }
 
 /// The work of a blur, a bound for
-/// ANY centre inside the `frame` (x, y, width, height): per 64×64 tile, its pixels times the sample
+/// ANY centre inside the `frame`: per 64×64 tile, its pixels times the sample
 /// count at the largest tile-corner-to-frame-corner distance (no pixel of the
 /// tile is farther than that from any point of the frame), so the 16-bit plans
 /// that pass no frame still bound the run. It stops at the first row of tiles past `most`.
 pub fn work(
-    frame: [u32; 4],
+    frame: doctored.ops_spatial.Frame,
     amount: u32,
     method: RadialMethod,
     quality: RadialQuality,
@@ -77,10 +77,10 @@ pub fn work(
 ) -> u64 needs { doctored.libm.Libm } {
     let terms = quality_terms(quality)
     let per_radius = length_per_radius(amount, method)
-    let left = frame[0]
-    let top = frame[1]
-    let right = left + frame[2]
-    let bottom = top + frame[3]
+    let left = frame.x
+    let top = frame.y
+    let right = left + frame.width
+    let bottom = top + frame.height
     let total: u64 = 0
     let ty = top
     while ty < bottom {
@@ -328,8 +328,8 @@ pub struct Radial {
     pub quality: RadialQuality
     /// The centre as fractions of the frame.
     pub center: [f64; 2]
-    /// x, y, width and height, inside the plane.
-    pub frame: [u32; 4]
+    /// Inside the plane.
+    pub frame: doctored.ops_spatial.Frame
 }
 
 /// The plane: inside the frame, the premultiplied mean along the path (below
@@ -349,14 +349,14 @@ pub fn radial_plane(
     read: ([u64], mut [[f32; 4]]) -> () fails E,
 ) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
     let f = ask.frame
-    let left = f[0].to_u64()
-    let right = (f[0] + f[2]).to_u64()
-    let top = f[1].to_u64()
-    let bottom = (f[1] + f[3]).to_u64()
+    let left = f.x.to_u64()
+    let right = (f.x + f.width).to_u64()
+    let top = f.y.to_u64()
+    let bottom = (f.y + f.height).to_u64()
     let terms = quality_terms(ask.quality)
     let per_radius = length_per_radius(ask.amount, ask.method)
-    let cx = f[0].to_f64() + ask.center[0] * f[2].to_f64()
-    let cy = f[1].to_f64() + ask.center[1] * f[3].to_f64()
+    let cx = f.x.to_f64() + ask.center[0] * f.width.to_f64()
+    let cy = f.y.to_f64() + ask.center[1] * f.height.to_f64()
     let unit = (1u64 << 53).to_f64()
     // Good and Best place sample k of N at t = k/(N−1) for every pixel, so
     // each N's steps are computed once: row N holds N steps from N(N−1)/2.
@@ -404,8 +404,8 @@ pub fn radial_plane(
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/sampling_radial.rs`. `ask` is the amount, the method (0 Spin, 1 Zoom), the quality
-// (0 Draft, 1 Good, 2 Best) and the frame. Each answers 1, or 2 when cancelled; a trap answers 0.
+// For `core/src/sampling_radial.rs`. `ask` is the amount, the method (0 Spin, 1 Zoom) and the quality
+// (0 Draft, 1 Good, 2 Best), `frame` a slice of one. Each answers 1, or 2 when cancelled; a trap answers 0.
 
 fn method_from(code: u32) -> RadialMethod {
     assert code < 2
@@ -418,11 +418,14 @@ fn quality_from(code: u32) -> RadialQuality {
 }
 
 @export("drb_radial_work")
-pub fn export_work(ask: [u32], per_sample: u64, most: u64, mut out: u64) -> i32
-    needs { doctored.libm.Libm }
-{
-    let frame: [u32; 4] = [ask[3], ask[4], ask[5], ask[6]]
-    out = work(frame, ask[0], method_from(ask[1]), quality_from(ask[2]), per_sample, most)
+pub fn export_work(
+    ask: [u32],
+    frame: [doctored.ops_spatial.Frame],
+    per_sample: u64,
+    most: u64,
+    mut out: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = work(frame[0], ask[0], method_from(ask[1]), quality_from(ask[2]), per_sample, most)
     1
 }
 
@@ -432,6 +435,7 @@ pub fn export_plane(
     h: u64,
     ask: [u32],
     center: [f64],
+    frame: [doctored.ops_spatial.Frame],
     range: [doctored.filter_kernels.SampleRange],
     mut out: [[f32; 4]],
     context: u64,
@@ -442,7 +446,7 @@ pub fn export_plane(
         method: method_from(ask[1]),
         quality: quality_from(ask[2]),
         center: [center[0], center[1]],
-        frame: [ask[3], ask[4], ask[5], ask[6]],
+        frame: frame[0],
     }
     let host = doctored.job.JobContext { host: job }
     try {

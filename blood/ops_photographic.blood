@@ -1,0 +1,127 @@
+// The photographic filters' loops over stored samples, ported from `core/src/ops_photographic.rs`, whose
+// module doc says who runs them. The neighbourhood and the combine step are `filter_kernels.blood`'s; the
+// refusals of the parameters are in Rust.
+namespace doctored.ops_photographic
+
+/// A filter's normalized sample as a stored pixel; false, and nothing written, where a component is
+/// not finite.
+pub fn stored<T: doctored.sampling.Unorm + Copy>(value: [f32; 4], mut out: [T]) -> bool {
+    for v in value {
+        if !v.is_finite() { return false }
+    }
+    let full = doctored.sampling.Unorm.full<T>()
+    for c in 0..4 { out[c] = doctored.sampling.Unorm.quantize<T>(value[c] * full) }
+    true
+}
+
+/// A stored pixel as the filters read it, `v / MAX`.
+pub fn unit<T: doctored.sampling.Unorm + Copy>(p: [T]) -> [f32; 4] {
+    let full = doctored.sampling.Unorm.full<T>()
+    [p[0].raw() / full, p[1].raw() / full, p[2].raw() / full, p[3].raw() / full]
+}
+
+/// The combine step over stored `source` pixels and their neighbourhood `plane`; false where the
+/// filter produced an invalid component.
+pub fn combined<T: doctored.sampling.Unorm + Copy>(
+    kind: doctored.filter_kernels.FilterKind,
+    source: [T],
+    plane: [[f32; 4]],
+    mut out: [T],
+) -> bool {
+    for i in 0..plane.len() {
+        let value = doctored.filter_kernels.evaluated(
+            kind,
+            unit(source[4 * i..4 * i + 4]),
+            plane[i],
+            doctored.filter_kernels.UNIT,
+        )
+        if !stored(value, mut out[4 * i..4 * i + 4]) { return false }
+    }
+    true
+}
+
+/// `combined` over samples already normalized: the export's output sharpening, whose source comes in
+/// runs.
+pub fn combined_straight<T: doctored.sampling.Unorm + Copy>(
+    kind: doctored.filter_kernels.FilterKind,
+    straight: [[f32; 4]],
+    plane: [[f32; 4]],
+    mut out: [T],
+) -> bool {
+    for i in 0..straight.len() {
+        let value = doctored.filter_kernels.evaluated(
+            kind,
+            straight[i],
+            plane[i],
+            doctored.filter_kernels.UNIT,
+        )
+        if !stored(value, mut out[4 * i..4 * i + 4]) { return false }
+    }
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/ops_photographic.rs`. A `kind` and its numbers are `filter_kernels`' codes. Each answers 1,
+// or 3 for an invalid component; a trap answers 0.
+
+fn answer(valid: bool) -> i32 { if valid { 1 } else { 3 } }
+
+@export("drb_photo_combined")
+pub fn export_combined(
+    kind: i32,
+    a: f64,
+    b: f64,
+    source: [u8],
+    plane: [[f32; 4]],
+    mut out: [u8],
+) -> i32 {
+    let of = doctored.filter_kernels.FilterKind.from_code(kind, a, b)
+    answer(combined(of, source, plane, mut out))
+}
+
+@export("drb_unit_samples_u8")
+pub fn export_unit_u8(samples: [u8], mut out: [[f32; 4]]) -> i32 {
+    for i in 0..out.len() { out[i] = unit(samples[4 * i..4 * i + 4]) }
+    1
+}
+
+@export("drb_unit_samples_u16")
+pub fn export_unit_u16(samples: [u16], mut out: [[f32; 4]]) -> i32 {
+    for i in 0..out.len() { out[i] = unit(samples[4 * i..4 * i + 4]) }
+    1
+}
+
+@export("drb_photo_combined_straight_u8")
+pub fn export_combined_u8(
+    kind: i32,
+    a: f64,
+    b: f64,
+    straight: [[f32; 4]],
+    plane: [[f32; 4]],
+    mut out: [u8],
+) -> i32 {
+    let of = doctored.filter_kernels.FilterKind.from_code(kind, a, b)
+    answer(combined_straight(of, straight, plane, mut out))
+}
+
+@export("drb_photo_combined_straight_u16")
+pub fn export_combined_u16(
+    kind: i32,
+    a: f64,
+    b: f64,
+    straight: [[f32; 4]],
+    plane: [[f32; 4]],
+    mut out: [u16],
+) -> i32 {
+    let of = doctored.filter_kernels.FilterKind.from_code(kind, a, b)
+    answer(combined_straight(of, straight, plane, mut out))
+}
+
+/// Normalized samples as bytes, for the filters whose plane is their final sample.
+@export("drb_stored_bytes")
+pub fn export_stored_bytes(plane: [[f32; 4]], mut out: [u8]) -> i32 {
+    for i in 0..plane.len() {
+        if !stored(plane[i], mut out[4 * i..4 * i + 4]) { return 3 }
+    }
+    1
+}

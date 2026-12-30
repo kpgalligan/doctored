@@ -1,0 +1,127 @@
+// Where a layer's reference point goes under a whole-canvas edit or a Free Transform, ported from
+// `core/src/reference_point.rs`, whose module doc has the measured rule and the rounding. A matrix is
+// `[a, b, c, d, tx, ty]`: (x, y) -> (a x + c y + tx, b x + d y + ty).
+namespace doctored.reference_point
+
+/// SWAP: `matrix` with (tx, ty) += (fy, fx), where fx = (a·W/2 + c·H/2 + tx) − (W|a| + H|b|)/2
+/// and fy = (b·W/2 + d·H/2 + ty) − (W|b| + H|a|)/2 are the rotated old canvas's left and top
+/// margins in the new canvas; `w`, `h` = W, H. `matrix` is
+/// `doc_rotate::rotated_canvas`'s; the map Photoshop's
+/// fxrp follows under a filtered Rotate Canvas (module doc).
+pub fn rotate_canvas_map(m: [f64; 6], w: f64, h: f64) -> [f64; 6] {
+    let a = m[0]
+    let b = m[1]
+    let c = m[2]
+    let d = m[3]
+    let fx = (a * w / 2.0 + c * h / 2.0 + m[4]) - (w * a.abs() + h * b.abs()) / 2.0
+    let fy = (b * w / 2.0 + d * h / 2.0 + m[5]) - (w * b.abs() + h * a.abs()) / 2.0
+    [a, b, c, d, m[4] + fy, m[5] + fx]
+}
+
+/// `point` mapped by `matrix`, rounded (module doc) and
+/// saturated to i32. `None` when the image is not finite: the caller keeps
+/// the point it had.
+pub fn mapped(point: [i32; 2], matrix: [f64; 6]) -> Option<[i32; 2]> {
+    let x = point[0].to_f64()
+    let y = point[1].to_f64()
+    let mx = matrix[0] * x + matrix[2] * y + matrix[4]
+    let my = matrix[1] * x + matrix[3] * y + matrix[5]
+    if !mx.is_finite() || !my.is_finite() { return .None }
+    .Some([saturated(mx.round()), saturated(my.round())])
+}
+
+/// A linked fill's anchor after an edit whose map is `matrix`: `after − mapped(before −
+/// anchor)`, so that offset − anchor (what the tile follows, and what the PSD
+/// export writes as `fxrp`) moves by the same rule as the reference point.
+/// `before` and `after` are the record's offset before and
+/// after the op ((0, 0) for a group or another record without pixels).
+/// `None` exactly when `mapped` is.
+pub fn mapped_anchor(
+    anchor: [i32; 2],
+    matrix: [f64; 6],
+    before: [i32; 2],
+    after: [i32; 2],
+) -> Option<[i32; 2]> {
+    let followed: [i32; 2] = [
+        difference(before[0], anchor[0]),
+        difference(before[1], anchor[1]),
+    ]
+    let .Some(moved) = mapped(followed, matrix) else { return .None }
+    .Some([difference(after[0], moved[0]), difference(after[1], moved[1])])
+}
+
+/// The turn of the canvas whose linear part, rounded, is `matrix`'s: 0 R90 [0, 1, −1, 0], 1 R180
+/// [−1, 0, 0, −1], 2 R270 [0, −1, 1, 0], 3 FlipH [−1, 0, 0, 1] or 4 FlipV
+/// [1, 0, 0, −1]; `None` for any other.
+pub fn turn(matrix: [f64; 6]) -> Option<u32> {
+    let forms: [[f64; 4]; 5] = [
+        [0.0, 1.0, -1.0, 0.0],
+        [-1.0, 0.0, 0.0, -1.0],
+        [0.0, -1.0, 1.0, 0.0],
+        [-1.0, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, -1.0],
+    ]
+    for k in 0..5 {
+        let same = true
+        for c in 0..4 {
+            if matrix[c].round() != forms[k][c] { same = false }
+        }
+        if same { return .Some(k.to_u32()) }
+    }
+    .None
+}
+
+fn saturated(v: f64) -> i32 { std.f64.clamp(v, -2147483648.0, 2147483647.0).to_i32() }
+
+fn difference(a: i32, b: i32) -> i32 {
+    std.num.clamp(a.to_i64() - b.to_i64(), -2147483648, 2147483647).to_i32()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/reference_point.rs`. `found` says whether the output before it was written. Each answers 1.
+
+fn six(m: [f64]) -> [f64; 6] { [m[0], m[1], m[2], m[3], m[4], m[5]] }
+
+@export("drb_rotate_canvas_map")
+pub fn export_rotate_canvas_map(matrix: [f64], w: u32, h: u32, mut out: [f64]) -> i32 {
+    let m = rotate_canvas_map(six(matrix), w.to_f64(), h.to_f64())
+    for k in 0..6 { out[k] = m[k] }
+    1
+}
+
+fn put(made: Option<[i32; 2]>, mut out: [i32], mut found: bool) {
+    found = made.is_some()
+    if made is .Some(p) {
+        out[0] = p[0]
+        out[1] = p[1]
+    }
+}
+
+@export("drb_reference_mapped")
+pub fn export_mapped(point: [i32], matrix: [f64], mut out: [i32], mut found: bool) -> i32 {
+    put(mapped([point[0], point[1]], six(matrix)), mut out, mut found)
+    1
+}
+
+/// `offsets` are the record's before, then its after.
+@export("drb_reference_mapped_anchor")
+pub fn export_mapped_anchor(
+    anchor: [i32],
+    matrix: [f64],
+    offsets: [i32],
+    mut out: [i32],
+    mut found: bool,
+) -> i32 {
+    let before: [i32; 2] = [offsets[0], offsets[1]]
+    let after: [i32; 2] = [offsets[2], offsets[3]]
+    put(mapped_anchor([anchor[0], anchor[1]], six(matrix), before, after), mut out, mut found)
+    1
+}
+
+@export("drb_reference_turn")
+pub fn export_turn(matrix: [f64], mut out: u32, mut found: bool) -> i32 {
+    let made = turn(six(matrix))
+    found = made.is_some()
+    if made is .Some(k) { out = k }
+    1
+}

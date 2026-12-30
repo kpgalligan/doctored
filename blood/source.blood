@@ -32,6 +32,8 @@ pub extern service Source {
     fn put64(context: u64, to: [u64], acc: [f64]) -> i32 = "drb_host_put64";
     /// The caller's own vignette gain of `stops`, one for each of the straight samples `rgb`.
     fn gain(context: u64, mut rgb: [[f32; 4]], stops: [f32]) -> i32 = "drb_host_gain";
+    /// The straight samples `rgba` through the caller's own transfer, each one's alpha kept.
+    fn recolour(context: u64, mut rgba: [[f32; 4]]) -> i32 = "drb_host_recolour";
     /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
     fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }
@@ -57,4 +59,10 @@ pub fn values(context: u64, start: u64, mut out: [f64]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.values(context, start, mut out))?
+}
+
+pub fn recolour(context: u64, mut rgba: [[f32; 4]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.recolour(context, mut rgba))?
 }

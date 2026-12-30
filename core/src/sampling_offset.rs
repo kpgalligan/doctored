@@ -87,7 +87,7 @@ pub(crate) fn offset_plane(
         &[horizontal, vertical],
         code,
         fill,
-        &[f.x, f.y, f.width, f.height],
+        &[f],
         &mut out,
         host.context(),
         blood::host(&job),

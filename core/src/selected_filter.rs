@@ -833,8 +833,9 @@ impl SelectedFilter {
             }
             Self::Noise { amount, .. } => {
                 let mut result = source;
-                for c in result.iter_mut().take(3) {
-                    *c = (*c + crate::ops_filters::noise_delta(rng, *amount)).clamp(0., 1.);
+                let deltas = crate::ops_filters::noise_deltas(rng, *amount);
+                for (c, delta) in result.iter_mut().zip(deltas) {
+                    *c = (*c + delta).clamp(0., 1.);
                 }
                 result
             }

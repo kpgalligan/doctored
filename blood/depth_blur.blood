@@ -1,0 +1,674 @@
+// Depth Blur, ported from `core/src/depth_blur.rs`, whose module doc has the depth input, the guided field, the
+// radius, the order of the stages and what each does at 32 bits. The request, the plan and the order of the
+// stages are there; so are the grade and the grain's plane, which are other filters. A document's display
+// encoding is Rust's: a stage hands it a row at a time.
+namespace doctored.depth_blur
+
+/// The most pixels the guided depth field holds. 4.2 million (a 2048 × 2048
+/// field) is ten times the model's own resolution on each side's worth of
+/// detail, so the guide still places every depth edge to within a pixel of
+/// a reduced frame, while the guided filter's ~64 bytes a pixel stay near
+/// 270 MB however large the picture.
+const FIELD_MAX_PIXELS: u64 = 1u64 << 22
+/// The haze's strength at Haze 100 on the farthest depth: 60 % of the way to
+/// white. Fully white would erase the background entirely, which no real
+/// atmosphere does at portrait distances; 0.6 is our own shaping, not a fit.
+const HAZE_MAX: f64 = 0.6
+/// The narrowest a side of the focus is measured as (module doc, THE RADIUS):
+/// a focus within a tenth of either end leaves a side too thin to divide by,
+/// where the model's noise of a few hundredths in `D` would swing a pixel from
+/// sharp to fully blurred. Our own shaping, not a fit.
+const MIN_SIDE_SPAN: f64 = 0.1
+/// The largest radius is the plane's longer side over this: a 6000-pixel
+/// photograph blurs its background with discs of up to 100 pixels (the disc
+/// kernel's own ceiling), which is about a portrait lens wide open, and a
+/// 1000-pixel one with discs of 25, so the look belongs to the picture rather
+/// than to its pixel count.
+const RADIUS_DIVISOR: f64 = 40.0
+
+/// Why a depth map is refused; the export answers it past 2, in this order.
+@derive(Copy)
+enum Refused {
+    NotFinite
+    NoRange
+}
+
+/// The model's samples normalized by their least and greatest to the nearness, in place.
+fn normalize(mut raw: [f32]) fails { Refused } {
+    for v in raw {
+        if !v.is_finite() { fail Refused.NotFinite }
+    }
+    let least = std.f32.INFINITY
+    let most = -std.f32.INFINITY
+    for v in raw {
+        least = doctored.float.min32(least, v)
+        most = doctored.float.max32(most, v)
+    }
+    let span = most.to_f64() - least.to_f64()
+    // Below a millionth the map is one depth: no order to blur by.
+    if span <= 1e-6 { fail Refused.NoRange }
+    for i in 0..raw.len() { raw[i] = ((raw[i].to_f64() - least.to_f64()) / span).to_f32() }
+}
+
+/// Bilinear over two planes at once, `pair` giving both at an index.
+fn both_at(w: u64, h: u64, u: f64, v: f64, pair: u64 -> [f32; 2]) -> [f64; 2] {
+    let four = doctored.sampling_radial.corners_exact(w, h, u, v)
+    let p: [[f32; 4]; 4] = [
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    for k in 0..4 {
+        let two = pair(four.at[k])
+        p[k] = [two[0], two[1], 0.0, 1.0]
+    }
+    let s = doctored.sampling_radial.mixed_exact(p, four.weight)
+    [s[0], s[1]]
+}
+
+/// The bilinear `(nearness, subject)` of the model's map, `w` × `h`, at depth-pixel position `(u, v)`
+/// (centres at half-integers); `subject` is empty for none.
+fn depth_at(nearness: [f32], subject: [u8], w: u64, h: u64, u: f64, v: f64) -> [f64; 2] {
+    both_at(w, h, u, v, { i =>
+        let s: f32 = if subject.is_empty() { 0.0 } else { subject[i].to_f32() / 255.0 }
+        [nearness[i], s]
+    })
+}
+
+/// `R`: the plane's longer side over `RADIUS_DIVISOR`, within the disc
+/// kernel's 1…100.
+fn max_radius(w: u32, h: u32) -> u32 {
+    std.f64.clamp((std.num.max(w, h).to_f64() / RADIUS_DIVISOR).round(), 1.0, 100.0).to_u32()
+}
+
+/// The field's reduction `k` and its size.
+@derive(Copy)
+struct FieldSize {
+    k: u64
+    w: u64
+    h: u64
+}
+
+/// For a frame of `fw × fh`.
+fn field_size(fw: u64, fh: u64) -> FieldSize {
+    let pixels = fw.to_f64() * fh.to_f64()
+    let root = (pixels / FIELD_MAX_PIXELS.to_f64()).sqrt().ceil()
+    let k = doctored.float.max64(root, 1.0).to_u64()
+    if k < 2 || fw < k || fh < k {
+        FieldSize { k: 1, w: fw, h: fh }
+    } else {
+        FieldSize { k, w: fw / k, h: fh / k }
+    }
+}
+
+/// The subject-weighted median of the depth `D`; `None` where no sample is subject. `weighted` holds a
+/// depth and its weight for each sample.
+fn subject_median(nearness: [f32], subject: [u8], mut weighted: [[f64; 2]]) -> Option<f64> {
+    let count: u64 = 0
+    let total: f64 = 0.0
+    for i in 0..subject.len() {
+        if subject[i] > 0 {
+            let w = subject[i].to_f64() / 255.0
+            weighted[count] = [1.0 - nearness[i].to_f64(), w]
+            count += 1
+            total += w
+        }
+    }
+    if total <= 0.0 { return .None }
+    // A stable sort, as Rust's: equal depths keep their order, and their weights add in it.
+    std.slice.sort_by(mut weighted[0..count], { a, b =>
+        doctored.float.total_order64(a[0]).cmp(doctored.float.total_order64(b[0]))
+    })
+    let running: f64 = 0.0
+    for i in 0..count {
+        running += weighted[i][1]
+        if running >= total / 2.0 { return .Some(weighted[i][0]) }
+    }
+    .Some(weighted[count - 1][0])
+}
+
+/// The guide at a run of plane pixels: each one's RGB in 0…1 times its alpha. At 32 bits (`encodes`) the RGB is
+/// the display code of the value clamped to 0…1, the value the picture shows.
+fn guide_run(
+    start: u64,
+    mut row: [[f32; 4]],
+    encodes: bool,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    encode: (mut [[f32; 4]]) -> () fails E,
+) fails E {
+    let n = row.len()
+    read(start, mut row[0..n])?
+    if encodes {
+        for i in 0..n { row[i] = held(row[i], 1.0) }
+        encode(mut row[0..n])?
+    }
+    for i in 0..n { row[i] = held(row[i], std.f32.clamp(row[i][3], 0.0, 1.0)) }
+}
+
+/// `p`'s RGB clamped to 0…1, times `by`.
+fn held(p: [f32; 4], by: f32) -> [f32; 4] {
+    [
+        std.f32.clamp(p[0], 0.0, 1.0) * by,
+        std.f32.clamp(p[1], 0.0, 1.0) * by,
+        std.f32.clamp(p[2], 0.0, 1.0) * by,
+        p[3],
+    ]
+}
+
+/// Channel `c` of the guide over the frame (x, y, width, height), reduced by `k` into `small` through the
+/// master box mean. `channel` holds a byte a frame pixel.
+fn reduced_guide(
+    plane_width: u64,
+    frame: [u64; 4],
+    c: u64,
+    k: u32,
+    mut channel: [u8],
+    mut small: [u8],
+    job: doctored.job.JobContext,
+    guide: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let fw = frame[2]
+    let row: Vec<[f32; 4]> = Vec.filled(fw, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..frame[3] {
+        job.check()?
+        guide((frame[1] + y) * plane_width + frame[0], mut row)?
+        for x in 0..fw {
+            let v = std.f32.clamp(row[x][c], 0.0, 1.0).to_f64()
+            channel[y * fw + x] = (v * 255.0).round().to_u8()
+        }
+    }
+    doctored.thumbnail_reduce.box_reduced(fw.to_u32(), frame[3].to_u32(), k, mut small, job, {
+        y, mut values, mut ends => {
+            for x in 0..fw { values[x] = channel[y.to_u64() * fw + x] }
+            ends[0] = fw.to_u32()
+            1
+        }
+    })?
+}
+
+/// The model's map, or with `of_subject` its subject mask, resampled to a field of `w` × `h`.
+fn resampled(
+    nearness: [f32],
+    subject: [u8],
+    map: [u64; 2],
+    of_subject: bool,
+    w: u64,
+    h: u64,
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for j in 0..h {
+        job.check()?
+        for i in 0..w {
+            let u = (i.to_f64() + 0.5) / w.to_f64() * map[0].to_f64()
+            let v = (j.to_f64() + 0.5) / h.to_f64() * map[1].to_f64()
+            let both = depth_at(nearness, subject, map[0], map[1], u, v)
+            out[j * w + i] = both[if of_subject { 1 } else { 0 }].to_f32()
+        }
+    }
+}
+
+/// `edge_refine`'s radius for a field of `w` × `h` of a map this size: one depth sample's footprint.
+fn footprint(w: u64, h: u64, map: [u64; 2]) -> f32 {
+    let sides = std.num.max(w, h).to_f64()
+        / doctored.float.max64(map[0].to_f64(), map[1].to_f64())
+    std.f64.clamp(sides.ceil(), 4.0, 64.0).to_f32()
+}
+
+/// How a request meets a plane: the plane's width and height, the frame in it (x, y, width, height), the
+/// field's size, and what the radius is made of.
+@repr(C)
+pub struct Scene {
+    plane: [u64; 2]
+    frame: [u64; 4]
+    field: [u64; 2]
+    /// `f`, the focus as a depth.
+    focus: f64
+    /// Focal Range and Blur Strength, in percent.
+    focal_range: f64
+    blur_strength: f64
+    /// `R`.
+    reach: u32
+}
+
+/// `(D, subject)` at plane pixel (x, y) from the guided field, `None` outside the frame; `subject` is
+/// empty for none.
+fn Scene.at(scene: Scene, nearness: [f32], subject: [f32], x: u64, y: u64) -> Option<[f64; 2]> {
+    let f = scene.frame
+    if x < f[0] || y < f[1] || x >= f[0] + f[2] || y >= f[1] + f[3] { return .None }
+    let scale_x = scene.field[0].to_f64() / f[2].to_f64()
+    let scale_y = scene.field[1].to_f64() / f[3].to_f64()
+    let u = (x - f[0]).to_f64() * scale_x + 0.5 * scale_x
+    let v = (y - f[1]).to_f64() * scale_y + 0.5 * scale_y
+    let s = both_at(scene.field[0], scene.field[1], u, v, { i =>
+        [nearness[i], if subject.is_empty() { 0.0 } else { subject[i] }]
+    })
+    .Some([1.0 - std.f64.clamp(s[0], 0.0, 1.0), std.f64.clamp(s[1], 0.0, 1.0)])
+}
+
+/// ρ for a pixel at depth `d` and field subject `subject` (THE RADIUS).
+fn Scene.rho(scene: Scene, d: f64, subject: f64) -> f64 {
+    let strength = scene.reach.to_f64() * scene.blur_strength / 100.0
+    let band = scene.focal_range / 100.0
+    let focus = scene.focus
+    if band >= 1.0 { return 0.0 }
+    let side = if d >= focus { 1.0 - focus } else { focus }
+    let far = (d - focus).abs() / doctored.float.max64(side, MIN_SIDE_SPAN)
+    let t = doctored.float.min64(far, 1.0)
+    strength * std.f64.clamp((t - band) / (1.0 - band), 0.0, 1.0) * (1.0 - subject)
+}
+
+/// Output Depth Map Only: the grey nearness with the source alpha inside the frame, the source outside.
+/// `decode` makes a row's greys the linear values whose display encodings they are, at 32 bits.
+fn Scene.depth_map(
+    scene: Scene,
+    nearness: [f32],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    decode: (mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let w = scene.plane[0]
+    let none: Vec<f32> = []
+    for y in 0..scene.plane[1] {
+        read(y * w, mut out[y * w..(y + 1) * w])?
+        let within = false
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            if scene.at(nearness, none, x, y) is .Some(both) {
+                let g = (1.0 - both[0]).to_f32()
+                out[i] = [g, g, g, out[i][3]]
+                within = true
+            }
+        }
+        if within {
+            let from = y * w + scene.frame[0]
+            decode(mut out[from..from + scene.frame[2]])?
+        }
+    }
+}
+
+/// The blur's straight samples from its disc `plane`, in place: Box Blur's straight combine, through the
+/// one implementation,
+/// then the soft-edge mix back toward the pixel's own sample by its
+/// subject (THE ORDER), through the one premultiplied mix; a pixel at `ρ = 0` is its own sample.
+fn Scene.blurred(
+    scene: Scene,
+    nearness: [f32],
+    subject: [f32],
+    range: doctored.filter_kernels.SampleRange,
+    mut plane: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let w = scene.plane[0]
+    let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..scene.plane[1] {
+        read(y * w, mut given)?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            let own = given[x]
+            let sample = plane[i]
+            plane[i] = own
+            let .Some(both) = scene.at(nearness, subject, x, y) else { continue }
+            if !(scene.rho(both[0], both[1]) > 0.0) { continue }
+            let blurred = doctored.ops_spatial.combine(.Mean, own, sample, range)
+            plane[i] = blurred
+            if both[1] > 0.0 {
+                doctored.style_composite.mix_premultiplied(
+                    blurred,
+                    own,
+                    both[1].to_f32(),
+                    !range.is_extended(),
+                    mut plane[i],
+                )
+            }
+        }
+    }
+}
+
+/// The haze over a straight sample at depth `d`.
+fn hazed(p: [f32; 4], haze: f64, d: f64) -> [f32; 4] {
+    let t = haze * d
+    let out = p
+    for c in 0..3 { out[c] = (p[c].to_f64() + t * (1.0 - p[c].to_f64())).to_f32() }
+    out
+}
+
+/// The haze, then at 32 bits the grade's stages on linear light (`front`, empty for none), then `back`, the
+/// stage that runs through the display encoding, over a row's samples. A clear pixel is left; `back` is
+/// handed the others.
+fn Scene.toned(
+    scene: Scene,
+    nearness: [f32],
+    haze: f64,
+    front: [doctored.sampling_develop_filter.Stages],
+    mut out: [[f32; 4]],
+    job: doctored.job.JobContext,
+    back: (mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let w = scene.plane[0]
+    let none: Vec<f32> = []
+    let seen: Vec<u64> = Vec.with_capacity(w)
+    let colours: Vec<[f32; 4]> = Vec.with_capacity(w)
+    let amount = haze / 100.0 * HAZE_MAX
+    for y in 0..scene.plane[1] {
+        job.check()?
+        seen.clear()
+        colours.clear()
+        for x in 0..w {
+            let p = out[y * w + x]
+            if p[3] <= 0.0 { continue }
+            if amount > 0.0 {
+                if scene.at(nearness, none, x, y) is .Some(both) { p = hazed(p, amount, both[0]) }
+            }
+            if !front.is_empty() {
+                let rgb = front[0].linear_front([p[0], p[1], p[2]])
+                p = [rgb[0], rgb[1], rgb[2], p[3]]
+            }
+            seen.push(y * w + x)
+            colours.push(p)
+        }
+        if seen.is_empty() { continue }
+        back(mut colours)?
+        for k in 0..seen.len() { out[seen[k]] = colours[k] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/depth_blur.rs`. A `scene` and a `range` are slices of one; `contexts` are the hosts of the
+// plane's pixels and of its display encoding or decoding, 0 for none. Each answers 1, or 2 when cancelled; a
+// trap answers 0.
+
+/// 3 for a sample that is not finite, 4 for a map of one depth.
+@export("drb_depth_normalize")
+pub fn export_normalize(mut raw: [f32]) -> i32 {
+    try {
+        normalize(mut raw)?
+        1
+    } catch { why => match why {
+        .NotFinite => 3,
+        .NoRange => 4,
+    } }
+}
+
+@export("drb_depth_max_radius")
+pub fn export_max_radius(w: u32, h: u32, mut out: u32) -> i32 {
+    out = max_radius(w, h)
+    1
+}
+
+@export("drb_depth_field_size")
+pub fn export_field_size(fw: u64, fh: u64, mut k: u64, mut w: u64, mut h: u64) -> i32 {
+    let size = field_size(fw, fh)
+    k = size.k
+    w = size.w
+    h = size.h
+    1
+}
+
+@export("drb_depth_subject_median")
+pub fn export_subject_median(
+    nearness: [f32],
+    subject: [u8],
+    mut weighted: [[f64; 2]],
+    mut out: f64,
+    mut found: bool,
+) -> i32 {
+    let made = subject_median(nearness, subject, mut weighted)
+    found = made.is_some()
+    if made is .Some(d) { out = d }
+    1
+}
+
+/// The model's nearness and subject at a depth-pixel position.
+@export("drb_depth_at")
+pub fn export_depth_at(
+    nearness: [f32],
+    subject: [u8],
+    w: u64,
+    h: u64,
+    u: f64,
+    v: f64,
+    mut out: [f64],
+) -> i32 {
+    let both = depth_at(nearness, subject, w, h, u, v)
+    out[0] = both[0]
+    out[1] = both[1]
+    1
+}
+
+@export("drb_depth_reduced_guide")
+pub fn export_reduced_guide(
+    plane_width: u64,
+    frame: [u64],
+    c: u64,
+    k: u32,
+    mut channel: [u8],
+    mut small: [u8],
+    contexts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let within: [u64; 4] = [frame[0], frame[1], frame[2], frame[3]]
+    try {
+        reduced_guide(plane_width, within, c, k, mut channel, mut small, host, {
+            start, mut row => guide_run(
+                start,
+                mut row,
+                contexts[1] != 0,
+                { at, mut run => doctored.source.pixels(contexts[0], at, mut run)? },
+                { mut run => doctored.source.recolour(contexts[1], mut run)? },
+            )?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `sizes` are the map's width and height, then the field's.
+@export("drb_depth_resampled")
+pub fn export_resampled(
+    nearness: [f32],
+    subject: [u8],
+    sizes: [u64],
+    of_subject: bool,
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    let map: [u64; 2] = [sizes[0], sizes[1]]
+    try {
+        resampled(nearness, subject, map, of_subject, sizes[2], sizes[3], mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The field `coarse` refined by the picture (`edge_refine.refine`, Smart Radius off) into `out`, a copy of
+/// it. `reduced` holds the guide's three channels one after another, or nothing where the field is the
+/// frame itself; `sizes` are `drb_depth_resampled`'s.
+@export("drb_depth_refined")
+pub fn export_refined(
+    plane_width: u64,
+    frame: [u64],
+    sizes: [u64],
+    reduced: [u8],
+    area: [u8],
+    coarse: [f32],
+    mut out: [f32],
+    contexts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = sizes[2]
+    let h = sizes[3]
+    let how = doctored.edge_refine.EdgeRefine {
+        radius: footprint(w, h, [sizes[0], sizes[1]]),
+        smart: false,
+    }
+    try {
+        doctored.edge_refine.refine(coarse, area, w, h, how, mut out, host, { start, mut row => {
+            if reduced.is_empty() {
+                guide_run(
+                    (frame[1] + start / w) * plane_width + frame[0] + start % w,
+                    mut row,
+                    contexts[1] != 0,
+                    { at, mut run => doctored.source.pixels(contexts[0], at, mut run)? },
+                    { mut run => doctored.source.recolour(contexts[1], mut run)? },
+                )?
+            } else {
+                for x in 0..row.len() {
+                    for c in 0..3 { row[x][c] = reduced[c * w * h + start + x].to_f32() / 255.0 }
+                }
+            }
+        } })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_depth_map")
+pub fn export_depth_map(
+    scene: [Scene],
+    nearness: [f32],
+    mut out: [[f32; 4]],
+    contexts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        scene[0].depth_map(
+            nearness,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(contexts[0], start, mut row)? },
+            { mut row => {
+                if contexts[1] != 0 { doctored.source.recolour(contexts[1], mut row)? }
+            } },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The blur's disc plane (`sampling_disc.disc_plane`, whose `spans` and `ring` these are). With a subject a
+/// pixel weighs `1 − subject` in its neighbours' discs, so the
+/// subject stays out of the blur around it (THE ORDER).
+@export("drb_depth_disc")
+pub fn export_disc(
+    scene: [Scene],
+    nearness: [f32],
+    subject: [f32],
+    alpha_floor: f64,
+    mut spans: [u32],
+    mut ring: [[f64; 5]],
+    mut out: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = scene[0].plane[0]
+    let weight: doctored.sampling_disc.DiscWeight = if subject.is_empty() { .Even } else { .Held }
+    try {
+        doctored.sampling_disc.disc_plane(
+            w,
+            scene[0].plane[1],
+            scene[0].reach.to_u64(),
+            weight,
+            alpha_floor,
+            mut spans,
+            mut ring,
+            mut out,
+            host,
+            { start, mut row => doctored.source.pixels(context, start, mut row)? },
+            { start, mut radii => {
+                for x in 0..radii.len() {
+                    let both = scene[0].at(nearness, subject, x, start / w)
+                    radii[x] = if both is .Some(b) { scene[0].rho(b[0], b[1]) } else { 0.0 }
+                }
+            } },
+            { start, mut weights => {
+                for x in 0..weights.len() {
+                    let both = scene[0].at(nearness, subject, x, start / w)
+                    weights[x] = if both is .Some(b) { 1.0 - b[1] } else { 1.0 }
+                }
+            } },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_depth_blurred")
+pub fn export_blurred(
+    scene: [Scene],
+    nearness: [f32],
+    subject: [f32],
+    range: [doctored.filter_kernels.SampleRange],
+    mut plane: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        scene[0].blurred(nearness, subject, range[0], mut plane, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The plane's own samples, where no blur runs.
+@export("drb_depth_own")
+pub fn export_own(w: u64, mut out: [[f32; 4]], context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        doctored.sampling_gaussian.copy_band(w, 0, out.len() / w, mut out, host, {
+            start, mut row => doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `haze` is a percentage; `back` the host of the display stage, 0 for none.
+@export("drb_depth_toned")
+pub fn export_toned(
+    scene: [Scene],
+    nearness: [f32],
+    haze: f64,
+    front: [doctored.sampling_develop_filter.Stages],
+    mut out: [[f32; 4]],
+    back: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        scene[0].toned(nearness, haze, front, mut out, host, { mut row => {
+            if back != 0 { doctored.source.recolour(back, mut row)? }
+        } })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The depth, the subject and ρ at a plane pixel in binary64, for the test that holds them to the Rust
+/// they replaced; `found` is false outside the frame.
+@export("drb_depth_numbers")
+pub fn export_numbers(
+    scene: [Scene],
+    nearness: [f32],
+    subject: [f32],
+    x: u64,
+    y: u64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    let made = scene[0].at(nearness, subject, x, y)
+    found = made.is_some()
+    if made is .Some(both) {
+        out[0] = both[0]
+        out[1] = both[1]
+        out[2] = scene[0].rho(both[0], both[1])
+    }
+    1
+}

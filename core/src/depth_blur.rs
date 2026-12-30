@@ -65,18 +65,20 @@
 //! decoded back. Output Depth Map Only writes the grey `n` with the source
 //! alpha inside the frame (at 32 bits the linear value whose display encoding
 //! is `n`) and leaves the rest alone.
+//!
+//! The normalization, the focus, the field, the radius and each stage's pixels are Blood's
+//! (`blood/depth_blur.blood`). The request, the plan and the order of the stages are here; so is the document's
+//! display encoding, which a stage asks for a row at a time.
 use crate::adjust_lut::base64_decode;
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read, Recolour};
 use crate::display_encoding::DisplayEncoding;
-use crate::edge_refine::{refine, EdgeRefine, AREA_INCLUDE};
-use crate::filter_kernels::SampleRange;
+use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
 use crate::ops_spatial::SpatialKernel;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_disc::{disc_plan, disc_plane, DiscWeight};
-use crate::sampling_radial::sample_exact;
-use crate::style_composite::mix_premultiplied_in;
-use crate::thumbnail_reduce::box_reduced;
+use crate::sampling_disc::{self, disc_plan};
 use serde_json::{Map, Value};
 
 /// The byte cap of a `depth_blur` request's JSON text (the `params_json` of
@@ -88,29 +90,8 @@ use serde_json::{Map, Value};
 pub(crate) const MAX_REQUEST_BYTES: usize = 8 << 20;
 /// The most depth samples a request may carry (a 1024 × 1024 map).
 pub(crate) const MAX_DEPTH_PIXELS: u64 = 1 << 20;
-/// The most pixels the guided depth field holds. 4.2 million (a 2048 × 2048
-/// field) is ten times the model's own resolution on each side's worth of
-/// detail, so the guide still places every depth edge to within a pixel of
-/// a reduced frame, while the guided filter's ~64 bytes a pixel stay near
-/// 270 MB however large the picture.
-pub(crate) const FIELD_MAX_PIXELS: u64 = 1 << 22;
-/// The haze's strength at Haze 100 on the farthest depth: 60 % of the way to
-/// white. Fully white would erase the background entirely, which no real
-/// atmosphere does at portrait distances; 0.6 is our own shaping, not a fit.
-const HAZE_MAX: f64 = 0.6;
-/// The narrowest a side of the focus is measured as (module doc, THE RADIUS):
-/// a focus within a tenth of either end leaves a side too thin to divide by,
-/// where the model's noise of a few hundredths in `D` would swing a pixel from
-/// sharp to fully blurred. Our own shaping, not a fit.
-const MIN_SIDE_SPAN: f64 = 0.1;
 /// The grain's fixed seed, so a replayed step draws the same grain.
 const DEPTH_GRAIN_SEED: u64 = 0x5EED_DE97;
-/// The largest radius is the plane's longer side over this: a 6000-pixel
-/// photograph blurs its background with discs of up to 100 pixels (the disc
-/// kernel's own ceiling), which is about a portrait lens wide open, and a
-/// 1000-pixel one with discs of 25, so the look belongs to the picture rather
-/// than to its pixel count.
-const RADIUS_DIVISOR: f64 = 40.0;
 /// The depth stage's term per field pixel, beside `edge_refine::BYTES_PER_PIXEL`:
 /// the guided nearness and subject (f32 each), the unguided plane each is
 /// refined from beside its result and the all-INCLUDE area plane are 17 bytes;
@@ -181,8 +162,28 @@ struct Field {
     width: usize,
     height: usize,
     nearness: Vec<f32>,
-    subject: Option<Vec<f32>>,
+    /// Empty for none.
+    subject: Vec<f32>,
 }
+
+/// How a request meets a plane, as Blood reads it: the plane's size, the frame in it, the field's size,
+/// and what the radius is made of (the focus, two percentages, and `R`).
+#[repr(C)]
+pub(crate) struct Scene {
+    pub plane: [usize; 2],
+    pub frame: [usize; 4],
+    pub field: [usize; 2],
+    pub focus: f64,
+    pub focal_range: f64,
+    pub blur_strength: f64,
+    pub reach: u32,
+}
+
+/// The area plane's category for a pixel that is always refined (`edge_refine`).
+const AREA_INCLUDE: u8 = 255;
+
+/// The two hosts a stage reads through: the plane's pixels, and its display encoding, 0 for none.
+type Hosts = [u64; 2];
 
 fn whole(value: &Value, name: &str) -> Result<u32, String> {
     value
@@ -228,25 +229,13 @@ impl DepthPlane {
             })?;
         let mut raw: Vec<f32> = reserved_vec(count)?;
         for b in bytes.as_chunks::<4>().0 {
-            let n = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            if !n.is_finite() {
-                return Err("depth map samples must be finite".into());
-            }
-            raw.push(n);
+            raw.push(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         }
         drop(bytes);
-        let (min, max) = raw
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
-                (lo.min(*v), hi.max(*v))
-            });
-        let span = f64::from(max) - f64::from(min);
-        // Below a millionth the map is one depth: no order to blur by.
-        if span <= 1e-6 {
-            return Err("depth map has no range".into());
-        }
-        for v in &mut raw {
-            *v = ((f64::from(*v) - f64::from(min)) / span) as f32;
+        match blood::depth_normalize(&mut raw) {
+            3 => return Err("depth map samples must be finite".into()),
+            4 => return Err("depth map has no range".into()),
+            _ => {}
         }
         let frame = field("frame")?
             .as_array()
@@ -282,23 +271,17 @@ impl DepthPlane {
     /// The bilinear `(nearness, subject)` at depth-pixel position `(u, v)`
     /// (centres at half-integers).
     fn at(&self, (u, v): (f64, f64)) -> (f64, f64) {
-        let read = |i: usize| {
-            [
-                self.nearness[i],
-                self.subject
-                    .as_ref()
-                    .map_or(0.0, |s| f32::from(s[i]) / 255.0),
-                0.0,
-                1.0,
-            ]
-        };
-        let s = sample_exact(
-            &read,
-            (self.width as usize, self.height as usize),
-            (u, v),
-            true,
+        let mut out = [0.0; 2];
+        blood::depth_at(
+            &self.nearness,
+            self.subject.as_deref().unwrap_or_default(),
+            self.width as usize,
+            self.height as usize,
+            u,
+            v,
+            &mut out,
         );
-        (s[0], s[1])
+        (out[0], out[1])
     }
 }
 
@@ -416,12 +399,12 @@ impl DepthBlur {
             && !self.depth_only
     }
 
-    /// `R`: the plane's longer side over [`RADIUS_DIVISOR`], within the disc
+    /// `R`: the plane's longer side over 40, within the disc
     /// kernel's 1…100.
     pub(crate) fn max_radius(dimensions: (u32, u32)) -> u32 {
-        (f64::from(dimensions.0.max(dimensions.1)) / RADIUS_DIVISOR)
-            .round()
-            .clamp(1.0, 100.0) as u32
+        let mut out = 0;
+        blood::depth_max_radius(dimensions.0, dimensions.1, &mut out);
+        out
     }
 
     /// The focus `f` (module doc, THE RADIUS), at depth resolution.
@@ -432,27 +415,18 @@ impl DepthBlur {
                 .subject
                 .as_ref()
                 .ok_or("focus subject needs the depth input's subject mask")?;
-            let mut weighted: Vec<(f64, f64)> = reserved_vec(subject.len())?;
-            let mut total = 0.0;
-            for (n, s) in depth.nearness.iter().zip(subject) {
-                if *s > 0 {
-                    let w = f64::from(*s) / 255.0;
-                    weighted.push((1.0 - f64::from(*n), w));
-                    total += w;
-                }
-            }
-            if total <= 0.0 {
-                return Err("focus subject found no subject in the depth input".into());
-            }
-            weighted.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut running = 0.0;
-            for (d, w) in &weighted {
-                running += w;
-                if running >= total / 2.0 {
-                    return Ok(*d);
-                }
-            }
-            return Ok(weighted.last().map_or(0.0, |(d, _)| *d));
+            let mut weighted = zeros(subject.len(), [0.0; 2])?;
+            let (mut median, mut found) = (0.0, false);
+            blood::depth_subject_median(
+                &depth.nearness,
+                subject,
+                &mut weighted,
+                &mut median,
+                &mut found,
+            );
+            return found
+                .then_some(median)
+                .ok_or_else(|| "focus subject found no subject in the depth input".into());
         }
         if let Some([x, y]) = self.focal_point {
             let [fx, fy, fw, fh] = depth.frame.map(f64::from);
@@ -475,14 +449,10 @@ impl DepthBlur {
     }
 
     /// The field's reduction `k` and size for a frame of `fw × fh`.
-    fn field_size(fw: usize, fh: usize) -> (usize, usize, usize) {
-        let pixels = fw as f64 * fh as f64;
-        let k = (pixels / FIELD_MAX_PIXELS as f64).sqrt().ceil().max(1.0) as usize;
-        if k < 2 || fw < k || fh < k {
-            (1, fw, fh)
-        } else {
-            (k, fw / k, fh / k)
-        }
+    pub(crate) fn field_size(fw: usize, fh: usize) -> (usize, usize, usize) {
+        let (mut k, mut w, mut h) = (0, 0, 0);
+        blood::depth_field_size(fw, fh, &mut k, &mut w, &mut h);
+        (k, w, h)
     }
 
     /// `(scratch, work)` of a run on a plane of `dimensions`, refused before
@@ -536,96 +506,68 @@ impl DepthBlur {
         Ok((scratch, work))
     }
 
-    /// The guided field over `frame` (module doc, THE FIELD); `guide(i)` is
-    /// plane pixel `i`'s guide RGB in 0…1 times its alpha.
+    /// The guided field over `frame` (module doc, THE FIELD); `hosts` give the plane's pixels and their
+    /// display codes.
     fn field(
         &self,
-        guide: &impl Fn(usize) -> [f32; 3],
+        hosts: &Hosts,
         plane_width: usize,
         frame: [usize; 4],
         job: JobContext<'_>,
     ) -> Result<Field, String> {
-        let [fx, fy, fw, fh] = frame;
+        let [_, _, fw, fh] = frame;
         let (k, w, h) = Self::field_size(fw, fh);
         let m = w * h;
-        let depth = &self.depth;
-        let (dw, dh) = (f64::from(depth.width), f64::from(depth.height));
         // The guide over the field: the frame itself, or each channel reduced
         // by `k` through the master box mean.
-        let reduced = if k > 1 {
-            let mut channels: Vec<Vec<u8>> = Vec::with_capacity(3);
-            for c in 0..3 {
-                let mut channel: Vec<u8> = reserved_vec(fw * fh)?;
-                for y in 0..fh {
-                    job.check()?;
-                    for x in 0..fw {
-                        let v = guide((fy + y) * plane_width + fx + x)[c];
-                        channel.push((f64::from(v.clamp(0.0, 1.0)) * 255.0).round() as u8);
-                    }
-                }
-                let (small, sw, sh) =
-                    box_reduced(&channel, fw as u32, fh as u32, k as u32, |v| v, job)?
-                        .ok_or("depth blur could not reduce its guide")?;
-                if (sw as usize, sh as usize) != (w, h) {
-                    return Err("depth blur guide size differs from its field".into());
-                }
-                channels.push(small);
+        let mut reduced: Vec<u8> = Vec::new();
+        if k > 1 {
+            reduced = zeros(3 * m, 0)?;
+            let mut channel: Vec<u8> = zeros(fw * fh, 0)?;
+            for (c, small) in reduced.chunks_exact_mut(m).enumerate() {
+                blood::finished(blood::depth_reduced_guide(
+                    plane_width,
+                    &frame,
+                    c,
+                    k as u32,
+                    &mut channel,
+                    small,
+                    hosts,
+                    blood::host(&job),
+                ))?;
             }
-            Some(channels)
-        } else {
-            None
+        }
+        let area = zeros(m, AREA_INCLUDE)?;
+        let subject = self.depth.subject.as_deref().unwrap_or_default();
+        let sizes = [self.depth.width as usize, self.depth.height as usize, w, h];
+        let guided = |of_subject: bool, job: JobContext<'_>| -> Result<Vec<f32>, String> {
+            let mut coarse = zeros(m, 0.0)?;
+            blood::finished(blood::depth_resampled(
+                &self.depth.nearness,
+                subject,
+                &sizes,
+                of_subject,
+                &mut coarse,
+                blood::host(&job),
+            ))?;
+            let mut out = coarse.clone();
+            blood::finished(blood::depth_refined(
+                plane_width,
+                &frame,
+                &sizes,
+                &reduced,
+                &area,
+                &coarse,
+                &mut out,
+                hosts,
+                blood::host(&job),
+            ))?;
+            Ok(out)
         };
-        let guide_at = |i: usize| -> [f32; 3] {
-            match &reduced {
-                Some(channels) => std::array::from_fn(|c| f32::from(channels[c][i]) / 255.0),
-                None => guide((fy + i / w) * plane_width + fx + i % w),
-            }
-        };
-        let parameters = EdgeRefine {
-            radius: ((w.max(h) as f64 / dw.max(dh)).ceil().clamp(4.0, 64.0)) as f32,
-            smart: false,
-        };
-        let mut area: Vec<u8> = reserved_vec(m)?;
-        area.resize(m, AREA_INCLUDE);
-        let resampled = |subject: bool, job: JobContext<'_>| -> Result<Vec<f32>, String> {
-            let mut plane: Vec<f32> = reserved_vec(m)?;
-            for j in 0..h {
-                job.check()?;
-                for i in 0..w {
-                    let u = (i as f64 + 0.5) / w as f64 * dw;
-                    let v = (j as f64 + 0.5) / h as f64 * dh;
-                    let (n, s) = depth.at((u, v));
-                    plane.push(if subject { s } else { n } as f32);
-                }
-            }
-            Ok(plane)
-        };
-        let dimensions = (w as u32, h as u32);
-        let stage = job.range(0.0, 0.5);
-        let coarse = resampled(false, stage)?;
-        let nearness = refine(
-            guide_at,
-            &coarse,
-            Some(&area),
-            dimensions,
-            parameters,
-            stage,
-        )?;
-        drop(coarse);
-        let subject = match depth.subject {
-            Some(_) => {
-                let stage = job.range(0.5, 1.0);
-                let coarse = resampled(true, stage)?;
-                Some(refine(
-                    guide_at,
-                    &coarse,
-                    Some(&area),
-                    dimensions,
-                    parameters,
-                    stage,
-                )?)
-            }
-            None => None,
+        let nearness = guided(false, job.range(0.0, 0.5))?;
+        let subject = match self.depth.subject {
+            Some(_) => guided(true, job.range(0.5, 1.0))?,
+            None => Vec::new(),
         };
         Ok(Field {
             width: w,
@@ -658,127 +600,41 @@ impl DepthBlur {
             (false, _) => None,
         };
         let focus = self.focus()?;
-        let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
-        let n = pixel_count(dimensions.0, dimensions.1)?;
-        let guide = |i: usize| -> [f32; 3] {
-            let p = read(i);
-            let rgb = match encoding {
-                Some(e) => {
-                    let code = e.encode([
-                        p[0].clamp(0.0, 1.0),
-                        p[1].clamp(0.0, 1.0),
-                        p[2].clamp(0.0, 1.0),
-                        p[3],
-                    ]);
-                    [code[0], code[1], code[2]]
+        let read = Read(read);
+        let pixels = Hosted::<dyn Pixels>::new(&read);
+        let encode = |rgba: &mut [[f32; 4]]| {
+            if let Some(e) = encoding {
+                for p in rgba {
+                    *p = e.encode(*p);
                 }
-                None => [p[0], p[1], p[2]],
-            };
-            rgb.map(|v| v.clamp(0.0, 1.0) * p[3].clamp(0.0, 1.0))
-        };
-        let field = self.field(&guide, w, frame, job.range(0.0, 0.3))?;
-        let [fx, fy, fw, fh] = frame;
-        let (scale_x, scale_y) = (
-            field.width as f64 / fw as f64,
-            field.height as f64 / fh as f64,
-        );
-        // `(D, subject)` at plane pixel (x, y), None outside the frame.
-        let depth_at = |x: usize, y: usize| -> Option<(f64, f64)> {
-            if x < fx || y < fy || x >= fx + fw || y >= fy + fh {
-                return None;
             }
-            let read = |i: usize| {
-                [
-                    field.nearness[i],
-                    field.subject.as_ref().map_or(0.0, |s| s[i]),
-                    0.0,
-                    1.0,
-                ]
-            };
-            let q = (
-                (x - fx) as f64 * scale_x + 0.5 * scale_x,
-                (y - fy) as f64 * scale_y + 0.5 * scale_y,
-            );
-            let s = sample_exact(&read, (field.width, field.height), q, true);
-            Some((1.0 - s[0].clamp(0.0, 1.0), s[1].clamp(0.0, 1.0)))
         };
-        let strength = Self::max_radius(dimensions) as f64 * self.blur_strength / 100.0;
-        let band = self.focal_range / 100.0;
-        // ρ for a pixel at depth `d` and field subject `subject` (THE RADIUS).
-        let rho = |d: f64, subject: f64| -> f64 {
-            if band >= 1.0 {
-                return 0.0;
+        let decode = |rgba: &mut [[f32; 4]]| {
+            if let Some(e) = encoding {
+                for p in rgba {
+                    *p = e.decode(*p);
+                }
             }
-            let side = if d >= focus { 1.0 - focus } else { focus };
-            let t = ((d - focus).abs() / side.max(MIN_SIDE_SPAN)).min(1.0);
-            strength * ((t - band) / (1.0 - band)).clamp(0.0, 1.0) * (1.0 - subject)
         };
-        let radius = |x: usize, y: usize| -> f64 { depth_at(x, y).map_or(0.0, |(d, s)| rho(d, s)) };
-        let stage = job.range(0.3, 0.8);
-        let mut out: Vec<[f32; 4]> = if self.depth_only {
-            let mut out = reserved_vec(n)?;
-            for i in 0..n {
-                stage.every(i)?;
-                let source = read(i);
-                out.push(match depth_at(i % w, i / w) {
-                    None => source,
-                    Some((d, _)) => {
-                        let g = (1.0 - d) as f32;
-                        let grey = [g, g, g, source[3]];
-                        match encoding {
-                            Some(e) => e.decode(grey),
-                            None => grey,
-                        }
-                    }
-                });
+        let encode = Hosted::<Recolour>::new(&encode);
+        let decode = Hosted::<Recolour>::new(&decode);
+        let host = |coder: &Hosted<'_, Recolour<'_>>| {
+            if extended {
+                coder.context()
+            } else {
+                0
             }
+        };
+        let hosts = [pixels.context(), host(&encode), host(&decode)];
+        let made = self.spread(&hosts, dimensions, frame, focus, range, job);
+        // One of the three may hold what stopped a stage; the others answer a plain cancel.
+        if let Some(why) = encode.failed().or(decode.failed()).or(pixels.failed()) {
+            return Err(why);
+        }
+        let (scene, field, mut out) = made?;
+        if self.depth_only {
             return Ok(out);
-        } else if self.blurs() {
-            // A held pixel weighs `1 − subject` in its neighbours' discs, so the
-            // subject stays out of the blur around it (THE ORDER).
-            let held = |i: usize| -> f64 { depth_at(i % w, i / w).map_or(1.0, |(_, s)| 1.0 - s) };
-            let weight = match field.subject {
-                Some(_) => DiscWeight::Held(&held),
-                None => DiscWeight::Even,
-            };
-            let disc = disc_plane(
-                &read,
-                dimensions,
-                radius,
-                Self::max_radius(dimensions),
-                weight,
-                range.alpha_floor(),
-                stage,
-            )?;
-            // Box Blur's straight combine, through the one implementation,
-            // then the soft-edge mix back toward the pixel's own sample by its
-            // subject (THE ORDER), through the one premultiplied mix.
-            let combine = SpatialKernel::BoxBlur { radius: 1 };
-            let mut disc = disc;
-            for (i, sample) in disc.iter_mut().enumerate() {
-                stage.every(i)?;
-                let own = read(i);
-                *sample = match depth_at(i % w, i / w) {
-                    Some((d, s)) if rho(d, s) > 0.0 => {
-                        let blurred = combine.combine_in(own, *sample, range);
-                        if s > 0.0 {
-                            mix_premultiplied_in(blurred, own, s as f32, !extended)
-                        } else {
-                            blurred
-                        }
-                    }
-                    _ => own,
-                };
-            }
-            disc
-        } else {
-            let mut out = reserved_vec(n)?;
-            for i in 0..n {
-                stage.every(i)?;
-                out.push(read(i));
-            }
-            out
-        };
+        }
         let grade = self.grade();
         let front = if extended {
             Some(grade.linear_front()?)
@@ -786,32 +642,26 @@ impl DepthBlur {
             None
         };
         let back = if extended { grade.finish_op()? } else { None };
-        let haze = self.haze / 100.0 * HAZE_MAX;
-        for y in 0..h {
-            job.check()?;
-            for x in 0..w {
-                let p = &mut out[y * w + x];
-                if p[3] <= 0.0 {
-                    continue;
-                }
-                if haze > 0.0 {
-                    if let Some((d, _)) = depth_at(x, y) {
-                        let t = haze * d;
-                        for c in p.iter_mut().take(3) {
-                            *c = (f64::from(*c) + t * (1.0 - f64::from(*c))) as f32;
-                        }
-                    }
-                }
-                if let Some(front) = &front {
-                    let rgb = front.apply([p[0], p[1], p[2]]);
-                    *p = [rgb[0], rgb[1], rgb[2], p[3]];
-                }
-                if let (Some(op), Some(e)) = (&back, encoding) {
-                    let rgb = e.scaled([p[0], p[1], p[2]], |c| op.apply(c));
-                    *p = [rgb[0], rgb[1], rgb[2], p[3]];
+        let finish = |rgba: &mut [[f32; 4]]| {
+            if let (Some(op), Some(e)) = (&back, encoding) {
+                for p in rgba {
+                    let [r, g, b] = e.scaled([p[0], p[1], p[2]], |c| op.apply(c));
+                    *p = [r, g, b, p[3]];
                 }
             }
-        }
+        };
+        let finish = Hosted::<Recolour>::new(&finish);
+        let answer = blood::depth_toned(
+            &[scene],
+            &field.nearness,
+            self.haze,
+            front.as_ref().map_or(&[], |front| front.stages()),
+            &mut out,
+            if back.is_some() { finish.context() } else { 0 },
+            blood::host(&job),
+        );
+        finish.settle(answer)?;
+        drop(field);
         if !extended && !grade.identity() {
             let toned =
                 grade.plane_in(|i| out[i], dimensions, u64::MAX, range, job.range(0.8, 0.9))?;
@@ -821,16 +671,83 @@ impl DepthBlur {
             let kernel = self.grain_kernel();
             let grain =
                 kernel.plane_in(|i| out[i], dimensions, u64::MAX, range, job.range(0.9, 1.0))?;
-            for (p, g) in out.iter_mut().zip(&grain) {
-                *p = match encoding {
-                    Some(e) => {
-                        let code = e.encode(*p);
-                        e.decode_changed(*p, code, kernel.combine_in(code, *g, range))
+            match encoding {
+                // The document's encoding is applied a row at a time.
+                Some(e) => {
+                    let w = dimensions.0 as usize;
+                    let mut codes = zeros(w, [0.0; 4])?;
+                    for (row, grain) in out.chunks_exact_mut(w).zip(grain.chunks_exact(w)) {
+                        for (code, p) in codes.iter_mut().zip(&*row) {
+                            *code = e.encode(*p);
+                        }
+                        let mut grained = codes.clone();
+                        kernel.combine_run(&mut grained, grain, range);
+                        for ((p, code), result) in row.iter_mut().zip(&codes).zip(grained) {
+                            *p = e.decode_changed(*p, *code, result);
+                        }
                     }
-                    None => kernel.combine_in(*p, *g, range),
-                };
+                }
+                None => kernel.combine_run(&mut out, &grain, range),
             }
         }
         Ok(out)
+    }
+
+    /// The plane through the blur, or Output Depth Map Only's, with what the later stages read: `hosts` are
+    /// the plane's pixels, its display encoding and its decoding.
+    fn spread(
+        &self,
+        &[pixels, encode, decode]: &[u64; 3],
+        dimensions: (u32, u32),
+        frame: [usize; 4],
+        focus: f64,
+        range: &SampleRange,
+        job: JobContext<'_>,
+    ) -> Result<(Scene, Field, Vec<[f32; 4]>), String> {
+        let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
+        let field = self.field(&[pixels, encode], w, frame, job.range(0.0, 0.3))?;
+        let scene = [Scene {
+            plane: [w, h],
+            frame,
+            field: [field.width, field.height],
+            focus,
+            focal_range: self.focal_range,
+            blur_strength: self.blur_strength,
+            reach: Self::max_radius(dimensions),
+        }];
+        let (nearness, subject) = (&field.nearness, &field.subject);
+        let part = job.range(0.3, 0.8);
+        let job = blood::host(&part);
+        let mut out = if self.blurs() {
+            // Freed before the combine, as the disc's own caller frees them.
+            let (spans, ring) = sampling_disc::working(w, scene[0].reach);
+            let mut spans = zeros(spans, 0)?;
+            let mut ring = zeros(ring, [0.0; 5])?;
+            let mut out = zeros(w * h, [0.0; 4])?;
+            blood::finished(blood::depth_disc(
+                &scene,
+                nearness,
+                subject,
+                range.alpha_floor(),
+                &mut spans,
+                &mut ring,
+                &mut out,
+                pixels,
+                job,
+            ))?;
+            out
+        } else {
+            zeros(w * h, [0.0; 4])?
+        };
+        blood::finished(if self.depth_only {
+            blood::depth_map(&scene, nearness, &mut out, &[pixels, decode], job)
+        } else if self.blurs() {
+            let range = range.record();
+            blood::depth_blurred(&scene, nearness, subject, &range, &mut out, pixels, job)
+        } else {
+            blood::depth_own(w, &mut out, pixels, job)
+        })?;
+        let [scene] = scene;
+        Ok((scene, field, out))
     }
 }

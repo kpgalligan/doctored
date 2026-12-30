@@ -56,20 +56,19 @@
 //! samples from the counterclockwise side). Reconstruct scales the
 //! displacement toward zero, `D′ = D·(1 − min(1, a·ω))`; Freeze and Thaw move
 //! `F` toward 1 and 0 by `min(1, strength·f·ω)`.
-use crate::filter_kernels::SampleRange;
+//!
+//! The grid, the dabs and the render are Blood's (`blood/liquify.blood`), over the nodes a [`LiquifyField`]
+//! holds here. The strokes' JSON, the plan and the refusals are here, and so is a document's transfer.
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read, Recolour};
+use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
+use crate::ops_photographic::valid;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
-use crate::sampling::{map_into, Kernel, Unorm};
 use crate::sampling_linear::LinearUnit;
 use image::RgbaImage;
 use serde_json::{Map, Value};
-use std::cell::RefCell;
 
-/// The most nodes a field keeps along its longer side. 2048 is the workspace
-/// proxy's longest side too, so a proxy pixel never falls between two nodes of
-/// a coarser grid than it can show, and a full field is 4.2 million nodes
-/// (80 MiB at [`BYTES_PER_NODE`]) however large the plane.
-pub(crate) const FIELD_MAX_SIDE: u32 = 2048;
 pub(crate) const MAX_STROKES: usize = 2048;
 pub(crate) const MAX_STROKE_POINTS: usize = 8192;
 pub(crate) const MAX_POINTS: usize = 131_072;
@@ -92,15 +91,6 @@ pub(crate) const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 /// 2.6e9 in all, below `sampling_gaussian::MAX_DESTRUCTIVE_WORK` (24e9), the
 /// smallest ceiling any caller holds.
 pub(crate) const MAX_WORK: u64 = 1_000_000_000;
-/// Pucker's and Bloat's step per unit-weight dab, as a fraction of the node's
-/// distance from the dab centre: ten dabs at full strength move a point about
-/// two thirds of the way in, so a brush held at full Pressure acts within about
-/// three seconds at the workspace's three dwells a second without collapsing in
-/// one dab.
-pub(crate) const RATE: f64 = 0.1;
-/// Twirl's angle per unit-weight dab, in radians (8.6°): a quarter turn takes
-/// about ten full-strength dabs, the same pace as [`RATE`].
-pub(crate) const TWIRL_RADIANS: f64 = 0.15;
 /// [`plan`]'s per-pixel term: the n×16 plane [`plane`] returns is the only
 /// buffer that grows with the picture (the source is the caller's own).
 ///
@@ -146,11 +136,6 @@ const PLANE_BYTES_PER_PIXEL: u64 = 16;
 /// 153,092,096 that admit there.
 const BYTES_PER_NODE: u64 = 20;
 
-/// Rows of one [`LiquifyField::render_rgba8`] band: the float samples of a
-/// band are quantized into the output before the next is rendered, so the
-/// byte render holds 16 bytes a pixel for one band, never for the picture.
-const RENDER_BAND_ROWS: u32 = 64;
-
 const STROKES_REFUSAL: &str = "liquify needs strokes: an array of 1 to 2048 strokes";
 const TOOL_REFUSAL: &str = "liquify tool must be one of forward_warp, pucker, bloat, \
     twirl_clockwise, twirl_counterclockwise, reconstruct, freeze, thaw";
@@ -159,6 +144,7 @@ const WORK_REFUSAL: &str = "liquify strokes exceed the limit of 1 billion field 
     use fewer or shorter strokes or a smaller brush";
 const RECT_REFUSAL: &str = "liquify render rect must be a non-empty rectangle inside the image";
 
+/// `blood/liquify.blood` has them in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiquifyTool {
     ForwardWarp,
@@ -269,61 +255,61 @@ pub(crate) fn parse_strokes(params: &Map<String, Value>) -> Result<Vec<LiquifySt
     Ok(strokes)
 }
 
+/// A stroke but for its points, as Blood reads it.
+#[repr(C)]
+pub(crate) struct StrokeRecord {
+    size: f64,
+    strength: f64,
+    density: f64,
+    tool: u32,
+    continued: u32,
+}
+
+impl LiquifyStroke {
+    pub(crate) fn record(&self) -> [StrokeRecord; 1] {
+        [StrokeRecord {
+            size: self.size,
+            strength: self.strength,
+            density: self.density,
+            tool: self.tool as u32,
+            continued: self.continued.into(),
+        }]
+    }
+}
+
 /// The node grid of a plane (module doc, THE FIELD).
-#[derive(Clone, Copy)]
-struct Grid {
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Grid {
     cell: u32,
     columns: u32,
     rows: u32,
 }
 
 impl Grid {
-    fn of(dimensions: (u32, u32)) -> Self {
-        let (w, h) = dimensions;
-        let cell = w.max(h).div_ceil(FIELD_MAX_SIDE).max(1);
-        Self {
-            cell,
-            columns: w.div_ceil(cell),
-            rows: h.div_ceil(cell),
-        }
+    pub(crate) fn of(dimensions: (u32, u32)) -> Self {
+        let mut out = Self::default();
+        blood::liquify_grid(dimensions.0, dimensions.1, &mut out);
+        out
     }
 
     fn nodes(self) -> u64 {
         u64::from(self.columns) * u64::from(self.rows)
     }
 
-    /// `(r, step)` of a brush of diameter `size` (module doc, A STROKE).
-    fn brush(self, size: f64) -> (f64, f64) {
-        let cell = f64::from(self.cell);
-        let radius = (size / 2.0).max(1.5 * cell);
-        (radius, cell.max(radius / 4.0))
-    }
-
-    /// The summed dab boxes of `stroke`: its dab count times `min(b,
-    /// columns)·min(b, rows)`, `b = 2·⌈r / cell⌉ + 1` the most nodes a dab's
+    /// The summed dab boxes of `stroke`, and the most nodes one of its dabs rewrites: its dab count
+    /// times `min(b, columns)·min(b, rows)`, `b = 2·⌈r / cell⌉ + 1` the most nodes a dab's
     /// disc spans along an axis. Saturating.
-    fn work(self, stroke: &LiquifyStroke) -> u64 {
-        let (radius, step) = self.brush(stroke.size);
-        let span = 2 * (radius / f64::from(self.cell)).ceil() as u64 + 1;
-        let area = span.min(u64::from(self.columns)) * span.min(u64::from(self.rows));
-        let mut dabs = u64::from(!stroke.continued);
-        for pair in stroke.points.windows(2) {
-            dabs = dabs.saturating_add(segment_dabs(length(pair[0], pair[1]), step));
-        }
-        dabs.saturating_mul(area)
-    }
-}
-
-fn length(from: [f64; 2], to: [f64; 2]) -> f64 {
-    (to[0] - from[0]).hypot(to[1] - from[1])
-}
-
-/// The dabs of a segment of `length`: `⌈length / step⌉`, and one for a dwell.
-fn segment_dabs(length: f64, step: f64) -> u64 {
-    if length == 0.0 {
-        1
-    } else {
-        ((length / step).ceil() as u64).max(1)
+    pub(crate) fn work(self, stroke: &LiquifyStroke) -> (u64, usize) {
+        let (mut work, mut area) = (0, 0);
+        blood::liquify_work(
+            &[self],
+            &stroke.record(),
+            &stroke.points,
+            &mut work,
+            &mut area,
+        );
+        (work, area)
     }
 }
 
@@ -345,7 +331,7 @@ pub(crate) fn plan(dimensions: (u32, u32), strokes: &[LiquifyStroke]) -> Result<
     let grid = Grid::of(dimensions);
     let mut work = 0_u64;
     for stroke in strokes {
-        work = work.saturating_add(grid.work(stroke));
+        work = work.saturating_add(grid.work(stroke).0);
         if work > MAX_WORK {
             return Err(WORK_REFUSAL.into());
         }
@@ -404,9 +390,9 @@ pub(crate) fn plane_in(
 #[derive(Clone)]
 pub struct LiquifyField {
     dimensions: (u32, u32),
-    grid: Grid,
-    displacement: Vec<[f32; 2]>,
-    freeze: Vec<f32>,
+    pub(crate) grid: Grid,
+    pub(crate) displacement: Vec<[f32; 2]>,
+    pub(crate) freeze: Vec<f32>,
     work: u64,
 }
 
@@ -442,278 +428,50 @@ impl LiquifyField {
     ) -> Result<(), String> {
         let total: u64 = strokes
             .iter()
-            .fold(0, |sum, s| sum.saturating_add(self.grid.work(s)));
+            .fold(0, |sum, s| sum.saturating_add(self.grid.work(s).0));
         let mut done = 0_u64;
-        let mut scratch = Vec::new();
-        let mut polled = 0_usize;
+        // The copy of the box a moving tool's dab rewrites.
+        let mut scratch: Vec<[f32; 2]> = Vec::new();
+        let mut polled = 0;
         for stroke in strokes {
-            let work = self.grid.work(stroke);
+            let (work, area) = self.grid.work(stroke);
             let sum = self.work.saturating_add(work);
             if sum > MAX_WORK {
                 return Err(WORK_REFUSAL.into());
             }
             self.work = sum;
-            let (radius, step) = self.grid.brush(stroke.size);
-            let segments = stroke.points.len().max(2) - 1;
-            if !stroke.continued {
-                let still = [0.0; 2];
-                self.dab(
-                    stroke,
-                    radius,
-                    stroke.points[0],
-                    still,
-                    1.0,
-                    &mut scratch,
-                    &mut polled,
-                    job,
-                )?;
+            let moves = !matches!(
+                stroke.tool,
+                LiquifyTool::Reconstruct | LiquifyTool::Freeze | LiquifyTool::Thaw
+            );
+            if moves && scratch.len() < area {
+                scratch
+                    .try_reserve(area - scratch.len())
+                    .map_err(|_| "could not allocate liquify scratch".to_string())?;
+                scratch.resize(area, [0.0; 2]);
             }
-            for (index, pair) in stroke.points.windows(2).enumerate() {
-                let (from, to) = (pair[0], pair[1]);
-                let reach = length(from, to);
-                if reach == 0.0 {
-                    self.dab(
-                        stroke,
-                        radius,
-                        to,
-                        [0.0; 2],
-                        1.0,
-                        &mut scratch,
-                        &mut polled,
-                        job,
-                    )?;
-                } else {
-                    let count = segment_dabs(reach, step);
-                    let k = count as f64;
-                    let motion = [(to[0] - from[0]) / k, (to[1] - from[1]) / k];
-                    let weight = reach / (k * step);
-                    for j in 1..=count {
-                        let along = j as f64 / k;
-                        let centre = [
-                            from[0] + (to[0] - from[0]) * along,
-                            from[1] + (to[1] - from[1]) * along,
-                        ];
-                        self.dab(
-                            stroke,
-                            radius,
-                            centre,
-                            motion,
-                            weight,
-                            &mut scratch,
-                            &mut polled,
-                            job,
-                        )?;
-                    }
-                }
-                if total > 0 {
-                    let part = work as f64 * (index + 1) as f64 / segments as f64;
-                    job.report((done as f64 + part) / total as f64, 6)?;
-                }
-            }
+            blood::finished(blood::liquify_apply(
+                &[self.grid],
+                &stroke.record(),
+                &stroke.points,
+                &mut self.displacement,
+                &mut self.freeze,
+                &mut scratch,
+                &mut polled,
+                &[done, work, total],
+                blood::host(&job),
+            ))?;
             done = done.saturating_add(work);
         }
         job.check()
     }
 
-    /// One dab (module doc, A DAB). `scratch` is the reused copy of the box a
-    /// moving tool rewrites; `polled` counts node rows across the whole
-    /// `apply`, and every 64th polls the job, so a cancel waits for at most
-    /// 64 rows of nodes whatever the brush size.
-    #[allow(clippy::too_many_arguments)]
-    fn dab(
-        &mut self,
-        stroke: &LiquifyStroke,
-        radius: f64,
-        centre: [f64; 2],
-        motion: [f64; 2],
-        weight: f64,
-        scratch: &mut Vec<[f32; 2]>,
-        polled: &mut usize,
-        job: JobContext<'_>,
-    ) -> Result<(), String> {
-        let cell = f64::from(self.grid.cell);
-        // The nodes whose centre can lie within `radius` of `centre`, clamped
-        // to the grid. `as i64` saturates, and the clamp follows.
-        let span = |c: f64, count: u32| -> Option<(usize, usize)> {
-            let lo = (((c - radius) / cell - 0.5).ceil() as i64).max(0);
-            let hi = (((c + radius) / cell - 0.5).floor() as i64).min(i64::from(count) - 1);
-            (lo <= hi).then_some((lo as usize, hi as usize))
-        };
-        let (Some((i0, i1)), Some((j0, j1))) = (
-            span(centre[0], self.grid.columns),
-            span(centre[1], self.grid.rows),
-        ) else {
-            return Ok(());
-        };
-        let columns = self.grid.columns as usize;
-        let full = 0.9 * stroke.density;
-        // `(index, u, strength·falloff)` of a node inside the disc.
-        let reach = |i: usize, j: usize| -> Option<(usize, [f64; 2], f64)> {
-            let u = [
-                (i as f64 + 0.5) * cell - centre[0],
-                (j as f64 + 0.5) * cell - centre[1],
-            ];
-            let t = u[0].hypot(u[1]) / radius;
-            if t >= 1.0 {
-                return None;
-            }
-            let falloff = if t <= full {
-                1.0
-            } else {
-                let s = (1.0 - t) / (1.0 - full);
-                s * s * (3.0 - 2.0 * s)
-            };
-            Some((j * columns + i, u, stroke.strength * falloff))
-        };
-        let poll = |polled: &mut usize| {
-            *polled += 1;
-            if *polled & 63 == 0 {
-                job.check()
-            } else {
-                Ok(())
-            }
-        };
-        match stroke.tool {
-            LiquifyTool::Freeze | LiquifyTool::Thaw => {
-                for j in j0..=j1 {
-                    poll(polled)?;
-                    for i in i0..=i1 {
-                        let Some((at, _, amount)) = reach(i, j) else {
-                            continue;
-                        };
-                        let step = (amount * weight).min(1.0);
-                        let frozen = f64::from(self.freeze[at]);
-                        let next = if stroke.tool == LiquifyTool::Freeze {
-                            frozen + (1.0 - frozen) * step
-                        } else {
-                            frozen * (1.0 - step)
-                        };
-                        self.freeze[at] = next as f32;
-                    }
-                }
-            }
-            LiquifyTool::Reconstruct => {
-                for j in j0..=j1 {
-                    poll(polled)?;
-                    for i in i0..=i1 {
-                        let Some((at, _, amount)) = reach(i, j) else {
-                            continue;
-                        };
-                        let a = amount * (1.0 - f64::from(self.freeze[at]));
-                        let keep = 1.0 - (a * weight).min(1.0);
-                        let d = self.displacement[at];
-                        self.displacement[at] = [
-                            (f64::from(d[0]) * keep) as f32,
-                            (f64::from(d[1]) * keep) as f32,
-                        ];
-                    }
-                }
-            }
-            LiquifyTool::ForwardWarp
-            | LiquifyTool::Pucker
-            | LiquifyTool::Bloat
-            | LiquifyTool::TwirlClockwise
-            | LiquifyTool::TwirlCounterclockwise => {
-                // Every read is of the field before this dab, so the new
-                // values of the box are collected first and stored after.
-                let width = i1 - i0 + 1;
-                scratch.clear();
-                scratch
-                    .try_reserve(width * (j1 - j0 + 1))
-                    .map_err(|_| "could not allocate liquify scratch".to_string())?;
-                for j in j0..=j1 {
-                    poll(polled)?;
-                    for i in i0..=i1 {
-                        let at = j * columns + i;
-                        let before = self.displacement[at];
-                        let Some((_, u, amount)) = reach(i, j) else {
-                            scratch.push(before);
-                            continue;
-                        };
-                        let a = amount * (1.0 - f64::from(self.freeze[at]));
-                        let e = match stroke.tool {
-                            LiquifyTool::ForwardWarp => [-a * motion[0], -a * motion[1]],
-                            LiquifyTool::Pucker => {
-                                [a * weight * RATE * u[0], a * weight * RATE * u[1]]
-                            }
-                            LiquifyTool::Bloat => {
-                                [-a * weight * RATE * u[0], -a * weight * RATE * u[1]]
-                            }
-                            _ => {
-                                // Content turning clockwise on the y-down
-                                // plane is sampled from the point the standard
-                                // rotation by −θ reaches.
-                                let theta = a * weight * TWIRL_RADIANS;
-                                let (sin, cos) = if stroke.tool == LiquifyTool::TwirlClockwise {
-                                    (-theta).sin_cos()
-                                } else {
-                                    theta.sin_cos()
-                                };
-                                [
-                                    u[0] * cos - u[1] * sin - u[0],
-                                    u[0] * sin + u[1] * cos - u[1],
-                                ]
-                            }
-                        };
-                        if e == [0.0; 2] {
-                            scratch.push(before);
-                            continue;
-                        }
-                        let point = [
-                            (i as f64 + 0.5) * cell + e[0],
-                            (j as f64 + 0.5) * cell + e[1],
-                        ];
-                        let d = self.displacement_at(point);
-                        scratch.push([(d[0] + e[0]) as f32, (d[1] + e[1]) as f32]);
-                    }
-                }
-                for (row, values) in scratch.chunks_exact(width).enumerate() {
-                    let start = (j0 + row) * columns + i0;
-                    self.displacement[start..start + width].copy_from_slice(values);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The four nodes around the plane point `p` and their bilinear weights,
-    /// node indexes clamped at the borders.
-    fn corners(&self, p: [f64; 2]) -> [(usize, f64); 4] {
-        let cell = f64::from(self.grid.cell);
-        let axis = |v: f64, count: u32| -> (usize, usize, f64) {
-            let f = v / cell - 0.5;
-            let base = f.floor();
-            let last = i64::from(count) - 1;
-            // `as i64` saturates for a point far outside the plane.
-            let lo = (base as i64).clamp(0, last);
-            let hi = (base as i64).saturating_add(1).clamp(0, last);
-            (lo as usize, hi as usize, f - base)
-        };
-        let (x0, x1, tx) = axis(p[0], self.grid.columns);
-        let (y0, y1, ty) = axis(p[1], self.grid.rows);
-        let columns = self.grid.columns as usize;
-        [
-            (y0 * columns + x0, (1.0 - tx) * (1.0 - ty)),
-            (y0 * columns + x1, tx * (1.0 - ty)),
-            (y1 * columns + x0, (1.0 - tx) * ty),
-            (y1 * columns + x1, tx * ty),
-        ]
-    }
-
-    fn displacement_at(&self, p: [f64; 2]) -> [f64; 2] {
-        let mut out = [0.0; 2];
-        for (at, weight) in self.corners(p) {
-            let d = self.displacement[at];
-            out[0] += weight * f64::from(d[0]);
-            out[1] += weight * f64::from(d[1]);
-        }
-        out
-    }
-
     /// Whether every node's displacement is zero: a render would return its
     /// source. The freeze does not count; it changes no pixel by itself.
     pub(crate) fn is_identity(&self) -> bool {
-        self.displacement.iter().all(|d| *d == [0.0; 2])
+        let mut out = false;
+        blood::liquify_is_identity(&self.displacement, &mut out);
+        out
     }
 
     /// `rect` (`x, y, width, height`) of a `source`-sized picture of the plane
@@ -748,76 +506,50 @@ impl LiquifyField {
         {
             return Err(RECT_REFUSAL.into());
         }
-        let scale = [
-            f64::from(self.dimensions.0) / f64::from(sw),
-            f64::from(self.dimensions.1) / f64::from(sh),
-        ];
-        let count = rw as usize * rh as usize;
-        let mut out = reserved_vec(count)?;
-        out.resize(count, [0.0_f32; 4]);
-        // Below half a 16-bit code the alpha quantizes to transparent at
-        // either depth, and dividing a colour sum by it would invent a colour
-        // nobody can see (`ops_spatial::box_plane`'s floor). A float layer's
-        // floor is 2^-24 (`SampleRange::alpha_floor`).
-        let floor = range.alpha_floor();
-        // Set by the map for each pixel of a row's batch and read by the writes
-        // that follow it: `map_into` calls them in that order, never across a row.
-        let untouched = RefCell::new(vec![false; rw as usize]);
-        map_into(
-            source,
-            (rw, rh),
-            Kernel::Bicubic,
-            |x, y, _| {
-                let centre = [f64::from(rx) + x, f64::from(ry) + y];
-                let d = self.displacement_at([centre[0] * scale[0], centre[1] * scale[1]]);
-                let still = d == [0.0; 2];
-                untouched.borrow_mut()[x as usize] = still;
-                if still {
-                    return Ok(centre);
+        let mut out = zeros(rw as usize * rh as usize, [0.0_f32; 4])?;
+        // A linear-light document's taps are decoded as they are read.
+        let taps = Read(|i| {
+            let p = read(i);
+            match linear {
+                Some(transfer) => {
+                    let [r, g, b] = transfer.linear([p[0], p[1], p[2]]);
+                    [r, g, b, p[3]]
                 }
-                // Clamped to the pixel centres, so a point beyond the picture
-                // samples the edge pixel itself.
-                Ok([
-                    (centre[0] + d[0] / scale[0]).clamp(0.5, f64::from(sw) - 0.5),
-                    (centre[1] + d[1] / scale[1]).clamp(0.5, f64::from(sh) - 0.5),
-                ])
-            },
-            &read,
-            // Premultiplied, as `doc_warp::render_pixels` accumulates; the
-            // fifth sum is the weight of the taps that were inside.
-            |acc: &mut [f64; 5], p: [f32; 4], weight| {
-                let rgb = match linear {
-                    Some(transfer) => transfer.linear([p[0], p[1], p[2]]),
-                    None => [p[0], p[1], p[2]],
-                };
-                let alpha = weight * f64::from(p[3]);
-                for c in 0..3 {
-                    acc[c] += alpha * f64::from(rgb[c]);
+                None => p,
+            }
+        });
+        let encoded = |rgba: &mut [[f32; 4]]| {
+            if let Some(transfer) = linear {
+                for p in rgba {
+                    let [r, g, b] = transfer.encoded([p[0], p[1], p[2]]);
+                    *p = [r, g, b, p[3]];
                 }
-                acc[3] += alpha;
-                acc[4] += weight;
-            },
-            |acc| {
-                if acc[4] <= 0.0 || acc[3] / acc[4] < floor {
-                    return [0.0_f32; 4];
-                }
-                let rgb = [0, 1, 2].map(|c| range.resampled(c, acc[c] / acc[3]) as f32);
-                let rgb = match linear {
-                    Some(transfer) => transfer.encoded(rgb),
-                    None => rgb,
-                };
-                [rgb[0], rgb[1], rgb[2], (acc[3] / acc[4]).min(1.0) as f32]
-            },
-            |i, value| {
-                let (x, y) = (i % rw as usize, i / rw as usize);
-                out[i] = if untouched.borrow()[x] {
-                    read((ry as usize + y) * sw as usize + rx as usize + x)
-                } else {
-                    value
-                };
-            },
-            job,
-        )?;
+            }
+        };
+        let own = Read(&read);
+        let own = Hosted::<dyn Pixels>::new(&own);
+        let taps = Hosted::<dyn Pixels>::new(&taps);
+        let encoded = Hosted::<Recolour>::new(&encoded);
+        let encode = if linear.is_some() {
+            encoded.context()
+        } else {
+            0
+        };
+        let answer = blood::liquify_render(
+            &[self.grid],
+            &[self.dimensions.0, self.dimensions.1],
+            &self.displacement,
+            &[sw, sh, rx, ry, rw, rh],
+            &range.record(),
+            &mut out,
+            &[own.context(), taps.context(), encode],
+            blood::host(&job),
+        );
+        // One of the three may hold what stopped the render; the others answer a plain cancel.
+        if let Some(why) = taps.failed().or(encoded.failed()) {
+            return Err(why);
+        }
+        own.settle(answer)?;
         Ok(out)
     }
 
@@ -846,43 +578,26 @@ impl LiquifyField {
         {
             return Err(RECT_REFUSAL.into());
         }
-        let raw = image.as_raw().as_chunks::<4>().0;
-        let mut out: Vec<u8> = reserved_vec(raw.len() * 4)?;
+        let mut out: Vec<u8> = reserved_vec(image.as_raw().len())?;
         match previous {
             Some(previous) if previous.dimensions() != (w, h) => {
                 return Err("liquify previous image must match the image size".into());
             }
             Some(previous) => out.extend_from_slice(previous.as_raw()),
-            None => out.resize(raw.len() * 4, 0),
+            None => out.resize(image.as_raw().len(), 0),
         }
-        let unit = |i: usize| raw[i].map(|v| f32::from(v) / 255.0);
-        let mut top = ry;
-        while top < ry + rh {
-            let rows = RENDER_BAND_ROWS.min(ry + rh - top);
-            let band = self.render(
-                unit,
-                (w, h),
-                (rx, top, rw, rows),
-                &SampleRange::Unit,
-                None,
-                JobContext::NONE,
-            )?;
-            for (row, samples) in band.chunks_exact(rw as usize).enumerate() {
-                let start = ((top as usize + row) * w as usize + rx as usize) * 4;
-                for (pixel, sample) in out[start..start + rw as usize * 4]
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(samples)
-                {
-                    if sample.iter().any(|v| !v.is_finite()) {
-                        return Err("filter produced an invalid component".into());
-                    }
-                    *pixel = sample.map(|v| u8::quantize(v * 255.0));
-                }
-            }
-            top += rows;
-        }
+        let mut band = 0;
+        blood::liquify_band_len(rw, rh, &mut band);
+        let mut band = zeros(band, [0.0; 4])?;
+        valid(blood::liquify_render_bytes(
+            &[self.grid],
+            &[self.dimensions.0, self.dimensions.1],
+            &self.displacement,
+            image,
+            &[w, h, rx, ry, rw, rh],
+            &mut band,
+            &mut out,
+        ))?;
         RgbaImage::from_raw(w, h, out).ok_or_else(|| "invalid liquify image dimensions".into())
     }
 
@@ -891,25 +606,15 @@ impl LiquifyField {
     /// outside the pixel limit, or no memory.
     pub(crate) fn freeze(&self, dimensions: (u32, u32)) -> Result<Vec<u8>, String> {
         let count = pixel_count(dimensions.0, dimensions.1)?;
-        let scale = [
-            f64::from(self.dimensions.0) / f64::from(dimensions.0),
-            f64::from(self.dimensions.1) / f64::from(dimensions.1),
-        ];
-        let mut out = reserved_vec(count)?;
-        for y in 0..dimensions.1 {
-            for x in 0..dimensions.0 {
-                let p = [
-                    (f64::from(x) + 0.5) * scale[0],
-                    (f64::from(y) + 0.5) * scale[1],
-                ];
-                let frozen: f64 = self
-                    .corners(p)
-                    .iter()
-                    .map(|&(at, weight)| weight * f64::from(self.freeze[at]))
-                    .sum();
-                out.push((frozen * 255.0).round().clamp(0.0, 255.0) as u8);
-            }
-        }
+        let mut out = zeros(count, 0)?;
+        blood::liquify_freeze(
+            &[self.grid],
+            &[self.dimensions.0, self.dimensions.1],
+            &self.freeze,
+            dimensions.0,
+            dimensions.1,
+            &mut out,
+        );
         Ok(out)
     }
 }

@@ -1,0 +1,271 @@
+// Select and Mask's edge stage, ported from `core/src/edge_refine.rs`, whose module doc has where it writes, the
+// guided filter and its confidence, the constants and what the planes come to.
+namespace doctored.edge_refine
+
+/// The area plane's three categories (the Refine Edge brush): never refined,
+/// refined inside the radius band, always refined.
+const AREA_EXCLUDE: u8 = 0
+const AREA_AUTO: u8 = 128
+pub const AREA_INCLUDE: u8 = 255
+
+/// Guided-filter regularization (module doc, CONSTANTS).
+const EPSILON: f32 = 0.0004f32
+/// Keeps the confidence finite in a window with no coverage edge.
+const DELTA: f32 = 1e-6f32
+/// The smart-off weight floor.
+const WEIGHT_FLOOR: f32 = 1e-4f32
+
+/// Edge refinement's two controls: the band's half-width in canvas pixels
+/// (0…64; 0 refines only INCLUDE pixels) and Smart Radius.
+@derive(Copy)
+pub struct EdgeRefine {
+    pub radius: f32
+    pub smart: bool
+}
+
+/// Whether a valid area plane holds an INCLUDE pixel; `None` for any value other than the three
+/// categories.
+pub fn area_includes(area: [u8]) -> Option<bool> {
+    let includes = false
+    for value in area {
+        if value == AREA_INCLUDE {
+            includes = true
+        } else if value != AREA_EXCLUDE && value != AREA_AUTO {
+            return .None
+        }
+    }
+    .Some(includes)
+}
+
+/// The clipped box mean of `plane` (`w`×`h`, half-width `r`) in place, through
+/// `scratch` (same length). Two running sums make the time linear in pixels
+/// whatever the radius; f64 accumulators keep the drift along a wide row far
+/// below one f32 step.
+fn box_mean(
+    mut plane: [f32],
+    mut scratch: [f32],
+    w: u64,
+    h: u64,
+    r: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for y in 0..h {
+        job.check()?
+        let row = y * w
+        let sum: f64 = -0.0
+        for x in 0..=std.num.min(r, w - 1) { sum += plane[row + x].to_f64() }
+        for x in 0..w {
+            let left = std.u64.saturating_sub(x, r)
+            let right = std.num.min(x + r, w - 1)
+            scratch[row + x] = (sum / (right - left + 1).to_f64()).to_f32()
+            if x >= r { sum -= plane[row + x - r].to_f64() }
+            if x + r + 1 < w { sum += plane[row + x + r + 1].to_f64() }
+        }
+    }
+    let sums: Vec<f64> = Vec.filled(w, 0.0)
+    for y in 0..=std.num.min(r, h - 1) {
+        for x in 0..w { sums[x] += scratch[y * w + x].to_f64() }
+    }
+    for y in 0..h {
+        job.check()?
+        let top = std.u64.saturating_sub(y, r)
+        let bottom = std.num.min(y + r, h - 1)
+        let count = (bottom - top + 1).to_f64()
+        for x in 0..w { plane[y * w + x] = (sums[x] / count).to_f32() }
+        if y >= r {
+            for x in 0..w { sums[x] -= scratch[(y - r) * w + x].to_f64() }
+        }
+        if y + r + 1 < h {
+            for x in 0..w { sums[x] += scratch[(y + r + 1) * w + x].to_f64() }
+        }
+    }
+}
+
+/// A rectangle of the canvas, its far sides outside.
+@derive(Copy)
+struct Bounds {
+    x0: u64
+    y0: u64
+    x1: u64
+    y1: u64
+}
+
+/// The write area, flagged in `write`, and its bounding box; empty where `x0 >= x1`.
+fn write_area(
+    coverage: [f32],
+    area: [u8],
+    w: u64,
+    h: u64,
+    radius: f32,
+    mut write: [u8],
+    job: doctored.job.JobContext,
+) -> Bounds needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let banded = radius > 0.0
+    let sdf: Vec<f32> = Vec.filled(if banded { w * h } else { 0 }, 0.0)
+    if banded {
+        doctored.doc_select.signed_distance(w, h, mut sdf, job, { start, mut member => {
+            for x in 0..member.len() { member[x] = coverage[start + x] >= 0.5 }
+        } })?
+    }
+    let box = Bounds { x0: w, y0: h, x1: 0, y1: 0 }
+    for i in 0..w * h {
+        job.every(i)?
+        let category = if area.is_empty() { AREA_AUTO } else { area[i] }
+        let chosen = if category == AREA_EXCLUDE {
+            false
+        } else if category == AREA_INCLUDE {
+            true
+        } else {
+            banded && sdf[i].abs() <= radius
+        }
+        if chosen {
+            write[i] = 1
+            let x = i % w
+            let y = i / w
+            box = Bounds {
+                x0: std.num.min(box.x0, x),
+                y0: std.num.min(box.y0, y),
+                x1: std.num.max(box.x1, x + 1),
+                y1: std.num.max(box.y1, y + 1),
+            }
+        }
+    }
+    box
+}
+
+/// Refines `coverage` (0…1, canvas-sized, row-major, not empty) against the guide
+/// `guide(start, mut out)` gives — a pixel's encoded RGB in 0…1 times its alpha — as the
+/// module doc describes. `area` is the category plane, already checked (`area_includes`), or empty.
+/// `out` is the new plane, a copy of `coverage`; samples outside the write
+/// area are bit-identical to the input.
+pub fn refine(
+    coverage: [f32],
+    area: [u8],
+    w: u64,
+    h: u64,
+    parameters: EdgeRefine,
+    mut out: [f32],
+    job: doctored.job.JobContext,
+    guide: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let radius = parameters.radius
+    let write: Vec<u8> = Vec.filled(w * h, 0)
+    let box = write_area(coverage, area, w, h, radius, mut write, job)?
+    if box.x0 >= box.x1 { return }
+    job.report(0.1, 6)?
+    let r = std.num.max(radius.ceil().to_u64(), 4)
+    let x0 = std.u64.saturating_sub(box.x0, 2 * r)
+    let y0 = std.u64.saturating_sub(box.y0, 2 * r)
+    let across = std.num.min(box.x1 + 2 * r, w) - x0
+    let down = std.num.min(box.y1 + 2 * r, h) - y0
+    let m = across * down
+    let scratch: Vec<f32> = Vec.filled(m, 0.0)
+    // The coverage's own window statistics, shared by the three channels.
+    let mean_p: Vec<f32> = Vec.filled(m, 0.0)
+    let var_p: Vec<f32> = Vec.filled(m, 0.0)
+    for y in 0..down {
+        for x in 0..across {
+            let p = coverage[(y0 + y) * w + x0 + x]
+            mean_p[y * across + x] = p
+            var_p[y * across + x] = p * p
+        }
+    }
+    box_mean(mut mean_p, mut scratch, across, down, r, job)?
+    box_mean(mut var_p, mut scratch, across, down, r, job)?
+    for i in 0..m { var_p[i] = doctored.float.max32(var_p[i] - mean_p[i] * mean_p[i], 0.0) }
+    let weighted: Vec<f32> = Vec.filled(m, 0.0)
+    let weight: Vec<f32> = Vec.filled(m, 0.0)
+    let best: Vec<f32> = Vec.filled(m, 0.0)
+    let line: Vec<[f32; 4]> = Vec.filled(across, [0.0, 0.0, 0.0, 0.0])
+    for channel in 0..3 {
+        let from = channel.to_f64()
+        let stage = job.range(0.1 + 0.3 * from, 0.1 + 0.3 * (channel + 1).to_f64())
+        let given: Vec<f32> = Vec.filled(m, 0.0)
+        // `first` is mean(I), then the confidence; `second` is mean(I²), then
+        // b, then mean(b); `third` is mean(I·p), then a, then mean(a).
+        let first: Vec<f32> = Vec.filled(m, 0.0)
+        let second: Vec<f32> = Vec.filled(m, 0.0)
+        let third: Vec<f32> = Vec.filled(m, 0.0)
+        for y in 0..down {
+            guide((y0 + y) * w + x0, mut line)?
+            for x in 0..across {
+                let i = y * across + x
+                let g = line[x][channel]
+                given[i] = g
+                first[i] = g
+                second[i] = g * g
+                third[i] = g * coverage[(y0 + y) * w + x0 + x]
+            }
+        }
+        box_mean(mut first, mut scratch, across, down, r, stage)?
+        box_mean(mut second, mut scratch, across, down, r, stage)?
+        box_mean(mut third, mut scratch, across, down, r, stage)?
+        stage.report(0.5, 6)?
+        for i in 0..m {
+            stage.every(i)?
+            let covariance = third[i] - first[i] * mean_p[i]
+            let variance = doctored.float.max32(second[i] - first[i] * first[i], 0.0)
+            let a = covariance / (variance + EPSILON)
+            third[i] = a
+            second[i] = mean_p[i] - a * first[i]
+            let explained = covariance * covariance / ((variance + EPSILON) * (var_p[i] + DELTA))
+            first[i] = std.f32.clamp(explained, 0.0, 1.0)
+        }
+        box_mean(mut second, mut scratch, across, down, r, stage)?
+        box_mean(mut third, mut scratch, across, down, r, stage)?
+        for i in 0..m {
+            stage.every(i)?
+            let q = std.f32.clamp(third[i] * given[i] + second[i], 0.0, 1.0)
+            let k = first[i]
+            let share = k * k + WEIGHT_FLOOR
+            weighted[i] += share * q
+            weight[i] += share
+            best[i] = doctored.float.max32(best[i], k)
+        }
+        stage.report(1.0, 6)?
+    }
+    for i in 0..m {
+        job.every(i)?
+        let at = (i / across + y0) * w + (i % across + x0)
+        if write[at] == 0 { continue }
+        let q = weighted[i] / weight[i]
+        out[at] = if parameters.smart {
+            std.f32.clamp(coverage[at] + best[i] * (q - coverage[at]), 0.0, 1.0)
+        } else {
+            q
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/edge_refine.rs`. Each answers 1, 2 when cancelled, or 3 for an area value that is none of the
+// three; a trap answers 0.
+
+@export("drb_area_includes")
+pub fn export_area_includes(area: [u8], mut out: bool) -> i32 {
+    let .Some(includes) = area_includes(area) else { return 3 }
+    out = includes
+    1
+}
+
+@export("drb_edge_refine")
+pub fn export_refine(
+    coverage: [f32],
+    area: [u8],
+    w: u64,
+    h: u64,
+    radius: f32,
+    smart: bool,
+    mut out: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    if area_includes(area).is_none() { return 3 }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        refine(coverage, area, w, h, EdgeRefine { radius, smart }, mut out, host, {
+            start, mut row => doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -235,6 +235,15 @@ impl LinearFront {
         self.0.runs == 0
     }
 
+    /// The stages for a Blood kernel that runs them, nothing where neither does.
+    pub(crate) fn stages(&self) -> &[Stages] {
+        if self.identity() {
+            &[]
+        } else {
+            std::slice::from_ref(&self.0)
+        }
+    }
+
     /// One straight linear RGB triple through the prepared stages.
     pub(crate) fn apply(&self, mut rgb: [f32; 3]) -> [f32; 3] {
         if !self.identity() {

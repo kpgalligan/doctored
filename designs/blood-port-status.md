@@ -69,7 +69,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 71 are ported (five
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 80 are ported (five
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair` and `sampling_dehaze`, are
 Blood alone).
 
@@ -158,9 +158,33 @@ Blood alone).
   1.7 (Lens), the denoise 0.9 to 1.0, Lens Correction 0.9, the Develop Filter with every control 0.9, Surface
   Blur 1.35. One crossing a pixel: the guide read at each pixel 2 to 4 times the Rust, a RAW local's range 2.6,
   Lab 3.2.
+- 3g, ops: `ops`, `ops_filters`, `ops_photographic`, `ops_spatial` (its `Frame` too, which Offset and Radial Blur now
+  take as it is), `depth_blur`, `render_clouds`, `liquify`, `reference_point`, `edge_refine`. With them, what they call:
+  `doc_select`'s distance field and `style_composite`'s premultiplied mix.
+  Still Rust in them: the turns, flips, crop and resize of the `image` crate, and so the turned tile; the plans, the
+  parsing and the wording; which plane a spatial filter runs, since each kernel's own module lends its memory;
+  Liquify's nodes and its loop over the strokes, which refuses between two; the order of Depth Blur's stages; and a
+  document's transfer: Liquify's linear light, and Depth Blur's display encoding at 32 bits, a row at a time.
+  Byte noise and clouds draw whole in Blood; the 16- and 32-bit noise draws a pixel's three at once, since its loop
+  is a document's. None of them ran on more than one thread.
+  For later batches: `doc_select.signed_distance` takes a row's membership (matting and the style's anti-aliased band
+  read it through Rust still), `edge_refine.refine` a guide a row at a time, `ops_filters.sobel_gradient` nine samples
+  (`edge_trace_cost` calls it four times a pixel until 3l), `ops_photographic.stored` is the filters' way to
+  8- and 16-bit codes, and `source.recolour` a document's transfer.
+  Tested: `core/tests/blood_{ops,refine,liquify}.rs` in `suite_blood`, `make gate`, and on the Release app the
+  Liquify, linear-light warp, Lens Correction, CMYK filter, CMYK selection, float plane, pattern fill layer, Smart
+  Sharpen, typed refinement, Indexed, argument, Grayscale and Lab drives (Lab without its fixture checks). CMYK
+  geometry (before its Liquify), v1 cleanup, 9F and 11F each fail at a check the all-Rust app fails too; 11F's gates
+  after it pass, the float filters and Select and Mask among them. The Depth Blur and v1 selection drives did not run
+  (their fixtures were absent), so the parity tests and the Rust suite cover Depth Blur.
+  Time against Rust, best of 5 on 1.5 megapixels: Emboss 0.5, the relief plane 0.75, Liquify's render 0.8, the edge
+  stage 0.9, Depth Blur 0.85 to 1.05, a stroke, Box Blur, Clouds and the distance field 1.1 to 1.15, Add Grain 1.25,
+  Levels and byte Pixelate 1.3, byte noise 1.4, Threshold 1.8, Posterize and 32-bit Pixelate 2.5, Hue Rotate, Sepia
+  and Adjust 4 to 5 (Rust runs those several channels at a time; each is under 10 ms). One crossing a pixel: a spatial
+  combine step 17 ns against 3, a pixel's noise 7 against 1.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the photo operations, HDR, matting, warps, style and the rest.
+- Next: HDR and stacks, matting, warps, style and the rest.
 
 ## Open, upstream
 

@@ -22,10 +22,12 @@
 //! Reduce Noise and Dust & Scratches — as ONE shared `apply` (taking the caller's job, reading the
 //! caller's bytes in place through a static 256-entry `f32::from(v) / 255.0` table, no straight
 //! copy) that routes through `filter_kernels`'s neighborhood dispatcher and combine step.
-use crate::filter_kernels::{evaluated, neighborhood_plan, neighborhood_plane};
+//!
+//! The loops over the stored samples are Blood's (`blood/ops_photographic.blood`).
+use crate::blood;
+use crate::filter_kernels::{neighborhood_plan, neighborhood_plane, zeros};
 use crate::filter_kernels::{FilterKind, Neighborhood};
 use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
 use crate::sampling::Unorm;
 use crate::sampling_gaussian::destructive_work_cap;
 use image::RgbaImage;
@@ -45,6 +47,14 @@ static UNIT: [f32; 256] = {
     }
     table
 };
+
+/// `answer` of a loop over stored samples: 3 is an invalid component.
+pub(crate) fn valid(answer: i32) -> Result<(), String> {
+    if answer == 3 {
+        return Err("filter produced an invalid component".into());
+    }
+    Ok(())
+}
 
 /// Shared destructive byte body behind `ops_spatial::filter_op`, under the
 /// caller's `job` (`JobContext::NONE` uncontrolled). The caller has already
@@ -73,14 +83,9 @@ pub(crate) fn apply(
         |index| unit(&source[index]),
         job,
     )?;
-    let mut out: Vec<u8> = reserved_vec(source.len() * 4)?;
-    for (index, pixel) in source.iter().enumerate() {
-        let value = evaluated(kind, unit(pixel), plane[index]);
-        if value.iter().any(|v| !v.is_finite()) {
-            return Err("filter produced an invalid component".into());
-        }
-        out.extend_from_slice(&value.map(|v| u8::quantize(v * 255.0)));
-    }
+    let mut out: Vec<u8> = zeros(source.len() * 4, 0)?;
+    let (code, a, b) = kind.code();
+    valid(blood::photo_combined(code, a, b, img, &plane, &mut out))?;
     RgbaImage::from_raw(width, height, out)
         .map(Some)
         .ok_or_else(|| "invalid filtered image dimensions".into())
@@ -162,23 +167,21 @@ pub(crate) fn unsharp_mask_runs<'a, T: Unorm + 'a>(
     let cap = destructive_work_cap(job);
     neighborhood_plan(neighborhood, dimensions, cap)?;
     let kind = FilterKind::UnsharpMask { amount, threshold };
-    let mut straight: Vec<[f32; 4]> = reserved_vec(count)?;
+    let mut straight: Vec<[f32; 4]> = zeros(count, [0.0; 4])?;
+    let mut filled = 0;
     for run in runs {
-        for pixel in run {
-            straight.push(pixel.map(|v| v.raw() / T::MAX));
-        }
+        T::unit_samples(
+            run.as_flattened(),
+            &mut straight[filled..filled + run.len()],
+        );
+        filled += run.len();
     }
     let plane = {
         let input: &[[f32; 4]] = &straight;
         neighborhood_plane(neighborhood, dimensions, cap, |index| input[index], job)?
     };
-    let mut out: Vec<[T; 4]> = reserved_vec(count)?;
-    for (index, sample) in straight.iter().enumerate() {
-        let value = evaluated(kind, *sample, plane[index]);
-        if value.iter().any(|v| !v.is_finite()) {
-            return Err("filter produced an invalid component".into());
-        }
-        out.push(value.map(|v| T::quantize(v * T::MAX)));
-    }
+    let mut out: Vec<[T; 4]> = zeros(count, [T::default(); 4])?;
+    let stored = out.as_flattened_mut();
+    valid(T::combined_straight(kind.code(), &straight, &plane, stored))?;
     Ok(Some(out))
 }
