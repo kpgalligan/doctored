@@ -7,6 +7,8 @@ mod adjust_bw8_oracle;
 mod adjust_color_balance_oracle;
 #[path = "common/adjust_color_oracle.rs"]
 mod adjust_color_oracle;
+#[path = "common/adjust_curves_oracle.rs"]
+mod adjust_curves_oracle;
 #[path = "common/adjust_hue_saturation_oracle.rs"]
 mod adjust_hue_saturation_oracle;
 #[path = "common/adjust_levels_oracle.rs"]
@@ -27,6 +29,16 @@ mod blend_fill_oracle;
 mod blend_float_oracle;
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
+#[path = "common/brush_colour_oracle.rs"]
+mod brush_colour_oracle;
+#[path = "common/brush_coverage_oracle.rs"]
+mod brush_coverage_oracle;
+#[path = "common/brush_dual_oracle.rs"]
+mod brush_dual_oracle;
+#[path = "common/brush_dynamics_oracle.rs"]
+mod brush_dynamics_oracle;
+#[path = "common/brush_texture_oracle.rs"]
+mod brush_texture_oracle;
 #[path = "common/bw_tint8_reference.rs"]
 mod bw_tint8_reference;
 #[path = "common/clip_unit_oracle.rs"]
@@ -52,20 +64,40 @@ mod icc_lut_builders;
 mod identify_578;
 #[path = "common/identity.rs"]
 mod identity;
+#[path = "common/job_oracle.rs"]
+mod job_oracle;
 #[path = "common/lab_blend_replaced_oracle.rs"]
 mod lab_blend_replaced_oracle;
+#[path = "common/layer_rect_oracle.rs"]
+mod layer_rect_oracle;
 #[path = "common/linear_oracle.rs"]
 mod linear_oracle;
 #[path = "common/oklab_oracle.rs"]
 mod oklab_oracle;
 #[path = "common/opacity_byte_oracle.rs"]
 mod opacity_byte_oracle;
+#[path = "common/paint_mode_oracle.rs"]
+mod paint_mode_oracle;
+#[path = "common/pattern_tile_oracle.rs"]
+mod pattern_tile_oracle;
 #[path = "common/poisson_oracle.rs"]
 mod poisson_oracle;
 #[path = "common/psd_descriptor_fixture.rs"]
 mod psd_descriptor_fixture;
 #[path = "common/random_bits.rs"]
 mod random_bits;
+#[path = "common/retouch_brush_oracle.rs"]
+mod retouch_brush_oracle;
+#[path = "common/retouch_coverage_oracle.rs"]
+mod retouch_coverage_oracle;
+#[path = "common/retouch_encoding_oracle.rs"]
+mod retouch_encoding_oracle;
+#[path = "common/retouch_smudge_oracle.rs"]
+mod retouch_smudge_oracle;
+#[path = "common/rng_oracle.rs"]
+mod rng_oracle;
+#[path = "common/sampling_gaussian_oracle.rs"]
+mod sampling_gaussian_oracle;
 #[path = "common/spot_overprint_oracle.rs"]
 mod spot_overprint_oracle;
 #[path = "common/vibrance_law_oracle.rs"]
@@ -125,12 +157,16 @@ mod blend_if_multichannel;
 mod blood_adjust;
 #[path = "blood_blend.rs"]
 mod blood_blend;
+#[path = "blood_brush.rs"]
+mod blood_brush;
 #[path = "blood_composite.rs"]
 mod blood_composite;
 #[path = "blood_levels.rs"]
 mod blood_levels;
 #[path = "blood_poisson.rs"]
 mod blood_poisson;
+#[path = "blood_retouch.rs"]
+mod blood_retouch;
 #[path = "calibrated_adjustment_tests.rs"]
 mod calibrated_adjustment_tests;
 #[path = "calibrated_stored_fixture.rs"]

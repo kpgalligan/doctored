@@ -1,0 +1,27 @@
+namespace doctored.adjust_curves
+
+fn value(points: [[f64; 2]], float: bool, x: f64) -> f64 {
+    let m = Vec.filled<f64>(points.len(), 0.0)
+    solve(points, mut m)
+    read(points, m, float, x)
+}
+
+fn read(points: [[f64; 2]], m: [f64], float: bool, x: f64) -> f64 {
+    let s = Spline { points, m }
+    if float { s.value_float(x) } else { s.value(x) }
+}
+
+test "the curve passes through its points and is flat past them" {
+    let points: [[f64; 2]; 3] = [[10.0, 20.0], [100.0, 180.0], [200.0, 90.0]]
+    assert value(points, false, 10.0) == 20.0
+    assert value(points, false, 200.0) == 90.0
+    assert value(points, false, 0.0) == 20.0
+    assert value(points, false, 255.0) == 90.0
+}
+
+test "two points make a line, which float continues past the last" {
+    let points: [[f64; 2]; 2] = [[0.0, 0.0], [128.0, 64.0]]
+    assert value(points, false, 64.0) == 32.0
+    assert value(points, true, 256.0) == 128.0
+    assert value(points, false, 256.0) == 64.0
+}

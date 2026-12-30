@@ -75,16 +75,12 @@ fn bounds(d: &Dab, w: u32, h: u32) -> [usize; 4] {
             .clamp(0.0, h as f64) as usize,
     ]
 }
-pub(crate) fn radial(p: [f64; 2], center: [f64; 2], radius: [f64; 2], hardness: f64) -> f64 {
-    let d = ((p[0] - center[0]) / radius[0]).hypot((p[1] - center[1]) / radius[1]);
-    if d <= hardness {
-        1.0
-    } else if d >= 1.0 {
-        0.0
-    } else {
-        let t = (d - hardness) / (1.0 - hardness);
-        1.0 - t * t * (3.0 - 2.0 * t)
-    }
+/// 1 inside the `hardness` ellipse, 0 past the whole one, a smoothstep between
+/// (`blood/raw_local_coverage.blood`).
+pub fn radial(p: [f64; 2], center: [f64; 2], radius: [f64; 2], hardness: f64) -> f64 {
+    let mut out = 0.0;
+    crate::blood::radial(&[p, center, radius], hardness, &mut out);
+    out
 }
 impl Command {
     pub fn parse(text: &str, w: u32, h: u32) -> Result<Self, String> {

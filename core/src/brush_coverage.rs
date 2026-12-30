@@ -144,8 +144,13 @@
 //! accumulates each dab's ink beside the field, `P += c·(ink − P)`, from that hook, and quantizes
 //! the field through `quantized`, `rasterize_textured`'s own loop pulled out, so its coverage is
 //! the uncoloured stroke's bit for bit.
+//!
+//! The geometry, the classifier, the field and its quantization are Blood's
+//! (`blood/brush_coverage.blood`, under the same names); the requests, the plan's checks and the
+//! buffers are here.
+use crate::blood;
 use crate::brush_texture::{BrushTexture, TEXTURED_TIP_REFUSAL};
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use serde::Deserialize;
 
@@ -171,93 +176,34 @@ pub const SHAPES_REFUSAL: &str =
     "native brush shapes hold an angle from -180 to 180 and a roundness from 0.01 to 1 per dab";
 /// A shaped stroke on a pixel or aliased request (`check_shapes`).
 const SHAPED_TIP_REFUSAL: &str = "native brush shapes require a stamped tip that is not aliased";
-/// Normalized-d classification margin, 2^-16. Covers TWICE the f64 error bound of the
+/// Normalized-d classification margin, 2^-16 (`blood/brush_coverage.blood` has the copy the
+/// classifier reads). Covers TWICE the f64 error bound of the
 /// normalized distance over the validated domain — canvas coordinates <= 1e8 (doc::MAX_PIXELS),
 /// minor radius radius*roundness >= 0.005 (classified dabs have d[2] >= 1, roundness >= 0.01):
 /// |Δq| per component <= (√2·2^-27 + (2+√2)(r+1)·2^-53) / (r·roundness) < 2.2e-6, so
 /// |Δd| < 3.1e-6 per evaluation and 2·3.1e-6 < 2^-16 with headroom (module doc states this).
 pub const HARD_EDGE_MARGIN: f64 = 1.52587890625e-5;
+/// A parsed request, in the layout Blood shares.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[repr(C)]
 pub struct BrushRequest {
     version: u32,
     hardness: f64,
     roundness: f64,
     angle_degrees: f64,
-    pixel: bool,
+    #[serde(deserialize_with = "flag")]
+    pixel: u32,
     #[serde(default = "one")]
     opacity: f64,
     /// The Pencil's tip: coverage cut at one half (module doc, THE ALIASED TIP).
-    #[serde(default)]
-    aliased: bool,
+    #[serde(default, deserialize_with = "flag")]
+    aliased: u32,
 }
 pub struct BrushPlan {
     pub scratch_bytes: u64,
     pub output_samples: usize,
     pub work_units: u64,
-}
-/// One dab's geometry in the frame `sample` evaluates.
-struct Tip<'a> {
-    d: &'a [f64],
-    radius: f64,
-    minor: f64,
-    sin: f64,
-    cos: f64,
-}
-/// A classified hard pixel.
-#[derive(PartialEq)]
-enum Class {
-    Interior,
-    Exterior,
-    Band,
-}
-impl Tip<'_> {
-    /// SoftBrush's positive tip angle is counterclockwise on screen. In y-down
-    /// canvas coordinates its inverse rotates by +angle.
-    fn frame(&self, x: f64, y: f64) -> [f64; 2] {
-        let (dx, dy) = (x - self.d[0], y - self.d[1]);
-        [self.cos * dx - self.sin * dy, self.sin * dx + self.cos * dy]
-    }
-    fn sample(&self, x: f64, y: f64, hardness: f64) -> f64 {
-        crate::raw_local_coverage::radial(
-            self.frame(x, y),
-            [0.; 2],
-            [self.radius, self.minor],
-            hardness,
-        )
-    }
-    /// The frame point `radial` divides: its `hypot` is `radial`'s `d`.
-    fn normalized(&self, x: f64, y: f64) -> [f64; 2] {
-        let p = self.frame(x, y);
-        [p[0] / self.radius, p[1] / self.minor]
-    }
-    /// The module doc's classification of pixel `(x, y)` of a hard dab with
-    /// `d[2] >= 1`.
-    fn classify(&self, x: usize, y: usize) -> Class {
-        let (left, top) = (x as f64, y as f64);
-        let (right, bottom) = (left + 1., top + 1.);
-        let q = [
-            self.normalized(left, top),
-            self.normalized(right, top),
-            self.normalized(right, bottom),
-            self.normalized(left, bottom),
-        ];
-        if q.iter().all(|p| p[0].hypot(p[1]) <= 1. - HARD_EDGE_MARGIN) {
-            return Class::Interior;
-        }
-        let d = self.d;
-        let contains = left <= d[0] && d[0] <= right && top <= d[1] && d[1] <= bottom;
-        if !contains
-            && (0..4)
-                .map(|i| crate::artwork_coverage::distance([0.; 2], q[i], q[(i + 1) % 4]))
-                .fold(f64::INFINITY, f64::min)
-                >= 1. + HARD_EDGE_MARGIN
-        {
-            Class::Exterior
-        } else {
-            Class::Band
-        }
-    }
 }
 impl BrushRequest {
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -273,25 +219,24 @@ impl BrushRequest {
         {
             return Err("native brush requires version1 and normalized valid geometry".into());
         }
-        if request.aliased && request.hardness < 1. {
+        if request.aliased != 0 && request.hardness < 1. {
             return Err("native brush aliased tip requires hardness 1".into());
         }
         Ok(request)
     }
     pub fn plan(&self, dimensions: (u32, u32), dabs: &[f64]) -> Result<BrushPlan, String> {
         let count = pixel_count(dimensions.0, dimensions.1)?;
-        // The ordering guard: refuse an over-long or ragged list before `footprint` walks it
-        // (`validate_dabs` below repeats the check).
+        // The ordering guard: refuse an over-long or ragged list before `footprint` walks it.
         check_count(dabs)?;
         let field = footprint(dimensions, dabs).map_or(0, area);
-        let mut work = count as u64 + field;
-        validate_dabs(dabs, |d| {
-            work += self.dab_work(dimensions, d);
-            if work > MAX_BRUSH_WORK {
-                return Err(WORK_REFUSAL.into());
-            }
-            Ok(())
-        })?;
+        let start = count as u64 + field;
+        let mut work = 0;
+        let (request, (w, h)) = (std::slice::from_ref(self), dimensions);
+        match blood::brush_work(request, w, h, dabs, start, MAX_BRUSH_WORK, &mut work) {
+            blood::DONE => {}
+            INVALID_DAB => return Err(DAB_REFUSAL.into()),
+            _ => return Err(WORK_REFUSAL.into()),
+        }
         if work > MAX_BRUSH_WORK {
             return Err(WORK_REFUSAL.into());
         }
@@ -316,7 +261,7 @@ impl BrushRequest {
     /// aliased request, and a `shapes` list that is not one finite pair per dab
     /// with the angle in −180…180 and the roundness in 0.01…1.
     pub(crate) fn check_shapes(&self, dabs: &[f64], shapes: &[f64]) -> Result<(), String> {
-        if self.pixel || self.aliased {
+        if self.pixel != 0 || self.aliased != 0 {
             return Err(SHAPED_TIP_REFUSAL.into());
         }
         // A NaN or infinite value lies in neither closed range.
@@ -372,24 +317,14 @@ impl BrushRequest {
         bounds: [usize; 4],
         job: JobContext<'_>,
     ) -> Result<Vec<u16>, String> {
-        let [fx0, fy0, fx1, fy1] = bounds;
-        let fw = fx1 - fx0;
-        let (width, height) = (dimensions.0 as usize, dimensions.1 as usize);
         let mut output = reserved_vec(samples)?;
-        let mut i = 0;
-        for y in 0..height {
-            for x in 0..width {
-                job.every(i)?;
-                i += 1;
-                let value = if (fx0..fx1).contains(&x) && (fy0..fy1).contains(&y) {
-                    field[(y - fy0) * fw + (x - fx0)]
-                } else {
-                    0.
-                };
-                output.push(self.quantize(value));
-            }
+        output.resize(samples, 0);
+        let (request, (w, h)) = (std::slice::from_ref(self), dimensions);
+        let host = blood::host(&job);
+        let answer = blood::brush_quantized(request, w, h, field, &bounds, host, &mut output);
+        if answer == blood::CANCELLED {
+            return Err(CANCELLED.into());
         }
-        job.check()?;
         Ok(output)
     }
     /// The stroke's binary64 coverage over its footprint, before the one
@@ -414,13 +349,15 @@ impl BrushRequest {
             texture,
             progress,
             job,
-            |_, _, _| {},
+            &[],
+            &mut [],
         )
     }
-    /// [`Self::field`] that calls `each(field index, dab index, coverage)`
-    /// after every written pixel, `coverage` the value the accumulation
-    /// just took (shape, texture and deposit included): the coloured
-    /// stroke's hook (module doc, THE COLOURED STROKE).
+    /// [`Self::field`] that also lays `inks` (three values a dab) into `ink`
+    /// (three a footprint pixel, zeroed) by the coverage the accumulation
+    /// takes at each written pixel (shape, texture and deposit included): the
+    /// coloured stroke (module doc, THE COLOURED STROKE). Both are empty for
+    /// a stroke without colour.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     pub(crate) fn field_with(
         &self,
@@ -430,63 +367,42 @@ impl BrushRequest {
         texture: Option<(&BrushTexture, (i64, i64))>,
         progress: (f64, f64),
         job: JobContext<'_>,
-        mut each: impl FnMut(usize, usize, f64),
+        inks: &[f64],
+        ink: &mut [f64],
     ) -> Result<(Vec<f64>, [usize; 4]), String> {
         let bounds_of = footprint(dimensions, dabs).unwrap_or([0; 4]);
         let [fx0, fy0, fx1, fy1] = bounds_of;
-        let fw = fx1 - fx0;
-        let samples = fw * (fy1 - fy0);
+        let samples = (fx1 - fx0) * (fy1 - fy0);
         let mut field = reserved_vec(samples)?;
-        for i in 0..samples {
-            job.every(i)?;
-            field.push(0_f64);
-        }
-        let (sin, cos) = self.angle_degrees.to_radians().sin_cos();
-        for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
-            job.check()?;
-            if d[2] == 0. || d[3] == 0. {
-                continue;
-            }
-            let [x0, y0, x1, y1] = bounds(d, dimensions);
-            let tip = match shapes {
-                None => self.tip(d, sin, cos, self.roundness),
-                Some(s) => {
-                    let (sin, cos) = s[2 * di].to_radians().sin_cos();
-                    self.tip(d, sin, cos, s[2 * di + 1])
-                }
-            };
-            let classified = self.classifies() && d[2] >= 1.;
-            for y in y0..y1 {
-                job.check()?;
-                for x in x0..x1 {
-                    job.every(x)?;
-                    let mut coverage = if !classified {
-                        self.evaluate(&tip, x, y)
-                    } else {
-                        match tip.classify(x, y) {
-                            Class::Interior => 1.,
-                            Class::Exterior => continue,
-                            Class::Band => self.evaluate(&tip, x, y),
-                        }
-                    } * d[3];
-                    if let Some((texture, (ox, oy))) = texture {
-                        coverage *= texture
-                            .factor((x as i64).saturating_add(ox), (y as i64).saturating_add(oy));
-                    }
-                    let at = (y - fy0) * fw + (x - fx0);
-                    let old = &mut field[at];
-                    *old += coverage * (1. - *old);
-                    each(at, di, coverage);
-                }
-            }
-            let done = (di + 1) as f64 / (dabs.len() / 4).max(1) as f64;
-            job.report(progress.0 + done * (progress.1 - progress.0), 3)?;
+        field.resize(samples, 0_f64);
+        let (placed, texels, (ox, oy)): (&[_], &[f32], _) = match texture {
+            Some((texture, origin)) => (texture.placed(), texture.texels(), origin),
+            None => (&[], &[], (0, 0)),
+        };
+        let answer = blood::brush_field(
+            std::slice::from_ref(self),
+            dimensions.0,
+            dimensions.1,
+            dabs,
+            shapes.unwrap_or(&[]),
+            placed,
+            texels,
+            ox,
+            oy,
+            &[progress.0, progress.1],
+            blood::host(&job),
+            &bounds_of,
+            &mut field,
+            inks,
+            ink,
+        );
+        if answer == blood::CANCELLED {
+            return Err(CANCELLED.into());
         }
         Ok((field, bounds_of))
     }
     /// The pre-13A-6c-1 path: canvas-sized f64 field, every dab's box, 8x8 on every hard pixel,
-    /// same accumulation and quantization, JobContext::NONE, geometry validated, NO work cap (tests only).
-    /// Differs from the pre-13A-6c-1 body only by calling the shared per-pixel evaluator (Approach 1).
+    /// same accumulation and quantization, geometry validated, NO work cap (tests only).
     #[doc(hidden)]
     pub fn reference_rasterize(
         &self,
@@ -494,62 +410,32 @@ impl BrushRequest {
         dabs: &[f64],
     ) -> Result<Vec<u16>, String> {
         let count = pixel_count(dimensions.0, dimensions.1)?;
-        validate_dabs(dabs, |_| Ok(()))?;
-        let job = JobContext::NONE;
-        let mut field = reserved_vec(count)?;
-        for i in 0..count {
-            job.every(i)?;
-            field.push(0_f64);
-        }
-        let (sin, cos) = self.angle_degrees.to_radians().sin_cos();
-        for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
-            job.check()?;
-            if d[2] == 0. || d[3] == 0. {
-                continue;
-            }
-            let [x0, y0, x1, y1] = bounds(d, dimensions);
-            let tip = self.tip(d, sin, cos, self.roundness);
-            for y in y0..y1 {
-                job.check()?;
-                for x in x0..x1 {
-                    job.every(x)?;
-                    let coverage = self.evaluate(&tip, x, y) * d[3];
-                    let old = &mut field[y * dimensions.0 as usize + x];
-                    *old += coverage * (1. - *old);
-                }
-            }
-            job.report((di + 1) as f64 / (dabs.len() / 4).max(1) as f64 * 0.9, 3)?;
+        check_count(dabs)?;
+        // The dabs' geometry alone: no charge passes the largest cap.
+        let (request, (w, h)) = (std::slice::from_ref(self), dimensions);
+        if blood::brush_work(request, w, h, dabs, 0, u64::MAX, &mut 0) == INVALID_DAB {
+            return Err(DAB_REFUSAL.into());
         }
         let mut output = reserved_vec(count)?;
-        for (i, value) in field.into_iter().enumerate() {
-            job.every(i)?;
-            output.push(self.quantize(value));
-        }
-        job.check()?;
+        output.resize(count, 0);
+        blood::brush_reference(request, w, h, dabs, &mut output);
         Ok(output)
     }
     /// Pixels of `dab`'s clipped box the classifier sends to the 8x8 loop (0 for pixel/soft dabs;
     /// the whole clipped box for hard dabs with 0 < d[2] < 1).
     #[doc(hidden)]
     pub fn band_count(&self, dimensions: (u32, u32), dab: &[f64]) -> u64 {
-        if dab.len() < 4 || !self.classifies() || dab[2] == 0. || dab[3] == 0. {
-            return 0;
-        }
-        let [x0, y0, x1, y1] = bounds(dab, dimensions);
-        if dab[2] < 1. {
-            return (x1 - x0) as u64 * (y1 - y0) as u64;
-        }
-        let (sin, cos) = self.angle_degrees.to_radians().sin_cos();
-        let tip = self.tip(dab, sin, cos, self.roundness);
-        (y0..y1)
-            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-            .filter(|&(x, y)| tip.classify(x, y) == Class::Band)
-            .count() as u64
+        let mut out = 0;
+        let (request, (w, h)) = (std::slice::from_ref(self), dimensions);
+        blood::brush_band_count(request, w, h, dab, &mut out);
+        out
     }
     /// `(sin, cos)` of the tip angle, as `rasterize` computes it once per
     /// stroke: the pair `dab_coverage` takes.
     pub(crate) fn rotation(&self) -> (f64, f64) {
-        self.angle_degrees.to_radians().sin_cos()
+        let (mut sin, mut cos) = (0.0, 0.0);
+        blood::brush_rotation(std::slice::from_ref(self), &mut sin, &mut cos);
+        (sin, cos)
     }
     /// One dab's coverage of pixel `(x, y)`, before the dab's opacity, exactly
     /// as `rasterize` computes it: a hard dab of diameter ≥ 1 is classified
@@ -563,120 +449,37 @@ impl BrushRequest {
         x: usize,
         y: usize,
     ) -> f64 {
-        let tip = self.tip(dab, rotation.0, rotation.1, self.roundness);
-        if self.classifies() && dab[2] >= 1. {
-            match tip.classify(x, y) {
-                Class::Interior => 1.,
-                Class::Exterior => 0.,
-                Class::Band => self.evaluate(&tip, x, y),
-            }
-        } else {
-            self.evaluate(&tip, x, y)
-        }
+        let mut out = 0.0;
+        let (request, (sin, cos)) = (std::slice::from_ref(self), rotation);
+        blood::brush_dab_coverage(request, dab, sin, cos, x, y, &mut out);
+        out
     }
     /// `plan`'s charge for one dab (module doc, MONOTONICITY): 0 for a zero
     /// dab, its clipped box for a pixel-mode or soft dab, and `min(64·box,
     /// box + 64·band_bound)` for a hard one.
     pub(crate) fn dab_work(&self, dimensions: (u32, u32), dab: &[f64]) -> u64 {
-        if dab[2] == 0. || dab[3] == 0. {
-            return 0;
-        }
-        let [x0, y0, x1, y1] = bounds(dab, dimensions);
-        let pixels = (x1 - x0) as u64 * (y1 - y0) as u64;
-        if self.classifies() {
-            (64 * pixels).min(pixels + 64 * band_bound(dab[2]))
-        } else {
-            pixels
-        }
+        let mut out = 0;
+        let (request, (w, h)) = (std::slice::from_ref(self), dimensions);
+        blood::brush_dab_work(request, w, h, dab, &mut out);
+        out
     }
     /// A stamped tip: neither the pixel brush's snapped square nor the Pencil's
     /// aliased cut, the tips a texture or a dual brush may modulate.
     pub(crate) fn stamped(&self) -> bool {
-        !self.pixel && !self.aliased
-    }
-    /// Hard dabs (hardness 1, not pixel mode) integrate 8x8 and are classified.
-    fn classifies(&self) -> bool {
-        !self.pixel && self.hardness >= 1.
-    }
-    fn tip<'a>(&self, d: &'a [f64], sin: f64, cos: f64, roundness: f64) -> Tip<'a> {
-        let radius = d[2] / 2.;
-        Tip {
-            d,
-            radius,
-            minor: radius * roundness,
-            sin,
-            cos,
-        }
-    }
-    /// THE per-pixel coverage expression, before the dab's opacity: the
-    /// reference and the product both call it. An aliased tip cuts it at
-    /// one half (module doc, THE ALIASED TIP).
-    fn evaluate(&self, tip: &Tip<'_>, x: usize, y: usize) -> f64 {
-        let coverage = self.continuous(tip, x, y);
-        if !self.aliased {
-            coverage
-        } else if coverage >= 0.5 {
-            1.
-        } else {
-            0.
-        }
-    }
-    fn continuous(&self, tip: &Tip<'_>, x: usize, y: usize) -> f64 {
-        let d = tip.d;
-        if self.pixel {
-            // Pixel mode integrates an axis-aligned square exactly;
-            // diameter1 at a pixel center is one full native sample.
-            let radius = tip.radius;
-            let overlap =
-                |p: f64, c: f64| ((p + 1.).min(c + radius) - p.max(c - radius)).clamp(0., 1.);
-            overlap(x as f64, d[0]) * overlap(y as f64, d[1])
-        } else if self.hardness < 1. {
-            tip.sample(x as f64 + 0.5, y as f64 + 0.5, self.hardness)
-        } else {
-            // Fixed 8x8 area integration is an explicit version1
-            // hard-edge approximation, independent of byte brushes.
-            let mut sum = 0.;
-            for sy in 0..8 {
-                for sx in 0..8 {
-                    sum += tip.sample(
-                        x as f64 + (sx as f64 + 0.5) / 8.,
-                        y as f64 + (sy as f64 + 0.5) / 8.,
-                        self.hardness,
-                    );
-                }
-            }
-            sum / 64.
-        }
+        self.pixel == 0 && self.aliased == 0
     }
     /// The stroke's one rounding: the accumulated field at the request's
     /// opacity, as a u16 code (`background_eraser` quantizes its field here too).
     pub(crate) fn quantize(&self, value: f64) -> u16 {
-        (value.clamp(0., 1.) * self.opacity * 65535.).round() as u16
+        let mut out = 0;
+        blood::brush_quantize(std::slice::from_ref(self), value, &mut out);
+        out
     }
 }
-/// The tuple-count cap, then each dab's geometry, calling `each` after each
-/// valid dab (so a charge refusal on dab k precedes a geometry refusal on
-/// dab k + 1, as before).
-fn validate_dabs(
-    dabs: &[f64],
-    mut each: impl FnMut(&[f64]) -> Result<(), String>,
-) -> Result<(), String> {
-    check_count(dabs)?;
-    for d in dabs.as_chunks::<4>().0 {
-        // A finite explicit geometry ceiling prevents huge off-canvas
-        // coordinates from saturating integer conversions silently.
-        if d.iter().any(|v| !v.is_finite())
-            || d[0].abs() > 1_000_000_000.
-            || d[1].abs() > 1_000_000_000.
-            || !(0. ..=1_000_000.).contains(&d[2])
-            || !unit(d[3])
-        {
-            return Err("native brush dab coordinates, diameter or opacity are invalid".into());
-        }
-        each(d)?;
-    }
-    Ok(())
-}
+/// `blood::brush_work`'s answer for a dab whose geometry is refused.
+const INVALID_DAB: i32 = 3;
+const DAB_REFUSAL: &str = "native brush dab coordinates, diameter or opacity are invalid";
+/// The tuple-count cap.
 fn check_count(dabs: &[f64]) -> Result<(), String> {
     if !dabs.len().is_multiple_of(4) || dabs.len() / 4 > MAX_BRUSH_DABS {
         return Err(
@@ -689,27 +492,16 @@ fn check_count(dabs: &[f64]) -> Result<(), String> {
 /// ceil(4*pi*a*rho + pi*rho^2), a = diameter/2, rho = sqrt(2) + HARD_EDGE_MARGIN*a (the Steiner bound, module doc).
 #[doc(hidden)]
 pub fn band_bound(diameter: f64) -> u64 {
-    let a = diameter / 2.;
-    let rho = std::f64::consts::SQRT_2 + HARD_EDGE_MARGIN * a;
-    (4. * std::f64::consts::PI * a * rho + std::f64::consts::PI * rho * rho).ceil() as u64
+    let mut out = 0;
+    blood::brush_band_bound(diameter, &mut out);
+    out
 }
 /// [x0, y0, x1, y1) = union of `bounds` over dabs with d[2] > 0 && d[3] > 0; None when that union is empty.
 #[doc(hidden)]
 pub fn footprint(dimensions: (u32, u32), dabs: &[f64]) -> Option<[usize; 4]> {
-    dabs.as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|d| d[2] > 0. && d[3] > 0.)
-        .map(|d| bounds(d, dimensions))
-        .filter(|b| b[0] < b[2] && b[1] < b[3])
-        .reduce(|a, b| {
-            [
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]
-        })
+    let (mut out, mut found) = ([0; 4], false);
+    blood::brush_footprint(dimensions.0, dimensions.1, dabs, &mut out, &mut found);
+    found.then_some(out)
 }
 fn area(f: [usize; 4]) -> u64 {
     (f[2] - f[0]) as u64 * (f[3] - f[1]) as u64
@@ -720,13 +512,13 @@ fn unit(v: f64) -> bool {
 fn one() -> f64 {
     1.
 }
+/// A JSON bool as the 0 or 1 the shared layout holds.
+fn flag<'de, D: serde::Deserializer<'de>>(value: D) -> Result<u32, D::Error> {
+    bool::deserialize(value).map(u32::from)
+}
 /// One dab's box `[x0, y0, x1, y1)` clipped to the canvas.
 pub(crate) fn bounds(d: &[f64], (w, h): (u32, u32)) -> [usize; 4] {
-    let radius = d[2] / 2.;
-    [
-        (d[0] - radius).floor().clamp(0., f64::from(w)) as usize,
-        (d[1] - radius).floor().clamp(0., f64::from(h)) as usize,
-        (d[0] + radius).ceil().clamp(0., f64::from(w)) as usize,
-        (d[1] + radius).ceil().clamp(0., f64::from(h)) as usize,
-    ]
+    let mut out = [0; 4];
+    blood::brush_bounds(d, w, h, &mut out);
+    out
 }

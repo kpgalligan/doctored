@@ -1,0 +1,270 @@
+// Brush dynamics, one stamp into its dabs, ported from `core/src/brush_dynamics.rs`, whose module doc
+// gives THE RULE. The request's JSON is read there.
+namespace doctored.brush_dynamics
+
+/// The values one stamp's sample holds: x, y, size, pressure, tilt_x, tilt_y,
+/// dir_x, dir_y, rotation_degrees, heading_x, heading_y.
+pub const SAMPLE_LEN: u64 = 11
+/// The values one resolved dab holds: x, y, diameter, deposit factor,
+/// angle_degrees, roundness.
+pub const DAB_LEN: u64 = 6
+/// The narrowest roundness a dab takes, the native brush request's own floor.
+const MIN_ROUNDNESS: f64 = 0.01
+
+// The Rust module's `Control`, by its values: off, then these.
+const PRESSURE: u32 = 1
+const TILT: u32 = 2
+
+// The Rust module's `AngleControl`, by its values: off, then these.
+const ANGLE_ROTATION: u32 = 1
+const ANGLE_TILT: u32 = 2
+const ANGLE_DIRECTION: u32 = 3
+
+/// One response: the parsed `size`, `opacity` or `roundness` section. Its curve stands apart.
+@repr(C) @derive(Copy)
+struct Response {
+    control: u32
+    minimum: f64
+    jitter: f64
+}
+
+/// The tip shape's request: the tip's own angle and roundness, the angle's
+/// control and jitter, and the roundness response (its curve always absent).
+@repr(C) @derive(Copy)
+struct Shape {
+    angle: f64
+    roundness: f64
+    angle_control: u32
+    angle_jitter: f64
+    response: Response
+}
+
+/// A parsed dynamics request (module doc), which the Rust core holds, with the knots of the size and
+/// opacity curves beside it.
+@repr(C)
+pub struct Settings {
+    seed: u64
+    size: Response
+    opacity: Response
+    amount: f64
+    both_axes: u32
+    count: u32
+    count_jitter: f64
+    shape: Shape
+}
+
+/// A request and its two curves.
+pub struct Dynamics {
+    pub settings: view Settings
+    pub size_curve: Option<doctored.adjust_curves.Spline>
+    pub opacity_curve: Option<doctored.adjust_curves.Spline>
+}
+
+/// The response's factor for a stamp's pressure and tilt (module doc).
+fn Response.factor(
+    r: Response,
+    curve: Option<doctored.adjust_curves.Spline>,
+    pressure: f64,
+    tilt: (f64, f64),
+) -> f64 needs { doctored.libm.Libm } {
+    let given: f64 = 0.0
+    if r.control == PRESSURE {
+        given = pressure
+    } else if r.control == TILT {
+        given = doctored.libm.Libm.hypot(tilt.0, tilt.1)
+    } else {
+        return 1.0
+    }
+    // Checked before the clamp, which would turn a NaN into an end value.
+    if !given.is_finite() { return 1.0 }
+    let v = std.f64.clamp(given, 0.0, 1.0)
+    let c = if curve is .Some(spline) {
+        std.f64.clamp(spline.value(v * 255.0) / 255.0, 0.0, 1.0)
+    } else {
+        v
+    }
+    r.minimum + (1.0 - r.minimum) * c
+}
+
+/// One dab's `(angle_degrees, roundness)` (module doc, THE TIP SHAPE).
+fn Shape.resolve(shape: Shape, sample: [f64], u5: f64, u6: f64) -> (f64, f64)
+    needs { doctored.libm.Libm }
+{
+    let given: f64 = 0.0
+    if shape.angle_control == ANGLE_ROTATION {
+        given = sample[8]
+    } else if shape.angle_control == ANGLE_TILT {
+        given = direction_degrees(sample[5], sample[4])
+    } else if shape.angle_control == ANGLE_DIRECTION {
+        given = direction_degrees(-sample[10], sample[9])
+    }
+    let a = if given.is_finite() { given } else { 0.0 }
+    let angle = wrap(shape.angle + a + 180.0 * shape.angle_jitter * (2.0 * u5 - 1.0))
+    let f = shape.response.factor(.None, sample[3], (sample[4], sample[5]))
+    let roundness = std.f64.clamp(
+        shape.roundness * f * (1.0 - shape.response.jitter * u6),
+        MIN_ROUNDNESS,
+        1.0,
+    )
+    (angle, roundness)
+}
+
+/// `atan2(y, x)` in degrees, 0 for a zero or non-finite vector.
+fn direction_degrees(y: f64, x: f64) -> f64 needs { doctored.libm.Libm } {
+    let length = doctored.libm.Libm.hypot(x, y)
+    if length.is_finite() && length > 0.0 {
+        doctored.float.degrees64(doctored.libm.Libm.atan2(y, x))
+    } else {
+        0.0
+    }
+}
+
+/// An angle in degrees wrapped into (−180, 180].
+fn wrap(degrees: f64) -> f64 { 180.0 - doctored.float.rem_euclid64(180.0 - degrees, 360.0) }
+
+/// The nominal stamp at `size` and the pen sample: `(D0, O0)` (module
+/// doc). NaN pressure or tilt is a stamp without that sample. None when
+/// `size` is not a finite number at least 0.
+fn Dynamics.nominal(d: Dynamics, size: f64, pressure: f64, tilt: (f64, f64)) -> Option<(f64, f64)>
+    needs { doctored.libm.Libm }
+{
+    if !size.is_finite() { return .None }
+    if size < 0.0 { return .None }
+    let f = d.settings.size.factor(d.size_curve, pressure, tilt)
+    let diameter = doctored.float.max64(size * f, 1.0)
+    .Some((diameter, d.settings.opacity.factor(d.opacity_curve, pressure, tilt)))
+}
+
+/// Stamp `index` resolved into its dabs (module doc), `DAB_LEN` values
+/// each (`x, y, diameter, deposit factor, angle_degrees, roundness`)
+/// from the start of `out`, which has room for the scatter count of them; the number laid.
+/// `sample` is `SAMPLE_LEN` values: x, y, size,
+/// pressure, tilt_x, tilt_y, dir_x, dir_y, rotation_degrees, heading_x,
+/// heading_y; the direction and heading need not be unit length, and a
+/// zero or non-finite one is none. None (nothing written) when the
+/// position or size is not finite.
+pub fn Dynamics.dabs(d: Dynamics, index: u64, sample: [f64], mut out: [f64]) -> Option<u64>
+    needs { doctored.libm.Libm }
+{
+    let op = d.settings
+    let x = sample[0]
+    let y = sample[1]
+    if !x.is_finite() || !y.is_finite() { return .None }
+    let .Some(nominal) = d.nominal(sample[2], sample[3], (sample[4], sample[5])) else {
+        return .None
+    }
+    let d0 = nominal.0
+    let o0 = nominal.1
+    let n = op.count
+    if op.count_jitter > 0.0 {
+        let draw = doctored.rng.SplitMix64.at(op.seed, index, 0, 1)
+        let u = draw.next_unit_f64()
+        n = std.num.max((op.count.to_f64() * (1.0 - op.count_jitter * u)).round().to_u32(), 1)
+    }
+    let length = doctored.libm.Libm.hypot(sample[6], sample[7])
+    let directed = length.is_finite() && length > 0.0
+    let dx = sample[6] / length
+    let dy = sample[7] / length
+    for k in 0..n.to_u64() {
+        let rng = doctored.rng.SplitMix64.at(op.seed, index, k, 2)
+        // Slice 1's four draws keep their order; the tip shape takes the next two.
+        let u: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for i in 0..6 { u[i] = rng.next_unit_f64() }
+        let diameter = doctored.float.max64(d0 * (1.0 - op.size.jitter * u[0]), 1.0)
+        let deposit = o0 * (1.0 - op.opacity.jitter * u[1])
+        let px = x
+        let py = y
+        if op.amount > 0.0 {
+            let across = op.amount * d0 * (2.0 * u[2] - 1.0)
+            if directed {
+                px += -dy * across
+                py += dx * across
+                if op.both_axes != 0 {
+                    let along = op.amount * d0 * (2.0 * u[3] - 1.0)
+                    px += dx * along
+                    py += dy * along
+                }
+            } else {
+                let turned = doctored.libm.Libm.sin_cos(std.f64.TAU * u[3])
+                px += turned.cos * across
+                py += turned.sin * across
+            }
+        }
+        let tip = op.shape.resolve(sample, u[4], u[5])
+        let at = k * DAB_LEN
+        out[at] = px
+        out[at + 1] = py
+        out[at + 2] = diameter
+        out[at + 3] = deposit
+        out[at + 4] = tip.0
+        out[at + 5] = tip.1
+    }
+    .Some(n.to_u64())
+}
+
+/// A request with no curves: the dual brush's scatter.
+pub fn curveless(settings: Settings) -> Dynamics from { settings } {
+    Dynamics { settings, size_curve: .None, opacity_curve: .None }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/brush_dynamics.rs`. A curve is its points and their second derivatives, both empty for
+// none. Each answers 1; a trap answers 0. `found` says whether the outputs were written.
+
+fn curve(points: [[f64; 2]], m: [f64]) -> Option<doctored.adjust_curves.Spline>
+    from { points, m }
+{
+    if points.is_empty() { .None } else { .Some(doctored.adjust_curves.Spline { points, m }) }
+}
+
+@export("drb_dynamics_nominal")
+pub fn export_nominal(
+    op: [Settings],
+    size_points: [[f64; 2]],
+    size_m: [f64],
+    opacity_points: [[f64; 2]],
+    opacity_m: [f64],
+    size: f64,
+    pressure: f64,
+    tilt_x: f64,
+    tilt_y: f64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let d = Dynamics {
+        settings: op[0],
+        size_curve: curve(size_points, size_m),
+        opacity_curve: curve(opacity_points, opacity_m),
+    }
+    let stamp = d.nominal(size, pressure, (tilt_x, tilt_y))
+    found = stamp.is_some()
+    if stamp is .Some(s) {
+        out[0] = s.0
+        out[1] = s.1
+    }
+    1
+}
+
+@export("drb_dynamics_dabs")
+pub fn export_dabs(
+    op: [Settings],
+    size_points: [[f64; 2]],
+    size_m: [f64],
+    opacity_points: [[f64; 2]],
+    opacity_m: [f64],
+    index: u64,
+    sample: [f64],
+    mut out: [f64],
+    mut laid: u64,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let d = Dynamics {
+        settings: op[0],
+        size_curve: curve(size_points, size_m),
+        opacity_curve: curve(opacity_points, opacity_m),
+    }
+    let dabs = d.dabs(index, sample, mut out)
+    found = dabs.is_some()
+    if dabs is .Some(n) { laid = n }
+    1
+}

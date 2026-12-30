@@ -62,7 +62,7 @@
 //! · Photoshop's `Angl`, exact at multiples of 90 degrees: pixel (x, y), d =
 //! (x, y) − O, is in instance (floor((dx v2y − dy v2x) / det), floor((v1x dy
 //! − v1y dx) / det)) at the local point l, and reads the raster at l / s' +
-//! R(−t) [`LATTICE_SHIFT`], bilinear, taps clamped inside the raster. The
+//! R(−t) `LATTICE_SHIFT` (`blood/pattern_tile.blood`), bilinear, taps clamped inside the raster. The
 //! rotation pivots on the FOLLOW origin O itself (take3's moved and widened
 //! cases score exactly as the unmoved one; the fitted offset is (0, 0)). At
 //! angle 0 [`LevelOf::rotation`] is `None`, the level is the pyramid level
@@ -128,9 +128,12 @@
 //! layer's tile is authored sRGB: [`tile_level_mapped`] turns each texel into
 //! 8-bit Lab codes BEFORE the pyramid (`lab_style::painted_sampler`), so the
 //! halvings and the turn box Lab values, in a level the size of RGB's.
+//!
+//! The samplers are Blood's (`blood/pattern_tile.blood`); the levels are built here.
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::pattern_samples::TileSamples;
 
 /// The largest tile side, in pixels. 512² base64 is 1.4 MB of JSON, which
@@ -146,14 +149,6 @@ pub const MAX_TILE_SIDE: u32 = 512;
 /// and every −1 fit of take1 and take2 ranks far worse: worst mean 108.5 to
 /// 108.9 codes against +1's 65.0).
 pub const ANGLE_SIGN: f64 = 1.0;
-
-/// The fitted index shift of a turned instance, level texels in the tile's
-/// own frame (module doc's Angle): the instance reads the tile at R(t) l /
-/// s' + this. (−1, 0) is the one shift under which take1's and take2's A90
-/// read exactly (0 codes: tile column 0 doubled at every seam, the clamp of
-/// index −1), and every family of the TAKE4 fit ranks first with it; the
-/// fitted origin offset beside it is (0, 0), so the tile turns about O itself.
-pub const LATTICE_SHIFT: (f64, f64) = (-1.0, 0.0);
 
 /// A pattern's raster: straight RGBA8, row 0 at the top, `width * height *
 /// 4` bytes. DOCUMENT values, never colour-converted (module doc).
@@ -332,25 +327,15 @@ fn turned_box(c: f64, s: f64, w: u32, h: u32) -> (f64, f64, u32, u32) {
 /// sampler's one filter, for pass 1 (the level into its turned raster) and
 /// pass 2 (the raster at the pixel). The unrotated path's bilinear in
 /// [`sample`] is the same weights with the taps wrapping instead.
-fn clamped_bilinear<const N: usize>(px: &[[f32; N]], w: u32, h: u32, u: f64, v: f64) -> [f64; N] {
-    let (w, h) = (i64::from(w.max(1)), i64::from(h.max(1)));
-    let (fu, fv) = (u.floor(), v.floor());
-    let (tu, tv) = (u - fu, v - fv);
-    let (i0, j0) = (fu as i64, fv as i64);
+pub fn clamped_bilinear<const N: usize>(
+    px: &[[f32; N]],
+    w: u32,
+    h: u32,
+    u: f64,
+    v: f64,
+) -> [f64; N] {
     let mut acc = [0f64; N];
-    for (di, dj, k) in [
-        (0, 0, (1.0 - tu) * (1.0 - tv)),
-        (1, 0, tu * (1.0 - tv)),
-        (0, 1, (1.0 - tu) * tv),
-        (1, 1, tu * tv),
-    ] {
-        let i = (i0 + di).clamp(0, w - 1);
-        let j = (j0 + dj).clamp(0, h - 1);
-        let p = px.get((j * w + i) as usize).copied().unwrap_or([0.0; N]);
-        for c in 0..N {
-            acc[c] += k * f64::from(p[c]);
-        }
-    }
+    blood::pattern_clamped_bilinear(px.as_flattened(), w, h, u, v, &mut acc);
     acc
 }
 
@@ -562,6 +547,53 @@ pub fn ink_scratch_bytes(width: u32, height: u32, scale: f64, angle: f64) -> u64
     20 * texels
 }
 
+/// A level placed on a layer as Blood's sampler takes it: [`LevelOf`] without its texels, the
+/// tile's origin, and `unclamped` 1 to leave an extended level's colour beyond 0…1. The lattice is
+/// read only when `rotated` is 1.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Placed {
+    width: u32,
+    height: u32,
+    rotated: u32,
+    unclamped: u32,
+    scale: [f64; 2],
+    origin: [f64; 2],
+    cos: f64,
+    sin: f64,
+    v1: [f64; 2],
+    v2: [f64; 2],
+    det: f64,
+    raster_origin: [f64; 2],
+}
+
+impl Placed {
+    fn new<const N: usize>(level: &LevelOf<N>, origin: (f64, f64), unclamped: bool) -> Self {
+        let lattice = level.rotation.unwrap_or(Lattice {
+            cos: 1.0,
+            sin: 0.0,
+            v1: (0.0, 0.0),
+            v2: (0.0, 0.0),
+            det: 0.0,
+            raster_origin: (0.0, 0.0),
+        });
+        Self {
+            width: level.width,
+            height: level.height,
+            rotated: level.rotation.is_some().into(),
+            unclamped: unclamped.into(),
+            scale: level.scale.into(),
+            origin: origin.into(),
+            cos: lattice.cos,
+            sin: lattice.sin,
+            v1: lattice.v1.into(),
+            v2: lattice.v2.into(),
+            det: lattice.det,
+            raster_origin: lattice.raster_origin.into(),
+        }
+    }
+}
+
 /// The level at pixel (x, y) of the layer's grid with the tile's origin at
 /// `origin` (layer px): straight unit channels, the last one alpha (module
 /// doc's Sampling), the colour clamped to 0…1 unless `unclamped` (an
@@ -573,103 +605,10 @@ fn sample<const N: usize>(
     y: f64,
     unclamped: bool,
 ) -> [f32; N] {
-    let (w, h) = (
-        i64::from(level.width.max(1)),
-        i64::from(level.height.max(1)),
-    );
-    let (u, v) = match &level.rotation {
-        None => {
-            let u = (x - origin.0) / level.scale.0;
-            let v = (y - origin.1) / level.scale.1;
-            (u, v)
-        }
-        // The turned tile's own sampler (module doc's Angle).
-        Some(lattice) => return sample_rotated(level, lattice, origin, x, y, unclamped),
-    };
-    if !u.is_finite() || !v.is_finite() || N == 0 {
-        return [0.0; N];
-    }
-    let (fu, fv) = (u.floor(), v.floor());
-    let (tu, tv) = (u - fu, v - fv);
-    let (i0, j0) = (fu as i64, fv as i64);
-    let mut acc = [0f64; N];
-    for (di, dj, k) in [
-        (0, 0, (1.0 - tu) * (1.0 - tv)),
-        (1, 0, tu * (1.0 - tv)),
-        (0, 1, (1.0 - tu) * tv),
-        (1, 1, tu * tv),
-    ] {
-        let i = (i0 + di).rem_euclid(w);
-        let j = (j0 + dj).rem_euclid(h);
-        let p = level
-            .premultiplied
-            .get((j * w + i) as usize)
-            .copied()
-            .unwrap_or([0.0; N]);
-        for c in 0..N {
-            acc[c] += k * f64::from(p[c]);
-        }
-    }
-    straight(acc, unclamped)
-}
-
-/// Straight unit channels of a premultiplied sum: the colour divided by its
-/// alpha, so a transparent texel lends no colour, each clamped to 0..1 —
-/// the colour left unclamped when `unclamped` (an extended level's 32-bit
-/// read, held inside the `rgb32` range ±65504). Alpha is always clamped.
-fn straight<const N: usize>(acc: [f64; N], unclamped: bool) -> [f32; N] {
-    let alpha = acc[N - 1];
-    let a = alpha.clamp(0.0, 1.0);
-    if a <= 0.0 {
-        return [0.0; N];
-    }
-    let (lo, hi) = if unclamped {
-        let max = f64::from(crate::float_document::FLOAT_RANGE_MAX);
-        (-max, max)
-    } else {
-        (0.0, 1.0)
-    };
     let mut out = [0f32; N];
-    for c in 0..N - 1 {
-        out[c] = (acc[c] / alpha).clamp(lo, hi) as f32;
-    }
-    out[N - 1] = a as f32;
+    let placed = [Placed::new(level, origin, unclamped)];
+    blood::pattern_sample(&placed, level.premultiplied.as_flattened(), x, y, &mut out);
     out
-}
-
-/// The ONE rotation sampler (module doc's Angle), every depth and CMYK ink
-/// alike: pixel (x, y) falls in the lattice instance (a, b) of the turned
-/// tile, at the local point l = d − a v1 − b v2 (d = (x, y) − `origin`),
-/// which reads the turned raster bilinearly, taps clamped inside it, at q =
-/// l / s' + R(−t) [`LATTICE_SHIFT`] − its grid origin (TWO-PASS's second
-/// pass). The instance index keeps the runner's exact expression form (no
-/// reciprocal, no reordering), so a seam pixel picks the same instance in
-/// the core, the runner and the oracles.
-fn sample_rotated<const N: usize>(
-    level: &LevelOf<N>,
-    lattice: &Lattice,
-    origin: (f64, f64),
-    x: f64,
-    y: f64,
-    unclamped: bool,
-) -> [f32; N] {
-    let (dx, dy) = (x - origin.0, y - origin.1);
-    let (v1, v2) = (lattice.v1, lattice.v2);
-    let a = ((dx * v2.1 - dy * v2.0) / lattice.det).floor();
-    let b = ((v1.0 * dy - v1.1 * dx) / lattice.det).floor();
-    let lx = dx - a * v1.0 - b * v2.0;
-    let ly = dy - a * v1.1 - b * v2.1;
-    let (c, s) = (lattice.cos, lattice.sin);
-    let (sx, sy) = LATTICE_SHIFT;
-    let qx = lx / level.scale.0 + c * sx + s * sy - lattice.raster_origin.0;
-    let qy = ly / level.scale.1 - s * sx + c * sy - lattice.raster_origin.1;
-    if !qx.is_finite() || !qy.is_finite() || N == 0 {
-        return [0.0; N];
-    }
-    straight(
-        clamped_bilinear(&level.premultiplied, level.width, level.height, qx, qy),
-        unclamped,
-    )
 }
 
 /// A level placed on a layer: what a rendered plane's colour evaluates per
@@ -684,6 +623,11 @@ pub struct PatternSampler {
 }
 
 impl PatternSampler {
+    /// The level's place, for a Blood kernel that samples it.
+    pub(crate) fn placed(&self) -> Placed {
+        Placed::new(&self.level, self.origin, self.linear && self.level.extended)
+    }
+
     /// Straight unit RGBA at layer pixel (lx, ly): above 1 only on an
     /// extended level read `linear`.
     pub fn at(&self, lx: i64, ly: i64) -> [f32; 4] {

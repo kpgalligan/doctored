@@ -41,12 +41,15 @@
 //! Coverage is the uncoloured stroke's bit for bit: `quantize(F)`, or with a
 //! dual brush `quantize(F · F2)` (`brush_dual::product`); the ink is the first
 //! tip's. Scratch beyond the plans is `P`, 24 bytes per footprint pixel.
+//!
+//! The draws, the ink and its read are Blood's (`blood/brush_colour.blood`); the request and the
+//! buffers are here.
+use crate::blood;
 use crate::brush_coverage::{footprint, BrushRequest};
 use crate::brush_dual::product;
 use crate::brush_texture::BrushTexture;
 use crate::job_control::JobContext;
 use crate::precision_image::reserved_vec;
-use crate::rng::SplitMix64;
 use serde::Deserialize;
 
 /// A colour request's byte bound, checked before parsing.
@@ -58,12 +61,11 @@ pub const COLOUR_LAB_REFUSAL: &str =
     "native brush colour in the lab model takes a mix and a brightness; its hue and saturation are 0";
 /// An inks list that is not three values in 0…1 per dab.
 pub const INKS_REFUSAL: &str = "native brush inks hold three values from 0 to 1 per dab";
-/// The salt of the colour stream (module doc, THE DRAWS).
-const SALT: u64 = 3;
 
 /// How the jitter reads the triple (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[repr(u32)]
 pub enum ColourModel {
     Rgb,
     Lab,
@@ -93,7 +95,8 @@ fn rgb() -> ColourModel {
     ColourModel::Rgb
 }
 
-/// A parsed colour request, immutable once made (module doc).
+/// A parsed colour request, immutable once made (module doc), in the layout Blood shares.
+#[repr(C)]
 pub struct ColourDynamics {
     model: ColourModel,
     seed: u32,
@@ -155,39 +158,18 @@ impl ColourDynamics {
     /// The ink of dab `dab` of stamp `index` (module doc, THE DRAWS, THE MIX
     /// and the two models), each channel in 0…1.
     pub fn ink(&self, index: u64, dab: u32) -> [f64; 3] {
-        let mut rng = SplitMix64::at(u64::from(self.seed), index, u64::from(dab), SALT);
-        let v: [f64; 4] = std::array::from_fn(|_| rng.next_unit_f64());
-        let c: [f64; 3] = std::array::from_fn(|ch| {
-            let (fg, bg) = (self.foreground[ch], self.background[ch]);
-            fg + (bg - fg) * self.mix * v[0]
-        });
-        let ink = match self.model {
-            ColourModel::Lab => [c[0] * (1. - self.brightness * v[3]), c[1], c[2]],
-            ColourModel::Rgb
-                if self.hue == 0. && self.saturation == 0. && self.brightness == 0. =>
-            {
-                c
-            }
-            ColourModel::Rgb => {
-                // `adjust_math`'s HSL is f32, the precision of every HSL
-                // adjustment it serves; a dab's ink needs no more.
-                let [h, s, l] = crate::adjust_math::rgb_to_hsl(c.map(|v| v as f32));
-                let shifted = [
-                    h + (180. * self.hue * (2. * v[1] - 1.)) as f32,
-                    s * (1. - self.saturation * v[2]) as f32,
-                    l * (1. - self.brightness * v[3]) as f32,
-                ];
-                crate::adjust_math::hsl_to_rgb(shifted).map(f64::from)
-            }
-        };
-        ink.map(|v| v.clamp(0., 1.))
+        let mut ink = [0.0; 3];
+        blood::colour_ink(std::slice::from_ref(self), index, dab, &mut ink);
+        ink
     }
 }
 
 /// The inks list's refusal ([`INKS_REFUSAL`]): three values per dab of
 /// `dabs` (four values a dab), each finite in 0…1.
 pub fn check_inks(dabs: &[f64], inks: &[f64]) -> Result<(), String> {
-    if inks.len() != dabs.len() / 4 * 3 || !inks.iter().all(|v| unit(*v)) {
+    let mut fit = false;
+    blood::colour_inks_fit(dabs, inks, &mut fit);
+    if !fit {
         return Err(INKS_REFUSAL.into());
     }
     Ok(())
@@ -206,16 +188,9 @@ impl ColouredStroke {
     /// The straight ink `S = P / F` at canvas pixel `(x, y)`, clamped to
     /// 0…1; 0 outside the footprint or where `F = 0`.
     pub(crate) fn ink_at(&self, x: usize, y: usize) -> [f64; 3] {
-        let [x0, y0, x1, y1] = self.bounds;
-        if !(x0..x1).contains(&x) || !(y0..y1).contains(&y) {
-            return [0.; 3];
-        }
-        let at = (y - y0) * (x1 - x0) + (x - x0);
-        let f = self.field[at];
-        if f <= 0. {
-            return [0.; 3];
-        }
-        std::array::from_fn(|ch| (self.ink[3 * at + ch] / f).clamp(0., 1.))
+        let mut straight = [0.0; 3];
+        blood::colour_ink_at(&self.field, &self.ink, &self.bounds, x, y, &mut straight);
+        straight
     }
 }
 
@@ -251,12 +226,8 @@ pub(crate) fn rasterize_coloured(
         texture,
         (0., end),
         job,
-        |at, dab, c| {
-            for ch in 0..3 {
-                let p = &mut ink[3 * at + ch];
-                *p += c * (inks[3 * dab + ch] - *p);
-            }
-        },
+        inks,
+        &mut ink,
     )?;
     let coverage = match dual {
         None => first.quantized(dimensions, output_samples, &field, bounds, job)?,

@@ -1,0 +1,32 @@
+namespace doctored.retouch_coverage
+
+fn get(samples: [u16], rect: [u32; 4], x: i64, y: i64) -> u16 {
+    let plane = CoveragePlane { samples, rect }
+    plane.get(x, y)
+}
+
+fn bbox(samples: [u16], rect: [u32; 4]) -> [u32; 4] {
+    let plane = CoveragePlane { samples, rect }
+    plane.bbox() ?? [0, 0, 0, 0]
+}
+
+fn crop(samples: [u16], rect: [u32; 4], frame: [i64; 4], mut out: [u16]) {
+    let plane = CoveragePlane { samples, rect }
+    plane.crop(frame, mut out)
+}
+
+test "a plane is 0 outside its rect and its bbox stands on the canvas" {
+    let samples: [u16; 6] = [0, 0, 5, 0, 7, 0]
+    let rect: [u32; 4] = [10, 20, 3, 2]
+    assert get(samples, rect, 12, 20) == 5
+    assert get(samples, rect, 13, 20) == 0
+    assert get(samples, rect, 9, 20) == 0
+    assert bbox(samples, rect) == [11, 20, 2, 2]
+}
+
+test "a crop past the rect is clear there" {
+    let samples: [u16; 4] = [1, 2, 3, 4]
+    let out: [u16; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    crop(samples, [1, 1, 2, 2], [0, 0, 3, 3], mut out)
+    assert out == [0, 0, 0, 0, 1, 2, 0, 3, 4]
+}

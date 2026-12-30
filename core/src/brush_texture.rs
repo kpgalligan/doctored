@@ -15,7 +15,7 @@
 //! texture reads the same numbers at every depth and colour mode.
 //!
 //! Each dab's coverage at a written pixel is multiplied by
-//! `1 − depth · (1 − t)` ([`BrushTexture::factor`]) before the stroke's
+//! `1 − depth · (1 − t)` (`factor`, `blood/brush_texture.blood`) before the stroke's
 //! source-over accumulation: `c' = c · d[3] · (1 − depth · (1 − t))`, then
 //! `old += c'·(1 − old)` and the stroke's one quantization, unchanged. Depth
 //! scales how far a dark texel holds paint back: at depth 1 a black or
@@ -29,8 +29,12 @@
 //! to [`MAX_SCALE`]; there is no angle. A pixel or aliased request refuses a
 //! texture ([`TEXTURED_TIP_REFUSAL`]): a snapped square or a Pencil dab is a
 //! hard two-valued mark that a texture would turn into a third value.
-use crate::blend::lum;
-use crate::pattern_tile::{tile_level, PatternSampler, PatternTile, MAX_TILE_SIDE};
+//!
+//! The read and the factor are Blood's (`blood/brush_texture.blood`); the tile is checked and its level
+//! built here.
+use crate::pattern_tile::{
+    tile_level, PatternSampler, PatternTile, Placed, TileLevel, MAX_TILE_SIDE,
+};
 use std::sync::Arc;
 
 /// The smallest texture scale: the Pattern Overlay's floor (`mip_level`'s
@@ -49,7 +53,14 @@ pub const TEXTURED_TIP_REFUSAL: &str =
 /// A texture placed on the canvas: the tile's PYRAMID level at its scale,
 /// anchored at the canvas origin, and the depth (module doc).
 pub struct BrushTexture {
-    sampler: PatternSampler,
+    level: Arc<TileLevel>,
+    texture: Texture,
+}
+
+/// The level's place and the depth, in the layout Blood shares.
+#[repr(C)]
+pub struct Texture {
+    placed: Placed,
     depth: f64,
 }
 
@@ -74,21 +85,26 @@ impl BrushTexture {
             samples: None,
             ..tile.clone()
         };
+        let sampler = PatternSampler {
+            level: Arc::new(tile_level(&raster, scale, 0.0)),
+            origin: (0.0, 0.0),
+            linear: false,
+        };
         Ok(Self {
-            sampler: PatternSampler {
-                level: Arc::new(tile_level(&raster, scale, 0.0)),
-                origin: (0.0, 0.0),
-                linear: false,
+            texture: Texture {
+                placed: sampler.placed(),
+                depth,
             },
-            depth,
+            level: sampler.level,
         })
     }
 
-    /// `1 − depth·(1 − t)` at canvas pixel (x, y), in 0…1 (module doc).
-    pub fn factor(&self, x: i64, y: i64) -> f64 {
-        let p = self.sampler.at(x, y);
-        // `style_texture::texture_heights_with_job`'s read, its master copy.
-        let t = f64::from(lum([p[0], p[1], p[2]]) * p[3]);
-        1.0 - self.depth * (1.0 - t)
+    /// The texture as `blood/brush_coverage.blood` takes it: itself, and its level's texels.
+    pub(crate) fn placed(&self) -> &[Texture] {
+        std::slice::from_ref(&self.texture)
+    }
+
+    pub(crate) fn texels(&self) -> &[f32] {
+        self.level.premultiplied.as_flattened()
     }
 }

@@ -3,6 +3,8 @@ namespace doctored.job
 
 pub extern service Host {
     fn checkpoint(context: u64, done: u64) -> i32 = "drb_host_checkpoint";
+    /// `JobContext::report` after its own check, which `JobContext.report` makes.
+    fn report(context: u64, fraction: f64, stage: u32) -> i32 = "drb_host_report";
 }
 
 /// The host answered no: the kernel stops and its export answers 2.
@@ -26,4 +28,12 @@ pub fn JobContext.check(c: JobContext) needs { Host } fails { Cancelled } {
 
 pub fn JobContext.every(c: JobContext, index: u64) needs { Host } fails { Cancelled } {
     if index & (EVERY_INTERVAL - 1) == 0 { c.check()? }
+}
+
+/// Checks, then tells the host how far along its range the work is, `fraction` in 0…1.
+pub fn JobContext.report(c: JobContext, fraction: f64, stage: u32) needs { Host }
+    fails { Cancelled }
+{
+    c.check()?
+    if c.host != 0 { let _ = Host.report(c.host, fraction, stage) }
 }

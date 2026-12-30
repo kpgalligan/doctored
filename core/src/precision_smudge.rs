@@ -21,7 +21,7 @@ use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_image::{admit, pixel_count, reserved_vec, PrecisionImage, BOOKKEEPING_BYTES};
 use crate::precision_retouch_brush::paintable_u16;
 use crate::retouch_brush_sampling::{clip_footprint, sampled_field};
-use crate::retouch_smudge::{smudge, smudge_stage_pixels, smudge_work};
+use crate::retouch_smudge::{smudge, smudge_stage_pixels, smudge_work, Samples, Selection};
 use serde_json::{json, Value};
 
 /// Smudge's per-pixel plan term, over the stroke's FOOTPRINT on the layer
@@ -114,17 +114,12 @@ pub(crate) fn smudge_rect_walk(
         Some(start) => field.extend_from_slice(start),
         None => field.extend(px.iter().map(|p| premultiplied(*p))),
     }
-    let weight = |x: usize, y: usize| -> f64 {
-        if selection.is_empty() {
-            return 1.0;
-        }
-        let (cx, cy) = (x as i64 + i64::from(ox), y as i64 + i64::from(oy));
-        if cx < 0 || cy < 0 || cx >= i64::from(canvas.0) || cy >= i64::from(canvas.1) {
-            return 0.0;
-        }
-        f64::from(selection[cy as usize * canvas.0 as usize + cx as usize]) / 65535.0
+    let confined = Selection {
+        samples: Samples::Wide(selection),
+        offset: (ox, oy),
+        canvas,
     };
-    smudge(&mut field, rect, request, local, strength, weight, job)?;
+    smudge(&mut field, rect, request, local, strength, &confined, job)?;
     let code = |v: f32| (f64::from(v).clamp(0., 1.) * 65535.).round() as u16;
     let mut changed = false;
     for (at, (old, sample)) in px.iter_mut().zip(&field).enumerate() {

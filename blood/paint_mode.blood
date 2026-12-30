@@ -1,0 +1,46 @@
+// The paint blend's codes, ported from `core/src/paint_mode.rs`, whose module doc gives the rule of the
+// two PAINT-ONLY modes. Each walk that paints runs Behind and Clear through the step it already has
+// (`blend`'s `b_behind` and `erase_alpha`); the enum the rest of the core reads and the refusal
+// sentences are Rust.
+namespace doctored.paint_mode
+
+/// `DR_BLEND_BEHIND`.
+pub const BEHIND_CODE: i32 = 28
+/// `DR_BLEND_CLEAR`.
+const CLEAR_CODE: i32 = 29
+
+/// How a Brush stroke, a Fill or a Stroke meets the layer's pixels.
+@derive(Copy)
+enum PaintBlend {
+    /// A layer blend mode, through the W3C step (Normal is source-over).
+    Mode(doctored.blend.BlendMode)
+    /// Paint under the layer's pixels (module doc).
+    Behind
+    /// Take the paint's alpha off the layer's (module doc).
+    Clear
+}
+
+/// A raw `DrBlendMode` value from a paint, Fill or Stroke entry point: 28
+/// is Behind, 29 Clear, anything else `BlendMode.from_c`'s answer.
+fn PaintBlend.from_c(code: i32) -> Option<PaintBlend> {
+    if code == BEHIND_CODE { return .Some(.Behind) }
+    if code == CLEAR_CODE { return .Some(.Clear) }
+    if doctored.blend.BlendMode.from_c(code) is .Some(mode) { return .Some(.Mode(mode)) }
+    .None
+}
+
+/// For `core/src/paint_mode.rs`: `class` is 0 for no mode, 1 for a layer's, 2 for Behind, 3 for Clear.
+/// Answers 1.
+@export("drb_paint_blend_class")
+pub fn export_class(code: i32, mut class: i32) -> i32 {
+    class = if PaintBlend.from_c(code) is .Some(paint) {
+        match paint {
+            .Mode(_) => 1,
+            .Behind => 2,
+            .Clear => 3,
+        }
+    } else {
+        0
+    }
+    1
+}

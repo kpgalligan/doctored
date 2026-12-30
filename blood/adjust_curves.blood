@@ -1,0 +1,121 @@
+// The crate's one natural cubic, ported from `core/src/adjust_curves.rs`, whose module doc gives its
+// measurements. The Curves adjustment itself is Rust.
+namespace doctored.adjust_curves
+
+/// The natural cubic spline through `points` (x increasing): `m` holds the second
+/// derivatives `S''` at the points, zero at both ends. The Rust core holds both.
+@derive(Copy)
+pub struct Spline {
+    pub points: view [[f64; 2]]
+    pub m: view [f64]
+}
+
+/// Solves the tridiagonal system for the interior second derivatives:
+/// `h[i−1]·M[i−1] + 2(h[i−1] + h[i])·M[i] + h[i]·M[i+1] = 6(d[i] − d[i−1])`
+/// with `h` the interval widths and `d` the secant slopes, by the Thomas
+/// algorithm (the matrix is strictly diagonally dominant, so it needs no
+/// pivoting). Parsing drops duplicate `x` values, so every interval is
+/// positive; near-equal ones give large but finite `M`. `m` comes zeroed,
+/// one value a point.
+fn solve(points: [[f64; 2]], mut m: [f64]) {
+    let n = points.len()
+    let h: Vec<f64> = []
+    let d: Vec<f64> = []
+    for k in 0..n - 1 {
+        h.push(points[k + 1][0] - points[k][0])
+        d.push((points[k + 1][1] - points[k][1]) / h[k])
+    }
+    if n > 2 {
+        // Forward sweep over the interior rows 1..n−1: `c` the
+        // eliminated super-diagonal, `r` the eliminated right side.
+        let c = Vec.filled<f64>(n, 0.0)
+        let r = Vec.filled<f64>(n, 0.0)
+        for i in 1..n - 1 {
+            let diagonal = 2.0 * (h[i - 1] + h[i]) - h[i - 1] * c[i - 1]
+            c[i] = h[i] / diagonal
+            r[i] = (6.0 * (d[i] - d[i - 1]) - h[i - 1] * r[i - 1]) / diagonal
+        }
+        let i = n - 2
+        while i >= 1 {
+            m[i] = r[i] - c[i] * m[i + 1]
+            i -= 1
+        }
+    }
+}
+
+/// `S(x)` on segment `k` (`x` in `[x_k, x_k+1]`), the standard
+/// second-derivative form.
+fn Spline.segment(s: Spline, k: u64, x: f64) -> f64 {
+    let p = s.points[k]
+    let q = s.points[k + 1]
+    let h = q[0] - p[0]
+    let a = (q[0] - x) / h
+    let b = (x - p[0]) / h
+    a * p[1]
+        + b * q[1]
+        + ((a * a * a - a) * s.m[k] + (b * b * b - b) * s.m[k + 1]) * h * h / 6.0
+}
+
+/// `S'` at the first point and at the last.
+fn Spline.end_slopes(s: Spline) -> (f64, f64) {
+    let n = s.points.len
+    let p = s.points[0]
+    let q = s.points[1]
+    let h0 = q[0] - p[0]
+    let first = (q[1] - p[1]) / h0 - h0 * (2.0 * s.m[0] + s.m[1]) / 6.0
+    let a = s.points[n - 2]
+    let b = s.points[n - 1]
+    let hn = b[0] - a[0]
+    let last = (b[1] - a[1]) / hn + hn * (s.m[n - 2] + 2.0 * s.m[n - 1]) / 6.0
+    (first, last)
+}
+
+/// The segment holding `x`, for `x` inside the point range.
+fn Spline.segment_at(s: Spline, x: f64) -> u64 {
+    let n = s.points.len
+    let after: u64 = 0
+    while after < n && s.points[after][0] <= x { after += 1 }
+    let k = if after == 0 { 0 } else { after - 1 }
+    std.num.min(k, n - 2)
+}
+
+/// The 8/16-bit curve: flat beyond the ends, clamped to [0, 255].
+pub fn Spline.value(s: Spline, x: f64) -> f64 {
+    let n = s.points.len
+    if x <= s.points[0][0] { return s.points[0][1] }
+    if x >= s.points[n - 1][0] { return s.points[n - 1][1] }
+    std.f64.clamp(s.segment(s.segment_at(x), x), 0.0, 255.0)
+}
+
+/// The 32-bit curve (module doc): `S` inside the points with no clamp,
+/// the end slope above the last point, flat below the first unless the
+/// first sits at `x = 0`, where its slope continues. The ends were
+/// measured on take2's I1 (a first point at 0), I2 (a first point at 64)
+/// and A1 (a last point at 192).
+fn Spline.value_float(s: Spline, x: f64) -> f64 {
+    let n = s.points.len
+    let first = s.points[0]
+    let last = s.points[n - 1]
+    if x > last[0] { return last[1] + s.end_slopes().1 * (x - last[0]) }
+    if x < first[0] {
+        return if first[0] == 0.0 { first[1] + s.end_slopes().0 * x } else { first[1] }
+    }
+    s.segment(s.segment_at(x), x)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_curves.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_spline_solve")
+pub fn export_solve(points: [[f64; 2]], mut m: [f64]) -> i32 {
+    solve(points, mut m)
+    1
+}
+
+/// `value`, or `value_float` when `float` is set.
+@export("drb_spline_value")
+pub fn export_value(points: [[f64; 2]], m: [f64], float: bool, x: f64, mut out: f64) -> i32 {
+    let s = Spline { points, m }
+    out = if float { s.value_float(x) } else { s.value(x) }
+    1
+}

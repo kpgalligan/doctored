@@ -472,7 +472,7 @@ fn custom_values(points: &[ContourPoint]) -> [f64; 256] {
         let x = c as f64;
         let run = runs
             .iter()
-            .find(|s| s.points.last().is_some_and(|p| x <= p.0))
+            .find(|s| s.points.last().is_some_and(|p| x <= p[0]))
             .or(runs.last());
         run.map_or(x, |s| s.value(x)).clamp(0.0, 255.0)
     })

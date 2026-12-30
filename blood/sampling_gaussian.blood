@@ -1,0 +1,66 @@
+// The Gaussian's taps, ported from `core/src/sampling_gaussian.rs`, whose module doc has the filters
+// that read them. The passes themselves are Rust.
+namespace doctored.sampling_gaussian
+
+/// The share of the sampled Gaussian's weight a float layer's FIR may drop,
+/// both tails together. The kernel is a mean, so what it drops from a pixel
+/// is at most this share of the brightest sample beyond its reach: 5e-4 for
+/// a highlight of 5000, which is 0.5 % of a 0.1 surround, inside the 2 %
+/// `runs_fast` (`core/src/sampling_gaussian.rs`) holds the float Gaussian to. `ceil(3σ)`, the other
+/// depths' FIR, drops 2.7e-3 of the weight: invisible under a 0…1 clamp, and 135 times
+/// that surround here.
+const EXTENDED_TAIL: f64 = 1e-7
+
+fn weight(k: i64, sigma: f64) -> f64 needs { doctored.libm.Libm } {
+    let v = k.to_f64() / sigma
+    doctored.libm.Libm.exp(-0.5 * (v * v))
+}
+
+/// The FIR's half-width in taps: `ceil(3σ)`, or for an `extended` range the smallest
+/// half-width whose dropped tails are under `EXTENDED_TAIL` of the sampled
+/// Gaussian's total weight (the total is summed out to `ceil(8σ)`, where a
+/// weight is below e^-32).
+fn half_width(sigma: f64, extended: bool) -> i64 needs { doctored.libm.Libm } {
+    if !extended { return (3.0 * sigma).ceil().to_i64() }
+    let far = (8.0 * sigma).ceil().to_i64()
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for k in 1..=far { sum += weight(k, sigma) }
+    let total = 1.0 + 2.0 * sum
+    let dropped: f64 = 0.0
+    let half = far
+    while half > 0 {
+        let next = dropped + 2.0 * weight(half, sigma)
+        if next >= EXTENDED_TAIL * total { break }
+        dropped = next
+        half -= 1
+    }
+    half
+}
+
+/// The `2*half+1` normalized taps of a Gaussian of `sigma`, one for each of `weights`.
+fn taps_of(sigma: f64, half: i64, mut weights: [f64]) needs { doctored.libm.Libm } {
+    for i in 0..weights.len() { weights[i] = weight(i.to_i64() - half, sigma) }
+    let sum: f64 = -0.0
+    for i in 0..weights.len() { sum += weights[i] }
+    for i in 0..weights.len() { weights[i] /= sum }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampling_gaussian.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_gaussian_half_width")
+pub fn export_half_width(sigma: f64, extended: bool, mut out: i64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = half_width(sigma, extended)
+    1
+}
+
+@export("drb_gaussian_taps")
+pub fn export_taps(sigma: f64, half: i64, mut weights: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    taps_of(sigma, half, mut weights)
+    1
+}

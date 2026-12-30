@@ -69,7 +69,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 22 are ported (two
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 31 are ported (two
 of them, `adjust_bw8` and `vibrance_law`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
@@ -83,9 +83,24 @@ of them, `adjust_bw8` and `vibrance_law`, are Blood alone).
   Tested: `core/tests/blood_adjust.rs`, `make gate`, and the native adjustment, CMYK adjust and
   adjustment style drives on the Release app. The Develop filter and RAW local tone drives did not
   run (their photo and camera fixtures were absent), so only the Rust suite covers those two.
+- 3c, brush: `brush_colour`, `brush_dual`, `brush_dynamics`, `brush_texture`, `paint_mode`,
+  `retouch_brush`, `retouch_coverage`, `retouch_encoding`, `retouch_smudge`. What they call came with
+  them, each still one implementation behind its Rust module: `brush_coverage`'s geometry, field and
+  quantization, `rng`, `adjust_curves`' spline, `sampling_gaussian`'s taps, `pattern_tile`'s samplers,
+  `layer_rect`'s row scan, and the ellipse and segment distance of `raw_local_coverage` and
+  `artwork_coverage`. Still Rust: `pattern_tile`'s levels, the Gaussian's passes, and the Sponge's
+  two Vibrance targets through a document's profile (`adjust_vibrance`, `display_encoding`).
+  A kernel can now report progress (`JobContext.report`). Tested: `core/tests/blood_brush.rs`,
+  `core/tests/blood_retouch.rs`, `make gate`, and the brush dynamics, Pencil and presets, CMYK
+  retouch, retouch options, v1 retouch, coverage rect, spot-heal type, Background Eraser, Behind and
+  Clear, Pattern Overlay and pattern fill layer drives on the Release app.
+  The Art History drive did not run (its take's receipt was absent), so only the Rust suite covers it.
+  Time against Rust, best of 7: a stroke 1.2, Smudge 1.1 to 1.3, Blur and Sharpen 1.3 to 1.4, the
+  Sponge 1.6. One draw of `rng` or one `CoveragePlane` read from Rust costs about 5 ns more, so noise,
+  clouds and PatchMatch are slower until they are ported.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: brush, align, matting, sampling, style and the rest.
+- Next: align, matting, sampling, style and the rest.
 
 ## Open, upstream
 

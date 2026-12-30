@@ -1,0 +1,16 @@
+namespace doctored.rng
+
+test "the first draws of seed 0" {
+    let rng = SplitMix64 { state: 0 }
+    assert rng.next_u64() == 0xE220_A839_7B1D_CDAF
+    assert rng.next_u64() == 0x6E78_9E6A_A1B9_65F4
+}
+
+test "a unit draw is below one and below(0) draws nothing" (seed: u64, mut random: std.Tape) {
+    let rng = SplitMix64.at(seed, random.pick(1000), 0, 1)
+    let u = rng.next_unit_f64()
+    assert u >= 0.0 && u < 1.0
+    let before = rng.state
+    assert rng.below(0) == 0
+    assert rng.state == before
+}

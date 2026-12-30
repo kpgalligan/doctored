@@ -1,0 +1,102 @@
+// The rect arithmetic over planes, ported from `core/src/layer_rect.rs`, whose module doc says what the
+// writers use it for. A rect is `[x, y, w, h]` in the plane's own pixels, `w` and `h` above 0.
+namespace doctored.layer_rect
+
+/// The canvas intersection of a `dimensions` plane standing at canvas
+/// `offset`, in plane space, in i64 so an extreme offset cannot wrap. `None`
+/// when the plane misses the canvas.
+fn plane_clip(canvas: [u32; 2], dimensions: [u32; 2], offset: [i32; 2]) -> Option<[u32; 4]> {
+    let off_x = offset[0].to_i64()
+    let off_y = offset[1].to_i64()
+    let lx0 = std.num.max(-off_x, 0)
+    let ly0 = std.num.max(-off_y, 0)
+    let lx1 = std.num.min(canvas[0].to_i64() - off_x, dimensions[0].to_i64())
+    let ly1 = std.num.min(canvas[1].to_i64() - off_y, dimensions[1].to_i64())
+    if lx0 >= lx1 || ly0 >= ly1 { return .None }
+    .Some([lx0.to_u32(), ly0.to_u32(), (lx1 - lx0).to_u32(), (ly1 - ly0).to_u32()])
+}
+
+/// The ONE row scan behind `coverage_rect` and `coverage_rect16`: the
+/// first and last sample above `zero` of each clipped canvas row.
+pub fn coverage_bounds<T: Copy + std.Ord>(
+    mask: [T],
+    zero: T,
+    canvas: [u32; 2],
+    dimensions: [u32; 2],
+    offset: [i32; 2],
+) -> Option<[u32; 4]> {
+    let .Some(clip) = plane_clip(canvas, dimensions, offset) else { return .None }
+    let cx0 = (clip[0].to_i64() + offset[0].to_i64()).to_u64()
+    let w = clip[2].to_u64()
+    let found = false
+    let first: u64 = 0
+    let last: u64 = 0
+    let top: u32 = 0
+    let bottom: u32 = 0
+    for ly in clip[1]..clip[1] + clip[3] {
+        let at = (ly.to_i64() + offset[1].to_i64()).to_u64() * canvas[0].to_u64()
+        let row = mask[at + cx0..at + cx0 + w]
+        let from: u64 = 0
+        while from < w && !(row[from] > zero) { from += 1 }
+        if from == w { continue }
+        let to = w - 1
+        while !(row[to] > zero) { to -= 1 }
+        if !found {
+            found = true
+            first = from
+            last = to
+            top = ly
+        } else {
+            first = std.num.min(first, from)
+            last = std.num.max(last, to)
+        }
+        bottom = ly
+    }
+    if !found { return .None }
+    .Some([clip[0] + first.to_u32(), top, (last - first + 1).to_u32(), bottom - top + 1])
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/layer_rect.rs`. `sizes` are the canvas's and the plane's width and height. Each answers
+// 1; a trap answers 0. `found` says whether `out` was written.
+
+fn put(rect: Option<[u32; 4]>, mut out: [u32]) -> bool {
+    let .Some(r) = rect else { return false }
+    for i in 0..4 { out[i] = r[i] }
+    true
+}
+
+@export("drb_plane_clip")
+pub fn export_plane_clip(sizes: [u32], offset: [i32], mut out: [u32], mut found: bool) -> i32 {
+    let at: [i32; 2] = [offset[0], offset[1]]
+    found = put(plane_clip([sizes[0], sizes[1]], [sizes[2], sizes[3]], at), mut out)
+    1
+}
+
+@export("drb_coverage_bounds8")
+pub fn export_coverage_bounds8(
+    mask: [u8],
+    sizes: [u32],
+    offset: [i32],
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let at: [i32; 2] = [offset[0], offset[1]]
+    let rect = coverage_bounds<u8>(mask, 0, [sizes[0], sizes[1]], [sizes[2], sizes[3]], at)
+    found = put(rect, mut out)
+    1
+}
+
+@export("drb_coverage_bounds16")
+pub fn export_coverage_bounds16(
+    mask: [u16],
+    sizes: [u32],
+    offset: [i32],
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let at: [i32; 2] = [offset[0], offset[1]]
+    let rect = coverage_bounds<u16>(mask, 0, [sizes[0], sizes[1]], [sizes[2], sizes[3]], at)
+    found = put(rect, mut out)
+    1
+}

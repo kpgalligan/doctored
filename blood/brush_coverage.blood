@@ -1,0 +1,604 @@
+// Native brush coverage, ported from `core/src/brush_coverage.rs`, whose module doc gives the footprint,
+// the classification and its margin, the band bound, the aliased tip and the shaped, textured, dual and
+// coloured strokes. A request's JSON is read there. A list of dabs is packed x, y, diameter, opacity.
+namespace doctored.brush_coverage
+
+/// Normalized-d classification margin, 2^-16 (module doc, THE MARGIN).
+const HARD_EDGE_MARGIN: f64 = 1.52587890625e-5
+
+/// A parsed request, which the Rust core holds. `pixel` and `aliased` are 0 or 1.
+@repr(C) @derive(Copy)
+pub struct BrushRequest {
+    version: u32
+    hardness: f64
+    roundness: f64
+    angle_degrees: f64
+    pixel: u32
+    opacity: f64
+    /// The Pencil's tip: coverage cut at one half (module doc, THE ALIASED TIP).
+    aliased: u32
+}
+
+/// One dab's geometry in the frame `sample` evaluates.
+@derive(Copy)
+struct Tip {
+    x: f64
+    y: f64
+    radius: f64
+    minor: f64
+    sin: f64
+    cos: f64
+}
+
+/// A classified hard pixel.
+@derive(Copy)
+enum Class { Interior, Exterior, Band }
+
+/// SoftBrush's positive tip angle is counterclockwise on screen. In y-down
+/// canvas coordinates its inverse rotates by +angle.
+fn Tip.frame(tip: Tip, x: f64, y: f64) -> [f64; 2] {
+    let dx = x - tip.x
+    let dy = y - tip.y
+    [tip.cos * dx - tip.sin * dy, tip.sin * dx + tip.cos * dy]
+}
+
+fn Tip.sample(tip: Tip, x: f64, y: f64, hardness: f64) -> f64 needs { doctored.libm.Libm } {
+    doctored.raw_local_coverage.radial(
+        tip.frame(x, y),
+        [0.0, 0.0],
+        [tip.radius, tip.minor],
+        hardness,
+    )
+}
+
+/// The frame point `radial` divides: its `hypot` is `radial`'s `d`.
+fn Tip.normalized(tip: Tip, x: f64, y: f64) -> [f64; 2] {
+    let p = tip.frame(x, y)
+    [p[0] / tip.radius, p[1] / tip.minor]
+}
+
+/// The module doc's classification of pixel `(x, y)` of a hard dab with
+/// a diameter of 1 or more.
+fn Tip.classify(tip: Tip, x: u64, y: u64) -> Class needs { doctored.libm.Libm } {
+    let left = x.to_f64()
+    let top = y.to_f64()
+    let right = left + 1.0
+    let bottom = top + 1.0
+    let q: [[f64; 2]; 4] = [
+        tip.normalized(left, top),
+        tip.normalized(right, top),
+        tip.normalized(right, bottom),
+        tip.normalized(left, bottom),
+    ]
+    let within = for i in 0..4 {
+        if !(doctored.libm.Libm.hypot(q[i][0], q[i][1]) <= 1.0 - HARD_EDGE_MARGIN) { break false }
+    } else {
+        true
+    }
+    if within { return .Interior }
+    let contains = left <= tip.x && tip.x <= right && top <= tip.y && tip.y <= bottom
+    if contains { return .Band }
+    let nearest = std.f64.INFINITY
+    for i in 0..4 {
+        let d = doctored.artwork_coverage.distance([0.0, 0.0], q[i], q[(i + 1) % 4])
+        nearest = doctored.float.min64(nearest, d)
+    }
+    if nearest >= 1.0 + HARD_EDGE_MARGIN { .Exterior } else { .Band }
+}
+
+/// `(sin, cos)` of an angle in degrees.
+fn turn(degrees: f64) -> (f64, f64) needs { doctored.libm.Libm } {
+    let turned = doctored.libm.Libm.sin_cos(doctored.float.radians64(degrees))
+    (turned.sin, turned.cos)
+}
+
+/// `(sin, cos)` of the tip angle, as `rasterize` computes it once per
+/// stroke: the pair `dab_coverage` takes.
+pub fn BrushRequest.rotation(r: BrushRequest) -> (f64, f64) needs { doctored.libm.Libm } {
+    turn(r.angle_degrees)
+}
+
+/// Hard dabs (hardness 1, not pixel mode) integrate 8x8 and are classified.
+fn BrushRequest.classifies(r: BrushRequest) -> bool { r.pixel == 0 && r.hardness >= 1.0 }
+
+fn tip_of(d: [f64], sin: f64, cos: f64, roundness: f64) -> Tip {
+    let radius = d[2] / 2.0
+    Tip { x: d[0], y: d[1], radius, minor: radius * roundness, sin, cos }
+}
+
+/// THE per-pixel coverage expression, before the dab's opacity: the
+/// reference and the product both call it. An aliased tip cuts it at
+/// one half (module doc, THE ALIASED TIP).
+fn BrushRequest.evaluate(r: BrushRequest, tip: Tip, x: u64, y: u64) -> f64
+    needs { doctored.libm.Libm }
+{
+    let coverage = r.continuous(tip, x, y)
+    if r.aliased == 0 {
+        coverage
+    } else if coverage >= 0.5 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn overlap(p: f64, c: f64, radius: f64) -> f64 {
+    let far = doctored.float.min64(p + 1.0, c + radius)
+    let near = doctored.float.max64(p, c - radius)
+    std.f64.clamp(far - near, 0.0, 1.0)
+}
+
+fn BrushRequest.continuous(r: BrushRequest, tip: Tip, x: u64, y: u64) -> f64
+    needs { doctored.libm.Libm }
+{
+    if r.pixel != 0 {
+        // Pixel mode integrates an axis-aligned square exactly;
+        // diameter1 at a pixel center is one full native sample.
+        overlap(x.to_f64(), tip.x, tip.radius) * overlap(y.to_f64(), tip.y, tip.radius)
+    } else if r.hardness < 1.0 {
+        tip.sample(x.to_f64() + 0.5, y.to_f64() + 0.5, r.hardness)
+    } else {
+        // Fixed 8x8 area integration is an explicit version1
+        // hard-edge approximation, independent of byte brushes.
+        let sum: f64 = 0.0
+        for sy in 0..8 {
+            for sx in 0..8 {
+                sum += tip.sample(
+                    x.to_f64() + (sx.to_f64() + 0.5) / 8.0,
+                    y.to_f64() + (sy.to_f64() + 0.5) / 8.0,
+                    r.hardness,
+                )
+            }
+        }
+        sum / 64.0
+    }
+}
+
+/// One dab's coverage of pixel `(x, y)`, before the dab's opacity, exactly
+/// as `rasterize` computes it: a hard dab of diameter ≥ 1 is classified
+/// (1 inside, 0 outside, the 8×8 sum on the band), every other dab runs
+/// `evaluate`. For the per-dab walks that cannot use the accumulated
+/// stroke field (`retouch_smudge`).
+pub fn BrushRequest.dab_coverage(
+    r: BrushRequest,
+    dab: [f64],
+    rotation: (f64, f64),
+    x: u64,
+    y: u64,
+) -> f64 needs { doctored.libm.Libm } {
+    let tip = tip_of(dab, rotation.0, rotation.1, r.roundness)
+    if r.classifies() && dab[2] >= 1.0 {
+        match tip.classify(x, y) {
+            .Interior => 1.0,
+            .Exterior => 0.0,
+            .Band => r.evaluate(tip, x, y),
+        }
+    } else {
+        r.evaluate(tip, x, y)
+    }
+}
+
+/// `plan`'s charge for one dab (module doc, MONOTONICITY): 0 for a zero
+/// dab, its clipped box for a pixel-mode or soft dab, and `min(64·box,
+/// box + 64·band_bound)` for a hard one.
+pub fn BrushRequest.dab_work(r: BrushRequest, w: u32, h: u32, dab: [f64]) -> u64 {
+    if dab[2] == 0.0 { return 0 }
+    if dab[3] == 0.0 { return 0 }
+    let b = bounds(dab, w, h)
+    let pixels = (b[2] - b[0]) * (b[3] - b[1])
+    if r.classifies() {
+        std.num.min(64 * pixels, pixels + 64 * band_bound(dab[2]))
+    } else {
+        pixels
+    }
+}
+
+/// The stroke's one rounding: the accumulated field at the request's
+/// opacity, as a u16 code (`background_eraser` quantizes its field here too).
+pub fn BrushRequest.quantize(r: BrushRequest, value: f64) -> u16 {
+    (std.f64.clamp(value, 0.0, 1.0) * r.opacity * 65535.0).round().to_u16()
+}
+
+/// ceil(4*pi*a*rho + pi*rho^2), a = diameter/2, rho = sqrt(2) + HARD_EDGE_MARGIN*a (the Steiner bound, module doc).
+fn band_bound(diameter: f64) -> u64 {
+    let a = diameter / 2.0
+    let rho = 1.4142135623730951 + HARD_EDGE_MARGIN * a
+    (4.0 * std.f64.PI * a * rho + std.f64.PI * rho * rho).ceil().to_u64()
+}
+
+/// One dab's box `[x0, y0, x1, y1)` clipped to the canvas.
+pub fn bounds(d: [f64], w: u32, h: u32) -> [u64; 4] {
+    let radius = d[2] / 2.0
+    [
+        std.f64.clamp((d[0] - radius).floor(), 0.0, w.to_f64()).to_u64(),
+        std.f64.clamp((d[1] - radius).floor(), 0.0, h.to_f64()).to_u64(),
+        std.f64.clamp((d[0] + radius).ceil(), 0.0, w.to_f64()).to_u64(),
+        std.f64.clamp((d[1] + radius).ceil(), 0.0, h.to_f64()).to_u64(),
+    ]
+}
+
+/// [x0, y0, x1, y1) = union of `bounds` over dabs with d[2] > 0 && d[3] > 0; None when that union is empty.
+pub fn footprint(w: u32, h: u32, dabs: [f64]) -> Option<[u64; 4]> {
+    let union: Option<[u64; 4]> = .None
+    for di in 0..dabs.len() / 4 {
+        let d = dabs[4 * di..4 * di + 4]
+        if !(d[2] > 0.0) { continue }
+        if !(d[3] > 0.0) { continue }
+        let b = bounds(d, w, h)
+        if !(b[0] < b[2] && b[1] < b[3]) { continue }
+        union = if union is .Some(a) {
+            .Some([
+                std.num.min(a[0], b[0]),
+                std.num.min(a[1], b[1]),
+                std.num.max(a[2], b[2]),
+                std.num.max(a[3], b[3]),
+            ])
+        } else {
+            .Some(b)
+        }
+    }
+    union
+}
+
+/// Finite, in 0…1.
+pub fn unit(v: f64) -> bool { v.is_finite() && v >= 0.0 && v <= 1.0 }
+
+/// A dab's geometry. A finite explicit geometry ceiling prevents huge off-canvas
+/// coordinates from saturating integer conversions silently.
+fn valid(d: [f64]) -> bool {
+    for i in 0..4 { if !d[i].is_finite() { return false } }
+    if d[0].abs() > 1_000_000_000.0 { return false }
+    if d[1].abs() > 1_000_000_000.0 { return false }
+    if d[2] < 0.0 { return false }
+    if d[2] > 1_000_000.0 { return false }
+    unit(d[3])
+}
+
+@derive(Copy)
+struct InvalidDab { at: u64 }
+@derive(Copy)
+struct WorkLimit { work: u64 }
+
+/// `start` and every dab's charge, each checked after the dab's own geometry (so a charge
+/// refusal on dab k precedes a geometry refusal on dab k + 1).
+fn BrushRequest.work(r: BrushRequest, w: u32, h: u32, dabs: [f64], start: u64, cap: u64) -> u64
+    fails { InvalidDab, WorkLimit }
+{
+    let work = start
+    for di in 0..dabs.len() / 4 {
+        let d = dabs[4 * di..4 * di + 4]
+        if !valid(d) { fail InvalidDab { at: di } }
+        work += r.dab_work(w, h, d)
+        if work > cap { fail WorkLimit { work } }
+    }
+    work
+}
+
+/// What a dab's coverage is multiplied by and where the canvas's pixel (0, 0) stands in it:
+/// `texture` empty for none, else one.
+@derive(Copy)
+struct Textured {
+    texture: view [doctored.brush_texture.BrushTexture]
+    texels: view [f32]
+    ox: i64
+    oy: i64
+}
+
+/// The stroke's binary64 coverage over its footprint `box` `[x0, y0, x1, y1)`, before the one
+/// quantization, into `field`: `rasterize_textured`'s accumulation (module doc), its shapes (an
+/// angle and a roundness a dab, or empty for the request's) and texture already checked by the
+/// caller. Each dab's progress is reported along `start`…`end`. With `inks` (three values a dab)
+/// each written pixel also takes its dab's ink into `ink`, by the coverage the
+/// accumulation just took: the coloured stroke (module doc, THE COLOURED STROKE).
+fn BrushRequest.field(
+    r: BrushRequest,
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    shapes: [f64],
+    textured: Textured,
+    start: f64,
+    end: f64,
+    job: doctored.job.JobContext,
+    box: [u64; 4],
+    mut field: [f64],
+    inks: [f64],
+    mut ink: [f64],
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let fw = box[2] - box[0]
+    for i in 0..field.len() {
+        job.every(i)?
+        field[i] = 0.0
+    }
+    let whole = r.rotation()
+    let count = dabs.len() / 4
+    for di in 0..count {
+        job.check()?
+        let d = dabs[4 * di..4 * di + 4]
+        if d[2] == 0.0 { continue }
+        if d[3] == 0.0 { continue }
+        let b = bounds(d, w, h)
+        let tip = if shapes.is_empty() {
+            tip_of(d, whole.0, whole.1, r.roundness)
+        } else {
+            let turned = turn(shapes[2 * di])
+            tip_of(d, turned.0, turned.1, shapes[2 * di + 1])
+        }
+        let classified = r.classifies() && d[2] >= 1.0
+        for y in b[1]..b[3] {
+            job.check()?
+            for x in b[0]..b[2] {
+                job.every(x)?
+                let coverage: f64 = 1.0
+                if !classified {
+                    coverage = r.evaluate(tip, x, y)
+                } else {
+                    match tip.classify(x, y) {
+                        .Interior => {},
+                        .Exterior => continue,
+                        .Band => { coverage = r.evaluate(tip, x, y) },
+                    }
+                }
+                coverage *= d[3]
+                if textured.texture.len > 0 {
+                    let cx = std.i64.saturating_add(x.to_i64(), textured.ox)
+                    let cy = std.i64.saturating_add(y.to_i64(), textured.oy)
+                    coverage *= textured.texture[0].factor(textured.texels, cx, cy)
+                }
+                let at = (y - box[1]) * fw + (x - box[0])
+                let old = field[at]
+                field[at] = old + coverage * (1.0 - old)
+                if !inks.is_empty() {
+                    for ch in 0..3 {
+                        let p = ink[3 * at + ch]
+                        ink[3 * at + ch] = p + coverage * (inks[3 * di + ch] - p)
+                    }
+                }
+            }
+        }
+        let done = (di + 1).to_f64() / std.num.max(count, 1).to_f64()
+        job.report(start + done * (end - start), 3)?
+    }
+}
+
+/// The canvas u16 coverage of `field` over its footprint `box`: each
+/// pixel's one quantization, 0 outside the footprint.
+fn BrushRequest.quantized(
+    r: BrushRequest,
+    w: u32,
+    h: u32,
+    field: [f64],
+    box: [u64; 4],
+    job: doctored.job.JobContext,
+    mut output: [u16],
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let fw = box[2] - box[0]
+    let i: u64 = 0
+    for y in 0..h.to_u64() {
+        for x in 0..w.to_u64() {
+            job.every(i)?
+            let value = if x >= box[0] && x < box[2] && y >= box[1] && y < box[3] {
+                field[(y - box[1]) * fw + (x - box[0])]
+            } else {
+                0.0
+            }
+            output[i] = r.quantize(value)
+            i += 1
+        }
+    }
+    job.check()?
+}
+
+/// The pre-13A-6c-1 path: canvas-sized f64 field, every dab's box, 8x8 on every hard pixel,
+/// same accumulation and quantization, geometry validated, NO work cap (tests only).
+fn BrushRequest.reference(r: BrushRequest, w: u32, h: u32, dabs: [f64], mut output: [u16])
+    needs { doctored.libm.Libm }
+{
+    let field = Vec.filled<f64>(output.len(), 0.0)
+    let rotation = r.rotation()
+    for di in 0..dabs.len() / 4 {
+        let d = dabs[4 * di..4 * di + 4]
+        if d[2] == 0.0 { continue }
+        if d[3] == 0.0 { continue }
+        let b = bounds(d, w, h)
+        let tip = tip_of(d, rotation.0, rotation.1, r.roundness)
+        for y in b[1]..b[3] {
+            for x in b[0]..b[2] {
+                let coverage = r.evaluate(tip, x, y) * d[3]
+                let at = y * w.to_u64() + x
+                let old = field[at]
+                field[at] = old + coverage * (1.0 - old)
+            }
+        }
+    }
+    for i in 0..output.len() { output[i] = r.quantize(field[i]) }
+}
+
+/// Pixels of `dab`'s clipped box the classifier sends to the 8x8 loop (0 for pixel/soft dabs;
+/// the whole clipped box for hard dabs with 0 < d[2] < 1).
+fn BrushRequest.band_count(r: BrushRequest, w: u32, h: u32, dab: [f64]) -> u64
+    needs { doctored.libm.Libm }
+{
+    if dab.len() < 4 { return 0 }
+    if !r.classifies() { return 0 }
+    if dab[2] == 0.0 { return 0 }
+    if dab[3] == 0.0 { return 0 }
+    let b = bounds(dab, w, h)
+    if dab[2] < 1.0 { return (b[2] - b[0]) * (b[3] - b[1]) }
+    let rotation = r.rotation()
+    let tip = tip_of(dab, rotation.0, rotation.1, r.roundness)
+    let count: u64 = 0
+    for y in b[1]..b[3] {
+        for x in b[0]..b[2] { if tip.classify(x, y) is .Band { count += 1 } }
+    }
+    count
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/brush_coverage.rs`. A request is a slice of one and a box a slice of four. Each answers
+// 1, 2 when cancelled, or its own refusal; a trap answers 0.
+
+/// The box of `at`, four values.
+pub fn box_of(at: [u64]) -> [u64; 4] { [at[0], at[1], at[2], at[3]] }
+
+fn put_box(b: [u64; 4], mut out: [u64]) { for i in 0..4 { out[i] = b[i] } }
+
+/// 3 is an invalid dab and 4 a stroke above `cap`; only 1 writes `out`.
+@export("drb_brush_work")
+pub fn export_work(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    start: u64,
+    cap: u64,
+    mut out: u64,
+) -> i32 {
+    out = request[0].work(w, h, dabs, start, cap) catch {
+        InvalidDab { .. } => return 3,
+        WorkLimit { .. } => return 4,
+    }
+    1
+}
+
+@export("drb_brush_dab_work")
+pub fn export_dab_work(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    dab: [f64],
+    mut out: u64,
+) -> i32 {
+    out = request[0].dab_work(w, h, dab)
+    1
+}
+
+@export("drb_brush_band_bound")
+pub fn export_band_bound(diameter: f64, mut out: u64) -> i32 {
+    out = band_bound(diameter)
+    1
+}
+
+@export("drb_brush_band_count")
+pub fn export_band_count(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    dab: [f64],
+    mut out: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = request[0].band_count(w, h, dab)
+    1
+}
+
+@export("drb_brush_bounds")
+pub fn export_bounds(dab: [f64], w: u32, h: u32, mut out: [u64]) -> i32 {
+    put_box(bounds(dab, w, h), mut out)
+    1
+}
+
+/// `found` says whether any dab reached the canvas; if not `out` is left alone.
+@export("drb_brush_footprint")
+pub fn export_footprint(w: u32, h: u32, dabs: [f64], mut out: [u64], mut found: bool) -> i32 {
+    let b = footprint(w, h, dabs)
+    found = b.is_some()
+    if b is .Some(b) { put_box(b, mut out) }
+    1
+}
+
+@export("drb_brush_rotation")
+pub fn export_rotation(request: [BrushRequest], mut sin: f64, mut cos: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let rotation = request[0].rotation()
+    sin = rotation.0
+    cos = rotation.1
+    1
+}
+
+@export("drb_brush_dab_coverage")
+pub fn export_dab_coverage(
+    request: [BrushRequest],
+    dab: [f64],
+    sin: f64,
+    cos: f64,
+    x: u64,
+    y: u64,
+    mut out: f64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = request[0].dab_coverage(dab, (sin, cos), x, y)
+    1
+}
+
+@export("drb_brush_quantize")
+pub fn export_quantize(request: [BrushRequest], value: f64, mut out: u16) -> i32 {
+    out = request[0].quantize(value)
+    1
+}
+
+/// `progress` is its start and end. `texture`, `shapes`, and `inks` with `ink`, may be empty.
+@export("drb_brush_field")
+pub fn export_field(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    shapes: [f64],
+    texture: [doctored.brush_texture.BrushTexture],
+    texels: [f32],
+    ox: i64,
+    oy: i64,
+    progress: [f64],
+    job: u64,
+    box: [u64],
+    mut field: [f64],
+    inks: [f64],
+    mut ink: [f64],
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let control = doctored.job.JobContext { host: job }
+    let textured = Textured { texture, texels, ox, oy }
+    request[0].field(
+        w,
+        h,
+        dabs,
+        shapes,
+        textured,
+        progress[0],
+        progress[1],
+        control,
+        box_of(box),
+        mut field,
+        inks,
+        mut ink,
+    ) catch { doctored.job.Cancelled { .. } => return 2 }
+    1
+}
+
+@export("drb_brush_quantized")
+pub fn export_quantized(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    field: [f64],
+    box: [u64],
+    job: u64,
+    mut output: [u16],
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    request[0].quantized(w, h, field, box_of(box), control, mut output) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}
+
+@export("drb_brush_reference")
+pub fn export_reference(
+    request: [BrushRequest],
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    mut output: [u16],
+) -> i32 needs { doctored.libm.Libm } {
+    request[0].reference(w, h, dabs, mut output)
+    1
+}

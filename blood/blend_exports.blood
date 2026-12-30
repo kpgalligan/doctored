@@ -5,7 +5,6 @@
 // for the table it is read from.
 namespace doctored.blend
 
-const BEHIND: i32 = 28
 /// `blend_kind_byte`'s table with `encoded`.
 const BYTE: i32 = 32
 /// `blend_float`'s table.
@@ -18,7 +17,7 @@ const LAB16: i32 = 512
 
 /// The kind of `code`, for this module's exports and its siblings'; an unknown one traps.
 pub fn kind_from(code: i32) -> BlendKind {
-    if code == BEHIND { return .Separable(b_behind) }
+    if code == doctored.paint_mode.BEHIND_CODE { return .Separable(b_behind) }
     let mode = mode_from(code)
     if code & BYTE != 0 { return blend_kind_byte(mode, true) }
     if code & FLOAT != 0 { return doctored.blend_float.blend_kind_at(mode, true) }

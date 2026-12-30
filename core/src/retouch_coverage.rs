@@ -17,8 +17,11 @@
 //! rect as a `PaintFrame`; the Blur, Sharpen and Sponge brushes and the
 //! History Brush read theirs through [`BrushCoverage`], whose stroke and
 //! selection planes are two [`CoveragePlane`]s over the rect.
+//!
+//! The reads and walks are Blood's (`blood/retouch_coverage.blood`); the checks and buffers are here.
 
-use crate::job_control::JobContext;
+use crate::blood;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::precision_image::reserved_vec;
 use crate::retouch_transform::CanvasRect;
 
@@ -31,24 +34,26 @@ pub(crate) fn selection_domain(
     (x, y, w, h): Rect,
     job: JobContext<'_>,
 ) -> Result<Vec<u16>, String> {
-    let mut domain = reserved_vec(w as usize * h as usize)?;
-    for ly in 0..h {
-        let cy = i64::from(y) + i64::from(ly);
-        for lx in 0..w {
-            job.every(domain.len())?;
-            let cx = i64::from(x) + i64::from(lx);
-            domain.push(if selection.get(cx, cy) == 0 {
-                0
-            } else {
-                stroke.get(cx, cy)
-            });
-        }
+    let count = w as usize * h as usize;
+    let mut domain = reserved_vec(count)?;
+    domain.resize(count, 0);
+    let answer = blood::coverage_selection_domain(
+        stroke.samples,
+        &<[u32; 4]>::from(stroke.rect),
+        selection.samples,
+        &<[u32; 4]>::from(selection.rect),
+        &[x, y, w, h],
+        blood::host(&job),
+        &mut domain,
+    );
+    if answer == blood::CANCELLED {
+        return Err(CANCELLED.into());
     }
     Ok(domain)
 }
 
 /// A canvas rect `(x, y, w, h)`.
-pub(crate) type Rect = (u32, u32, u32, u32);
+pub type Rect = (u32, u32, u32, u32);
 
 /// A coverage brush's input rect: its `coverage_rect` `[x, y, w, h]`, or the
 /// whole `canvas` without one (every earlier request's meaning). Refuses an
@@ -70,7 +75,7 @@ pub(crate) fn brush_rect(rect: Option<[u32; 4]>, canvas: (u32, u32)) -> Result<R
 /// A coverage brush's input (module doc): the stroke's coverage over the
 /// rect, times the selection's over the same rect when the input carries one.
 #[derive(Clone, Copy)]
-pub(crate) struct BrushCoverage<'a> {
+pub struct BrushCoverage<'a> {
     stroke: CoveragePlane<'a>,
     selection: Option<CoveragePlane<'a>>,
 }
@@ -78,7 +83,7 @@ pub(crate) struct BrushCoverage<'a> {
 impl<'a> BrushCoverage<'a> {
     /// `input` laid out over `rect`: the stroke plane, then the selection
     /// plane when `selected`; any other length refuses in the walks' sentence.
-    pub(crate) fn new(
+    pub fn new(
         input: &'a [u16],
         rect: Rect,
         canvas: (u32, u32),
@@ -100,32 +105,40 @@ impl<'a> BrushCoverage<'a> {
     /// the offset moves by the rect's origin (the `PaintFrame` rule), so the
     /// bbox is layer-local and equals the canvas plane's. `None` when the
     /// stroke misses the layer.
-    pub(crate) fn layer_rect(&self, dimensions: (u32, u32), offset: (i32, i32)) -> Option<Rect> {
-        let (rx, ry, rw, rh) = self.stroke.rect();
-        // An offset this shift cannot hold stands too far from the canvas to
-        // meet it.
-        let moved = (
-            i32::try_from(i64::from(offset.0) - i64::from(rx)).ok()?,
-            i32::try_from(i64::from(offset.1) - i64::from(ry)).ok()?,
+    pub fn layer_rect(&self, dimensions: (u32, u32), offset: (i32, i32)) -> Option<Rect> {
+        let (mut out, mut found) = ([0; 4], false);
+        blood::brush_coverage_layer_rect(
+            self.stroke.samples,
+            &<[u32; 4]>::from(self.stroke.rect),
+            &[dimensions.0, dimensions.1],
+            &[offset.0, offset.1],
+            &mut out,
+            &mut found,
         );
-        crate::layer_rect::coverage_rect16(self.stroke.samples(), (rw, rh), dimensions, moved)
+        found.then_some(out.into())
     }
 
     /// The stroke's coverage at canvas `(x, y)` in [0, 1], times the
     /// selection's when there is one; 0 outside the rect.
-    pub(crate) fn at(&self, x: i64, y: i64) -> f64 {
-        let stroke = f64::from(self.stroke.get(x, y)) / 65535.0;
-        match self.selection {
-            Some(selection) => stroke * f64::from(selection.get(x, y)) / 65535.0,
-            None => stroke,
-        }
+    pub fn at(&self, x: i64, y: i64) -> f64 {
+        let mut out = 0.0;
+        blood::brush_coverage_at(
+            self.stroke.samples,
+            self.selection.map_or(&[], |s| s.samples),
+            self.selection.is_some(),
+            &<[u32; 4]>::from(self.stroke.rect),
+            x,
+            y,
+            &mut out,
+        );
+        out
     }
 }
 
 /// Coverage samples row-major over `rect`, a rect of a `canvas`-sized
 /// canvas (module doc).
 #[derive(Clone, Copy)]
-pub(crate) struct CoveragePlane<'a> {
+pub struct CoveragePlane<'a> {
     samples: &'a [u16],
     rect: Rect,
     canvas: (u32, u32),
@@ -134,7 +147,7 @@ pub(crate) struct CoveragePlane<'a> {
 impl<'a> CoveragePlane<'a> {
     /// `samples` over `rect`; `Err` unless `rect` lies inside `canvas` and
     /// holds exactly `samples.len()` pixels.
-    pub(crate) fn new(samples: &'a [u16], rect: Rect, canvas: (u32, u32)) -> Result<Self, String> {
+    pub fn new(samples: &'a [u16], rect: Rect, canvas: (u32, u32)) -> Result<Self, String> {
         let (x, y, w, h) = rect;
         if u64::from(x) + u64::from(w) > u64::from(canvas.0)
             || u64::from(y) + u64::from(h) > u64::from(canvas.1)
@@ -149,55 +162,44 @@ impl<'a> CoveragePlane<'a> {
         })
     }
 
-    pub(crate) fn rect(&self) -> Rect {
+    pub fn rect(&self) -> Rect {
         self.rect
     }
 
-    /// The rect as a canvas frame, exclusive ends.
-    pub(crate) fn frame(&self) -> CanvasRect {
-        let (x, y, w, h) = self.rect;
-        let (x, y) = (i64::from(x), i64::from(y));
-        (x, y, x + i64::from(w), y + i64::from(h))
-    }
-
-    pub(crate) fn samples(&self) -> &'a [u16] {
+    pub fn samples(&self) -> &'a [u16] {
         self.samples
     }
 
     /// The sample at canvas index `canvas_index` (row-major over the
     /// canvas); 0 outside the rect.
-    pub(crate) fn at(&self, canvas_index: usize) -> u16 {
-        let width = self.canvas.0 as usize;
-        if width == 0 {
-            return 0;
-        }
-        self.get((canvas_index % width) as i64, (canvas_index / width) as i64)
+    pub fn at(&self, canvas_index: usize) -> u16 {
+        let mut out = 0;
+        let (rect, width) = (<[u32; 4]>::from(self.rect), self.canvas.0 as usize);
+        blood::coverage_at(self.samples, &rect, canvas_index, width, &mut out);
+        out
     }
 
     /// The sample at canvas `(x, y)`; 0 outside the rect.
-    pub(crate) fn get(&self, x: i64, y: i64) -> u16 {
-        let (rx, ry, rw, rh) = self.rect;
-        let (lx, ly) = (x - i64::from(rx), y - i64::from(ry));
-        if lx < 0 || ly < 0 || lx >= i64::from(rw) || ly >= i64::from(rh) {
-            return 0;
-        }
-        self.samples[ly as usize * rw as usize + lx as usize]
+    pub fn get(&self, x: i64, y: i64) -> u16 {
+        let mut out = 0;
+        blood::coverage_get(self.samples, &<[u32; 4]>::from(self.rect), x, y, &mut out);
+        out
     }
 
     /// The canvas bbox of the samples above 0: `layer_rect::coverage_rect16`'s
     /// row scan over the rect's own plane, moved by the rect's origin, so on
     /// a canvas-sized plane it is that function's answer. `None` when no
     /// sample is above 0.
-    pub(crate) fn bbox(&self) -> Option<Rect> {
-        let (rx, ry, rw, rh) = self.rect;
-        let (x, y, w, h) =
-            crate::layer_rect::coverage_rect16(self.samples, (rw, rh), (rw, rh), (0, 0))?;
-        Some((x + rx, y + ry, w, h))
+    pub fn bbox(&self) -> Option<Rect> {
+        let (mut out, mut found) = ([0; 4], false);
+        let rect = <[u32; 4]>::from(self.rect);
+        blood::coverage_bbox(self.samples, &rect, &mut out, &mut found);
+        found.then_some(out.into())
     }
 
     /// The samples over canvas `frame` (exclusive ends), row-major over it,
     /// 0 where the frame leaves the rect. An empty frame answers no samples.
-    pub(crate) fn crop(&self, frame: CanvasRect) -> Result<Vec<u16>, String> {
+    pub fn crop(&self, frame: CanvasRect) -> Result<Vec<u16>, String> {
         let (x0, y0, x1, y1) = frame;
         let (Ok(fw), Ok(fh)) = (usize::try_from(x1 - x0), usize::try_from(y1 - y0)) else {
             return Ok(Vec::new());
@@ -207,17 +209,8 @@ impl<'a> CoveragePlane<'a> {
             .ok_or("retouch coverage frame is too large")?;
         let mut out = reserved_vec(count)?;
         out.resize(count, 0);
-        let (rx0, ry0, rx1, ry1) = self.frame();
-        let (ix0, ix1) = (x0.max(rx0), x1.min(rx1));
-        if ix0 >= ix1 {
-            return Ok(out);
-        }
-        let (run, stride) = ((ix1 - ix0) as usize, self.rect.2 as usize);
-        for y in y0.max(ry0)..y1.min(ry1) {
-            let from = (y - ry0) as usize * stride + (ix0 - rx0) as usize;
-            let to = (y - y0) as usize * fw + (ix0 - x0) as usize;
-            out[to..to + run].copy_from_slice(&self.samples[from..from + run]);
-        }
+        let rect = <[u32; 4]>::from(self.rect);
+        blood::coverage_crop(self.samples, &rect, &[x0, y0, x1, y1], &mut out);
         Ok(out)
     }
 }

@@ -130,7 +130,7 @@ use crate::precision_smudge::{check_smudge_strength, layer_dabs};
 use crate::retouch_brush::{halo_in, mix, refuse_options, targets_in, Vibrancy};
 use crate::retouch_brush_sampling::{clip_footprint, float_sampled_walk, sampled_field};
 use crate::retouch_coverage::{brush_rect, BrushCoverage, Rect};
-use crate::retouch_smudge::{smudge, smudge_stage_pixels, smudge_work};
+use crate::retouch_smudge::{smudge, smudge_stage_pixels, smudge_work, Samples, Selection};
 use crate::sampling::EXTENDED_ALPHA_FLOOR;
 
 /// Blur's and Sharpen's per-pixel plan term, over the LAYER (a bound on the
@@ -472,17 +472,12 @@ impl PrecisionDocument {
             Some(start) => field.extend_from_slice(start),
             None => field.extend(px.iter().map(|p| premultiplied(*p))),
         }
-        let weight = |x: usize, y: usize| -> f64 {
-            if selection.is_empty() {
-                return 1.0;
-            }
-            let (cx, cy) = (x as i64 + i64::from(ox), y as i64 + i64::from(oy));
-            if cx < 0 || cy < 0 || cx >= i64::from(canvas.0) || cy >= i64::from(canvas.1) {
-                return 0.0;
-            }
-            f64::from(selection[cy as usize * canvas.0 as usize + cx as usize]) / 65535.0
+        let confined = Selection {
+            samples: Samples::Wide(selection),
+            offset: (ox, oy),
+            canvas,
         };
-        smudge(&mut field, rect, request, &local, strength, weight, job)?;
+        smudge(&mut field, rect, request, &local, strength, &confined, job)?;
         let frozen = self.lock_owner(index, LOCK_TRANSPARENCY).is_some();
         let mut changed = false;
         for (at, (old, sample)) in px.iter_mut().zip(&field).enumerate() {

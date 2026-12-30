@@ -5,7 +5,7 @@
 //! index out of bounds, an overflow, a NULL with a length) answers 0. [`status`] turns that 0
 //! into a panic carrying the trap's message, so a trap takes the path a Rust panic takes: the
 //! FFI's `catch_unwind` answers "internal error". A Rust function Blood calls back
-//! (`drb_host_checkpoint`) catches its own panics, since none may unwind through Blood frames.
+//! (`drb_host_checkpoint`, `drb_host_report`) catches its own panics, since none may unwind through Blood frames.
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -17,7 +17,12 @@ use crate::adjust_levels::{Codes8, LevelsStage};
 use crate::adjust_math::Decomposition;
 use crate::adjust_mix::{BlackAndWhite, ChannelMixer, PhotoFilter, SelectiveColor};
 use crate::adjust_tone::{Exposure, ShadowsHighlights};
+use crate::brush_colour::ColourDynamics;
+use crate::brush_coverage::BrushRequest;
+use crate::brush_dynamics::Settings;
+use crate::brush_texture::Texture;
 use crate::job_control::JobContext;
+use crate::pattern_tile::Placed;
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -257,6 +262,137 @@ exports! {
     fn poisson_sweep_budget = drb_poisson_sweep_budget(
         val unknowns: usize, val precision: bool, out out: u64);
 
+    // `blood/rng.blood`, `blood/adjust_curves.blood` and `blood/sampling_gaussian.blood`.
+    fn rng_at = drb_rng_at(val seed: u64, val a: u64, val b: u64, val c: u64, out state: u64);
+    fn rng_next_u64 = drb_rng_next_u64(out state: u64, out out: u64);
+    fn rng_next_unit_f32 = drb_rng_next_unit_f32(out state: u64, out out: f32);
+    fn rng_next_unit_f64 = drb_rng_next_unit_f64(out state: u64, out out: f64);
+    fn rng_below = drb_rng_below(out state: u64, val n: usize, out out: usize);
+    fn spline_solve = drb_spline_solve(slice points: [f64; 2], edit m: f64);
+    fn spline_value = drb_spline_value(
+        slice points: [f64; 2], slice m: f64, val float: bool, val x: f64, out out: f64);
+    fn gaussian_half_width = drb_gaussian_half_width(
+        val sigma: f64, val extended: bool, out out: i64);
+    fn gaussian_taps = drb_gaussian_taps(val sigma: f64, val half: i64, edit weights: f64);
+
+    // `blood/artwork_coverage.blood`, `blood/raw_local_coverage.blood`, `blood/layer_rect.blood` and
+    // `blood/pattern_tile.blood`. `sizes` are the canvas's and the plane's width and height.
+    fn segment_distance = drb_segment_distance(slice points: [f64; 2], out out: f64);
+    fn radial = drb_radial(slice places: [f64; 2], val hardness: f64, out out: f64);
+    fn plane_clip = drb_plane_clip(
+        slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
+    fn coverage_bounds8 = drb_coverage_bounds8(
+        slice mask: u8, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
+    fn coverage_bounds16 = drb_coverage_bounds16(
+        slice mask: u16, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
+    fn pattern_sample = drb_pattern_sample(
+        slice level: Placed, slice px: f32, val x: f64, val y: f64, edit out: f32);
+    fn pattern_clamped_bilinear = drb_pattern_clamped_bilinear(
+        slice px: f32, val width: u32, val height: u32, val u: f64, val v: f64, edit out: f64);
+
+    // `blood/brush_coverage.blood`, which reads `blood/brush_texture.blood`. A footprint is `bounds`, four values;
+    // `texture`, `shapes`, and `inks` with `ink`, are empty for none.
+    fn brush_work = drb_brush_work(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dabs: f64, val start: u64,
+        val cap: u64, out out: u64);
+    fn brush_dab_work = drb_brush_dab_work(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dab: f64, out out: u64);
+    fn brush_band_bound = drb_brush_band_bound(val diameter: f64, out out: u64);
+    fn brush_band_count = drb_brush_band_count(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dab: f64, out out: u64);
+    fn brush_bounds = drb_brush_bounds(slice dab: f64, val w: u32, val h: u32, edit out: usize);
+    fn brush_footprint = drb_brush_footprint(
+        val w: u32, val h: u32, slice dabs: f64, edit out: usize, out found: bool);
+    fn brush_rotation = drb_brush_rotation(
+        slice request: BrushRequest, out sin: f64, out cos: f64);
+    fn brush_dab_coverage = drb_brush_dab_coverage(
+        slice request: BrushRequest, slice dab: f64, val sin: f64, val cos: f64, val x: usize,
+        val y: usize, out out: f64);
+    fn brush_quantize = drb_brush_quantize(
+        slice request: BrushRequest, val value: f64, out out: u16);
+    fn brush_field = drb_brush_field(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dabs: f64, slice shapes: f64,
+        slice texture: Texture, slice texels: f32, val ox: i64, val oy: i64, slice progress: f64,
+        val job: u64, slice bounds: usize, edit field: f64, slice inks: f64, edit ink: f64);
+    fn brush_quantized = drb_brush_quantized(
+        slice request: BrushRequest, val w: u32, val h: u32, slice field: f64, slice bounds: usize,
+        val job: u64, edit output: u16);
+    fn brush_reference = drb_brush_reference(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dabs: f64, edit output: u16);
+
+    // `blood/brush_colour.blood`, `blood/brush_dual.blood`, `blood/brush_dynamics.blood` and
+    // `blood/paint_mode.blood`. A curve is its points and their second derivatives, both empty for none.
+    fn colour_ink = drb_colour_ink(
+        slice op: ColourDynamics, val index: u64, val dab: u32, edit out: f64);
+    fn colour_inks_fit = drb_colour_inks_fit(slice dabs: f64, slice inks: f64, out out: bool);
+    fn colour_ink_at = drb_colour_ink_at(
+        slice field: f64, slice ink: f64, slice bounds: usize, val x: usize, val y: usize,
+        edit out: f64);
+    fn dual_walk = drb_dual_walk(
+        val size: f64, val spacing: f64, slice scatter: Settings, val index: u64,
+        slice anchor: f64, slice to: f64, val max_stamps: usize, edit out: f64, edit end: f64,
+        out stamps: u64, out written: usize, out found: bool);
+    fn dual_product = drb_dual_product(
+        slice first: BrushRequest, val w: u32, val h: u32, slice f1: f64, slice a: usize,
+        slice f2: f64, slice b: usize, val job: u64, edit output: u16);
+    fn dynamics_nominal = drb_dynamics_nominal(
+        slice op: Settings, slice size_points: [f64; 2], slice size_m: f64,
+        slice opacity_points: [f64; 2], slice opacity_m: f64, val size: f64, val pressure: f64,
+        val tilt_x: f64, val tilt_y: f64, edit out: f64, out found: bool);
+    fn dynamics_dabs = drb_dynamics_dabs(
+        slice op: Settings, slice size_points: [f64; 2], slice size_m: f64,
+        slice opacity_points: [f64; 2], slice opacity_m: f64, val index: u64, slice sample: f64,
+        edit out: f64, out laid: usize, out found: bool);
+    fn paint_blend_class = drb_paint_blend_class(val code: i32, out class: i32);
+
+    // `blood/retouch_brush.blood`, `blood/retouch_coverage.blood`, `blood/retouch_encoding.blood` and
+    // `blood/retouch_smudge.blood`. A `line` is one row's pixels.
+    fn retouch_blur_row = drb_retouch_blur_row(
+        slice line: [f32; 4], slice taps: f64, edit strip: [f64; 4]);
+    fn retouch_blur_columns = drb_retouch_blur_columns(
+        slice strip: [f64; 4], slice taps: f64, val y: usize, slice line: [f32; 4],
+        edit out: [f32; 3]);
+    fn retouch_sharpen = drb_retouch_sharpen(
+        slice line: [f32; 4], val extended: bool, edit target: [f32; 3]);
+    fn retouch_sponge = drb_retouch_sponge(
+        slice line: [f32; 4], val kind: i32, val vibrancy: i32, slice slider: Vibrance,
+        val pivot: f32, val extended: bool, edit out: [f32; 3]);
+    fn retouch_mix = drb_retouch_mix(
+        slice source: f32, slice target: f32, val amount: f32, edit out: f32);
+    fn retouch_mix_over = drb_retouch_mix_over(
+        slice layer: f32, slice target: f32, val amount: f32, val frozen: bool, edit out: f32);
+    fn coverage_get = drb_coverage_get(
+        slice samples: u16, slice rect: u32, val x: i64, val y: i64, out out: u16);
+    fn coverage_at = drb_coverage_at(
+        slice samples: u16, slice rect: u32, val index: usize, val width: usize, out out: u16);
+    fn coverage_bbox = drb_coverage_bbox(
+        slice samples: u16, slice rect: u32, edit out: u32, out found: bool);
+    fn coverage_crop = drb_coverage_crop(
+        slice samples: u16, slice rect: u32, slice frame: i64, edit out: u16);
+    fn coverage_selection_domain = drb_coverage_selection_domain(
+        slice stroke: u16, slice stroke_rect: u32, slice selection: u16,
+        slice selection_rect: u32, slice bounds: u32, val job: u64, edit domain: u16);
+    fn brush_coverage_layer_rect = drb_brush_coverage_layer_rect(
+        slice stroke: u16, slice rect: u32, slice size: u32, slice offset: i32, edit out: u32,
+        out found: bool);
+    fn brush_coverage_at = drb_brush_coverage_at(
+        slice stroke: u16, slice selection: u16, val selected: bool, slice rect: u32, val x: i64,
+        val y: i64, out out: f64);
+    fn retouch_code = drb_retouch_code(val v: f32, val back: bool, out out: f32);
+    fn retouch_encode_plane = drb_retouch_encode_plane(
+        slice linear: [f32; 4], edit work: [f32; 4]);
+    fn retouch_decode_changed = drb_retouch_decode_changed(
+        slice work: [f32; 4], edit linear: [f32; 4]);
+    fn smudge_work = drb_smudge_work(
+        slice request: BrushRequest, val w: u32, val h: u32, slice dabs: f64, val cap: u64,
+        out out: u64);
+    fn smudge_stage_pixels = drb_smudge_stage_pixels(
+        val field_pixels: u64, slice dabs: f64, out out: u64);
+    fn smudge = drb_smudge(
+        edit field: [f32; 4], edit stage: [f32; 4], slice rect: usize,
+        slice request: BrushRequest, slice dabs: f64, val strength: f64, slice bytes: u8,
+        slice wide: u16, slice place: i64, slice canvas: u32, val job: u64);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -297,6 +433,20 @@ extern "C" fn drb_host_checkpoint(context: u64, _done: u64) -> i32 {
     // SAFETY: only this module passes `context`, from a reference that outlives the Blood call.
     let context = unsafe { &*(context as usize as *const JobContext) };
     catch_unwind(AssertUnwindSafe(|| i32::from(context.check().is_ok()))).unwrap_or(0)
+}
+
+/// A Blood kernel's progress along its context's range, reported without the check
+/// `JobContext::report` starts with (the kernel makes it through [`drb_host_checkpoint`]). Answers 1,
+/// or 0 when reporting panicked.
+#[no_mangle]
+extern "C" fn drb_host_report(context: u64, fraction: f64, stage: u32) -> i32 {
+    // SAFETY: as in `drb_host_checkpoint`.
+    let context = unsafe { &*(context as usize as *const JobContext) };
+    catch_unwind(AssertUnwindSafe(|| {
+        context.report_unchecked(fraction, stage);
+        1
+    }))
+    .unwrap_or(0)
 }
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
@@ -434,6 +584,181 @@ pub mod probe {
         pub use crate::adjust_tone::*;
         pub use crate::adjust_white_balance::*;
         pub use crate::oklab::*;
+    }
+
+    /// The brush and retouch kernels, with what they call, for `core/tests/blood_brush.rs` and
+    /// `core/tests/blood_retouch.rs`. Those that take a job take its control here.
+    pub mod brush {
+        pub use crate::adjust_curves::Spline;
+        pub use crate::artwork_coverage::distance;
+        pub use crate::brush_colour::{check_inks, ColourDynamics};
+        pub use crate::brush_dual::{DualBrush, DualStep};
+        pub use crate::brush_dynamics::Dynamics;
+        pub use crate::brush_texture::BrushTexture;
+        pub use crate::layer_rect::{coverage_rect16, coverage_rect8, plane_clip};
+        pub use crate::paint_mode::PaintBlend;
+        pub use crate::pattern_tile::*;
+        pub use crate::raw_local_coverage::radial;
+        pub use crate::retouch_brush::{mix, mix_over};
+        pub use crate::retouch_coverage::{BrushCoverage, CoveragePlane, Rect};
+        pub use crate::retouch_encoding::*;
+        pub use crate::retouch_smudge::{Samples, Selection};
+        pub use crate::rng::SplitMix64;
+
+        use crate::brush_coverage::BrushRequest;
+        use crate::filter_kernels::SampleRange;
+        use crate::job_control::{DrJobControl, JobContext};
+        use crate::retouch_brush::{RetouchBrushKind, Vibrancy};
+        use crate::sampling::ColorRange;
+
+        /// What a stroke is laid with beside its request.
+        pub struct Stroke<'a> {
+            pub dimensions: (u32, u32),
+            pub dabs: &'a [f64],
+            pub shapes: Option<&'a [f64]>,
+            pub texture: Option<(&'a BrushTexture, (i64, i64))>,
+            pub dual: Option<(&'a BrushRequest, &'a [f64])>,
+        }
+
+        /// The stroke's coverage, dual when it has a second tip.
+        pub fn rasterize(
+            first: &BrushRequest,
+            stroke: &Stroke,
+            control: &DrJobControl,
+        ) -> Result<Vec<u16>, String> {
+            let job = JobContext::new(control);
+            let (dabs, size) = (stroke.dabs, stroke.dimensions);
+            let Some((second, dual_dabs)) = stroke.dual else {
+                return first.rasterize_textured(size, dabs, stroke.shapes, stroke.texture, job);
+            };
+            let samples = first.plan(size, dabs)?.output_samples;
+            crate::brush_dual::rasterize_dual(
+                first,
+                second,
+                size,
+                dabs,
+                stroke.shapes,
+                stroke.texture,
+                dual_dabs,
+                samples,
+                job,
+            )
+        }
+
+        /// The coloured stroke's coverage and its straight ink at every canvas pixel.
+        #[allow(clippy::type_complexity)]
+        pub fn rasterize_coloured(
+            first: &BrushRequest,
+            stroke: &Stroke,
+            inks: &[f64],
+            control: &DrJobControl,
+        ) -> Result<(Vec<u16>, Vec<[f64; 3]>), String> {
+            let (w, h) = stroke.dimensions;
+            let samples = first.plan(stroke.dimensions, stroke.dabs)?.output_samples;
+            let coloured = crate::brush_colour::rasterize_coloured(
+                first,
+                stroke.dimensions,
+                stroke.dabs,
+                stroke.shapes,
+                stroke.texture,
+                stroke.dual,
+                inks,
+                samples,
+                JobContext::new(control),
+            )?;
+            let at = (0..h as usize).flat_map(|y| (0..w as usize).map(move |x| (x, y)));
+            let inks = at.map(|(x, y)| coloured.ink_at(x, y)).collect();
+            Ok((coloured.coverage, inks))
+        }
+
+        /// A request's charge for one dab, its rotation, and one dab's coverage of a pixel.
+        pub fn dab(
+            request: &BrushRequest,
+            dimensions: (u32, u32),
+            dab: &[f64],
+            at: (usize, usize),
+        ) -> (u64, (f64, f64), f64) {
+            let rotation = request.rotation();
+            let coverage = request.dab_coverage(dab, rotation, at.0, at.1);
+            (request.dab_work(dimensions, dab), rotation, coverage)
+        }
+
+        pub fn quantize(request: &BrushRequest, value: f64) -> u16 {
+            request.quantize(value)
+        }
+
+        /// The working range of 8 and 16 bits, or a float layer's.
+        fn range(extended: bool) -> SampleRange {
+            if !extended {
+                return SampleRange::Unit;
+            }
+            let visible = ColorRange {
+                min: [0.0; 3],
+                max: [1.0; 3],
+            };
+            SampleRange::Extended { visible }
+        }
+
+        pub fn gaussian_taps(sigma: f64, extended: bool) -> Result<Vec<f64>, String> {
+            crate::sampling_gaussian::gaussian_taps_in(sigma, &range(extended))
+        }
+
+        /// `retouch_brush`'s target for every pixel; `kind` is its C code, `vibrancy` its code in
+        /// `blood/retouch_brush.blood` with the pivot.
+        pub fn targets(
+            kind: u8,
+            vibrancy: (i32, f32),
+            dimensions: (u32, u32),
+            extended: bool,
+            read: impl Fn(i64, i64) -> [f32; 4],
+            control: &DrJobControl,
+        ) -> Result<Vec<[f32; 3]>, String> {
+            let kind = RetouchBrushKind::from_code(kind).ok_or("no such brush")?;
+            let vibrancy = match vibrancy {
+                (0, _) => Vibrancy::Off,
+                (1, _) => Vibrancy::Encoded,
+                (2, m) => Vibrancy::Gray(m),
+                (_, n) => Vibrancy::Lab(n),
+            };
+            let job = JobContext::new(control);
+            let range = range(extended);
+            crate::retouch_brush::targets_in(kind, vibrancy, dimensions, &range, read, job)
+        }
+
+        pub fn selection_domain(
+            stroke: CoveragePlane,
+            selection: CoveragePlane,
+            bbox: Rect,
+            control: &DrJobControl,
+        ) -> Result<Vec<u16>, String> {
+            let job = JobContext::new(control);
+            crate::retouch_coverage::selection_domain(stroke, selection, bbox, job)
+        }
+
+        pub fn smudge_work(
+            request: &BrushRequest,
+            dimensions: (u32, u32),
+            dabs: &[f64],
+        ) -> Result<u64, String> {
+            crate::retouch_smudge::smudge_work(request, dimensions, dabs)
+        }
+
+        pub fn smudge_stage_pixels(field_pixels: u64, dabs: &[f64]) -> u64 {
+            crate::retouch_smudge::smudge_stage_pixels(field_pixels, dabs)
+        }
+
+        pub fn smudge(
+            field: &mut [[f32; 4]],
+            rect: [usize; 4],
+            request: &BrushRequest,
+            dabs: &[f64],
+            strength: f64,
+            selection: &Selection,
+            control: &DrJobControl,
+        ) -> Result<(), String> {
+            let job = JobContext::new(control);
+            crate::retouch_smudge::smudge(field, rect, request, dabs, strength, selection, job)
+        }
     }
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.

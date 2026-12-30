@@ -88,3 +88,13 @@ pub fn bit(v: f32) -> u32 {
 pub fn bits<const N: usize>(v: [f32; N]) -> [u32; N] {
     v.map(bit)
 }
+
+/// [`bit`] in f64.
+pub fn bit64(v: f64) -> u64 {
+    if v.is_nan() { f64::NAN } else { v }.to_bits()
+}
+
+/// [`bits`] in f64.
+pub fn bits64<const N: usize>(v: [f64; N]) -> [u64; N] {
+    v.map(bit64)
+}

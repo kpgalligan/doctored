@@ -1,0 +1,215 @@
+// A typed retouch's coverage as a canvas-placed plane, ported from `core/src/retouch_coverage.rs`, whose
+// module doc says who reads it. Its checks and refusals are Rust. A rect is `[x, y, w, h]`.
+namespace doctored.retouch_coverage
+
+/// Coverage samples row-major over `rect`, a rect of the canvas (module doc).
+@derive(Copy)
+struct CoveragePlane {
+    samples: view [u16]
+    rect: [u32; 4]
+}
+
+/// The sample at canvas `(x, y)`; 0 outside the rect.
+@overflow(wrap)
+fn CoveragePlane.get(p: CoveragePlane, x: i64, y: i64) -> u16 {
+    let lx = x - p.rect[0].to_i64()
+    let ly = y - p.rect[1].to_i64()
+    if lx < 0 || ly < 0 || lx >= p.rect[2].to_i64() || ly >= p.rect[3].to_i64() { return 0 }
+    p.samples[ly.to_u64() * p.rect[2].to_u64() + lx.to_u64()]
+}
+
+/// The sample at canvas index `canvas_index` (row-major over a canvas `width` wide);
+/// 0 outside the rect.
+fn CoveragePlane.at(p: CoveragePlane, canvas_index: u64, width: u64) -> u16 {
+    if width == 0 { return 0 }
+    p.get((canvas_index % width).to_i64(), (canvas_index / width).to_i64())
+}
+
+/// The canvas bbox of the samples above 0: `layer_rect.coverage_bounds`'s
+/// row scan over the rect's own plane, moved by the rect's origin, so on
+/// a canvas-sized plane it is that function's answer. `None` when no
+/// sample is above 0.
+fn CoveragePlane.bbox(p: CoveragePlane) -> Option<[u32; 4]> {
+    let size: [u32; 2] = [p.rect[2], p.rect[3]]
+    let found = doctored.layer_rect.coverage_bounds<u16>(p.samples, 0, size, size, [0, 0])
+    let .Some(b) = found else { return .None }
+    .Some([b[0] + p.rect[0], b[1] + p.rect[1], b[2], b[3]])
+}
+
+/// The samples over canvas `frame` (exclusive ends), row-major over it, into `out`, which comes
+/// zeroed: 0 where the frame leaves the rect.
+fn CoveragePlane.crop(p: CoveragePlane, frame: [i64; 4], mut out: [u16]) {
+    let rx0 = p.rect[0].to_i64()
+    let ry0 = p.rect[1].to_i64()
+    let fw = (frame[2] - frame[0]).to_u64()
+    let ix0 = std.num.max(frame[0], rx0)
+    let ix1 = std.num.min(frame[2], rx0 + p.rect[2].to_i64())
+    if ix0 >= ix1 { return }
+    let run = (ix1 - ix0).to_u64()
+    let stride = p.rect[2].to_u64()
+    for y in std.num.max(frame[1], ry0)..std.num.min(frame[3], ry0 + p.rect[3].to_i64()) {
+        let from = (y - ry0).to_u64() * stride + (ix0 - rx0).to_u64()
+        let to = (y - frame[1]).to_u64() * fw + (ix0 - frame[0]).to_u64()
+        for i in 0..run { out[to + i] = p.samples[from + i] }
+    }
+}
+
+/// The selection domain over `bbox` (the stroke's bbox), row-major: the
+/// stroke where `selection` is above 0, else 0. The retouch's working
+/// coverage under a selection, polled once per `JobContext.every` index.
+fn selection_domain(
+    stroke: CoveragePlane,
+    selection: CoveragePlane,
+    bbox: [u32; 4],
+    job: doctored.job.JobContext,
+    mut domain: [u16],
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let at: u64 = 0
+    for ly in 0..bbox[3] {
+        let cy = bbox[1].to_i64() + ly.to_i64()
+        for lx in 0..bbox[2] {
+            job.every(at)?
+            let cx = bbox[0].to_i64() + lx.to_i64()
+            domain[at] = if selection.get(cx, cy) == 0 { 0 } else { stroke.get(cx, cy) }
+            at += 1
+        }
+    }
+}
+
+/// A coverage brush's input (module doc): the stroke's coverage over the
+/// rect, times the selection's over the same rect when the input carries one.
+struct BrushCoverage {
+    stroke: CoveragePlane
+    selection: Option<CoveragePlane>
+}
+
+/// `layer_rect.coverage_bounds`' answer for the stroke plane on a
+/// `dimensions` layer at canvas `offset`: the plane is its own canvas and
+/// the offset moves by the rect's origin (the `PaintFrame` rule), so the
+/// bbox is layer-local and equals the canvas plane's. `None` when the
+/// stroke misses the layer.
+fn BrushCoverage.layer_rect(
+    c: BrushCoverage,
+    dimensions: [u32; 2],
+    offset: [i32; 2],
+) -> Option<[u32; 4]> {
+    let rect = c.stroke.rect
+    // An offset this shift cannot hold stands too far from the canvas to
+    // meet it.
+    let .Some(mx) = narrow(offset[0].to_i64() - rect[0].to_i64()) else { return .None }
+    let .Some(my) = narrow(offset[1].to_i64() - rect[1].to_i64()) else { return .None }
+    let size: [u32; 2] = [rect[2], rect[3]]
+    doctored.layer_rect.coverage_bounds<u16>(c.stroke.samples, 0, size, dimensions, [mx, my])
+}
+
+/// `v` as an i32 that holds it.
+fn narrow(v: i64) -> Option<i32> { if v.to_i32().to_i64() == v { .Some(v.to_i32()) } else { .None } }
+
+/// The stroke's coverage at canvas `(x, y)` in [0, 1], times the
+/// selection's when there is one; 0 outside the rect.
+fn BrushCoverage.at(c: BrushCoverage, x: i64, y: i64) -> f64 {
+    let stroke = c.stroke.get(x, y).to_f64() / 65535.0
+    if c.selection is .Some(selection) {
+        stroke * selection.get(x, y).to_f64() / 65535.0
+    } else {
+        stroke
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/retouch_coverage.rs`. A plane is its samples and its rect. Each answers 1, or 2 when
+// cancelled; a trap answers 0. `found` says whether `out` was written.
+
+fn rect_of(r: [u32]) -> [u32; 4] { [r[0], r[1], r[2], r[3]] }
+
+fn put(rect: Option<[u32; 4]>, mut out: [u32]) -> bool {
+    let .Some(r) = rect else { return false }
+    for i in 0..4 { out[i] = r[i] }
+    true
+}
+
+@export("drb_coverage_get")
+pub fn export_get(samples: [u16], rect: [u32], x: i64, y: i64, mut out: u16) -> i32 {
+    let plane = CoveragePlane { samples, rect: rect_of(rect) }
+    out = plane.get(x, y)
+    1
+}
+
+@export("drb_coverage_at")
+pub fn export_at(samples: [u16], rect: [u32], index: u64, width: u64, mut out: u16) -> i32 {
+    let plane = CoveragePlane { samples, rect: rect_of(rect) }
+    out = plane.at(index, width)
+    1
+}
+
+@export("drb_coverage_bbox")
+pub fn export_bbox(samples: [u16], rect: [u32], mut out: [u32], mut found: bool) -> i32 {
+    let plane = CoveragePlane { samples, rect: rect_of(rect) }
+    found = put(plane.bbox(), mut out)
+    1
+}
+
+@export("drb_coverage_crop")
+pub fn export_crop(samples: [u16], rect: [u32], frame: [i64], mut out: [u16]) -> i32 {
+    let plane = CoveragePlane { samples, rect: rect_of(rect) }
+    plane.crop([frame[0], frame[1], frame[2], frame[3]], mut out)
+    1
+}
+
+@export("drb_coverage_selection_domain")
+pub fn export_selection_domain(
+    stroke: [u16],
+    stroke_rect: [u32],
+    selection: [u16],
+    selection_rect: [u32],
+    bbox: [u32],
+    job: u64,
+    mut domain: [u16],
+) -> i32 needs { doctored.job.Host } {
+    let one = CoveragePlane { samples: stroke, rect: rect_of(stroke_rect) }
+    let two = CoveragePlane { samples: selection, rect: rect_of(selection_rect) }
+    let control = doctored.job.JobContext { host: job }
+    selection_domain(one, two, rect_of(bbox), control, mut domain) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}
+
+/// `size` is the layer's width and height, `offset` its place on the canvas.
+@export("drb_brush_coverage_layer_rect")
+pub fn export_layer_rect(
+    stroke: [u16],
+    rect: [u32],
+    size: [u32],
+    offset: [i32],
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let plane = CoveragePlane { samples: stroke, rect: rect_of(rect) }
+    let coverage = BrushCoverage { stroke: plane, selection: .None }
+    found = put(coverage.layer_rect([size[0], size[1]], [offset[0], offset[1]]), mut out)
+    1
+}
+
+/// `selected` says whether there is a `selection`.
+@export("drb_brush_coverage_at")
+pub fn export_brush_at(
+    stroke: [u16],
+    selection: [u16],
+    selected: bool,
+    rect: [u32],
+    x: i64,
+    y: i64,
+    mut out: f64,
+) -> i32 {
+    let area = rect_of(rect)
+    let plane = CoveragePlane { samples: stroke, rect: area }
+    let chosen: Option<CoveragePlane> = if selected {
+        .Some(CoveragePlane { samples: selection, rect: area })
+    } else {
+        .None
+    }
+    let coverage = BrushCoverage { stroke: plane, selection: chosen }
+    out = coverage.at(x, y)
+    1
+}

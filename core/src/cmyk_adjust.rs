@@ -162,9 +162,9 @@ fn stage(params: &Map<String, Value>, what: &str) -> Result<LevelsStage, String>
 /// natural spline through collinear points is that line, the identity
 /// (`adjust_curves::CurveLuts::is_identity`'s rule).
 fn straight(spline: &Spline) -> bool {
-    spline.points.first() == Some(&(0.0, 0.0))
-        && spline.points.last() == Some(&(255.0, 255.0))
-        && spline.points.iter().all(|(x, y)| x == y)
+    spline.points.first() == Some(&[0.0, 0.0])
+        && spline.points.last() == Some(&[255.0, 255.0])
+        && spline.points.iter().all(|p| p[0] == p[1])
 }
 
 impl CmykAdjustment {
@@ -337,7 +337,7 @@ impl CmykAdjustment {
                 .chain(inks.iter())
                 .flatten()
                 .map(|spline| {
-                    (spline.points.capacity() * std::mem::size_of::<(f64, f64)>()
+                    (spline.points.capacity() * std::mem::size_of::<[f64; 2]>()
                         + spline.m.capacity() * std::mem::size_of::<f64>())
                         as u64
                 })

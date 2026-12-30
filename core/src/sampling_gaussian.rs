@@ -38,6 +38,9 @@
 //! `sampling_gaussian_fast` from it up (held to max ≤ 1/255 and mean ≤ 0.1/255
 //! against an untruncated Gaussian; the destructive twins, export sharpening and 16-bit selected
 //! Photo follow the same switch), clamped edges and premultiplied encoded working-profile sampling.
+//!
+//! The taps and their reach are Blood's (`blood/sampling_gaussian.blood`); the passes are here.
+use crate::blood;
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
@@ -153,18 +156,10 @@ fn runs_fast(sigma: f64, range: &SampleRange) -> bool {
     sigma >= LIVE_FAST_SIGMA && matches!(range, SampleRange::Unit)
 }
 
-/// The share of the sampled Gaussian's weight a float layer's FIR may drop,
-/// both tails together. The kernel is a mean, so what it drops from a pixel
-/// is at most this share of the brightest sample beyond its reach: 5e-4 for
-/// a highlight of 5000, which is 0.5 % of a 0.1 surround, inside the 2 %
-/// [`runs_fast`] holds the float Gaussian to. `ceil(3σ)`, the other depths'
-/// FIR, drops 2.7e-3 of the weight: invisible under a 0…1 clamp, and 135 times
-/// that surround here.
-pub(crate) const EXTENDED_TAIL: f64 = 1e-7;
-
 /// The FIR's half-width in taps. `Unit`: `ceil(3σ)`, the kernel 8 and 16 bits
 /// have always run below [`LIVE_FAST_SIGMA`]. `Extended`: the smallest
-/// half-width whose dropped tails are under [`EXTENDED_TAIL`] of the sampled
+/// half-width whose dropped tails are under
+/// `EXTENDED_TAIL` (1e-7; `blood/sampling_gaussian.blood`) of the sampled
 /// Gaussian's total weight (the total is summed out to `ceil(8σ)`, where a
 /// weight is below e^-32). That is about 5.33σ: 43 taps a side at σ 8 and 341
 /// at σ 64, the largest σ the filters take.
@@ -178,25 +173,10 @@ pub(crate) const EXTENDED_TAIL: f64 = 1e-7;
 /// always runs under a job control, so it is cancellable, reports progress
 /// row by row, and has no work ceiling ([`destructive_work_cap`]).
 fn half_width(sigma: f64, range: &SampleRange) -> i64 {
-    match range {
-        SampleRange::Unit => (3.0 * sigma).ceil() as i64,
-        SampleRange::Extended { .. } => {
-            let weight = |k: i64| (-0.5 * (k as f64 / sigma).powi(2)).exp();
-            let far = (8.0 * sigma).ceil() as i64;
-            let total = 1.0 + 2.0 * (1..=far).map(weight).sum::<f64>();
-            let mut dropped = 0.0;
-            let mut half = far;
-            while half > 0 {
-                let next = dropped + 2.0 * weight(half);
-                if next >= EXTENDED_TAIL * total {
-                    break;
-                }
-                dropped = next;
-                half -= 1;
-            }
-            half
-        }
-    }
+    let mut out = 0;
+    let extended = matches!(range, SampleRange::Extended { .. });
+    blood::gaussian_half_width(sigma, extended, &mut out);
+    out
 }
 
 /// The premultiplied Gaussian of the plane `read` yields (premultiplied f32,
@@ -322,7 +302,7 @@ pub(crate) fn gaussian_taps(sigma: f64) -> Result<Vec<f64>, String> {
 
 /// [`gaussian_taps`] in `range`: `2*half+1` weights with [`half_width`]'s
 /// reach, so a 32-bit float layer (`Extended`) gets the wider kernel whose
-/// dropped tails are under [`EXTENDED_TAIL`]. The Blur and Sharpen brushes
+/// dropped tails are under `EXTENDED_TAIL`. The Blur and Sharpen brushes
 /// (`retouch_brush`) read it at either depth.
 pub(crate) fn gaussian_taps_in(sigma: f64, range: &SampleRange) -> Result<Vec<f64>, String> {
     taps_of(sigma, half_width(sigma, range))
@@ -336,12 +316,7 @@ fn taps_of(sigma: f64, half: i64) -> Result<Vec<f64>, String> {
         return Err("Gaussian sigma must be finite and positive".into());
     }
     let mut weights = reserved_vec((2 * half + 1) as usize)?;
-    for k in -half..=half {
-        weights.push((-0.5 * (k as f64 / sigma).powi(2)).exp());
-    }
-    let sum: f64 = weights.iter().sum();
-    for weight in &mut weights {
-        *weight /= sum;
-    }
+    weights.resize((2 * half + 1) as usize, 0.0);
+    blood::gaussian_taps(sigma, half, &mut weights);
     Ok(weights)
 }

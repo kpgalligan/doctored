@@ -1,0 +1,26 @@
+// The one soft ellipse, ported from `core/src/raw_local_coverage.rs`; the RAW local masks are Rust.
+namespace doctored.raw_local_coverage
+
+/// 1 inside the `hardness` ellipse, 0 past the whole one, a smoothstep between.
+pub fn radial(p: [f64; 2], center: [f64; 2], radius: [f64; 2], hardness: f64) -> f64
+    needs { doctored.libm.Libm }
+{
+    let d = doctored.libm.Libm.hypot((p[0] - center[0]) / radius[0], (p[1] - center[1]) / radius[1])
+    if d <= hardness {
+        1.0
+    } else if d >= 1.0 {
+        0.0
+    } else {
+        let t = (d - hardness) / (1.0 - hardness)
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// For `core/src/raw_local_coverage.rs`: `places` are `p`, `center` and `radius`. Answers 1.
+@export("drb_radial")
+pub fn export_radial(places: [[f64; 2]], hardness: f64, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = radial(places[0], places[1], places[2], hardness)
+    1
+}

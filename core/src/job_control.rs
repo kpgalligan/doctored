@@ -317,10 +317,15 @@ impl<'a> JobContext<'a> {
     }
     pub(crate) fn report(self, fraction: f64, stage: u32) -> Result<(), String> {
         self.check()?;
+        self.report_unchecked(fraction, stage);
+        Ok(())
+    }
+    /// [`Self::report`] for a caller that has just made its check (a Blood
+    /// kernel, `blood::drb_host_report`).
+    pub(crate) fn report_unchecked(self, fraction: f64, stage: u32) {
         if let Some(control) = self.control {
             control.report(self.start + (self.end - self.start) * fraction, stage);
         }
-        Ok(())
     }
     pub(crate) fn range(self, start: f64, end: f64) -> Self {
         Self {

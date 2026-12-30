@@ -1,0 +1,177 @@
+// The pattern tile's one sampler, ported from `core/src/pattern_tile.rs`, whose module doc gives the
+// PYRAMID, the sampling and the rotation. The levels are built there. A level's channels run together
+// here: `channels` f32 a texel, 4 for RGBA and 5 for CMYK ink and its alpha, the last one alpha.
+namespace doctored.pattern_tile
+
+/// The most channels a texel has.
+const MOST: u64 = 5
+
+/// The largest stored magnitude of a 32-bit float document (`float_document::FLOAT_RANGE_MAX`).
+const FLOAT_RANGE_MAX: f64 = 65504.0
+
+/// The fitted index shift of a turned instance, level texels in the tile's
+/// own frame (module doc's Angle): the instance reads the tile at R(t) l /
+/// s' + this. (−1, 0) is the one shift under which take1's and take2's A90
+/// read exactly (0 codes: tile column 0 doubled at every seam, the clamp of
+/// index −1), and every family of the TAKE4 fit ranks first with it; the
+/// fitted origin offset beside it is (0, 0), so the tile turns about O itself.
+const LATTICE_SHIFT: [f64; 2] = [-1.0, 0.0]
+
+/// A level placed on a layer: its size, its residual scale, the tile's origin, and when `rotated` is
+/// 1 the lattice (`Lattice` in the Rust module). `unclamped` 1 leaves the colour beyond 0…1.
+@repr(C)
+pub struct Placed {
+    width: u32
+    height: u32
+    rotated: u32
+    unclamped: u32
+    scale: [f64; 2]
+    origin: [f64; 2]
+    cos: f64
+    sin: f64
+    v1: [f64; 2]
+    v2: [f64; 2]
+    det: f64
+    raster_origin: [f64; 2]
+}
+
+/// The premultiplied bilinear sum of a `w` x `h` raster at index (u, v),
+/// texel j at index j, the taps CLAMPED inside the raster: the rotation
+/// sampler's one filter, for pass 1 (the level into its turned raster) and
+/// pass 2 (the raster at the pixel). The unrotated path's bilinear in
+/// `sample` is the same weights with the taps wrapping instead.
+@overflow(wrap)
+fn clamped_bilinear(px: [f32], channels: u64, width: u32, height: u32, u: f64, v: f64) -> [f64; 5] {
+    let w = std.num.max(width, 1).to_i64()
+    let h = std.num.max(height, 1).to_i64()
+    let fu = u.floor()
+    let fv = v.floor()
+    let weights = tap_weights(u - fu, v - fv)
+    let i0 = fu.to_i64()
+    let j0 = fv.to_i64()
+    let acc: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for tap in 0..4 {
+        let i = std.num.clamp(i0 + (tap & 1).to_i64(), 0, w - 1)
+        let j = std.num.clamp(j0 + (tap >> 1).to_i64(), 0, h - 1)
+        gather(px, channels, (j * w + i).to_u64(), weights[tap], mut acc)
+    }
+    acc
+}
+
+/// The four taps' weights, in the order (0, 0), (1, 0), (0, 1), (1, 1).
+fn tap_weights(tu: f64, tv: f64) -> [f64; 4] {
+    [(1.0 - tu) * (1.0 - tv), tu * (1.0 - tv), (1.0 - tu) * tv, tu * tv]
+}
+
+/// Adds texel `at` times `k`; a texel past the raster is clear.
+fn gather(px: [f32], channels: u64, at: u64, k: f64, mut acc: [f64; 5]) {
+    let inside = at < px.len() / channels
+    for c in 0..channels {
+        let p = if inside { px[at * channels + c] } else { 0.0 }
+        acc[c] += k * p.to_f64()
+    }
+}
+
+/// Rust's `i64::rem_euclid` for a positive `n`.
+fn rem_euclid(x: i64, n: i64) -> i64 {
+    let r = x % n
+    if r < 0 { r + n } else { r }
+}
+
+/// The level at pixel (x, y) of the layer's grid with the tile's origin at
+/// `origin` (layer px): straight unit channels, the last one alpha (module
+/// doc's Sampling), the colour clamped to 0…1 unless `unclamped` (an
+/// extended level's 32-bit read).
+@overflow(wrap)
+pub fn sample(level: Placed, px: [f32], channels: u64, x: f64, y: f64) -> [f32; 5]
+    requires channels >= 1 && channels <= MOST
+{
+    // The turned tile's own sampler (module doc's Angle).
+    if level.rotated == 1 { return sample_rotated(level, px, channels, x, y) }
+    let w = std.num.max(level.width, 1).to_i64()
+    let h = std.num.max(level.height, 1).to_i64()
+    let u = (x - level.origin[0]) / level.scale[0]
+    let v = (y - level.origin[1]) / level.scale[1]
+    if !u.is_finite() || !v.is_finite() { return [0.0, 0.0, 0.0, 0.0, 0.0] }
+    let fu = u.floor()
+    let fv = v.floor()
+    let weights = tap_weights(u - fu, v - fv)
+    let i0 = fu.to_i64()
+    let j0 = fv.to_i64()
+    let acc: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for tap in 0..4 {
+        let i = rem_euclid(i0 + (tap & 1).to_i64(), w)
+        let j = rem_euclid(j0 + (tap >> 1).to_i64(), h)
+        gather(px, channels, (j * w + i).to_u64(), weights[tap], mut acc)
+    }
+    straight(acc, channels, level.unclamped == 1)
+}
+
+/// Straight unit channels of a premultiplied sum: the colour divided by its
+/// alpha, so a transparent texel lends no colour, each clamped to 0..1 —
+/// the colour left unclamped when `unclamped` (an extended level's 32-bit
+/// read, held inside the `rgb32` range ±65504). Alpha is always clamped.
+fn straight(acc: [f64; 5], channels: u64, unclamped: bool) -> [f32; 5] {
+    let out: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let alpha = acc[channels - 1]
+    let a = std.f64.clamp(alpha, 0.0, 1.0)
+    if a <= 0.0 { return out }
+    let lo = if unclamped { -FLOAT_RANGE_MAX } else { 0.0 }
+    let hi = if unclamped { FLOAT_RANGE_MAX } else { 1.0 }
+    for c in 0..channels - 1 { out[c] = std.f64.clamp(acc[c] / alpha, lo, hi).to_f32() }
+    out[channels - 1] = a.to_f32()
+    out
+}
+
+/// The ONE rotation sampler (module doc's Angle), every depth and CMYK ink
+/// alike: pixel (x, y) falls in the lattice instance (a, b) of the turned
+/// tile, at the local point l = d − a v1 − b v2 (d = (x, y) − `origin`),
+/// which reads the turned raster bilinearly, taps clamped inside it, at q =
+/// l / s' + R(−t) `LATTICE_SHIFT` − its grid origin (TWO-PASS's second
+/// pass). The instance index keeps the runner's exact expression form (no
+/// reciprocal, no reordering), so a seam pixel picks the same instance in
+/// the core, the runner and the oracles.
+fn sample_rotated(level: Placed, px: [f32], channels: u64, x: f64, y: f64) -> [f32; 5] {
+    let dx = x - level.origin[0]
+    let dy = y - level.origin[1]
+    let v1 = level.v1
+    let v2 = level.v2
+    let a = ((dx * v2[1] - dy * v2[0]) / level.det).floor()
+    let b = ((v1[0] * dy - v1[1] * dx) / level.det).floor()
+    let lx = dx - a * v1[0] - b * v2[0]
+    let ly = dy - a * v1[1] - b * v2[1]
+    let c = level.cos
+    let s = level.sin
+    let sx = LATTICE_SHIFT[0]
+    let sy = LATTICE_SHIFT[1]
+    let qx = lx / level.scale[0] + c * sx + s * sy - level.raster_origin[0]
+    let qy = ly / level.scale[1] - s * sx + c * sy - level.raster_origin[1]
+    if !qx.is_finite() || !qy.is_finite() { return [0.0, 0.0, 0.0, 0.0, 0.0] }
+    let acc = clamped_bilinear(px, channels, level.width, level.height, qx, qy)
+    straight(acc, channels, level.unclamped == 1)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/pattern_tile.rs`. `out` holds one texel, whose length is the level's channels. Each
+// answers 1; a trap answers 0.
+
+@export("drb_pattern_sample")
+pub fn export_sample(level: [Placed], px: [f32], x: f64, y: f64, mut out: [f32]) -> i32 {
+    let p = sample(level[0], px, out.len(), x, y)
+    for c in 0..out.len() { out[c] = p[c] }
+    1
+}
+
+@export("drb_pattern_clamped_bilinear")
+pub fn export_clamped_bilinear(
+    px: [f32],
+    width: u32,
+    height: u32,
+    u: f64,
+    v: f64,
+    mut out: [f64],
+) -> i32 {
+    let acc = clamped_bilinear(px, out.len(), width, height, u, v)
+    for c in 0..out.len() { out[c] = acc[c] }
+    1
+}

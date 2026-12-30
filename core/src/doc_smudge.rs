@@ -11,7 +11,7 @@ use crate::doc_lock::EditKind;
 use crate::job_control::JobContext;
 use crate::precision_image::reserved_vec;
 use crate::retouch_brush_sampling::clip_footprint;
-use crate::retouch_smudge::{smudge, smudge_work};
+use crate::retouch_smudge::{smudge, smudge_work, Samples, Selection};
 
 /// A straight byte pixel as a premultiplied unit sample.
 fn premultiplied(p: [u8; 4]) -> [f32; 4] {
@@ -145,15 +145,10 @@ impl DrDocument {
             Some(start) => field.extend_from_slice(start),
             None => field.extend(px.iter().map(|p| premultiplied(*p))),
         }
-        let weight = |x: usize, y: usize| -> f64 {
-            let Some(selection) = selection else {
-                return 1.0;
-            };
-            let (cx, cy) = (x as i64 + ox, y as i64 + oy);
-            if cx < 0 || cy < 0 || cx >= canvas.0 as i64 || cy >= canvas.1 as i64 {
-                return 0.0;
-            }
-            f64::from(selection[cy as usize * canvas.0 + cx as usize]) / 255.0
+        let confined = Selection {
+            samples: Samples::Bytes(selection.unwrap_or(&[])),
+            offset: layer.offset,
+            canvas: (self.width, self.height),
         };
         smudge(
             &mut field,
@@ -161,7 +156,7 @@ impl DrDocument {
             request,
             &local,
             f64::from(strength),
-            weight,
+            &confined,
             JobContext::NONE,
         )?;
         let frozen = self.alpha_frozen(idx);

@@ -1,0 +1,232 @@
+// The Smudge brush, ported from `core/src/retouch_smudge.rs`, whose module doc gives the walk, its
+// sub-steps and its work.
+namespace doctored.retouch_smudge
+
+/// `m` for the move between two dabs.
+fn sub_step_count(from: [f64], to: [f64]) -> u64 needs { doctored.libm.Libm } {
+    let length = doctored.libm.Libm.hypot(to[0] - from[0], to[1] - from[1])
+    std.num.max(length.ceil().to_u64(), 1)
+}
+
+/// Sub-step `j` of `m`: the interpolated dab.
+fn sub_step_dab(from: [f64], to: [f64], j: u64, m: u64) -> [f64; 4] {
+    let dab: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for c in 0..4 { dab[c] = from[c] + ((to[c] - from[c]) * j.to_f64()) / m.to_f64() }
+    dab
+}
+
+@derive(Copy)
+struct WorkLimit { work: u64 }
+
+/// The work units of `smudge` over a `w` × `h` plane, refused above `cap` before
+/// anything is walked or allocated (module doc, WORK). The caller has planned the dabs.
+fn smudge_work(
+    request: doctored.brush_coverage.BrushRequest,
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    cap: u64,
+) -> u64 needs { doctored.libm.Libm } fails { WorkLimit } {
+    let count = dabs.len() / 4
+    let steps: u64 = 0
+    for k in 1..count {
+        let step = sub_step_count(dabs[4 * k - 4..4 * k], dabs[4 * k..4 * k + 4])
+        steps = std.u64.saturating_add(steps, step)
+        if steps > cap { fail WorkLimit { work: steps } }
+    }
+    let work: u64 = 0
+    for k in 1..count {
+        let from = dabs[4 * k - 4..4 * k]
+        let dab = dabs[4 * k..4 * k + 4]
+        let m = sub_step_count(from, dab)
+        for j in 1..=m {
+            work += request.dab_work(w, h, sub_step_dab(from, dab, j, m)) + 1
+            if work > cap { fail WorkLimit { work } }
+        }
+    }
+    work
+}
+
+/// A bound on the pixels of the stage `smudge` works in beside the field: the
+/// largest sub-step box. A sub-step's diameter lies between its two dabs', so
+/// its box is at most `(⌈d_max⌉ + 2)²`, and never more than the field.
+fn stage_pixels(field_pixels: u64, dabs: [f64]) -> u64 {
+    let widest: f64 = 0.0
+    for k in 0..dabs.len() / 4 { widest = doctored.float.max64(widest, dabs[4 * k + 2]) }
+    let side = widest.ceil().to_u64().wrapping_add(2)
+    std.num.min(std.u64.saturating_mul(side, side), field_pixels)
+}
+
+/// Bilinear read of the field at `(x, y)` in plane pixel-index coordinates
+/// (integers are pixel positions), clamped to `rect`.
+fn bilinear(field: [[f32; 4]], rect: [u64; 4], x: f64, y: f64) -> [f32; 4] {
+    let width = rect[2] - rect[0]
+    let x0 = x.floor()
+    let y0 = y.floor()
+    let fx = (x - x0).to_f32()
+    let fy = (y - y0).to_f32()
+    let xa = held(x0, rect[0], rect[2])
+    let xb = held(x0 + 1.0, rect[0], rect[2])
+    let ya = held(y0, rect[1], rect[3]) * width
+    let yb = held(y0 + 1.0, rect[1], rect[3]) * width
+    let p00 = field[ya + xa]
+    let p01 = field[ya + xb]
+    let p10 = field[yb + xa]
+    let p11 = field[yb + xb]
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for c in 0..4 {
+        out[c] = (p00[c] * (1.0 - fx) + p01[c] * fx) * (1.0 - fy)
+            + (p10[c] * (1.0 - fx) + p11[c] * fx) * fy
+    }
+    out
+}
+
+/// `v` clamped to `from..to`, counted from `from`.
+fn held(v: f64, from: u64, to: u64) -> u64 {
+    std.num.clamp(v.to_i64(), from.to_i64(), to.to_i64() - 1).to_u64() - from
+}
+
+/// The selection's coverage of the plane (`retouch_smudge::Selection`): canvas samples of 8 bits
+/// in `bytes` or of 16 in `wide`, the plane standing at `offset` on the canvas; everything
+/// when both are empty.
+@derive(Copy)
+struct Selection {
+    bytes: view [u8]
+    wide: view [u16]
+    offset: [i64; 2]
+    canvas: [u32; 2]
+}
+
+/// The selection's coverage of plane pixel `(x, y)` in [0, 1], 0 outside the canvas.
+fn Selection.weight(s: Selection, x: u64, y: u64) -> f64 {
+    if s.bytes.len == 0 && s.wide.len == 0 { return 1.0 }
+    let cx = x.to_i64() + s.offset[0]
+    let cy = y.to_i64() + s.offset[1]
+    if cx < 0 || cy < 0 || cx >= s.canvas[0].to_i64() || cy >= s.canvas[1].to_i64() { return 0.0 }
+    let at = cy.to_u64() * s.canvas[0].to_u64() + cx.to_u64()
+    if s.bytes.len > 0 { s.bytes[at].to_f64() / 255.0 } else { s.wide[at].to_f64() / 65535.0 }
+}
+
+/// Smudges `field` — premultiplied samples over `rect = [x0, y0, x1, y1)` of a
+/// plane, row-major — along `dabs` (packed x / y / diameter / opacity, in that
+/// plane's coordinates) at `strength` in [0, 1]. `selection` weighs each plane
+/// pixel. Sub-step boxes are
+/// clipped to `rect`; nothing outside it is read or written. The caller has
+/// admitted the stroke through `smudge_work`, lends `stage_pixels` of `stage` and quantizes the
+/// field once when this returns.
+fn smudge(
+    mut field: [[f32; 4]],
+    mut stage: [[f32; 4]],
+    rect: [u64; 4],
+    request: doctored.brush_coverage.BrushRequest,
+    dabs: [f64],
+    strength: f64,
+    selection: Selection,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let width = rect[2] - rect[0]
+    let rotation = request.rotation()
+    let count = dabs.len() / 4
+    let moves = std.num.max(if count == 0 { 0 } else { count - 1 }, 1)
+    for k in 0..count {
+        job.check()?
+        if k == 0 { continue }
+        let from = dabs[4 * k - 4..4 * k]
+        let dab = dabs[4 * k..4 * k + 4]
+        let m = sub_step_count(from, dab)
+        let step: [f64; 2] = [(dab[0] - from[0]) / m.to_f64(), (dab[1] - from[1]) / m.to_f64()]
+        for j in 1..=m {
+            job.check()?
+            let tip = sub_step_dab(from, dab, j, m)
+            // The dab's box, clipped to the plane's corner at `rect`'s far
+            // edge by `footprint` and to `rect`'s near edge here.
+            let reached = doctored.brush_coverage.footprint(rect[2].to_u32(), rect[3].to_u32(), tip)
+            let .Some(b) = reached else { continue }
+            let x0 = std.num.max(b[0], rect[0])
+            let y0 = std.num.max(b[1], rect[1])
+            let x1 = b[2]
+            let y1 = b[3]
+            if x0 >= x1 || y0 >= y1 { continue }
+            let staged: u64 = 0
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let old = field[(y - rect[1]) * width + (x - rect[0])]
+                    let amount = doctored.float.min64(
+                        strength
+                            * request.dab_coverage(tip, rotation, x, y)
+                            * tip[3]
+                            * selection.weight(x, y),
+                        1.0,
+                    )
+                    let moved = old
+                    if amount > 0.0 {
+                        let carried = bilinear(field, rect, x.to_f64() - step[0], y.to_f64() - step[1])
+                        let a = amount.to_f32()
+                        for c in 0..4 { moved[c] = old[c] + a * (carried[c] - old[c]) }
+                    }
+                    stage[staged] = moved
+                    staged += 1
+                }
+            }
+            let line = x1 - x0
+            for row in 0..y1 - y0 {
+                let at = (y0 + row - rect[1]) * width + (x0 - rect[0])
+                for i in 0..line { field[at + i] = stage[row * line + i] }
+            }
+        }
+        job.report(k.to_f64() / moves.to_f64() * 0.9, 3)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/retouch_smudge.rs`. A trap answers 0.
+
+/// Answers 1, or 3 above `cap`, which leaves `out` alone.
+@export("drb_smudge_work")
+pub fn export_work(
+    request: [doctored.brush_coverage.BrushRequest],
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    cap: u64,
+    mut out: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = smudge_work(request[0], w, h, dabs, cap) catch { WorkLimit { .. } => return 3 }
+    1
+}
+
+@export("drb_smudge_stage_pixels")
+pub fn export_stage_pixels(field_pixels: u64, dabs: [f64], mut out: u64) -> i32 {
+    out = stage_pixels(field_pixels, dabs)
+    1
+}
+
+/// `place` is the plane's offset on the canvas, `canvas` its width and height. Answers 1, or 2 when
+/// cancelled.
+@export("drb_smudge")
+pub fn export_smudge(
+    mut field: [[f32; 4]],
+    mut stage: [[f32; 4]],
+    rect: [u64],
+    request: [doctored.brush_coverage.BrushRequest],
+    dabs: [f64],
+    strength: f64,
+    bytes: [u8],
+    wide: [u16],
+    place: [i64],
+    canvas: [u32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let selection = Selection {
+        bytes,
+        wide,
+        offset: [place[0], place[1]],
+        canvas: [canvas[0], canvas[1]],
+    }
+    let area = doctored.brush_coverage.box_of(rect)
+    let control = doctored.job.JobContext { host: job }
+    smudge(mut field, mut stage, area, request[0], dabs, strength, selection, control) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}

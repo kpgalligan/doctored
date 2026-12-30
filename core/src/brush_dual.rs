@@ -37,10 +37,13 @@
 //!   sentence), and the scratch the two plans' sum. A pixel or aliased tip on
 //!   either list refuses ([`DUAL_TIP_REFUSAL`]): a two-valued dab times a
 //!   second field is a third value.
+//!
+//! The walk and the product are Blood's (`blood/brush_dual.blood`); the request is read and checked here.
+use crate::blood;
 use crate::brush_coverage::BrushRequest;
-use crate::brush_dynamics::{Dynamics, DAB_LEN, SAMPLE_LEN};
+use crate::brush_dynamics::Dynamics;
 use crate::brush_texture::BrushTexture;
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::precision_image::reserved_vec;
 use serde::Deserialize;
 
@@ -57,6 +60,8 @@ pub const DUAL_REFUSAL: &str =
     "native brush dual holds a size from 1 to 5000 and a spacing from 1 to 200";
 /// A pixel or aliased request on either list (module doc, THE CAPS).
 pub const DUAL_TIP_REFUSAL: &str = "native brush dual requires stamped tips that are not aliased";
+/// The stamps one call into Blood lays at most ([`DualBrush::walk`]).
+const BLOCK: usize = 64;
 /// The bit that lifts the second stream's seed above every first-tip seed.
 const STREAM_BIT: u64 = 1 << 32;
 
@@ -152,11 +157,6 @@ impl DualBrush {
         self.scatter.max_dabs()
     }
 
-    /// The walk's step: `max(1, size · spacing / 100)` (module doc).
-    fn step(&self) -> f64 {
-        (self.size * self.spacing / 100.).max(1.)
-    }
-
     /// Feeds the path point `to` to a walk whose anchor is `anchor` (None: `to`
     /// is the path's first point) and whose next stamp is `index`, laying at
     /// most `max_stamps` stamps (module doc, THE PATH). Each stamp's dabs are
@@ -173,70 +173,46 @@ impl DualBrush {
         max_stamps: usize,
         out: &mut Vec<f64>,
     ) -> Option<DualStep> {
-        if !to.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let Some(mut at) = anchor else {
-            if max_stamps == 0 {
-                return None;
-            }
-            self.lay(index, to, [0., 0.], out)?;
-            return Some(DualStep {
-                anchor: to,
-                stamps: 1,
-            });
-        };
-        if !at.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let step = self.step();
         let start = out.len();
-        let mut stamps = 0_u64;
-        while (stamps as usize) < max_stamps {
-            let (dx, dy) = (to[0] - at[0], to[1] - at[1]);
-            let distance = dx.hypot(dy);
-            if distance < step {
-                break;
-            }
-            at = [at[0] + dx / distance * step, at[1] + dy / distance * step];
-            // The index is a stream coordinate, never a count, so it wraps.
-            if self
-                .lay(index.wrapping_add(stamps), at, [dx, dy], out)
-                .is_none()
-            {
+        let mut at = anchor;
+        let mut stamps = 0_usize;
+        // The walk is positional (module doc), so it runs in blocks of stamps, each into a buffer
+        // of its own size, whatever `max_stamps` allows.
+        let mut dabs = vec![0.0; 4 * self.max_dabs() * max_stamps.clamp(1, BLOCK)];
+        loop {
+            let room = (max_stamps - stamps).min(BLOCK);
+            let mut end = [0.0; 2];
+            let (mut laid, mut written, mut found) = (0_u64, 0, false);
+            blood::dual_walk(
+                self.size,
+                self.spacing,
+                self.scatter.settings(),
+                // The index is a stream coordinate, never a count, so it wraps.
+                index.wrapping_add(stamps as u64),
+                at.as_ref().map_or(&[][..], |a| &a[..]),
+                &to,
+                room,
+                &mut dabs,
+                &mut end,
+                &mut laid,
+                &mut written,
+                &mut found,
+            );
+            if !found {
                 out.truncate(start);
                 return None;
             }
-            stamps += 1;
+            out.extend_from_slice(&dabs[..written]);
+            stamps += laid as usize;
+            // The path's first point lays its one stamp; a later one ends short of a full block.
+            if at.is_none() || (laid as usize) < room || stamps == max_stamps {
+                return Some(DualStep {
+                    anchor: end,
+                    stamps: stamps as u64,
+                });
+            }
+            at = Some(end);
         }
-        Some(DualStep { anchor: at, stamps })
-    }
-
-    /// Second stamp `index` at `at` with the direction `direction` (zero for
-    /// none), its dabs' first four values appended to `out` (module doc, THE
-    /// STREAM): with no size, opacity or shape response a dab's diameter is
-    /// `size` and its deposit 1.
-    fn lay(&self, index: u64, at: [f64; 2], direction: [f64; 2], out: &mut Vec<f64>) -> Option<()> {
-        let nan = f64::NAN;
-        let sample: [f64; SAMPLE_LEN] = [
-            at[0],
-            at[1],
-            self.size,
-            nan,
-            nan,
-            nan,
-            direction[0],
-            direction[1],
-            nan,
-            0.,
-            0.,
-        ];
-        let mut dabs = Vec::with_capacity(DAB_LEN * self.max_dabs());
-        self.scatter.dabs(index, &sample, &mut dabs)?;
-        for d in dabs.as_chunks::<DAB_LEN>().0 {
-            out.extend_from_slice(&d[..4]);
-        }
-        Some(())
     }
 }
 
@@ -286,28 +262,21 @@ pub(crate) fn product(
     f2: (&[f64], [usize; 4]),
     job: JobContext<'_>,
 ) -> Result<Vec<u16>, String> {
-    let (f1, [ax0, ay0, ax1, ay1]) = f1;
-    let (f2, [bx0, by0, bx1, by1]) = f2;
-    let (aw, bw) = (ax1 - ax0, bx1 - bx0);
-    let (width, height) = (dimensions.0 as usize, dimensions.1 as usize);
     let mut output = reserved_vec(samples)?;
-    let mut i = 0;
-    for y in 0..height {
-        for x in 0..width {
-            job.every(i)?;
-            i += 1;
-            let inside = (ax0..ax1).contains(&x)
-                && (ay0..ay1).contains(&y)
-                && (bx0..bx1).contains(&x)
-                && (by0..by1).contains(&y);
-            let value = if inside {
-                f1[(y - ay0) * aw + (x - ax0)] * f2[(y - by0) * bw + (x - bx0)]
-            } else {
-                0.
-            };
-            output.push(first.quantize(value));
-        }
+    output.resize(samples, 0);
+    let answer = blood::dual_product(
+        std::slice::from_ref(first),
+        dimensions.0,
+        dimensions.1,
+        f1.0,
+        &f1.1,
+        f2.0,
+        &f2.1,
+        blood::host(&job),
+        &mut output,
+    );
+    if answer == blood::CANCELLED {
+        return Err(CANCELLED.into());
     }
-    job.check()?;
     Ok(output)
 }

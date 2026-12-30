@@ -30,9 +30,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
   starts from −0.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust
-  calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`.
+  calls: Blood's `std` rounds some results the other way. rustc turns `2f64.powf(y)` into `exp2(y)`,
+  and `sin_cos`, or a `sin` beside a `cos` of the same value, into one call (`Libm.sin_cos`) whose
+  sine is not always `sin`'s.
 - **A function as an argument crosses as a code** Blood looks up (`blend_exports.blood`'s `kind_from`),
-  never as a pointer, so a kernel runs whole on one side. Port what a kernel calls before it.
+  never as a pointer, so a kernel runs whole on one side. A caller's closure that reads pixels stays in
+  Rust, and what it reads crosses a row at a time (`retouch_brush`). Port what a kernel calls before it.
 - **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
   the code move to Blood. A Rust module only Blood would call is removed, its doc moving too, with
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.

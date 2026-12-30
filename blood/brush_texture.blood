@@ -1,0 +1,20 @@
+// Brush dynamics' TEXTURE, ported from `core/src/brush_texture.rs`, whose module doc gives the rule. The
+// tile is checked and its level built there.
+namespace doctored.brush_texture
+
+/// A texture placed on the canvas: the tile's PYRAMID level at its scale,
+/// anchored at the canvas origin, and the depth (module doc). The Rust core
+/// holds it, with the level's texels beside it.
+@repr(C)
+pub struct BrushTexture {
+    level: doctored.pattern_tile.Placed
+    depth: f64
+}
+
+/// `1 − depth·(1 − t)` at canvas pixel (x, y), in 0…1 (module doc).
+pub fn BrushTexture.factor(texture: BrushTexture, texels: [f32], x: i64, y: i64) -> f64 {
+    let p = doctored.pattern_tile.sample(texture.level, texels, 4, x.to_f64(), y.to_f64())
+    // `style_texture::texture_heights_with_job`'s read, its master copy.
+    let t = (doctored.blend.lum([p[0], p[1], p[2]]) * p[3]).to_f64()
+    1.0 - texture.depth * (1.0 - t)
+}

@@ -1,0 +1,23 @@
+// The one distance to a segment, ported from `core/src/artwork_coverage.rs`; the outlines and their
+// coverage are Rust.
+namespace doctored.artwork_coverage
+
+/// From `p` to the segment `a`–`b`.
+pub fn distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    let dx = b[0] - a[0]
+    let dy = b[1] - a[1]
+    let length = dx * dx + dy * dy
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        std.f64.clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length, 0.0, 1.0)
+    }
+    doctored.libm.Libm.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+}
+
+/// For `core/src/artwork_coverage.rs`: `points` are `p`, `a` and `b`. Answers 1.
+@export("drb_segment_distance")
+pub fn export_distance(points: [[f64; 2]], mut out: f64) -> i32 needs { doctored.libm.Libm } {
+    out = distance(points[0], points[1], points[2])
+    1
+}

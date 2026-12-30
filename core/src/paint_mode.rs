@@ -38,15 +38,17 @@
 //! Paint Bucket, the Gradient, the Clone Stamp, a layer's own mode): the codes
 //! 28 and 29 are not [`BlendMode`]s, so every `BlendMode::from_c` site refuses
 //! them as an unknown mode.
+//!
+//! What a code names is Blood's to say (`blood/paint_mode.blood`), where the walks' own step is; the
+//! enum the core reads and the sentences are here.
 
 use serde_json::Value;
 
 use crate::blend::BlendMode;
+use crate::blood;
 
 /// `DR_BLEND_BEHIND`.
 pub const BEHIND_CODE: i32 = 28;
-/// `DR_BLEND_CLEAR`.
-pub const CLEAR_CODE: i32 = 29;
 
 /// How a Brush stroke, a Fill or a Stroke meets the layer's pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +71,13 @@ impl PaintBlend {
     /// A raw `DrBlendMode` value from a paint, Fill or Stroke entry point: 28
     /// is Behind, 29 Clear, anything else [`BlendMode::from_c`]'s answer.
     pub fn from_c(code: i32) -> Option<Self> {
-        match code {
-            BEHIND_CODE => Some(PaintBlend::Behind),
-            CLEAR_CODE => Some(PaintBlend::Clear),
-            _ => BlendMode::from_c(code).map(PaintBlend::Mode),
+        let mut class = 0;
+        blood::paint_blend_class(code, &mut class);
+        match class {
+            0 => None,
+            1 => BlendMode::from_c(code).map(PaintBlend::Mode),
+            2 => Some(PaintBlend::Behind),
+            _ => Some(PaintBlend::Clear),
         }
     }
 

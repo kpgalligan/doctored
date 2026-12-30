@@ -206,7 +206,7 @@ Detail belongs in the source file's own header comment.
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
 - `blood.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the checkpoint callback and the test probes.
 - `brush_overlay.rs` — native brush u16 coverage, RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil); the rule is `blood/brush_overlay.blood`.
-- `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes), native paint tools, gradient field.
+- `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes; loops in `blood/`), native paint, gradient field.
 - `brush_colour.rs` / `ffi_brush_colour.rs` — kernel: colour dynamics, each dab's seeded ink (mix, HSL or Lab-L jitter) accumulated per pixel beside coverage; its handle and u16/overlay.
 - `brush_dual.rs` / `ffi_brush_dual.rs` — kernel: dual brush, a second tip walking the path whose coverage multiplies the first's before one rounding; its handle, walk and u16/overlay.
 - `brush_dynamics.rs` / `ffi_brush_dynamics.rs` — brush dynamics: one stamp resolved into its dabs (pressure/tilt curves, jitter, scatter, tip angle/roundness), seeded positionally.
@@ -279,7 +279,7 @@ Detail belongs in the source file's own header comment.
 - `doc_retouch_output.rs` — retouching onto a NEW layer above the target, through the SHIPPED heal against a one-layer temporary document made from the sampling plate.
 - `doc_redeye.rs` — red-eye: red DOMINANCE inside a canvas rect, a component gate against the rect's shorter side, and the neutralize-then-darken correction.
 - `precision_redeye.rs` — red-eye on native source codes through byte red-eye's continuous classifier and pupil-component gate; alpha and unselected storage never quantized.
-- `rng.rs` — `SplitMix64`, the crate's ONE PRNG.
+- `rng.rs` — `SplitMix64`, the crate's ONE PRNG; the generator is `blood/rng.blood`.
 - `icc.rs` / `icc_transform.rs` / `icc_builtin.rs` — ICC v2/v4 RGB matrix-TRC parsing, the SIX-way inspect; curve model, matrix, 8-bit transform; four built-ins and linear twin ↔ gamma source.
 - `icc_lut.rs` / `icc_intent.rs` / `soft_proof.rs` — Phase 11C: LUT profile parsing (`LutPipeline`, `ProofProfile`), rendering intents and BPC (`ColorPipeline`), and soft proofing.
 - `icc_black_point.rs` — every black point BPC reads, Little CMS's two rules: SOURCE (`cmsDetectBlackPoint`) and DESTINATION (`cmsDetectDestinationBlackPoint`).

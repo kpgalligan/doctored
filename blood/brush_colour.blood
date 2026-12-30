@@ -1,0 +1,107 @@
+// Brush dynamics' COLOUR, ported from `core/src/brush_colour.rs`, whose module doc gives the rule. The
+// request's JSON is read there; the accumulation is `brush_coverage`'s.
+namespace doctored.brush_colour
+
+/// The salt of the colour stream (module doc, THE DRAWS).
+const SALT: u64 = 3
+
+/// The Lab model's place in the Rust module's `ColourModel`.
+const LAB: u32 = 1
+
+/// A parsed colour request (module doc), which the Rust core holds.
+@repr(C)
+pub struct ColourDynamics {
+    model: u32
+    seed: u32
+    foreground: [f64; 3]
+    background: [f64; 3]
+    mix: f64
+    hue: f64
+    saturation: f64
+    brightness: f64
+}
+
+/// The ink of dab `dab` of stamp `index` (module doc, THE DRAWS, THE MIX
+/// and the two models), each channel in 0…1.
+fn ColourDynamics.ink(op: ColourDynamics, index: u64, dab: u32) -> [f64; 3] {
+    let rng = doctored.rng.SplitMix64.at(op.seed.to_u64(), index, dab.to_u64(), SALT)
+    let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4 { v[i] = rng.next_unit_f64() }
+    let ink: [f64; 3] = [0.0, 0.0, 0.0]
+    for ch in 0..3 {
+        let fg = op.foreground[ch]
+        let bg = op.background[ch]
+        ink[ch] = fg + (bg - fg) * op.mix * v[0]
+    }
+    if op.model == LAB {
+        ink[0] = ink[0] * (1.0 - op.brightness * v[3])
+    } else if !(op.hue == 0.0 && op.saturation == 0.0 && op.brightness == 0.0) {
+        // `adjust_math`'s HSL is f32, the precision of every HSL
+        // adjustment it serves; a dab's ink needs no more.
+        let hsl = doctored.adjust_math.rgb_to_hsl([
+            ink[0].to_f32(),
+            ink[1].to_f32(),
+            ink[2].to_f32(),
+        ])
+        let rgb = doctored.adjust_math.hsl_to_rgb([
+            hsl[0] + (180.0 * op.hue * (2.0 * v[1] - 1.0)).to_f32(),
+            hsl[1] * (1.0 - op.saturation * v[2]).to_f32(),
+            hsl[2] * (1.0 - op.brightness * v[3]).to_f32(),
+        ])
+        for ch in 0..3 { ink[ch] = rgb[ch].to_f64() }
+    }
+    for ch in 0..3 { ink[ch] = std.f64.clamp(ink[ch], 0.0, 1.0) }
+    ink
+}
+
+/// Three values per dab of `dabs` (four values a dab), each finite in 0…1.
+fn inks_fit(dabs: [f64], inks: [f64]) -> bool {
+    if inks.len() != dabs.len() / 4 * 3 { return false }
+    for i in 0..inks.len() { if !doctored.brush_coverage.unit(inks[i]) { return false } }
+    true
+}
+
+/// The straight ink `S = P / F` at canvas pixel `(x, y)` of a coloured stroke's field and
+/// premultiplied ink over its footprint `box`, clamped to
+/// 0…1; 0 outside the footprint or where `F = 0`.
+fn ink_at(field: [f64], ink: [f64], box: [u64; 4], x: u64, y: u64) -> [f64; 3] {
+    if x < box[0] || x >= box[2] || y < box[1] || y >= box[3] { return [0.0, 0.0, 0.0] }
+    let at = (y - box[1]) * (box[2] - box[0]) + (x - box[0])
+    let f = field[at]
+    if f <= 0.0 { return [0.0, 0.0, 0.0] }
+    [
+        std.f64.clamp(ink[3 * at] / f, 0.0, 1.0),
+        std.f64.clamp(ink[3 * at + 1] / f, 0.0, 1.0),
+        std.f64.clamp(ink[3 * at + 2] / f, 0.0, 1.0),
+    ]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/brush_colour.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_colour_ink")
+pub fn export_ink(op: [ColourDynamics], index: u64, dab: u32, mut out: [f64]) -> i32 {
+    let ink = op[0].ink(index, dab)
+    for ch in 0..3 { out[ch] = ink[ch] }
+    1
+}
+
+@export("drb_colour_inks_fit")
+pub fn export_inks_fit(dabs: [f64], inks: [f64], mut out: bool) -> i32 {
+    out = inks_fit(dabs, inks)
+    1
+}
+
+@export("drb_colour_ink_at")
+pub fn export_ink_at(
+    field: [f64],
+    ink: [f64],
+    box: [u64],
+    x: u64,
+    y: u64,
+    mut out: [f64],
+) -> i32 {
+    let straight = ink_at(field, ink, doctored.brush_coverage.box_of(box), x, y)
+    for ch in 0..3 { out[ch] = straight[ch] }
+    1
+}

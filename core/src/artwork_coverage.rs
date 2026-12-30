@@ -179,16 +179,11 @@ fn edge(outline: &mut Outline, a: Point, b: Point) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn distance(p: Point, a: Point, b: Point) -> f64 {
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let length = dx * dx + dy * dy;
-    let t = if length == 0.0 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
-    };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+/// From `p` to the segment `a`–`b` (`blood/artwork_coverage.blood`).
+pub fn distance(p: Point, a: Point, b: Point) -> f64 {
+    let mut out = 0.0;
+    crate::blood::segment_distance(&[p, a, b], &mut out);
+    out
 }
 fn cubic(edges: &mut Outline, p: [Point; 4], depth: u8, job: JobContext<'_>) -> Result<(), String> {
     job.every(edges.edges.len())?;

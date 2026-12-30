@@ -12,7 +12,7 @@
 //!   arithmetic), reads clamped to the layer; the pixel's own colour where the
 //!   weight sum is 0. Weighting by alpha keeps a transparent neighbour's
 //!   latent colour out of the result.
-//! - Sharpen: `clamp01(rgb + SHARPEN_BRUSH_AMOUNT · (rgb − blur))` with the
+//! - Sharpen: `clamp01(rgb + SHARPEN_BRUSH_AMOUNT · (rgb − blur))` (the amount is 1) with the
 //!   same blur at [`SHARPEN_BRUSH_SIGMA`], an unsharp mask.
 //! - Desaturate: the luma `Y` (`blend::LUMA_*`) on all three channels.
 //! - Saturate: `clamp01(Y + 2·(rgb − Y))`, the chroma doubled.
@@ -31,7 +31,7 @@
 //!   (about 5.33 sigma: 11 pixels for Blur, 6 for Sharpen), never
 //!   `ceil(3·sigma)`. The narrower kernel drops 2.7e-3 of the weight, which
 //!   beside a highlight of 5000 is far more than a 0.1 surround
-//!   (`sampling_gaussian::EXTENDED_TAIL`).
+//!   (`EXTENDED_TAIL`, `blood/sampling_gaussian.blood`).
 //! - Nothing is clamped to 0…1 (`SampleRange::color`): a blur spreads a
 //!   value above white and a Sharpen overshoot below zero is the target.
 //!
@@ -78,9 +78,12 @@
 //! pixel becomes [`mix_over`] of the layer pixel and `[target, sampled α]`,
 //! so an empty layer fills with the softened picture. The two option
 //! refusals are [`VIBRANCE_REFUSAL`] and [`SAMPLE_ALL_LAYERS_REFUSAL`].
+//!
+//! The arithmetic is Blood's (`blood/retouch_brush.blood`), a row at a time; `read` and the two
+//! Vibrance forms bound to a document (`Scaled`, `Bound`) are Rust, so the walk over the rows is too.
 use crate::adjust_color::Vibrance;
 use crate::adjust_vibrance::BoundVibrance;
-use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
+use crate::blood;
 use crate::display_encoding::DisplayEncoding;
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
@@ -90,11 +93,12 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(i32)]
 pub(crate) enum RetouchBrushKind {
-    Blur,
-    Sharpen,
-    Saturate,
-    Desaturate,
+    Blur = 0,
+    Sharpen = 1,
+    Saturate = 2,
+    Desaturate = 3,
 }
 
 impl RetouchBrushKind {
@@ -179,10 +183,6 @@ pub(crate) const BLUR_BRUSH_SIGMA: f64 = 2.0;
 /// The Sharpen brush's unsharp-mask sigma: one pixel, the scale of the edge
 /// detail the tool is for; a larger sigma would raise local contrast instead.
 pub(crate) const SHARPEN_BRUSH_SIGMA: f64 = 1.0;
-/// The Sharpen brush's unsharp-mask amount at full strength: the detail
-/// `rgb − blur` added once (100%).
-pub(crate) const SHARPEN_BRUSH_AMOUNT: f32 = 1.0;
-
 /// How many pixels past a rect the kind's target reads on each side at 8 and
 /// 16 bits: [`halo_in`] at `SampleRange::Unit`, the Gaussian's half-width
 /// `ceil(3·sigma)`, 0 for Sponge.
@@ -203,10 +203,6 @@ pub(crate) fn halo_in(kind: RetouchBrushKind, range: &SampleRange) -> u32 {
     gaussian_taps_in(sigma, range).map_or(0, |taps| (taps.len() / 2) as u32)
 }
 
-fn luma(p: [f32; 4]) -> f32 {
-    LUMA_R * p[0] + LUMA_G * p[1] + LUMA_B * p[2]
-}
-
 /// The alpha-weighted Gaussian of the straight colour over a `w × h` rect in
 /// `range` (its taps): rows first into a `(h + 2·half)`-row strip, then
 /// columns.
@@ -220,45 +216,23 @@ fn blurred(
     let taps = gaussian_taps_in(sigma, range)?;
     let half = taps.len() / 2;
     let rows = h + 2 * half;
+    let mut line: Vec<[f32; 4]> = reserved_vec(w + 2 * half)?;
     let mut strip: Vec<[f64; 4]> = reserved_vec(w * rows)?;
+    strip.resize(w * rows, [0.0; 4]);
     for row in 0..rows {
         job.check()?;
         let y = row as i64 - half as i64;
-        for x in 0..w {
-            let mut acc = [0.0_f64; 4];
-            for (j, k) in taps.iter().enumerate() {
-                let p = read(x as i64 + j as i64 - half as i64, y);
-                let weight = k * f64::from(p[3]);
-                for c in 0..3 {
-                    acc[c] += weight * f64::from(p[c]);
-                }
-                acc[3] += weight;
-            }
-            strip.push(acc);
-        }
+        line.clear();
+        line.extend((0..w + 2 * half).map(|x| read(x as i64 - half as i64, y)));
+        blood::retouch_blur_row(&line, &taps, &mut strip[row * w..(row + 1) * w]);
     }
     let mut out = reserved_vec(w * h)?;
+    out.resize(w * h, [0.0; 3]);
     for y in 0..h {
         job.check()?;
-        for x in 0..w {
-            let mut acc = [0.0_f64; 4];
-            for (j, k) in taps.iter().enumerate() {
-                let p = strip[(y + j) * w + x];
-                for c in 0..4 {
-                    acc[c] += k * p[c];
-                }
-            }
-            out.push(if acc[3] > 0.0 {
-                [
-                    (acc[0] / acc[3]) as f32,
-                    (acc[1] / acc[3]) as f32,
-                    (acc[2] / acc[3]) as f32,
-                ]
-            } else {
-                let p = read(x as i64, y as i64);
-                [p[0], p[1], p[2]]
-            });
-        }
+        line.clear();
+        line.extend((0..w).map(|x| read(x as i64, y as i64)));
+        blood::retouch_blur_columns(&strip, &taps, y, &line, &mut out[y * w..(y + 1) * w]);
     }
     Ok(out)
 }
@@ -293,65 +267,73 @@ pub(crate) fn targets_in(
     job: JobContext<'_>,
 ) -> Result<Vec<[f32; 3]>, String> {
     let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
-    // `range.color` over a value computed in f32: the widening and the
-    // narrowing are exact, so `Unit` is the f32 clamp it replaced, bit for bit.
-    let finish = |v: f32| range.color(f64::from(v)) as f32;
+    let extended = matches!(range, SampleRange::Extended { .. });
     match kind {
         RetouchBrushKind::Blur => blurred(BLUR_BRUSH_SIGMA, (w, h), range, &read, job),
         RetouchBrushKind::Sharpen => {
             let mut out = blurred(SHARPEN_BRUSH_SIGMA, (w, h), range, &read, job)?;
-            for (i, target) in out.iter_mut().enumerate() {
-                job.every(i)?;
-                let p = read((i % w) as i64, (i / w) as i64);
-                for c in 0..3 {
-                    target[c] = finish(p[c] + SHARPEN_BRUSH_AMOUNT * (p[c] - target[c]));
-                }
+            let mut line: Vec<[f32; 4]> = reserved_vec(w)?;
+            for y in 0..h {
+                read_line(&mut line, (w, y), &read, job)?;
+                blood::retouch_sharpen(&line, extended, &mut out[y * w..(y + 1) * w]);
             }
             Ok(out)
         }
         RetouchBrushKind::Saturate | RetouchBrushKind::Desaturate => {
             let slider = sponge_slider(kind);
+            let brush = kind as i32;
             let mut out = reserved_vec(w * h)?;
-            for i in 0..w * h {
-                job.every(i)?;
-                let p = read((i % w) as i64, (i / w) as i64);
-                let rgb = [p[0], p[1], p[2]];
-                out.push(match vibrancy {
-                    Vibrancy::Off => {
-                        let y = luma(p);
-                        if kind == RetouchBrushKind::Desaturate {
-                            [y; 3]
-                        } else {
-                            std::array::from_fn(|c| finish(y + 2.0 * (p[c] - y)))
-                        }
+            let mut line: Vec<[f32; 4]> = reserved_vec(w)?;
+            for y in 0..h {
+                read_line(&mut line, (w, y), &read, job)?;
+                // The target's code and its pivot, for `blood/retouch_brush.blood`.
+                let (code, pivot) = match vibrancy {
+                    Vibrancy::Off => (0, 0.0),
+                    Vibrancy::Encoded => (1, 0.0),
+                    Vibrancy::Gray(m) => (2, m),
+                    Vibrancy::Lab(n) => (3, n),
+                    Vibrancy::Scaled(encoding) => {
+                        out.extend(line.iter().map(|p| {
+                            encoding.scaled([p[0], p[1], p[2]], |c| slider.vibrance_srgb(c))
+                        }));
+                        continue;
                     }
-                    Vibrancy::Encoded => slider.vibrance_srgb(rgb),
-                    Vibrancy::Scaled(encoding) => encoding.scaled(rgb, |c| slider.vibrance_srgb(c)),
-                    Vibrancy::Bound(bound) => bound.apply(rgb),
-                    Vibrancy::Gray(m) if kind == RetouchBrushKind::Desaturate => [m; 3],
-                    Vibrancy::Gray(m) => std::array::from_fn(|c| finish(m + 2.0 * (p[c] - m))),
-                    Vibrancy::Lab(n) if kind == RetouchBrushKind::Desaturate => [p[0], n, n],
-                    Vibrancy::Lab(n) => [
-                        p[0],
-                        finish(n + 2.0 * (p[1] - n)),
-                        finish(n + 2.0 * (p[2] - n)),
-                    ],
-                });
+                    Vibrancy::Bound(bound) => {
+                        out.extend(line.iter().map(|p| bound.apply([p[0], p[1], p[2]])));
+                        continue;
+                    }
+                };
+                out.resize((y + 1) * w, [0.0; 3]);
+                let op = std::slice::from_ref(&slider);
+                let row = &mut out[y * w..];
+                blood::retouch_sponge(&line, brush, code, op, pivot, extended, row);
             }
             Ok(out)
         }
     }
 }
 
+/// Row `y`'s `w` pixels into `line`, polling once per [`JobContext::every`] index of the rect.
+fn read_line(
+    line: &mut Vec<[f32; 4]>,
+    (w, y): (usize, usize),
+    read: &impl Fn(i64, i64) -> [f32; 4],
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    line.clear();
+    for x in 0..w {
+        job.every(y * w + x)?;
+        line.push(read(x as i64, y as i64));
+    }
+    Ok(())
+}
+
 /// `source` moved toward `target` by `amount` (stroke coverage × strength, in
 /// [0, 1]): `rgb + amount·(target − rgb)`. Alpha is `source`'s.
-pub(crate) fn mix(source: [f32; 4], target: [f32; 3], amount: f32) -> [f32; 4] {
-    [
-        source[0] + amount * (target[0] - source[0]),
-        source[1] + amount * (target[1] - source[1]),
-        source[2] + amount * (target[2] - source[2]),
-        source[3],
-    ]
+pub fn mix(source: [f32; 4], target: [f32; 3], amount: f32) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    blood::retouch_mix(&source, &target, amount, &mut out);
+    out
 }
 
 /// `layer` moved toward `target` by `amount` in [0, 1] as one premultiplied
@@ -361,18 +343,8 @@ pub(crate) fn mix(source: [f32; 4], target: [f32; 3], amount: f32) -> [f32; 4] {
 /// history_brush_layer` holds the master copy of this mix. Where `α` is 0
 /// the layer's colour is kept with alpha 0. `frozen` (a transparency lock)
 /// keeps `layer`'s alpha, and an alpha-0 `layer` pixel is returned as it is.
-pub(crate) fn mix_over(layer: [f32; 4], target: [f32; 4], amount: f32, frozen: bool) -> [f32; 4] {
-    if frozen && layer[3] == 0.0 {
-        return layer;
-    }
-    let t = amount;
-    let alpha = (1.0 - t) * layer[3] + t * target[3];
-    let mut out = layer;
-    if alpha > 0.0 {
-        for c in 0..3 {
-            out[c] = ((1.0 - t) * layer[c] * layer[3] + t * target[c] * target[3]) / alpha;
-        }
-    }
-    out[3] = if frozen { layer[3] } else { alpha };
+pub fn mix_over(layer: [f32; 4], target: [f32; 4], amount: f32, frozen: bool) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    blood::retouch_mix_over(&layer, &target, amount, frozen, &mut out);
     out
 }

@@ -1,0 +1,215 @@
+// The focus and saturation retouch brushes, ported from `core/src/retouch_brush.rs`, whose module doc
+// gives each target, Vibrance and Sample All Layers. The caller's `read` is a Rust closure, so the
+// walk over the rows is there and each row crosses whole: its pixels arrive as a line. So do the two
+// Sponge targets through the document's own profile (`adjust_vibrance`, `display_encoding`), which
+// are Rust.
+namespace doctored.retouch_brush
+
+/// The Sharpen brush's unsharp-mask amount at full strength: the detail
+/// `rgb − blur` added once (100%).
+const SHARPEN_BRUSH_AMOUNT: f32 = 1.0
+
+/// The Desaturate brush's code (`RetouchBrushKind` in the Rust module); 2 is Saturate.
+const DESATURATE: i32 = 3
+
+// How the Sponge's target treats Vibrance, by the Rust module's `Vibrancy`: the plain target, the
+// Vibrance stage through the sRGB curve, a Grayscale document's rule about its middle gray and a Lab
+// document's about its neutral code.
+const OFF: i32 = 0
+const ENCODED: i32 = 1
+const GRAY: i32 = 2
+const LAB: i32 = 3
+
+fn luma(p: [f32; 4]) -> f32 {
+    doctored.blend.LUMA_R * p[0] + doctored.blend.LUMA_G * p[1] + doctored.blend.LUMA_B * p[2]
+}
+
+/// `SampleRange::color` over a value computed in f32: the widening and the
+/// narrowing are exact, so 8 and 16 bits are the f32 clamp it replaced, bit for bit; an `extended`
+/// range keeps the value.
+fn finish(v: f32, extended: bool) -> f32 {
+    if extended { v } else { std.f64.clamp(v.to_f64(), 0.0, 1.0).to_f32() }
+}
+
+/// The first pass of the alpha-weighted Gaussian of the straight colour: one row of the strip from
+/// its `line`, which starts `half` pixels before the row and ends as far after it.
+fn blur_row(line: [[f32; 4]], taps: [f64], mut strip: [[f64; 4]]) {
+    for x in 0..strip.len() {
+        let acc: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        for j in 0..taps.len() {
+            let p = line[x + j]
+            let weight = taps[j] * p[3].to_f64()
+            for c in 0..3 { acc[c] += weight * p[c].to_f64() }
+            acc[3] += weight
+        }
+        strip[x] = acc
+    }
+}
+
+/// The second pass: row `y` from the whole `strip`, which starts `half` rows before the first;
+/// `line` is the row's own pixels, kept where the weight sum is 0.
+fn blur_columns(strip: [[f64; 4]], taps: [f64], y: u64, line: [[f32; 4]], mut out: [[f32; 3]]) {
+    let w = out.len()
+    for x in 0..w {
+        let acc: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        for j in 0..taps.len() {
+            let p = strip[(y + j) * w + x]
+            for c in 0..4 { acc[c] += taps[j] * p[c] }
+        }
+        out[x] = if acc[3] > 0.0 {
+            [
+                (acc[0] / acc[3]).to_f32(),
+                (acc[1] / acc[3]).to_f32(),
+                (acc[2] / acc[3]).to_f32(),
+            ]
+        } else {
+            [line[x][0], line[x][1], line[x][2]]
+        }
+    }
+}
+
+/// Sharpen's target over a row whose `target` holds the blur.
+fn sharpen(line: [[f32; 4]], extended: bool, mut target: [[f32; 3]]) {
+    for x in 0..target.len() {
+        let p = line[x]
+        for c in 0..3 {
+            let sharp = p[c] + SHARPEN_BRUSH_AMOUNT * (p[c] - target[x][c])
+            target[x][c] = finish(sharp, extended)
+        }
+    }
+}
+
+/// One pixel's Sponge target (module doc, Vibrance). `pivot` is the middle gray or the neutral code.
+fn sponge(
+    p: [f32; 4],
+    kind: i32,
+    vibrancy: i32,
+    slider: doctored.adjust_color.Vibrance,
+    pivot: f32,
+    extended: bool,
+) -> [f32; 3] needs { doctored.libm.Libm } {
+    let desaturate = kind == DESATURATE
+    if vibrancy == OFF {
+        let y = luma(p)
+        if desaturate { return [y, y, y] }
+        return [
+            finish(y + 2.0 * (p[0] - y), extended),
+            finish(y + 2.0 * (p[1] - y), extended),
+            finish(y + 2.0 * (p[2] - y), extended),
+        ]
+    }
+    if vibrancy == ENCODED { return slider.vibrance_srgb([p[0], p[1], p[2]]) }
+    if vibrancy == GRAY {
+        if desaturate { return [pivot, pivot, pivot] }
+        return [
+            finish(pivot + 2.0 * (p[0] - pivot), extended),
+            finish(pivot + 2.0 * (p[1] - pivot), extended),
+            finish(pivot + 2.0 * (p[2] - pivot), extended),
+        ]
+    }
+    assert vibrancy == LAB
+    if desaturate { return [p[0], pivot, pivot] }
+    [
+        p[0],
+        finish(pivot + 2.0 * (p[1] - pivot), extended),
+        finish(pivot + 2.0 * (p[2] - pivot), extended),
+    ]
+}
+
+/// `source` moved toward `target` by `amount` (stroke coverage × strength, in
+/// [0, 1]): `rgb + amount·(target − rgb)`. Alpha is `source`'s.
+fn mix(source: [f32; 4], target: [f32; 3], amount: f32) -> [f32; 4] {
+    [
+        source[0] + amount * (target[0] - source[0]),
+        source[1] + amount * (target[1] - source[1]),
+        source[2] + amount * (target[2] - source[2]),
+        source[3],
+    ]
+}
+
+/// `layer` moved toward `target` by `amount` in [0, 1] as one premultiplied
+/// mix of all four channels (Sample All Layers' write, module doc), in f32:
+/// `α = (1 − t)·α_l + t·α_t` and each colour `((1 − t)·c_l·α_l + t·c_t·α_t) /
+/// α`, so a transparent side contributes no colour. `doc_retouch_brush::
+/// history_brush_layer` holds the master copy of this mix. Where `α` is 0
+/// the layer's colour is kept with alpha 0. `frozen` (a transparency lock)
+/// keeps `layer`'s alpha, and an alpha-0 `layer` pixel is returned as it is.
+fn mix_over(layer_pixel: [f32; 4], target: [f32; 4], amount: f32, frozen: bool) -> [f32; 4] {
+    if frozen && layer_pixel[3] == 0.0 { return layer_pixel }
+    let t = amount
+    let alpha = (1.0 - t) * layer_pixel[3] + t * target[3]
+    let out = layer_pixel
+    if alpha > 0.0 {
+        for c in 0..3 {
+            out[c] = ((1.0 - t) * layer_pixel[c] * layer_pixel[3] + t * target[c] * target[3]) / alpha
+        }
+    }
+    out[3] = if frozen { layer_pixel[3] } else { alpha }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/retouch_brush.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_retouch_blur_row")
+pub fn export_blur_row(line: [[f32; 4]], taps: [f64], mut strip: [[f64; 4]]) -> i32 {
+    blur_row(line, taps, mut strip)
+    1
+}
+
+@export("drb_retouch_blur_columns")
+pub fn export_blur_columns(
+    strip: [[f64; 4]],
+    taps: [f64],
+    y: u64,
+    line: [[f32; 4]],
+    mut out: [[f32; 3]],
+) -> i32 {
+    blur_columns(strip, taps, y, line, mut out)
+    1
+}
+
+@export("drb_retouch_sharpen")
+pub fn export_sharpen(line: [[f32; 4]], extended: bool, mut target: [[f32; 3]]) -> i32 {
+    sharpen(line, extended, mut target)
+    1
+}
+
+/// `slider` is one Vibrance, read only by the `ENCODED` target.
+@export("drb_retouch_sponge")
+pub fn export_sponge(
+    line: [[f32; 4]],
+    kind: i32,
+    vibrancy: i32,
+    slider: [doctored.adjust_color.Vibrance],
+    pivot: f32,
+    extended: bool,
+    mut out: [[f32; 3]],
+) -> i32 needs { doctored.libm.Libm } {
+    for x in 0..out.len() {
+        out[x] = sponge(line[x], kind, vibrancy, slider[0], pivot, extended)
+    }
+    1
+}
+
+fn quad(p: [f32]) -> [f32; 4] { [p[0], p[1], p[2], p[3]] }
+
+@export("drb_retouch_mix")
+pub fn export_mix(source: [f32], target: [f32], amount: f32, mut out: [f32]) -> i32 {
+    let p = mix(quad(source), doctored.adjust_math.triple(target), amount)
+    for c in 0..4 { out[c] = p[c] }
+    1
+}
+
+@export("drb_retouch_mix_over")
+pub fn export_mix_over(
+    source: [f32],
+    target: [f32],
+    amount: f32,
+    frozen: bool,
+    mut out: [f32],
+) -> i32 {
+    let p = mix_over(quad(source), quad(target), amount, frozen)
+    for c in 0..4 { out[c] = p[c] }
+    1
+}

@@ -1,0 +1,197 @@
+// Brush dynamics' DUAL BRUSH, ported from `core/src/brush_dual.rs`, whose module doc gives the rule. The
+// request's JSON is read there; the coverage is `brush_coverage`'s.
+namespace doctored.brush_dual
+
+/// The most values one stamp's dabs hold: 16 dabs (`brush_dynamics`' `MAX_SCATTER_COUNT`).
+const MOST: u64 = 96
+
+/// The second tip: its size, its spacing and its scatter (module doc).
+@derive(Copy)
+struct DualBrush {
+    size: f64
+    spacing: f64
+    scatter: view doctored.brush_dynamics.Settings
+}
+
+/// Where a walk stopped: the anchor after its last stamp, the stamps laid and the values written.
+@derive(Copy)
+struct DualStep {
+    anchor: [f64; 2]
+    stamps: u64
+    written: u64
+}
+
+/// The walk's step: `max(1, size · spacing / 100)` (module doc).
+fn DualBrush.step(d: DualBrush) -> f64 { doctored.float.max64(d.size * d.spacing / 100.0, 1.0) }
+
+/// Feeds the path point `to` to a walk whose anchor is `anchor` (None: `to`
+/// is the path's first point) and whose next stamp is `index`, laying at
+/// most `max_stamps` stamps (module doc, THE PATH). Each stamp's dabs are
+/// written to `out`, four values a dab (x, y, size, 1.0). A walk cut short
+/// by `max_stamps` continues from the returned anchor with the same `to`
+/// and the index advanced by the stamps laid, and lays what one call would
+/// have. None when a point is not finite, or when the
+/// first point finds no room for its stamp.
+fn DualBrush.walk(
+    d: DualBrush,
+    index: u64,
+    anchor: Option<[f64; 2]>,
+    to: [f64; 2],
+    max_stamps: u64,
+    mut out: [f64],
+) -> Option<DualStep> needs { doctored.libm.Libm } {
+    if !to[0].is_finite() || !to[1].is_finite() { return .None }
+    let .Some(start) = anchor else {
+        if max_stamps == 0 { return .None }
+        let .Some(written) = d.lay(index, to, [0.0, 0.0], 0, mut out) else { return .None }
+        return .Some(DualStep { anchor: to, stamps: 1, written })
+    }
+    let at = start
+    if !at[0].is_finite() || !at[1].is_finite() { return .None }
+    let step = d.step()
+    let written: u64 = 0
+    let stamps: u64 = 0
+    while stamps < max_stamps {
+        let dx = to[0] - at[0]
+        let dy = to[1] - at[1]
+        let distance = doctored.libm.Libm.hypot(dx, dy)
+        if distance < step { break }
+        at = [at[0] + dx / distance * step, at[1] + dy / distance * step]
+        // The index is a stream coordinate, never a count, so it wraps.
+        let .Some(laid) = d.lay(index.wrapping_add(stamps), at, [dx, dy], written, mut out) else {
+            return .None
+        }
+        written += laid
+        stamps += 1
+    }
+    .Some(DualStep { anchor: at, stamps, written })
+}
+
+/// Second stamp `index` at `at` with the direction `direction` (zero for
+/// none), its dabs' first four values written to `out` from `from` (module doc, THE
+/// STREAM); how many values that is: with no size, opacity or shape response a dab's diameter is
+/// `size` and its deposit 1.
+fn DualBrush.lay(
+    d: DualBrush,
+    index: u64,
+    at: [f64; 2],
+    direction: [f64; 2],
+    from: u64,
+    mut out: [f64],
+) -> Option<u64> needs { doctored.libm.Libm } {
+    let nan = std.f64.NAN
+    let sample: [f64; 11] = [
+        at[0],
+        at[1],
+        d.size,
+        nan,
+        nan,
+        nan,
+        direction[0],
+        direction[1],
+        nan,
+        0.0,
+        0.0,
+    ]
+    let dabs = Vec.filled<f64>(MOST, 0.0)
+    let scatter = doctored.brush_dynamics.curveless(d.scatter)
+    let .Some(n) = scatter.dabs(index, sample, mut dabs) else { return .None }
+    for k in 0..n {
+        for i in 0..4 { out[from + 4 * k + i] = dabs[k * doctored.brush_dynamics.DAB_LEN + i] }
+    }
+    .Some(4 * n)
+}
+
+/// `first.quantize(F1 · F2)` per canvas pixel, 0 outside either footprint
+/// (module doc, THE COVERAGE): each field with its footprint `[x0, y0, x1,
+/// y1)`. The coloured stroke
+/// (`brush_colour`) quantizes its dual coverage here too.
+fn product(
+    first: doctored.brush_coverage.BrushRequest,
+    width: u32,
+    height: u32,
+    f1: [f64],
+    a: [u64; 4],
+    f2: [f64],
+    b: [u64; 4],
+    job: doctored.job.JobContext,
+    mut output: [u16],
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let aw = a[2] - a[0]
+    let bw = b[2] - b[0]
+    let i: u64 = 0
+    for y in 0..height.to_u64() {
+        for x in 0..width.to_u64() {
+            job.every(i)?
+            let value = if within(a, x, y) && within(b, x, y) {
+                f1[(y - a[1]) * aw + (x - a[0])] * f2[(y - b[1]) * bw + (x - b[0])]
+            } else {
+                0.0
+            }
+            output[i] = first.quantize(value)
+            i += 1
+        }
+    }
+    job.check()?
+}
+
+fn within(b: [u64; 4], x: u64, y: u64) -> bool { x >= b[0] && x < b[2] && y >= b[1] && y < b[3] }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/brush_dual.rs`. A trap answers 0.
+
+/// `anchor` is empty for the path's first point. Answers 1; `found` says whether the outputs were
+/// written, `end` the anchor after the walk and `written` the values in `out`.
+@export("drb_dual_walk")
+pub fn export_walk(
+    size: f64,
+    spacing: f64,
+    scatter: [doctored.brush_dynamics.Settings],
+    index: u64,
+    anchor: [f64],
+    to: [f64],
+    max_stamps: u64,
+    mut out: [f64],
+    mut end: [f64],
+    mut stamps: u64,
+    mut written: u64,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let d = DualBrush { size, spacing, scatter: scatter[0] }
+    let from: Option<[f64; 2]> = if anchor.is_empty() {
+        .None
+    } else {
+        .Some([anchor[0], anchor[1]])
+    }
+    let walked = d.walk(index, from, [to[0], to[1]], max_stamps, mut out)
+    found = walked.is_some()
+    if walked is .Some(step) {
+        end[0] = step.anchor[0]
+        end[1] = step.anchor[1]
+        stamps = step.stamps
+        written = step.written
+    }
+    1
+}
+
+/// Answers 1, or 2 when cancelled.
+@export("drb_dual_product")
+pub fn export_product(
+    first: [doctored.brush_coverage.BrushRequest],
+    w: u32,
+    h: u32,
+    f1: [f64],
+    a: [u64],
+    f2: [f64],
+    b: [u64],
+    job: u64,
+    mut output: [u16],
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    let one = doctored.brush_coverage.box_of(a)
+    let two = doctored.brush_coverage.box_of(b)
+    product(first[0], w, h, f1, one, f2, two, control, mut output) catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}

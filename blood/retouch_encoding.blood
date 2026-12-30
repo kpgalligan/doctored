@@ -1,0 +1,94 @@
+// The working encoding W of a 32-bit float retouch, ported from `core/src/retouch_encoding.rs`, whose
+// module doc gives the curve and why.
+namespace doctored.retouch_encoding
+
+/// The logarithm's slope above white: the sRGB OETF's own derivative at 1
+/// (`1.055 · (1 / 2.4)`), which is what makes the join C1.
+const SHOULDER: f64 = 1.055 / 2.4
+
+/// The largest stored magnitude (`core/src/float_document.rs`'s `FLOAT_RANGE_MAX`).
+const FLOAT_RANGE_MAX: f64 = 65504.0
+
+/// `S`: the code of one unit of `f`, so that `f(FLOAT_RANGE_MAX)` is 65535. A loop over
+/// samples takes it once.
+fn scale() -> f64 needs { doctored.libm.Libm } {
+    65535.0 / (1.0 + SHOULDER * doctored.libm.Libm.log(FLOAT_RANGE_MAX))
+}
+
+/// One linear sample as its W code (module doc), `s` being `scale()`. Odd in `linear`; a sample
+/// inside the stored range lands inside ±65535.
+fn encode(linear: f32, s: f64) -> f32 needs { doctored.libm.Libm } {
+    let u = linear.abs().to_f64()
+    let f = if u <= 1.0 {
+        doctored.adjust_math.linear_to_srgb(u.to_f32()).to_f64()
+    } else {
+        1.0 + SHOULDER * doctored.libm.Libm.log(u)
+    }
+    std.f64.copysign(s * f, linear.to_f64()).to_f32()
+}
+
+/// One W code as its linear sample, the inverse of `encode`, answered
+/// inside `±FLOAT_RANGE_MAX` whatever the code.
+fn decode(code: f32, s: f64) -> f32 needs { doctored.libm.Libm } {
+    let f = code.abs().to_f64() / s
+    let u = if f <= 1.0 {
+        doctored.adjust_math.srgb_to_linear(f.to_f32()).to_f64()
+    } else {
+        doctored.libm.Libm.exp((f - 1.0) / SHOULDER)
+    }
+    std.f64.copysign(doctored.float.min64(u, FLOAT_RANGE_MAX), code.to_f64()).to_f32()
+}
+
+/// `linear` with every RGB sample encoded and alpha kept, into `work`: the plane a float
+/// heal or fill hands its kernel.
+fn encode_plane(linear: [[f32; 4]], mut work: [[f32; 4]]) needs { doctored.libm.Libm }
+    requires work.len() == linear.len()
+{
+    let s = scale()
+    for i in 0..linear.len() {
+        let p = linear[i]
+        work[i] = [encode(p[0], s), encode(p[1], s), encode(p[2], s), p[3]]
+    }
+}
+
+/// The write: each RGB sample of `linear` whose code in `work` differs
+/// bitwise from its own encoding becomes `decode` of that code. A sample the
+/// kernel left alone is not decoded, so it keeps its bits; alpha is never
+/// written (the kernels keep it).
+fn decode_changed(work: [[f32; 4]], mut linear: [[f32; 4]]) needs { doctored.libm.Libm } {
+    let s = scale()
+    for i in 0..std.num.min(work.len(), linear.len()) {
+        for c in 0..3 {
+            if encode(linear[i][c], s).to_bits() != work[i][c].to_bits() {
+                linear[i][c] = decode(work[i][c], s)
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/retouch_encoding.rs`. Each answers 1; a trap answers 0.
+
+/// `encode`, or `decode` when `back` is set.
+@export("drb_retouch_code")
+pub fn export_code(v: f32, back: bool, mut out: f32) -> i32 needs { doctored.libm.Libm } {
+    let s = scale()
+    out = if back { decode(v, s) } else { encode(v, s) }
+    1
+}
+
+@export("drb_retouch_encode_plane")
+pub fn export_encode_plane(linear: [[f32; 4]], mut work: [[f32; 4]]) -> i32
+    needs { doctored.libm.Libm }
+{
+    encode_plane(linear, mut work)
+    1
+}
+
+@export("drb_retouch_decode_changed")
+pub fn export_decode_changed(work: [[f32; 4]], mut linear: [[f32; 4]]) -> i32
+    needs { doctored.libm.Libm }
+{
+    decode_changed(work, mut linear)
+    1
+}

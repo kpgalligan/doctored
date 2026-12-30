@@ -52,8 +52,10 @@
 //! works in the 0…255 code space: the points go in scaled by 255 and the value
 //! comes back divided by it (the scaling is exact up to rounding: a natural
 //! cubic through scaled points is the scaled cubic).
+//!
+//! The resolving is Blood's (`blood/brush_dynamics.blood`); the request is read and checked here.
 use crate::adjust_curves::Spline;
-use crate::rng::SplitMix64;
+use crate::blood;
 use serde::Deserialize;
 
 /// A request's byte bound, checked before parsing.
@@ -75,6 +77,7 @@ const MIN_ROUNDNESS: f64 = 0.01;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[repr(u32)]
 enum Control {
     Off,
     Pressure,
@@ -83,6 +86,7 @@ enum Control {
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[repr(u32)]
 enum AngleControl {
     Off,
     Rotation,
@@ -180,6 +184,8 @@ fn full() -> f64 {
 
 /// The tip shape's request: the tip's own angle and roundness, the angle's
 /// control and jitter, and the roundness response (its curve always absent).
+#[derive(Clone, Copy)]
+#[repr(C)]
 struct Shape {
     angle: f64,
     roundness: f64,
@@ -216,7 +222,7 @@ impl Shape {
         if !unit(angle.jitter) {
             return Err("brush dynamics angle jitter must be a number from 0 to 1".into());
         }
-        let response = Response::parse(
+        let (response, _) = Response::parse(
             roundness.map(|r| ResponseText {
                 control: r.control,
                 curve: None,
@@ -233,44 +239,13 @@ impl Shape {
             response,
         })
     }
-
-    /// One dab's `(angle_degrees, roundness)` (module doc, THE TIP SHAPE).
-    fn resolve(&self, sample: &[f64; SAMPLE_LEN], u5: f64, u6: f64) -> (f64, f64) {
-        let [_, _, _, pressure, tilt_x, tilt_y, _, _, rotation, heading_x, heading_y] = *sample;
-        let a = match self.angle_control {
-            AngleControl::Off => 0.,
-            AngleControl::Rotation => rotation,
-            AngleControl::Tilt => direction_degrees(tilt_y, tilt_x),
-            AngleControl::Direction => direction_degrees(-heading_y, heading_x),
-        };
-        let a = if a.is_finite() { a } else { 0. };
-        let angle = wrap(self.angle + a + 180. * self.angle_jitter * (2. * u5 - 1.));
-        let f = self.response.factor(pressure, (tilt_x, tilt_y));
-        let roundness =
-            (self.roundness * f * (1. - self.response.jitter * u6)).clamp(MIN_ROUNDNESS, 1.);
-        (angle, roundness)
-    }
 }
 
-/// `atan2(y, x)` in degrees, 0 for a zero or non-finite vector.
-fn direction_degrees(y: f64, x: f64) -> f64 {
-    let length = x.hypot(y);
-    if length.is_finite() && length > 0. {
-        y.atan2(x).to_degrees()
-    } else {
-        0.
-    }
-}
-
-/// An angle in degrees wrapped into (−180, 180].
-fn wrap(degrees: f64) -> f64 {
-    180. - (180. - degrees).rem_euclid(360.)
-}
-
-/// One response: the parsed `size` or `opacity` section.
+/// One response: the parsed `size`, `opacity` or `roundness` section. Its curve stands apart.
+#[derive(Clone, Copy)]
+#[repr(C)]
 struct Response {
     control: Control,
-    curve: Option<Spline>,
     minimum: f64,
     jitter: f64,
 }
@@ -278,14 +253,13 @@ struct Response {
 impl Response {
     const NONE: Response = Response {
         control: Control::Off,
-        curve: None,
         minimum: 0.,
         jitter: 0.,
     };
 
-    fn parse(text: Option<ResponseText>, name: &str) -> Result<Self, String> {
+    fn parse(text: Option<ResponseText>, name: &str) -> Result<(Self, Option<Spline>), String> {
         let Some(text) = text else {
-            return Ok(Self::NONE);
+            return Ok((Self::NONE, None));
         };
         if !unit(text.minimum) || !unit(text.jitter) {
             return Err(format!(
@@ -296,31 +270,12 @@ impl Response {
             None => None,
             Some(points) => Some(curve(&points, name)?),
         };
-        Ok(Response {
+        let response = Response {
             control: text.control,
-            curve,
             minimum: text.minimum,
             jitter: text.jitter,
-        })
-    }
-
-    /// The response's factor for a stamp's pressure and tilt (module doc).
-    fn factor(&self, pressure: f64, tilt: (f64, f64)) -> f64 {
-        let v = match self.control {
-            Control::Off => return 1.,
-            Control::Pressure => pressure,
-            Control::Tilt => tilt.0.hypot(tilt.1),
         };
-        // Checked before the clamp, which would turn a NaN into an end value.
-        if !v.is_finite() {
-            return 1.;
-        }
-        let v = v.clamp(0., 1.);
-        let c = match &self.curve {
-            None => v,
-            Some(spline) => (spline.value(v * 255.) / 255.).clamp(0., 1.),
-        };
-        self.minimum + (1. - self.minimum) * c
+        Ok((response, curve))
     }
 }
 
@@ -349,13 +304,22 @@ fn unit(v: f64) -> bool {
     v.is_finite() && (0. ..=1.).contains(&v)
 }
 
-/// A parsed dynamics request (module doc), immutable once made.
+/// A parsed dynamics request (module doc), immutable once made: its numbers and the size's and
+/// opacity's curves.
 pub struct Dynamics {
+    settings: Settings,
+    size_curve: Option<Spline>,
+    opacity_curve: Option<Spline>,
+}
+
+/// [`Dynamics`]' numbers, in the layout Blood shares.
+#[repr(C)]
+pub struct Settings {
     seed: u64,
     size: Response,
     opacity: Response,
     amount: f64,
-    both_axes: bool,
+    both_axes: u32,
     count: u32,
     count_jitter: f64,
     shape: Shape,
@@ -374,8 +338,8 @@ impl Dynamics {
         if request.version != 1 {
             return Err("brush dynamics requires version 1".into());
         }
-        let size = Response::parse(request.size, "size")?;
-        let opacity = Response::parse(request.opacity, "opacity")?;
+        let (size, size_curve) = Response::parse(request.size, "size")?;
+        let (opacity, opacity_curve) = Response::parse(request.opacity, "opacity")?;
         let scatter = request.scatter.unwrap_or(ScatterText {
             amount: 0.,
             both_axes: false,
@@ -391,10 +355,14 @@ impl Dynamics {
         )?;
         let shape = Shape::parse(request.tip, request.angle, request.roundness)?;
         Ok(Dynamics {
-            size,
-            opacity,
-            shape,
-            ..scattered
+            settings: Settings {
+                size,
+                opacity,
+                shape,
+                ..scattered.settings
+            },
+            size_curve,
+            opacity_curve,
         })
     }
 
@@ -426,14 +394,18 @@ impl Dynamics {
             return Err("brush dynamics scatter count_jitter must be a number from 0 to 1".into());
         }
         Ok(Dynamics {
-            seed,
-            size: Response::NONE,
-            opacity: Response::NONE,
-            amount,
-            both_axes,
-            count,
-            count_jitter,
-            shape: Shape::parse(None, None, None)?,
+            settings: Settings {
+                seed,
+                size: Response::NONE,
+                opacity: Response::NONE,
+                amount,
+                both_axes: both_axes.into(),
+                count,
+                count_jitter,
+                shape: Shape::parse(None, None, None)?,
+            },
+            size_curve: None,
+            opacity_curve: None,
         })
     }
 
@@ -441,16 +413,33 @@ impl Dynamics {
     /// doc). NaN pressure or tilt is a stamp without that sample. None when
     /// `size` is not a finite number at least 0.
     pub fn nominal(&self, size: f64, pressure: f64, tilt: (f64, f64)) -> Option<(f64, f64)> {
-        if !size.is_finite() || size < 0. {
-            return None;
-        }
-        let diameter = (size * self.size.factor(pressure, tilt)).max(1.);
-        Some((diameter, self.opacity.factor(pressure, tilt)))
+        let (mut out, mut found) = ([0.0; 2], false);
+        let (size_points, size_m) = knots(&self.size_curve);
+        let (opacity_points, opacity_m) = knots(&self.opacity_curve);
+        blood::dynamics_nominal(
+            self.settings(),
+            size_points,
+            size_m,
+            opacity_points,
+            opacity_m,
+            size,
+            pressure,
+            tilt.0,
+            tilt.1,
+            &mut out,
+            &mut found,
+        );
+        found.then_some(out.into())
+    }
+
+    /// The numbers as a Blood kernel takes them.
+    pub(crate) fn settings(&self) -> &[Settings] {
+        std::slice::from_ref(&self.settings)
     }
 
     /// The most dabs [`Self::dabs`] can return for one stamp.
     pub fn max_dabs(&self) -> usize {
-        self.count as usize
+        self.settings.count as usize
     }
 
     /// Stamp `index` resolved into its dabs (module doc), [`DAB_LEN`] values
@@ -466,49 +455,31 @@ impl Dynamics {
         sample: &[f64; SAMPLE_LEN],
         out: &mut Vec<f64>,
     ) -> Option<usize> {
-        let [x, y, size, pressure, tilt_x, tilt_y, dir_x, dir_y, ..] = *sample;
-        if !x.is_finite() || !y.is_finite() {
+        let mut dabs = [0.0; DAB_LEN * MAX_SCATTER_COUNT as usize];
+        let (mut laid, mut found) = (0, false);
+        let (size_points, size_m) = knots(&self.size_curve);
+        let (opacity_points, opacity_m) = knots(&self.opacity_curve);
+        blood::dynamics_dabs(
+            self.settings(),
+            size_points,
+            size_m,
+            opacity_points,
+            opacity_m,
+            index,
+            sample,
+            &mut dabs,
+            &mut laid,
+            &mut found,
+        );
+        if !found {
             return None;
         }
-        let (d0, o0) = self.nominal(size, pressure, (tilt_x, tilt_y))?;
-        let n = if self.count_jitter > 0. {
-            let u = SplitMix64::at(self.seed, index, 0, 1).next_unit_f64();
-            ((f64::from(self.count) * (1. - self.count_jitter * u)).round() as u32).max(1)
-        } else {
-            self.count
-        };
-        let length = dir_x.hypot(dir_y);
-        let direction =
-            (length.is_finite() && length > 0.).then(|| (dir_x / length, dir_y / length));
-        for k in 0..n {
-            let mut rng = SplitMix64::at(self.seed, index, u64::from(k), 2);
-            // Slice 1's four draws keep their order; the tip shape takes the next two.
-            let u: [f64; 6] = std::array::from_fn(|_| rng.next_unit_f64());
-            let diameter = (d0 * (1. - self.size.jitter * u[0])).max(1.);
-            let deposit = o0 * (1. - self.opacity.jitter * u[1]);
-            let (mut px, mut py) = (x, y);
-            if self.amount > 0. {
-                let across = self.amount * d0 * (2. * u[2] - 1.);
-                match direction {
-                    Some((dx, dy)) => {
-                        px += -dy * across;
-                        py += dx * across;
-                        if self.both_axes {
-                            let along = self.amount * d0 * (2. * u[3] - 1.);
-                            px += dx * along;
-                            py += dy * along;
-                        }
-                    }
-                    None => {
-                        let (sin, cos) = (std::f64::consts::TAU * u[3]).sin_cos();
-                        px += cos * across;
-                        py += sin * across;
-                    }
-                }
-            }
-            let (angle, roundness) = self.shape.resolve(sample, u[4], u[5]);
-            out.extend_from_slice(&[px, py, diameter, deposit, angle, roundness]);
-        }
-        Some(n as usize)
+        out.extend_from_slice(&dabs[..DAB_LEN * laid]);
+        Some(laid)
     }
+}
+
+/// A curve's points and their second derivatives, both empty for none.
+fn knots(curve: &Option<Spline>) -> (&[[f64; 2]], &[f64]) {
+    curve.as_ref().map_or((&[], &[]), |s| (&s.points, &s.m))
 }

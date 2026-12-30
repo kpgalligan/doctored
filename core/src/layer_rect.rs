@@ -23,6 +23,7 @@
 
 use image::RgbaImage;
 
+use crate::blood;
 use crate::doc::Layer;
 use crate::job_control::JobContext;
 use crate::layer_raster::LayerRaster;
@@ -38,25 +39,15 @@ pub(crate) fn canvas_clip(canvas: (u32, u32), layer: &Layer) -> Option<(u32, u32
 /// The canvas intersection of a `dimensions` plane standing at canvas
 /// `offset`, in plane space (the ONE implementation of [`canvas_clip`], so
 /// the typed writers share it). `None` when the plane misses the canvas.
-pub(crate) fn plane_clip(
+pub fn plane_clip(
     canvas: (u32, u32),
     (lw, lh): (u32, u32),
     offset: (i32, i32),
 ) -> Option<(u32, u32, u32, u32)> {
-    let (off_x, off_y) = (i64::from(offset.0), i64::from(offset.1));
-    let lx0 = (-off_x).max(0);
-    let ly0 = (-off_y).max(0);
-    let lx1 = (i64::from(canvas.0) - off_x).min(i64::from(lw));
-    let ly1 = (i64::from(canvas.1) - off_y).min(i64::from(lh));
-    if lx0 >= lx1 || ly0 >= ly1 {
-        return None;
-    }
-    Some((
-        lx0 as u32,
-        ly0 as u32,
-        (lx1 - lx0) as u32,
-        (ly1 - ly0) as u32,
-    ))
+    let (mut rect, mut found) = ([0; 4], false);
+    let sizes = [canvas.0, canvas.1, lw, lh];
+    blood::plane_clip(&sizes, &[offset.0, offset.1], &mut rect, &mut found);
+    found.then_some(rect.into())
 }
 
 /// The canvas rect `(x0, y0, x1, y1)` (exclusive ends) intersected with
@@ -103,55 +94,43 @@ pub(crate) fn coverage_rect(
     canvas: (u32, u32),
     layer: &Layer,
 ) -> Option<(u32, u32, u32, u32)> {
-    coverage_bounds(mask, canvas, layer.pixels.dimensions(), layer.offset)
+    coverage_rect8(mask, canvas, layer.pixels.dimensions(), layer.offset)
 }
 
-/// The u16 twin of [`coverage_rect`] over a `dimensions` plane at `offset`:
+/// [`coverage_rect`] over a `dimensions` plane at `offset` (one row scan,
+/// `blood/layer_rect.blood`).
+pub fn coverage_rect8(
+    mask: &[u8],
+    canvas: (u32, u32),
+    dimensions: (u32, u32),
+    offset: (i32, i32),
+) -> Option<(u32, u32, u32, u32)> {
+    let (mut rect, mut found) = ([0; 4], false);
+    let sizes = [canvas.0, canvas.1, dimensions.0, dimensions.1];
+    blood::coverage_bounds8(mask, &sizes, &[offset.0, offset.1], &mut rect, &mut found);
+    found.then_some(rect.into())
+}
+
+/// The u16 twin of [`coverage_rect8`], over a `dimensions` plane at `offset`:
 /// the bounding box, in plane space, of the canvas-frame samples above 0
 /// inside [`plane_clip`]. With `dimensions = canvas, offset = (0, 0)` the
 /// answer is canvas-space.
-pub(crate) fn coverage_rect16(
+pub fn coverage_rect16(
     coverage: &[u16],
     canvas: (u32, u32),
     dimensions: (u32, u32),
     offset: (i32, i32),
 ) -> Option<(u32, u32, u32, u32)> {
-    coverage_bounds(coverage, canvas, dimensions, offset)
-}
-
-/// The ONE row scan behind [`coverage_rect`] and [`coverage_rect16`]: the
-/// first and last sample above zero of each clipped canvas row.
-fn coverage_bounds<T: Copy + Default + PartialOrd>(
-    mask: &[T],
-    canvas: (u32, u32),
-    dimensions: (u32, u32),
-    offset: (i32, i32),
-) -> Option<(u32, u32, u32, u32)> {
-    let (x, y, w, h) = plane_clip(canvas, dimensions, offset)?;
-    let (off_x, off_y) = (i64::from(offset.0), i64::from(offset.1));
-    let cx0 = (i64::from(x) + off_x) as usize;
-    let cx1 = cx0 + w as usize;
-    let zero = T::default();
-    let mut bounds: Option<(usize, usize, u32, u32)> = None;
-    for ly in y..y + h {
-        let at = (i64::from(ly) + off_y) as usize * canvas.0 as usize;
-        let row = &mask[at + cx0..at + cx1];
-        let Some(first) = row.iter().position(|c| *c > zero) else {
-            continue;
-        };
-        let last = row.iter().rposition(|c| *c > zero).unwrap_or(first);
-        bounds = Some(match bounds {
-            None => (first, last, ly, ly),
-            Some((a, b, top, _)) => (a.min(first), b.max(last), top, ly),
-        });
-    }
-    let (first, last, top, bottom) = bounds?;
-    Some((
-        x + first as u32,
-        top,
-        (last - first + 1) as u32,
-        bottom - top + 1,
-    ))
+    let (mut rect, mut found) = ([0; 4], false);
+    let sizes = [canvas.0, canvas.1, dimensions.0, dimensions.1];
+    blood::coverage_bounds16(
+        coverage,
+        &sizes,
+        &[offset.0, offset.1],
+        &mut rect,
+        &mut found,
+    );
+    found.then_some(rect.into())
 }
 
 /// The bounding box of the row-major `w × h` plane samples `set(i)` answers
