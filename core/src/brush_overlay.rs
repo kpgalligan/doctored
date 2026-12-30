@@ -6,26 +6,18 @@
 //! coverage rather than a CoreGraphics rasterization, and the per-pixel work
 //! stays out of Swift.
 //!
-//! THE RULE, per pixel, each step rounded half up once:
-//! `a = round(coverage · 255 / 65535)` (the u16 code to its byte, exact at 0
-//! and 65535), then with a selection byte `s`, `a = round(a · s / 255)`, then
-//! each colour byte `c = round(ink · a / 255)` (premultiplication, so `c ≤ a`).
-//! A selection multiplies rather than clips, which is the selection's own
-//! coverage meaning: an anti-aliased marquee edge passes that fraction of the
-//! stroke. Integer arithmetic throughout: `(x + h) / d` with `h = (d − 1) / 2`
-//! is round-half-up of `x / d` for an odd `d` (255 and 65535 are odd, so no
-//! integer `x` lands exactly on a half).
+//! The rule and its arithmetic are Blood's (`blood/brush_overlay.blood`); this module lays the
+//! inks out as the flat bytes it reads.
 
-/// `round(x / d)`, half up, for an odd divisor `d` (module doc).
-fn rounded(x: u32, d: u32) -> u32 {
-    (x + (d - 1) / 2) / d
-}
+/// Samples whose inks are laid out at once by [`overlay_rgba8_inked`].
+const INK_RUN: usize = 4096;
 
 /// Writes the premultiplied RGBA8 overlay of `coverage` in `ink` into `out`
 /// (`4 · coverage.len()` bytes), multiplied by `selection` when given (one byte
 /// per coverage sample). The caller has checked every length.
 pub fn overlay_rgba8(coverage: &[u16], ink: [u8; 3], selection: Option<&[u8]>, out: &mut [u8]) {
-    overlay_rgba8_inked(coverage, |_| ink, selection, out);
+    let [r, g, b] = ink;
+    crate::blood::brush_overlay(coverage, &[r, g, b, 0], selection.unwrap_or(&[]), out);
 }
 
 /// [`overlay_rgba8`] with each pixel's straight ink `ink(i)` (the coloured
@@ -37,14 +29,18 @@ pub fn overlay_rgba8_inked(
     selection: Option<&[u8]>,
     out: &mut [u8],
 ) {
-    for (i, (&sample, pixel)) in coverage.iter().zip(out.as_chunks_mut::<4>().0).enumerate() {
-        let mut alpha = rounded(u32::from(sample) * 255, 65_535);
-        if let Some(selection) = selection {
-            alpha = rounded(alpha * u32::from(selection[i]), 255);
+    let mut inks = vec![[0u8; 4]; INK_RUN.min(coverage.len())];
+    let runs = coverage.chunks(INK_RUN).zip(out.chunks_mut(4 * INK_RUN));
+    for (run, (samples, pixels)) in runs.enumerate() {
+        let start = run * INK_RUN;
+        let inks = &mut inks[..samples.len()];
+        for (offset, slot) in inks.iter_mut().enumerate() {
+            let [r, g, b] = ink(start + offset);
+            *slot = [r, g, b, 0];
         }
-        for (channel, &value) in pixel.iter_mut().zip(ink(i).iter()) {
-            *channel = rounded(u32::from(value) * alpha, 255) as u8;
-        }
-        pixel[3] = alpha as u8;
+        let selected = selection.map_or(&[][..], |selection| {
+            &selection[start..start + samples.len()]
+        });
+        crate::blood::brush_overlay(samples, inks.as_flattened(), selected, pixels);
     }
 }

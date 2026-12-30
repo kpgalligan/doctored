@@ -1,0 +1,30 @@
+namespace doctored.brush_overlay
+
+fn overlay(coverage: [u16], inks: [u8], selection: [u8]) -> Vec<u8> {
+    let out = Vec.filled<u8>(coverage.len() * 4, 7)
+    write(coverage, inks, selection, mut out)
+    out
+}
+
+test "full coverage is the ink and none is clear" {
+    let out = overlay([65535, 0], [10, 20, 30, 0], [])
+    assert out.view_of() == [10, 20, 30, 255, 0, 0, 0, 0]
+}
+
+test "a selection multiplies" {
+    let out = overlay([65535, 65535], [255, 255, 255, 0], [128, 0])
+    assert out.view_of() == [128, 128, 128, 128, 0, 0, 0, 0]
+}
+
+test "each sample takes its own ink" {
+    let out = overlay([65535, 65535], [1, 2, 3, 0, 4, 5, 6, 0], [])
+    assert out.view_of() == [1, 2, 3, 255, 4, 5, 6, 255]
+}
+
+test "a colour never exceeds its alpha" (seed: u64, mut random: std.Tape) {
+    let sample = random.pick(65536).to_u16()
+    let ink = random.pick(256).to_u8()
+    let selected = random.pick(256).to_u8()
+    let out = overlay([sample], [ink, ink, ink, 9], [selected])
+    assert out[0] <= out[3]
+}

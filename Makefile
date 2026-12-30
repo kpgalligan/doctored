@@ -3,13 +3,21 @@ BUILD_DIR := build
 APP_PATH := $(BUILD_DIR)/Build/Products/Release/$(APP).app
 DIST_PATH := $(BUILD_DIR)/Build/Products/Distribution/$(APP).app
 
-.PHONY: all app app-debug rust test t test-serial gate cancel-bench lint typecheck project run clean \
+.PHONY: all app app-debug rust blood-test test t test-serial gate cancel-bench lint typecheck project run clean \
 	agent agent-test mcp-test dist release-check
 
 all: app
 
 rust:
 	cd core && cargo build --release
+
+# The Blood half of the core (blood/, which core/build.rs builds and links) on its own.
+BLOOD ?= $(shell test -x $(HOME)/.blood/bin/blood && echo $(HOME)/.blood/bin/blood || echo blood)
+blood-test:
+	cd blood && $(BLOOD) check
+	cd blood && $(BLOOD) lint
+	cd blood && $(BLOOD) test --engine vm
+	cd blood && $(BLOOD) test --release
 
 # The whole suite: the standalone test executables four at a time with the
 # serial suite beside them, the other suites one at a time, then the solo list.

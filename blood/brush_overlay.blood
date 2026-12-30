@@ -1,0 +1,135 @@
+// Native brush coverage as the byte path's paint overlay: the canvas u16 coverage
+// `brush_coverage::rasterize` produces, straight RGB8 ink and an optional canvas u8 selection
+// become the premultiplied RGBA8 overlay `dr_doc_painting_layer` and its siblings take.
+//
+// THE RULE, per pixel, each step rounded half up once: `a = round(coverage * 255 / 65535)` (the
+// u16 code to its byte, exact at 0 and 65535), then with a selection byte `s`,
+// `a = round(a * s / 255)`, then each colour byte `c = round(ink * a / 255)` (premultiplication,
+// so `c <= a`). A selection multiplies rather than clips, which is the selection's own coverage
+// meaning: an anti-aliased marquee edge passes that fraction of the stroke. Integer arithmetic
+// throughout: `(x + h) / d` with `h = (d - 1) / 2` is round-half-up of `x / d` for an odd `d`
+// (255 and 65535 are odd, so no integer `x` lands exactly on a half).
+//
+// WHY LANES: the per-byte loop, with its bounds and overflow checks, takes 4.8 times as long as
+// the Rust kernel this replaced. Three things bring it level: four samples at a time through
+// `std.simd`, lengths checked once by `requires`, and each group read through its own slice, so
+// one bounds check covers it. Inks are 4 bytes apart for the same reason: four load at once.
+namespace doctored.brush_overlay
+
+@inline
+fn splat(x: u32) -> simd<u32, 4> { std.simd.u32x4.splat(x) }
+
+/// `round(x / 65535)` for `x = 255 * code`: `v / 65535 = (v + (v >> 16) + 1) >> 16` for every
+/// `v < 65535 * 65536`.
+@inline
+@overflow(wrap)
+fn over_65535(x: simd<u32, 4>) -> simd<u32, 4> {
+    let v = x + splat(32767)
+    (v + (v >> splat(16)) + splat(1)) >> splat(16)
+}
+
+/// `round(x / 255)` for `x <= 255 * 255`: `v / 255 = (v + (v >> 8) + 1) >> 8` for every
+/// `v < 65535`.
+@inline
+@overflow(wrap)
+fn over_255(x: simd<u32, 4>) -> simd<u32, 4> {
+    let v = x + splat(127)
+    (v + (v >> splat(8)) + splat(1)) >> splat(8)
+}
+
+/// Four premultiplied pixels from their alpha bytes and straight inks.
+@inline
+@overflow(wrap)
+fn premultiplied(a: simd<u32, 4>, inks: simd<u32, 4>) -> simd<u32, 4> {
+    let byte = splat(255)
+    let r = over_255((inks & byte) * a)
+    let g = over_255(((inks >> splat(8)) & byte) * a)
+    let b = over_255(((inks >> splat(16)) & byte) * a)
+    r | (g << splat(8)) | (b << splat(16)) | (a << splat(24))
+}
+
+/// Four coverage codes from `i` as alpha bytes, multiplied by their selection bytes unless
+/// `whole`.
+@inline(always)
+@overflow(wrap)
+fn alphas(coverage: [u16], selection: [u8], whole: bool, i: u64) -> simd<u32, 4> {
+    let c = coverage[i..i + 4]
+    let codes = std.simd.u32x4.from_array(
+        [c[0].to_u32(), c[1].to_u32(), c[2].to_u32(), c[3].to_u32()]
+    )
+    let a = over_65535(codes * splat(255))
+    if whole { return a }
+    let s = selection[i..i + 4]
+    let selected = std.simd.u32x4.from_array(
+        [s[0].to_u32(), s[1].to_u32(), s[2].to_u32(), s[3].to_u32()]
+    )
+    over_255(a * selected)
+}
+
+/// Writes the overlay into `out` (4 bytes per coverage sample). `inks` holds straight RGB inks
+/// of 4 bytes, the fourth unread: one for the whole stroke, or one per sample. An empty
+/// `selection` selects everything.
+@overflow(wrap)
+pub fn write(coverage: [u16], inks: [u8], selection: [u8], mut out: [u8])
+    requires coverage.len() <= std.u64.MAX / 4 && out.len() == coverage.len() * 4
+    requires inks.len() == 4 || inks.len() == coverage.len() * 4
+    requires selection.is_empty() || selection.len() == coverage.len()
+{
+    // Constant arguments, so each inlined copy of the loops has no selection test inside.
+    if selection.is_empty() {
+        write_fours(coverage, inks, selection, true, mut out)
+    } else {
+        write_fours(coverage, inks, selection, false, mut out)
+    }
+    let done = coverage.len() / 4 * 4
+    if done < coverage.len() { write_tail(coverage, inks, selection, done, mut out) }
+}
+
+/// The whole groups of four.
+@inline(always)
+@overflow(wrap)
+fn write_fours(coverage: [u16], inks: [u8], selection: [u8], whole: bool, mut out: [u8]) {
+    let n = coverage.len()
+    let i: u64 = 0
+    if inks.len() == 4 {
+        let k = inks[0..4]
+        let ink = splat(k[0].to_u32() | (k[1].to_u32() << 8) | (k[2].to_u32() << 16))
+        while i + 4 <= n {
+            let a = alphas(coverage, selection, whole, i)
+            std.simd.u32x4.store(premultiplied(a, ink), mut out, i * 4)
+            i += 4
+        }
+    } else {
+        while i + 4 <= n {
+            let a = alphas(coverage, selection, whole, i)
+            let four = std.simd.u32x4.load(inks, i * 4)
+            std.simd.u32x4.store(premultiplied(a, four), mut out, i * 4)
+            i += 4
+        }
+    }
+}
+
+/// The last one to three samples, from `start`, as a group of four padded with clear ones.
+fn write_tail(coverage: [u16], inks: [u8], selection: [u8], start: u64, mut out: [u8]) {
+    let codes: [u16; 4] = [0, 0, 0, 0]
+    let selected: [u8; 4] = [255, 255, 255, 255]
+    let four: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let count = coverage.len() - start
+    for k in 0..count {
+        codes[k] = coverage[start + k]
+        if !selection.is_empty() { selected[k] = selection[start + k] }
+        let ink = if inks.len() == 4 { 0 } else { (start + k) * 4 }
+        for c in 0..3 { four[k * 4 + c] = inks[ink + c] }
+    }
+    let a = alphas(codes, selected, false, 0)
+    let pixels: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    std.simd.u32x4.store(premultiplied(a, std.simd.u32x4.load(four, 0)), mut pixels, 0)
+    for k in 0..count * 4 { out[start * 4 + k] = pixels[k] }
+}
+
+/// `write` for the Rust core (`core/src/brush_overlay.rs`). Answers 1; a trap answers 0.
+@export("drb_brush_overlay")
+pub fn export_write(coverage: [u16], inks: [u8], selection: [u8], mut out: [u8]) -> i32 {
+    write(coverage, inks, selection, mut out)
+    1
+}

@@ -204,7 +204,8 @@ Detail belongs in the source file's own header comment.
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Localized Color Clusters' weight.
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
-- `brush_overlay.rs` — kernel: native brush u16 coverage, an RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil).
+- `blood.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): every Blood export's declaration, the trap rule, the callback and the test probes.
+- `brush_overlay.rs` — native brush u16 coverage, RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil); the rule is `blood/brush_overlay.blood`.
 - `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes), native paint tools, gradient field.
 - `brush_colour.rs` / `ffi_brush_colour.rs` — kernel: colour dynamics, each dab's seeded ink (mix, HSL or Lab-L jitter) accumulated per pixel beside coverage; its handle and u16/overlay.
 - `brush_dual.rs` / `ffi_brush_dual.rs` — kernel: dual brush, a second tip walking the path whose coverage multiplies the first's before one rounding; its handle, walk and u16/overlay.

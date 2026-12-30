@@ -6,6 +6,7 @@ Per-side rules live next to the code they govern and are imported here, so every
 @app/CLAUDE.md
 @mcp-proxy/CLAUDE.md
 @agent/CLAUDE.md
+@blood/CLAUDE.md
 
 The per-file indexes are `core/MODULES.md` (Rust modules) and `app/FILES.md` (Swift files, including which six are frozen): grep an index by file name before editing or adding a file (`grep -n -F 'Bitmap.swift' app/FILES.md | cut -c1-400`), and never read one whole.
 
@@ -15,6 +16,7 @@ The per-file indexes are `core/MODULES.md` (Rust modules) and `app/FILES.md` (Sw
 make app        # cargo build --release + xcodegen + xcodebuild → build/Build/Products/Release/Doctored.app (Release; once per batch at the final gate)
 make app-debug  # cargo build --release + xcodegen + xcodebuild Debug → build/Build/Products/Debug/Doctored.app; the loop's Swift check and the app drives use
 make rust       # cd core && cargo build --release: the release core archive (core/target/release/libdoctored_core.a) the probes compile against
+make blood-test # the Blood half of the core (blood/): check, lint, tests in the VM and as release code; core/build.rs builds and links it, so every cargo build needs Blood installed (~/.blood)
 make test       # the whole Rust suite through scripts/run_tests.py: one build, the standalone test binaries four at a time with the serial suite beside them, the other suites one at a time, then the solo list one at a time; lists every failing binary
 make t F=<file> T=<filter>  # one Rust test file, whichever binary holds it (scripts/run_test_file.py); T is optional; fails when no test runs
 make test-serial  # the whole Rust suite as plain cargo (cd core && cargo test --release)
@@ -38,7 +40,7 @@ make run        # build and launch
 
 ## Architecture
 
-Swift/AppKit UI (programmatic, no storyboards) over a Rust staticlib core. Pixel math lives in Rust. Swift decodes what the core cannot (ImageIO stills, CIRAWFilter RAW, AVFoundation frames), lays out text and runs the Vision and Core ML models, then hands the core their pixels; `Bitmap.swift` is the one place a CoreGraphics premultiplied buffer becomes the straight RGBA8 the FFI takes. Swift also owns windows, tools, undo and agent tool dispatch. Beside them: `mcp-proxy/` (the bundled `doctored-mcp` stdio helper), `agent/` (the built-in assistant's helper `doctored-agent`, a Swift executable on the Slaude Claude API client: `designs/assistant-helper.md`) and `public-docs/` (the Astro user-documentation site, with its own `CLAUDE.md`; it holds the feature reference and the generated MCP tool reference).
+Swift/AppKit UI (programmatic, no storyboards) over a Rust staticlib core. Pixel math lives in Rust. Swift decodes what the core cannot (ImageIO stills, CIRAWFilter RAW, AVFoundation frames), lays out text and runs the Vision and Core ML models, then hands the core their pixels; `Bitmap.swift` is the one place a CoreGraphics premultiplied buffer becomes the straight RGBA8 the FFI takes. Swift also owns windows, tools, undo and agent tool dispatch. `blood/` is the part of the core already ported to Blood (`designs/blood-port-status.md`). Beside them: `mcp-proxy/` (the bundled `doctored-mcp` stdio helper), `agent/` (the built-in assistant's helper `doctored-agent`, a Swift executable on the Slaude Claude API client: `designs/assistant-helper.md`) and `public-docs/` (the Astro user-documentation site, with its own `CLAUDE.md`; it holds the feature reference and the generated MCP tool reference).
 
 Design decisions live in `designs/` as condensed ADRs, one per phase or study. Before designing a feature from scratch, check the feature catalogs, the two gap reviews `designs/photo-editor-gap-review.md` and `designs/photo-editor-gap-review-2026-09.md`; `designs/gimp-image-manipulation-capabilities.md` is the mechanism reference. The live working docs are the roadmap (`designs/professional-photo-editor-implementation-plan.md`, a short phase index plus the open work, each item linking its issue) and the status docs of the phases still open (13B and CMYK); the Phase 7 carryover ledger (`designs/phase-7-carryovers.md`) is a closed record whose open rows are issues. Two ADRs keep one section current: the high-depth support matrix in `designs/phase-7-operation-support.md` and the model survey in `designs/neural-models.md`.
 

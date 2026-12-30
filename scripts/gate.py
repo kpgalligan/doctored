@@ -2,7 +2,7 @@
 """The one Full verification command: locked, input-hashed, timed.
 
 Steps: `wait`, `docs`, `release`, `fmt`, `core-build`, then the Rust leg
-(`clippy`, `tests`, `mcp-tests`) beside the Swift leg (`app`, `launch`) and the
+(`blood-tests`, `clippy`, `tests`, `mcp-tests`) beside the Swift leg (`app`, `launch`) and the
 agent leg (`agent-tests`), then one step per probe run (`PROBE_RUNS`), then
 `probes`. `docs` is `scripts/check_docs.py` and `release` is `make
 release-check` (the release tools' selftests: `scripts/appcast.py` and
@@ -13,6 +13,8 @@ any leg reads it (the `app` step's own `make project` then leaves the unchanged
 file alone). `fmt` checks both crates (`core/` and the `doctored-mcp` helper's
 `mcp-proxy/`). `clippy` is `make lint`: `scripts/check_layers.py`, then cargo
 clippy on both crates. `mcp-tests` is `make mcp-test`, the helper's own suite.
+`blood-tests` is `make blood-test`: the Blood half of the core (`blood/`) checked, linted and tested in the
+VM and as release code.
 `agent-tests` is `make agent-test`, the assistant helper's own suite (`swift
 test` in `agent/`, designs/assistant-helper.md); it needs no core, so it starts
 before `core-build` and runs even when that step fails. `launch` starts the
@@ -74,7 +76,7 @@ The lock and the `wait` step are per checkout: several git worktrees (the
 lanes under `.claude/worktrees/`) gate in parallel, each with its own
 `core/target` and `build/`. `wait` waits only for a build tool whose working
 directory is inside this checkout, or a whole-suite run or gate whose script
-path resolves inside it (the build tools are cargo, rustc, clippy-driver,
+path resolves inside it (the build tools are blood, cargo, rustc, clippy-driver,
 xcodebuild, and SwiftPM's swift-build and swift-test); a nested worktree is
 another checkout, and a process whose working directory cannot be read counts,
 to stay safe.
@@ -121,7 +123,7 @@ LIBRARY = CORE / "target/release/libdoctored_core.a"
 # The probe runs' copy of the core library (`probe_build.copy_core_libraries`).
 CORE_COPY = BUILD / "gate-core"
 
-RUST_INPUTS = ("core/", "mcp-proxy/", "scripts/run_tests.py", "scripts/gate.py", "Makefile",
+RUST_INPUTS = ("core/", "blood/", "mcp-proxy/", "scripts/run_tests.py", "scripts/gate.py", "Makefile",
                "scripts/check_layers.py")
 # The app bundle carries the assistant's helper, so its package and build script are Swift inputs, with the
 # module cache check the script runs first (`scripts/agent_module_cache.py` and the rule it imports from
@@ -143,7 +145,7 @@ CATALOG_SNAPSHOT = "Contents/Resources/agent-catalog.json"
 # two take a few seconds, and every wait inside the drive is bounded on its own.
 AGENT_SMOKE_CASES = "text-turn,framing"
 AGENT_SMOKE_TIMEOUT_S = 120
-BUILD_TOOLS = ("cargo", "rustc", "clippy-driver", "xcodebuild", "swift-build", "swift-test")
+BUILD_TOOLS = ("blood", "cargo", "rustc", "clippy-driver", "xcodebuild", "swift-build", "swift-test")
 GATE_SCRIPTS = ("run_tests.py", "gate.py")
 TIMES_HEADER = "utc\tcommit\tstep\tseconds\texit\tswift_files\ttest_binaries\n"
 # A diagnostic's `error:` / `error[E0308]:`, not xcodebuild's `...=YES_ERROR` setting lines; a probe's failed
@@ -205,7 +207,7 @@ PROBE_RUNS = (
 # once; designs/build-velocity-status.md (Phase 6) has the forced gates measured.
 PROBE_BUILD_JOBS = 2
 probe_build_slots = threading.BoundedSemaphore(PROBE_BUILD_JOBS)
-STEPS = ("wait", "docs", "release", "fmt", "core-build", "clippy", "tests", "mcp-tests", "agent-tests", "app",
+STEPS = ("wait", "docs", "release", "fmt", "core-build", "blood-tests", "clippy", "tests", "mcp-tests", "agent-tests", "app",
          "launch", *(probe.step for probe in PROBE_RUNS), "probes")
 
 results: dict[str, dict] = {}
@@ -532,14 +534,16 @@ def launch(executable: Path, release_bundle: bool) -> int:
 
 def rust_leg(run_it: bool, fmt_code: int | str, wanted: str) -> None:
     if not run_it:
+        skip("blood-tests", "the Rust inputs are unchanged since the last pass")
         skip("clippy", "the Rust inputs are unchanged since the last pass")
         skip("tests", "the Rust inputs are unchanged since the last pass")
         skip("mcp-tests", "the Rust inputs are unchanged since the last pass")
         return
+    blood_tests = run("blood-tests", ["make", "blood-test"], ROOT)
     clippy = run("clippy", ["make", "lint"], ROOT)
     tests = run("tests", ["python3", "scripts/run_tests.py", "--summary", "build/gate-logs/tests.json"], ROOT)
     mcp_tests = run("mcp-tests", ["make", "mcp-test"], ROOT)
-    if fmt_code == 0 and clippy == 0 and tests == 0 and mcp_tests == 0:
+    if fmt_code == 0 and blood_tests == 0 and clippy == 0 and tests == 0 and mcp_tests == 0:
         store("rust", wanted)
 
 
@@ -793,7 +797,7 @@ def gate() -> int:
 
     probe_runs: list[tuple[ProbeRun, str, dict]] = []
     if run("core-build", ["make", "rust", "project"], ROOT) != 0:
-        for step in ("clippy", "tests", "mcp-tests", "app", "launch", *(probe.step for probe in PROBE_RUNS)):
+        for step in ("blood-tests", "clippy", "tests", "mcp-tests", "app", "launch", *(probe.step for probe in PROBE_RUNS)):
             skip(step, "the core build failed")
     else:
         swift_wanted = swift_hash(swift_sources)
