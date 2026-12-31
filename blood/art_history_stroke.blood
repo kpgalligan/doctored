@@ -1,0 +1,644 @@
+// The Art History Brush's kernel, ported from `core/src/art_history_stroke.rs`, whose module doc has the clicks,
+// a click's strokes, the painting and where each number is from. The request's JSON, the styles' names, the
+// refusals' sentences and the loop over the strokes to paint, whose field each may fail to allocate, are there.
+// A dab is x, y, diameter, opacity; a list of them is packed.
+namespace doctored.art_history_stroke
+
+/// The stroke count's ceiling per click: at a 1 px brush and Area 500 the
+/// density formula asks for thousands, which would only repaint the same
+/// disc; 64 keeps a click's work bounded by its longest strokes.
+const MAX_STROKES: f64 = 64.0
+/// A Tight stroke's jitter, ± this many degrees about its base (shipped).
+const TIGHT_JITTER_DEGREES: f64 = 10.0
+/// A Loose stroke's jitter. With `J(R)` the half-width whose uniform jitter
+/// gives a doubled-angle resultant `R` (`sin 2J / 2J = R`), take1's mean
+/// axis resultants (`art_history_take.py` THE REFIT) were 0.96 Loose and
+/// 0.965 Tight: `10° + J(0.96) − J(0.965) = 10° + 14.1° − 13.2°`, the
+/// difference cancelling the axis noise both kinds share.
+const LOOSE_JITTER_DEGREES: f64 = 11.0
+/// The curl's turn: the heading angle DECREASES, counter-clockwise on screen
+/// (y down): take1's curl styles all travel 36°–98° on the decreasing side
+/// of their straight twins' travel, never the other.
+const CURL_SIGN: f64 = -1.0
+/// The largest length factor `1 + u` (Loose's +0.5).
+const MAX_SPREAD: f64 = 1.5
+/// A tensor is flat below this mean trace (squared unit change per pixel),
+/// an RMS gradient of 10⁻³ a pixel — a quarter of an 8-bit code.
+const FLAT_TRACE: f64 = 1e-6
+/// ... or when its eigenvalues differ by less than this share of the trace,
+/// which takes an isotropic tensor (luma varying alike in every direction)
+/// as flat: it names no direction.
+const FLAT_ANISOTROPY: f64 = 0.1
+
+/// One Style's row: the length `L` in brush diameters, the
+/// curl `κ` in radians per diameter, the density `ν` (strokes per `(A/D)²`)
+/// and whether it is Loose.
+@derive(Copy)
+struct StyleRow {
+    length: f64
+    kappa: f64
+    density: f64
+    loose: bool
+}
+
+const STYLES: u64 = 10
+
+/// The table, in `ArtStyle`'s order (tight_short, tight_medium, tight_long, loose_medium, loose_long, dab,
+/// tight_curl, tight_curl_long, loose_curl, loose_curl_long), fitted from Photoshop's take1 by
+/// `art_history_take.py`'s THE
+/// REFIT (pass 0, one proportional step from H0's `L` 2/4/8, `κ` 0.75/0.5
+/// and `ν = 0.5/max(L, 1)`): `L` scales the whole strokes' length past
+/// their round caps, `ν` their count per click, a curl's `κ` the travel
+/// offset from its straight twin. `dab` keeps H0's row (Photoshop's dab
+/// leaves no whole stroke to fit).
+fn row_of(style: u64) -> StyleRow {
+    match style {
+        0 => StyleRow { length: 0.54, kappa: 0.0, density: 0.45, loose: false },
+        1 => StyleRow { length: 1.77, kappa: 0.0, density: 0.3229, loose: false },
+        2 => StyleRow { length: 2.99, kappa: 0.0, density: 0.3229, loose: false },
+        3 => StyleRow { length: 1.73, kappa: 0.0, density: 0.3594, loose: true },
+        4 => StyleRow { length: 2.25, kappa: 0.0, density: 0.3021, loose: true },
+        5 => StyleRow { length: 0.0, kappa: 0.0, density: 0.5, loose: false },
+        6 => StyleRow { length: 2.6, kappa: 1.212, density: 0.3073, loose: false },
+        7 => StyleRow { length: 1.58, kappa: 0.655, density: 0.3073, loose: false },
+        8 => StyleRow { length: 3.55, kappa: 0.522, density: 0.3177, loose: true },
+        _ => {
+            assert style == 9
+            StyleRow { length: 3.42, kappa: 0.582, density: 0.3385, loose: true }
+        },
+    }
+}
+
+/// The table's largest `L`: what the plans size the longest stroke by.
+fn max_length() -> f64 {
+    let largest: f64 = 0.0
+    for style in 0..STYLES {
+        let length = row_of(style).length
+        if length > largest { largest = length }
+    }
+    largest
+}
+
+/// The tool's options (the Rust module's `ArtHistoryRequest`): `style` in the table's order, `area` in px,
+/// `tolerance` in percent.
+@repr(C) @derive(Copy)
+pub struct ArtHistoryRequest {
+    style: u64
+    area: f64
+    tolerance: f64
+    opacity: f64
+    seed: u64
+}
+
+/// One canvas-positioned part of a layer as unit samples, `planes` a pixel, alpha last.
+@derive(Copy)
+struct Part {
+    /// The part's canvas rect: left, top, width, height.
+    rect: [i64; 4]
+    planes: u64
+    samples: view [f32]
+}
+
+/// Where canvas pixel `(x, y)`'s samples start; `None` off the canvas or the layer.
+@inline(always)
+fn Part.at(p: Part, x: i64, y: i64) -> Option<u64> {
+    let dx = x - p.rect[0]
+    let dy = y - p.rect[1]
+    if dx < 0 || dy < 0 || dx >= p.rect[2] || dy >= p.rect[3] { return .None }
+    .Some((dy * p.rect[2] + dx).to_u64() * p.planes)
+}
+
+/// How a colour mode reads the luminance a stroke's heading follows on the source, premultiplied.
+@derive(Copy)
+enum Luma {
+    /// A straight unit RGBA sample's: `blend.lum`
+    /// (the one luminosity) times alpha.
+    Rgb
+    /// `blend.lum` of
+    /// the ink's naive RGB `(1 − C)(1 − K), (1 − M)(1 − K), (1 − Y)(1 − K)`,
+    /// times alpha — the reading `style_blend_if`'s Gray takes of CMYK ink.
+    Ink
+    /// L\* (the first code as a unit
+    /// sample) times alpha.
+    Lab
+}
+
+fn Luma.of(luma: Luma, p: [f32]) -> f64 {
+    let alpha = p[p.len() - 1].to_f64()
+    match luma {
+        .Rgb => doctored.blend.lum([p[0], p[1], p[2]]).to_f64() * alpha,
+        .Ink => {
+            let paper = 1.0 - p[3]
+            doctored.blend.lum([
+                (1.0 - p[0]) * paper,
+                (1.0 - p[1]) * paper,
+                (1.0 - p[2]) * paper,
+            ]).to_f64() * alpha
+        },
+        .Lab => p[0].to_f64() * alpha,
+    }
+}
+
+/// The two parts a click reads: the source state's and the layer's own.
+struct Pair {
+    source: Part
+    current: Part
+    luma: Luma
+}
+
+/// The source's premultiplied luminance at `(x, y)`; `None` where it has no pixel.
+@inline(always)
+fn Pair.source_luma(p: Pair, x: i64, y: i64) -> Option<f64> {
+    let .Some(i) = p.source.at(x, y) else { return .None }
+    .Some(p.luma.of(p.source.samples[i..i + p.source.planes]))
+}
+
+/// The clicks of a dab list (module doc): each one's dab.
+fn clicks(req: ArtHistoryRequest, dabs: [f64]) -> Vec<u64> needs { doctored.libm.Libm } {
+    let out: Vec<u64> = []
+    for di in 0..dabs.len() / 4 {
+        let far = true
+        if out.len() > 0 {
+            let last = 4 * out[out.len() - 1]
+            let gap = doctored.float.max64(
+                doctored.float.max64(req.area / 2.0, dabs[4 * di + 2]),
+                1.0,
+            )
+            far = doctored.libm.Libm.hypot(
+                dabs[4 * di] - dabs[last],
+                dabs[4 * di + 1] - dabs[last + 1],
+            ) >= gap
+        }
+        if far { out.push(di) }
+    }
+    out
+}
+
+/// A click's stroke count at diameter `d` (module doc).
+fn stroke_count(req: ArtHistoryRequest, d: f64) -> u64 {
+    if req.area == 0.0 { return 1 }
+    let across = req.area / d
+    std.f64.clamp((row_of(req.style).density * (across * across)).round(), 1.0, MAX_STROKES).to_u64()
+}
+
+/// The largest step count of a stroke of `req`'s style: its length over
+/// `D/4`, which does not depend on `D`.
+fn max_steps(req: ArtHistoryRequest) -> u64 {
+    let row = row_of(req.style)
+    let spread = if row.loose { 0.5 } else { 0.2 }
+    (4.0 * row.length * (1.0 + spread)).round().to_u64()
+}
+
+/// How far from a click dab's centre a stroke can reach, plus the tensor
+/// window around its last step and a pixel of margin: the adapters read the
+/// layer and the source within this of the dabs' bounding box.
+fn reach(req: ArtHistoryRequest, dabs: [f64]) -> f64 {
+    let largest: f64 = 0.0
+    for di in 0..dabs.len() / 4 { largest = doctored.float.max64(largest, dabs[4 * di + 2]) }
+    req.area / 2.0 + MAX_SPREAD * row_of(req.style).length * largest + largest + 2.0
+}
+
+/// A bound on the dabs `generate` can return for `req` and `dabs`, which
+/// the plans charge before anything is generated.
+fn dab_bound(req: ArtHistoryRequest, dabs: [f64]) -> u64 needs { doctored.libm.Libm } {
+    let steps = max_steps(req) + 1
+    let sum: u64 = 0
+    for di in clicks(req, dabs) {
+        if !(dabs[4 * di + 2] > 0.0) { continue }
+        if !(dabs[4 * di + 3] > 0.0) { continue }
+        sum += stroke_count(req, dabs[4 * di + 2]) * steps
+    }
+    sum
+}
+
+/// The premultiplied max-channel difference of two samples, a colour component times its alpha; the second
+/// is nothing where `other` is empty.
+fn difference(p: [f32], other: [f32]) -> f64 {
+    let last = p.len() - 1
+    let largest: f64 = 0.0
+    for c in 0..p.len() {
+        let a = p[c].to_f64()
+        let b: f64 = if other.is_empty() { 0.0 } else { other[c].to_f64() }
+        if c != last {
+            a *= p[last].to_f64()
+            b *= if other.is_empty() { 0.0 } else { other[last].to_f64() }
+        }
+        largest = doctored.float.max64(largest, (a - b).abs())
+    }
+    largest
+}
+
+/// The minor-eigenvector angle of the source's LUMA structure tensor
+/// around `(x, y)` (module doc), or `None` when the tensor is flat. The
+/// window has radius `max(1, d/2)`; it is sampled on a grid of stride `h =
+/// max(1, ⌊r/4⌋)` with central differences of the same spacing, so a large
+/// brush reads at most 81 points and sees structure at its own scale. The
+/// angle is ORIENTED by the travel rule BRIGHT-RIGHT: the window's mean
+/// luma gradient `(mx, my)` lies on the stroke's right (y down),
+/// `−sin θ·mx + cos θ·my > 0`; a mean gradient below `FLAT_TRACE` in
+/// squared length (a ridge or a valley, whose sides cancel) leaves the axis
+/// unoriented.
+fn iso_luma_direction(samples: Pair, x: f64, y: f64, d: f64) -> Option<f64>
+    needs { doctored.libm.Libm }
+{
+    let radius = doctored.float.max64(d / 2.0, 1.0)
+    let h = doctored.float.max64((radius / 4.0).floor(), 1.0).to_i64()
+    let m = std.num.max(radius.to_i64() / h, 1)
+    let px = x.floor().to_i64()
+    let py = y.floor().to_i64()
+    let jxx: f64 = 0.0
+    let jxy: f64 = 0.0
+    let jyy: f64 = 0.0
+    let count: f64 = 0.0
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    for j in -m..m + 1 {
+        for i in -m..m + 1 {
+            if ((i * i + j * j) * h * h).to_f64() > radius * radius { continue }
+            let sx = px + i * h
+            let sy = py + j * h
+            let .Some(l) = samples.source_luma(sx - h, sy) else { continue }
+            let .Some(r) = samples.source_luma(sx + h, sy) else { continue }
+            let .Some(t) = samples.source_luma(sx, sy - h) else { continue }
+            let .Some(b) = samples.source_luma(sx, sy + h) else { continue }
+            let gx = (r - l) / (2 * h).to_f64()
+            let gy = (b - t) / (2 * h).to_f64()
+            jxx += gx * gx
+            jxy += gx * gy
+            jyy += gy * gy
+            mx += gx
+            my += gy
+            count += 1.0
+        }
+    }
+    if count == 0.0 { return .None }
+    jxx = jxx / count
+    jxy = jxy / count
+    jyy = jyy / count
+    let trace = jxx + jyy
+    let spread = ((jxx - jyy) * (jxx - jyy) + 4.0 * jxy * jxy).sqrt()
+    if trace < FLAT_TRACE { return .None }
+    if spread < FLAT_ANISOTROPY * trace { return .None }
+    // The major eigenvector is the luma gradient's direction; the
+    // iso-luminance direction is perpendicular to it.
+    let angle = 0.5 * doctored.libm.Libm.atan2(2.0 * jxy, jxx - jyy) + std.f64.PI / 2.0
+    mx = mx / count
+    my = my / count
+    if mx * mx + my * my < FLAT_TRACE { return .Some(angle) }
+    let turned = doctored.libm.Libm.sin_cos(angle)
+    if -turned.sin * mx + turned.cos * my > 0.0 {
+        .Some(angle)
+    } else {
+        .Some(angle + std.f64.PI)
+    }
+}
+
+/// `angle` or its opposite, whichever is nearer `previous`.
+fn continued(angle: f64, previous: f64) -> f64 needs { doctored.libm.Libm } {
+    if doctored.libm.Libm.cos(angle - previous) < 0.0 { angle + std.f64.PI } else { angle }
+}
+
+/// Every stroke of every click of `dabs` (packed `dr_brush_u16` tuples in
+/// canvas coordinates), in paint order (module doc): `stroke` is given each one's straight colour (last
+/// component alpha), its alpha and its dabs in canvas coordinates. An empty list paints
+/// nothing.
+fn generate(
+    req: ArtHistoryRequest,
+    dabs: [f64],
+    samples: Pair,
+    stroke: ([f32], f32, [[f64; 4]]) -> () fails E,
+) needs { doctored.libm.Libm } fails { E } {
+    let row = row_of(req.style)
+    let spread = if row.loose { 0.5 } else { 0.2 }
+    let widest = doctored.float.radians64(
+        if row.loose { LOOSE_JITTER_DEGREES } else { TIGHT_JITTER_DEGREES },
+    )
+    let starts = clicks(req, dabs)
+    let dabs_out: Vec<[f64; 4]> = []
+    for k in 0..starts.len() {
+        let click = dabs[4 * starts[k]..4 * starts[k] + 4]
+        let d = click[2]
+        if d <= 0.0 { continue }
+        if click[3] <= 0.0 { continue }
+        let step = d / 4.0
+        for s in 0..stroke_count(req, d) {
+            let rng = doctored.rng.SplitMix64.at(req.seed, k, s, 0)
+            // Every draw is taken whether or not the stroke survives, in one
+            // fixed order, so a skipped stroke moves no other.
+            let u_radius = rng.next_unit_f64()
+            let u_angle = rng.next_unit_f64()
+            let u_length = rng.next_unit_f64()
+            let u_jitter = rng.next_unit_f64()
+            let _ = rng.next_unit_f64()
+            let u_base = rng.next_unit_f64()
+            let r = req.area / 2.0 * u_radius.sqrt()
+            let phi = doctored.libm.Libm.sin_cos(2.0 * std.f64.PI * u_angle)
+            let sx = click[0] + r * phi.cos
+            let sy = click[1] + r * phi.sin
+            let px = sx.floor().to_i64()
+            let py = sy.floor().to_i64()
+            let planes = samples.source.planes
+            let .Some(from) = samples.source.at(px, py) else { continue }
+            let source = samples.source.samples[from..from + planes]
+            let apart = if samples.current.at(px, py) is .Some(under) {
+                difference(source, samples.current.samples[under..under + planes])
+            } else {
+                difference(source, [])
+            }
+            if apart * 100.0 < req.tolerance { continue }
+            let alpha = (source[planes - 1].to_f64() * click[3] * req.opacity).to_f32()
+            if alpha <= 0.0 { continue }
+            let length = row.length * d * (1.0 + spread * (2.0 * u_length - 1.0))
+            let steps = doctored.float.max64((length / step).round(), 0.0).to_u64()
+            let jitter = widest * (2.0 * u_jitter - 1.0)
+            let base = 2.0 * std.f64.PI * u_base
+            let oriented = false
+            let curl: f64 = 0.0
+            let x = sx
+            let y = sy
+            dabs_out.clear()
+            dabs_out.push([x, y, d, 1.0])
+            for _ in 0..steps {
+                // The first reading sets the heading, travel rule and all;
+                // later ones are continued from it, so a stroke never
+                // reverses where the orientation is unread.
+                if iso_luma_direction(samples, x, y, d) is .Some(angle) {
+                    base = if oriented { continued(angle, base) } else { angle }
+                    oriented = true
+                }
+                let heading = doctored.libm.Libm.sin_cos(base + jitter + curl)
+                x += step * heading.cos
+                y += step * heading.sin
+                dabs_out.push([x, y, d, 1.0])
+                curl += CURL_SIGN * row.kappa * step / d
+            }
+            stroke(source, alpha, dabs_out)?
+        }
+    }
+}
+
+/// A stroke's dabs with the painted rect's corner as their origin, packed.
+fn shifted(dabs: [[f64; 4]], rx: i64, ry: i64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(4 * dabs.len())
+    for d in dabs {
+        out.push(d[0] - rx.to_f64())
+        out.push(d[1] - ry.to_f64())
+        out.push(d[2])
+        out.push(d[3])
+    }
+    out
+}
+
+/// Paints one stroke of `alpha`, its dabs `local` to the painted `w` × `h` rect at canvas `(rx, ry)`, over its
+/// `box`: `composite(index, alpha, canvas x, canvas y)` at each of the rect's pixels with `alpha = field · stroke
+/// alpha · gate(x, y)` (module doc). `field` is one zero a pixel of the box. Answers whether
+/// any pixel was composited.
+fn paint_stroke(
+    brush: doctored.brush_coverage.BrushRequest,
+    w: u32,
+    h: u32,
+    rx: i64,
+    ry: i64,
+    local: [f64],
+    alpha: f32,
+    box: [u64; 4],
+    mut field: [f32],
+    gate: (i64, i64) -> f32,
+    composite: (u64, f32, i64, i64) -> (),
+) -> bool needs { doctored.libm.Libm } {
+    let rotation = brush.rotation()
+    let width = box[2] - box[0]
+    for di in 0..local.len() / 4 {
+        let dab = local[4 * di..4 * di + 4]
+        let .Some(b) = doctored.brush_coverage.footprint(w, h, dab) else { continue }
+        for y in b[1]..b[3] {
+            for x in b[0]..b[2] {
+                let c = brush.dab_coverage(dab, rotation, x, y).to_f32()
+                let at = (y - box[1]) * width + (x - box[0])
+                if c > field[at] { field[at] = c }
+            }
+        }
+    }
+    let touched = false
+    for y in box[1]..box[3] {
+        for x in box[0]..box[2] {
+            let c = field[(y - box[1]) * width + (x - box[0])]
+            if c <= 0.0 { continue }
+            let cx = x.to_i64() + rx
+            let cy = y.to_i64() + ry
+            let shown = c * alpha * gate(cx, cy)
+            if shown <= 0.0 { continue }
+            composite(y * w.to_u64() + x, doctored.float.min32(shown, 1.0), cx, cy)
+            touched = true
+        }
+    }
+    touched
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/art_history_stroke.rs`. A request is a slice of one. Each answers 1, or its own refusal; a trap
+// answers 0.
+
+@export("drb_art_max_length")
+pub fn export_max_length(mut out: f64) -> i32 {
+    out = max_length()
+    1
+}
+
+@export("drb_art_reach")
+pub fn export_reach(request: [ArtHistoryRequest], dabs: [f64], mut out: f64) -> i32 {
+    out = reach(request[0], dabs)
+    1
+}
+
+@export("drb_art_dab_bound")
+pub fn export_dab_bound(request: [ArtHistoryRequest], dabs: [f64], mut out: u64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = dab_bound(request[0], dabs)
+    1
+}
+
+fn part_of(rect: [i64], planes: u64, samples: view [f32]) -> Part {
+    Part { rect: [rect[0], rect[1], rect[2], rect[3]], planes, samples }
+}
+
+/// `luma` of the Rust module's `Luma`, in its order; an unknown one traps.
+fn luma_from(code: i32) -> Luma {
+    if code == 0 { return .Rgb }
+    if code == 1 { return .Ink }
+    assert code == 2
+    .Lab
+}
+
+/// Each part is its canvas rect and its samples, `planes` a pixel. `context`, a `Strokes`, takes each stroke; 2 when it
+/// refused one.
+@export("drb_art_generate")
+pub fn export_generate(
+    request: [ArtHistoryRequest],
+    dabs: [f64],
+    planes: u64,
+    source_rect: [i64],
+    source: [f32],
+    current_rect: [i64],
+    current: [f32],
+    luma: i32,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let samples = Pair {
+        source: part_of(source_rect, planes, source),
+        current: part_of(current_rect, planes, current),
+        luma: luma_from(luma),
+    }
+    try {
+        generate(request[0], dabs, samples, { color, alpha, stroke =>
+            doctored.source.answered(doctored.source.Source.stroke(context, color, alpha, stroke))?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The heading at a place, for the tests; `found` says whether the tensor there names one.
+@export("drb_art_direction")
+pub fn export_direction(
+    planes: u64,
+    rect: [i64],
+    source: [f32],
+    luma: i32,
+    at: [f64],
+    d: f64,
+    mut out: f64,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let samples = Pair {
+        source: part_of(rect, planes, source),
+        current: part_of(rect, planes, source),
+        luma: luma_from(luma),
+    }
+    let angle = iso_luma_direction(samples, at[0], at[1], d)
+    found = angle.is_some()
+    out = angle ?? 0.0
+    1
+}
+
+/// Adds the stroke's charge to `work`: 3 once it passes `cap`. `rect` is the painted rect.
+@export("drb_art_stroke_work")
+pub fn export_stroke_work(
+    brush: [doctored.brush_coverage.BrushRequest],
+    rect: [i64],
+    dabs: [[f64; 4]],
+    cap: u64,
+    mut work: u64,
+) -> i32 {
+    let local = shifted(dabs, rect[0], rect[1])
+    for di in 0..dabs.len() {
+        let charge = brush[0].dab_work(rect[2].to_u32(), rect[3].to_u32(), local[4 * di..4 * di + 4])
+        work = std.u64.saturating_add(work, charge)
+        if work > cap { return 3 }
+    }
+    1
+}
+
+/// The stroke's box in `rect`; `found` is false where it misses.
+@export("drb_art_stroke_box")
+pub fn export_stroke_box(rect: [i64], dabs: [[f64; 4]], mut out: [u64], mut found: bool) -> i32 {
+    let local = shifted(dabs, rect[0], rect[1])
+    let b = doctored.brush_coverage.footprint(rect[2].to_u32(), rect[3].to_u32(), local)
+    found = b.is_some()
+    if b is .Some(b) { for k in 0..4 { out[k] = b[k] } }
+    1
+}
+
+/// The selection's share of a canvas pixel: bytes, words, or neither, which selects all.
+@inline(always)
+fn gate_at(bytes: [u8], words: [u16], canvas_width: u64, x: i64, y: i64) -> f32 {
+    let i = y.to_u64() * canvas_width + x.to_u64()
+    if !bytes.is_empty() { return bytes[i].to_f32() / 255.0 }
+    if !words.is_empty() { return (words[i].to_f64() / 65535.0).to_f32() }
+    1.0
+}
+
+/// One stroke into straight RGBA, its colour through the kind `code` (`blend_exports.blood`), each pixel's
+/// alpha kept when `frozen`.
+@export("drb_art_paint_rgb")
+pub fn export_paint_rgb(
+    brush: [doctored.brush_coverage.BrushRequest],
+    rect: [i64],
+    dabs: [[f64; 4]],
+    color: [f32],
+    alpha: f32,
+    box: [u64],
+    mut field: [f32],
+    mut pixels: [[f32; 4]],
+    bytes: [u8],
+    words: [u16],
+    canvas_width: u64,
+    code: i32,
+    frozen: u32,
+    mut touched: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let kind = doctored.blend.kind_from(code)
+    let cs: [f32; 3] = [color[0], color[1], color[2]]
+    touched = paint_stroke(
+        brush[0],
+        rect[2].to_u32(),
+        rect[3].to_u32(),
+        rect[0],
+        rect[1],
+        shifted(dabs, rect[0], rect[1]),
+        alpha,
+        doctored.brush_coverage.box_of(box),
+        mut field,
+        { x, y => gate_at(bytes, words, canvas_width, x, y) },
+        { i, shown, x, y =>
+            if frozen != 0 {
+                doctored.blend.composite_source_frozen(mut pixels[i..i + 1], cs, shown, kind, (x, y))
+            } else {
+                doctored.blend.composite_source_into(mut pixels, i, cs, shown, kind, (x, y))
+            }
+        },
+    )
+    1
+}
+
+/// One stroke into straight ink, through the mode `mode`.
+@export("drb_art_paint_ink")
+pub fn export_paint_ink(
+    brush: [doctored.brush_coverage.BrushRequest],
+    rect: [i64],
+    dabs: [[f64; 4]],
+    color: [f32],
+    alpha: f32,
+    box: [u64],
+    mut field: [f32],
+    mut pixels: [[f32; 5]],
+    bytes: [u8],
+    words: [u16],
+    canvas_width: u64,
+    mode: i32,
+    frozen: u32,
+    mut touched: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let of = doctored.blend.mode_from(mode)
+    let ink: [f32; 4] = [color[0], color[1], color[2], color[3]]
+    touched = paint_stroke(
+        brush[0],
+        rect[2].to_u32(),
+        rect[3].to_u32(),
+        rect[0],
+        rect[1],
+        shifted(dabs, rect[0], rect[1]),
+        alpha,
+        doctored.brush_coverage.box_of(box),
+        mut field,
+        { x, y => gate_at(bytes, words, canvas_width, x, y) },
+        { i, shown, x, y =>
+            if frozen != 0 {
+                doctored.cmyk_composite.over_mode_frozen(mut pixels[i], ink, shown, of, (x, y))
+            } else {
+                doctored.cmyk_composite.over_mode(mut pixels[i], ink, shown, of, (x, y))
+            }
+        },
+    )
+    1
+}

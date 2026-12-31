@@ -8,7 +8,7 @@
 //!
 //! - Blur: the alpha-weighted Gaussian of the straight colour at
 //!   [`BLUR_BRUSH_SIGMA`], `Σ k·a·rgb / Σ k·a` over the separable taps of
-//!   `sampling_gaussian::gaussian_taps` (the master copy of the tap
+//!   `sampling_gaussian::gaussian_taps_in` (the master copy of the tap
 //!   arithmetic), reads clamped to the layer; the pixel's own colour where the
 //!   weight sum is 0. Weighting by alpha keeps a transparent neighbour's
 //!   latent colour out of the result.

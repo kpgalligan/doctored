@@ -483,7 +483,14 @@ impl MatrixTrc {
     /// colour comes back through the built-in sRGB model's inverse matrix and
     /// `adjust_math::linear_to_srgb`.
     pub(crate) fn pcs_to_linear(&self, xyz: [f64; 3]) -> [f64; 3] {
-        std::array::from_fn(|i| (0..3).map(|k| self.from_pcs[i][k] * xyz[k]).sum())
+        let mut out = [0.0; 3];
+        crate::blood::pcs_to_linear(&self.from_pcs, &xyz, &mut out);
+        out
+    }
+
+    /// The rows [`Self::pcs_to_linear`] applies, for a kernel that applies them itself.
+    pub(crate) fn pcs_rows(&self) -> &[[f64; 3]; 3] {
+        &self.from_pcs
     }
 
     /// The three channels' rule-Γ exponents ([`Curve::effective_gamma`]),

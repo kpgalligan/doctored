@@ -5,37 +5,24 @@
 //! raster over the same canvas rect are read once as straight unit ink
 //! (`[c, m, y, k, alpha]`); the strokes are generated against them (their
 //! colour is the source's ink, the tolerance compares premultiplied ink,
-//! the heading reads the ink's luminance, `ink_luma`),
+//! the heading reads the ink's luminance, `Luma::Ink`),
 //! then painted into an f32 copy of the part through
 //! `cmyk_composite::over_mode` (or `over_mode_frozen` under a transparency
 //! lock: the blend modes on `1 − ink`), and written back as
 //! `CmykPaintEdit`'s walk writes its samples (`cmyk_composite::codes`, the
 //! part through `CmykImage::with_rect`). The record never grows.
-use crate::art_history_stroke::{generate, paint, ArtHistoryRequest};
-use crate::blend::{lum, BlendMode};
+use crate::art_history_stroke::{generate, paint, ArtHistoryRequest, Gate, Luma, Pair, Part};
+use crate::blend::BlendMode;
 use crate::brush_coverage::BrushRequest;
-use crate::cmyk_composite::{codes, over_mode, over_mode_frozen, unit, InkPixel};
+use crate::cmyk_composite::{codes, unit};
 use crate::cmyk_image::{CmykImage, CmykSample};
-use crate::doc_art_history::{reach_rect, Pair, Part};
+use crate::doc_art_history::reach_rect;
 use crate::doc_lock::LOCK_TRANSPARENCY;
 use crate::job_control::JobContext;
 use crate::layer_rect::{canvas_rect_on_plane, plane_rect_offset};
 use crate::precision_art_history::{ART_SOURCE_REFUSAL, ART_TARGET_REFUSAL};
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_image::{admit, pixel_count, reserved_vec};
-
-/// A straight unit ink sample's premultiplied luminance: `blend::lum` of
-/// the ink's naive RGB `(1 − C)(1 − K), (1 − M)(1 − K), (1 − Y)(1 − K)`,
-/// times alpha — the reading `style_blend_if`'s Gray takes of CMYK ink.
-fn ink_luma(p: [f32; 5]) -> f64 {
-    let paper = 1. - p[3];
-    let rgb = [
-        (1. - p[0]) * paper,
-        (1. - p[1]) * paper,
-        (1. - p[2]) * paper,
-    ];
-    f64::from(lum(rgb)) * f64::from(p[4])
-}
 
 /// A record's part as read: its plane rect, its stored samples and the
 /// samples as unit ink on the canvas.
@@ -126,7 +113,7 @@ impl PrecisionDocument {
         let samples = Pair {
             source: source_part,
             current,
-            luma: ink_luma,
+            luma: Luma::Ink,
         };
         let strokes = generate(request, dabs, &samples)?;
         job.report(0.1, 3)?;
@@ -140,20 +127,10 @@ impl PrecisionDocument {
         let frozen = self.lock_owner(index, LOCK_TRANSPARENCY).is_some();
         let rect = samples.current.rect;
         let mut acc = samples.current.samples;
-        let gate = |x: i64, y: i64| {
-            if selected {
-                (f64::from(selection[y as usize * canvas.0 as usize + x as usize]) / 65535.) as f32
-            } else {
-                1.
-            }
-        };
-        let composite = |px: &mut InkPixel, ink: InkPixel, alpha: f32, xy: (i64, i64)| {
-            let src = [ink[0], ink[1], ink[2], ink[3]];
-            if frozen {
-                over_mode_frozen(px, src, alpha, mode, xy);
-            } else {
-                over_mode(px, src, alpha, mode, xy);
-            }
+        let gate = Gate {
+            words: selection,
+            width: canvas.0 as usize,
+            ..Gate::default()
         };
         if !paint(
             &strokes,
@@ -161,7 +138,8 @@ impl PrecisionDocument {
             rect,
             &mut acc,
             gate,
-            composite,
+            mode,
+            frozen,
             job.range(0.1, 0.9),
         )? {
             job.report(1., 5)?;

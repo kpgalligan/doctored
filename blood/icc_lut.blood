@@ -36,6 +36,26 @@ pub fn lab_to_xyz(lab: [f64; 3]) -> [f64; 3] {
     [g(fx) * D50[0], g(fy) * D50[1], g(fz) * D50[2]]
 }
 
+/// One PCS XYZ triple as a matrix/TRC profile's LINEAR components, `rows` its PCS→profile matrix
+/// (`icc_transform`'s `MatrixTrc::pcs_to_linear`).
+pub fn pcs_to_linear(rows: [[f64; 3]], xyz: [f64; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        let sum: f64 = -0.0
+        for k in 0..3 { sum += rows[i][k] * xyz[k] }
+        out[i] = sum
+    }
+    out
+}
+
+/// For `core/src/icc_transform.rs`. Answers 1; a trap answers 0.
+@export("drb_pcs_to_linear")
+pub fn export_pcs_to_linear(rows: [[f64; 3]], xyz: [f64], mut out: [f64]) -> i32 {
+    let made = pcs_to_linear(rows, [xyz[0], xyz[1], xyz[2]])
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
 /// For `core/src/icc_lut.rs`: `xyz_to_lab`, or with `back` its inverse. Answers 1; a trap answers 0.
 @export("drb_icc_lab")
 pub fn export_lab(v: [f64], back: bool, mut out: [f64]) -> i32 needs { doctored.libm.Libm } {

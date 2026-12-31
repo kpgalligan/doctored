@@ -43,11 +43,10 @@ use serde_json::{json, Map, Value};
 
 use crate::export_sharpen::OutputSharpen;
 use crate::job_control::{DrJobControl, JobContext, JobRun};
-use crate::neural_tiling::{tile_input, write_tile, TileGrid};
+use crate::neural_tiling::{tile_input, write_tile, TileGrid, TileSample};
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };
-use crate::sampling::Unorm;
 use crate::sampling_gaussian::CONTROLLED_JOB_WORK;
 use crate::selected_filter::SelectedFilter;
 
@@ -239,7 +238,7 @@ impl Stage {
     }
 
     /// The model over every tile into `out`, `job` reporting per tile.
-    fn stitch<T: Unorm>(
+    fn stitch<T: TileSample>(
         &self,
         src: &[[T; 4]],
         grid: &TileGrid,

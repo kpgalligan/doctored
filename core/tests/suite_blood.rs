@@ -42,6 +42,9 @@ mod align_projection_oracle;
 #[path = "common/align_vignette_oracle.rs"]
 mod align_vignette_oracle;
 #[allow(dead_code)]
+#[path = "common/art_history_stroke_oracle.rs"]
+mod art_history_stroke_oracle;
+#[allow(dead_code)]
 #[path = "common/background_eraser_oracle.rs"]
 mod background_eraser_oracle;
 #[allow(dead_code)]
@@ -81,8 +84,20 @@ mod doc_perspective_oracle;
 #[path = "common/doc_select_oracle.rs"]
 mod doc_select_oracle;
 #[allow(dead_code)]
+#[path = "common/edge_map_oracle.rs"]
+mod edge_map_oracle;
+#[allow(dead_code)]
 #[path = "common/edge_refine_oracle.rs"]
 mod edge_refine_oracle;
+#[allow(dead_code)]
+#[path = "common/edge_trace_corridor_oracle.rs"]
+mod edge_trace_corridor_oracle;
+#[allow(dead_code)]
+#[path = "common/edge_trace_cost_oracle.rs"]
+mod edge_trace_cost_oracle;
+#[allow(dead_code)]
+#[path = "common/edge_trace_oracle.rs"]
+mod edge_trace_oracle;
 #[allow(dead_code)]
 #[path = "common/equalize_oracle.rs"]
 mod equalize_oracle;
@@ -159,6 +174,9 @@ mod kernel_parity;
 #[path = "common/lab_encode_oracle.rs"]
 mod lab_encode_oracle;
 #[allow(dead_code)]
+#[path = "common/lab_oracle.rs"]
+mod lab_oracle;
+#[allow(dead_code)]
 #[path = "common/lab_select_oracle.rs"]
 mod lab_select_oracle;
 #[allow(dead_code)]
@@ -200,6 +218,12 @@ mod merge_hdr_oracle;
 #[allow(dead_code)]
 #[path = "common/model_mask_oracle.rs"]
 mod model_mask_oracle;
+#[allow(dead_code)]
+#[path = "common/neural_colorize_oracle.rs"]
+mod neural_colorize_oracle;
+#[allow(dead_code)]
+#[path = "common/neural_tiling_oracle.rs"]
+mod neural_tiling_oracle;
 #[allow(dead_code)]
 #[path = "common/opacity_byte_oracle.rs"]
 mod opacity_byte_oracle;
@@ -396,10 +420,14 @@ mod unpremultiply_oracle;
 #[path = "common/vibrance_law_oracle.rs"]
 mod vibrance_law_oracle;
 
+#[path = "blood_art_history.rs"]
+mod blood_art_history;
 #[path = "blood_detail.rs"]
 mod blood_detail;
 #[path = "blood_develop.rs"]
 mod blood_develop;
+#[path = "blood_edges.rs"]
+mod blood_edges;
 #[path = "blood_field.rs"]
 mod blood_field;
 #[path = "blood_fill.rs"]
@@ -418,6 +446,8 @@ mod blood_liquify;
 mod blood_masks;
 #[path = "blood_matting.rs"]
 mod blood_matting;
+#[path = "blood_neural.rs"]
+mod blood_neural;
 #[path = "blood_ops.rs"]
 mod blood_ops;
 #[path = "blood_panorama.rs"]

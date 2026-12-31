@@ -9,7 +9,7 @@
 //! The record's part within `reach` of the dabs and the source state's
 //! raster over the same canvas rect are read once as straight unit samples
 //! (`read_rect_rgba16`); the strokes head along the mode's luma
-//! ([`U16Art::luma`]: on Gray `doc_art_history::rgb_luma`, which reads the
+//! ([`U16Art::luma`]: on Gray `Luma::Rgb`, which reads the
 //! gray value itself on R = G = B; on Lab L\* times alpha), are painted into
 //! the f32 copy of the part through `blend::composite_source_into` (or
 //! `composite_source_frozen` under a transparency lock), and the part is
@@ -32,12 +32,10 @@
 //! every Art History plan adds (`precision_art_history::art_stroke_terms`).
 use serde_json::{json, Value};
 
-use crate::art_history_stroke::{generate, paint, ArtHistoryRequest};
-use crate::blend::{
-    blend_kind, composite_source_frozen, composite_source_into, BlendKind, BlendMode,
-};
+use crate::art_history_stroke::{generate, paint, ArtHistoryRequest, Gate, Luma, Pair, Part};
+use crate::blend::{blend_kind, BlendKind, BlendMode};
 use crate::brush_coverage::BrushRequest;
-use crate::doc_art_history::{reach_rect, rgb_luma, Pair, Part};
+use crate::doc_art_history::reach_rect;
 use crate::doc_lock::LOCK_TRANSPARENCY;
 use crate::job_control::JobContext;
 use crate::layer_rect::{canvas_rect_on_plane, plane_rect_offset};
@@ -62,7 +60,7 @@ pub(crate) struct U16Art {
     /// The mode's refusal of a blend mode, `None` to paint through it.
     pub(crate) blend_refusal: fn(BlendMode) -> Option<String>,
     /// The luma the strokes head along, of a straight unit sample.
-    pub(crate) luma: fn([f32; 4]) -> f64,
+    pub(crate) luma: Luma,
     /// The mode's blend behaviour (`blend::blend_kind` on Gray, the 8-bit
     /// Lab arms on Lab: `lab_blend::lab_blend_kind8`).
     pub(crate) kind: fn(BlendMode) -> BlendKind,
@@ -79,7 +77,7 @@ pub(crate) const GRAY_ART: U16Art = U16Art {
     source_refusal: GRAY_ART_SOURCE_REFUSAL,
     source_mode: PrecisionDocument::is_gray,
     blend_refusal: gray_blend_refusal,
-    luma: rgb_luma,
+    luma: Luma::Rgb,
     kind: blend_kind,
 };
 
@@ -248,20 +246,10 @@ impl PrecisionDocument {
         let frozen = self.lock_owner(index, LOCK_TRANSPARENCY).is_some();
         let rect = samples.current.rect;
         let mut acc = samples.current.samples;
-        let gate = |x: i64, y: i64| {
-            if selected {
-                (f64::from(selection[y as usize * canvas.0 as usize + x as usize]) / 65535.) as f32
-            } else {
-                1.
-            }
-        };
-        let composite = |px: &mut [f32; 4], colour: [f32; 4], alpha: f32, xy: (i64, i64)| {
-            let cs = [colour[0], colour[1], colour[2]];
-            if frozen {
-                composite_source_frozen(px, cs, alpha, (art.kind)(mode), xy);
-            } else {
-                composite_source_into(std::slice::from_mut(px), 0, cs, alpha, (art.kind)(mode), xy);
-            }
+        let gate = Gate {
+            words: selection,
+            width: canvas.0 as usize,
+            ..Gate::default()
         };
         if !paint(
             &strokes,
@@ -269,7 +257,8 @@ impl PrecisionDocument {
             rect,
             &mut acc,
             gate,
-            composite,
+            (art.kind)(mode),
+            frozen,
             job.range(0.1, 0.9),
         )? {
             job.report(1., 5)?;

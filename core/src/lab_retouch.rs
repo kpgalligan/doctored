@@ -23,7 +23,7 @@
 //! * **The Art History Brush (8 bits) is per channel on the codes**
 //!   (`gray_art_history`'s u16 walk under [`LAB_ART`]): a Normal composite of
 //!   `[L, a, b]`, from a Lab state only ([`LAB_ART_SOURCE_REFUSAL`]). Its
-//!   strokes head along L\* ([`lab_luma`]); its Tolerance test compares the
+//!   strokes head along L\* (`Luma::Lab`); its Tolerance test compares the
 //!   L\*, a\*, b\* and alpha codes (the kernel's largest premultiplied
 //!   difference over every channel), so a change in a\* or b\* alone counts.
 //!   Its modes are `lab_document::blend_refusal`'s: Darken and Lighten
@@ -86,19 +86,13 @@ pub(crate) const LAB_ART_TARGET_REFUSAL: &str =
 pub(crate) const LAB_ART_SOURCE_REFUSAL: &str =
     "The Art History Brush's source state is not a Lab Color raster";
 
-/// The luma a Lab stroke heads along: L\* (the first code as a unit
-/// sample) times alpha, premultiplied as `doc_art_history::rgb_luma` is.
-pub(crate) fn lab_luma(p: [f32; 4]) -> f64 {
-    f64::from(p[0]) * f64::from(p[3])
-}
-
 /// The 8-bit Lab document's Art History arm (module doc).
 pub(crate) const LAB_ART: U16Art = U16Art {
     target_refusal: LAB_ART_TARGET_REFUSAL,
     source_refusal: LAB_ART_SOURCE_REFUSAL,
     source_mode: PrecisionDocument::is_lab,
     blend_refusal: crate::lab_document::blend_refusal,
-    luma: lab_luma,
+    luma: crate::art_history_stroke::Luma::Lab,
     kind: crate::lab_blend::lab_blend_kind8,
 };
 

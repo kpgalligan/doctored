@@ -5,14 +5,16 @@
 //!
 //! The layer's pixels within `reach` of the dabs and the source state's
 //! layer over the same canvas rect are read once, as straight unit samples;
-//! the strokes head along the source's luminance (`rgb_luma`). The kernel
+//! the strokes head along the source's luminance (`Luma::Rgb`). The kernel
 //! generates every stroke against them, then paints into an f32
 //! copy of the layer's part through `blend::composite_source_into` (or
 //! `composite_source_frozen` under a transparency lock), and the part is
 //! quantized once, half-up. The layer never grows: strokes are clipped to
 //! the layer and the canvas.
-use crate::art_history_stroke::{generate, paint, reach, ArtHistoryRequest, ArtSamples};
-use crate::blend::{blend_kind, composite_source_frozen, composite_source_into, lum, BlendMode};
+use crate::art_history_stroke::{
+    generate, paint, reach, ArtHistoryRequest, Gate, Luma, Pair, Part,
+};
+use crate::blend::{blend_kind, BlendMode};
 use crate::brush_coverage::BrushRequest;
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
@@ -28,50 +30,6 @@ fn unit(p: [u8; 4]) -> [f32; 4] {
 /// Round half-up back to a byte, as `smudge_layer` does.
 fn byte(v: f32) -> u8 {
     (v.clamp(0., 1.) * 255. + 0.5).floor() as u8
-}
-
-/// One canvas-positioned part of a layer, read as unit samples.
-pub(crate) struct Part<const C: usize> {
-    /// The part's canvas rect: left, top, width, height.
-    pub rect: (i64, i64, u32, u32),
-    pub samples: Vec<[f32; C]>,
-}
-
-impl<const C: usize> Part<C> {
-    pub(crate) fn at(&self, x: i64, y: i64) -> Option<[f32; C]> {
-        let (rx, ry, rw, rh) = self.rect;
-        let (dx, dy) = (x - rx, y - ry);
-        if dx < 0 || dy < 0 || dx >= i64::from(rw) || dy >= i64::from(rh) {
-            return None;
-        }
-        Some(self.samples[dy as usize * rw as usize + dx as usize])
-    }
-}
-
-/// The two parts a click reads: the source state's and the layer's own,
-/// and the premultiplied luminance a stroke's heading reads on the source.
-pub(crate) struct Pair<const C: usize> {
-    pub source: Part<C>,
-    pub current: Part<C>,
-    pub luma: fn([f32; C]) -> f64,
-}
-
-impl<const C: usize> ArtSamples<C> for Pair<C> {
-    fn source(&self, x: i64, y: i64) -> Option<[f32; C]> {
-        self.source.at(x, y)
-    }
-    fn current(&self, x: i64, y: i64) -> Option<[f32; C]> {
-        self.current.at(x, y)
-    }
-    fn source_luma(&self, x: i64, y: i64) -> Option<f64> {
-        self.source.at(x, y).map(self.luma)
-    }
-}
-
-/// A straight unit RGBA sample's premultiplied luminance: `blend::lum`
-/// (the one luminosity) times alpha.
-pub(crate) fn rgb_luma(p: [f32; 4]) -> f64 {
-    f64::from(lum([p[0], p[1], p[2]])) * f64::from(p[3])
 }
 
 /// The canvas rect the strokes of `dabs` can reach (exclusive ends,
@@ -193,7 +151,7 @@ impl DrDocument {
         let samples = Pair {
             source: source_part,
             current,
-            luma: rgb_luma,
+            luma: Luma::Rgb,
         };
         let strokes = generate(request, dabs, &samples)?;
         if strokes.is_empty() {
@@ -205,18 +163,10 @@ impl DrDocument {
         let frozen = self.alpha_frozen(idx);
         let rect = samples.current.rect;
         let mut acc = samples.current.samples;
-        let gate = |x: i64, y: i64| {
-            selection.map_or(1., |s| {
-                f32::from(s[y as usize * canvas.0 as usize + x as usize]) / 255.
-            })
-        };
-        let composite = |px: &mut [f32; 4], colour: [f32; 4], alpha: f32, xy: (i64, i64)| {
-            let cs = [colour[0], colour[1], colour[2]];
-            if frozen {
-                composite_source_frozen(px, cs, alpha, blend_kind(mode), xy);
-            } else {
-                composite_source_into(std::slice::from_mut(px), 0, cs, alpha, blend_kind(mode), xy);
-            }
+        let gate = Gate {
+            bytes: selection.unwrap_or(&[]),
+            width: canvas.0 as usize,
+            ..Gate::default()
         };
         if !paint(
             &strokes,
@@ -224,7 +174,8 @@ impl DrDocument {
             rect,
             &mut acc,
             gate,
-            composite,
+            blend_kind(mode),
+            frozen,
             JobContext::NONE,
         )? {
             return Ok(None);

@@ -90,7 +90,7 @@
 //! (the commit and first projection after it is charged by the host,
 //! `ByteFilterAdmission.commitStageBytes`) — where it was the plane plus four sums, 48n + 2 BK,
 //! once the ring's n×8 was dropped) and filters alpha. Add Grain is a positional Box–Muller field
-//! blurred by `sampling_gaussian::gaussian_taps`, unit-variance at every roughness, scaled by
+//! blurred by `sampling_gaussian::gaussian_taps_in`'s taps, unit-variance at every roughness, scaled by
 //! `GRAIN_RMS_PER_AMOUNT` (0.001) × 4Y(1−Y). Both colour-only filters leave alpha exact and alpha-0
 //! pixels untouched. Tests and the `#[ignore]`d calibration probe: `tests/spatial_filters.rs`; the
 //! measurements are in `designs/phase-9f-selected-tone-status.md`.
@@ -297,7 +297,7 @@ pub(crate) struct CombineRecord {
     kind: u32,
 }
 
-/// The Gaussian tap count `gaussian_taps(size)` will return, without allocating.
+/// The Gaussian tap count `gaussian_taps_in(size)` will return, without allocating.
 fn grain_taps(size: f64) -> u64 {
     2 * (3.0 * size).ceil() as u64 + 1
 }

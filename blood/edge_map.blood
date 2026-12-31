@@ -1,0 +1,85 @@
+// The Magnetic Lasso's per-capture memo of edge samples (`edge_trace_cost.gradients`), in 16×16 tiles, ported
+// from `core/src/edge_map.rs`, whose module doc says what a map answers for and why it can change no result.
+// The map's memory is there, under its lock, and lent for one trace.
+namespace doctored.edge_map
+
+/// A tile's side in pixels.
+const TILE: i64 = 16
+/// Samples per tile.
+const TILE_SAMPLES: u64 = 256
+/// A tile not computed yet.
+const EMPTY: u32 = 4_294_967_295
+
+/// The straight RGBA8 pixels a map samples.
+@derive(Copy)
+pub struct Capture {
+    raw: view [u8]
+    width: i64
+    height: i64
+    /// Tiles per row of tiles.
+    across: u64
+}
+
+pub fn Capture.new(raw: view [u8], width: u32, height: u32) -> Capture {
+    Capture {
+        raw,
+        width: width.to_i64(),
+        height: height.to_i64(),
+        across: ((width.to_i64() + TILE - 1) / TILE).to_u64(),
+    }
+}
+
+/// The edge sample of pixel `(x, y)`, its coordinates clamped to the
+/// image, computing its tile first if the map lacks it. `slots` is per tile (raster order) its slot in
+/// `samples`, or `EMPTY`; `samples` has room for the most tiles the map may hold, `TILE_SAMPLES` per slot,
+/// row-major within the tile (one cut by the image's right or bottom edge leaves the rest of its slot
+/// unused), of which `used` are filled.
+pub fn Capture.gradient(
+    c: Capture,
+    mut slots: [u32],
+    mut samples: [[f32; 2]],
+    mut used: u64,
+    x: i64,
+    y: i64,
+) -> [f32; 2] {
+    let cx = std.num.clamp(x, 0, c.width - 1)
+    let cy = std.num.clamp(y, 0, c.height - 1)
+    let tile = (cy / TILE).to_u64() * c.across + (cx / TILE).to_u64()
+    let slot = slots[tile]
+    if slot == EMPTY { slot = c.fill(mut slots, mut samples, mut used, tile) }
+    samples[slot.to_u64() * TILE_SAMPLES + ((cy % TILE) * TILE + cx % TILE).to_u64()]
+}
+
+/// Computes `tile` into a new slot, first dropping every tile when one
+/// more would pass the room.
+fn Capture.fill(
+    c: Capture,
+    mut slots: [u32],
+    mut samples: [[f32; 2]],
+    mut used: u64,
+    tile: u64,
+) -> u32 {
+    if used > 0 && (used + 1) * TILE_SAMPLES > samples.len() {
+        for slot in mut slots { slot = EMPTY }
+        used = 0
+    }
+    let slot = used
+    let x0 = (tile % c.across).to_i64() * TILE
+    let y0 = (tile / c.across).to_i64() * TILE
+    let run = std.num.min(c.width - x0, TILE).to_u64()
+    used += 1
+    for row in 0..std.num.min(c.height - y0, TILE) {
+        let start = slot * TILE_SAMPLES + (row * TILE).to_u64()
+        doctored.edge_trace_cost.gradients(
+            c.raw,
+            c.width,
+            c.height,
+            x0,
+            y0 + row,
+            mut samples[start..start + run],
+        )
+    }
+    // Recorded last, so an interrupted fill leaves the tile empty.
+    slots[tile] = slot.to_u32()
+    slot.to_u32()
+}

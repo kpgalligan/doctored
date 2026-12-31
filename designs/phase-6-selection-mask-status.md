@@ -69,9 +69,9 @@ matting research, so the functional slices shipped while the advanced cutout gat
   condition (2026-10-10), and its assisted run is dropped.
 
 ## Magnetic Lasso cost rule
-The live wire (`../core/src/edge_trace.rs`, its terms in `../core/src/edge_trace_cost.rs`) is the cheapest 8-connected
+The live wire (`../core/src/edge_trace.rs`, its terms in `../blood/edge_trace_cost.blood`) is the cheapest 8-connected
 pixel path inside the corridor within Width of the trail.
-- **Edge sample.** Per pixel, the Sobel gradient (the one `ops_filters::sobel_gradient`) of each of R·a, G·a, B·a and A
+- **Edge sample.** Per pixel, the Sobel gradient (the one `ops_filters.sobel_gradient`) of each of R·a, G·a, B·a and A
   in unit range, borders replicated. The pixel's gradient `g` is the first of the four with the largest magnitude; its
   strength `s = min(1, |g|/4)`, so a full unit step reads 1.
 - **Step cost.** A step of length ℓ (1 or √2) along lattice direction `u` into pixel `q` costs

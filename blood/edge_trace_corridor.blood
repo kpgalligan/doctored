@@ -1,0 +1,309 @@
+// The Magnetic Lasso tracer's corridor (`edge_trace`, steps 1 and 3): the
+// pixels whose centre lies within `width` of the trail polyline, built by
+// stamping each segment's capsule as one exact x-interval per pixel row it
+// touches and merging the intervals per row (work O(Σ(segment length +
+// 2·width) plus the corridor's pixels), never a per-pixel × per-segment
+// test), plus the precomputed neighbour cursors the chamfer scan and
+// Dijkstra walk, and the chamfer trail distance itself. Ported from the
+// `core/src/edge_trace_corridor.rs` it replaced; `core/src/edge_trace.rs` has the pipeline and the cap a
+// corridor is refused over.
+namespace doctored.edge_trace_corridor
+
+/// The corridor: its pixels densely indexed in raster order.
+pub struct Corridor {
+    y0: i64
+    /// Per row from `y0`, the range of `pixels` it owns.
+    rows: Vec<[u64; 2]>
+    /// Corridor index → pixel.
+    pub pixels: Vec<[i64; 2]>
+    /// Per pixel, the corridor indices of its eight neighbours in the slot
+    /// order up-left, up, up-right, left, right, down-left, down, down-right
+    /// (`NONE` outside the corridor). Built once, in raster order, so the
+    /// chamfer scan and Dijkstra read one contiguous row per pixel instead of
+    /// searching; the first four slots precede the pixel in raster order and
+    /// the last four follow it.
+    pub neighbours: Vec<[u32; 8]>
+}
+
+/// An empty neighbour slot.
+pub const NONE: u32 = 4_294_967_295
+
+pub const SQRT_2: f64 = 1.4142135623730951
+
+/// Each neighbour slot's step length: orthogonal 1, diagonal √2.
+pub const STEPS: [f64; 8] = [SQRT_2, 1.0, SQRT_2, 1.0, 1.0, SQRT_2, 1.0, SQRT_2]
+
+/// The corridor covers `count` pixels, over the caller's limit.
+@derive(Copy)
+pub struct TooWide { pub count: u64 }
+
+/// The corridor index of pixel `(x, y)`.
+pub fn Corridor.index(c: Corridor, x: i64, y: i64) -> Option<u64> {
+    if y < c.y0 { return .None }
+    let row = (y - c.y0).to_u64()
+    if row >= c.rows.len() { return .None }
+    let low = c.rows[row][0]
+    let end = c.rows[row][1]
+    let high = end
+    while low < high {
+        let mid = low + (high - low) / 2
+        if c.pixels[mid][0] < x { low = mid + 1 } else { high = mid }
+    }
+    if low < end && c.pixels[low][0] == x { .Some(low) } else { .None }
+}
+
+/// One segment's capsule of radius `r` — the union of the two end discs and
+/// the swept rectangle — with the per-segment terms of `Capsule.row`
+/// computed once rather than once per row.
+struct Capsule {
+    a: [f64; 2]
+    b: [f64; 2]
+    r2: f64
+    d: [f64; 2]
+    l2: f64
+    /// `r · |b − a|`.
+    reach: f64
+}
+
+fn Capsule.new(a: [f64; 2], b: [f64; 2], r: f64) -> Capsule {
+    let d: [f64; 2] = [b[0] - a[0], b[1] - a[1]]
+    let l2 = d[0] * d[0] + d[1] * d[1]
+    Capsule { a, b, r2: r * r, d, l2, reach: r * l2.sqrt() }
+}
+
+/// `span` widened to hold `[l, h]`, when that is an interval.
+fn joined(span: [f64; 2], l: f64, h: f64) -> [f64; 2] {
+    if !(l <= h) { return span }
+    [doctored.float.min64(span[0], l), doctored.float.max64(span[1], h)]
+}
+
+/// The exact x-interval of the horizontal line `y = cy` inside the
+/// capsule, which is one interval because the capsule is convex.
+fn Capsule.row(c: Capsule, cy: f64) -> Option<[f64; 2]> {
+    let dx = c.d[0]
+    let dy = c.d[1]
+    let span: [f64; 2] = [std.f64.INFINITY, std.f64.NEG_INFINITY]
+    let ends: [[f64; 2]; 2] = [c.a, c.b]
+    for k in 0..2 {
+        let q = c.r2 - (cy - ends[k][1]) * (cy - ends[k][1])
+        if q >= 0.0 {
+            let s = q.sqrt()
+            span = joined(span, ends[k][0] - s, ends[k][0] + s)
+        }
+    }
+    if c.l2 > 0.0 {
+        let ey = cy - c.a[1]
+        let rl = std.f64.NEG_INFINITY
+        let rh = std.f64.INFINITY
+        // The projection parameter in [0, 1]: (x − ax)·dx + ey·dy ∈ [0, l²].
+        if dx != 0.0 {
+            let p = (-ey * dy) / dx + c.a[0]
+            let q = (c.l2 - ey * dy) / dx + c.a[0]
+            rl = doctored.float.max64(rl, doctored.float.min64(p, q))
+            rh = doctored.float.min64(rh, doctored.float.max64(p, q))
+        } else if !(0.0 <= ey * dy && ey * dy <= c.l2) {
+            rl = std.f64.INFINITY
+        }
+        // The perpendicular distance: |(x − ax)·dy − ey·dx| ≤ r·l.
+        if dy != 0.0 {
+            let p = (ey * dx - c.reach) / dy + c.a[0]
+            let q = (ey * dx + c.reach) / dy + c.a[0]
+            rl = doctored.float.max64(rl, doctored.float.min64(p, q))
+            rh = doctored.float.min64(rh, doctored.float.max64(p, q))
+        } else if (ey * dx).abs() > c.reach {
+            rl = std.f64.INFINITY
+        }
+        span = joined(span, rl, rh)
+    }
+    if span[0] <= span[1] { .Some(span) } else { .None }
+}
+
+/// The segments of a polyline; a single point is one of no length.
+fn segments(poly: [[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let out: Vec<[[f64; 2]; 2]> = []
+    if poly.len() == 1 { out.push([poly[0], poly[0]]) }
+    for k in 1..poly.len() { out.push([poly[k - 1], poly[k]]) }
+    out
+}
+
+/// The corridor of radius `r` about `poly` on a `w` × `h` image, refused over `most` pixels.
+pub fn corridor(poly: [[f64; 2]], r: f64, w: u32, h: u32, most: u64) -> Corridor fails { TooWide } {
+    let wi = w.to_i64()
+    let hi = h.to_i64()
+    let y_min = std.f64.INFINITY
+    let y_max = std.f64.NEG_INFINITY
+    for p in poly {
+        y_min = doctored.float.min64(y_min, p[1])
+        y_max = doctored.float.max64(y_max, p[1])
+    }
+    let y0 = std.num.max((y_min - r - 0.5).ceil().to_i64(), 0)
+    let y1 = std.num.min((y_max + r - 0.5).floor().to_i64(), hi - 1)
+    // One bucket per row; a stamp overlapping the row's latest one merges
+    // into it at once, since consecutive segments overlap almost entirely.
+    let buckets: Vec<Vec<(i64, i64)>> = []
+    for _ in y0..y1 + 1 { buckets.push([]) }
+    for s in segments(poly) {
+        let a = s[0]
+        let b = s[1]
+        let capsule = Capsule.new(a, b, r)
+        let top = (doctored.float.min64(a[1], b[1]) - r - 0.5).ceil().to_i64()
+        let bottom = (doctored.float.max64(a[1], b[1]) + r - 0.5).floor().to_i64()
+        for y in std.num.max(top, y0)..std.num.min(bottom, y1) + 1 {
+            let .Some(span) = capsule.row(y.to_f64() + 0.5) else { continue }
+            let x_lo = std.num.max((span[0] - 0.5).ceil().to_i64(), 0)
+            let x_hi = std.num.min((span[1] - 0.5).floor().to_i64(), wi - 1)
+            if x_lo > x_hi { continue }
+            let row = (y - y0).to_u64()
+            let held = buckets[row].len()
+            if held > 0 {
+                let last = buckets[row][held - 1]
+                if x_lo <= last.1 + 1 && x_hi + 1 >= last.0 {
+                    buckets[row][held - 1] = (std.num.min(last.0, x_lo), std.num.max(last.1, x_hi))
+                    continue
+                }
+            }
+            buckets[row].push((x_lo, x_hi))
+        }
+    }
+    let count: u64 = 0
+    for row in mut buckets {
+        row.sort()
+        let merged: Vec<(i64, i64)> = Vec.with_capacity(row.len())
+        for k in 0..row.len() {
+            let (lo, high) = row[k]
+            let n = merged.len()
+            if n > 0 && lo <= merged[n - 1].1 + 1 {
+                merged[n - 1] = (merged[n - 1].0, std.num.max(merged[n - 1].1, high))
+            } else {
+                merged.push((lo, high))
+            }
+        }
+        for k in 0..merged.len() { count += (merged[k].1 - merged[k].0 + 1).to_u64() }
+        row = merged
+    }
+    if count > most { fail TooWide { count } }
+    let rows: Vec<[u64; 2]> = Vec.with_capacity(buckets.len())
+    let pixels: Vec<[i64; 2]> = Vec.with_capacity(count)
+    for k in 0..buckets.len() {
+        let start = pixels.len()
+        for j in 0..buckets[k].len() {
+            let (lo, high) = buckets[k][j]
+            for x in lo..high + 1 { pixels.push([x, y0 + k.to_i64()]) }
+        }
+        rows.push([start, pixels.len()])
+    }
+    // One two-pointer walk per adjacent row pair finds, per pixel, the first
+    // index of the row above / below at or past x − 1; the neighbour table is
+    // read off those cursors, so no neighbour lookup ever searches.
+    let above: Vec<u32> = Vec.filled(pixels.len(), NONE)
+    let below: Vec<u32> = Vec.filled(pixels.len(), NONE)
+    for k in 0..rows.len() {
+        if k > 0 { link(pixels, rows[k], rows[k - 1], mut above) }
+        if k + 1 < rows.len() { link(pixels, rows[k], rows[k + 1], mut below) }
+    }
+    let neighbours: Vec<[u32; 8]> = Vec.with_capacity(pixels.len())
+    for i in 0..pixels.len() {
+        let x = pixels[i][0]
+        let y = pixels[i][1]
+        let up = near(pixels, above[i], x, y - 1)
+        let left = if i == 0 { NONE } else { beside(pixels, i - 1, x - 1, y) }
+        let right = beside(pixels, i + 1, x + 1, y)
+        let down = near(pixels, below[i], x, y + 1)
+        neighbours.push([up[0], up[1], up[2], left, right, down[0], down[1], down[2]])
+    }
+    Corridor { y0, rows, pixels, neighbours }
+}
+
+/// `j` where it is the pixel `(x, y)`.
+fn beside(pixels: [[i64; 2]], j: u64, x: i64, y: i64) -> u32 {
+    if j < pixels.len() && pixels[j][0] == x && pixels[j][1] == y { j.to_u32() } else { NONE }
+}
+
+/// The corridor indices of `(x − 1, y)`, `(x, y)` and `(x + 1, y)` from a
+/// cursor at or before the first of them (`above` / `below`): corridor
+/// indices run in raster order, so those three are among the cursor's next
+/// three pixels.
+fn near(pixels: [[i64; 2]], cursor: u32, x: i64, y: i64) -> [u32; 3] {
+    let out: [u32; 3] = [NONE, NONE, NONE]
+    let start = cursor.to_u64()
+    for k in start..std.num.min(start + 3, pixels.len()) {
+        let px = pixels[k][0]
+        if pixels[k][1] == y && x - 1 <= px && px <= x + 1 {
+            out[(px - x + 1).to_u64()] = k.to_u32()
+        }
+    }
+    out
+}
+
+/// For each pixel of the `here` row, the first index of the `there` row
+/// whose x is at least the pixel's x − 1 (a two-pointer walk).
+fn link(pixels: [[i64; 2]], here: [u64; 2], there: [u64; 2], mut out: [u32]) {
+    let j = there[0]
+    for i in here[0]..here[1] {
+        let x = pixels[i][0]
+        while j < there[1] && pixels[j][0] < x - 1 { j += 1 }
+        out[i] = j.to_u32()
+    }
+}
+
+/// The pixel a point lies in, the image's far edges in its last ones.
+pub fn pixel_of(p: [f64; 2], w: u32, h: u32) -> [i64; 2] {
+    [
+        std.num.min(p[0].floor().to_i64(), w.to_i64() - 1),
+        std.num.min(p[1].floor().to_i64(), h.to_i64() - 1),
+    ]
+}
+
+/// The chamfer distance (orthogonal 1, diagonal √2) of every corridor pixel
+/// from the polyline's rasterized pixels: a two-pass multi-source raster scan
+/// over the corridor, O(corridor px). Unreached pixels stay infinite.
+pub fn trail_distance(c: Corridor, poly: [[f64; 2]], w: u32, h: u32) -> Vec<f32> {
+    let n = c.pixels.len()
+    let d: Vec<f32> = Vec.filled(n, std.f32.INFINITY)
+    for s in segments(poly) {
+        let a = s[0]
+        let b = s[1]
+        let dx = b[0] - a[0]
+        let dy = b[1] - a[1]
+        let len = (dx * dx + dy * dy).sqrt()
+        let steps = doctored.float.max64((len * 2.0).ceil(), 1.0).to_u64()
+        for k in 0..steps + 1 {
+            let t = k.to_f64() / steps.to_f64()
+            let p = pixel_of([a[0] + dx * t, a[1] + dy * t], w, h)
+            if c.index(p[0], p[1]) is .Some(i) { d[i] = 0.0 }
+        }
+    }
+    // Forward: the four neighbours before the pixel in raster order;
+    // backward: the four after it.
+    for pass in 0..2 {
+        let forward = pass == 0
+        let from: u64 = if forward { 0 } else { 4 }
+        for k in 0..n {
+            let i = if forward { k } else { n - 1 - k }
+            let best = d[i]
+            for slot in from..from + 4 {
+                let q = c.neighbours[i][slot]
+                if q != NONE {
+                    best = doctored.float.min32(best, d[q.to_u64()] + STEPS[slot].to_f32())
+                }
+            }
+            d[i] = best
+        }
+    }
+    d
+}
+
+// ------------------------------------------------------------- the exports --
+
+/// For the tests, since only its whole pixels show: one row of a segment's capsule, `ends` its two points.
+/// `found` says whether the line meets it.
+@export("drb_edge_capsule_row")
+pub fn export_capsule_row(ends: [[f64; 2]], r: f64, cy: f64, mut out: [f64], mut found: bool) -> i32 {
+    found = false
+    if Capsule.new(ends[0], ends[1], r).row(cy) is .Some(span) {
+        found = true
+        out[0] = span[0]
+        out[1] = span[1]
+    }
+    1
+}

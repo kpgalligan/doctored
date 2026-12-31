@@ -7,7 +7,7 @@
 //! clamped-edge extension.
 //!
 //! Below σ 4 it is the normalized ceil(3*sigma) FIR
-//! ([`gaussian_taps`]). Its vertical pass reads a ring of min(taps, h)
+//! ([`gaussian_taps_in`]). Its vertical pass reads a ring of min(taps, h)
 //! horizontal rows instead of a whole horizontal plane, each row computed
 //! once in the same tap order, so the output is bit-identical. That pass is
 //! [`blur_band`], which computes any `BAND_ROWS`-aligned row range of the
@@ -210,24 +210,18 @@ pub(crate) fn blur_band(
 }
 
 /// The normalized binary64 taps of this module's Gaussian: `2*ceil(3*sigma)+1`
-/// weights centred on the middle one. The one copy of the tap arithmetic —
+/// weights centred on the middle one at 8 and 16 bits. The one copy of the tap arithmetic —
 /// the filters and Add Grain's scalar blur (`ops_spatial`) both read it,
 /// so the two can never disagree about what a sigma means.
-pub(crate) fn gaussian_taps(sigma: f64) -> Result<Vec<f64>, String> {
-    gaussian_taps_in(sigma, &SampleRange::Unit)
-}
-
-/// [`gaussian_taps`] in `range`: `2*half+1` weights with [`half_width`]'s
-/// reach, so a 32-bit float layer (`Extended`) gets the wider kernel whose
+///
+/// Their reach is [`half_width`]'s in `range`, so a 32-bit float layer (`Extended`) gets the wider kernel whose
 /// dropped tails are under `EXTENDED_TAIL`. The Blur and Sharpen brushes
 /// (`retouch_brush`) read it at either depth.
 pub(crate) fn gaussian_taps_in(sigma: f64, range: &SampleRange) -> Result<Vec<f64>, String> {
     taps_of(sigma, half_width(sigma, range))
 }
 
-/// The `2*half+1` normalized taps of a Gaussian of `sigma`: [`gaussian_taps`]
-/// at its own `ceil(3*sigma)`, and a float layer's wider kernel
-/// ([`half_width`]).
+/// The `2*half+1` normalized taps of a Gaussian of `sigma`.
 fn taps_of(sigma: f64, half: i64) -> Result<Vec<f64>, String> {
     if !sigma.is_finite() || sigma <= 0.0 {
         return Err("Gaussian sigma must be finite and positive".into());

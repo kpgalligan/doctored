@@ -244,8 +244,6 @@ mod durable_file;
 mod edge_map;
 mod edge_refine;
 mod edge_trace;
-mod edge_trace_corridor;
-mod edge_trace_cost;
 mod equalize;
 mod equalize_apply;
 mod evaluation_native;

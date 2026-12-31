@@ -70,8 +70,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "edge_map.rs",
     "edge_refine.rs",
     "edge_trace.rs",
-    "edge_trace_corridor.rs",
-    "edge_trace_cost.rs",
     "equalize.rs",
     "exr_float.rs",
     "fade.rs",

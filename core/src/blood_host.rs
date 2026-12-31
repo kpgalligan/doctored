@@ -117,6 +117,22 @@ pub(crate) type PlateRows<'a> = dyn Fn(u32, &mut [[f32; 4]]) -> Result<(), Strin
 /// Takes a component: its canvas pixels in discovery order and its inclusive bounds.
 pub(crate) type Components<'a> = dyn Fn(&[u32], [u32; 4]) + 'a;
 
+/// Takes a path's vertices.
+pub(crate) type Points<'a> = dyn Fn(&[[f32; 2]]) + 'a;
+
+/// Takes a generated stroke: its colour, its alpha and its dabs.
+pub(crate) type Strokes<'a> = dyn Fn(&[f32], f32, &[[f64; 4]]) -> Result<(), String> + 'a;
+
+/// A layer's pixels through its document's own profile, a run at a time.
+pub(crate) trait Transfer {
+    /// The pixels `at` as PCS XYZ.
+    fn pcs(&self, at: &[usize], out: &mut [[f64; 3]]);
+    /// The profile's linear components, encoded.
+    fn encoded(&self, _linear: &[[f64; 3]], _out: &mut [[f32; 3]]) {
+        unreachable!("this kernel writes no pixels of the document")
+    }
+}
+
 enum Failure {
     Refused(String),
     Panicked(Box<dyn Any + Send>),
@@ -399,6 +415,61 @@ extern "C" fn drb_host_component(
     let (pixels, bounds) = unsafe { (lent(pixels, count), lent(bounds, four)) };
     host.call(|found| {
         found(pixels, [bounds[0], bounds[1], bounds[2], bounds[3]]);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_points(context: u64, points: *const [f32; 2], count: usize) -> i32 {
+    let (host, points) = unsafe { (hosted::<Points>(context), lent(points, count)) };
+    host.call(|take| {
+        take(points);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_stroke(
+    context: u64,
+    color: *const f32,
+    planes: usize,
+    alpha: f32,
+    dabs: *const [f64; 4],
+    count: usize,
+) -> i32 {
+    let host = unsafe { hosted::<Strokes>(context) };
+    let (color, dabs) = unsafe { (lent(color, planes), lent(dabs, count)) };
+    host.call(|take| take(color, alpha, dabs))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_pcs(
+    context: u64,
+    at: *const usize,
+    count: usize,
+    out: *mut [f64; 3],
+    len: usize,
+) -> i32 {
+    let host = unsafe { hosted::<dyn Transfer>(context) };
+    let (at, out) = unsafe { (lent(at, count), lent_mut(out, len)) };
+    host.call(|transfer| {
+        transfer.pcs(at, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_encoded(
+    context: u64,
+    linear: *const [f64; 3],
+    count: usize,
+    out: *mut [f32; 3],
+    len: usize,
+) -> i32 {
+    let host = unsafe { hosted::<dyn Transfer>(context) };
+    let (linear, out) = unsafe { (lent(linear, count), lent_mut(out, len)) };
+    host.call(|transfer| {
+        transfer.encoded(linear, out);
         Ok(())
     })
 }

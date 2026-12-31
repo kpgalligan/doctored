@@ -1,0 +1,575 @@
+// The Magnetic Lasso's live-wire edge tracer, ported from `core/src/edge_trace.rs`, whose module doc has the
+// pipeline, its seven steps and why each number is what it is. The request's JSON, the caps and the refusals'
+// sentences are there.
+namespace doctored.edge_trace
+
+/// Douglas–Peucker tolerance in pixels for a vertex at its pixel's centre
+/// (module doc, step 7): the centre is only known to within half a pixel.
+const SIMPLIFY_TOLERANCE: f64 = 0.5
+/// Douglas–Peucker tolerance in pixels for a located vertex: a quarter of a
+/// pixel. Were a located vertex as loose as a centre, the chord from a
+/// corner's centre (half a pixel off a hard side) to a vertex far along the
+/// side would stand in for the side and half-cover its pixels; at a quarter
+/// the side's vertex next to the corner is kept, so the chord stays at the
+/// corner. Tighter costs vertices where located points follow a binary
+/// staircase's steps: a radius-1000 binary disc traced in four quarters
+/// (`core/tests/edge_trace.rs`) simplifies to 1,136 vertices at a quarter,
+/// 2,629 at an eighth and 291 at a half.
+const LOCATED_TOLERANCE: f64 = 0.25
+/// The fasten tail never needs more than this many pixels of path beyond it.
+const TAIL_CAP: f64 = 32.0
+
+/// A trace request. `end` is empty for the strongest qualifying edge pixel near the
+/// trail's last point, or the one point whose pixel it is; no leg's corridor may pass `most` pixels.
+struct TraceParams {
+    from: [f64; 2]
+    trail: view [[f64; 2]]
+    end: view [[f64; 2]]
+    width: f64
+    contrast: f64
+    frequency: f64
+    most: u64
+}
+
+/// A traced path.
+struct EdgeTrace {
+    /// Path vertices, each its pixel's located edge point or its centre and
+    /// inside that pixel's half-open square, `from`'s pixel first.
+    vertices: Vec<[f32; 2]>
+    /// The vertex the host should fasten at, if any.
+    fasten: Option<u64>
+    /// The corridor's pixel count, the work this trace did.
+    corridor_px: u64
+}
+
+/// A point of the trace lies outside its corridor.
+@derive(Copy)
+struct Outside {}
+/// No path joins the ends inside the corridor.
+@derive(Copy)
+struct NoPath {}
+/// The search's predecessors do not lead back to the start.
+@derive(Copy)
+struct Broken {}
+
+/// Frequency → the path length after which the tracer fastens: none at 0
+/// (where only a loop's junction fastens, module doc step 6), then
+/// log-linear from 800 px at 1 to 40 px at the default 57 and on to 8 px
+/// at 100. Log-linear because the slider's useful range spans two orders of
+/// magnitude; 8 px at 100 still leaves a few simplified vertices between
+/// anchors.
+fn fasten_distance(frequency: f64) -> Option<f64> needs { doctored.libm.Libm } {
+    if frequency <= 0.0 { return .None }
+    if frequency <= 57.0 {
+        .Some(between(800.0, 40.0, (frequency - 1.0) / 56.0))
+    } else {
+        .Some(between(40.0, 8.0, (frequency - 57.0) / 43.0))
+    }
+}
+
+fn between(a: f64, b: f64, t: f64) -> f64 needs { doctored.libm.Libm } {
+    let from = doctored.libm.Libm.log(a)
+    let to = doctored.libm.Libm.log(b)
+    doctored.libm.Libm.exp(from + (to - from) * std.f64.clamp(t, 0.0, 1.0))
+}
+
+/// Traces one live-wire path (module doc), reading its edge
+/// samples through `at`, which clamps to the image.
+fn trace(w: u32, h: u32, p: TraceParams, at: (i64, i64) -> [f32; 2]) -> EdgeTrace
+    needs { doctored.libm.Libm }
+    fails { doctored.edge_trace_corridor.TooWide, Outside, NoPath, Broken }
+{
+    // A trail that turned back toward `from` is traced as two legs joined
+    // at its turning point (module doc, step 6), so the loop is not cut
+    // short by the shortest way home.
+    let path: Vec<[i64; 2]> = []
+    let corridor_px: u64 = 0
+    let junction: Option<u64> = .None
+    if loop_turn(p) is .Some(far) {
+        // The out leg snaps near the turning point like any live wire,
+        // so the junction sits on the edge rather than out on the trail;
+        // the way back starts from that very pixel.
+        let out = trace_leg(w, h, p, p.from, p.trail[0..far + 1], [], at)?
+        path = out.0
+        let last = path.len() - 1
+        let turn: [f64; 2] = [path[last][0].to_f64() + 0.5, path[last][1].to_f64() + 0.5]
+        let home = trace_leg(w, h, p, turn, p.trail[far + 1..p.trail.len], p.end, at)?
+        for k in 1..home.0.len() { path.push(home.0[k]) }
+        corridor_px = out.1 + home.1
+        junction = .Some(last)
+    } else {
+        let whole = trace_leg(w, h, p, p.from, p.trail, p.end, at)?
+        path = whole.0
+        corridor_px = whole.1
+    }
+    // Cumulative path length at each pixel after the first.
+    let lengths: Vec<f64> = Vec.with_capacity(path.len())
+    let total: f64 = 0.0
+    for k in 1..path.len() {
+        let diagonal = path[k - 1][0] != path[k][0] && path[k - 1][1] != path[k][1]
+        total += if diagonal { doctored.edge_trace_corridor.SQRT_2 } else { 1.0 }
+        lengths.push(total)
+    }
+    // Path pixel `k` (≥ 1) leaves a tail long enough to fasten at.
+    let tail = doctored.float.min64(p.width, TAIL_CAP)
+    let fasten: Option<u64> = .None
+    if fasten_distance(p.frequency) is .Some(limit) {
+        for k in 0..lengths.len() {
+            if !(lengths[k] >= limit) { continue }
+            if total - lengths[k] >= tail { fasten = .Some(k + 1) }
+            break
+        }
+    }
+    if junction is .Some(k) {
+        if k > 0 && total - lengths[k - 1] >= tail && k < (fasten ?? std.u64.MAX) { fasten = .Some(k) }
+    }
+    // Each path pixel's vertex on the edge it locates (module doc, step 7),
+    // reading only the path's own samples.
+    let t = (p.contrast / 100.0).to_f32()
+    let placed: Vec<doctored.edge_trace_cost.Placed> = Vec.with_capacity(path.len())
+    for q in path { placed.push(doctored.edge_trace_cost.place(q[0], q[1], t, at)) }
+    if fasten is .Some(k) {
+        let head = simplify(placed[0..k + 1])
+        let rest = simplify(placed[k..placed.len()])
+        let at_vertex = head.len() - 1
+        for i in 1..rest.len() { head.push(rest[i]) }
+        return EdgeTrace { vertices: head, fasten: .Some(at_vertex), corridor_px }
+    }
+    EdgeTrace { vertices: simplify(placed), fasten: .None, corridor_px }
+}
+
+fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let dx = a[0] - b[0]
+    let dy = a[1] - b[1]
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The trail index to split a looping trail at (module doc, step 6): the
+/// point farthest from `from`, when it lies more than `2·width` away, the
+/// trail's last point is back within `2·width` of `from`, the farthest
+/// point is not the last, and the closed polygon `from → trail… → from`
+/// encloses at least `width ×` that farthest distance — so a pointer that
+/// overshot and backed up along its own path is not a loop.
+fn loop_turn(p: TraceParams) -> Option<u64> {
+    let far: u64 = 0
+    let distance = std.f64.NEG_INFINITY
+    for i in 0..p.trail.len {
+        let d = apart(p.trail[i], p.from)
+        if d > distance {
+            far = i
+            distance = d
+        }
+    }
+    let back = 2.0 * p.width
+    let last = p.trail.len - 1
+    // Twice the shoelace area of the closed polygon `from → trail… → from`:
+    // a pointer that backed up along its own path encloses next to nothing.
+    let sum: f64 = -0.0
+    let a = p.from
+    for i in 0..p.trail.len + 1 {
+        let b = if i < p.trail.len { p.trail[i] } else { p.from }
+        sum += a[0] * b[1] - b[0] * a[1]
+        a = b
+    }
+    let encloses = sum.abs() / 2.0 >= p.width * distance
+    if distance > back && apart(p.trail[last], p.from) <= back && far < last && encloses {
+        .Some(far)
+    } else {
+        .None
+    }
+}
+
+/// What a leg's search runs over.
+struct Leg {
+    corridor: doctored.edge_trace_corridor.Corridor
+    /// Per pixel, its distance from the trail.
+    distance: Vec<f32>
+    /// Per pixel, the unit cost of entering it along each lattice axis.
+    unit: Vec<[f64; 4]>
+    start: u64
+    end: u64
+}
+
+/// The leg `from → trail… → end` up to its search (module doc, steps 1–4 and the end of 5).
+fn leg_of(
+    w: u32,
+    h: u32,
+    p: TraceParams,
+    from: [f64; 2],
+    trail: [[f64; 2]],
+    end: [[f64; 2]],
+    at: (i64, i64) -> [f32; 2],
+) -> Leg needs { doctored.libm.Libm } fails { doctored.edge_trace_corridor.TooWide, Outside } {
+    let poly: Vec<[f64; 2]> = Vec.with_capacity(trail.len() + 2)
+    poly.push(from)
+    for q in trail { poly.push(q) }
+    if end.len() > 0 { poly.push(end[0]) }
+    let c = doctored.edge_trace_corridor.corridor(poly, p.width, w, h, p.most)?
+    let n = c.pixels.len()
+    let terms: Vec<doctored.edge_trace_cost.EdgeTerms> = Vec.with_capacity(n)
+    for q in c.pixels { terms.push(doctored.edge_trace_cost.edge_terms(q[0], q[1], at)) }
+    let d = doctored.edge_trace_corridor.trail_distance(c, poly, w, h)
+    let t = (p.contrast / 100.0).to_f32()
+    let c_max: f32 = 0.0
+    for e in terms { c_max = doctored.float.max32(c_max, e.strength) }
+    let unit: Vec<[f64; 4]> = Vec.with_capacity(n)
+    for i in 0..n {
+        let pull = doctored.float.min64(d[i].to_f64(), p.width) / p.width
+        unit.push(doctored.edge_trace_cost.unit_costs(terms[i], t, c_max, pull))
+    }
+    let start = locate(c, from, w, h)?
+    let goal = if end.len() > 0 {
+        locate(c, end[0], w, h)?
+    } else {
+        let last = trail[trail.len() - 1]
+        // The strongest, then the nearer, then the lower index.
+        let snapped: Option<u64> = .None
+        let strongest: i32 = 0
+        let nearest: f64 = 0.0
+        for q in 0..n {
+            let s = terms[q].strength
+            if !(s >= t) { continue }
+            let centre: [f64; 2] = [c.pixels[q][0].to_f64() + 0.5, c.pixels[q][1].to_f64() + 0.5]
+            let reach = apart(centre, last)
+            if !(reach <= p.width) { continue }
+            let order = doctored.float.total_order32(s)
+            let better = snapped.is_none() || order > strongest
+                || (order == strongest
+                    && doctored.float.total_order64(reach) < doctored.float.total_order64(nearest))
+            if better {
+                snapped = .Some(q)
+                strongest = order
+                nearest = reach
+            }
+        }
+        if snapped is .Some(q) { q } else { locate(c, last, w, h)? }
+    }
+    Leg { corridor: c, distance: d, unit, start, end: goal }
+}
+
+fn locate(c: doctored.edge_trace_corridor.Corridor, point: [f64; 2], w: u32, h: u32) -> u64
+    fails { Outside }
+{
+    let q = doctored.edge_trace_corridor.pixel_of(point, w, h)
+    let .Some(i) = c.index(q[0], q[1]) else { fail Outside {} }
+    i
+}
+
+/// One Dijkstra leg `from → trail… → end` (module doc, steps 1–5),
+/// answering the path's pixels and its corridor's pixel count.
+fn trace_leg(
+    w: u32,
+    h: u32,
+    p: TraceParams,
+    from: [f64; 2],
+    trail: [[f64; 2]],
+    end: [[f64; 2]],
+    at: (i64, i64) -> [f32; 2],
+) -> (Vec<[i64; 2]>, u64) needs { doctored.libm.Libm }
+    fails { doctored.edge_trace_corridor.TooWide, Outside, NoPath, Broken }
+{
+    let leg = leg_of(w, h, p, from, trail, end, at)?
+    let n = leg.corridor.pixels.len()
+    let dist: Vec<f64> = Vec.filled(n, std.f64.INFINITY)
+    let prev: Vec<u64> = Vec.filled(n, std.u64.MAX)
+    let path = shortest_path(leg.corridor, leg.unit, leg.start, leg.end, mut dist, mut prev, { _, _ => {} })?
+    let pixels: Vec<[i64; 2]> = Vec.with_capacity(path.len())
+    for q in path { pixels.push(leg.corridor.pixels[q]) }
+    (pixels, n)
+}
+
+const BUCKET: f64 = doctored.edge_trace_cost.LAMBDA / 2.0
+const RING: u64 = 128
+
+/// The bucket of a cost. Multiplying by the reciprocal is monotone too, and every step still
+/// moves at least one bucket on (it is ≥ 2·BUCKET).
+fn key(cost: f64) -> u64 { (cost * (1.0 / BUCKET)).to_u64() }
+
+/// Dijkstra over the corridor from `start` to `end` (module doc, step 5),
+/// answering the corridor indices along the path. `dist` is lent as infinities and `prev` as `u64.MAX`, one a
+/// pixel; `visit` is given each queue entry as it is taken, its cost's bits and its index.
+///
+/// The queue pops exactly in `(cost, corridor index)` order — corridor
+/// indices run in raster order, so ties resolve by pixel index — but is a
+/// ring of cost buckets `BUCKET` wide rather than a binary heap, with which
+/// the `make cancel-bench` probe's trace measured slower. It is an exact
+/// replacement: every step costs at least `LAMBDA = 2·BUCKET`, so nothing is
+/// ever pushed into the bucket being drained, each bucket is sorted by
+/// `(cost bits, index)` (finite non-negative costs order like their IEEE
+/// bits) before it drains, and a step costs at most
+/// `√2·(LAMBDA + 1 + TRAIL_PULL)` < `RING` buckets. `unit[q][axis]` is the
+/// cost of entering `q` along a lattice axis (`edge_trace_cost.AXIS`).
+fn shortest_path(
+    c: doctored.edge_trace_corridor.Corridor,
+    unit: [[f64; 4]],
+    start: u64,
+    end: u64,
+    mut dist: [f64],
+    mut prev: [u64],
+    visit: (u64, u64) -> (),
+) -> Vec<u64> fails { NoPath, Broken } {
+    drain(c, unit, start, end, mut dist, mut prev, visit)
+    if !dist[end].is_finite() { fail NoPath {} }
+    let path: Vec<u64> = [end]
+    let last = end
+    while last != start {
+        last = prev[last]
+        if last == std.u64.MAX { fail Broken {} }
+        path.push(last)
+    }
+    path.reverse()
+    path
+}
+
+/// `shortest_path`'s search, until it takes `end` or nothing is left.
+fn drain(
+    c: doctored.edge_trace_corridor.Corridor,
+    unit: [[f64; 4]],
+    start: u64,
+    end: u64,
+    mut dist: [f64],
+    mut prev: [u64],
+    visit: (u64, u64) -> (),
+) {
+    let ring: Vec<Vec<(u64, u64)>> = []
+    for _ in 0..RING { ring.push([]) }
+    dist[start] = 0.0
+    ring[0].push(((0.0f64).to_bits(), start))
+    let current: u64 = 0
+    let pending: u64 = 1
+    while pending > 0 {
+        let slot = current % RING
+        let batch = std.mem.take(mut ring[slot])
+        pending -= batch.len()
+        batch.sort()
+        for k in 0..batch.len() {
+            let (bits, idx) = batch[k]
+            visit(bits, idx)
+            if idx == end { return }
+            let cost = std.f64.from_bits(bits)
+            if cost > dist[idx] { continue }
+            for j in 0..8 {
+                if c.neighbours[idx][j] == doctored.edge_trace_corridor.NONE { continue }
+                let q = c.neighbours[idx][j].to_u64()
+                let step = doctored.edge_trace_corridor.STEPS[j]
+                let next = cost + step * unit[q][doctored.edge_trace_cost.AXIS[j]]
+                if next < dist[q] {
+                    dist[q] = next
+                    prev[q] = idx
+                    ring[key(next) % RING].push((next.to_bits(), q))
+                    pending += 1
+                }
+            }
+        }
+        batch.clear()
+        ring[slot] = batch
+        current += 1
+    }
+}
+
+/// Drops collinear runs (an exactly zero cross product, which the placed
+/// points of a pixel-aligned step or of flat ground have), then runs
+/// Douglas–Peucker with each point's own tolerance (`LOCATED_TOLERANCE`
+/// for a located vertex, `SIMPLIFY_TOLERANCE` for a pixel centre): a span
+/// keeps the point that most exceeds its tolerance, until none does. The
+/// first and last points always survive, bit for bit.
+fn simplify(path: [doctored.edge_trace_cost.Placed]) -> Vec<[f32; 2]> {
+    let bent: Vec<doctored.edge_trace_cost.Placed> = Vec.with_capacity(path.len())
+    for i in 0..path.len() {
+        if i == 0 || i + 1 == path.len() {
+            bent.push(path[i])
+            continue
+        }
+        let p = wide(path[i].point)
+        let a = wide(path[i - 1].point)
+        let b = wide(path[i + 1].point)
+        if (p[0] - a[0]) * (b[1] - p[1]) != (p[1] - a[1]) * (b[0] - p[0]) { bent.push(path[i]) }
+    }
+    let keep: Vec<bool> = Vec.filled(bent.len(), false)
+    let final = bent.len() - 1
+    keep[0] = true
+    keep[final] = true
+    let stack: Vec<(u64, u64)> = [(0, final)]
+    while (try stack.pop()).ok() is .Some(span) {
+        let (a, b) = span
+        let most: f64 = 0.0
+        let far: u64 = 0
+        for k in a + 1..b {
+            let tolerance = if bent[k].located { LOCATED_TOLERANCE } else { SIMPLIFY_TOLERANCE }
+            let excess = segment_distance(bent[k].point, bent[a].point, bent[b].point) - tolerance
+            if excess > most {
+                most = excess
+                far = k
+            }
+        }
+        if most > 0.0 {
+            keep[far] = true
+            stack.push((a, far))
+            stack.push((far, b))
+        }
+    }
+    let out: Vec<[f32; 2]> = []
+    for k in 0..bent.len() { if keep[k] { out.push(bent[k].point) } }
+    out
+}
+
+fn wide(p: [f32; 2]) -> [f64; 2] { [p[0].to_f64(), p[1].to_f64()] }
+
+fn segment_distance(point: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f64 {
+    let p = wide(point)
+    let a = wide(from)
+    let b = wide(to)
+    let dx = b[0] - a[0]
+    let dy = b[1] - a[1]
+    let l2 = dx * dx + dy * dy
+    let t = if l2 > 0.0 {
+        std.f64.clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    let x = p[0] - a[0] - t * dx
+    let y = p[1] - a[1] - t * dy
+    (x * x + y * y).sqrt()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/edge_trace.rs`. A trap answers 0.
+
+fn params_of(from: [f64], trail: view [[f64; 2]], end: view [[f64; 2]], options: [f64], most: u64)
+    -> TraceParams
+{
+    TraceParams {
+        from: [from[0], from[1]],
+        trail,
+        end,
+        width: options[0],
+        contrast: options[1],
+        frequency: options[2],
+        most,
+    }
+}
+
+/// `size` is the image's, `options` are the Width, the Contrast and the Frequency, and the map's memory is
+/// `edge_map.Capture.gradient`'s. The vertices go to `context`, a `Points`; `fasten` is one of them or −1. Answers 1, 2
+/// when the host refused them, 3 where a corridor passes `most` pixels (`corridor_px` is then its count), 4 where
+/// an end lies outside its corridor, 5 where no path joins them and 6 where the path is broken.
+@export("drb_edge_trace")
+pub fn export_trace(
+    raw: [u8],
+    size: [u32],
+    mut slots: [u32],
+    mut samples: [[f32; 2]],
+    mut used: u64,
+    from: [f64],
+    trail: [[f64; 2]],
+    end: [[f64; 2]],
+    options: [f64],
+    most: u64,
+    context: u64,
+    mut fasten: i64,
+    mut corridor_px: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let capture = doctored.edge_map.Capture.new(raw, size[0], size[1])
+    let p = params_of(from, trail, end, options, most)
+    try {
+        let traced = trace(size[0], size[1], p, { x, y =>
+            capture.gradient(mut slots, mut samples, mut used, x, y)
+        })?
+        doctored.source.answered(doctored.source.Source.points(context, traced.vertices))?
+        fasten = if traced.fasten is .Some(k) { k.to_i64() } else { -1 }
+        corridor_px = traced.corridor_px
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.edge_trace_corridor.TooWide { count } => {
+            corridor_px = count
+            3
+        },
+        Outside {} => 4,
+        NoPath {} => 5,
+        Broken {} => 6,
+    }
+}
+
+/// For the tests, all a leg's path hides. Each plane has room for the corridor's pixels, `counts` takes the pixels,
+/// the start, the end, the entries the queue gave up and the path's length, and `visits` each entry in order.
+@export("drb_edge_leg")
+pub fn export_leg(
+    raw: [u8],
+    size: [u32],
+    mut slots: [u32],
+    mut samples: [[f32; 2]],
+    mut used: u64,
+    from: [f64],
+    trail: [[f64; 2]],
+    end: [[f64; 2]],
+    options: [f64],
+    most: u64,
+    mut pixels: [[i64; 2]],
+    mut neighbours: [[u32; 8]],
+    mut distance: [f32],
+    mut unit: [[f64; 4]],
+    mut dist: [f64],
+    mut prev: [u64],
+    mut visits: [[u64; 2]],
+    mut path: [u64],
+    mut counts: [u64],
+) -> i32 needs { doctored.libm.Libm } {
+    let capture = doctored.edge_map.Capture.new(raw, size[0], size[1])
+    let p = params_of(from, trail, end, options, most)
+    try {
+        let leg = leg_of(size[0], size[1], p, p.from, trail, end, { x, y =>
+            capture.gradient(mut slots, mut samples, mut used, x, y)
+        })?
+        let n = leg.corridor.pixels.len()
+        counts[0] = n
+        counts[1] = leg.start
+        counts[2] = leg.end
+        for i in 0..n {
+            pixels[i] = leg.corridor.pixels[i]
+            neighbours[i] = leg.corridor.neighbours[i]
+            distance[i] = leg.distance[i]
+            unit[i] = leg.unit[i]
+        }
+        let taken: u64 = 0
+        let found = shortest_path(
+            leg.corridor,
+            leg.unit,
+            leg.start,
+            leg.end,
+            mut dist[0..n],
+            mut prev[0..n],
+            { bits, q =>
+                visits[taken] = [bits, q]
+                taken += 1
+            },
+        )?
+        counts[3] = taken
+        counts[4] = found.len()
+        for k in 0..found.len() { path[k] = found[k] }
+        1
+    } catch {
+        doctored.edge_trace_corridor.TooWide { .. } => 3,
+        Outside {} => 4,
+        NoPath {} => 5,
+        Broken {} => 6,
+    }
+}
+
+/// The path length `frequency` fastens after; `found` says whether it does.
+@export("drb_edge_fasten_distance")
+pub fn export_fasten_distance(frequency: f64, mut out: f64, mut found: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let distance = fasten_distance(frequency)
+    found = distance.is_some()
+    out = distance ?? 0.0
+    1
+}
+
+/// `points` are the point, then the segment's two ends.
+@export("drb_edge_segment_distance")
+pub fn export_segment_distance(points: [[f32; 2]], mut out: f64) -> i32 {
+    out = segment_distance(points[0], points[1], points[2])
+    1
+}

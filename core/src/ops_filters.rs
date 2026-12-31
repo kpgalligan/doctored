@@ -152,17 +152,6 @@ pub(crate) fn noise_deltas(rng: &mut SplitMix64, amount: f32) -> [f32; 3] {
     out
 }
 
-/// The unclamped Sobel gradient `[gx, gy]` at the sample `at(0, 0)`, with
-/// caller-owned sampling and edge policy. The one Sobel implementation: Find
-/// Edges clamps its magnitude, the Magnetic Lasso's edge
-/// strength (`edge_trace`) scales it per channel.
-pub(crate) fn sobel_gradient(at: impl Fn(i64, i64) -> f32) -> [f32; 2] {
-    let around: [f32; 9] = std::array::from_fn(|i| at(i as i64 % 3 - 1, i as i64 / 3 - 1));
-    let mut out = [0.0; 2];
-    blood::sobel_gradient(&around, &mut out);
-    out
-}
-
 /// The relief plane (Emboss, or Edge Detect's Sobel magnitude) of the
 /// straight samples `read` yields: the Rec. 709 luma of each 3×3
 /// neighbourhood (clamped edges), the kernel's value as an opaque grey

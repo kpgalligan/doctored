@@ -1,41 +1,31 @@
-//! The Magnetic Lasso tracer's corridor (`edge_trace`, steps 1 and 3): the
-//! pixels whose centre lies within `width` of the trail polyline, built by
-//! stamping each segment's capsule as one exact x-interval per pixel row it
-//! touches and merging the intervals per row — work O(Σ(segment length +
-//! 2·width) plus the corridor's pixels), never a per-pixel × per-segment
-//! test — plus the precomputed neighbour cursors the chamfer scan and
-//! Dijkstra walk, and the chamfer trail distance itself.
-//!
-//! the corridor (pixels within `width` of the trail polyline, per-row capsule interval stamping,
-//! refused past `REFUSAL_CAP` = 8 × `WORK_BUDGET`, the header's `DR_EDGE_TRACE_WORK_BUDGET`) lives
-//! in the CORRIDOR module with its precomputed 8-neighbour table and chamfer trail distance.
+//! `edge_trace_corridor` as the core ran it before Blood, for `blood_edges.rs`.
 
-use crate::edge_trace::REFUSAL_CAP;
+use crate::edge_trace_oracle::REFUSAL_CAP;
 use std::f64::consts::SQRT_2;
 
 /// The corridor: its pixels densely indexed in raster order.
-pub(crate) struct Corridor {
+pub struct Corridor {
     y0: i64,
     /// Per row from `y0`, the range of `pixels` it owns.
     rows: Vec<(usize, usize)>,
     /// Corridor index → pixel.
-    pub(crate) pixels: Vec<(i64, i64)>,
+    pub pixels: Vec<(i64, i64)>,
     /// Per pixel, the corridor indices of its eight neighbours in the slot
     /// order up-left, up, up-right, left, right, down-left, down, down-right
     /// ([`NONE`] outside the corridor). Built once, in raster order, so the
     /// chamfer scan and Dijkstra read one contiguous row per pixel instead of
     /// searching; the first four slots precede the pixel in raster order and
     /// the last four follow it.
-    pub(crate) neighbours: Vec<[u32; 8]>,
+    pub neighbours: Vec<[u32; 8]>,
 }
 
 /// An empty neighbour slot.
-pub(crate) const NONE: u32 = u32::MAX;
+pub const NONE: u32 = u32::MAX;
 /// Each neighbour slot's step length: orthogonal 1, diagonal √2.
-pub(crate) const STEPS: [f64; 8] = [SQRT_2, 1.0, SQRT_2, 1.0, 1.0, SQRT_2, 1.0, SQRT_2];
+pub const STEPS: [f64; 8] = [SQRT_2, 1.0, SQRT_2, 1.0, 1.0, SQRT_2, 1.0, SQRT_2];
 
 impl Corridor {
-    pub(crate) fn index(&self, x: i64, y: i64) -> Option<usize> {
+    pub fn index(&self, x: i64, y: i64) -> Option<usize> {
         let row = usize::try_from(y - self.y0).ok()?;
         let &(a, b) = self.rows.get(row)?;
         let k = self.pixels[a..b].binary_search_by_key(&x, |p| p.0).ok()?;
@@ -46,7 +36,7 @@ impl Corridor {
 /// One segment's capsule of radius `r` — the union of the two end discs and
 /// the swept rectangle — with the per-segment terms of [`Capsule::row`]
 /// computed once rather than once per row.
-struct Capsule {
+pub struct Capsule {
     a: [f64; 2],
     b: [f64; 2],
     r2: f64,
@@ -57,7 +47,7 @@ struct Capsule {
 }
 
 impl Capsule {
-    fn new(a: [f64; 2], b: [f64; 2], r: f64) -> Self {
+    pub fn new(a: [f64; 2], b: [f64; 2], r: f64) -> Self {
         let d = [b[0] - a[0], b[1] - a[1]];
         let l2 = d[0] * d[0] + d[1] * d[1];
         Capsule {
@@ -72,7 +62,7 @@ impl Capsule {
 
     /// The exact x-interval of the horizontal line `y = cy` inside the
     /// capsule, which is one interval because the capsule is convex.
-    fn row(&self, cy: f64) -> Option<(f64, f64)> {
+    pub fn row(&self, cy: f64) -> Option<(f64, f64)> {
         let (a, [dx, dy], l2) = (self.a, self.d, self.l2);
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut add = |l: f64, h: f64| {
@@ -123,7 +113,7 @@ fn segments(poly: &[[f64; 2]]) -> Vec<([f64; 2], [f64; 2])> {
     poly.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
-pub(crate) fn corridor(poly: &[[f64; 2]], r: f64, w: u32, h: u32) -> Result<Corridor, String> {
+pub fn corridor(poly: &[[f64; 2]], r: f64, w: u32, h: u32) -> Result<Corridor, String> {
     let (wi, hi) = (i64::from(w), i64::from(h));
     let (y_min, y_max) = poly
         .iter()
@@ -258,7 +248,7 @@ fn link(pixels: &[(i64, i64)], here: (usize, usize), there: (usize, usize), out:
     }
 }
 
-pub(crate) fn pixel_of(p: [f64; 2], w: u32, h: u32) -> (i64, i64) {
+pub fn pixel_of(p: [f64; 2], w: u32, h: u32) -> (i64, i64) {
     (
         (p[0].floor() as i64).min(i64::from(w) - 1),
         (p[1].floor() as i64).min(i64::from(h) - 1),
@@ -268,7 +258,7 @@ pub(crate) fn pixel_of(p: [f64; 2], w: u32, h: u32) -> (i64, i64) {
 /// The chamfer distance (orthogonal 1, diagonal √2) of every corridor pixel
 /// from the polyline's rasterized pixels: a two-pass multi-source raster scan
 /// over the corridor, O(corridor px). Unreached pixels stay infinite.
-pub(crate) fn trail_distance(c: &Corridor, poly: &[[f64; 2]], w: u32, h: u32) -> Vec<f32> {
+pub fn trail_distance(c: &Corridor, poly: &[[f64; 2]], w: u32, h: u32) -> Vec<f32> {
     let mut d = vec![f32::INFINITY; c.pixels.len()];
     for (a, b) in segments(poly) {
         let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();

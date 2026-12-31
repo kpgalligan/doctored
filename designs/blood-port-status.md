@@ -70,10 +70,10 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 137 are ported (eleven
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 144 are ported (thirteen
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
-`stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar` and
-`patchmatch_nnf`, are Blood alone).
+`stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
+`patchmatch_nnf`, `edge_trace_corridor` and `edge_trace_cost`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -170,8 +170,7 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Byte noise and clouds draw whole in Blood; the 16- and 32-bit noise draws a pixel's three at once, since its loop
   is a document's. None of them ran on more than one thread.
   For later batches: `doc_select.signed_distance` takes a row's membership (matting and the style's anti-aliased band
-  read it through Rust still), `edge_refine.refine` a guide a row at a time, `ops_filters.sobel_gradient` nine samples
-  (`edge_trace_cost` calls it four times a pixel until 3l), `ops_photographic.stored` is the filters' way to
+  read it through Rust still), `edge_refine.refine` a guide a row at a time, `ops_filters.sobel_gradient` nine samples, `ops_photographic.stored` is the filters' way to
   8- and 16-bit codes, and `source.recolour` a document's transfer.
   Tested: `core/tests/blood_{ops,refine,liquify}.rs` in `suite_blood`, `make gate`, and on the Release app the
   Liquify, linear-light warp, Lens Correction, CMYK filter, CMYK selection, float plane, pattern fill layer, Smart
@@ -299,9 +298,28 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   1.05, the component walk 1.0, its bound 1.7, a component's window 2.8 (5 ms on 1.5 megapixels), the native mean 1.25,
   a provider's picture 1.4 to 2, the covered rect 3.4 (1 ms). One crossing a pixel: a model's fill 21 ns against 5, its
   composite 11 against 4.
+- 3k-2, edges, Art History, neural planes: `edge_map`, `edge_trace`, `edge_trace_corridor`, `edge_trace_cost`,
+  `art_history_stroke`, `neural_tiling`, `neural_colorize`. With them, what they call: `icc_transform`'s matrix back from the
+  PCS and `lab`'s way to an sRGB colour.
+  A trace is one call; an edge map's memory is allocated whole with the map, as pages nothing has touched, and lent.
+  Still Rust in them: requests, refusals' sentences, caps, plans and buffer sizes; the map's lock; the loop over Art History's
+  strokes, whose field may fail to allocate; and a profile's curves and encoder, asked for a row at a time.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: `source.pcs` and `source.encoded` take a run of pixels through a document's profile and back,
+  `icc_lut.pcs_to_linear` applies a matrix's rows, `art_history_stroke.paint_stroke` hands its composite each pixel's index.
+  Tested: `core/tests/blood_{edges,art_history,neural}.rs` in `suite_blood` (every entry a trace's queue gave up in its order,
+  the costs and predecessors, what a map holds after each trace, each stroke's path, and in binary64 the unit costs, a
+  tensor's heading, the adjusted plane and a colour before its encoder), `make gate`, and on the Release app the Magnetic
+  Lasso, Lab and Grayscale (Art History strokes among them), Bitmap, Indexed, spot channel, CMYK retouch and argument drives
+  (Lab without its fixture checks). 11F fails at a check the all-Rust app fails too; its gates after that one pass, the
+  Magnetic Lasso's among them. The Art History, Colorize and neural filter drives did not run (their take's receipt and their
+  models were absent), so the parity tests and the Rust suite cover those.
+  Time against Rust, best of 5 to 7: a trace 0.8 and, through a warm map, 1.3 (12 ms at the budget, inside its frame),
+  Art History's strokes 0.55 and their painting 1.35, Colorize 1.05, its adjusted plane 1.4 and its input 2.3, a tile's stitch
+  1.9 and its input 3 (under 1 ms).
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: edges and the neural planes, paths, style and the rest.
+- Next: paths, style and the rest.
 
 ## Open, upstream
 

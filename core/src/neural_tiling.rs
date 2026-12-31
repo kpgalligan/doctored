@@ -32,7 +32,11 @@
 //! `s = (o + 0.5)/scale` on each axis, with clamped taps where the transform
 //! walk takes transparent ones: an upscale has no outside to fade into. At
 //! scale 1 the weights are (0, 1, 0, 0), so it returns the pixel itself.
-use crate::sampling::{accumulate_unorm, straight_unorm, Kernel, Unorm, MAX_TAPS};
+//!
+//! The tiles, their input, the classical sample and the stitch are Blood's (`blood/neural_tiling.blood`); what stays
+//! here is a grid's checks and its buffers' lengths.
+use crate::blood;
+use crate::sampling::Unorm;
 
 /// The tile side range a grid accepts, in source pixels.
 const TILE_RANGE: std::ops::RangeInclusive<u32> = 16..=1024;
@@ -41,22 +45,24 @@ const ALIGN: u32 = 8;
 
 /// A tiling of a `width × height` source for a model of `model_scale`
 /// written at `scale` (module doc).
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TileGrid {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) tile: u32,
-    pub(crate) pad: u32,
-    pub(crate) scale: u32,
-    pub(crate) model_scale: u32,
+pub struct TileGrid {
+    pub width: u32,
+    pub height: u32,
+    pub tile: u32,
+    pub pad: u32,
+    pub scale: u32,
+    pub model_scale: u32,
 }
 
 /// One tile: where its `tile × tile` read starts (source pixels, possibly
 /// outside the image) and its core `(x, y, w, h)` inside the image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tile {
-    pub(crate) read: (i64, i64),
-    pub(crate) core: (u32, u32, u32, u32),
+    pub(crate) read: [i64; 2],
+    pub(crate) core: [u32; 4],
 }
 
 impl TileGrid {
@@ -109,11 +115,6 @@ impl TileGrid {
         })
     }
 
-    /// The core side, `tile − 2·pad`.
-    pub(crate) fn core(&self) -> u32 {
-        self.tile - 2 * self.pad
-    }
-
     /// The written image's size, `scale ×` the source's.
     pub(crate) fn output(&self) -> (u64, u64) {
         (
@@ -122,35 +123,17 @@ impl TileGrid {
         )
     }
 
-    fn columns(&self) -> u64 {
-        u64::from(self.width.div_ceil(self.core()))
-    }
-
-    fn rows(&self) -> u64 {
-        u64::from(self.height.div_ceil(self.core()))
-    }
-
     /// The number of tiles.
     pub(crate) fn count(&self) -> u64 {
-        self.columns() * self.rows()
+        let mut out = 0;
+        blood::tile_count(&[*self], &mut out);
+        out
     }
 
     /// Tile `index` in row-major order, or `None` past the last.
     pub(crate) fn tile(&self, index: u64) -> Option<Tile> {
-        if index >= self.count() {
-            return None;
-        }
-        let core = self.core();
-        let column = (index % self.columns()) as u32;
-        let row = (index / self.columns()) as u32;
-        let (x, y) = (column * core, row * core);
-        Some(Tile {
-            read: (
-                i64::from(x) - i64::from(self.pad),
-                i64::from(y) - i64::from(self.pad),
-            ),
-            core: (x, y, core.min(self.width - x), core.min(self.height - y)),
-        })
+        let mut out = Tile::default();
+        (blood::tile_at(&[*self], index, &mut out) == blood::DONE).then_some(out)
     }
 
     /// The model input's length: three `tile²` planes.
@@ -165,90 +148,62 @@ impl TileGrid {
     }
 }
 
-/// The clamped source pixel at `(x, y)`.
-fn clamped<T: Unorm>(src: &[[T; 4]], grid: &TileGrid, x: i64, y: i64) -> [T; 4] {
-    let x = x.clamp(0, i64::from(grid.width) - 1) as usize;
-    let y = y.clamp(0, i64::from(grid.height) - 1) as usize;
-    src[y * grid.width as usize + x]
+/// A sample type the tiles hold, for Blood's two exports of each kernel, over flat pixels.
+pub(crate) trait TileSample: Unorm {
+    fn tile_input(src: &[Self], grid: &TileGrid, tile: &Tile, out: &mut [f32]);
+    fn write_tile(src: &[Self], grid: &TileGrid, tile: &Tile, plane: &[f32], out: &mut [Self]);
 }
+
+/// [`TileSample`] of one sample type.
+macro_rules! tile_sample {
+    ($sample:ty, $input:ident, $write:ident) => {
+        impl TileSample for $sample {
+            fn tile_input(src: &[Self], grid: &TileGrid, tile: &Tile, out: &mut [f32]) {
+                blood::$input(src, &[*grid], &[*tile], out);
+            }
+            fn write_tile(
+                src: &[Self],
+                grid: &TileGrid,
+                tile: &Tile,
+                plane: &[f32],
+                out: &mut [Self],
+            ) {
+                blood::$write(src, &[*grid], &[*tile], plane, out);
+            }
+        }
+    };
+}
+
+tile_sample!(u8, tile_input_u8, write_tile_u8);
+tile_sample!(u16, tile_input_u16, write_tile_u16);
 
 /// Writes `tile`'s model input into `out` (`grid.input_len()` floats):
 /// channel-major straight RGB in 0…1, reads clamped to the image.
-pub(crate) fn tile_input<T: Unorm>(src: &[[T; 4]], grid: &TileGrid, tile: &Tile, out: &mut [f32]) {
-    let side = grid.tile as usize;
-    let area = side * side;
-    for y in 0..side {
-        for x in 0..side {
-            let pixel = clamped(src, grid, tile.read.0 + x as i64, tile.read.1 + y as i64);
-            for c in 0..3 {
-                out[c * area + y * side + x] = pixel[c].raw() / T::MAX;
-            }
-        }
-    }
-}
-
-/// The classical sample of output pixel `(x, y)` (module doc).
-pub(crate) fn classical_at<T: Unorm>(src: &[[T; 4]], grid: &TileGrid, x: u32, y: u32) -> [T; 4] {
-    let kernel = Kernel::Bicubic;
-    let scale = f64::from(grid.scale);
-    let mut wx = [0.0_f32; MAX_TAPS];
-    let mut wy = [0.0_f32; MAX_TAPS];
-    let fx = kernel.weights((f64::from(x) + 0.5) / scale, &mut wx);
-    let fy = kernel.weights((f64::from(y) + 0.5) / scale, &mut wy);
-    let mut acc = [0.0_f32; 4];
-    for (j, weight_y) in wy.iter().enumerate().take(kernel.taps()) {
-        for (i, weight_x) in wx.iter().enumerate().take(kernel.taps()) {
-            let pixel = clamped(src, grid, fx + i as i64, fy + j as i64);
-            accumulate_unorm(&mut acc, &pixel, weight_y * weight_x);
-        }
-    }
-    straight_unorm(acc)
+pub(crate) fn tile_input<T: TileSample>(
+    src: &[[T; 4]],
+    grid: &TileGrid,
+    tile: &Tile,
+    out: &mut [f32],
+) {
+    T::tile_input(src.as_flattened(), grid, tile, out);
 }
 
 /// Writes `tile`'s core, `scale ×` over, into the whole output `out`
-/// (`grid.output()` pixels, row-major): alpha always `classical_at`; RGB the
+/// (`grid.output()` pixels, row-major): alpha always the classical sample's; RGB the
 /// mean of the `k × k` cells of the model's `plane` (`grid.plane_len()`
-/// floats, channel-major) each pixel covers, at model coordinates
-/// `(o − read·scale)·k + i`, clamped to 0…1 and rounded, or with no plane
-/// `classical_at`'s RGB.
-pub(crate) fn write_tile<T: Unorm>(
+/// floats, channel-major) each pixel covers, or with no plane the classical sample's RGB (module doc).
+pub(crate) fn write_tile<T: TileSample>(
     src: &[[T; 4]],
     grid: &TileGrid,
     tile: &Tile,
     plane: Option<&[f32]>,
     out: &mut [[T; 4]],
 ) {
-    let scale = grid.scale;
-    let k = (grid.model_scale / scale) as usize;
-    let side = grid.tile as usize * grid.model_scale as usize;
-    let area = side * side;
-    let cells = (k * k) as f32;
-    let width = grid.output().0 as usize;
-    let (cx, cy, cw, ch) = tile.core;
-    for oy in cy * scale..(cy + ch) * scale {
-        for ox in cx * scale..(cx + cw) * scale {
-            let classical = classical_at(src, grid, ox, oy);
-            let pixel = match plane {
-                None => classical,
-                Some(plane) => {
-                    // Non-negative: the read origin is the core's less the pad.
-                    let mx = (i64::from(ox) - tile.read.0 * i64::from(scale)) as usize * k;
-                    let my = (i64::from(oy) - tile.read.1 * i64::from(scale)) as usize * k;
-                    let mut pixel = classical;
-                    for (c, value) in pixel.iter_mut().enumerate().take(3) {
-                        let mut sum = 0.0_f32;
-                        for j in 0..k {
-                            let row = c * area + (my + j) * side + mx;
-                            for cell in &plane[row..row + k] {
-                                sum += cell;
-                            }
-                        }
-                        *value = T::quantize((sum / cells).clamp(0.0, 1.0) * T::MAX);
-                    }
-                    pixel
-                }
-            };
-            out[oy as usize * width + ox as usize] = pixel;
-        }
-    }
+    T::write_tile(
+        src.as_flattened(),
+        grid,
+        tile,
+        plane.unwrap_or(&[]),
+        out.as_flattened_mut(),
+    );
 }

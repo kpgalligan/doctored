@@ -22,6 +22,7 @@ use crate::align_distortion::{self, Match};
 use crate::align_distortion_match::{Candidate, Tap};
 use crate::align_projection::LayerProjection;
 use crate::align_vignette::{Frame, PairGrid, Radial, Sample};
+use crate::art_history_stroke::ArtRecord;
 use crate::bayesian_color;
 use crate::bayesian_matting;
 use crate::brush_colour::ColourDynamics;
@@ -45,6 +46,8 @@ use crate::liquify;
 use crate::local_detail;
 use crate::mask_grow::{RectRecord, SpanRecord};
 use crate::merge_hdr::{Counts, FrameSample, Ghost};
+use crate::neural_colorize::Adjust;
+use crate::neural_tiling::{Tile as TileRecord, TileGrid};
 use crate::ops_spatial;
 use crate::panorama_seam::{Bounds, Grid as SeamGrid};
 use crate::pattern_tile::Placed;
@@ -1626,6 +1629,88 @@ exports! {
         slice result: u8, slice size: u32, slice crop: [u32; 4], val x: u32, val y: u32,
         edit out: [f64; 3]);
     fn png_size = drb_png_size(slice png: u8, edit out: u32, out found: bool);
+
+    // `blood/edge_trace.blood`: `slots`, `samples` and `used` are an edge map's (`edge_map::Lent`), `options` the
+    // Width, the Contrast and the Frequency, and `context` a `Points`. A trace answers 3 to 6 when it refuses.
+    fn edge_trace = drb_edge_trace(
+        slice raw: u8, slice size: u32, edit slots: u32, edit samples: [f32; 2], out used: u64,
+        slice from: f64, slice trail: [f64; 2], slice end: [f64; 2], slice options: f64,
+        val most: u64, val context: u64, out fasten: i64, out corridor_px: u64);
+    // For the tests of a trace: what its vertices hide.
+    fn edge_leg = drb_edge_leg(
+        slice raw: u8, slice size: u32, edit slots: u32, edit samples: [f32; 2], out used: u64,
+        slice from: f64, slice trail: [f64; 2], slice end: [f64; 2], slice options: f64,
+        val most: u64, edit pixels: [i64; 2], edit neighbours: [u32; 8], edit distance: f32,
+        edit unit: [f64; 4], edit dist: f64, edit prev: u64, edit visits: [u64; 2], edit path: u64,
+        edit counts: u64);
+    fn edge_capsule_row = drb_edge_capsule_row(
+        slice ends: [f64; 2], val r: f64, val cy: f64, edit out: f64, out found: bool);
+    fn edge_fasten_distance = drb_edge_fasten_distance(
+        val frequency: f64, out out: f64, out found: bool);
+    fn edge_segment_distance = drb_edge_segment_distance(slice points: [f32; 2], out out: f64);
+
+    // `blood/art_history_stroke.blood`: a rect is its left, top, width and height, a sample `planes` values, and
+    // `context` a `Strokes`. A stroke is painted over its box of the rect.
+    fn art_max_length = drb_art_max_length(out out: f64);
+    fn art_reach = drb_art_reach(slice request: ArtRecord, slice dabs: f64, out out: f64);
+    fn art_dab_bound = drb_art_dab_bound(slice request: ArtRecord, slice dabs: f64, out out: u64);
+    fn art_generate = drb_art_generate(
+        slice request: ArtRecord, slice dabs: f64, val planes: usize, slice source_rect: i64,
+        slice source: f32, slice current_rect: i64, slice current: f32, val luma: i32,
+        val context: u64);
+    fn art_direction = drb_art_direction(
+        val planes: usize, slice rect: i64, slice source: f32, val luma: i32, slice at: f64,
+        val d: f64, out out: f64, out found: bool);
+    fn art_stroke_work = drb_art_stroke_work(
+        slice brush: BrushRequest, slice rect: i64, slice dabs: [f64; 4], val cap: u64,
+        out work: u64);
+    fn art_stroke_box = drb_art_stroke_box(
+        slice rect: i64, slice dabs: [f64; 4], edit out: usize, out found: bool);
+    fn art_paint_rgb = drb_art_paint_rgb(
+        slice brush: BrushRequest, slice rect: i64, slice dabs: [f64; 4], slice color: f32,
+        val alpha: f32, slice bounds: usize, edit field: f32, edit pixels: [f32; 4],
+        slice bytes: u8, slice words: u16, val canvas_width: usize, val code: i32,
+        val frozen: u32, out touched: bool);
+    fn art_paint_ink = drb_art_paint_ink(
+        slice brush: BrushRequest, slice rect: i64, slice dabs: [f64; 4], slice color: f32,
+        val alpha: f32, slice bounds: usize, edit field: f32, edit pixels: [f32; 5],
+        slice bytes: u8, slice words: u16, val canvas_width: usize, val mode: i32,
+        val frozen: u32, out touched: bool);
+
+    // `blood/neural_tiling.blood`: a grid and a tile are slices of one, `plane` is empty without the model.
+    fn tile_count = drb_tile_count(slice grid: TileGrid, out out: u64);
+    fn tile_at = drb_tile_at(slice grid: TileGrid, val index: u64, out out: TileRecord);
+    fn tile_input_u8 = drb_tile_input_u8(
+        slice src: u8, slice grid: TileGrid, slice tile: TileRecord, edit out: f32);
+    fn tile_input_u16 = drb_tile_input_u16(
+        slice src: u16, slice grid: TileGrid, slice tile: TileRecord, edit out: f32);
+    fn write_tile_u8 = drb_write_tile_u8(
+        slice src: u8, slice grid: TileGrid, slice tile: TileRecord, slice plane: f32,
+        edit out: u8);
+    fn write_tile_u16 = drb_write_tile_u16(
+        slice src: u16, slice grid: TileGrid, slice tile: TileRecord, slice plane: f32,
+        edit out: u16);
+    fn tile_sums_u16 = drb_tile_sums_u16(
+        slice src: u16, slice grid: TileGrid, slice tile: TileRecord, slice plane: f32, val x: u32,
+        val y: u32, edit out: f32);
+
+    // `blood/neural_colorize.blood`, with `icc_lut.blood` and `lab.blood`: `rows` is a profile's PCS→linear matrix and
+    // `context` a `Transfer`.
+    fn pcs_to_linear = drb_pcs_to_linear(slice rows: [f64; 3], slice xyz: f64, edit out: f64);
+    fn lab_to_srgb = drb_lab_to_srgb(
+        slice lab: f32, slice rows: [f64; 3], edit out: f32, out in_gamut: bool);
+    fn colorize_input = drb_colorize_input(
+        slice size: u32, val side: u32, slice rows: [f64; 3], edit intermediate: f32,
+        edit lightnesses: f32, edit out: f32, val context: u64, val job: u64);
+    fn colorize_plane = drb_colorize_plane(
+        slice chroma: f32, val side: u32, slice adjust: Adjust, slice primaries: [f32; 3],
+        edit plane: [f64; 2], edit across: [f64; 2]);
+    fn colorize_u8 = drb_colorize_u8(
+        slice src: u8, slice size: u32, slice rows: [f64; 3], slice plane: [f64; 2], val side: u32,
+        edit out: u8, val context: u64, val job: u64);
+    fn colorize_u16 = drb_colorize_u16(
+        slice src: u16, slice size: u32, slice rows: [f64; 3], slice plane: [f64; 2],
+        val side: u32, edit out: u16, val context: u64, val job: u64);
 }
 
 /// `answer`, or a panic with the trap's message when it is 0 (module doc). Call it on the thread
@@ -1713,6 +1798,10 @@ pub mod probe_sampling;
 #[doc(hidden)]
 #[path = "blood_probe_detail.rs"]
 pub mod probe_detail;
+
+#[doc(hidden)]
+#[path = "blood_probe_edges.rs"]
+pub mod probe_edges;
 
 #[doc(hidden)]
 #[path = "blood_probe_fill.rs"]

@@ -97,6 +97,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
   the code move to Blood. A Rust module only Blood would call is removed, its doc moving too, with
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.
+- **Memory a kernel fills as it goes** (an edge map's tiles) is allocated by Rust at its most, zeroed and so untouched,
+  and lent with a count of what is used; Rust marks it lent, so a trap drops what it held (`edge_map.rs`).
 - **`select_nth_unstable` leaves its two sides in an order of its own.** A Hoare selection stands for it only where
   the sides are split again to the end by keys no two of which are equal (`matting_samples`), or are never read.
 - **Constants**: an f32 literal takes its `f32` suffix (an annotated one can round wrong, issue 535)

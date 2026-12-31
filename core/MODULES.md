@@ -193,9 +193,8 @@ Detail belongs in the source file's own header comment.
 - `precision_selection_support.rs` — SUPPORT-BOUNDED Modify Selection, typed and the byte feather/smooth: index arithmetic only (support rect, reach, window, work figure, crop, embed).
 - `selection_limits.rs` — leaf: `MAX_SELECTION_RADIUS` (250), the radius limit the typed plane operations and the byte feather and smooth exports share.
 - `precision_selection_refine.rs` — native u16 refinement: smooth, contour shift, feather, then contrast about 32768; each geometric stage is the existing `PlaneOperation` of its kind.
-- `edge_trace.rs` / `edge_trace_corridor.rs` — the Magnetic Lasso's live-wire tracer, exported as `dr_selection_trace_edge` from `ffi_selection_tools.rs`.
-- `edge_trace_cost.rs` — kernel of the tracer's step cost (edge sample, attraction, direction, sub-pixel terms) and vertex placement (the phase-6 ADR's cost rule).
-- `edge_map.rs` — `DrEdgeMap`, the tracer's per-capture memo of edge samples in 16×16 tiles (`dr_edge_map_create`/`_free`); never changes a trace.
+- `edge_trace.rs` — the Magnetic Lasso's live-wire tracer (`dr_selection_trace_edge`): request, caps, refusals; its pipeline is `blood/edge_trace*.blood`.
+- `edge_map.rs` — `DrEdgeMap`, the tracer's per-capture memo of edge samples in 16×16 tiles, lent to `blood/edge_map.blood` (`dr_edge_map_create`/`_free`); never changes a trace.
 - `selection_tools.rs` / `selection_refine.rs` / `ffi_selection_tools.rs` — profile-aware Color Range, Quick Selection's adapter, selection affine transforms, box reduce, Select and Mask's refinement.
 - `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill (all in `blood/selection_quick.blood`).
 - `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
@@ -265,8 +264,8 @@ Detail belongs in the source file's own header comment.
 - `doc_retouch.rs` — byte Dodge and Burn: the stroke overlay's alpha read as coverage, the tone math on the layer's straight colour.
 - `retouch_brush_sampling.rs` — Sample All Layers: `SAMPLE_ALL_LAYERS` and the sampled picture at 8, 16, 32 bits and CMYK; the float sampled walk.
 - `doc_smudge.rs` — byte adapter `smudge_layer`: the smudge kernel over the stroke's footprint on a layer, dabs in canvas coordinates.
-- `art_history_stroke.rs` — KERNEL of the Art History Brush: request, fitted ten-style table (L, κ, density), clicks, seeded strokes on luma contours (fixed travel sign), painting.
-- `doc_art_history.rs` — byte adapter `art_history_brush_layer`: the kernel over the layer's part within reach of the dabs, half-up; `Part`/`Pair`/`reach_rect`.
+- `art_history_stroke.rs` — KERNEL of the Art History Brush: request, style names, the paint loop, `Part`/`Pair`; table, strokes, painting: `blood/art_history_stroke.blood`.
+- `doc_art_history.rs` — byte adapter `art_history_brush_layer`: the kernel over the layer's part within reach of the dabs, half-up; `reach_rect`.
 - `precision_retouch_brush.rs` — 16-bit twins: `RetouchBrushEdit` (the `retouch_brush` op) and `history_brush_plan` / `history_brush`.
 - `precision_smudge.rs` — 16-bit `smudge_plan` / `smudge` over the stroke's footprint, quantized to u16 once (`smudge_rect_walk`, which CMYK's rect passes share).
 - `precision_art_history.rs` — typed Art History Brush: depth refusals (16-bit, 32-bit, 16-bit CMYK), plan, lock gate, dispatch to CMYK and 8-bit Gray and Lab.
@@ -686,8 +685,8 @@ Detail belongs in the source file's own header comment.
 - `cmyk_gen_fill.rs` — Generative Fill on 8-bit CMYK: plate ink→sRGB input, sRGB→ink apply/select, the CMYK plan.
 - `crop_background.rs` — KERNEL: crop past the canvas: `window_fits` (signed window), the Background `pad_rect` and `padded` (`blood/crop_background.blood`).
 - `doc_crop_extend.rs` — byte/typed D5 Background pad of a crop past the canvas or a coloured Canvas Size, `pads_background`, plan bytes, filled stand-in, `extended_crop`/`extended_straighten`.
-- `neural_colorize.rs` — KERNEL: Colorize: the model's gray L* input, the adjusted a*b* plane (blur, saturation, balance), bilinear chroma onto the source L*, gamut map.
+- `neural_colorize.rs` — KERNEL: Colorize: sliders, refusals and the profile's two ways; input, a*b* plane, chroma upscale and gamut map are `blood/neural_colorize.blood`.
 - `neural_colorize_run.rs` — Colorize adapter at 8/16 bits: document profile → model/encoder, plan, admission, input and apply.
-- `neural_tiling.rs` — KERNEL: the Neural Filters tile grid (8-aligned pad/core), a tile's model input, the clamped Catmull-Rom sample, the k×k-mean stitch.
+- `neural_tiling.rs` — KERNEL: the Neural Filters tile grid's checks and sizes; tiles, model input, Catmull-Rom sample and k×k-mean stitch are `blood/neural_tiling.blood`.
 - `neural_stage.rs` — one neural stage at 8/16 bits: parse, info, plan; Reduce Noise on the source, tiles through the predict callback, Unsharp Mask on the output.
 - `doc_neural.rs` / `ffi_neural.rs` — Super Zoom's new document (8/16 bits) and JPEG Artifacts Removal's typed layer apply; the stage/info exports.

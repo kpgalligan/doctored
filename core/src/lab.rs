@@ -42,23 +42,6 @@ pub(crate) fn xyz_to_lab(xyz: [f32; 3]) -> [f32; 3] {
     out
 }
 
-/// [`xyz_to_lab`]'s way back.
-fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
-    let mut out = [0.0; 3];
-    blood::lab(&lab, true, &mut out);
-    out
-}
-
-/// How far outside `[0, 1]` a LINEAR sRGB component may land and still count
-/// as in gamut for [`lab_to_srgb`]. Not zero because the built-in sRGB
-/// profile's white is stored as s15Fixed16 and so is not exactly D50 as `blood/lab.blood` has it:
-/// its Z column sums to `54060 / 65536 = 0.82489` against `0.82521`, which
-/// sends Lab white `(100, 0, 0)` to a linear blue of about `1.00045`. A
-/// tolerance of `1e-3` absorbs that representation gap with room to spare
-/// while staying far below one 8-bit step of linear light near white
-/// (about `0.0045`), so a genuinely out-of-gamut colour is still flagged.
-const GAMUT_SLACK: f64 = 1.0e-3;
-
 /// One ENCODED sRGB colour (each component in `[0, 1]`, clamped there) as
 /// CIE L*a*b* against the D50 PCS white — exactly [`DrDocument::lab`]'s
 /// pipeline on the BUILT-IN sRGB profile, in float rather than on bytes, so
@@ -74,12 +57,17 @@ pub(crate) fn srgb_to_lab(rgb: [f32; 3]) -> Option<[f32; 3]> {
     Some(xyz_to_lab(model.to_pcs_xyz(rgb.map(|v| v.clamp(0.0, 1.0)))))
 }
 
-/// [`xyz_to_lab`]'s twin: Lab against the same D50 PCS white to XYZ, then
+/// The built-in sRGB model's PCS→linear rows, by which [`lab_to_srgb`] leaves Lab; `None` as there.
+pub(crate) fn srgb_rows() -> Option<[[f64; 3]; 3]> {
+    Some(*crate::icc::IccProfile::srgb().model()?.pcs_rows())
+}
+
+/// [`xyz_to_lab`]'s way back, to an sRGB colour: Lab against the same D50 PCS white to XYZ, then
 /// through the BUILT-IN sRGB model's inverse matrix
 /// ([`crate::icc_transform::MatrixTrc::pcs_to_linear`]) and
 /// `adjust_math::linear_to_srgb`, which clamps. Answers the ENCODED sRGB
 /// components in `[0, 1]` and whether the colour was in gamut — every
-/// linear component within [`GAMUT_SLACK`] of `[0, 1]` — before that clamp.
+/// linear component within `GAMUT_SLACK` (`blood/lab.blood`) of `[0, 1]` — before that clamp.
 /// `None` for a non-finite component, or when the built-in sRGB profile has
 /// no matrix/TRC model, so the caller declines rather than carrying a
 /// silently black colour.
@@ -93,20 +81,9 @@ pub(crate) fn srgb_to_lab(rgb: [f32; 3]) -> Option<[f32; 3]> {
 /// TRC because there is no curve inverter in this crate and adding one is a
 /// documented regression.
 pub(crate) fn lab_to_srgb(lab: [f32; 3]) -> Option<([f32; 3], bool)> {
-    if lab.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let xyz = lab_to_xyz(lab);
-    let srgb = crate::icc::IccProfile::srgb();
-    let model = srgb.model()?;
-    let linear = model.pcs_to_linear(xyz.map(f64::from));
-    let in_gamut = linear
-        .iter()
-        .all(|v| (-GAMUT_SLACK..=1.0 + GAMUT_SLACK).contains(v));
-    Some((
-        linear.map(|v| crate::adjust_math::linear_to_srgb(v as f32)),
-        in_gamut,
-    ))
+    let (mut out, mut in_gamut) = ([0.0; 3], false);
+    let answer = blood::lab_to_srgb(&lab, &srgb_rows()?, &mut out, &mut in_gamut);
+    (answer == blood::DONE).then_some((out, in_gamut))
 }
 
 /// The one place a Photoshop Lab colour becomes an sRGB byte triple:

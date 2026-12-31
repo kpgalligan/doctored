@@ -1,0 +1,371 @@
+// The colour kernel of Neural Filters' Colorize, ported from `core/src/neural_colorize.rs`, whose module doc has
+// the model's input, the adjustments and the reconstruction. The request's JSON, the refusals' sentences and the
+// document's own profile are there: a kernel asks for a run of pixels as PCS XYZ, and has a row of linear
+// components encoded.
+namespace doctored.neural_colorize
+
+/// The a*b* push of a balance slider at ±50, in Lab units: 30 is a clearly
+/// visible cast on a neutral (about a quarter of an sRGB primary's chroma)
+/// without driving ordinary predicted colours out of gamut.
+const BALANCE_CHROMA: f64 = 30.0
+/// Color Artifact Reduction's σ at 100, in model pixels: 4 of 512 is under
+/// 1 % of the image, enough to dissolve the small colour blotches DDColor
+/// leaves while keeping object-sized colour regions apart.
+const ARTIFACT_SIGMA_MAX: f64 = 4.0
+/// Bisection steps of the gamut map: 2^-16 of the chroma, far below one
+/// 16-bit code.
+const GAMUT_STEPS: u32 = 16
+
+/// Colorize's classical sliders (module doc).
+@repr(C) @derive(Copy)
+pub struct Adjust {
+    saturation: f64
+    cyan_red: f64
+    magenta_green: f64
+    yellow_blue: f64
+    color_artifact_reduction: f64
+}
+
+/// A value of the model's chroma is not finite.
+@derive(Copy)
+struct NotFinite {}
+
+/// The constant a*b* offset of the three balances, `primaries` the Lab of sRGB's red, green and blue, read only
+/// for a balance that is not 0.
+fn Adjust.balance(adjust: Adjust, primaries: [[f32; 3]]) -> [f64; 2] needs { doctored.libm.Libm } {
+    let offset: [f64; 2] = [0.0, 0.0]
+    let values: [f64; 3] = [adjust.cyan_red, adjust.magenta_green, adjust.yellow_blue]
+    for k in 0..3 {
+        if values[k] == 0.0 { continue }
+        let a = primaries[k][1].to_f64()
+        let b = primaries[k][2].to_f64()
+        let length = doctored.libm.Libm.hypot(a, b)
+        let push = values[k] / 50.0 * BALANCE_CHROMA / length
+        offset[0] += push * a
+        offset[1] += push * b
+    }
+    offset
+}
+
+/// The model input (module doc) of a `w` × `h` layer: `out` is channel-major RGB, `3·side²`. `intermediate` is lent as
+/// `w · side` zeros and `lightnesses` as `side²`; `rows` is the sRGB model's PCS→linear matrix, and `pcs(at,
+/// mut out)` the pixels `at` as PCS XYZ.
+fn input(
+    w: u32,
+    h: u32,
+    side: u32,
+    rows: [[f64; 3]],
+    mut intermediate: [f32],
+    mut lightnesses: [f32],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+    pcs: ([u64], mut [[f64; 3]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, NotFinite, E } {
+    let cells = lightnesses.len()
+    let read: Vec<[f64; 3]> = []
+    doctored.sampling_walk.resize(
+        [w, h],
+        [side, side],
+        .Bilinear,
+        1,
+        mut intermediate,
+        true,
+        job.range(0.0, 0.9),
+        { taps, ends, weights, mut acc =>
+            read.clear()
+            for _ in 0..taps.len() { read.push([0.0, 0.0, 0.0]) }
+            pcs(taps, mut read)?
+            let from: u64 = 0
+            for k in 0..ends.len() {
+                for t in from..ends[k] {
+                    acc[k] += doctored.icc_lut.xyz_to_lab(read[t])[0].to_f32() * weights[t]
+                }
+                from = ends[k]
+            }
+        },
+        { to, acc => for k in 0..to.len() { lightnesses[to[k]] = acc[k] } },
+    )?
+    for i in 0..cells {
+        job.every(i)?
+        let l = std.f32.clamp(lightnesses[i], 0.0, 100.0)
+        let .Some(made) = doctored.lab.lab_to_srgb([l, 0.0, 0.0], rows) else { fail NotFinite {} }
+        for c in 0..3 { out[c * cells + i] = made.0[c] }
+    }
+    job.report(1.0, 6)?
+}
+
+/// One separable pass of `taps` over `plane` (`side × side`), clamped edges,
+/// along x when `horizontal`.
+fn blur_pass(plane: [[f64; 2]], side: u64, taps: [f64], horizontal: bool, mut out: [[f64; 2]]) {
+    let half = (taps.len() / 2).to_i64()
+    let last = side.to_i64() - 1
+    for y in 0..side {
+        for x in 0..side {
+            let acc: [f64; 2] = [0.0, 0.0]
+            for k in 0..taps.len() {
+                let offset = k.to_i64() - half
+                let at = if horizontal {
+                    y * side + std.num.clamp(x.to_i64() + offset, 0, last).to_u64()
+                } else {
+                    std.num.clamp(y.to_i64() + offset, 0, last).to_u64() * side + x
+                }
+                acc[0] += taps[k] * plane[at][0]
+                acc[1] += taps[k] * plane[at][1]
+            }
+            out[y * side + x] = acc
+        }
+    }
+}
+
+/// The adjusted chroma plane (module doc) into `plane`: `chroma` is channel-major a* then
+/// b*, `2·side²`, in Lab units; the answer is `side²` (a*, b*) pairs. `across` is one more such plane where the
+/// artifact reduction is above 0.
+fn adjusted_plane(
+    chroma: [f32],
+    side: u64,
+    adjust: Adjust,
+    primaries: [[f32; 3]],
+    mut plane: [[f64; 2]],
+    mut across: [[f64; 2]],
+) needs { doctored.libm.Libm } fails { NotFinite } {
+    let cells = side * side
+    for v in chroma { if !v.is_finite() { fail NotFinite {} } }
+    for i in 0..cells { plane[i] = [chroma[i].to_f64(), chroma[cells + i].to_f64()] }
+    if adjust.color_artifact_reduction > 0.0 {
+        let sigma = ARTIFACT_SIGMA_MAX * adjust.color_artifact_reduction / 100.0
+        let taps = doctored.sampling_gaussian.taps(sigma, false)
+        blur_pass(plane, side, taps, true, mut across)
+        blur_pass(across, side, taps, false, mut plane)
+    }
+    let gain = 1.0 + adjust.saturation / 50.0
+    let offset = adjust.balance(primaries)
+    for ab in mut plane { ab = [ab[0] * gain + offset[0], ab[1] * gain + offset[1]] }
+}
+
+/// True when Lab(L, a, b) is inside the gamut of the profile whose PCS→linear matrix is `rows`.
+fn inside(rows: [[f64; 3]], lab: [f64; 3]) -> bool {
+    let linear = doctored.icc_lut.pcs_to_linear(rows, doctored.icc_lut.lab_to_xyz(lab))
+    for c in 0..3 { if !(0.0 <= linear[c] && linear[c] <= 1.0) { return false } }
+    true
+}
+
+/// The largest chroma scale in [0, 1] whose colour is inside the gamut
+/// (module doc); 0 when even the neutral is outside.
+fn gamut_scale(rows: [[f64; 3]], l: f64, ab: [f64; 2]) -> f64 {
+    if inside(rows, [l, ab[0], ab[1]]) { return 1.0 }
+    if !inside(rows, [l, 0.0, 0.0]) { return 0.0 }
+    let low: f64 = 0.0
+    let high: f64 = 1.0
+    for _ in 0..GAMUT_STEPS {
+        let mid = 0.5 * (low + high)
+        if inside(rows, [l, mid * ab[0], mid * ab[1]]) { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// Two clamped bilinear taps.
+@derive(Copy)
+struct Taps {
+    at: [u64; 2]
+    weights: [f64; 2]
+}
+
+/// The two clamped bilinear taps at source coordinate `s` over `side`.
+fn taps(s: f64, side: u32) -> Taps needs { doctored.libm.Libm } {
+    let weights: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let kernel: doctored.sampling.Kernel = .Bilinear
+    let first = kernel.weights_f64(s, mut weights)
+    let last = side.to_i64() - 1
+    Taps {
+        at: [std.num.clamp(first, 0, last).to_u64(), std.num.clamp(first + 1, 0, last).to_u64()],
+        weights: [weights[0], weights[1]],
+    }
+}
+
+/// The colorized layer (module doc), a row at a time: `pcs(at, mut out)` gives the source pixels `at` as PCS XYZ,
+/// `put(row, linear)` takes row `row`'s linear components in the profile whose PCS→linear matrix is `rows`.
+fn reconstruct(
+    w: u32,
+    h: u32,
+    rows: [[f64; 3]],
+    plane: [[f64; 2]],
+    side: u32,
+    job: doctored.job.JobContext,
+    pcs: ([u64], mut [[f64; 3]]) -> () fails E,
+    put: (u64, [[f64; 3]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let width = w.to_u64()
+    let ratio_x = side.to_f64() / w.to_f64()
+    let ratio_y = side.to_f64() / h.to_f64()
+    let columns: Vec<Taps> = Vec.with_capacity(width)
+    for x in 0..w { columns.push(taps((x.to_f64() + 0.5) * ratio_x, side)) }
+    let stride = side.to_u64()
+    let at: Vec<u64> = Vec.filled(width, 0)
+    let read: Vec<[f64; 3]> = Vec.filled(width, [0.0, 0.0, 0.0])
+    let linear: Vec<[f64; 3]> = Vec.filled(width, [0.0, 0.0, 0.0])
+    for y in 0..h.to_u64() {
+        job.check()?
+        let down = taps((y.to_f64() + 0.5) * ratio_y, side)
+        for x in 0..width { at[x] = y * width + x }
+        pcs(at, mut read)?
+        for x in 0..width {
+            let across = columns[x]
+            let ab: [f64; 2] = [0.0, 0.0]
+            for r in 0..2 {
+                for c in 0..2 {
+                    let v = plane[down.at[r] * stride + across.at[c]]
+                    let weight = down.weights[r] * across.weights[c]
+                    ab[0] += weight * v[0]
+                    ab[1] += weight * v[1]
+                }
+            }
+            let l = doctored.icc_lut.xyz_to_lab(read[x])[0]
+            let t = gamut_scale(rows, l, ab)
+            let shown: [f64; 3] = [l, t * ab[0], t * ab[1]]
+            linear[x] = doctored.icc_lut.pcs_to_linear(rows, doctored.icc_lut.lab_to_xyz(shown))
+        }
+        put(y, linear)?
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// A row's encoded components into the layer's codes, each pixel's alpha the source's.
+fn put_row<T: doctored.sampling.Unorm + Copy>(
+    encoded: [[f32; 3]],
+    src: [T],
+    start: u64,
+    mut out: [T],
+) {
+    for x in 0..encoded.len() {
+        let to = 4 * (start + x)
+        for c in 0..3 {
+            out[to + c] = doctored.sampling.Unorm.quantize<T>(
+                encoded[x][c] * doctored.sampling.Unorm.full<T>(),
+            )
+        }
+        out[to + 3] = src[to + 3]
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/neural_colorize.rs`. `context` is a `Transfer` over the layer and its profile. Each answers 1, 2
+// when cancelled or refused by the host, or its own refusal; a trap answers 0.
+
+fn pcs_from(context: u64, at: [u64], mut out: [[f64; 3]]) needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    doctored.source.answered(doctored.source.Source.pcs(context, at, mut out))?
+}
+
+/// 3 when a lightness is not finite.
+@export("drb_colorize_input")
+pub fn export_input(
+    size: [u32],
+    side: u32,
+    rows: [[f64; 3]],
+    mut intermediate: [f32],
+    mut lightnesses: [f32],
+    mut out: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    try {
+        input(
+            size[0],
+            size[1],
+            side,
+            rows,
+            mut intermediate,
+            mut lightnesses,
+            mut out,
+            doctored.job.JobContext { host: job },
+            { at, mut xyz => pcs_from(context, at, mut xyz)? },
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        NotFinite {} => 3,
+    }
+}
+
+/// 3 when a value of the chroma is not finite.
+@export("drb_colorize_plane")
+pub fn export_plane(
+    chroma: [f32],
+    side: u32,
+    adjust: [Adjust],
+    primaries: [[f32; 3]],
+    mut plane: [[f64; 2]],
+    mut across: [[f64; 2]],
+) -> i32 needs { doctored.libm.Libm } {
+    try {
+        adjusted_plane(chroma, side.to_u64(), adjust[0], primaries, mut plane, mut across)?
+        1
+    } catch { NotFinite {} => 3 }
+}
+
+@export("drb_colorize_u8")
+pub fn export_colorize_u8(
+    src: [u8],
+    size: [u32],
+    rows: [[f64; 3]],
+    plane: [[f64; 2]],
+    side: u32,
+    mut out: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let encoded: Vec<[f32; 3]> = Vec.filled(size[0].to_u64(), [0.0, 0.0, 0.0])
+    let host = doctored.job.JobContext { host: job }
+    try {
+        reconstruct(
+            size[0],
+            size[1],
+            rows,
+            plane,
+            side,
+            host,
+            { at, mut xyz => pcs_from(context, at, mut xyz)? },
+            { y, linear =>
+                doctored.source.answered(
+                    doctored.source.Source.encoded(context, linear, mut encoded),
+                )?
+                put_row(encoded, src, y * linear.len(), mut out)
+            },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_colorize_u16")
+pub fn export_colorize_u16(
+    src: [u16],
+    size: [u32],
+    rows: [[f64; 3]],
+    plane: [[f64; 2]],
+    side: u32,
+    mut out: [u16],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let encoded: Vec<[f32; 3]> = Vec.filled(size[0].to_u64(), [0.0, 0.0, 0.0])
+    let host = doctored.job.JobContext { host: job }
+    try {
+        reconstruct(
+            size[0],
+            size[1],
+            rows,
+            plane,
+            side,
+            host,
+            { at, mut xyz => pcs_from(context, at, mut xyz)? },
+            { y, linear =>
+                doctored.source.answered(
+                    doctored.source.Source.encoded(context, linear, mut encoded),
+                )?
+                put_row(encoded, src, y * linear.len(), mut out)
+            },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

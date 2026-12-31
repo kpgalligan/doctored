@@ -83,7 +83,9 @@ pub fn hue_rotate_matrix(degrees: f32) -> [[f32; 3]; 3] {
 
 /// The Sobel gradient of nine samples in row-major order.
 pub fn sobel_gradient(around: [f32; 9]) -> [f32; 2] {
-    ops_filters::sobel_gradient(|dx, dy| around[(3 * (dy + 1) + dx + 1) as usize])
+    let mut out = [0.0; 2];
+    blood::sobel_gradient(&around, &mut out);
+    out
 }
 
 /// Three pixels' draws from the stream of `seed`: additive deltas, then `rgb` made relative, then

@@ -29,11 +29,57 @@ fn f_inverse(t: f32) -> f32 {
 }
 
 /// L*a*b* to XYZ: `xyz_to_lab`'s way back.
-fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
+pub fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
     let fy = (lab[0] + 16.0) / 116.0
     let fx = fy + lab[1] / 500.0
     let fz = fy - lab[2] / 200.0
     [f_inverse(fx) * D50[0], f_inverse(fy) * D50[1], f_inverse(fz) * D50[2]]
+}
+
+/// How far outside `[0, 1]` a LINEAR sRGB component may land and still count
+/// as in gamut for `lab_to_srgb`. Not zero because the built-in sRGB
+/// profile's white is stored as s15Fixed16 and so is not exactly D50 as this module has it:
+/// its Z column sums to `54060 / 65536 = 0.82489` against `0.82521`, which
+/// sends Lab white `(100, 0, 0)` to a linear blue of about `1.00045`. A
+/// tolerance of `1e-3` absorbs that representation gap with room to spare
+/// while staying far below one 8-bit step of linear light near white
+/// (about `0.0045`), so a genuinely out-of-gamut colour is still flagged.
+const GAMUT_SLACK: f64 = 1.0e-3
+
+/// Lab to XYZ, then
+/// through the BUILT-IN sRGB model's inverse matrix, `rows`, and
+/// `adjust_math.linear_to_srgb`, which clamps. Answers the ENCODED sRGB
+/// components in `[0, 1]` and whether the colour was in gamut — every
+/// linear component within `GAMUT_SLACK` of `[0, 1]` — before that clamp.
+/// `None` for a non-finite component (`core/src/lab.rs` says why the encode is the analytic one).
+pub fn lab_to_srgb(lab: [f32; 3], rows: [[f64; 3]]) -> Option<([f32; 3], bool)>
+    needs { doctored.libm.Libm }
+{
+    for c in 0..3 { if !lab[c].is_finite() { return .None } }
+    let xyz = lab_to_xyz(lab)
+    let linear = doctored.icc_lut.pcs_to_linear(
+        rows,
+        [xyz[0].to_f64(), xyz[1].to_f64(), xyz[2].to_f64()],
+    )
+    let in_gamut = for c in 0..3 {
+        if !(-GAMUT_SLACK <= linear[c] && linear[c] <= 1.0 + GAMUT_SLACK) { break false }
+    } else {
+        true
+    }
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 { out[c] = doctored.adjust_math.linear_to_srgb(linear[c].to_f32()) }
+    .Some((out, in_gamut))
+}
+
+/// For `core/src/lab.rs`: 3 is a component that is not finite. A trap answers 0.
+@export("drb_lab_to_srgb")
+pub fn export_lab_to_srgb(lab: [f32], rows: [[f64; 3]], mut out: [f32], mut in_gamut: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let .Some(made) = lab_to_srgb(doctored.adjust_math.triple(lab), rows) else { return 3 }
+    doctored.adjust_math.put(made.0, mut out)
+    in_gamut = made.1
+    1
 }
 
 /// For `core/src/lab.rs`: `xyz_to_lab`, or with `back` its inverse. Answers 1; a trap answers 0.

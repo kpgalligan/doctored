@@ -33,3 +33,11 @@ test "next_up64 steps to the next value and stays at infinity and NaN" {
     assert doctored.float.next_up64(std.f64.INFINITY) == std.f64.INFINITY
     assert doctored.float.next_up64(std.f64.NAN).is_nan()
 }
+
+test "next_down32 steps to the value before and stays at negative infinity and NaN" {
+    assert doctored.float.next_down32(1.0) == 0.99999994f32
+    assert doctored.float.next_down32(-1.0) == -1.0000001f32
+    assert doctored.float.next_down32(0.0).to_bits() == 0x8000_0001
+    assert doctored.float.next_down32(std.f32.NEG_INFINITY) == std.f32.NEG_INFINITY
+    assert doctored.float.next_down32(std.f32.NAN).is_nan()
+}
