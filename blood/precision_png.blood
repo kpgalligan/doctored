@@ -1,0 +1,344 @@
+// The framing of a 16-bit PNG, ported from `core/src/precision_png.rs`, whose module doc has the native payload's exact length and
+// how it is measured: what a header must say, the chunks beside a profile, the lengths of the file this writes and the bytes of
+// its head and rows. The compressor, the CRC of the data, the sink and the pixels' tiles are there.
+namespace doctored.precision_png
+
+/// A PNG's size and its samples a pixel.
+@derive(Copy)
+pub struct Header {
+    pub width: u32
+    pub height: u32
+    pub channels: u8
+}
+
+/// The first 33 bytes, the signature and IHDR with its CRC, of a 16-bit PNG, `native` for one of a native file.
+pub fn header(bytes: [u8], native: bool) -> Header fails { doctored.refusal.Refused } {
+    if bytes.len() < 33
+        || !doctored.tiff_layers.same(bytes[0..16], doctored.png_rows8_read.START)
+        || doctored.metadata.crc32(bytes[12..29]) != doctored.tiff_directory.u32_of(true, bytes[29..33])
+    {
+        fail doctored.refusal.Refused { why: "high-depth decode: invalid PNG header" }
+    }
+    let width = doctored.tiff_directory.u32_of(true, bytes[16..20])
+    let height = doctored.tiff_directory.u32_of(true, bytes[20..24])
+    // Colour types 0 and 4 are 16-bit GRAY and GRAY+ALPHA (Phase 11D); they
+    // are an INPUT form only, interpreted by `gray16_import`, and a NATIVE
+    // payload is still exactly type 6.
+    if bytes[24] != 16 || !(bytes[25] is 0 | 2 | 4 | 6) || (native && bytes[25] != 6) {
+        fail doctored.refusal.Refused { why: "high-depth depth: genuine Gray/GrayA/RGB/RGBA16 PNG input is required" }
+    }
+    if bytes[26] != 0 || bytes[27] != 0 || bytes[28] > 1 {
+        fail doctored.refusal.Refused { why: "high-depth format: unsupported PNG coding" }
+    }
+    // The banded native reader (`precision_png_rows`) decodes rows
+    // straight into tiles, which Adam7 cannot do; no Doctored writer emits
+    // an interlaced plane (`native_head` writes interlace 0).
+    if native && bytes[28] != 0 {
+        fail doctored.refusal.Refused { why: "high-depth native: layer PNG must not be interlaced" }
+    }
+    let _ = doctored.precision_image.pixel_count(width, height)?
+    let channels: u8 = match bytes[25] {
+        0 => 1,
+        4 => 2,
+        2 => 3,
+        _ => 4,
+    }
+    Header { width, height, channels }
+}
+
+const TRUNCATED: str = "high-depth decode: truncated PNG chunk"
+
+/// Refuses a PNG of `length` bytes that has no whole chunk head at `at`, which lies in it.
+fn has_head(at: u64, length: u64) fails { doctored.refusal.Refused } {
+    if length - at < 8 { fail doctored.refusal.Refused { why: TRUNCATED } }
+}
+
+/// Where the chunk at `at` ends whose first 8 bytes are `head`.
+fn chunk_end(head: [u8], at: u64, length: u64) -> u64 fails { doctored.refusal.Refused } {
+    // `at` lies in the file and a size is a u32, so the sum does not wrap.
+    let end = at + doctored.tiff_directory.u32_of(true, head[0..4]).to_u64() + CHUNK_FRAMING_BYTES
+    if end > length { fail doctored.refusal.Refused { why: TRUNCATED } }
+    end
+}
+
+/// Which PNG colour chunks may sit beside which profile declaration.
+///
+/// `has_icc` means "a profile that PARSED" — for a gray image a GRAY ICC
+/// read through `icc_lut::ProofProfile` (`gray` true), for an RGB one the
+/// `IccProfile` the open reads — the `iCCP`'s, or the one a bare
+/// `gAMA`/`cHRM` describes (`png_declared.profile`), which the caller reads
+/// in its place. So `gAMA`/`cHRM` with no parsed profile and no `sRGB` is
+/// either a declaration `png_declared` could not use, refused with its
+/// clause, or a gray image's lone `cHRM`, which is not read: it declares
+/// nothing, so the file opens untagged. `gray` decides which chunks a gray
+/// image reads (`png_declared`'s module doc).
+priv fn profile_contract(bytes: [u8], has_icc: bool, gray: bool) fails { doctored.refusal.Refused } {
+    let srgb = false
+    let transfer = false
+    let icc = false
+    let at: u64 = 8
+    while at < bytes.len() {
+        has_head(at, bytes.len())?
+        let end = chunk_end(bytes[at..at + 8], at, bytes.len())?
+        let kind = bytes[at + 4..at + 8]
+        if named(kind, b"sRGB") { srgb = true }
+        if named(kind, b"gAMA") || named(kind, b"cHRM") { transfer = true }
+        if named(kind, b"iCCP") { icc = true }
+        if named(kind, b"cICP") || named(kind, b"mDCV") || named(kind, b"cLLI") {
+            fail doctored.refusal.Refused { why: "high-depth profile: PNG HDR/CICP interpretation is unavailable" }
+        }
+        at = end
+    }
+    if icc && !has_icc {
+        fail doctored.refusal.Refused { why: "high-depth profile: embedded PNG profile could not be decoded" }
+    }
+    if transfer && !has_icc && !srgb {
+        try {
+            let _ = doctored.png_declared.declared(bytes, gray)?
+        } catch {
+            doctored.refusal.Refused { why } => fail doctored.refusal.Refused { why: "high-depth profile: $why" },
+        }
+    }
+}
+
+fn named(kind: [u8], name: [u8]) -> bool { doctored.tiff_layers.same(kind, name) }
+
+/// Refuses a native PNG of `length` bytes with a chunk that is no pixels, each chunk's head read where it lies.
+fn pixels_only(length: u64, context: u64, job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let head: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let at: u64 = 8
+    while at < length {
+        has_head(at, length)?
+        doctored.source.span(context, at, mut head)?
+        let end = chunk_end(head, at, length)?
+        job.check()?
+        let kind = head[4..8]
+        if !named(kind, b"IHDR") && !named(kind, b"IDAT") && !named(kind, b"IEND") {
+            fail doctored.refusal.Refused { why: "high-depth native: layer PNG must contain pixels only" }
+        }
+        at = end
+    }
+}
+
+/// The PNG signature's length.
+const SIGNATURE_BYTES: u64 = 8
+/// A chunk's length, type and CRC around its data.
+const CHUNK_FRAMING_BYTES: u64 = 12
+/// IHDR's data.
+const IHDR_DATA_BYTES: u64 = 13
+/// The zlib stream's 2-byte header plus its Adler-32.
+const ZLIB_FRAMING_BYTES: u64 = 6
+/// A stored deflate block's BFINAL/BTYPE byte plus LEN and NLEN.
+const STORED_BLOCK_HEADER_BYTES: u64 = 5
+/// The most data one stored deflate block carries.
+const STORED_BLOCK_MAX_BYTES: u64 = 65_535
+/// png's `MAX_IDAT_CHUNK_LEN` (`u32::MAX >> 1`).
+const IDAT_CHUNK_MAX_BYTES: u64 = 0x7FFF_FFFF
+/// The bytes of a native PNG around its zlib stream: the signature, IHDR,
+/// the one IDAT's framing and IEND.
+const FRAMING_BYTES: u64 = 57
+/// The longest PNG a native file's record holds (`drdc::MAX_DRDC_PNG_LEN`).
+const MAX_RECORD_BYTES: u64 = 1024 * 1024 * 1024
+
+/// The exact stored length of a native RGBA16 PNG of these dimensions (derived
+/// in the module doc's `# Encoded bound`). No sum here wraps: the pixels are at most `pixel_count`'s.
+fn native_encoded_bound(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    let _ = doctored.precision_image.pixel_count(width, height)?
+    // R: per row, filter byte 0 then 8 bytes per RGBA16 pixel.
+    let rows = (width.to_u64() * 8 + 1) * height.to_u64()
+    // Z: stored blocks of at most 65,535 bytes inside the zlib framing.
+    let zlib = pieces(rows, STORED_BLOCK_MAX_BYTES) * STORED_BLOCK_HEADER_BYTES + rows + ZLIB_FRAMING_BYTES
+    // L: signature, IHDR, the IDAT chunks, IEND.
+    pieces(zlib, IDAT_CHUNK_MAX_BYTES) * CHUNK_FRAMING_BYTES + zlib + SIGNATURE_BYTES
+        + CHUNK_FRAMING_BYTES + IHDR_DATA_BYTES + CHUNK_FRAMING_BYTES
+}
+
+/// How many pieces of at most `most` bytes `bytes` make.
+fn pieces(bytes: u64, most: u64) -> u64 { (bytes + most - 1) / most }
+
+/// What a codec holds beside a native plane's rows (`precision_codec::NATIVE_FIXED`).
+const NATIVE_FIXED: u64 = 4 * 1024 * 1024
+
+/// Decode scratch per pixel of the largest native raster PNG decoded WHOLE
+/// (measured in the module doc; was 32): HEAD's whole-plane figure
+/// before the banded reader (`precision_png_rows`). It is now the float reopen
+/// figure and an 8-bit original's banded term (`image::load_from_memory`
+/// decodes it unbanded) in `precision_native_plan::reopen_scratch`, and no
+/// longer caps the 16-bit reopen figure; the reader, the
+/// asset inspector and the edit-time reopen envelope all read it through
+/// `drb_native_png_scratch`, so the writer never produces a file its
+/// reader refuses.
+const NATIVE_DECODE_BYTES_PER_PIXEL: u64 = 27
+
+/// The rows of PNG data the banded reader's figure allows for (png's
+/// unfiltering window keeps a few rows; declared before measuring).
+const NATIVE_BAND_ROWS: u64 = 16
+
+/// The length of the PNG to be written at `position` of a file that may have `bound` bytes, after the 8 bytes of its length.
+fn native_admitted(width: u32, height: u32, position: u64, bound: u64) -> u64 fails { doctored.refusal.Refused } {
+    let length = native_encoded_bound(width, height)?
+    if length > MAX_RECORD_BYTES || length - FRAMING_BYTES > IDAT_CHUNK_MAX_BYTES {
+        fail doctored.refusal.Refused { why: "encoded high-depth PNG exceeds its admitted bound" }
+    }
+    if position > std.u64.MAX - (8 + length) || position + 8 + length > bound {
+        fail doctored.refusal.Refused { why: "high-depth native encoding exceeds its admitted size" }
+    }
+    length
+}
+
+/// The bytes before the zlib stream: the file's length little-endian, the signature, IHDR whole, and the IDAT's length and type.
+fn native_head(width: u32, height: u32, length: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(8 + SIGNATURE_BYTES + 25 + 8)
+    out.push_u64_le(length)
+    out.push_bytes(doctored.png_rows8_read.START[0..8])
+    let data: Vec<u8> = Vec.with_capacity(IHDR_DATA_BYTES)
+    data.push_u32_be(width)
+    data.push_u32_be(height)
+    // 16 bits, colour type 6 (RGBA), deflate, adaptive filtering, no interlace.
+    data.push_bytes([16, 6, 0, 0, 0])
+    out.push_bytes(doctored.metadata_write.png_chunk(b"IHDR", data))
+    out.push_u32_be((length - FRAMING_BYTES).to_u32())
+    out.push_bytes(b"IDAT")
+    out
+}
+
+/// `run`'s samples as a PNG's big-endian bytes, its first pixel the plane's pixel `from`.
+fn big_endian(run: [[u16; 4]], mut out: [u8], from: u64, job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    for i in 0..run.len() {
+        job.every(from + i)?
+        for c in 0..4 {
+            out[8 * i + 2 * c] = (run[i][c] >> 8).to_u8()
+            out[8 * i + 2 * c + 1] = (run[i][c] & 0xFF).to_u8()
+        }
+    }
+}
+
+/// The window keeps two stored blocks with their headers: more than one seek-back can span.
+const IDAT_WINDOW_KEEP_BYTES: u64 = 2 * 65_540
+/// The window commits once it holds this much, so with one ≤ 65,535-byte
+/// write on top it stays under 256 KiB (`NATIVE_STREAM_WINDOW_BYTES`' writer
+/// share).
+const IDAT_WINDOW_COMMIT_BYTES: u64 = 192 * 1024
+
+/// How many of the `held` bytes of an `IdatWindow` are final after a write that ended where they do, or within them.
+fn idat_final(held: u64, at_end: bool) -> u64 {
+    if at_end && held >= IDAT_WINDOW_COMMIT_BYTES { held - IDAT_WINDOW_KEEP_BYTES } else { 0 }
+}
+
+/// Where a seek by `by` bytes from `start` lands, when that is in the window `base..=end`.
+fn idat_place(base: u64, end: u64, start: u64, by: i64) -> Option<u64> {
+    let down = by.unsigned_abs()
+    if by < 0 && down > start { return .None }
+    if by >= 0 && down > std.u64.MAX - start { return .None }
+    let at = if by < 0 { start - down } else { start + down }
+    if at < base || at > end { return .None }
+    .Some(at)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_png.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+/// `out` is the width, the height and the samples a pixel.
+@export("drb_png16_header")
+pub fn export_header(bytes: [u8], native: bool, mut out: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = header(bytes, native)?
+        out[0] = made.width
+        out[1] = made.height
+        out[2] = made.channels.to_u32()
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `form` is 1 for a profile that parsed, and 2 more for a gray image.
+@export("drb_png16_contract")
+pub fn export_contract(bytes: [u8], form: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        profile_contract(bytes, form & 1 != 0, form & 2 != 0)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `context` reads the PNG, as `blood_host::Stored` does.
+@export("drb_native_png_pixels_only")
+pub fn export_pixels_only(length: u64, context: u64, job: u64, refusal: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        pixels_only(length, context, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_native_png_bound")
+pub fn export_bound(width: u32, height: u32, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = native_encoded_bound(width, height)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// What is held beside a native PNG of these dimensions: `out` is for one decoded whole, for one decoded by rows into tiles, which
+/// is `NATIVE_BAND_ROWS` rows with their filter bytes, and for one written, which is a row (`put_native_png` streams them).
+@export("drb_native_png_scratch")
+pub fn export_scratch(width: u32, height: u32, mut out: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let count = doctored.precision_image.pixel_count(width, height)?
+        let row = 8 * width.to_u64()
+        out[0] = count * NATIVE_DECODE_BYTES_PER_PIXEL + NATIVE_FIXED
+        out[1] = NATIVE_BAND_ROWS * (row + 1) + NATIVE_FIXED
+        out[2] = row + NATIVE_FIXED
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_native_png_admitted")
+pub fn export_admitted(width: u32, height: u32, position: u64, bound: u64, mut length: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        length = native_admitted(width, height, position, bound)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `out` is `native_head`'s 49 bytes.
+@export("drb_native_png_head")
+pub fn export_head(width: u32, height: u32, length: u64, mut out: [u8]) -> i32 {
+    let made = native_head(width, height, length)
+    for i in 0..made.len() { out[i] = made[i] }
+    1
+}
+
+@export("drb_native_png_row")
+pub fn export_row(run: [[u16; 4]], mut out: [u8], from: u64, job: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        big_endian(run, mut out, from, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_idat_final")
+pub fn export_idat_final(held: u64, at_end: bool, mut count: u64) -> i32 {
+    count = idat_final(held, at_end)
+    1
+}
+
+@export("drb_idat_place")
+pub fn export_idat_place(base: u64, end: u64, start: u64, by: i64, mut at: u64, mut found: bool) -> i32 {
+    let made = idat_place(base, end, start, by)
+    found = made.is_some()
+    if made is .Some(place) { at = place }
+    1
+}

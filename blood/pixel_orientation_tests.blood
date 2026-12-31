@@ -1,0 +1,15 @@
+namespace doctored.pixel_orientation
+
+test "every orientation takes each stored pixel once" {
+    for turn in 1..=8 {
+        let (w, h) = dimensions(3, 2, turn.to_u8())
+        let seen: [u64; 6] = [0, 0, 0, 0, 0, 0]
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = source(x, y, 3, 2, turn.to_u8())
+                seen[sy * 3 + sx] += 1
+            }
+        }
+        assert seen == [1, 1, 1, 1, 1, 1]
+    }
+}

@@ -227,217 +227,78 @@
 //! `decode_native_png` takes png's rows (`Transformations::IDENTITY`) straight into tiles
 //! (`TilePlane::from_rows_with_job`, adopted by `PrecisionImage::from_rgba16_tiles_decoded`), and
 //! refuses an interlaced native plane.
+//!
+//! What a header must say, the lengths, a file's head and its rows are Blood's (`blood/precision_png.blood`); the compressor, the
+//! window over it, the sink and the tiles are here.
 
-use crate::drdc::MAX_DRDC_PNG_LEN;
+use crate::blood;
+use crate::blood_host::{refusable, Hosted, Stored};
 use crate::job_control::JobContext;
-use crate::metadata;
 use crate::native_stream::{NativeSink, Payload};
-use crate::precision_codec::NATIVE_FIXED;
-use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage, PrecisionRun};
+use crate::precision_image::{filled, PrecisionImage, PrecisionRun};
 use std::io::{Seek, SeekFrom, Write};
 
+/// A 16-bit PNG's dimensions and its samples a pixel, from its first 33 bytes; `native` for one of a native file.
 pub(crate) fn png_header(bytes: &[u8], native: bool) -> Result<((u32, u32), u8), String> {
-    if bytes.len() < 33
-        || bytes[..8] != metadata::PNG_SIGNATURE
-        || &bytes[8..16] != b"\0\0\0\rIHDR"
-        || metadata::crc32(&bytes[12..29]) != u32::from_be_bytes(bytes[29..33].try_into().unwrap())
-    {
-        return Err("high-depth decode: invalid PNG header".into());
-    }
-    let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-    let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
-    // Colour types 0 and 4 are 16-bit GRAY and GRAY+ALPHA (Phase 11D); they
-    // are an INPUT form only, interpreted by `gray16_import`, and a NATIVE
-    // payload is still exactly type 6.
-    if bytes[24] != 16 || !matches!(bytes[25], 0 | 2 | 4 | 6) || (native && bytes[25] != 6) {
-        return Err("high-depth depth: genuine Gray/GrayA/RGB/RGBA16 PNG input is required".into());
-    }
-    if bytes[26] != 0 || bytes[27] != 0 || bytes[28] > 1 {
-        return Err("high-depth format: unsupported PNG coding".into());
-    }
-    // The banded native reader (`precision_png_rows`) decodes rows
-    // straight into tiles, which Adam7 cannot do; no Doctored writer emits
-    // an interlaced plane (`put_native_png` writes interlace 0).
-    if native && bytes[28] != 0 {
-        return Err("high-depth native: layer PNG must not be interlaced".into());
-    }
-    pixel_count(w, h)?;
-    let channels = match bytes[25] {
-        0 => 1,
-        4 => 2,
-        2 => 3,
-        _ => 4,
-    };
-    Ok(((w, h), channels))
+    let mut out = [0; 3];
+    refusable(|refusal| blood::png16_header(bytes, native, &mut out, refusal))?;
+    let [w, h, channels] = out;
+    Ok(((w, h), channels as u8))
 }
 
-pub(crate) fn png_chunks(
-    bytes: &[u8],
-    mut visit: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut at = 8_usize;
-    while at < bytes.len() {
-        let head = bytes
-            .get(at..at + 8)
-            .ok_or("high-depth decode: truncated PNG chunk")?;
-        let size = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
-        let end = at
-            .checked_add(size)
-            .and_then(|v| v.checked_add(12))
-            .filter(|&v| v <= bytes.len())
-            .ok_or("high-depth decode: truncated PNG chunk")?;
-        visit(&head[4..8])?;
-        at = end;
-    }
-    Ok(())
-}
-
-/// Which PNG colour chunks may sit beside which profile declaration.
-///
-/// `has_icc` means "a profile that PARSED" — for a gray image a GRAY ICC
-/// read through `icc_lut::ProofProfile` (`gray` true), for an RGB one the
-/// `IccProfile` the open reads — the `iCCP`'s, or the one a bare
-/// `gAMA`/`cHRM` describes (`png_declared::profile`), which the caller reads
-/// in its place. So `gAMA`/`cHRM` with no parsed profile and no `sRGB` is
-/// either a declaration `png_declared` could not use, refused with its
-/// clause, or a gray image's lone `cHRM`, which is not read: it declares
-/// nothing, so the file opens untagged. `gray` decides which chunks a gray
+/// Which PNG colour chunks may sit beside which profile declaration (`profile_contract` in `blood/precision_png.blood`).
+/// `has_icc` means "a profile that PARSED", and `gray` decides which chunks a gray
 /// image reads (`png_declared`'s module doc).
 pub(crate) fn png_profile_contract(bytes: &[u8], has_icc: bool, gray: bool) -> Result<(), String> {
-    let (mut srgb, mut transfer, mut icc) = (false, false, false);
-    png_chunks(bytes, |kind| {
-        match kind {
-            b"sRGB" => srgb = true,
-            b"gAMA" | b"cHRM" => transfer = true,
-            b"iCCP" => icc = true,
-            b"cICP" | b"mDCV" | b"cLLI" => {
-                return Err("high-depth profile: PNG HDR/CICP interpretation is unavailable".into())
-            }
-            _ => {}
-        }
-        Ok(())
-    })?;
-    if icc && !has_icc {
-        return Err("high-depth profile: embedded PNG profile could not be decoded".into());
-    }
-    if transfer && !has_icc && !srgb {
-        crate::png_declared::declared(bytes, gray)
-            .map_err(|clause| format!("high-depth profile: {clause}"))?;
-    }
-    Ok(())
+    let form = u32::from(has_icc) | u32::from(gray) << 1;
+    refusable(|refusal| blood::png16_contract(bytes, form, refusal)).map(|_| ())
 }
 
-pub(crate) fn inspect_native_png(bytes: &[u8]) -> Result<(u32, u32), String> {
-    let (dimensions, _) = png_header(bytes, true)?;
+/// The dimensions a native PNG's span states: its first 33 bytes (signature and IHDR).
+pub(crate) fn inspect_native_payload(png: &Payload<'_>) -> Result<(u32, u32), String> {
+    let (dimensions, _) = png_header(&png.head(33)?, true)?;
     Ok(dimensions)
 }
 
-/// [`inspect_native_png`] of a span: its first 33 bytes (signature and IHDR).
-pub(crate) fn inspect_native_payload(png: &Payload<'_>) -> Result<(u32, u32), String> {
-    inspect_native_png(&png.head(33)?)
-}
-
-/// [`png_chunks`] over a span, with its sentences: a slice walks as before,
-/// a file span reads each 8-byte chunk head where it lies.
-pub(crate) fn payload_chunks(
-    png: &Payload<'_>,
-    mut visit: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
-    if let Payload::Bytes(bytes) = png {
-        return png_chunks(bytes, visit);
+/// Refuses a native PNG's span with a chunk that is no pixels, `job` polled at each: every 8-byte chunk head is read where it
+/// lies.
+pub(crate) fn native_png_pixels_only(png: &Payload<'_>, job: JobContext<'_>) -> Result<(), String> {
+    let read = |at: u64, out: &mut [u8]| png.read_at(at, out);
+    let hosted = Hosted::<Stored>::new(&read);
+    let (length, context, host) = (png.len(), hosted.context(), blood::host(&job));
+    let answer = refusable(|refusal| blood::native_png_pixels_only(length, context, host, refusal));
+    // Why the span could not be read, before the stop that made of it.
+    match hosted.failed() {
+        Some(why) => Err(why),
+        None => answer.map(|_| ()),
     }
-    let length = png.len();
-    let mut at = 8_u64;
-    while at < length {
-        if at + 8 > length {
-            return Err("high-depth decode: truncated PNG chunk".into());
-        }
-        let mut head = [0_u8; 8];
-        png.read_at(at, &mut head)?;
-        let size = u64::from(u32::from_be_bytes(head[..4].try_into().unwrap()));
-        let end = at + size + 12;
-        if end > length {
-            return Err("high-depth decode: truncated PNG chunk".into());
-        }
-        visit(&head[4..8])?;
-        at = end;
-    }
-    Ok(())
 }
-
-/// The PNG signature's length (`metadata::PNG_SIGNATURE`).
-const PNG_SIGNATURE_BYTES: u64 = metadata::PNG_SIGNATURE.len() as u64;
-/// A chunk's length, type and CRC around its data.
-const PNG_CHUNK_FRAMING_BYTES: u64 = 12;
-/// IHDR's data.
-const PNG_IHDR_DATA_BYTES: u64 = 13;
-/// The zlib stream's 2-byte header plus its Adler-32.
-const ZLIB_FRAMING_BYTES: u64 = 6;
-/// A stored deflate block's BFINAL/BTYPE byte plus LEN and NLEN.
-const STORED_BLOCK_HEADER_BYTES: u64 = 5;
-/// The most data one stored deflate block carries.
-const STORED_BLOCK_MAX_BYTES: u64 = 65_535;
-/// png's `MAX_IDAT_CHUNK_LEN` (`u32::MAX >> 1`).
-const IDAT_CHUNK_MAX_BYTES: u64 = (1 << 31) - 1;
 
 /// The exact stored length of a native RGBA16 PNG of `dimensions` (derived
 /// in the module doc's `# Encoded bound`).
-pub(crate) fn native_png_encoded_bound(dimensions: (u32, u32)) -> Result<u64, String> {
-    const OVERFLOW: &str = "high-depth native PNG bound overflow";
-    pixel_count(dimensions.0, dimensions.1)?;
-    let (w, h) = (u64::from(dimensions.0), u64::from(dimensions.1));
-    // R: per row, filter byte 0 then 8 bytes per RGBA16 pixel.
-    let rows = w
-        .checked_mul(8)
-        .and_then(|v| v.checked_add(1))
-        .and_then(|v| v.checked_mul(h))
-        .ok_or(OVERFLOW)?;
-    // Z: stored blocks of at most 65,535 bytes inside the zlib framing.
-    let zlib = rows
-        .div_ceil(STORED_BLOCK_MAX_BYTES)
-        .checked_mul(STORED_BLOCK_HEADER_BYTES)
-        .and_then(|v| v.checked_add(rows))
-        .and_then(|v| v.checked_add(ZLIB_FRAMING_BYTES))
-        .ok_or(OVERFLOW)?;
-    // L: signature, IHDR, the IDAT chunks, IEND.
-    zlib.div_ceil(IDAT_CHUNK_MAX_BYTES)
-        .checked_mul(PNG_CHUNK_FRAMING_BYTES)
-        .and_then(|v| v.checked_add(zlib))
-        .and_then(|v| v.checked_add(PNG_SIGNATURE_BYTES))
-        .and_then(|v| v.checked_add(PNG_CHUNK_FRAMING_BYTES + PNG_IHDR_DATA_BYTES))
-        .and_then(|v| v.checked_add(PNG_CHUNK_FRAMING_BYTES))
-        .ok_or_else(|| OVERFLOW.into())
+pub(crate) fn native_png_encoded_bound((width, height): (u32, u32)) -> Result<u64, String> {
+    let mut out = 0;
+    refusable(|refusal| blood::native_png_bound(width, height, &mut out, refusal))?;
+    Ok(out)
 }
-/// Decode scratch per pixel of the largest native raster PNG decoded WHOLE
-/// (measured in the module doc; was 32): HEAD's whole-plane figure
-/// before the banded reader (`precision_png_rows`). It is now the float reopen
-/// figure and an 8-bit original's banded term (`image::load_from_memory`
-/// decodes it unbanded) in `precision_native_plan::reopen_scratch`, and no
-/// longer caps the 16-bit reopen figure; the reader, the
-/// asset inspector and the edit-time reopen envelope all read it through
-/// [`native_png_decode_scratch`], so the writer never produces a file its
-/// reader refuses.
-pub(crate) const NATIVE_DECODE_BYTES_PER_PIXEL: u64 = 27;
+
+/// What is held beside a native PNG of these dimensions that is decoded whole, decoded by rows (`precision_png_rows`), and
+/// written (`drb_native_png_scratch`).
+pub(crate) fn native_png_scratch((width, height): (u32, u32)) -> Result<[u64; 3], String> {
+    let mut out = [0; 3];
+    refusable(|refusal| blood::native_png_scratch(width, height, &mut out, refusal))?;
+    Ok(out)
+}
 
 pub(crate) fn native_png_decode_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
-    Ok(
-        pixel_count(dimensions.0, dimensions.1)? as u64 * NATIVE_DECODE_BYTES_PER_PIXEL
-            + NATIVE_FIXED,
-    )
+    Ok(native_png_scratch(dimensions)?[0])
 }
 /// The writer's transient beside `out`: one row plus the fixed allowance
 /// ([`put_native_png`] streams the rows, measured in the module doc).
 pub(crate) fn native_png_encode_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
-    pixel_count(dimensions.0, dimensions.1)?;
-    Ok(8 * u64::from(dimensions.0) + NATIVE_FIXED)
+    Ok(native_png_scratch(dimensions)?[2])
 }
 
-/// The bytes of a native PNG around its zlib stream: the signature, IHDR,
-/// the one IDAT's framing and IEND.
-const PNG_FRAMING_BYTES: u64 = PNG_SIGNATURE_BYTES
-    + PNG_CHUNK_FRAMING_BYTES
-    + PNG_IHDR_DATA_BYTES
-    + 2 * PNG_CHUNK_FRAMING_BYTES;
 /// IEND: zero length, the type and its fixed CRC.
 const PNG_IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
 
@@ -477,55 +338,38 @@ pub(crate) fn put_native_png(
         return Err("high-depth depth: RGBA16 storage is required".into());
     }
     let (width, height) = image.dimensions();
-    let length = native_png_encoded_bound((width, height))?;
-    let zlib = length - PNG_FRAMING_BYTES;
-    if length > u64::from(MAX_DRDC_PNG_LEN) || zlib > IDAT_CHUNK_MAX_BYTES {
-        return Err("encoded high-depth PNG exceeds its admitted bound".into());
-    }
-    if out
-        .position()
-        .checked_add(8 + length)
-        .is_none_or(|size| size > bound)
-    {
-        return Err("high-depth native encoding exceeds its admitted size".into());
-    }
+    let (at, mut length) = (out.position(), 0);
+    refusable(|refusal| {
+        blood::native_png_admitted(width, height, at, bound, &mut length, refusal)
+    })?;
     if !out.reserve(8 + length as usize) {
         return Err("could not allocate high-depth native output".into());
     }
-    out.put(&length.to_le_bytes())?;
+    // The length, the signature, IHDR's length, type and data, and CRC, and the IDAT's length and type.
+    let mut head = [0; 49];
+    blood::native_png_head(width, height, length, &mut head);
+    out.put(&head[..8])?;
     let start = out.position();
-    out.put(&metadata::PNG_SIGNATURE)?;
-    let mut ihdr = [0_u8; 17];
-    ihdr[..4].copy_from_slice(b"IHDR");
-    ihdr[4..8].copy_from_slice(&width.to_be_bytes());
-    ihdr[8..12].copy_from_slice(&height.to_be_bytes());
-    // 16 bits, colour type 6 (RGBA), deflate, adaptive filtering, no interlace.
-    ihdr[12..].copy_from_slice(&[16, 6, 0, 0, 0]);
-    out.put(&(PNG_IHDR_DATA_BYTES as u32).to_be_bytes())?;
-    out.put(&ihdr)?;
-    out.put(&crc32fast::hash(&ihdr).to_be_bytes())?;
-    out.put(&(zlib as u32).to_be_bytes())?;
-    out.put(b"IDAT")?;
+    let mut at = 8;
+    for end in [16, 20, 37, 41, 45, 49] {
+        out.put(&head[at..end])?;
+        at = end;
+    }
     job.report(0.1, 1)?;
-    let mut row = reserved_vec(8 * width as usize)?;
-    row.resize(8 * width as usize, 0_u8);
+    let mut row = filled(8 * width as usize, 0)?;
     let mut compressor = fdeflate::StoredOnlyCompressor::new(IdatWindow::new(&mut *out)?)
         .map_err(|e| format!("{ENCODING}: {e}"))?;
-    let mut i = 0;
+    let (mut i, host) = (0, blood::host(&job));
     for y in 0..height {
         let mut at = 0;
         for (_, run) in image.row_segments(y, 0, width) {
             let PrecisionRun::Rgba16(run) = run else {
                 return Err("high-depth depth: RGBA16 storage is required".into());
             };
-            for pixel in run {
-                job.every(i)?;
-                i += 1;
-                for value in pixel {
-                    row[at..at + 2].copy_from_slice(&value.to_be_bytes());
-                    at += 2;
-                }
-            }
+            let end = at + 8 * run.len();
+            blood::finished(blood::native_png_row(run, &mut row[at..end], i, host))?;
+            i += run.len();
+            at = end;
         }
         if at != row.len() {
             return Err(format!("{ENCODING}: row {y} is short"));
@@ -550,7 +394,7 @@ pub(crate) fn put_native_png(
 }
 
 /// The IDAT's zlib bytes on their way to the sink: a `Write + Seek`
-/// window that keeps at least the last [`IDAT_WINDOW_KEEP_BYTES`] bytes
+/// window that keeps at least the last two stored blocks
 /// uncommitted, because `StoredOnlyCompressor` seeks back over the stored
 /// block it just filled (65,535 bytes and its 5-byte header) to patch the
 /// header. Older bytes are final: they go to the sink and into the IDAT CRC,
@@ -570,12 +414,9 @@ pub(crate) struct IdatWindow<'s> {
     error: Option<String>,
 }
 
-/// Two stored blocks with their headers: more than one seek-back can span.
-const IDAT_WINDOW_KEEP_BYTES: usize = 2 * 65_540;
-/// The window commits once it holds this much, so with one ≤ 65,535-byte
-/// write on top it stays under 256 KiB (`NATIVE_STREAM_WINDOW_BYTES`' writer
-/// share).
-const IDAT_WINDOW_COMMIT_BYTES: usize = 192 * 1024;
+/// The most the window holds: what it commits at (`idat_final` in `blood/precision_png.blood`), with one ≤ 65,535-byte
+/// write on top.
+const IDAT_WINDOW_BYTES: usize = 256 * 1024;
 
 impl<'s> IdatWindow<'s> {
     pub(crate) fn new(sink: &'s mut dyn NativeSink) -> Result<Self, String> {
@@ -583,7 +424,7 @@ impl<'s> IdatWindow<'s> {
         crc.update(b"IDAT");
         let mut buffer = Vec::new();
         buffer
-            .try_reserve_exact(IDAT_WINDOW_COMMIT_BYTES + 64 * 1024)
+            .try_reserve_exact(IDAT_WINDOW_BYTES)
             .map_err(|_| "could not allocate high-depth native output")?;
         Ok(Self {
             sink,
@@ -627,8 +468,10 @@ impl Write for IdatWindow<'_> {
         self.buffer.extend_from_slice(&data[overlap..]);
         self.pos += data.len() as u64;
         let end = self.base + self.buffer.len() as u64;
-        if self.pos == end && self.buffer.len() >= IDAT_WINDOW_COMMIT_BYTES {
-            self.commit(self.buffer.len() - IDAT_WINDOW_KEEP_BYTES);
+        let mut count = 0;
+        blood::idat_final(self.buffer.len(), self.pos == end, &mut count);
+        if count > 0 {
+            self.commit(count);
         }
         Ok(data.len())
     }
@@ -640,20 +483,20 @@ impl Write for IdatWindow<'_> {
 impl Seek for IdatWindow<'_> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         let end = self.base + self.buffer.len() as u64;
-        let target = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(delta) => end.checked_add_signed(delta),
-            SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
+        let (start, by) = match to {
+            SeekFrom::Start(at) => (at, 0),
+            SeekFrom::End(delta) => (end, delta),
+            SeekFrom::Current(delta) => (self.pos, delta),
         };
-        match target {
-            Some(at) if (self.base..=end).contains(&at) => {
-                self.pos = at;
-                Ok(at)
-            }
-            _ => Err(std::io::Error::new(
+        let (mut at, mut found) = (0, false);
+        blood::idat_place(self.base, end, start, by, &mut at, &mut found);
+        if !found {
+            return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "seek outside the native IDAT window",
-            )),
+            ));
         }
+        self.pos = at;
+        Ok(at)
     }
 }

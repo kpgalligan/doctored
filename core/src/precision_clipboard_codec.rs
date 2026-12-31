@@ -90,12 +90,17 @@
 //! `profile`/`preserve`) is `converted_with(Rgba16Unorm, profile, mode)` — an f32 payload under its
 //! own tone map — then the u16 read with the intermediate counted as other; `to_rgba8` is it with
 //! the payload's own profile under Convert.
+//!
+//! The header, the lengths and the samples' order are Blood's (`blood/precision_clipboard_codec.blood`); the payload, its profile,
+//! what admits it and the section's JSON are here.
 
 use std::sync::Arc;
 
 use image::RgbaImage;
 use serde_json::{json, Value};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::drdc::MAX_DRDC_BLOB_LEN;
 use crate::float_document::ToneMap;
 use crate::icc::IccProfile;
@@ -103,20 +108,14 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
 use crate::precision_clipboard::PasteProfile;
 use crate::precision_image::{
-    admit, extended_pixel, pixel_count, reserved_vec, rgba8_preview_scratch, PrecisionImage,
-    PrecisionStorage, BOOKKEEPING_BYTES,
+    admit, filled, reserved_vec, rgba8_preview_scratch, PrecisionImage, PrecisionStorage,
+    BOOKKEEPING_BYTES,
 };
 use crate::precision_quantize::PrecisionDither;
-#[cfg(target_endian = "little")]
-use crate::tile_store::Sample;
 
 pub(crate) const MAGIC: &[u8; 4] = b"RZCB";
 /// The version this build writes.
 const VERSION: u32 = 3;
-/// 12G-2's stream, still read: no editable-length word.
-const VERSION_2: u32 = 2;
-/// 12G-1's stream, still read.
-const VERSION_1: u32 = 1;
 const STORAGE_U16: u32 = 1;
 const STORAGE_F32: u32 = 2;
 /// Magic through the profile length word: ten 4-byte fields.
@@ -144,16 +143,34 @@ pub struct ClipboardPayload {
     pub(crate) editable: Option<Arc<str>>,
 }
 
-/// A run's samples as their in-memory bytes: on a little-endian target, the
-/// RZCB stream's little-endian samples (`float_native::put_samples` is the
-/// master pattern).
-#[cfg(target_endian = "little")]
-fn le_run_bytes<S: Sample>(run: &[S]) -> &[u8] {
-    // SAFETY: every `Sample` (`tile_store`, sealed) is a primitive or an
-    // array of primitives, so it has no padding and any initialized memory
-    // reads as `u8`; the slice covers exactly the run's `size_of_val` bytes
-    // and borrows `run` for its lifetime.
-    unsafe { std::slice::from_raw_parts(run.as_ptr().cast::<u8>(), std::mem::size_of_val(run)) }
+/// A stream's header, read or to be written (`Head` in `blood/precision_clipboard_codec.blood`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Head {
+    /// Where the samples start.
+    samples_at: usize,
+    /// The samples' bytes, with the coverage's.
+    payload: u64,
+    profile_len: u32,
+    section_len: u32,
+    storage: u32,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    ppi_x: f32,
+    ppi_y: f32,
+    /// [`FLAG_COVERAGE`] and [`FLAG_BYTE_ORIGIN`].
+    flags: u32,
+    operator: u32,
+    white: f32,
+}
+
+/// Appends `len` bytes to `out`, which `write` fills.
+fn appended(out: &mut Vec<u8>, len: usize, write: impl FnOnce(&mut [u8]) -> i32) {
+    let at = out.len();
+    out.resize(at + len, 0);
+    write(&mut out[at..]);
 }
 
 fn storage_name(storage: PrecisionStorage) -> &'static str {
@@ -163,7 +180,8 @@ fn storage_name(storage: PrecisionStorage) -> &'static str {
     }
 }
 
-/// A little-endian cursor over a borrowed stream; every read is bounded.
+/// A little-endian cursor over a borrowed stream; every read is bounded. The CMYK and Lab payloads' (`cmyk_clipboard_codec`,
+/// `lab_clipboard`).
 pub(crate) struct Reader<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) at: usize,
@@ -248,13 +266,8 @@ pub(crate) fn validate_section(bytes: &[u8]) -> Result<&str, String> {
 }
 
 pub(crate) fn sane_resolution(resolution: Resolution) -> Result<(), String> {
-    if [resolution.x, resolution.y]
-        .iter()
-        .any(|v| !v.is_finite() || *v <= 0.0)
-    {
-        return Err("clipboard payload resolution must be finite and positive".into());
-    }
-    Ok(())
+    refusable(|refusal| blood::clipboard_resolution(resolution.x, resolution.y, refusal))
+        .map(|_| ())
 }
 
 impl ClipboardPayload {
@@ -338,19 +351,14 @@ impl ClipboardPayload {
         limit: u64,
         other: u64,
     ) -> Result<Self, String> {
-        let count = pixel_count(width, height)?;
-        if pixels.len() != count.checked_mul(4).ok_or("RGBA8 sample count overflow")? {
-            return Err("clipboard RGBA8 pixels must match width times height times four".into());
-        }
-        if profile.is_empty() || profile.len() > MAX_DRDC_BLOB_LEN as usize {
-            return Err("clipboard RGBA8 input requires a bounded original ICC profile".into());
-        }
-        sane_resolution(resolution)?;
-        let input_bytes = pixels.len() as u64 + profile.len() as u64;
-        let payload = payload_bytes(width, height, PrecisionStorage::Rgba16Unorm, false);
-        // ICC parsers can materialize sampled curves; 64 times the encoded
-        // bytes bounds their parsed state (`ffi_precision_input`'s rule).
-        let scratch = 4 * BOOKKEEPING_BYTES + 2 * payload + profile.len() as u64 * 64;
+        let (held, ppi) = (pixels.len(), [resolution.x, resolution.y]);
+        // The input's bytes, and the scratch: the payload, its encoding and what the ICC parser may make.
+        let mut charge = [0; 2];
+        refusable(|refusal| {
+            let profile = profile.len();
+            blood::clipboard_admitted8(held, width, height, profile, &ppi, &mut charge, refusal)
+        })?;
+        let [input_bytes, scratch] = charge;
         admit(input_bytes, scratch, other, limit)?;
         let parsed = Arc::new(
             IccProfile::parse(profile)
@@ -361,10 +369,8 @@ impl ClipboardPayload {
                 "clipboard RGBA8 profile must be exact complete RGB matrix/TRC ICC bytes".into(),
             );
         }
-        let mut samples = reserved_vec(count)?;
-        for pixel in pixels.as_chunks::<4>().0 {
-            samples.push(std::array::from_fn(|c| u16::from(pixel[c]) * 257));
-        }
+        let mut samples = filled(pixels.len() / 4, [0; 4])?;
+        blood::codes_widened(pixels, samples.as_flattened_mut());
         let image = PrecisionImage::from_rgba16_decoded(width, height, samples, parsed, None)?;
         Ok(Self {
             image,
@@ -439,71 +445,52 @@ impl ClipboardPayload {
             .and_then(|n| usize::try_from(n).ok())
             .ok_or("clipboard payload size overflow")?;
         let mut out: Vec<u8> = reserved_vec(total)?;
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
-        let storage = match self.storage() {
-            PrecisionStorage::Rgba16Unorm => STORAGE_U16,
-            PrecisionStorage::Rgba32Float => STORAGE_F32,
-        };
-        out.extend_from_slice(&storage.to_le_bytes());
-        out.extend_from_slice(&w.to_le_bytes());
-        out.extend_from_slice(&h.to_le_bytes());
-        out.extend_from_slice(&self.offset.0.to_le_bytes());
-        out.extend_from_slice(&self.offset.1.to_le_bytes());
-        out.extend_from_slice(&self.resolution.x.to_le_bytes());
-        out.extend_from_slice(&self.resolution.y.to_le_bytes());
-        let profile_len =
-            u32::try_from(profile.len()).map_err(|_| "clipboard profile is too large")?;
-        out.extend_from_slice(&profile_len.to_le_bytes());
-        out.extend_from_slice(profile);
-        let mut flags = 0u8;
-        if self.coverage.is_some() {
-            flags |= FLAG_COVERAGE;
-        }
-        if self.byte_origin {
-            flags |= FLAG_BYTE_ORIGIN;
-        }
         let section = self.editable.as_deref().unwrap_or("");
-        if !section.is_empty() {
-            flags |= FLAG_EDITABLE;
-        }
-        out.push(flags);
         let map = self.tone_map.unwrap_or(ToneMap::Clip);
-        out.extend_from_slice(&map.code().to_le_bytes());
-        out.extend_from_slice(&map.white().to_le_bytes());
-        let section_len =
-            u32::try_from(section.len()).map_err(|_| "clipboard editable section is too large")?;
-        out.extend_from_slice(&section_len.to_le_bytes());
-        // On a little-endian target a run's own bytes ARE the stream's LE
-        // samples, so each run lands with one append (`le_run_bytes`);
-        // elsewhere each sample is swapped.
+        let flag = |set: bool, bit: u8| if set { u32::from(bit) } else { 0 };
+        let head = Head {
+            storage: match self.storage() {
+                PrecisionStorage::Rgba16Unorm => STORAGE_U16,
+                PrecisionStorage::Rgba32Float => STORAGE_F32,
+            },
+            width: w,
+            height: h,
+            x: self.offset.0,
+            y: self.offset.1,
+            ppi_x: self.resolution.x,
+            ppi_y: self.resolution.y,
+            flags: flag(self.coverage.is_some(), FLAG_COVERAGE)
+                | flag(self.byte_origin, FLAG_BYTE_ORIGIN),
+            operator: map.code(),
+            white: map.white(),
+            ..Head::default()
+        };
+        let mut around = [0; FIXED_HEADER + 1 + TONE_WORDS + 4];
+        refusable(|refusal| {
+            let (profile, section) = (profile.len(), section.len());
+            blood::clipboard_head_bytes(&[head], profile, section, &mut around, refusal)
+        })?;
+        out.extend_from_slice(&around[..FIXED_HEADER]);
+        out.extend_from_slice(profile);
+        out.extend_from_slice(&around[FIXED_HEADER..]);
         if let Some(runs) = self.image.runs_rgba16() {
             for run in runs {
-                #[cfg(target_endian = "little")]
-                {
-                    out.extend_from_slice(le_run_bytes(run));
-                }
-                #[cfg(not(target_endian = "little"))]
-                for v in run.as_flattened() {
-                    out.extend_from_slice(&v.to_le_bytes());
-                }
+                let samples = run.as_flattened();
+                appended(&mut out, 2 * samples.len(), |out| {
+                    blood::native_bytes16(samples, out)
+                });
             }
         } else if let Some(runs) = self.image.runs_rgba32() {
             for run in runs {
-                #[cfg(target_endian = "little")]
-                {
-                    out.extend_from_slice(le_run_bytes(run));
-                }
-                #[cfg(not(target_endian = "little"))]
-                for v in run.as_flattened() {
-                    out.extend_from_slice(&v.to_le_bytes());
-                }
+                appended(&mut out, 16 * run.len(), |out| {
+                    blood::clipboard_float_bytes(run, out)
+                });
             }
         }
         if let Some(coverage) = &self.coverage {
-            for v in coverage.iter() {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
+            appended(&mut out, 2 * coverage.len(), |out| {
+                blood::native_bytes16(coverage, out)
+            });
         }
         out.extend_from_slice(section.as_bytes());
         if out.len() != total {
@@ -517,102 +504,20 @@ impl ClipboardPayload {
     /// samples.
     pub fn decode(bytes: &[u8], limit: u64, other: u64) -> Result<Self, String> {
         admit(0, BOOKKEEPING_BYTES, other, limit)?;
-        let mut reader = Reader { bytes, at: 0 };
-        if reader.take(4).ok() != Some(&MAGIC[..]) {
-            return Err("clipboard payload is not an RZCB stream".into());
-        }
-        let version = reader.u32()?;
-        if ![VERSION_1, VERSION_2, VERSION].contains(&version) {
-            return Err(format!(
-                "clipboard payload version {version} is not supported (this build reads versions {VERSION_1} to {VERSION})"
-            ));
-        }
-        let storage = match reader.u32()? {
-            STORAGE_U16 => PrecisionStorage::Rgba16Unorm,
-            STORAGE_F32 => PrecisionStorage::Rgba32Float,
-            other => return Err(format!("clipboard payload storage code {other} is unknown")),
-        };
-        let width = reader.u32()?;
-        let height = reader.u32()?;
-        if width == 0 || height == 0 {
-            return Err("clipboard payload has an empty window".into());
-        }
-        let count = pixel_count(width, height)?;
-        let offset = (reader.i32()?, reader.i32()?);
-        let resolution = Resolution {
-            x: reader.f32()?,
-            y: reader.f32()?,
-        };
-        sane_resolution(resolution)?;
-        let profile_len = reader.u32()? as usize;
-        if profile_len == 0 || profile_len > MAX_DRDC_BLOB_LEN as usize {
-            return Err("clipboard payload profile length is out of range".into());
-        }
-        let profile_bytes = reader.take(profile_len)?;
-        let flags = reader.take(1)?[0];
-        let (has_coverage, byte_origin, tone_map, section_len) = if version == VERSION_1 {
-            let has_coverage = match flags {
-                0 => false,
-                1 => true,
-                _ => return Err("clipboard payload coverage flag is invalid".into()),
-            };
-            let map = (storage == PrecisionStorage::Rgba32Float).then_some(ToneMap::Clip);
-            (has_coverage, false, map, 0)
-        } else {
-            let allowed = if version == VERSION {
-                FLAG_COVERAGE | FLAG_BYTE_ORIGIN | FLAG_EDITABLE
-            } else {
-                FLAG_COVERAGE | FLAG_BYTE_ORIGIN
-            };
-            if flags > allowed {
-                return Err(format!("clipboard payload flags {flags} are invalid"));
-            }
-            let byte_origin = flags & FLAG_BYTE_ORIGIN != 0;
-            if byte_origin && storage == PrecisionStorage::Rgba32Float {
-                return Err(
-                    "clipboard payload byte-origin flag is invalid on 32-bit float storage".into(),
-                );
-            }
-            let operator = reader.u32()?;
-            let white = reader.f32()?;
-            let map = match storage {
-                PrecisionStorage::Rgba16Unorm if operator != 0 => {
-                    return Err(format!(
-                    "clipboard payload tone-map operator {operator} is invalid on 16-bit storage"
-                ))
-                }
-                PrecisionStorage::Rgba16Unorm => None,
-                PrecisionStorage::Rgba32Float => Some(
-                    ToneMap::from_code(operator, white)
-                        .map_err(|e| format!("clipboard payload tone map is refused: {e}"))?,
-                ),
-            };
-            let section_len = if version == VERSION {
-                u64::from(reader.u32()?)
-            } else {
-                0
-            };
-            if (flags & FLAG_EDITABLE != 0) != (section_len > 0) {
-                return Err(format!(
-                    "clipboard payload editable flag disagrees with its section length {section_len}"
-                ));
-            }
-            if section_len > u64::from(MAX_DRDC_BLOB_LEN) {
-                return Err("clipboard editable section exceeds the size cap".into());
-            }
-            (flags & FLAG_COVERAGE != 0, byte_origin, map, section_len)
-        };
-        let samples = payload_bytes(width, height, storage, has_coverage);
-        let expected = (reader.at as u64)
-            .checked_add(samples)
-            .and_then(|n| n.checked_add(section_len))
-            .ok_or("clipboard payload size overflow")?;
-        if bytes.len() as u64 != expected {
-            return Err(format!(
-                "clipboard payload is {} bytes; its header declares {expected}",
-                bytes.len()
-            ));
-        }
+        let mut head = Head::default();
+        let one = std::slice::from_mut(&mut head);
+        refusable(|refusal| blood::clipboard_head(bytes, one, refusal))?;
+        let (width, height) = (head.width, head.height);
+        let (profile_len, section_len) = (head.profile_len as usize, u64::from(head.section_len));
+        let (has_coverage, byte_origin) = (
+            head.flags & u32::from(FLAG_COVERAGE) != 0,
+            head.flags & u32::from(FLAG_BYTE_ORIGIN) != 0,
+        );
+        // Blood has refused what this would.
+        let tone_map = (head.storage == STORAGE_F32)
+            .then(|| ToneMap::from_code(head.operator, head.white))
+            .transpose()?;
+        let samples = head.payload;
         // ICC parsers can materialize sampled curves; 64 times the encoded
         // bytes bounds their parsed state (`ffi_precision_input`'s rule).
         let scratch = BOOKKEEPING_BYTES + profile_len as u64 * 64;
@@ -626,68 +531,37 @@ impl ClipboardPayload {
         } else {
             None
         };
-        let profile = IccProfile::parse(profile_bytes)
+        let profile = IccProfile::parse(&bytes[FIXED_HEADER..FIXED_HEADER + profile_len])
             .filter(|p| p.bytes().len() == profile_len)
             .ok_or("clipboard payload profile is not a supported RGB ICC profile")?;
         let profile = Arc::new(profile);
-        let image = match storage {
-            PrecisionStorage::Rgba16Unorm => {
-                let raw = reader.take(count * 8)?;
-                let mut pixels = reserved_vec(count)?;
-                for chunk in raw.as_chunks::<8>().0 {
-                    let v = |i: usize| u16::from_le_bytes([chunk[2 * i], chunk[2 * i + 1]]);
-                    let pixel = [v(0), v(1), v(2), v(3)];
-                    if byte_origin && pixel.iter().any(|s| s % 257 != 0) {
-                        return Err(
-                            "clipboard payload is flagged byte-origin but a sample is not a multiple of 257"
-                                .into(),
-                        );
-                    }
-                    pixels.push(pixel);
-                }
-                PrecisionImage::from_rgba16_decoded(width, height, pixels, profile, None)?
-            }
-            PrecisionStorage::Rgba32Float => {
-                let raw = reader.take(count * 16)?;
-                let mut pixels = reserved_vec(count)?;
-                for chunk in raw.as_chunks::<16>().0 {
-                    let v = |i: usize| {
-                        f32::from_le_bytes([
-                            chunk[4 * i],
-                            chunk[4 * i + 1],
-                            chunk[4 * i + 2],
-                            chunk[4 * i + 3],
-                        ])
-                    };
-                    let pixel = [v(0), v(1), v(2), v(3)];
-                    if !extended_pixel(pixel) {
-                        return Err(
-                            "clipboard payload float sample is non-finite or outside the stored range"
-                                .into(),
-                        );
-                    }
-                    pixels.push(pixel);
-                }
-                PrecisionImage::from_rgba32_extended_decoded(width, height, pixels, profile, None)?
-            }
+        // The header's count, which holds the coverage last.
+        let count = width as usize * height as usize;
+        let plane_at = section_at - if has_coverage { 2 * count } else { 0 };
+        let raw = &bytes[head.samples_at..plane_at];
+        let image = if head.storage == STORAGE_U16 {
+            let mut pixels = filled(count, [0; 4])?;
+            refusable(|refusal| blood::clipboard_codes(raw, byte_origin, &mut pixels, refusal))?;
+            PrecisionImage::from_rgba16_decoded(width, height, pixels, profile, None)?
+        } else {
+            let mut pixels = filled(count, [0.0; 4])?;
+            refusable(|refusal| blood::clipboard_floats(raw, &mut pixels, refusal))?;
+            PrecisionImage::from_rgba32_extended_decoded(width, height, pixels, profile, None)?
         };
         let coverage = if has_coverage {
-            let raw = reader.take(count * 2)?;
-            let mut plane = reserved_vec(count)?;
-            plane.extend(
-                raw.as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| u16::from_le_bytes([c[0], c[1]])),
-            );
+            let mut plane = filled(count, 0)?;
+            blood::precision_samples(&bytes[plane_at..section_at], &mut plane, 0);
             Some(Arc::new(plane))
         } else {
             None
         };
         Ok(Self {
             image,
-            offset,
-            resolution,
+            offset: (head.x, head.y),
+            resolution: Resolution {
+                x: head.ppi_x,
+                y: head.ppi_y,
+            },
             coverage,
             byte_origin,
             tone_map,
@@ -751,6 +625,7 @@ pub(crate) fn payload_bytes(
     storage: PrecisionStorage,
     coverage: bool,
 ) -> u64 {
-    let n = u64::from(width) * u64::from(height);
-    n * storage.bytes_per_pixel() + if coverage { n * 2 } else { 0 }
+    let mut out = 0;
+    blood::clipboard_payload_bytes(width, height, storage.bytes_per_pixel(), coverage, &mut out);
+    out
 }

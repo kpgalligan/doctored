@@ -37,6 +37,9 @@
 //! TIFF whose first image is page 1 (`tiff_pages`) opens each page that
 //! matches page 1 as a hidden layer "Page n" (`doc_tiff_pages`), each page
 //! read by this same open.
+//!
+//! The walks of a PNG's and a JPEG's head, what a TIFF's tags must say and the samples are Blood's (`blood/gray_io.blood`); what
+//! calls a container's crate, a profile, a file or a document is here.
 
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
@@ -46,11 +49,14 @@ use image::{ColorType, ImageDecoder};
 use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
 use tiff::tags::Tag;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{admit, pixel_count, PrecisionImage, BOOKKEEPING_BYTES};
+use crate::precision_image::{admit, PrecisionImage};
+use crate::tiff_float::{asked, numbers};
 use crate::tile_store::TilePlane;
 
 /// `dr_path_gray_source`'s answers.
@@ -61,14 +67,6 @@ pub(crate) enum GraySource {
     Jpeg = 3,
 }
 
-/// Bytes a canvas pixel the open charges beside the encoded file: the
-/// decoded samples (up to 4 B/px), the RGBA16 tiles (8 B/px) and the opened
-/// document's display preparation the host runs right after.
-/// `scripts/gray-admission/measure.py` holds every open plan to ⌈1.25 × its
-/// measured peak⌉ (40 missed `open-png16` and `open-png8` at 24 MP, 770 MB
-/// measured, by 0.1 %, so it was raised to 41); a miss raises this term.
-pub(crate) const OPEN_BYTES_PER_PIXEL: u64 = 41;
-
 /// The sentence an untagged gray file opens under.
 pub(crate) fn untagged_sentence(name: &str) -> String {
     format!(
@@ -77,10 +75,6 @@ pub(crate) fn untagged_sentence(name: &str) -> String {
 }
 
 const PNG_SIGNATURE: &[u8; 8] = &crate::metadata::PNG_SIGNATURE;
-
-/// The most PNG header bytes [`png_head_from`] collects: an `iCCP` holds a
-/// profile of at most `MAX_DRDC_BLOB_LEN`, and a real header stays far below.
-const PNG_HEADER_CAP: usize = 32 << 20;
 
 /// Which gray container `bytes` is (module doc); `None` for every other file.
 pub(crate) fn gray_source(bytes: &[u8]) -> Option<GraySource> {
@@ -127,18 +121,9 @@ pub(crate) fn gray_source_at(path: &str) -> Result<Option<GraySource>, String> {
 /// A PNG's signature and every chunk before its first IDAT, from the whole
 /// file; `None` for a truncated chunk run.
 pub(crate) fn png_head(bytes: &[u8]) -> Option<&[u8]> {
-    let mut at = 8usize;
-    loop {
-        let head = bytes.get(at..at + 8)?;
-        if &head[4..8] == b"IDAT" || &head[4..8] == b"IEND" {
-            return Some(&bytes[..at]);
-        }
-        let size = u32::from_be_bytes(head[..4].try_into().ok()?) as usize;
-        at = at.checked_add(size)?.checked_add(12)?;
-        if at > bytes.len() {
-            return None;
-        }
-    }
+    let (mut end, mut found) = (0, false);
+    blood::png_head_end(bytes, &mut end, &mut found);
+    found.then(|| &bytes[..end])
 }
 
 /// [`png_head`] read from a file, chunk by chunk, never past the first IDAT.
@@ -148,17 +133,17 @@ pub(crate) fn png_head_from(reader: &mut impl Read) -> Option<Vec<u8>> {
     loop {
         let mut head = [0u8; 8];
         reader.read_exact(&mut head).ok()?;
-        if &head[4..8] == b"IDAT" || &head[4..8] == b"IEND" {
-            return Some(out);
-        }
-        let size = u32::from_be_bytes(head[..4].try_into().ok()?) as usize;
-        let total = size.checked_add(12)?;
-        if out.len() + total > PNG_HEADER_CAP {
+        let (mut count, mut found) = (0, false);
+        blood::png_head_step(&head, out.len(), &mut count, &mut found);
+        if !found {
             return None;
+        }
+        if count == 0 {
+            return Some(out);
         }
         out.extend_from_slice(&head);
         let at = out.len();
-        out.resize(at + size + 4, 0);
+        out.resize(at + count, 0);
         reader.read_exact(&mut out[at..]).ok()?;
     }
 }
@@ -169,7 +154,7 @@ pub(crate) fn png_chunk_data(head: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut at = 8usize;
     loop {
         let (mut size, mut found) = (0, false);
-        crate::blood::png_chunk(head, at, &mut size, &mut found);
+        blood::png_chunk(head, at, &mut size, &mut found);
         if !found {
             return out;
         }
@@ -184,22 +169,19 @@ type PngFacts = (u8, bool, Option<Vec<u8>>);
 
 /// The head's facts when it is a gray PNG `open_gray` accepts (module doc).
 fn png_facts(head: &[u8]) -> Option<PngFacts> {
-    if head.len() < 33 || &head[12..16] != b"IHDR" {
+    let (mut facts, mut found) = ([0; 4], false);
+    blood::gray_png_facts(head, &mut facts, &mut found);
+    if !found {
         return None;
     }
-    let (depth, colour) = (head[24], head[25]);
-    if !matches!(depth, 8 | 16) || !matches!(colour, 0 | 4) {
-        return None;
-    }
-    let chunks = png_chunk_data(head);
-    let srgb = chunks.iter().any(|(kind, _)| *kind == b"sRGB");
-    let icc = match chunks.iter().find(|(kind, _)| *kind == b"iCCP") {
-        Some((_, data)) => Some(iccp_profile(data)?),
-        None => crate::png_declared::profile(head, true),
+    let [depth, srgb, start, end] = facts;
+    let icc = match start {
+        0 => crate::png_declared::profile(head, true),
+        _ => Some(iccp_profile(&head[start..end])?),
     };
     crate::precision_codec::gray_interpretation(icc.as_deref(), "the file").ok()?;
     crate::precision_png::png_profile_contract(head, icc.is_some(), true).ok()?;
-    Some((depth, srgb, icc))
+    Some((depth as u8, srgb != 0, icc))
 }
 
 fn png_source(head: &[u8]) -> bool {
@@ -208,12 +190,12 @@ fn png_source(head: &[u8]) -> bool {
 
 /// An `iCCP` chunk's profile: a 1–79 byte name, NUL, method 0, then zlib.
 pub(crate) fn iccp_profile(data: &[u8]) -> Option<Vec<u8>> {
-    let nul = data.iter().take(80).position(|&b| b == 0)?;
-    if nul == 0 || data.get(nul + 1) != Some(&0) {
+    let (mut at, mut found) = (0, false);
+    blood::iccp_stream(data, &mut at, &mut found);
+    if !found {
         return None;
     }
-    crate::psd_zip::inflate_zlib_bounded(&data[nul + 2..], crate::drdc::MAX_DRDC_BLOB_LEN as usize)
-        .ok()
+    crate::psd_zip::inflate_zlib_bounded(&data[at..], crate::drdc::MAX_DRDC_BLOB_LEN as usize).ok()
 }
 
 /// A JPEG header's frame: one component at 8-bit precision, and its APP2 ICC
@@ -231,28 +213,9 @@ fn jpeg_source(bytes: &[u8]) -> bool {
 
 /// The first SOF segment's (precision, component count).
 fn jpeg_frame(bytes: &[u8]) -> Option<(u8, u8)> {
-    let mut at = 2usize;
-    loop {
-        if *bytes.get(at)? != 0xFF {
-            return None;
-        }
-        let mut marker = *bytes.get(at + 1)?;
-        while marker == 0xFF {
-            at += 1;
-            marker = *bytes.get(at + 1)?;
-        }
-        at += 2;
-        match marker {
-            0x01 | 0xD0..=0xD7 => continue,
-            0xD9 | 0xDA => return None,
-            _ => {}
-        }
-        let length = usize::from(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
-        if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            return Some((*bytes.get(at + 2)?, *bytes.get(at + 7)?));
-        }
-        at += length;
-    }
+    let (mut frame, mut found) = ([0; 2], false);
+    blood::jpeg_frame(bytes, &mut frame, &mut found);
+    found.then_some(frame.into())
 }
 
 /// IFD0 of a gray TIFF `open_gray` accepts (module doc).
@@ -267,41 +230,14 @@ pub(crate) fn tiff_icc<R: Read + Seek>(reader: R) -> Option<Option<Vec<u8>>> {
     let mut limits = tiff::decoder::Limits::default();
     limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
     let mut decoder = decoder.with_limits(limits);
-    let photometric = decoder
-        .find_tag_unsigned::<u16>(Tag::PhotometricInterpretation)
-        .ok()??;
-    let samples = decoder
-        .find_tag_unsigned::<u16>(Tag::SamplesPerPixel)
-        .ok()?
-        .unwrap_or(1);
-    let bits = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::BitsPerSample)
-        .ok()?
-        .unwrap_or_else(|| vec![1]);
-    let formats = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::SampleFormat)
-        .ok()?;
-    let extras = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
-        .ok()?;
-    let planar = decoder
-        .find_tag_unsigned::<u16>(Tag::PlanarConfiguration)
-        .ok()?
-        .unwrap_or(1);
-    if photometric != 1 || !matches!(samples, 1 | 2) {
-        return None;
-    }
-    let depth = *bits.first()?;
-    if !matches!(depth, 8 | 16) || bits.iter().any(|&b| b != depth) {
-        return None;
-    }
-    if formats.is_some_and(|v| v.iter().any(|&f| f != 1)) {
-        return None;
-    }
-    if samples == 2 && (!matches!(extras.as_deref(), Some([1 | 2])) || planar != 1) {
-        return None;
-    }
-    if samples == 1 && extras.is_some_and(|v| !v.is_empty()) {
+    let mut found = false;
+    asked(
+        // Why a tag cannot be read is not said.
+        |tag, all| numbers(&mut decoder, tag, all).map_err(|_| String::new()),
+        |context, _| blood::gray_tiff(&mut found, context),
+    )
+    .ok()?;
+    if !found {
         return None;
     }
     let icc = decoder.get_tag_u8_vec(Tag::IccProfile).ok();
@@ -318,23 +254,23 @@ pub(crate) struct GraySamples {
     pub(crate) depth: GrayDepth,
 }
 
-/// The open's working memory: [`OPEN_BYTES_PER_PIXEL`] a pixel, the encoded
+/// The open's working memory: `OPEN_BYTES_PER_PIXEL` (`blood/gray_io.blood`) a pixel, the encoded
 /// file and bookkeeping. New Grayscale charges it with no file
 /// (`PrecisionDocument::new_gray`).
 pub(crate) fn open_scratch(width: u32, height: u32, encoded: u64) -> Result<u64, String> {
-    Ok(pixel_count(width, height)? as u64 * OPEN_BYTES_PER_PIXEL + encoded + BOOKKEEPING_BYTES)
+    let mut out = 0;
+    refusable(|refusal| blood::gray_open_scratch(width, height, encoded, &mut out, refusal))?;
+    Ok(out)
 }
 
 fn widened(raw: Vec<u8>, sixteen: bool) -> Vec<u16> {
+    let mut out = vec![0; if sixteen { raw.len() / 2 } else { raw.len() }];
     if sixteen {
-        raw.as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| u16::from_ne_bytes([b[0], b[1]]))
-            .collect()
+        blood::precision_samples(&raw, &mut out, 0);
     } else {
-        raw.into_iter().map(|v| u16::from(v) * 257).collect()
+        blood::codes_widened(&raw, &mut out);
     }
+    out
 }
 
 /// The decoded samples of a gray file `gray_source` answered `source` for,
@@ -422,22 +358,17 @@ pub(crate) fn decode_samples(
                     .and_then(|v| v.first().copied())
                     == Some(1);
             job.check()?;
+            let host = blood::host(&job);
             let (samples, depth) = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
                 DecodingResult::U8(mut raw) => {
                     if associated {
-                        for (i, pixel) in raw.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                            job.every(i)?;
-                            crate::unpremultiply::straighten_u8(pixel);
-                        }
+                        blood::finished(blood::straighten_pixels_u8(&mut raw, 2, host))?;
                     }
                     (widened(raw, false), GrayDepth::Eight)
                 }
                 DecodingResult::U16(mut raw) => {
                     if associated {
-                        for (i, pixel) in raw.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                            job.every(i)?;
-                            crate::unpremultiply::straighten_u16(pixel);
-                        }
+                        blood::finished(blood::straighten_pixels_u16(&mut raw, 2, host))?;
                     }
                     (raw, GrayDepth::Sixteen)
                 }
@@ -558,18 +489,7 @@ impl PrecisionDocument {
             w as u32,
             h as u32,
             |y, row| {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    let (sx, sy) =
-                        crate::pixel_orientation::source(x, y as usize, sw, sh, orientation);
-                    let at = (sy * sw + sx) * channels;
-                    let gray = samples[at];
-                    let alpha = if channels == 2 {
-                        samples[at + 1]
-                    } else {
-                        65535
-                    };
-                    *pixel = [gray, gray, gray, alpha];
-                }
+                blood::gray_row(samples, channels, &[sw, sh], orientation, y as usize, row);
                 job.every(y as usize * w)
             },
             job,

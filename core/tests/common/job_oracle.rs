@@ -59,6 +59,16 @@ impl<'a> JobContext<'a> {
         Ok(())
     }
 
+    /// Whether a checkpoint has been refused.
+    pub fn cancelled(self) -> bool {
+        self.job.refuse_at != 0 && self.job.seen.get() >= self.job.refuse_at
+    }
+
+    /// `DrJobControl::reserve` without a limit.
+    pub fn reserve(self, _bytes: u64) -> Result<(), String> {
+        self.check()
+    }
+
     pub fn every(self, index: usize) -> Result<(), String> {
         if index & 4095 == 0 {
             self.check()?;

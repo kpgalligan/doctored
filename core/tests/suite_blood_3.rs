@@ -6,6 +6,9 @@
 #[path = "common/capture_inputs.rs"]
 mod capture_inputs;
 #[allow(dead_code)]
+#[path = "common/codec_inputs.rs"]
+mod codec_inputs;
+#[allow(dead_code)]
 #[path = "common/file_info_legacy_oracle.rs"]
 mod file_info_legacy_oracle;
 #[allow(dead_code)]
@@ -17,6 +20,26 @@ mod file_info_replaced_oracle;
 #[allow(dead_code)]
 #[path = "common/file_info_write_oracle.rs"]
 mod file_info_write_oracle;
+#[allow(dead_code)]
+#[path = "common/gray16_import_oracle.rs"]
+mod gray16_import_oracle;
+#[allow(dead_code)]
+#[path = "common/gray_fixture.rs"]
+mod gray_fixture;
+#[allow(dead_code)]
+#[path = "common/gray_io_oracle.rs"]
+mod gray_io_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_inputs.rs"]
+mod icc_inputs;
+#[path = "common/icc_lut_builders.rs"]
+mod icc_lut_builders;
+#[allow(dead_code)]
+#[path = "common/job_oracle.rs"]
+mod job_oracle;
+#[allow(dead_code)]
+#[path = "common/kernel_parity.rs"]
+mod kernel_parity;
 #[allow(dead_code)]
 #[path = "common/md5_oracle.rs"]
 mod md5_oracle;
@@ -42,6 +65,18 @@ mod metadata_xmp_replaced_oracle;
 #[path = "common/metadata_xmp_split_oracle.rs"]
 mod metadata_xmp_split_oracle;
 #[allow(dead_code)]
+#[path = "common/pixel_orientation_oracle.rs"]
+mod pixel_orientation_oracle;
+#[allow(dead_code)]
+#[path = "common/precision_clipboard_codec_oracle.rs"]
+mod precision_clipboard_codec_oracle;
+#[allow(dead_code)]
+#[path = "common/precision_codec_oracle.rs"]
+mod precision_codec_oracle;
+#[allow(dead_code)]
+#[path = "common/precision_png_oracle.rs"]
+mod precision_png_oracle;
+#[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
 #[allow(dead_code)]
@@ -60,6 +95,9 @@ mod tiff_view_oracle;
 #[path = "common/tiff_view_replaced_oracle.rs"]
 mod tiff_view_replaced_oracle;
 #[allow(dead_code)]
+#[path = "common/unpremultiply_oracle.rs"]
+mod unpremultiply_oracle;
+#[allow(dead_code)]
 #[path = "common/writing_sink.rs"]
 mod writing_sink;
 #[allow(dead_code)]
@@ -69,12 +107,20 @@ mod xmp_inputs;
 #[path = "common/xmp_rdf_oracle.rs"]
 mod xmp_rdf_oracle;
 
+#[path = "blood_clipboard.rs"]
+mod blood_clipboard;
 #[path = "blood_file_info.rs"]
 mod blood_file_info;
 #[path = "blood_file_info_write.rs"]
 mod blood_file_info_write;
+#[path = "blood_gray_files.rs"]
+mod blood_gray_files;
 #[path = "blood_metadata_write.rs"]
 mod blood_metadata_write;
+#[path = "blood_png16.rs"]
+mod blood_png16;
+#[path = "blood_precision_codec.rs"]
+mod blood_precision_codec;
 #[path = "blood_tiff_float.rs"]
 mod blood_tiff_float;
 #[path = "blood_tiff_write.rs"]

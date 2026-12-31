@@ -54,7 +54,7 @@
 //! `tiff` crate reads the header's tags and both reads and writes the samples, so what is asked of it is here, with the refusals of
 //! its own answers.
 
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 
 use half::slice::HalfFloatSliceExt;
 use tiff::decoder::{Decoder, DecodingResult};
@@ -155,29 +155,16 @@ fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
         .map_err(|e| problem("decode", label, e))?;
     let count = pixel_count(width, height).map_err(|e| problem("capacity", label, e))? as u64;
 
-    let (mut kept, mut failed) = (Vec::new(), None);
-    let mut read = |offset: u64, _: usize| match offset {
-        KEPT => Some(std::mem::take(&mut kept)),
-        _ => match numbers(&mut decoder, offset as u16, offset & ALL != 0) {
-            Ok(values) => {
-                kept = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-                Some((values.len() as u64).to_le_bytes().to_vec())
-            }
-            Err((category, e)) => {
-                failed = Some(problem(category, label, e));
-                None
-            }
-        },
-    };
     let mut made = PlanRecord::default();
-    refusable(|refusal| {
-        reading(&mut read, |context| {
+    asked(
+        |tag, all| {
+            numbers(&mut decoder, tag, all).map_err(|(category, e)| problem(category, label, e))
+        },
+        |context, refusal| {
             let out = std::slice::from_mut(&mut made);
             blood::float_tiff_plan(count, label.as_bytes(), out, context, refusal)
-        })
-    })
-    // The kernel stopped where the decoder could not read a tag.
-    .map_err(|why| failed.unwrap_or(why))?;
+        },
+    )?;
     let plan = FloatTiffPlan {
         width,
         height,
@@ -195,14 +182,39 @@ fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
     Ok((plan, decoder))
 }
 
+/// What `kernel` answers of a header whose tags it asks for (`asked` in `blood/tiff_float.blood`) and `numbers` reads: its refusal, or
+/// why a tag could not be read, where it stops.
+pub(crate) fn asked(
+    mut numbers: impl FnMut(u16, bool) -> Result<Vec<u16>, String>,
+    kernel: impl FnOnce(u64, u64) -> i32,
+) -> Result<(), String> {
+    let (mut kept, mut failed) = (Vec::new(), None);
+    let mut read = |offset: u64, _: usize| match offset {
+        KEPT => Some(std::mem::take(&mut kept)),
+        _ => match numbers(offset as u16, offset & ALL != 0) {
+            Ok(values) => {
+                kept = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+                Some((values.len() as u64).to_le_bytes().to_vec())
+            }
+            Err(why) => {
+                failed = Some(why);
+                None
+            }
+        },
+    };
+    refusable(|refusal| reading(&mut read, |context| kernel(context, refusal)))
+        .map(|_| ())
+        .map_err(|why| failed.unwrap_or(why))
+}
+
 /// The questions of `asked` in `blood/tiff_float.blood` that are no tag's: every value of the tag, and the values last counted.
 const ALL: u64 = 1 << 16;
 const KEPT: u64 = 1 << 17;
 
 /// What the decoder reads of `tag`, `all` its values or its one value, and nothing for one that is absent; for tag 0, one number
 /// when another image follows. A failure comes with the sentence's category.
-fn numbers(
-    decoder: &mut Decoder<std::io::Cursor<&[u8]>>,
+pub(crate) fn numbers<R: Read + Seek>(
+    decoder: &mut Decoder<R>,
     tag: u16,
     all: bool,
 ) -> Result<Vec<u16>, (&'static str, tiff::TiffError)> {

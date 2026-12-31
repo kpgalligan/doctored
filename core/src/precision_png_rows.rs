@@ -82,27 +82,31 @@
 //! reader's held bytes (its small takes and window). The record above is the
 //! whole-file reader's; the streamed one is `precision_native_plan`'s
 //! `# Streamed reader and writer`.
+//!
+//! The rows' samples are Blood's (`blood/precision_png_rows.blood`), and the plan's figure and the walk of the chunks
+//! (`blood/precision_png.blood`); the decoder and the tiles are here.
 
 use std::sync::Arc;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::Payload;
-use crate::precision_codec::NATIVE_FIXED;
-use crate::precision_image::{pixel_count, PrecisionImage};
-use crate::precision_png::{inspect_native_payload, payload_chunks};
+use crate::precision_image::PrecisionImage;
+use crate::precision_png::{inspect_native_payload, native_png_pixels_only, native_png_scratch};
 use crate::tile_store::TilePlane;
 
 /// The rows of PNG data the banded reader's figure allows for (png's
-/// unfiltering window keeps a few rows; declared before measuring).
+/// unfiltering window keeps a few rows; declared before measuring). The 8-bit reader's (`png_rows8_read`); the 16-bit one's
+/// is in `blood/precision_png.blood`.
 pub(crate) const NATIVE_BAND_ROWS: u64 = 16;
 
 /// The banded reader's transient for one plane: `NATIVE_BAND_ROWS` PNG rows
 /// (`8·w + 1` bytes each, the filter byte included) plus the fixed codec
 /// allowance. Also png's own allocation limit for the decode.
 pub(crate) fn native_png_band_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
-    pixel_count(dimensions.0, dimensions.1)?;
-    Ok(NATIVE_BAND_ROWS * (8 * u64::from(dimensions.0) + 1) + NATIVE_FIXED)
+    Ok(native_png_scratch(dimensions)?[1])
 }
 
 /// png's decoding error, worded as a PNG decode failure (HEAD's image-crate
@@ -125,14 +129,7 @@ pub(crate) fn decode_native_png(
     if inspect_native_payload(png)? != dimensions {
         return Err("high-depth native: layer PNG dimensions changed".into());
     }
-    payload_chunks(png, |kind| {
-        job.check()?;
-        if matches!(kind, b"IHDR" | b"IDAT" | b"IEND") {
-            Ok(())
-        } else {
-            Err("high-depth native: layer PNG must contain pixels only".into())
-        }
-    })?;
+    native_png_pixels_only(png, job)?;
     let limit = usize::try_from(native_png_band_scratch(dimensions)?)
         .map_err(|_| "high-depth native: layer PNG exceeds the decoder limit")?;
     let mut decoder = png::Decoder::new_with_limits(png.reader(), png::Limits { bytes: limit });
@@ -149,7 +146,6 @@ pub(crate) fn decode_native_png(
         return Err("high-depth native: layer PNG dimensions changed".into());
     }
     job.check()?;
-    let row_bytes = 8 * dimensions.0 as usize;
     let mut i = 0_usize;
     let plane = TilePlane::from_rows_with_job(
         dimensions.0,
@@ -160,15 +156,9 @@ pub(crate) fn decode_native_png(
                 .map_err(decode_error)?
                 .ok_or("high-depth native: layer PNG is truncated")?
                 .data();
-            if data.len() != row_bytes {
-                return Err("high-depth native: layer PNG row length differs".into());
-            }
-            for (pixel, bytes) in row.iter_mut().zip(data.as_chunks::<8>().0) {
-                job.every(i)?;
-                i += 1;
-                *pixel =
-                    std::array::from_fn(|c| u16::from_be_bytes([bytes[2 * c], bytes[2 * c + 1]]));
-            }
+            let host = blood::host(&job);
+            refusable(|refusal| blood::native_png_samples(data, row, i, host, refusal))?;
+            i += row.len();
             Ok(())
         },
         job,

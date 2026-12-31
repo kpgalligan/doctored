@@ -1,0 +1,247 @@
+// The 16-bit PNG and TIFF interchange, ported from `core/src/precision_codec.rs`, whose module doc has what it takes, what it never
+// does and where a job is polled: the limits and what is held, what a TIFF's sample tags must say, and the samples' order and
+// orientation. The containers' decoders and encoders, the files and the profiles are there.
+namespace doctored.precision_codec
+
+/// A bounded input container, independently of its decoded sample size (`MAX_ENCODED_BYTES` there).
+const MAX_ENCODED_BYTES: u64 = 1024 * 1024 * 1024
+const DECODE_FIXED: u64 = 256 * 1024 * 1024
+const ENCODE_FIXED: u64 = 128 * 1024 * 1024
+
+const PLANAR_CONFIGURATION: u16 = 284
+const EXTRA_SAMPLES: u16 = 338
+const SAMPLE_FORMAT: u16 = 339
+/// No tags: whether another image follows the first, and whether every extra sample past an alpha is a kept spot channel.
+const MORE_IMAGES: u16 = 0
+const SPOTS_ACCOUNTED: u16 = 1
+
+fn problem(category: str, label: str, what: str) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "high-depth $category for $label: $what" }
+}
+
+/// Refuses samples that are no 1 to 4 unsigned 16-bit channels, which `channels` says as 0.
+fn sixteen_bit(channels: u32, label: str) fails { doctored.refusal.Refused } {
+    if channels == 0 {
+        fail problem("depth", label, "genuine unsigned Gray/GrayA/RGB/RGBA16 input is required")
+    }
+}
+
+/// Whether a TIFF of `channels` 16-bit samples a pixel stores its colour multiplied by its alpha, once its tags have said that it
+/// can be read. `numbers(tag, all)` is as `tiff_float.plan_of`'s.
+fn tiff_associated(channels: u32, label: str, numbers: (u16, bool) -> Vec<u16> fails E) -> bool
+    fails { doctored.refusal.Refused, E }
+{
+    sixteen_bit(channels, label)?
+    if std.slice.any(numbers(SAMPLE_FORMAT, true)?, { f => f != 1 }) {
+        fail problem("depth", label, "only unsigned integer samples are supported")
+    }
+    let planar = numbers(PLANAR_CONFIGURATION, false)?
+    if (!planar.is_empty() && planar[0] != 1) || !numbers(MORE_IMAGES, false)?.is_empty() {
+        fail problem("format", label, "planar or multipage TIFF is unavailable")
+    }
+    let extras = numbers(EXTRA_SAMPLES, true)?
+    // The one alpha sample: ExtraSamples 1 (associated, the colour
+    // stored multiplied by it, divided out in the decode) or 2
+    // (unassociated, straight).
+    let one_alpha = extras.len() == 1 && (extras[0] is 1 | 2)
+    if (channels == 4 && !one_alpha) || (channels == 3 && !extras.is_empty()) {
+        // Spot channels (#1 1c-2a): trailing extra samples of 0 after
+        // the colour and its alpha, admitted only when every one is a
+        // kept spot channel (`tiff_spot`).
+        if !spot_shape(channels, extras) || numbers(SPOTS_ACCOUNTED, false)?.is_empty() {
+            fail problem("alpha", label, "RGBA TIFF must declare one associated or unassociated alpha sample")
+        }
+    }
+    // The same rule one channel down (Phase 11D).
+    if (channels == 2 && !one_alpha) || (channels == 1 && !extras.is_empty()) {
+        fail problem("alpha", label, "GrayA TIFF must declare one associated or unassociated alpha sample")
+    }
+    (channels is 2 | 4) && !extras.is_empty() && extras[0] == 1
+}
+
+/// Whether the extra samples are those of spot channels alone, after the alpha of four channels.
+fn spot_shape(channels: u32, extras: [u16]) -> bool {
+    let from: u64 = if channels == 4 { 1 } else { 0 }
+    if channels == 4 && (extras.is_empty() || !(extras[0] is 1 | 2)) { return false }
+    extras.len() > from && !std.slice.any(extras[from..], { e => e != 0 })
+}
+
+/// 34 B/px (formerly 32): the least per-pixel figure with
+/// which `encoded + this` — the preserving open's one up-front
+/// admission — is at least 1.25× the measured whole-open peak of a
+/// 16-bit PNG at 12, 48, 67, 96 and 100 MP (binding at 96 and 100 MP;
+/// the rows sit beside `HostStillDecoder.scratchFixedWide` in the
+/// app). PNG and TIFF share it. `width` and `height` are within the pixel limit.
+fn decode_scratch(width: u32, height: u32) -> u64 { 34 * (width.to_u64() * height.to_u64()) + DECODE_FIXED }
+
+/// Interleaved samples as upright pixels: exact EXIF permutation, equivalent to DynamicImage::apply_orientation;
+/// directly assembles typed pixels instead of adding an intermediate image. `size` is the stored width and height.
+fn upright(
+    samples: [u16],
+    size: [u64],
+    channels: u64,
+    orientation: u8,
+    mut out: [[u16; 4]],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let (ow, oh) = doctored.pixel_orientation.dimensions(size[0], size[1], orientation)
+    for y in 0..oh {
+        for x in 0..ow {
+            job.every(y * ow + x)?
+            let (sx, sy) = doctored.pixel_orientation.source(x, y, size[0], size[1], orientation)
+            let at = (sy * size[0] + sx) * channels
+            out[y * ow + x] = [
+                samples[at],
+                samples[at + 1],
+                samples[at + 2],
+                if channels == 4 { samples[at + 3] } else { 65535 },
+            ]
+        }
+    }
+    job.check()?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_codec.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `label` is the
+// file's name in a sentence.
+
+/// Refuses an encoded file of more than `MAX_ENCODED_BYTES`.
+@export("drb_precision_input")
+pub fn export_input(length: u64, label: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    if length <= MAX_ENCODED_BYTES { return 1 }
+    let why = problem("capacity", std.text.from_utf8_lossy(label), "encoded input exceeds 1 GiB").why
+    doctored.refusal.told(refusal, why)
+}
+
+@export("drb_precision_channels")
+pub fn export_channels(channels: u32, label: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        sixteen_bit(channels, std.text.from_utf8_lossy(label))?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `context` reads the header as a file's spans (`tiff_float.asked`). Answers 2 when the decoder could not read a tag, and the host
+/// then has why.
+@export("drb_precision_tiff")
+pub fn export_tiff(channels: u32, label: [u8], mut associated: bool, context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let name = std.text.from_utf8_lossy(label)
+        associated = tiff_associated(channels, name, { tag, all => doctored.tiff_float.asked(context, tag, all)? })?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `out` is the upright width and height of an image stored `width` by `height`.
+@export("drb_precision_plan")
+pub fn export_plan(width: u32, height: u32, orientation: u8, mut out: [u32], mut scratch: u64) -> i32 {
+    let turned = doctored.pixel_orientation.turned(orientation)
+    out[0] = if turned { height } else { width }
+    out[1] = if turned { width } else { height }
+    scratch = decode_scratch(width, height)
+    1
+}
+
+/// What a header alone is charged, and the decode beside it until its own is known.
+@export("drb_precision_decode_fixed")
+pub fn export_decode_fixed(mut out: u64) -> i32 {
+    out = DECODE_FIXED
+    1
+}
+
+/// A codec's native-endian bytes as samples. Answers 2 when the host stopped it.
+@export("drb_precision_samples")
+pub fn export_samples(bytes: [u8], mut out: [u16], job: u64) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        for i in 0..out.len() {
+            host.every(i)?
+            out[i] = bytes[2 * i].to_u16() | (bytes[2 * i + 1].to_u16() << 8)
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Pixels as their samples one after another.
+@export("drb_precision_flat")
+pub fn export_flat(pixels: [[u16; 4]], mut out: [u16], from: u64, job: u64) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        for i in 0..pixels.len() {
+            host.every(from + i)?
+            for c in 0..4 { out[4 * i + c] = pixels[i][c] }
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Refuses `held` samples that are not those of the stored `size`, its width and height, at `channels` a pixel.
+@export("drb_precision_whole")
+pub fn export_whole(held: u64, size: [u64], channels: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    if held == size[0] * size[1] * channels { return 1 }
+    doctored.refusal.told(refusal, "high-depth decode: sample count differs from dimensions")
+}
+
+/// `out` has a pixel for each of `size`.
+@export("drb_precision_upright")
+pub fn export_upright(
+    samples: [u16],
+    size: [u64],
+    channels: u64,
+    orientation: u8,
+    mut out: [[u16; 4]],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        upright(samples, size, channels, orientation, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Metadata-only export admission, before rendering its authoritative image.
+@export("drb_precision_encode_scratch")
+pub fn export_encode_scratch(width: u32, height: u32, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = 48 * doctored.precision_image.pixel_count(width, height)? + 16 * width.to_u64() + ENCODE_FIXED
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// The metadata packets' bytes, whose lengths these are; one past the blob cap is refused.
+@export("drb_precision_packets")
+pub fn export_packets(lengths: [u64], label: [u8], mut total: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    total = 0
+    for length in lengths {
+        if length > doctored.metadata.MAX_BLOB {
+            let why = problem("capacity", std.text.from_utf8_lossy(label), "metadata packet exceeds 16 MiB").why
+            return doctored.refusal.told(refusal, why)
+        }
+        total += length
+    }
+    1
+}
+
+/// `run`'s samples as the native-endian bytes the PNG encoder takes, its first pixel the image's pixel `from`.
+@export("drb_precision_bytes")
+pub fn export_bytes(run: [[u16; 4]], mut out: [u8], from: u64, job: u64) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        for i in 0..run.len() {
+            host.every(from + i)?
+            for c in 0..4 {
+                out[8 * i + 2 * c] = (run[i][c] & 0xFF).to_u8()
+                out[8 * i + 2 * c + 1] = (run[i][c] >> 8).to_u8()
+            }
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

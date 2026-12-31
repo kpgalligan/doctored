@@ -1,0 +1,44 @@
+// The EXIF orientations as permutations of an image's pixels, ported from `core/src/pixel_orientation.rs`, whose module doc has
+// who turns an image upright through them.
+namespace doctored.pixel_orientation
+
+/// The upright image's width and height, of a stored one `w` by `h`.
+pub fn dimensions(w: u64, h: u64, orientation: u8) -> (u64, u64) {
+    if turned(orientation) { (h, w) } else { (w, h) }
+}
+
+/// Whether the orientation exchanges width and height.
+pub fn turned(orientation: u8) -> bool { orientation >= 5 && orientation <= 8 }
+
+/// Where in the stored image the upright one's pixel `(x, y)` lies.
+pub fn source(x: u64, y: u64, w: u64, h: u64, orientation: u8) -> (u64, u64) {
+    match orientation {
+        2 => (w - 1 - x, y),
+        3 => (w - 1 - x, h - 1 - y),
+        4 => (x, h - 1 - y),
+        5 => (y, x),
+        6 => (y, h - 1 - x),
+        7 => (w - 1 - y, h - 1 - x),
+        8 => (w - 1 - y, x),
+        _ => (x, y),
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/pixel_orientation.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_orientation_dimensions")
+pub fn export_dimensions(w: u64, h: u64, orientation: u8, mut out: [u64]) -> i32 {
+    let made = dimensions(w, h, orientation)
+    out[0] = made.0
+    out[1] = made.1
+    1
+}
+
+@export("drb_orientation_source")
+pub fn export_source(x: u64, y: u64, w: u64, h: u64, orientation: u8, mut out: [u64]) -> i32 {
+    let made = source(x, y, w, h, orientation)
+    out[0] = made.0
+    out[1] = made.1
+    1
+}

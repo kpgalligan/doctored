@@ -180,6 +180,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::blend::BlendMode;
+use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::icc_transform::PrecisionToneEncoder;
 use crate::job_control::{DrJobControl, JobContext};
@@ -310,14 +311,12 @@ impl ToneMap {
     /// outside the parser's own range, so a file cannot carry a map the
     /// editor would refuse to set.
     pub(crate) fn from_code(code: u32, white: f32) -> Result<Self, String> {
-        match code {
-            0 => Ok(Self::Clip),
-            1 if white.is_finite() && (1.0..=FLOAT_RANGE_MAX).contains(&white) => {
-                Ok(Self::Reinhard { white })
-            }
-            1 => Err("invalid native tone map white point".into()),
-            _ => Err("unsupported native tone map operator".into()),
-        }
+        refusable(|refusal| crate::blood::tone_map(code, white, refusal))?;
+        Ok(if code == 0 {
+            Self::Clip
+        } else {
+            Self::Reinhard { white }
+        })
     }
 
     /// One LINEAR RGB triple through this map. Alpha is never passed here.

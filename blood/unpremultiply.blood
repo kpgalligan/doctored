@@ -19,22 +19,62 @@ pub fn export_straight(value: u32, alpha: u32, maximum: u32, mut out: u32) -> i3
 /// One interleaved 16-bit pixel whose LAST sample is its alpha, made
 /// straight in place: every other sample through `straight` at 65535. The
 /// slice is a decode's own buffer, never a published image.
-@export("drb_straighten_u16")
-pub fn export_straighten_u16(mut pixel: [u16]) -> i32 {
-    if pixel.is_empty() { return 1 }
+fn straighten_u16(mut pixel: [u16]) {
+    if pixel.is_empty() { return }
     let last = pixel.len() - 1
     let alpha = pixel[last].to_u32()
     // At most 65535: `straight` caps at the maximum it is given.
     for c in 0..last { pixel[c] = straight(pixel[c].to_u32(), alpha, 65535).to_u16() }
-    1
 }
 
-/// `drb_straighten_u16` for an 8-bit pixel, at 255.
-@export("drb_straighten_u8")
-pub fn export_straighten_u8(mut pixel: [u8]) -> i32 {
-    if pixel.is_empty() { return 1 }
+/// `straighten_u16` for an 8-bit pixel, at 255.
+fn straighten_u8(mut pixel: [u8]) {
+    if pixel.is_empty() { return }
     let last = pixel.len() - 1
     let alpha = pixel[last].to_u32()
     for c in 0..last { pixel[c] = straight(pixel[c].to_u32(), alpha, 255).to_u8() }
+}
+
+@export("drb_straighten_u16")
+pub fn export_straighten_u16(mut pixel: [u16]) -> i32 {
+    straighten_u16(mut pixel)
     1
+}
+
+@export("drb_straighten_u8")
+pub fn export_straighten_u8(mut pixel: [u8]) -> i32 {
+    straighten_u8(mut pixel)
+    1
+}
+
+/// Interleaved 16-bit samples, `channels` a pixel, each pixel as `straighten_u16` makes it. Answers 2 when the host stopped it.
+@export("drb_straighten_pixels_u16")
+pub fn export_straighten_pixels_u16(mut samples: [u16], channels: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        for i in 0..samples.len() / channels {
+            host.every(i)?
+            let at = i * channels
+            straighten_u16(mut samples[at..at + channels])
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The same of 8-bit samples.
+@export("drb_straighten_pixels_u8")
+pub fn export_straighten_pixels_u8(mut samples: [u8], channels: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        for i in 0..samples.len() / channels {
+            host.every(i)?
+            let at = i * channels
+            straighten_u8(mut samples[at..at + channels])
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

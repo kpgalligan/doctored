@@ -3,7 +3,7 @@
 namespace doctored.png_rows8_read
 
 /// The signature, then IHDR's length and type as the first chunk spells them.
-const START: [u8; 16] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"
+pub const START: [u8; 16] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"
 /// The signature, IHDR's length and type, and its 13 data bytes.
 const HEAD_BYTES: u64 = 8 + 8 + 13
 /// A chunk's length, type and CRC around its data.

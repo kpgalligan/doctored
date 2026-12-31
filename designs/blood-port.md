@@ -2,7 +2,8 @@
 
 - **Status:** Accepted for the experiment on the branch `blood-port`: the record of Phase 3's batches 3a to 3o, condensed
   from the shipped companion when it reached its cap. The port is open: [blood-port-status.md](blood-port-status.md) keeps
-  the decisions of the whole port, the phases, what is open upstream and the batches shipped since.
+  the decisions of the whole port, the phases and what is open upstream, and
+  [blood-port-shipped.md](blood-port-shipped.md) the batches shipped since.
 - **Original:** [archive/blood-port-shipped.md](../archive/blood-port-shipped.md): each batch's modules, its drives with
   their results, and every time.
 - **Rules for a port, and the language's traps:** `blood/CLAUDE.md`.

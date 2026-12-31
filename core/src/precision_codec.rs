@@ -21,6 +21,9 @@
 //!
 //! Byte preview conversion is explicit and cannot enter typed saves. The 7E host selects preserving
 //! import explicitly; a typed refusal never authorizes a byte fallback.
+//!
+//! The limits, a TIFF's sample tags, the samples' order and their orientation are Blood's (`blood/precision_codec.blood`); what
+//! calls a container's crate, an ICC profile, a file or an image is here.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Cursor, Read, Seek, Write};
@@ -31,6 +34,8 @@ use image::{ColorType, ExtendedColorType, ImageDecoder, ImageEncoder};
 use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
 use tiff::tags::Tag;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
 use crate::gray16_import::GrayInterpretation;
 use crate::icc::IccProfile;
@@ -38,19 +43,21 @@ use crate::icc_lut::{DeviceSpace, ProofProfile};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
-use crate::precision_image::{admit, pixel_count, reserved_vec, PrecisionImage};
+use crate::precision_image::{admit, filled, pixel_count, reserved_vec, PrecisionImage};
 pub(crate) use crate::precision_png::{
     inspect_native_payload, native_png_decode_scratch, native_png_encode_scratch,
     native_png_encoded_bound, put_native_png,
 };
 use crate::precision_png::{png_header, png_profile_contract};
 pub(crate) use crate::precision_png_rows::{decode_native_png, native_png_band_scratch};
+use crate::tiff_float::{asked, numbers};
 use crate::Format;
+
+/// The question of `blood/precision_codec.blood` that is no tag's: whether every extra sample past an alpha is a kept spot channel.
+const SPOTS_ACCOUNTED: u16 = 1;
 
 /// A bounded input container, independently of its decoded sample size.
 pub const MAX_ENCODED_BYTES: u64 = 1024 * 1024 * 1024;
-const DECODE_FIXED: u64 = 256 * 1024 * 1024;
-const ENCODE_FIXED: u64 = 128 * 1024 * 1024;
 pub(crate) const NATIVE_FIXED: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,12 +128,16 @@ fn problem(category: &str, label: &str, error: impl std::fmt::Display) -> String
     format!("high-depth {category} for {label}: {error}")
 }
 
-fn bounded_input(bytes: &[u8], label: &str) -> Result<(), String> {
-    if bytes.len() as u64 > MAX_ENCODED_BYTES {
-        Err(problem("capacity", label, "encoded input exceeds 1 GiB"))
-    } else {
-        Ok(())
-    }
+/// Refuses more encoded bytes than [`MAX_ENCODED_BYTES`].
+fn bounded_input(length: u64, label: &str) -> Result<(), String> {
+    refusable(|refusal| blood::precision_input(length, label.as_bytes(), refusal)).map(|_| ())
+}
+
+/// What a header is charged before its own plan is known.
+fn decode_fixed() -> u64 {
+    let mut out = 0;
+    blood::precision_decode_fixed(&mut out);
+    out
 }
 
 pub(crate) fn png_limits(bytes: u64) -> image::Limits {
@@ -146,7 +157,7 @@ pub fn inspect(bytes: &[u8], label: &str) -> Result<PrecisionDecodePlan, String>
 /// Parses the container's header with a decoder that reads `bytes` polled
 /// under `job`.
 fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Header<'a>, String> {
-    bounded_input(bytes, label)?;
+    bounded_input(bytes.len() as u64, label)?;
     let source = || Polled::new(Cursor::new(bytes), job);
     // Set by the TIFF arm alone: a PNG's alpha is straight by definition.
     let mut associated = false;
@@ -195,14 +206,10 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 ColorType::La16 => 2,
                 ColorType::Rgb16 => 3,
                 ColorType::Rgba16 => 4,
-                _ => {
-                    return Err(problem(
-                        "depth",
-                        label,
-                        "genuine unsigned Gray/GrayA/RGB/RGBA16 input is required",
-                    ))
-                }
+                _ => 0,
             };
+            let name = label.as_bytes();
+            refusable(|refusal| blood::precision_channels(channels.into(), name, refusal))?;
             // `>=` for RGB: the decoder may widen a tRNS-bearing Rgb16 IHDR to
             // Rgba16, reporting one channel more than the header declared.
             // Gray is never widened, so there the two must agree.
@@ -247,76 +254,22 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 } => 2,
                 tiff::ColorType::RGB(16) => 3,
                 tiff::ColorType::RGBA(16) => 4,
-                _ => {
-                    return Err(problem(
-                        "depth",
-                        label,
-                        "genuine unsigned Gray/GrayA/RGB/RGBA16 input is required",
-                    ))
-                }
+                _ => 0,
             };
-            let formats = decoder
-                .find_tag_unsigned_vec::<u16>(Tag::SampleFormat)
-                .map_err(|e| problem("depth", label, e))?;
-            if formats.is_some_and(|v| v.iter().any(|&f| f != 1)) {
-                return Err(problem(
-                    "depth",
-                    label,
-                    "only unsigned integer samples are supported",
-                ));
-            }
-            let planar = decoder
-                .find_tag_unsigned::<u16>(Tag::PlanarConfiguration)
-                .map_err(|e| problem("format", label, e))?
-                .unwrap_or(1);
-            if planar != 1 || decoder.more_images() {
-                return Err(problem(
-                    "format",
-                    label,
-                    "planar or multipage TIFF is unavailable",
-                ));
-            }
-            let extras = decoder
-                .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
-                .map_err(|e| problem("alpha", label, e))?;
-            // The one alpha sample: ExtraSamples 1 (associated, the colour
-            // stored multiplied by it, divided out in the decode) or 2
-            // (unassociated, straight).
-            let one_alpha = matches!(extras.as_deref(), Some([1 | 2]));
-            // Spot channels (#1 1c-2a): trailing extra samples of 0 after
-            // the colour and its alpha, admitted only when every one is a
-            // kept spot channel (`tiff_spot`).
-            let spot_extras = || {
-                let tail = |v: &[u16]| !v.is_empty() && v.iter().all(|&e| e == 0);
-                let shape = match (channels, extras.as_deref()) {
-                    (3, Some(v)) => tail(v),
-                    (4, Some([1 | 2, rest @ ..])) => tail(rest),
-                    _ => false,
-                };
-                shape && crate::tiff_spot::tiff_spot_extras_accounted(bytes)
-            };
-            if ((channels == 4 && !one_alpha)
-                || (channels == 3 && extras.as_ref().is_some_and(|v| !v.is_empty())))
-                && !spot_extras()
-            {
-                return Err(problem(
-                    "alpha",
-                    label,
-                    "RGBA TIFF must declare one associated or unassociated alpha sample",
-                ));
-            }
-            // The same rule one channel down (Phase 11D).
-            if (channels == 2 && !one_alpha)
-                || (channels == 1 && extras.as_ref().is_some_and(|v| !v.is_empty()))
-            {
-                return Err(problem(
-                    "alpha",
-                    label,
-                    "GrayA TIFF must declare one associated or unassociated alpha sample",
-                ));
-            }
-            associated =
-                matches!(channels, 2 | 4) && extras.as_deref().and_then(<[u16]>::first) == Some(&1);
+            asked(
+                |tag, all| match tag {
+                    SPOTS_ACCOUNTED => {
+                        let kept = crate::tiff_spot::tiff_spot_extras_accounted(bytes);
+                        Ok(vec![1; usize::from(kept)])
+                    }
+                    _ => numbers(&mut decoder, tag, all)
+                        .map_err(|(category, e)| problem(category, label, e)),
+                },
+                |context, refusal| {
+                    let (channels, name) = (u32::from(channels), label.as_bytes());
+                    blood::precision_tiff(channels, name, &mut associated, context, refusal)
+                },
+            )?;
             // Read profile bytes directly: find_tag builds a Value enum per
             // byte and would multiply a valid 16 MiB profile into hundreds of MB.
             let mut ifd = decoder.image_ifd();
@@ -389,24 +342,24 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 .and_then(crate::metadata_tiff::orientation)
         })
         .map_or(fallback_orientation, |o| o.to_exif());
+    let (mut size, mut scratch_bytes) = ([0; 2], 0);
+    blood::precision_plan(
+        stored.0,
+        stored.1,
+        orientation,
+        &mut size,
+        &mut scratch_bytes,
+    );
     let swap = (5..=8).contains(&orientation);
-    let (width, height) = if swap { (stored.1, stored.0) } else { stored };
     let resolution = scan.resolution.unwrap_or_default().transposed_if(swap);
-    let count = u64::from(width) * u64::from(height);
     let plan = PrecisionDecodePlan {
-        width,
-        height,
+        width: size[0],
+        height: size[1],
         format,
         source_channels: channels,
         gray: interpretation.is_some(),
         orientation,
-        // 34 B/px (formerly 32): the least per-pixel figure with
-        // which `encoded + this` — the preserving open's one up-front
-        // admission — is at least 1.25× the measured whole-open peak of a
-        // 16-bit PNG at 12, 48, 67, 96 and 100 MP (binding at 96 and 100 MP;
-        // the rows sit beside `HostStillDecoder.scratchFixedWide` in the
-        // app). PNG and TIFF share it.
-        scratch_bytes: 34 * count + DECODE_FIXED,
+        scratch_bytes,
     };
     Ok(Header {
         decoder,
@@ -490,9 +443,9 @@ pub(crate) fn decode_with_context(
     job: JobContext<'_>,
 ) -> Result<DecodedPrecision, String> {
     job.check()?;
-    admit(bytes.len() as u64, DECODE_FIXED, other, limit)
-        .map_err(|e| problem("capacity", label, e))?;
-    job.reserve(DECODE_FIXED + owned_input_bytes)?;
+    let fixed = decode_fixed();
+    admit(bytes.len() as u64, fixed, other, limit).map_err(|e| problem("capacity", label, e))?;
+    job.reserve(fixed + owned_input_bytes)?;
     let mut header = settle(job, header(bytes, label, job))?;
     // One image too large to keep at 16 bits refuses in its own sentence
     // before the scratch admission and the decode.
@@ -501,6 +454,7 @@ pub(crate) fn decode_with_context(
         .map_err(|e| problem("capacity", label, e))?;
     job.reserve(header.plan.scratch_bytes + owned_input_bytes)?;
     job.report(0.1, 1)?;
+    let host = blood::host(&job);
     let pixels = match header.decoder {
         Decoder::Png(mut decoder) => {
             decoder
@@ -514,11 +468,8 @@ pub(crate) fn decode_with_context(
                 .map_err(|e| problem("decode", label, e));
             settle(job, read)?;
             job.report(0.75, 1)?;
-            let mut samples = reserved_vec(raw.len() / 2)?;
-            for (i, b) in raw.as_chunks::<2>().0.iter().enumerate() {
-                job.every(i)?;
-                samples.push(u16::from_ne_bytes([b[0], b[1]]));
-            }
+            let mut samples = filled(raw.len() / 2, 0)?;
+            blood::finished(blood::precision_samples(&raw, &mut samples, host))?;
             drop(raw);
             let (samples, channels) = degrayed(samples, &header.gray, &header.plan, job)?;
             upright(
@@ -546,10 +497,7 @@ pub(crate) fn decode_with_context(
             // code times alpha, which no gray curve reads.
             if header.associated {
                 let channels = usize::from(header.plan.source_channels);
-                for (i, pixel) in samples.chunks_exact_mut(channels).enumerate() {
-                    job.every(i)?;
-                    crate::unpremultiply::straighten_u16(pixel);
-                }
+                blood::finished(blood::straighten_pixels_u16(&mut samples, channels, host))?;
             }
             let (samples, channels) = degrayed(samples, &header.gray, &header.plan, job)?;
             upright(
@@ -606,11 +554,10 @@ pub(crate) fn read_regular(
     require_regular_input(path)?;
     let mut file = File::open(path).map_err(|e| problem("read", path, e))?;
     let len = file.metadata().map_err(|e| problem("read", path, e))?.len();
-    if len > MAX_ENCODED_BYTES {
-        return Err(problem("capacity", path, "encoded input exceeds 1 GiB"));
-    }
-    admit(len, DECODE_FIXED, other, limit).map_err(|e| problem("capacity", path, e))?;
-    job.reserve(len + DECODE_FIXED)?;
+    bounded_input(len, path)?;
+    let fixed = decode_fixed();
+    admit(len, fixed, other, limit).map_err(|e| problem("capacity", path, e))?;
+    job.reserve(len + fixed)?;
     let mut bytes = reserved_vec(len as usize)?;
     let mut block = [0_u8; 65536];
     loop {
@@ -666,11 +613,9 @@ fn degrayed(
         job,
     )?;
     drop(samples);
-    let mut flat = reserved_vec(pixels.len() * 4)?;
-    for (i, pixel) in pixels.iter().enumerate() {
-        job.every(i)?;
-        flat.extend_from_slice(pixel);
-    }
+    let mut flat = filled(pixels.len() * 4, 0)?;
+    let host = blood::host(&job);
+    blood::finished(blood::precision_flat(&pixels, &mut flat, 0, host))?;
     Ok((flat, 4))
 }
 
@@ -681,32 +626,19 @@ fn upright(
     orientation: u8,
     job: JobContext<'_>,
 ) -> Result<Vec<[u16; 4]>, String> {
-    let (w, h) = (stored.0 as usize, stored.1 as usize);
-    if samples.len() != w * h * usize::from(channels) {
-        return Err("high-depth decode: sample count differs from dimensions".into());
-    }
-    let (ow, oh) = crate::pixel_orientation::dimensions(w, h, orientation);
-    let mut output = reserved_vec(w * h)?;
-    // Exact EXIF permutation, equivalent to DynamicImage::apply_orientation;
-    // directly assembles typed pixels instead of adding an intermediate image.
-    for y in 0..oh {
-        for x in 0..ow {
-            job.every(y * ow + x)?;
-            let (sx, sy) = crate::pixel_orientation::source(x, y, w, h, orientation);
-            let at = (sy * w + sx) * usize::from(channels);
-            output.push([
-                samples[at],
-                samples[at + 1],
-                samples[at + 2],
-                if channels == 4 {
-                    samples[at + 3]
-                } else {
-                    65535
-                },
-            ]);
-        }
-    }
-    job.check()?;
+    let size = [stored.0 as usize, stored.1 as usize];
+    let channels = usize::from(channels);
+    refusable(|refusal| blood::precision_whole(samples.len(), &size, channels, refusal))?;
+    let mut output = filled(size[0] * size[1], [0; 4])?;
+    let host = blood::host(&job);
+    blood::finished(blood::precision_upright(
+        samples,
+        &size,
+        channels,
+        orientation,
+        &mut output,
+        host,
+    ))?;
     Ok(output)
 }
 
@@ -720,8 +652,11 @@ pub fn encode_scratch_bytes(image: &PrecisionImage) -> Result<u64, String> {
 
 /// Metadata-only export admission, before rendering its authoritative image.
 pub fn encode_dimensions_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
-    let count = pixel_count(dimensions.0, dimensions.1)? as u64;
-    Ok(48 * count + 16 * u64::from(dimensions.0) + ENCODE_FIXED)
+    let mut out = 0;
+    refusable(|refusal| {
+        blood::precision_encode_scratch(dimensions.0, dimensions.1, &mut out, refusal)
+    })?;
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -768,19 +703,15 @@ pub(crate) fn save_with_paths(
 ) -> Result<u32, String> {
     let _run = control.map(DrJobControl::begin).transpose()?;
     let job = control.map_or(JobContext::NONE, JobContext::new);
-    for packet in [&metadata.exif, &metadata.xmp, &metadata.iptc]
+    let lengths: Vec<usize> = [&metadata.exif, &metadata.xmp, &metadata.iptc]
         .into_iter()
         .flatten()
-    {
-        if packet.len() > crate::drdc::MAX_DRDC_BLOB_LEN as usize {
-            return Err(problem("capacity", path, "metadata packet exceeds 16 MiB"));
-        }
-    }
-    let metadata_bytes: u64 = [&metadata.exif, &metadata.xmp, &metadata.iptc]
-        .into_iter()
-        .flatten()
-        .map(|packet| packet.len() as u64)
-        .sum();
+        .map(|packet| packet.len())
+        .collect();
+    let mut metadata_bytes = 0;
+    refusable(|refusal| {
+        blood::precision_packets(&lengths, path.as_bytes(), &mut metadata_bytes, refusal)
+    })?;
     let scratch = encode_scratch_bytes(image)?;
     admit(
         image.retained_bytes() + metadata_bytes,
@@ -858,18 +789,15 @@ fn encode_polled<W: Write + Seek>(
     job.report(0.1, 1)?;
     let (width, height) = image.dimensions();
     let count = width as usize * height as usize;
-    let mut i = 0;
+    let (mut i, host) = (0, blood::host(&job));
     match format {
         PrecisionFormat::Png => {
-            let mut bytes = reserved_vec(count * 8)?;
+            let mut bytes = filled(count * 8, 0)?;
             for run in runs {
-                for pixel in run {
-                    job.every(i)?;
-                    i += 1;
-                    for value in pixel {
-                        bytes.extend_from_slice(&value.to_ne_bytes());
-                    }
-                }
+                let end = i + run.len();
+                let out = &mut bytes[8 * i..8 * end];
+                blood::finished(blood::precision_bytes(run, out, i, host))?;
+                i = end;
             }
             let mut encoder = PngEncoder::new_with_quality(
                 writer,
@@ -897,13 +825,12 @@ fn encode_polled<W: Write + Seek>(
                 .map_err(|e| format!("high-depth PNG encoding failed: {e}"))?;
         }
         PrecisionFormat::Tiff => {
-            let mut samples = reserved_vec(count * 4)?;
+            let mut samples = filled(count * 4, 0)?;
             for run in runs {
-                for pixel in run {
-                    job.every(i)?;
-                    i += 1;
-                    samples.extend_from_slice(pixel);
-                }
+                let end = i + run.len();
+                let out = &mut samples[4 * i..4 * end];
+                blood::finished(blood::precision_flat(run, out, i, host))?;
+                i = end;
             }
             job.report(0.3, 1)?;
             crate::tiff_encode::encode_rgba16(&samples, image.dimensions(), writer, side)?;

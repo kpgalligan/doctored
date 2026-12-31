@@ -1,0 +1,22 @@
+namespace doctored.gray_io
+
+test "a frame is found past fill bytes and a segment" {
+    let bytes: [u8; 20] = [
+        0xFF, 0xD8, 0xFF, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 1, 0,
+    ]
+    assert jpeg_frame(bytes) == .Some((8, 1))
+    assert jpeg_frame(bytes[0..18]) == .None
+}
+
+test "an iCCP's stream follows a name of 1 to 79 bytes" {
+    assert iccp_stream([97, 0, 0, 120]) == .Some(3)
+    assert iccp_stream([0, 0, 120]) == .None
+    assert iccp_stream([97, 0, 1]) == .None
+    assert iccp_stream([97, 0]) == .None
+}
+
+test "an absent BitsPerSample is one bit, which no gray document has" {
+    assert !gray_tiff({ tag, _ => plain(tag) })
+}
+
+fn plain(tag: u16) -> Vec<u16> { if tag == PHOTOMETRIC { [1] } else { [] } }

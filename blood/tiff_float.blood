@@ -102,7 +102,7 @@ fn plan_of(count: u64, label: str, numbers: (u16, bool) -> Vec<u16> fails E) -> 
 }
 
 /// A tag's one value, 1 when the tag is absent.
-fn one(numbers: [u16]) -> u32 { if numbers.is_empty() { 1 } else { numbers[0].to_u32() } }
+pub fn one(numbers: [u16]) -> u32 { if numbers.is_empty() { 1 } else { numbers[0].to_u32() } }
 
 /// Whether an image of `size`, its width, height and channels, has `held` samples. The product of dimensions no file has
 /// wraps, as the Rust's did.
@@ -140,7 +140,7 @@ pub fn export_plan(count: u64, label: [u8], mut out: [Plan], context: u64, refus
 
 /// A tag's values from the decoder, in two questions: the 8 bytes at offset `tag`, with `ALL` for all of them, are how many there are,
 /// and the bytes at `KEPT` are those, little-endian. `MORE_IMAGES` has one when another image follows.
-fn asked(context: u64, tag: u16, all: bool) -> Vec<u16> needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+pub fn asked(context: u64, tag: u16, all: bool) -> Vec<u16> needs { doctored.source.Source } fails { doctored.job.Cancelled } {
     let question = tag.to_u64() | (if all { ALL } else { 0 })
     let .Some(counted) = doctored.source.find_span(context, question, 8)? else { fail doctored.job.Cancelled {} }
     let count = doctored.tiff_directory.u64_of(false, counted)

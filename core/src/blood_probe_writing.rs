@@ -36,7 +36,7 @@ pub struct Side {
 }
 
 impl Side {
-    fn sidecar(&self) -> EncodeSidecar<'_> {
+    pub(crate) fn sidecar(&self) -> EncodeSidecar<'_> {
         let spots = self.spots.clone();
         EncodeSidecar {
             icc: self.icc.as_deref(),

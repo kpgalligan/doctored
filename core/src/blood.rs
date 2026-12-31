@@ -67,6 +67,7 @@ use crate::path_geometry::{AnchorRecord, SubpathRecord};
 use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
+use crate::precision_clipboard_codec::Head as ClipboardHead;
 use crate::psd_path_records::DecodedRecord;
 use crate::psd_spot_records::{DisplayInfo, InkRecord};
 use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
@@ -1750,6 +1751,8 @@ exports! {
     fn straight = drb_straight(val value: u32, val alpha: u32, val maximum: u32, out out: u32);
     fn straighten_u16 = drb_straighten_u16(edit pixel: u16);
     fn straighten_u8 = drb_straighten_u8(edit pixel: u8);
+    fn straighten_pixels_u16 = drb_straighten_pixels_u16(edit samples: u16, val channels: usize, val job: u64);
+    fn straighten_pixels_u8 = drb_straighten_pixels_u8(edit samples: u8, val channels: usize, val job: u64);
     fn mask_union = drb_mask_union(
         slice plane: RectRecord, slice span: SpanRecord, out out: RectRecord, out found: bool);
     fn mask_holds = drb_mask_holds(slice plane: RectRecord, val x: i64, val y: i64, out out: bool);
@@ -2667,6 +2670,18 @@ exports! {
     // `blood/gray_io.blood`, `blood/png_declared.blood`, `blood/png_rows8.blood`, `blood/png_rows8_read.blood` and
     // `blood/flat_png.blood`.
     fn png_chunk = drb_png_chunk(slice head: u8, val at: usize, out size: usize, out found: bool);
+    fn png_head_end = drb_png_head_end(slice bytes: u8, out end: usize, out found: bool);
+    fn png_head_step = drb_png_head_step(slice first: u8, val held: usize, out count: usize, out found: bool);
+    fn gray_png_facts = drb_gray_png_facts(slice head: u8, edit out: usize, out found: bool);
+    fn iccp_stream = drb_iccp_stream(slice data: u8, out at: usize, out found: bool);
+    fn jpeg_frame = drb_jpeg_frame(slice bytes: u8, edit out: u8, out found: bool);
+    fn gray_tiff = drb_gray_tiff(out found: bool, val context: u64);
+    fn gray_open_scratch = drb_gray_open_scratch(
+        val width: u32, val height: u32, val encoded: u64, out out: u64, val refusal: u64);
+    fn codes_widened = drb_codes_widened(slice codes: u8, edit out: u16);
+    fn gray_row = drb_gray_row(
+        slice samples: u16, val channels: usize, slice size: usize, val orientation: u8, val y: usize,
+        edit row: [u16; 4]);
     fn png_declared = drb_png_declared(
         slice png: u8, val gray: bool, out gamma: f64, edit chromaticities: [f32; 2], out has: u32,
         val refusal: u64);
@@ -2680,6 +2695,74 @@ exports! {
     fn png_writer_form = drb_png_writer_form(
         val length: u64, val channels: u8, out out: bool, val context: u64, val job: u64);
     fn png_around = drb_png_around(slice probe: u8, edit out: usize, out found: bool);
+
+    // `blood/precision_png.blood`, `blood/precision_png_rows.blood`, `blood/precision_codec.blood`, `blood/gray16_import.blood`,
+    // `blood/precision_clipboard_codec.blood`, and what they share: `blood/precision_image.blood`,
+    // `blood/pixel_orientation.blood` and `blood/float_document.blood`'s tone map.
+    fn pixel_count = drb_pixel_count(val width: u32, val height: u32, out count: usize, val refusal: u64);
+    fn orientation_dimensions = drb_orientation_dimensions(
+        val w: usize, val h: usize, val orientation: u8, edit out: usize);
+    fn orientation_source = drb_orientation_source(
+        val x: usize, val y: usize, val w: usize, val h: usize, val orientation: u8, edit out: usize);
+    fn tone_map = drb_tone_map(val code: u32, val white: f32, val refusal: u64);
+    fn png16_header = drb_png16_header(slice bytes: u8, val native: bool, edit out: u32, val refusal: u64);
+    fn png16_contract = drb_png16_contract(slice bytes: u8, val form: u32, val refusal: u64);
+    fn native_png_pixels_only = drb_native_png_pixels_only(
+        val length: u64, val context: u64, val job: u64, val refusal: u64);
+    fn native_png_bound = drb_native_png_bound(val width: u32, val height: u32, out out: u64, val refusal: u64);
+    fn native_png_scratch = drb_native_png_scratch(
+        val width: u32, val height: u32, edit out: u64, val refusal: u64);
+    fn native_png_admitted = drb_native_png_admitted(
+        val width: u32, val height: u32, val position: u64, val bound: u64, out length: u64,
+        val refusal: u64);
+    fn native_png_head = drb_native_png_head(val width: u32, val height: u32, val length: u64, edit out: u8);
+    fn native_png_row = drb_native_png_row(slice run: [u16; 4], edit out: u8, val from: usize, val job: u64);
+    fn native_png_samples = drb_native_png_samples(
+        slice data: u8, edit row: [u16; 4], val from: usize, val job: u64, val refusal: u64);
+    fn idat_final = drb_idat_final(val held: usize, val at_end: bool, out count: usize);
+    fn idat_place = drb_idat_place(
+        val base: u64, val end: u64, val start: u64, val by: i64, out at: u64, out found: bool);
+    fn precision_input = drb_precision_input(val length: u64, slice label: u8, val refusal: u64);
+    fn precision_channels = drb_precision_channels(val channels: u32, slice label: u8, val refusal: u64);
+    fn precision_tiff = drb_precision_tiff(
+        val channels: u32, slice label: u8, out associated: bool, val context: u64, val refusal: u64);
+    fn precision_plan = drb_precision_plan(
+        val width: u32, val height: u32, val orientation: u8, edit out: u32, out scratch: u64);
+    fn precision_decode_fixed = drb_precision_decode_fixed(out out: u64);
+    fn precision_samples = drb_precision_samples(slice bytes: u8, edit out: u16, val job: u64);
+    fn precision_flat = drb_precision_flat(slice pixels: [u16; 4], edit out: u16, val from: usize, val job: u64);
+    fn precision_whole = drb_precision_whole(
+        val held: usize, slice size: usize, val channels: usize, val refusal: u64);
+    fn precision_upright = drb_precision_upright(
+        slice samples: u16, slice size: usize, val channels: usize, val orientation: u8, edit out: [u16; 4],
+        val job: u64);
+    fn precision_encode_scratch = drb_precision_encode_scratch(
+        val width: u32, val height: u32, out out: u64, val refusal: u64);
+    fn precision_packets = drb_precision_packets(
+        slice lengths: usize, slice label: u8, out total: u64, val refusal: u64);
+    fn precision_bytes = drb_precision_bytes(slice run: [u16; 4], edit out: u8, val from: usize, val job: u64);
+    fn gray_count = drb_gray_count(val held: usize, val channels: u8, out count: usize, val refusal: u64);
+    fn gray_table = drb_gray_table(
+        slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
+        slice r_starts: u32, slice g_starts: u32, slice b_starts: u32, edit out: u16);
+    fn encoded_gray = drb_encoded_gray(
+        slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
+        slice r_starts: u32, slice g_starts: u32, slice b_starts: u32, val x: f64, out out: f64);
+    fn gray_to_rgba16 = drb_gray_to_rgba16(
+        slice samples: u16, val channels: u8, slice table: u16, edit out: [u16; 4], val job: u64);
+    fn clipboard_payload_bytes = drb_clipboard_payload_bytes(
+        val width: u32, val height: u32, val bytes_per_pixel: u64, val coverage: bool, out out: u64);
+    fn clipboard_resolution = drb_clipboard_resolution(val x: f32, val y: f32, val refusal: u64);
+    fn clipboard_head = drb_clipboard_head(slice bytes: u8, edit out: ClipboardHead, val refusal: u64);
+    fn clipboard_head_bytes = drb_clipboard_head_bytes(
+        slice of: ClipboardHead, val profile: usize, val section: usize, edit out: u8, val refusal: u64);
+    fn clipboard_admitted8 = drb_clipboard_admitted8(
+        val held: usize, val width: u32, val height: u32, val profile_len: usize, slice ppi: f32,
+        edit charge: u64, val refusal: u64);
+    fn clipboard_codes = drb_clipboard_codes(
+        slice raw: u8, val byte_origin: bool, edit out: [u16; 4], val refusal: u64);
+    fn clipboard_floats = drb_clipboard_floats(slice raw: u8, edit out: [f32; 4], val refusal: u64);
+    fn clipboard_float_bytes = drb_clipboard_float_bytes(slice run: [f32; 4], edit out: u8);
 
     // `blood/bitmap_codec.blood`, `blood/radiance_hdr.blood`, `blood/exr_float.blood` and `blood/jxl_encode.blood`.
     fn bitmap_png_facts = drb_bitmap_png_facts(slice head: u8, edit out: PngFacts, out found: bool);
@@ -2838,6 +2921,11 @@ pub mod probe_files;
 #[doc(hidden)]
 #[path = "blood_probe_records.rs"]
 pub mod probe_records;
+
+/// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_codecs.rs"]
+pub mod probe_codecs;
 
 #[doc(hidden)]
 #[path = "blood_probe_metadata.rs"]

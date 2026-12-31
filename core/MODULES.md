@@ -4,7 +4,7 @@ Detail belongs in the source file's own header comment.
 
 - `warp.rs` / `doc_warp.rs` / `precision_warp.rs` / `warp_native.rs` / `ffi_warp.rs` — Phase 12F-3's one byte/u16 persisted displacement field per layer: lattice, byte and typed owners, native table.
 - `warp_check.rs` — Layer ▸ Warp's preflight: the source rects every warp plan reads (`warp_rects`, byte and typed) and `warp_check` (bound fault, node range, nodes).
-- `precision_clipboard.rs` / `precision_clipboard_codec.rs` / `precision_clipboard_convert.rs` / `precision_clipboard_promote.rs` — Phase 12G's typed clipboard: ops, payload + RZCB, convert, promote.
+- `precision_clipboard.rs` / `precision_clipboard_codec.rs` / `precision_clipboard_convert.rs` / `precision_clipboard_promote.rs` — the typed clipboard: ops, payload, RZCB (`blood/`), convert, promote
 - `precision_clipboard_group.rs` / `precision_clipboard_host.rs` / `precision_clipboard_trim.rs` / `ffi_clipboard.rs` — typed clipboard: group Copy, host-stage admission, trim, FFI.
 - `lib.rs` — module declarations and re-exports only. No implementation code.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
@@ -458,7 +458,7 @@ Detail belongs in the source file's own header comment.
 - `precision_inspect.rs` / `ffi_precision_inspect.rs` / `precision_structure.rs` / `precision_capability.rs` — bounded UI metadata, adjustment inspection, name/visibility edits, the family decision.
 - `precision_document_edit.rs` — typed structure edits that keep attached masks and document channels.
 - `precision_adjustment.rs` / `precision_color.rs` / `ffi_precision_color.rs` — typed live/destructive adjustment and captured-profile edits; `AdjustmentAdmission`: the ONE adjustment charge.
-- `gray16_import.rs` — the Phase 11D 16-bit GRAYSCALE interpretation: `GrayInterpretation` is either `SrgbCodes` or `GrayProfile(curve)`; the document profile is always sRGB.
+- `gray16_import.rs` — the Phase 11D 16-bit GRAYSCALE interpretation: `GrayInterpretation` is `SrgbCodes` or `GrayProfile(curve)`; the document profile is always sRGB; the sums are Blood's.
 - `gray_working.rs` — KERNEL: `GrayWorkingSpace`, Color Settings' seven Gray spaces as `Y^e` and sGray, by name; both curves in `blood/gray_working.blood`, measured against Photoshop.
 - `gray_document.rs` — the Grayscale mode: `GrayPolicy` (Gray ICC, depth, RGB twin, luminance), the gate (every parser op admitted or refused for good), the permanent sentences, New Grayscale.
 - `gray_art_history.rs` — the 8-bit u16-record Art History walk (`U16Art`, its `kind`): Gray (`GRAY_ART`) and Lab (`LAB_ART`); plan and apply as `doc_art_history`.
@@ -466,7 +466,7 @@ Detail belongs in the source file's own header comment.
 - `gray_adjust.rs` — the Gray adjustment table (runs, layer, disabled, RGB-only), channel rule, Gradient Map stop greying, record check.
 - `gray_filter.rs` — Gray filter gate (Clouds greyed, Liquify admitted), the one-channel fold, the Sponge's middle gray, retouch refusals.
 - `gray_style.rs` — a Gray document's style colours greyed (hex, wide, tiles), effect-mode and Blend If refusals, RGB → Gray's style pass, open check.
-- `gray_io.rs` — which gray PNG/TIFF/JPEG files open as Gray documents (header only) and `open_gray`; its plan.
+- `gray_io.rs` — which gray PNG/TIFF/JPEG files open as Gray documents (header only) and `open_gray`; its plan. The walks, tags and samples are Blood's.
 - `gray_encode.rs` — KERNEL: one-channel encoders: PNG L8/LA8/L16/LA16 (16-bit bytes in `blood/`), TIFF gray (+ alpha) 8/16, JPEG L8, behind the export sidecar.
 - `gray_export.rs` — a Gray document's kept-gray export (profile document): R and alpha of the staged u16 composite, Gray ICC; refusals.
 - `gray_convert.rs` — Image ▸ Mode ▸ Grayscale from RGB or Lab (u16 and float, tree carried), RGB Color back through Convert to Profile; plans, blockers.
@@ -616,12 +616,12 @@ Detail belongs in the source file's own header comment.
 - `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from an ISO-BMFF/HEIF file's own boxes, no decode.
 - `develop_inspect.rs` / `ffi_develop_inspect.rs` — read-only inspection of retained u16/f32 masters; the f32 rule-X preview at Fit/100 %, float clipping, HDR marker; the Fit pick.
 - `clip_display.rs` / `ffi_clip_display.rs` — the ⌥-drag Levels/Curves clipping display: a transient threshold image of an edited composite; u16 0/65535, f32 >= 1.0 / <= 0.0; the > 1.0 HDR predicate.
-- `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — preserving RGB/RGBA16 PNG/TIFF input, metadata sidecar/TIFF encoder, native pixel payloads, typed C owners.
+- `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — RGB/RGBA16 PNG/TIFF in and out, native pixel payloads, typed C owners; headers, sizes, sample order in `blood/`.
 - `flat_png.rs` — kernel, 13C-5: the 8-bit flat PNG save and export through `png_rows8`, the chunks around the data taken from `PngEncoder`'s 1×1 encode, found by Blood.
 - `png_rows8.rs` — kernel, 13C-2a: the ONE 8-bit PNG encoder, row by row to a `NativeSink`, `PngEncoder`'s bytes; the adaptive filter and IHDR are Blood's, the compressor fdeflate's.
 - `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans (told by Blood) and raw masks into tiles; the band figure.
 - `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, in an `iCCP`'s place at every open; the numbers are Blood's.
-- `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, with no whole-plane decode buffer beside them.
+- `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, no whole-plane buffer beside them; the samples are Blood's.
 - `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage (scan, pair stage in `blood/`); ink assembly into RGBA16 (f32 at 32 bits); a publication.
 - `artwork_ops_coverage.rs` — KERNEL: `rasterize_ops`, a path whose subpaths fold by held ops, one cluster per row (`blood/artwork_ops_coverage.blood`); `ops_coverage` test seam.
 - `artwork_window.rs` — KERNEL: a coverage/intrinsic component's `window`, the per-component 64M bound and the windows' sample totals (`blood/artwork_window.blood`).

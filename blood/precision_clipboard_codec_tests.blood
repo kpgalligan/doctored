@@ -1,0 +1,53 @@
+namespace doctored.precision_clipboard_codec
+
+fn one_pixel() -> Head {
+    Head {
+        samples_at: 0,
+        payload: 0,
+        profile_len: 0,
+        section_len: 0,
+        storage: STORAGE_U16,
+        width: 1,
+        height: 1,
+        x: -3,
+        y: 4,
+        ppi_x: 72.0,
+        ppi_y: 300.0,
+        flags: FLAG_COVERAGE.to_u32(),
+        operator: 0,
+        white: 4.0,
+    }
+}
+
+test "a head is read as it was written" {
+    let around = head_bytes(one_pixel(), 2, 1)?
+    let stream: Vec<u8> = []
+    stream.push_bytes(around[0..40])
+    stream.push_bytes([7, 7])
+    stream.push_bytes(around[40..])
+    // A pixel, its coverage and the section.
+    stream.push_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120])
+    let read = head(stream)?
+    assert read.x == -3
+    assert read.ppi_y == 300.0
+    assert read.profile_len == 2
+    assert read.section_len == 1
+    assert read.samples_at == 55
+    assert read.payload == 10
+    let cut = try {
+        let _ = head(stream[0..60])?
+        ""
+    } catch { doctored.refusal.Refused { why } => why.clone() }
+    assert cut == "clipboard payload is 60 bytes; its header declares 66"
+}
+
+test "a byte's code is a multiple of 257" {
+    let out: [[u16; 4]; 1] = [[0, 0, 0, 0]]
+    codes([1, 1, 2, 2, 3, 3, 4, 4], true, mut out)?
+    assert out[0] == [0x0101, 0x0202, 0x0303, 0x0404]
+    let taken = try {
+        codes([1, 1, 2, 2, 3, 3, 4, 5], true, mut out)?
+        true
+    } catch { doctored.refusal.Refused { .. } => false }
+    assert !taken
+}

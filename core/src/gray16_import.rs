@@ -50,11 +50,15 @@
 //! `DeviceSpace::Gray` with a `kTRC`, so an RGB ICC on a gray image refuses by sentence — and
 //! `png_profile_contract(bytes, has_icc, gray)` tells it that a gray image reads `gAMA` alone. The
 //! RGB path's bytes and sentences are untouched.
+//!
+//! The samples' arithmetic is Blood's (`blood/gray16_import.blood`).
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::icc_transform::{Curve, PrecisionToneEncoder};
 use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
+use crate::precision_image::filled;
 
 /// What the container said its gray samples mean.
 #[derive(Clone, Debug)]
@@ -87,44 +91,33 @@ pub(crate) fn gray_to_rgba16(
     encoder: &PrecisionToneEncoder,
     job: JobContext<'_>,
 ) -> Result<Vec<[u16; 4]>, String> {
-    if channels != 1 && channels != 2 {
-        return Err("grayscale import: gray input has one or two samples per pixel".into());
-    }
-    let stride = usize::from(channels);
-    if !samples.len().is_multiple_of(stride) {
-        return Err("grayscale import: sample count differs from the declared channels".into());
-    }
-    let count = samples.len() / stride;
-    let mut out = reserved_vec(count)?;
-    // The curve is a pure function of ONE u16 code, so it is tabulated once
-    // rather than evaluated per pixel: 65536 entries is 128 KiB and turns a
-    // 100 MP import from 100 million curve evaluations into 65536.
+    let mut count = 0;
+    refusable(|refusal| blood::gray_count(samples.len(), channels, &mut count, refusal))?;
+    let mut out = filled(count, [0; 4])?;
     let table = match interpretation {
-        GrayInterpretation::SrgbCodes => None,
+        GrayInterpretation::SrgbCodes => Vec::new(),
         GrayInterpretation::GrayProfile(curve) => {
-            let mut table: Vec<u16> = reserved_vec(65536)?;
-            for code in 0..=u16::MAX {
-                let encoded = encoded_gray(curve, encoder, f64::from(code) / 65535.0);
-                table.push((encoded * 65535.0).round().clamp(0.0, 65535.0) as u16);
-            }
-            Some(table)
+            let mut table = filled(65536, 0)?;
+            let (record, tones) = curve.lent();
+            let ([r, g, b], [r_starts, g_starts, b_starts]) = encoder.lent();
+            blood::gray_table(
+                &[record],
+                tones,
+                r,
+                g,
+                b,
+                r_starts,
+                g_starts,
+                b_starts,
+                &mut table,
+            );
+            table
         }
     };
-    for i in 0..count {
-        job.every(i)?;
-        let gray = samples[i * stride];
-        let code = match &table {
-            None => gray,
-            Some(table) => table[usize::from(gray)],
-        };
-        let alpha = if channels == 2 {
-            samples[i * stride + 1]
-        } else {
-            65535
-        };
-        out.push([code, code, code, alpha]);
-    }
-    job.check()?;
+    let host = blood::host(&job);
+    blood::finished(blood::gray_to_rgba16(
+        samples, channels, &table, &mut out, host,
+    ))?;
     Ok(out)
 }
 
@@ -135,8 +128,22 @@ pub(crate) fn gray_to_rgba16(
 /// curve) as a CONTINUOUS code in [0, 1]. Each caller rounds it to its own
 /// depth.
 pub(crate) fn encoded_gray(curve: &Curve, encoder: &PrecisionToneEncoder, x: f64) -> f64 {
-    let y = curve.eval(x);
-    f64::from(encoder.rgb([y, y, y])[0])
+    let (record, tones) = curve.lent();
+    let ([r, g, b], [r_starts, g_starts, b_starts]) = encoder.lent();
+    let mut out = 0.0;
+    blood::encoded_gray(
+        &[record],
+        tones,
+        r,
+        g,
+        b,
+        r_starts,
+        g_starts,
+        b_starts,
+        x,
+        &mut out,
+    );
+    out
 }
 
 /// The document profile every gray import lands in, and the encoder the

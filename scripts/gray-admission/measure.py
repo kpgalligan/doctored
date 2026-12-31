@@ -27,7 +27,7 @@ The plans:
 
 - `open-png16`, `open-png8`, `open-tiff16`, `open-jpeg8`: `open_document`;
   plan = pixels x `OPEN_BYTES_PER_PIXEL` + the file's bytes + 1 MiB
-  (`gray_io::open_scratch`, the constant read from `core/src/gray_io.rs`).
+  (`gray_io::open_scratch`, the constant read from `blood/gray_io.blood`).
 - `new-gray-16`, `new-gray-32`: `new_document color_mode gray` 6000x4000,
   white; plan = pixels x `OPEN_BYTES_PER_PIXEL` + 1 MiB, twice that at 32
   bits (`new_gray`'s charge: a float pixel holds twice a u16 pixel's bytes).
@@ -102,8 +102,8 @@ LIMIT = 8589934592
 SIZE = (6000, 4000)
 MIB = 1 << 20
 OPEN_BYTES_PER_PIXEL = int(re.search(
-    r'pub\(crate\) const OPEN_BYTES_PER_PIXEL: u64 = (\d+);',
-    (ROOT / 'core/src/gray_io.rs').read_text()).group(1))
+    r'const OPEN_BYTES_PER_PIXEL: u64 = (\d+)',
+    (ROOT / 'blood/gray_io.blood').read_text()).group(1))
 PUBLIC_RENDERING_BYTES_PER_PIXEL = int(re.search(
     r'pub\(crate\) const PUBLIC_RENDERING_BYTES_PER_PIXEL: u64 = (\d+);',
     (ROOT / 'core/src/precision_clipboard_host.rs').read_text()).group(1))

@@ -1,0 +1,38 @@
+namespace doctored.precision_png
+
+fn start(data: [u8; 13]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(doctored.png_rows8_read.START[0..8])
+    out.push_bytes(doctored.metadata_write.png_chunk(b"IHDR", data))
+    out
+}
+
+test "a head states the image it was written for" {
+    let made = native_head(300, 7, native_encoded_bound(300, 7)?)
+    let read = header(made[8..41], true)?
+    assert read.width == 300
+    assert read.height == 7
+    assert read.channels == 4
+}
+
+test "an interlaced plane is a file's and not a native one's" {
+    let bytes = start([0, 0, 0, 2, 0, 0, 0, 2, 16, 6, 0, 0, 1])
+    assert header(bytes, false)?.width == 2
+    let refused = try {
+        let _ = header(bytes, true)?
+        false
+    } catch { doctored.refusal.Refused { why } => why == "high-depth native: layer PNG must not be interlaced" }
+    assert refused
+}
+
+test "a stored PNG of one pixel is its nine bytes and what is around them" {
+    assert native_encoded_bound(1, 1)? == 9 + 5 + 6 + FRAMING_BYTES
+}
+
+test "the window keeps two blocks" {
+    assert idat_final(IDAT_WINDOW_COMMIT_BYTES, true) == IDAT_WINDOW_COMMIT_BYTES - IDAT_WINDOW_KEEP_BYTES
+    assert idat_final(IDAT_WINDOW_COMMIT_BYTES, false) == 0
+    assert idat_final(IDAT_WINDOW_COMMIT_BYTES - 1, true) == 0
+    assert idat_place(10, 20, 15, -5) == .Some(10)
+    assert idat_place(10, 20, 15, -6) == .None
+}

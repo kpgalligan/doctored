@@ -32,7 +32,7 @@ The plans:
 - `new-lab-16`: `new_document color_mode lab depth 16` 6000x4000, white;
   plan = pixels x `OPEN_BYTES_PER_PIXEL` + 1 MiB (`lab_document::new_lab`
   charges `gray_io::open_scratch`, the constant read from
-  `core/src/gray_io.rs`).
+  `blood/gray_io.blood`).
 - `to-lab-16`: the 16-bit RGB PNG at 16 bits; `convert_mode lab`; plan = the
   reply's `working_memory_plan_bytes`.
 - `to-lab-8`: the same PNG opened `rgba8`; `convert_mode lab` (promoted, then
@@ -131,8 +131,8 @@ LIMIT = 8589934592
 SIZE = (6000, 4000)
 MIB = 1 << 20
 OPEN_BYTES_PER_PIXEL = int(re.search(
-    r'pub\(crate\) const OPEN_BYTES_PER_PIXEL: u64 = (\d+);',
-    (ROOT / 'core/src/gray_io.rs').read_text()).group(1))
+    r'const OPEN_BYTES_PER_PIXEL: u64 = (\d+)',
+    (ROOT / 'blood/gray_io.blood').read_text()).group(1))
 LAB_OPEN_BYTES_PER_PIXEL = int(re.search(
     r'pub\(crate\) const OPEN_BYTES_PER_PIXEL: u64 = (\d+);',
     (ROOT / 'core/src/lab_limits.rs').read_text()).group(1))

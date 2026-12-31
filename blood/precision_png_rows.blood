@@ -1,0 +1,32 @@
+// A native PNG's rows as samples, ported from `core/src/precision_png_rows.rs`, whose module doc has why a plane is decoded by rows.
+// The decoder is the `png` crate's and the tiles are the document's, so both are there; the walk of the chunks and what is held
+// beside a plane are `precision_png.blood`'s.
+namespace doctored.precision_png_rows
+
+/// Big-endian RGBA16 `data` as pixels, the first of `row` the plane's pixel `from`.
+fn samples(data: [u8], mut row: [[u16; 4]], from: u64, job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    for i in 0..row.len() {
+        job.every(from + i)?
+        for c in 0..4 {
+            let at = 8 * i + 2 * c
+            row[i][c] = (data[at].to_u16() << 8) | data[at + 1].to_u16()
+        }
+    }
+}
+
+/// For `core/src/precision_png_rows.rs`. Answers 1, 2 when the host stopped it, or 3 for data that is no row; a trap answers 0.
+@export("drb_native_png_samples")
+pub fn export_samples(data: [u8], mut row: [[u16; 4]], from: u64, job: u64, refusal: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    if data.len() != 8 * row.len() {
+        return doctored.refusal.told(refusal, "high-depth native: layer PNG row length differs")
+    }
+    try {
+        samples(data, mut row, from, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

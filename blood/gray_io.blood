@@ -1,5 +1,26 @@
-// The chunk walk of a PNG's head, ported from `core/src/gray_io.rs`'s `png_chunk_data`. The rest of that module is there.
+// Which PNG, TIFF and JPEG files open as Grayscale documents, from the bytes before their pixels, ported from `core/src/gray_io.rs`,
+// whose module doc has the rule: the walks of a PNG's and a JPEG's head, what a TIFF's tags must say, and the decoded samples as a
+// document's. The containers' decoders, the profiles, the files and the document are there.
 namespace doctored.gray_io
+
+const PHOTOMETRIC: u16 = 262
+const BITS_PER_SAMPLE: u16 = 258
+const SAMPLES_PER_PIXEL: u16 = 277
+const PLANAR_CONFIGURATION: u16 = 284
+const EXTRA_SAMPLES: u16 = 338
+const SAMPLE_FORMAT: u16 = 339
+
+/// Bytes a canvas pixel the open charges beside the encoded file: the
+/// decoded samples (up to 4 B/px), the RGBA16 tiles (8 B/px) and the opened
+/// document's display preparation the host runs right after.
+/// `scripts/gray-admission/measure.py` holds every open plan to ⌈1.25 × its
+/// measured peak⌉ (40 missed `open-png16` and `open-png8` at 24 MP, 770 MB
+/// measured, by 0.1 %, so it was raised to 41); a miss raises this term.
+const OPEN_BYTES_PER_PIXEL: u64 = 41
+
+/// The most PNG header bytes `png_head_from` collects: an `iCCP` holds a
+/// profile of at most `MAX_DRDC_BLOB_LEN`, and a real header stays far below.
+const PNG_HEADER_CAP: u64 = 32 * 1024 * 1024
 
 /// A chunk: where its type and its data start, and the data's length.
 @derive(Copy)
@@ -25,11 +46,225 @@ pub fn Chunk.is_kind(c: Chunk, head: [u8], kind: [u8]) -> bool {
     doctored.tiff_layers.same(head[c.kind..c.kind + 4], kind)
 }
 
-/// For `core/src/gray_io.rs`: `found` says whether there is a chunk at `at`. Answers 1; a trap answers 0.
+/// Whether a chunk's first 8 bytes are those of the one a PNG's head ends before.
+fn ends_head(first: [u8]) -> bool {
+    doctored.tiff_layers.same(first[4..8], b"IDAT") || doctored.tiff_layers.same(first[4..8], b"IEND")
+}
+
+/// How much of a PNG is its signature and every chunk before its first IDAT, from the whole
+/// file; `None` for a truncated chunk run.
+fn png_head(bytes: [u8]) -> Option<u64> {
+    let at: u64 = 8
+    while at + 8 <= bytes.len() {
+        if ends_head(bytes[at..at + 8]) { return .Some(at) }
+        // `at` lies in the file and a size is a u32, so the sum does not wrap.
+        at += doctored.tiff_directory.u32_of(true, bytes[at..at + 4]).to_u64() + 12
+    }
+    .None
+}
+
+/// What a head read chunk by chunk does with the next chunk.
+@derive(Copy)
+enum HeadStep {
+    /// The head ends before it.
+    Ends
+    /// Its 8 bytes are kept, with the `count` that follow.
+    Takes { count: u64 }
+    /// The head is longer than one that is read.
+    TooLong
+}
+
+/// The step at a chunk whose first 8 bytes are `first`, `held` bytes of the head being kept.
+fn head_step(first: [u8], held: u64) -> HeadStep {
+    if ends_head(first) { return .Ends }
+    let size = doctored.tiff_directory.u32_of(true, first[0..4]).to_u64()
+    if held + size + 12 > PNG_HEADER_CAP { return .TooLong }
+    .Takes { count: size + 4 }
+}
+
+/// The facts of a gray PNG head `open_gray` may accept (module doc): its depth, whether it has an `sRGB`, and where its first
+/// `iCCP`'s data is.
+@derive(Copy)
+struct PngFacts {
+    depth: u8
+    srgb: bool
+    icc: Option<Chunk>
+}
+
+fn png_facts(head: [u8]) -> Option<PngFacts> {
+    if head.len() < 33 || !doctored.tiff_layers.same(head[12..16], b"IHDR") { return .None }
+    let out = PngFacts { depth: head[24], srgb: false, icc: .None }
+    if !(out.depth is 8 | 16) || !(head[25] is 0 | 4) { return .None }
+    let at: u64 = 8
+    while chunk(head, at) is .Some(c) {
+        if c.is_kind(head, b"sRGB") { out.srgb = true }
+        if out.icc.is_none() && c.is_kind(head, b"iCCP") { out.icc = .Some(c) }
+        at = c.next()
+    }
+    .Some(out)
+}
+
+/// Where the zlib stream of an `iCCP` chunk starts: after a 1–79 byte name, NUL and method 0.
+fn iccp_stream(data: [u8]) -> Option<u64> {
+    for i in 0..std.num.min(data.len(), 80) {
+        if data[i] != 0 { continue }
+        if i == 0 || i + 1 >= data.len() || data[i + 1] != 0 { return .None }
+        return .Some(i + 2)
+    }
+    .None
+}
+
+/// The first SOF segment's (precision, component count).
+fn jpeg_frame(bytes: [u8]) -> Option<(u8, u8)> {
+    let at: u64 = 2
+    // `at` grows by a segment's length, a u16, so no sum here wraps.
+    while at + 1 < bytes.len() {
+        if bytes[at] != 0xFF { return .None }
+        let marker = bytes[at + 1]
+        while marker == 0xFF {
+            at += 1
+            if at + 1 >= bytes.len() { return .None }
+            marker = bytes[at + 1]
+        }
+        at += 2
+        if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) { continue }
+        if marker is 0xD9 | 0xDA { return .None }
+        if at + 1 >= bytes.len() { return .None }
+        if marker >= 0xC0 && marker <= 0xCF && !(marker is 0xC4 | 0xC8 | 0xCC) {
+            if at + 7 >= bytes.len() { return .None }
+            return .Some((bytes[at + 2], bytes[at + 7]))
+        }
+        at += doctored.tiff_directory.u16_of(true, bytes[at..at + 2]).to_u64()
+    }
+    .None
+}
+
+/// Whether IFD0 is that of a gray TIFF `open_gray` accepts, its profile apart. `numbers(tag, all)` is as `tiff_float.plan_of`'s; each
+/// tag is read before any is judged.
+fn gray_tiff(numbers: (u16, bool) -> Vec<u16> fails E) -> bool fails E {
+    let photometric = numbers(PHOTOMETRIC, false)?
+    if photometric.is_empty() { return false }
+    let samples = doctored.tiff_float.one(numbers(SAMPLES_PER_PIXEL, false)?)
+    let bits = numbers(BITS_PER_SAMPLE, true)?
+    let formats = numbers(SAMPLE_FORMAT, true)?
+    let extras = numbers(EXTRA_SAMPLES, true)?
+    let planar = doctored.tiff_float.one(numbers(PLANAR_CONFIGURATION, false)?)
+    if photometric[0] != 1 || !(samples is 1 | 2) { return false }
+    // An absent tag is one bit, which is neither depth.
+    if bits.is_empty() || !(bits[0] is 8 | 16) || std.slice.any(bits, { b => b != bits[0] }) { return false }
+    if std.slice.any(formats, { f => f != 1 }) { return false }
+    if samples == 1 { return extras.is_empty() }
+    extras.len() == 1 && (extras[0] is 1 | 2) && planar == 1
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray_io.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+/// `found` says whether there is a chunk at `at`.
 @export("drb_png_chunk")
 pub fn export_chunk(head: [u8], at: u64, mut size: u64, mut found: bool) -> i32 {
     let made = chunk(head, at)
     found = made.is_some()
     if made is .Some(c) { size = c.size }
+    1
+}
+
+@export("drb_png_head_end")
+pub fn export_head_end(bytes: [u8], mut end: u64, mut found: bool) -> i32 {
+    let made = png_head(bytes)
+    found = made.is_some()
+    if made is .Some(at) { end = at }
+    1
+}
+
+/// `count` is how many bytes follow the chunk's first 8, 0 where the head ends before it; `found` is false for a head too long.
+@export("drb_png_head_step")
+pub fn export_head_step(first: [u8], held: u64, mut count: u64, mut found: bool) -> i32 {
+    found = true
+    match head_step(first, held) {
+        .Ends => count = 0,
+        .Takes { count: more } => count = more,
+        .TooLong => found = false,
+    }
+    1
+}
+
+/// `out` is the depth, 1 for an `sRGB`, and where the first `iCCP`'s data starts and ends, both 0 when there is none.
+@export("drb_gray_png_facts")
+pub fn export_png_facts(head: [u8], mut out: [u64], mut found: bool) -> i32 {
+    let made = png_facts(head)
+    found = made.is_some()
+    let .Some(facts) = made else { return 1 }
+    out[0] = facts.depth.to_u64()
+    out[1] = if facts.srgb { 1 } else { 0 }
+    out[2] = 0
+    out[3] = 0
+    if facts.icc is .Some(c) {
+        out[2] = c.data
+        out[3] = c.data + c.size
+    }
+    1
+}
+
+@export("drb_iccp_stream")
+pub fn export_iccp_stream(data: [u8], mut at: u64, mut found: bool) -> i32 {
+    let made = iccp_stream(data)
+    found = made.is_some()
+    if made is .Some(from) { at = from }
+    1
+}
+
+/// `out` is the precision and the component count.
+@export("drb_jpeg_frame")
+pub fn export_jpeg_frame(bytes: [u8], mut out: [u8], mut found: bool) -> i32 {
+    let made = jpeg_frame(bytes)
+    found = made.is_some()
+    if made is .Some(frame) {
+        out[0] = frame.0
+        out[1] = frame.1
+    }
+    1
+}
+
+/// `context` reads the header as a file's spans (`tiff_float.asked`). Answers 2 when the decoder could not read a tag.
+@export("drb_gray_tiff")
+pub fn export_gray_tiff(mut found: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        found = gray_tiff({ tag, all => doctored.tiff_float.asked(context, tag, all)? })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The open's working memory: `OPEN_BYTES_PER_PIXEL` a pixel, the encoded
+/// file and bookkeeping. New Grayscale charges it with no file
+/// (`PrecisionDocument::new_gray`).
+@export("drb_gray_open_scratch")
+pub fn export_open_scratch(width: u32, height: u32, encoded: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = doctored.precision_image.pixel_count(width, height)? * OPEN_BYTES_PER_PIXEL + encoded
+            + doctored.precision_image.BOOKKEEPING_BYTES
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// 8-bit codes at 16 bits.
+@export("drb_codes_widened")
+pub fn export_widened(codes: [u8], mut out: [u16]) -> i32 {
+    for i in 0..codes.len() { out[i] = codes[i].to_u16() * 257 }
+    1
+}
+
+/// Upright row `y` of gray samples as RGBA16 pixels, `channels` (1 or 2) samples a stored pixel. `size` is the stored width and
+/// height.
+@export("drb_gray_row")
+pub fn export_row(samples: [u16], channels: u64, size: [u64], orientation: u8, y: u64, mut row: [[u16; 4]]) -> i32 {
+    for x in 0..row.len() {
+        let (sx, sy) = doctored.pixel_orientation.source(x, y, size[0], size[1], orientation)
+        let at = (sy * size[0] + sx) * channels
+        let gray = samples[at]
+        row[x] = [gray, gray, gray, if channels == 2 { samples[at + 1] } else { 65535 }]
+    }
     1
 }

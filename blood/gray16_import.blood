@@ -1,0 +1,107 @@
+// What a gray file's samples mean, ported from `core/src/gray16_import.rs`, whose module doc has the two interpretations and why the
+// destination is sRGB. The profiles and the encoder's tables are held there.
+namespace doctored.gray16_import
+
+/// THE per-code Gray rule, shared by `table` and the flat open
+/// (`open_profile::gray_to_srgb8`): `x` in [0, 1] is a gray code, `y =
+/// curve(x)` the linear luminance the file's own curve says it carries, and
+/// the answer is that luminance re-encoded by `encoder` (sRGB's forward
+/// curve) as a CONTINUOUS code in [0, 1]. Each caller rounds it to its own
+/// depth.
+fn encoded_gray(
+    curve: doctored.icc_transform.Curve,
+    samples: [u16],
+    encoder: doctored.icc_precision.Encoder,
+    x: f64,
+) -> f64 needs { doctored.libm.Libm } {
+    let y = doctored.icc_transform.eval(curve, samples, x)
+    encoder.rgb([y, y, y])[0].to_f64()
+}
+
+/// Turns `channels`-per-pixel gray samples into straight RGBA16 pixels: R = G = B = the sample, or what `table` has for it when it is
+/// not empty, and alpha the second sample when `channels` is 2, else 65535.
+fn to_rgba16(
+    samples: [u16],
+    channels: u64,
+    table: [u16],
+    mut out: [[u16; 4]],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..out.len() {
+        job.every(i)?
+        let gray = samples[i * channels]
+        let code = if table.is_empty() { gray } else { table[gray.to_u64()] }
+        let alpha: u16 = if channels == 2 { samples[i * channels + 1] } else { 65535 }
+        out[i] = [code, code, code, alpha]
+    }
+    job.check()?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray16_import.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+/// The pixels `held` samples make at `channels` a pixel.
+@export("drb_gray_count")
+pub fn export_count(held: u64, channels: u8, mut count: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    if channels != 1 && channels != 2 {
+        return doctored.refusal.told(refusal, "grayscale import: gray input has one or two samples per pixel")
+    }
+    if held % channels.to_u64() != 0 {
+        return doctored.refusal.told(refusal, "grayscale import: sample count differs from the declared channels")
+    }
+    count = held / channels.to_u64()
+    1
+}
+
+/// The curve is a pure function of ONE u16 code, so it is tabulated once
+/// rather than evaluated per pixel: 65536 entries is 128 KiB and turns a
+/// 100 MP import from 100 million curve evaluations into 65536. `curve` is one, with its `samples`, and `out` is as long as there are
+/// codes.
+@export("drb_gray_table")
+pub fn export_table(
+    curve: [doctored.icc_transform.Curve],
+    samples: [u16],
+    r: [f64],
+    g: [f64],
+    b: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    mut out: [u16],
+) -> i32 needs { doctored.libm.Libm } {
+    let encoder = doctored.icc_precision.encoder(r, g, b, r_starts, g_starts, b_starts)
+    for code in 0..out.len() {
+        let encoded = encoded_gray(curve[0], samples, encoder, code.to_f64() / 65535.0)
+        out[code] = std.f64.clamp((encoded * 65535.0).round(), 0.0, 65535.0).to_u16()
+    }
+    1
+}
+
+@export("drb_encoded_gray")
+pub fn export_encoded_gray(
+    curve: [doctored.icc_transform.Curve],
+    samples: [u16],
+    r: [f64],
+    g: [f64],
+    b: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    x: f64,
+    mut out: f64,
+) -> i32 needs { doctored.libm.Libm } {
+    let encoder = doctored.icc_precision.encoder(r, g, b, r_starts, g_starts, b_starts)
+    out = encoded_gray(curve[0], samples, encoder, x)
+    1
+}
+
+/// `out` has a pixel for each of `drb_gray_count`'s.
+@export("drb_gray_to_rgba16")
+pub fn export_to_rgba16(samples: [u16], channels: u8, table: [u16], mut out: [[u16; 4]], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        to_rgba16(samples, channels.to_u64(), table, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

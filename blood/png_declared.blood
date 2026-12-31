@@ -99,26 +99,36 @@ fn adapted_columns(chromaticities: [[f32; 2]; 4]) -> Option<([[i32; 3]; 3], [i32
     .Some((columns, chad))
 }
 
+/// The declaration of a PNG (module doc), or nothing where an `iCCP` or `sRGB` speaks for it; an unusable value is a refusal.
+pub fn declared(png: [u8], gray: bool) -> Declared fails { doctored.refusal.Refused } {
+    let found = chunks(png, gray)
+    let out = Declared { gamma: .None, chromaticities: .None }
+    if found.described { return out }
+    if found.gama is .Some(at) { out.gamma = .Some(decode_exponent(png[at.0..at.0 + at.1])?) }
+    if found.chrm is .Some(at) { out.chromaticities = .Some(primaries(png[at.0..at.0 + at.1])?) }
+    out
+}
+
+/// What a PNG declares: the decode exponent, and red, green, blue and white.
+@derive(Copy)
+pub struct Declared {
+    pub gamma: Option<f64>
+    pub chromaticities: Option<[[f32; 2]; 4]>
+}
+
 /// `export_profile`'s bytes.
 fn profile(png: [u8], gray: bool) -> Option<Vec<u8>> needs { doctored.libm.Libm } {
-    let found = chunks(png, gray)
-    if found.described { return .None }
-    let gamma: Option<f64> = .None
-    let named: Option<[[f32; 2]; 4]> = .None
-    try {
-        if found.gama is .Some(at) { gamma = .Some(decode_exponent(png[at.0..at.0 + at.1])?) }
-        if found.chrm is .Some(at) { named = .Some(primaries(png[at.0..at.0 + at.1])?) }
-    } catch {
-        doctored.refusal.Refused { .. } => return .None,
-    }
+    let made = try { declared(png, gray)? } catch { doctored.refusal.Refused { .. } => return .None }
+    let gamma = made.gamma
+    let named = made.chromaticities
     if gray {
         let .Some(exponent) = gamma else { return .None }
         return .Some(doctored.icc_builtin.declared_gray_blob(exponent))
     }
     if gamma.is_none() && named.is_none() { return .None }
     // `primaries` admits none without columns.
-    let made: Option<([[i32; 3]; 3], [i32; 9])> = if named is .Some(xy) { adapted_columns(xy) } else { .None }
-    .Some(doctored.icc_builtin.declared_rgb_blob(gamma, made))
+    let columns: Option<([[i32; 3]; 3], [i32; 9])> = if named is .Some(xy) { adapted_columns(xy) } else { .None }
+    .Some(doctored.icc_builtin.declared_rgb_blob(gamma, columns))
 }
 
 // ------------------------------------------------------------- the exports --
@@ -136,16 +146,14 @@ pub fn export_declared(
     refusal: u64,
 ) -> i32 needs { doctored.source.Source } {
     has = 0
-    let found = chunks(png, gray)
-    if found.described { return 1 }
     try {
-        if found.gama is .Some(at) {
-            gamma = decode_exponent(png[at.0..at.0 + at.1])?
+        let made = declared(png, gray)?
+        if made.gamma is .Some(exponent) {
+            gamma = exponent
             has |= 1
         }
-        if found.chrm is .Some(at) {
-            let made = primaries(png[at.0..at.0 + at.1])?
-            for i in 0..4 { chromaticities[i] = made[i] }
+        if made.chromaticities is .Some(named) {
+            for i in 0..4 { chromaticities[i] = named[i] }
             has |= 2
         }
         1

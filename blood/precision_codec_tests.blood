@@ -1,0 +1,32 @@
+namespace doctored.precision_codec
+
+fn tags(tag: u16, extras: [u16]) -> Vec<u16> {
+    match tag {
+        SAMPLE_FORMAT => [1, 1, 1, 1],
+        EXTRA_SAMPLES => extras.to_vec(),
+        SPOTS_ACCOUNTED => [1],
+        _ => [],
+    }
+}
+
+fn associated(channels: u32, extras: [u16]) -> Option<bool> {
+    try { .Some(tiff_associated(channels, "a", { tag, _ => tags(tag, extras) })?) } catch {
+        doctored.refusal.Refused { .. } => .None,
+    }
+}
+
+test "an alpha sample is associated or straight, and a third kind is refused" {
+    assert associated(4, [1]) == .Some(true)
+    assert associated(4, [2]) == .Some(false)
+    assert associated(4, [0]) == .None
+    assert associated(2, [1]) == .Some(true)
+    assert associated(1, []) == .Some(false)
+    assert associated(1, [2]) == .None
+}
+
+test "kept spot channels may follow the colour and its alpha" {
+    assert associated(3, [0, 0]) == .Some(false)
+    assert associated(4, [1, 0]) == .Some(true)
+    assert associated(4, [1, 2]) == .None
+    assert associated(2, [1, 0]) == .None
+}

@@ -294,6 +294,8 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use image::RgbaImage;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::contiguous_views::{self, PlaneKey, View};
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
@@ -445,12 +447,11 @@ impl<'a> Iterator for PrecisionRowSegments<'a> {
     }
 }
 
+/// The pixels of a `width` by `height` image within the pixel limit (`blood/precision_image.blood`).
 pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, String> {
-    let count = u64::from(width) * u64::from(height);
-    if count == 0 || count > crate::doc::MAX_PIXELS {
-        return Err("precision prototype dimensions exceed the supported pixel limit".into());
-    }
-    usize::try_from(count).map_err(|_| "precision pixel count exceeds addressable memory".into())
+    let mut count = 0;
+    refusable(|refusal| blood::pixel_count(width, height, &mut count, refusal))?;
+    Ok(count)
 }
 
 /// The working memory of [`PrecisionImage::to_rgba8`] over a `width` x
