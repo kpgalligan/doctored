@@ -50,7 +50,7 @@
 //! is `a·S + b·R + (1 − a − b)·W`. Drawing the band at `b` and the layer
 //! `over` it gives `a·S + (1 − a)·b·R + …` instead: the band's share shrinks
 //! by `1 − a` a second time, which left the anti-aliased rim 57–64 codes off
-//! at 100 % fill. [`band_under_layer`] lands the band at `b / (1 − a)`, so
+//! at 100 % fill. `band_under_layer` lands the band at `b / (1 − a)`, so
 //! the layer's `over` brings it back to exactly `b`; where `b > 1 − a` the
 //! two shares overlap, and the clamp at 1 lets the band fill what the layer
 //! leaves. `scripts/photoshop-probe/stroke_composite_578_take.py` fitted it
@@ -62,7 +62,7 @@
 //!
 //! # The inside band on an anti-aliased shape (NA1)
 //!
-//! [`inside_corner_band`] measures Center's inner half, and the Inside band
+//! `inside_corner_band` measures Center's inner half, and the Inside band
 //! of a shape with a partial pixel, from the
 //! anti-aliased edge, the outer half's seeds turned inside out: the same
 //! chamfer over the INVERTED plane, so a pixel of coverage `c ≤ 254` seeds
@@ -99,11 +99,11 @@
 //! partial pixel. Landing the inner half's ink there at `c · o` stacked the
 //! two halves (at 50 % opacity 0.53 – 0.75 of the pixel where the stroke
 //! holds 0.5) and, below 100 % Fill, left part of the stack beneath where
-//! the stroke fills the pixel. [`inner_half_alpha`] lands it at the
+//! the stroke fills the pixel. `inner_half_alpha` lands it at the
 //! alpha that COMPLETES the stroke's share over the outer half's landed
 //! `ba`, `(min(1, (c + outer) · o) − ba) / (1 − ba)`, so the halves and the
 //! layer join as one disjoint union, the outside band's rule
-//! ([`band_under_layer`]) carried across the edge: the stroke holds
+//! (`band_under_layer`) carried across the edge: the stroke holds
 //! `(outer + inner) · o` of the pixel, the layer `(c − inner) · f`, the stack
 //! the rest. Where the outer half has no coverage (every Inside stroke,
 //! every hard shape) the ink keeps `c · o`, and at `f = o` the two
@@ -179,22 +179,6 @@ pub(crate) fn contour_distance(
     Ok(d)
 }
 
-/// The outside band at `size` px, or the inside one.
-fn corner_band(
-    coverage: &[u8],
-    (w, h): (u32, u32),
-    size: f32,
-    outside: bool,
-    job: JobContext<'_>,
-) -> Result<Vec<u8>, String> {
-    let mut band = vec![0; coverage.len()];
-    let (w, h, host) = (w as usize, h as usize, blood::host(&job));
-    blood::finished(blood::corner_band(
-        coverage, w, h, size, outside, &mut band, host,
-    ))?;
-    Ok(band)
-}
-
 /// The Layer Style's outside stroke band at `size` px: `grown = coverage_byte(size + 0.5 − D)` with
 /// `D` the seeded chamfer distance (255 on a fully covered pixel), knocked out by the shape (`×
 /// (255 − coverage)`) — the steps of `style_plane_ops::outside_stroke_band` with the measure and
@@ -207,50 +191,10 @@ pub(crate) fn outside_corner_band(
     size: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    corner_band(coverage, (w, h), size, true, job)
-}
-
-/// The alpha a Below stroke band of alpha `sa` lands with under a pixel the
-/// layer covers at `layer_alpha` (module doc, "The band under the layer"):
-/// `min(1, sa / (1 − layer_alpha))`, so the layer's `over` leaves the band
-/// exactly `sa` of the pixel. `sa` unchanged where `layer_alpha` is not in
-/// (0, 1): nothing is under the band, or the band is knocked out there.
-pub(crate) fn band_under_layer(sa: f32, layer_alpha: f32) -> f32 {
-    let mut out = 0.0;
-    blood::band_under_layer(sa, layer_alpha, &mut out);
-    out
-}
-
-/// The alpha a Center stroke's inner half lands its ink with over B0 at a
-/// pixel its outer half also covers (module doc, "Center's two halves"):
-/// `shape_alpha` the pixel's shape coverage times the stroke's opacity,
-/// `outer_alpha` the outer half's coverage there times the opacity (before
-/// landing), `landed` the alpha the outer half landed with
-/// (`band_under_layer`). The ink COMPLETES the stroke's share of the pixel,
-/// `(min(1, shape_alpha + outer_alpha) − landed) / (1 − landed)`, so over B0
-/// (which already holds `landed`) the stroke holds `shape_alpha +
-/// outer_alpha` of it, never the two halves stacked; clamped to [0, 1], and
-/// 0 where the outer half already fills the pixel (`landed ≥ 1`).
-pub(crate) fn inner_half_alpha(shape_alpha: f32, outer_alpha: f32, landed: f32) -> f32 {
-    let mut out = 0.0;
-    blood::inner_half_alpha(shape_alpha, outer_alpha, landed, &mut out);
-    out
-}
-
-/// The inside band at `size` px measured from the anti-aliased edge (module
-/// doc, "The inside band on an anti-aliased shape"), for both callers in
-/// `style_fx_stroke::inner_band`: Center's inner half (`size` already halved
-/// by the caller) and the Inside band of a shape with a partial pixel: `D` the
-/// seeded chamfer over the inverted plane (`chamfer_distance_to_inside`, so a
-/// pixel of coverage `c ≤ 254` seeds at `c / 255`), the band `max(c −
-/// coverage_byte(D − size − 0.5), 0)`. A non-positive or non-finite `size`,
-/// or a plane that is not `w × h`, is no band.
-pub(crate) fn inside_corner_band(
-    coverage: &[u8],
-    w: u32,
-    h: u32,
-    size: f32,
-    job: JobContext<'_>,
-) -> Result<Vec<u8>, String> {
-    corner_band(coverage, (w, h), size, false, job)
+    let mut band = vec![0; coverage.len()];
+    let (w, h, host) = (w as usize, h as usize, blood::host(&job));
+    blood::finished(blood::corner_band(
+        coverage, w, h, size, true, &mut band, host,
+    ))?;
+    Ok(band)
 }

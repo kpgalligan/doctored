@@ -153,49 +153,11 @@ pub(crate) fn blur_plane_with_job(
     crate::plane_blur::bytes_with_job(plane, w, h, sigma, job)
 }
 
-/// Dilates a plane by `px` (`grow_mask`'s bytes; no-op at `px <= 0`),
-/// polling `job` inside the distance transform and every 4096 cells of the
-/// mapping (Phase 13A-5b-i): `grow_mask`'s no-op guard, then
-/// `offset_contour`'s body with the job.
-pub(crate) fn dilate_plane_with_job(
-    plane: &mut [u8],
-    w: u32,
-    h: u32,
-    px: f32,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    blood::finished(blood::grow_plane(plane, w, h, px, true, blood::host(&job)))
-}
-
-/// Erodes a plane by `px` (`shrink_mask`'s bytes; no-op at `px <= 0`),
-/// polling `job` — `shrink_mask`'s guard, then the contour offset inward
-/// (see [`dilate_plane_with_job`]).
-pub(crate) fn erode_plane_with_job(
-    plane: &mut [u8],
-    w: u32,
-    h: u32,
-    px: f32,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    blood::finished(blood::grow_plane(plane, w, h, px, false, blood::host(&job)))
-}
-
-/// `out(x, y) = plane(x - dx, y - dy)`, `fill` where that falls outside.
-pub(crate) fn shift_plane(plane: &[u8], w: u32, h: u32, dx: i32, dy: i32, fill: u8) -> Vec<u8> {
-    let mut out = vec![0; plane.len()];
-    blood::shift_plane(plane, w, h, dx, dy, fill, &mut out);
+/// Whether nothing of `plane` is covered.
+pub(crate) fn is_clear(plane: &[u8]) -> bool {
+    let mut out = false;
+    blood::is_clear(plane, &mut out);
     out
-}
-
-/// `a = round(a * b / 255)` per pixel (integer form; 255 is odd, so no
-/// product of two bytes lands on a .5 tie; `blood/style_plane_ops.blood`).
-pub(crate) fn multiply_planes(a: &mut [u8], b: &[u8]) {
-    crate::blood::multiply_planes(a, b);
-}
-
-/// `a = 255 - a` per pixel.
-pub(crate) fn invert_plane(a: &mut [u8]) {
-    blood::invert_plane(a);
 }
 
 /// The stroke band of `px` outside the 50 % contour, or inside it.

@@ -204,6 +204,50 @@ fn a_law_matte_matches() {
     });
 }
 
+/// A coverage that is not the plane it is said to be is refused where a band is measured from it, and elsewhere read as far
+/// as the plane goes.
+#[test]
+fn a_coverage_of_another_size_is_refused_as_it_was() {
+    let mut random = Random(3110);
+    let mut refused = 0;
+    for round in 0..400 {
+        let (w, h) = size(&mut random, 24);
+        let extra = 1 + random.below(40) as u32;
+        let u = coverage(&mut random, (w, h + extra));
+        let (px, spread) = (px(&mut random, 20.0), share(&mut random));
+        let case = format!("{round}: {} for {w} x {h}, {px:?} at {spread:?}", u.len());
+        for binarized in [false, true] {
+            let of =
+                [matte::LawBand::AntiAliased, matte::LawBand::Binarized][usize::from(binarized)];
+            let made = same_run(
+                &mut random,
+                &case,
+                |control| {
+                    live::law_matte(&u, (w, h), (px, spread), binarized, control).map(wide_bits)
+                },
+                |job| matte::law_matte_with_job(&u, w, h, px, spread, of, job).map(wide_bits),
+            );
+            refused += usize::from(made.is_none());
+        }
+        // A plane short of its size, too, which the band alone is asked about: the box pair would read past it.
+        for u in [&u[..], &u[..random.below((w * h) as usize)]] {
+            let terms = same_run(
+                &mut random,
+                &case,
+                |control| live::aa_band(u, (w, h), px, control),
+                |job| band::aa_band_with_job(u, w, h, px, job).map(|b| [b.full, b.partial]),
+            );
+            assert!(terms.is_none(), "{case}");
+        }
+    }
+    assert!(refused > 200, "{refused}");
+    let refusal = live::law_matte(&[7; 5], (2, 2), (6.0, 0.5), false, &Default::default());
+    assert_eq!(
+        refusal,
+        Err("internal error: anti-aliased band plane size".into())
+    );
+}
+
 #[test]
 fn a_unit_value_rounds_to_the_same_byte() {
     let mut random = Random(3105);

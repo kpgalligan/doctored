@@ -1,0 +1,91 @@
+// The Drop Shadow's plane, ported from `core/src/style_fx_drop_shadow.rs`, whose module doc has the matte, the contour, the
+// noise and how they were measured. The law's matte is lent, since its memory may fail to be allocated; the offset, the
+// colour and the knock-out are the compositor's.
+namespace doctored.style_fx_drop_shadow
+
+/// The drop shadow's matte where the law does not run (Size·(1 − Spread)
+/// == 0, so its sigma is 0 and only the dilation remains): `G1/2.5 · Rnone
+/// · γ 1` (module doc). `core/src/style_fx_drop_shadow.rs` has the same numbers for the reach and the scratch plan.
+const MATTE: doctored.style_matte.Matte = doctored.style_matte.Matte {
+    ratio: 0.4f32,
+    range: .None,
+    gamma: 1.0,
+}
+
+/// Renders the shadow of `coverage` before its offset, in `plane`, of the coverage's size. `m` is the law's matte
+/// (`style_matte.law_matte`) where the law runs, and is not read elsewhere. With `size == 0 && spread == 0` the plane IS
+/// the shape (both primitives are no-ops at 0), so a hard shadow is the shape
+/// translated — the oracle the tests pin. Polls `job` before every
+/// primitive and inside the dilate and the blur (13A-5b-i).
+pub fn render(
+    fx: doctored.style_matte.Soft,
+    contour: doctored.style_contour.Contour,
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if doctored.style_matte.law_applies(fx.size, fx.spread) {
+        doctored.style_matte.law_bytes(m, mut plane)
+    } else {
+        for i in 0..coverage.len() { plane[i] = coverage[i] }
+        let split = MATTE.split(fx.size, fx.spread)
+        doctored.style_plane_ops.dilate_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+        job.check()?
+        let field: Vec<f32> = []
+        MATTE.blur(mut plane, fx.w, fx.h, split.sigma, mut field, job)?
+    }
+    let cap = doctored.style_contour.BELOW_CAP_DROP_SHADOW
+    let lut = doctored.style_contour.below_lut(contour, .None, cap)
+    below_pass(fx, lut, .None, cap, mut plane, job)?
+}
+
+/// A Below effect's contour and noise in one pass, held to its cap: `lut` is its `below_lut` under `range` and `cap`.
+/// Without noise the contour maps alone, and Linear skips it.
+pub fn below_pass(
+    fx: doctored.style_matte.Soft,
+    lut: Option<[u8; 256]>,
+    range: Option<f32>,
+    cap: f64,
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if fx.noise > 0.0 {
+        job.check()?
+        let limits = doctored.style_contour.below_cap_table(range, cap)
+        let map: Vec<u8> = []
+        if lut is .Some(table) { for v in table { map.push(v) } }
+        doctored.style_noise.apply_noise_below(
+            mut plane,
+            fx.w,
+            fx.origin,
+            fx.noise,
+            fx.stream,
+            map,
+            limits,
+            job,
+        )?
+    } else if lut is .Some(table) {
+        job.check()?
+        doctored.style_contour.map_plane(mut plane, fx.w, table, job)?
+    }
+}
+
+/// For `core/src/style_fx_drop_shadow.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_fx_drop_shadow")
+pub fn export_render(
+    fx: [doctored.style_matte.Soft],
+    contour: [doctored.style_contour.Contour],
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    try {
+        render(fx[0], contour[0], coverage, m, mut plane, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

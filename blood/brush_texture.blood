@@ -14,7 +14,7 @@ pub struct BrushTexture {
 /// `1 − depth·(1 − t)` at canvas pixel (x, y), in 0…1 (module doc).
 pub fn BrushTexture.factor(texture: BrushTexture, texels: [f32], x: i64, y: i64) -> f64 {
     let p = doctored.pattern_tile.sample(texture.level, texels, 4, x.to_f64(), y.to_f64())
-    // `style_texture::texture_heights_with_job`'s read, its master copy.
+    // `style_texture.texture_heights`'s read, its master copy.
     let t = (doctored.blend.lum([p[0], p[1], p[2]]) * p[3]).to_f64()
     1.0 - texture.depth * (1.0 - t)
 }

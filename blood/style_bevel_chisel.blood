@@ -10,9 +10,16 @@ const CHISEL_HARD_DELTA: f32 = 0.86f32
 /// Chisel Soft's `delta` (module doc): the runner's FIT, 0.48.
 const CHISEL_SOFT_DELTA: f32 = 0.48f32
 
-/// Chisel Soft's blur as a share of the Size, `style_fx_bevel_emboss::CHISEL_SOFT_RATIO`, whose comment has the
-/// measurement; that kernel is Rust still.
-const CHISEL_SOFT_RATIO: f32 = 0.1f32
+/// Chisel Soft's blur size as a fraction of the bevel's `size` (the module doc of
+/// `style_fx_bevel_emboss`, Technique): Chisel Hard's height blurred at `sigma_for_size(size · r)`.
+/// Declared 0.5 before the #2 take (`bevel_chisel_578_take.py`), which
+/// judged r from 0.1..=1.0 and chose 0.1, the lowest mean of row means (the
+/// best declared member ships whatever its residual, which that runner
+/// records and `style_bevel_chisel_parity.rs` pins); always in (0, 1], so
+/// the blur never reaches further than Smooth's own. The blur raises a sigma
+/// below its 3-tap minimum, so under size 13 the core blurs more than the
+/// runner's model of CS(0.1); the pins measure the core's own render.
+pub const CHISEL_SOFT_RATIO: f32 = 0.1f32
 
 /// Whether the Chisel law renders this bevel (module doc): one arm per
 /// (style, technique), true only for the arms `--judge-chisel-take3`

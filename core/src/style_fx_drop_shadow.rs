@@ -49,15 +49,15 @@
 //! 23.47 / 1.302 -> 10.70 / 0.819; size 12 at 90° 11.79 / 1.113 -> 6.18 /
 //! 0.400), and every tie row prefers today's away-from-zero half. The
 //! module's SHIP rows are recorded in the runner's RECORDED section.
+//!
+//! The plane is Blood's (`blood/style_fx_drop_shadow.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{DropShadow, EffectKind};
-use crate::style_contour::{below_cap_table, below_lut, map_plane_with_job, BELOW_CAP_DROP_SHADOW};
-use crate::style_matte::{law_applies, law_bytes, law_matte_with_job, LawBand, Matte, MatteRange};
-use crate::style_noise::apply_noise_below_with_job;
+use crate::style_matte::{LawBand, Matte, MatteRange, Soft};
 use crate::style_render::{
-    dilate_plane_with_job, light_offset, slot_color, Contribution, Part, Placement, RenderContext,
-    Shape,
+    light_offset, slot_color, Contribution, Part, Placement, RenderContext, Shape,
 };
 
 /// The band the drop shadow's law measures (module doc): the anti-aliased
@@ -66,8 +66,8 @@ pub(crate) const LAW_BAND: LawBand = LawBand::AntiAliased;
 
 /// The drop shadow's matte where the law does not run (Size·(1 − Spread)
 /// == 0, so its sigma is 0 and only the dilation remains): `G1/2.5 · Rnone
-/// · γ 1` (module doc), read by the render, `Effect::reach` and the typed
-/// scratch plan's `blur_sigma`.
+/// · γ 1` (module doc), read by `Effect::reach` and the typed
+/// scratch plan's `blur_sigma`. `blood/style_fx_drop_shadow.blood` has the same numbers for the render.
 pub(crate) const MATTE: Matte = Matte {
     ratio: 0.4,
     range: MatteRange::None,
@@ -75,10 +75,8 @@ pub(crate) const MATTE: Matte = Matte {
 };
 
 /// Renders `fx` over `shape`: one Below contribution, shifted at composite
-/// time by [`light_offset`] of the resolved angle and `distance`. Nothing
-/// at opacity 0. With `size == 0 && spread == 0` the plane IS the shape
-/// (both primitives are no-ops at 0), so a hard shadow is the shape
-/// translated — the oracle the tests pin. Polls `job` before every
+/// time by `light_offset` of the resolved angle and `distance`. Nothing
+/// at opacity 0. Polls `job` before every
 /// primitive and inside the dilate and the blur (13A-5b-i).
 pub(crate) fn render(
     fx: &DropShadow,
@@ -90,45 +88,20 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     job.check()?;
-    let mut plane = if law_applies(fx.size, fx.spread) {
-        let m = law_matte_with_job(
-            &shape.coverage,
-            shape.w,
-            shape.h,
-            fx.size,
-            fx.spread,
-            LAW_BAND,
-            job,
-        )?;
-        job.check()?;
-        law_bytes(&m)
-    } else {
-        let mut plane = shape.coverage.clone();
-        let (dilate, sigma) = MATTE.split(fx.size, fx.spread);
-        job.check()?;
-        dilate_plane_with_job(&mut plane, shape.w, shape.h, dilate, job)?;
-        job.check()?;
-        MATTE.blur_with_job(&mut plane, shape.w, shape.h, sigma, job)?;
-        plane
+    let soft = Soft {
+        noise: fx.noise,
+        ..Soft::of(EffectKind::DropShadow, shape, fx.size, fx.spread)
     };
-    let lut = below_lut(&fx.contour, fx.anti_aliased, None, BELOW_CAP_DROP_SHADOW);
-    if fx.noise > 0.0 {
-        job.check()?;
-        let cap = below_cap_table(None, BELOW_CAP_DROP_SHADOW);
-        apply_noise_below_with_job(
-            &mut plane,
-            shape.w,
-            shape.origin,
-            fx.noise,
-            EffectKind::DropShadow as u64,
-            lut.as_ref(),
-            &cap,
-            job,
-        )?;
-    } else if let Some(lut) = lut {
-        job.check()?;
-        map_plane_with_job(&mut plane, shape.w, &lut, None, job)?;
-    }
+    let m = soft.law_matte(&shape.coverage, LAW_BAND, job)?;
+    let mut plane = vec![0; shape.coverage.len()];
+    blood::finished(blood::fx_drop_shadow(
+        &[soft],
+        &[(&fx.contour).into()],
+        &shape.coverage,
+        &m,
+        &mut plane,
+        blood::host(&job),
+    ))?;
     Ok(vec![Contribution {
         kind: EffectKind::DropShadow,
         part: Part::Main,

@@ -70,10 +70,11 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 170 are ported (fifteen
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 184 are ported (eighteen
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
-`patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep` and `path_fit`, are Blood alone).
+`patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep`, `path_fit`, `style_aa_band`,
+`style_noise` and `style_texture`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -341,12 +342,9 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   `style_contour`, `style_gradient`, `style_glow_gradient`, `style_stroke_fill`, `style_blend_if`, `style_bevel_smooth`,
   `style_bevel_chisel`, `style_inside_layer`. With them, `style_model`'s choices, which cross as their places.
   Still Rust in them: the styles' types, JSON and defaults; the planes and box pairs' memory, whose allocation may fail; a
-  sampler's fill, stops and field; the sites the effects read (`NOISE_AFTER_CONTOUR` and the like); and the walk of the
-  shadow inside the layer, whose stack and ink are a document's.
+  sampler's fill, stops and field; and the walk of the shadow inside the layer, whose stack and ink are a document's.
   None of them ran on more than one thread. No difference from Rust is excused in these.
-  For later batches: an effect's matte is `style_matte.law_band`, then `law_matte` in the memory of a
-  `sampling_box::PairMemory`; a contour crosses as `ContourRecord`, a gradient as `Numbers` and `Stop`s
-  (`style_gradient.Sampler`); `style_bevel_chisel.CHISEL_SOFT_RATIO` goes home when the bevel is ported.
+  For later batches: a contour crosses as `ContourRecord`, a gradient as `Numbers` and `Stop`s (`style_gradient.Sampler`).
   Tested: `core/tests/blood_style_{planes,gradient,bevel}.rs` in `suite_blood_2` (the law's matte, a curve's values and a
   table's reading in binary64, every preset, Range and grain), `make gate`, and on the Release app the stacked
   effects, style presets, Pattern Overlay, adjustment style, pass-through style, multichannel Blend If, gradient library,
@@ -358,10 +356,27 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Time against Rust, best of 6 on 1.5 megapixels: the bevel's shading 0.95, a band, the matte and Soften 1.1 to 1.2, a
   bevel's height, the Shape Burst, the cut and the facet 1.3 to 1.4, a glow's ramp 2.2, a contour's map 2.5 (0.7 ms),
   noise 3.3 (1.8 ms), a mapped blur 3.2. One crossing a pixel until Phase 5: Blend If's weight 19 ns against 5, a gradient's
-  place 18 against 6 and its colour 26 against 4; until 3n, a texture's slope 13 against 2 and the gloss 12 against 2.
+  place 18 against 6 and its colour 26 against 4.
+- 3n, style effects: the ten `style_fx_*`, `cmyk_style_row`, `cmyk_artwork_render`, `cmyk_adjust`, `cmyk_adjust_ink`. With
+  them, what they call: the alpha a contribution lands with (`style_composite`), the drawn curves' 15-bit reading
+  (`adjust_curves`), and the typed renderer's `checked_alpha` and `typed_coverage_byte`.
+  Still Rust in them: the contributions and their settings' skips; the law's memory, lent between two calls, and so the
+  order of a bevel law's stages; the order of a CMYK record's steps, between which its members and its adjustment are a
+  document's; the ops' JSON; and an artwork's list, samplers and two conversions to ink.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  3m's fix: a matte or a band of a coverage that is not `w × h` is refused again, not a trap.
+  For later batches: `style_matte.Soft` is what a soft effect crosses as, `CmykAdjustment::apply_run` takes a run of inks,
+  `Stop::colored` colours a fill's stops, and an artwork's pass takes a batch of 4,096 pixels.
+  Tested: `core/tests/blood_style_effects.rs` (every effect at its limits under every mode, from 8-bit, 16-bit and float
+  shapes), `blood_cmyk_rows.rs` (each on ink at 8 and 16 bits, and every path a record takes) and `blood_cmyk_ops.rs` in
+  `suite_blood_2`, `make gate`, and on the Release app 3m's drives with the pattern fill layer, 12E-2, CMYK export and solid
+  fill PSD ones, with the same results: those that fail do so word for word as they did after 3m.
+  Time against Rust, best of 6 on 1.5 megapixels: a shadow, a glow and Satin 1.1 to 1.25, a stroke 1.4, a bevel 1.3 to 1.7,
+  an overlay 1.3 to 1.6, a styled ink row 0.65. One crossing a pixel until Phase 5: where a contribution lands 14.5 ns
+  against 1.5, a typed alpha's check 12 against 0.6, an ink adjusted alone 40 against 15 in a run.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the style effects and the rest.
+- Next: the colour modes and the rest.
 
 ## Open, upstream
 

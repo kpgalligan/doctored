@@ -5,7 +5,7 @@
 //! on the height. The adapter is `style_fx_bevel_emboss`, whose
 //! `law_shading` runs the law's steps through the Smooth law's own
 //! primitives (`style_bevel_smooth`: `pillow_height`,
-//! `soften_shading_with_job`, `smooth_shade_with_job`) and keeps today's
+//! `soften_shading_with_job`, `smooth_shade`) and keeps today's
 //! lateral Chisel kernel for every arm [`chisel_law_applies`] refuses. Every
 //! depth (8, 16, 32 bits and CMYK ink) renders through that one u8 kernel.
 //!
@@ -14,7 +14,7 @@
 //! - FACET (`facet_size`): `S_f` = `size` for an Inner and an Outer Bevel
 //!   and `size / 2` for Emboss and Pillow Emboss (half-Size facets either
 //!   side of the edge, as Smooth Emboss is `B` at half the Size).
-//! - HEIGHT `m` ([`facet_height_with_job`]), from THE signed distance field
+//! - HEIGHT `m` (`facet_height`), from THE signed distance field
 //!   (`doc_select::signed_distance_field_with_context`: `s + 0.5` the
 //!   distance from an inside pixel to the nearest outside one, `0.5 − s` the
 //!   reverse): `di = clamp((s + 0.5) / S_f, 0, 1)` inside, `do = clamp((0.5 −
@@ -26,7 +26,7 @@
 //!   m)(1 − a)`, the Smooth Pillow's reversal on the facet) → SOFTEN (a box
 //!   pair of `pair_width(soften)` on that height) → the Contour → the slopes.
 //!   No Soften on the shading.
-//! - SCALE ([`facet_gain`]): `k = (W_f − delta) / (2 W_f)` with `W_f =
+//! - SCALE (`facet_gain`): `k = (W_f − delta) / (2 W_f)` with `W_f =
 //!   pair_width(S_f)`, the gain `k · depth · W_f`, doubled for Emboss and
 //!   Pillow Emboss (the facet rises 1/2 per side); the slope is `gain · (h[x+1]
 //!   − h[x−1]) / 2`, negated for direction down, then NORMALIZED.
@@ -53,13 +53,12 @@
 //! [`chisel_law_reach`] is the pad `Effect::reach` reports: the distance
 //! clamps at `S_f`, so a coverage change moves `m` no further than
 //! `ceil(S_f) + 1`; Chisel Soft's blur adds its reach, the Soften box pair
-//! `pair_width(soften) − 1` and the central difference one more. `facet_height_with_job`
+//! `pair_width(soften) − 1` and the central difference one more. `facet_height`
 //! polls `job` once per row (13A-5b-i).
 //!
 //! The law is Blood's (`blood/style_bevel_chisel.blood`).
 
 use crate::blood;
-use crate::job_control::JobContext;
 use crate::style_model::{BevelStyle, BevelTechnique};
 
 /// Whether the Chisel law renders this bevel (module doc): one arm per
@@ -69,44 +68,6 @@ pub(crate) fn chisel_law_applies(style: BevelStyle, technique: BevelTechnique) -
     let mut out = false;
     blood::bevel_chisel_applies(style as u32, technique as u32, &mut out);
     out
-}
-
-/// The slope gain `k · depth · W_f` (doubled for Emboss and Pillow Emboss)
-/// with `k = (W_f − delta) / (2 W_f)` and `W_f = pair_width(facet_size)`
-/// (module doc); 0 where `W_f` is 0 (no facet). `depth` is 1 at 100 %.
-pub(crate) fn facet_gain(
-    style: BevelStyle,
-    technique: BevelTechnique,
-    size: f32,
-    depth: f32,
-) -> f32 {
-    let mut out = 0.0;
-    blood::bevel_facet_gain(style as u32, technique as u32, size, depth, &mut out);
-    out
-}
-
-/// The unreflected facet height `m` per pixel (module doc's HEIGHT) from the
-/// signed distance field `signed` (`w` px per row), before Chisel Soft's
-/// blur. A facet of no width (a size that is not finite and positive) is a
-/// flat plane (0 Inner, 1 Outer, 0.5 Emboss and Pillow). Polls `job` once per row.
-pub(crate) fn facet_height_with_job(
-    signed: &[f32],
-    w: u32,
-    style: BevelStyle,
-    size: f32,
-    job: JobContext<'_>,
-) -> Result<Vec<f32>, String> {
-    let mut out = vec![0.0; signed.len()];
-    let host = blood::host(&job);
-    blood::finished(blood::bevel_facet_height(
-        signed,
-        w,
-        style as u32,
-        size,
-        &mut out,
-        host,
-    ))?;
-    Ok(out)
 }
 
 /// How far the Chisel law reads or writes from any pixel (module doc's

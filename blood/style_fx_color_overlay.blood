@@ -1,0 +1,27 @@
+// The Color Overlay's plane, ported from `core/src/style_fx_color_overlay.rs`, whose module doc says why it is the shape's
+// own coverage.
+namespace doctored.style_fx_color_overlay
+
+/// Renders the overlay over `coverage`, in `plane`, of the coverage's size: the shape itself; answers whether it covers
+/// anything, and writes nothing where it does not. Polls `job`
+/// before the all-zero scan and the copy (13A-5b-i).
+pub fn render(coverage: [u8], mut plane: [u8], job: doctored.job.JobContext) -> bool
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if doctored.style_plane_ops.is_clear(coverage) { return false }
+    job.check()?
+    for i in 0..coverage.len() { plane[i] = coverage[i] }
+    true
+}
+
+/// For `core/src/style_fx_color_overlay.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_fx_color_overlay")
+pub fn export_render(coverage: [u8], mut plane: [u8], mut found: bool, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        found = render(coverage, mut plane, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

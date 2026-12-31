@@ -107,7 +107,7 @@ struct PatternOverlayEffect: Codable, Equatable {
     }
 }
 
-/// A Bevel & Emboss texture (core/src/style_texture.rs): the pattern fill's
+/// A Bevel & Emboss texture (blood/style_texture.blood): the pattern fill's
 /// placement read as HEIGHT, with Depth (1.0 = +100 %, the core clamps to -10…10) and Invert.
 /// The texture has no Angle, so `fill` reads it as 0 and drops a set one.
 /// `pattern` nil is the core's default (checkerboard); `anchor` nil asks the core to anchor a

@@ -192,8 +192,10 @@ impl InkKernel for InkRgb {
         self.op
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        self.evaluate(ink, 0.0)
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        for ink in inks {
+            *ink = self.evaluate(*ink, 0.0);
+        }
     }
 
     fn is_identity(&self) -> bool {

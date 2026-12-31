@@ -26,6 +26,14 @@ const GLOW_RAMP_SMOOTH: bool = true
 /// rather than at `t` (the post-take hypothesis; module doc).
 const GLOW_RAMP_SMOOTH_OPACITY: bool = false
 
+/// The SITE: true reads `t` from the plane after the contour/Range map
+/// (module doc), false from the blurred plane before it.
+pub const GLOW_RAMP_SITE_AFTER_CONTOUR: bool = true
+
+/// Whether the Outer Glow's cap reads the plane before the contour/Range
+/// map (the post-take hypothesis) rather than after it (module doc).
+pub const GLOW_CAP_BEFORE_CONTOUR: bool = true
+
 /// How Jitter scatters `t` (module doc).
 @derive(Copy)
 enum JitterLaw {

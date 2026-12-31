@@ -9,7 +9,7 @@
 //! the placed tile's straight RGB times its alpha: [`PatternSampler::at`] over
 //! `pattern_tile::tile_level(tile, scale, 0.0)` with the tile's origin at the
 //! canvas origin (0, 0), read clamped (never `linear`). It is the read
-//! `style_texture::texture_heights_with_job` makes, the master copy of that one
+//! `texture_heights` of `blood/style_texture.blood` makes, the master copy of that one
 //! expression. Only the tile's RGBA8 raster is read: a tile's native samples
 //! (`rgb16`, `rgb32`, `cmyk16`) are dropped before the level is built, so one
 //! texture reads the same numbers at every depth and colour mode.

@@ -194,7 +194,6 @@ use crate::style_knockout;
 use crate::style_render::{
     Contribution, Ink, InkDecode, Placement, RenderContext, RenderedEffects, Shape, StyleColors,
 };
-use crate::style_stroke_distance::{band_under_layer, inner_half_alpha};
 
 /// What every composite reads beyond the layers: the global light every
 /// "use global light" effect resolves against, the document canvas size
@@ -987,15 +986,9 @@ pub(crate) fn band_ink_alpha(
     scale: f32,
     occluding_fill: f32,
 ) -> f32 {
-    let (px, py) = plane_xy;
-    let i = shape.idx(px as u32, py as u32);
-    let sa = f32::from(shape.coverage[i]) / 255.0 * scale;
-    let Some(outer) = outer.filter(|o| o.coverage[i] != 0) else {
-        return sa;
-    };
-    let outer_alpha = f32::from(outer.coverage[i]) / 255.0 * scale;
-    let landed = contribution_alpha(shape, outer, plane_xy, scale, occluding_fill);
-    inner_half_alpha(sa, outer_alpha, landed)
+    let landing = [outer.map(Landing::from).unwrap_or_default()];
+    let half = outer.map_or(&[][..], |outer| &outer.coverage);
+    landed_alpha(shape, &landing, half, true, plane_xy, scale, occluding_fill)
 }
 
 /// One plane pixel of the inside band's REPLACEMENT (module doc, step 4),
@@ -1602,21 +1595,12 @@ pub(crate) fn composite_contribution_sample(
     composite_source_into(target, ti, cs, sa, ink.kind, canvas_xy);
 }
 
-/// Whether a knocked-out drop shadow lands under the layer
-/// ([`contribution_alpha`], module doc step 2): #2 part 4's confirmed
-/// candidate DK1 (`scripts/photoshop-probe/effect_kernels_578_p4_take.py`).
-/// Its knock-out at the landing leaves `m (1 − a)`; landing at `sa / (1 −
-/// a·fill)` keeps exactly that after the layer's `over`, where landing at `sa`
-/// left `m (1 − a)(1 − a·fill)`. A shadow with Layer Knocks Out off is
-/// untouched.
-const SHADOW_UNDER_LAYER: bool = true;
-
 /// The effective alpha one contribution lands with at plane pixel
 /// `plane_xy`: its coverage (0 → nothing), the shape knock-out at the landing
 /// position (`1 − shape(p + shift)`, rounded on the byte grid), then
 /// `cov / 255 · scale`; a knocked-out DROP SHADOW then lands under the layer
 /// at its landing position (`band_under_layer` at `shape(p + shift) / 255 ·
-/// occluding_fill`, [`SHADOW_UNDER_LAYER`]), and a Below STROKE band and an
+/// occluding_fill`), and a Below STROKE band and an
 /// OUTER GLOW under the layer at `shape(p) / 255 · occluding_fill` (module
 /// doc step 2; the glow's plane is already `g (1 − a)`, so the layer's
 /// `over` leaves the measured `g (1 − a)`, #2, `style_fx_outer_glow`). The
@@ -1631,35 +1615,83 @@ pub(crate) fn contribution_alpha(
     scale: f32,
     occluding_fill: f32,
 ) -> f32 {
-    let (px, py) = plane_xy;
-    let (sx, sy) = (i64::from(c.shift.0), i64::from(c.shift.1));
-    let i = shape.idx(px as u32, py as u32);
-    let mut cov = u32::from(c.coverage[i]);
-    if cov == 0 {
-        return 0.0;
-    }
-    let mut landing = None;
-    if c.knocked_out_by_shape {
-        let under = shape.at(px + sx, py + sy);
-        cov = (cov * (255 - u32::from(under)) + 127) / 255;
-        if cov == 0 {
-            return 0.0;
+    let landing = [Landing::from(c)];
+    landed_alpha(
+        shape,
+        &landing,
+        &c.coverage,
+        false,
+        plane_xy,
+        scale,
+        occluding_fill,
+    )
+}
+
+/// An effect stack's plane as Blood takes it: its size, and the layer pixel its first pixel is.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct ShapePlane {
+    w: u32,
+    h: u32,
+    origin: [i64; 2],
+}
+
+impl From<&Shape> for ShapePlane {
+    fn from(shape: &Shape) -> Self {
+        ShapePlane {
+            w: shape.w,
+            h: shape.h,
+            origin: shape.origin.into(),
         }
-        landing = Some(under);
     }
-    let sa = cov as f32 / 255.0 * scale;
-    if let Some(under) = landing.filter(|_| SHADOW_UNDER_LAYER && c.kind == EffectKind::DropShadow)
-    {
-        // The knocked-out drop shadow lands under the layer (module doc,
-        // step 2), so the layer's `over` leaves the measured `m (1 − a)`.
-        return band_under_layer(sa, f32::from(under) / 255.0 * occluding_fill);
+}
+
+/// What of a contribution decides where it lands and at what alpha, as Blood takes it: its effect's kind by its place,
+/// whether it is placed below, its canvas shift, and whether the shape knocks it out there.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct Landing {
+    kind: u32,
+    below: u32,
+    shift: [i32; 2],
+    knocked_out: u32,
+}
+
+impl From<&Contribution> for Landing {
+    fn from(c: &Contribution) -> Self {
+        Landing {
+            kind: c.kind as u32,
+            below: (c.placement == Placement::Below).into(),
+            shift: c.shift.into(),
+            knocked_out: c.knocked_out_by_shape.into(),
+        }
     }
-    if matches!(c.kind, EffectKind::Stroke | EffectKind::OuterGlow)
-        && c.placement == Placement::Below
-    {
-        return band_under_layer(sa, f32::from(shape.at(px, py)) / 255.0 * occluding_fill);
-    }
-    sa
+}
+
+/// Blood's `contribution_alpha`, or its `band_ink_alpha` where `band`, the landing and the plane then an outer half's.
+fn landed_alpha(
+    shape: &Shape,
+    landing: &[Landing],
+    plane: &[u8],
+    band: bool,
+    (px, py): (i64, i64),
+    scale: f32,
+    occluding_fill: f32,
+) -> f32 {
+    let mut out = 0.0;
+    blood::contribution_alpha(
+        &[shape.into()],
+        &shape.coverage,
+        landing,
+        plane,
+        band,
+        px,
+        py,
+        scale,
+        occluding_fill,
+        &mut out,
+    );
+    out
 }
 
 /// The share of a covered pixel the layer's pixel pass lands with, which a

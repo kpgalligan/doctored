@@ -1,0 +1,199 @@
+// The CMYK document's native ink adjustments, ported from `core/src/cmyk_adjust_ink.rs`, whose module doc has the tone, each
+// op and what it was measured by. The ops' JSON stays there. Each op edits a run of straight ink quadruples in [0, 1].
+namespace doctored.cmyk_adjust_ink
+
+/// The ONE CMYK tone formula (module doc).
+pub fn ink_tone(ink: [f32; 4]) -> f32 {
+    doctored.adjust_math.luma([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]) * (1.0 - ink[3])
+}
+
+/// Channel Mixer (module doc) of one ink: `rows` are four output rows of four source
+/// coefficients and a constant, each already truncated to 1/1024.
+fn mixed(rows: [[f32; 5]], ink: [f32; 4]) -> [f32; 4] {
+    let out = ink
+    for o in 0..4 {
+        let r = rows[o]
+        let sum = r[0] * ink[0] + r[1] * ink[1] + r[2] * ink[2] + r[3] * ink[3] + r[4]
+        out[o] = std.f32.clamp(sum, 0.0, 1.0)
+    }
+    out
+}
+
+/// Whether the rows change nothing.
+fn mixes_nothing(rows: [[f32; 5]]) -> bool {
+    for o in 0..4 {
+        for j in 0..5 { if rows[o][j] != (if j == o { 1.0f32 } else { 0.0f32 }) { return false } }
+    }
+    true
+}
+
+/// Selective Color on one ink (module doc).
+fn selected(op: doctored.adjust_mix.SelectiveColor, ink: [f32; 4]) -> [f32; 4] {
+    op.nudged(ink, op.weights([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]))
+}
+
+/// Threshold on one ink (module doc).
+fn thresholded(level: f32, ink: [f32; 4]) -> [f32; 4] {
+    if ink_tone(ink) >= level { [0.0, 0.0, 0.0, 0.0] } else { [0.0, 0.0, 0.0, 1.0] }
+}
+
+/// One gradient-map stop: position, ink and opacity, each in [0, 1], and
+/// its colour and opacity midpoints toward the next stop (module doc). The Rust core holds these.
+@repr(C) @derive(Copy)
+pub struct InkStop {
+    position: f32
+    ink: [f32; 4]
+    opacity: f32
+    midpoint: f32
+    opacity_midpoint: f32
+}
+
+fn InkStop.colored(s: InkStop) -> doctored.gradient_field.FieldStop {
+    doctored.gradient_field.FieldStop {
+        position: s.position,
+        color: s.ink,
+        midpoint: s.midpoint,
+        opacity_midpoint: s.opacity_midpoint,
+    }
+}
+
+/// Gradient Map's settings (module doc), each flag 1 or 0; `classic` is that method, else the legacy one.
+@repr(C) @derive(Copy)
+pub struct MapSettings {
+    reverse: u32
+    classic: u32
+    smoothness: f32
+}
+
+/// Gradient Map on one ink (module doc).
+fn gradient_mapped(stops: [InkStop], map: MapSettings, ink: [f32; 4]) -> [f32; 4] {
+    let tone = std.f32.clamp(ink_tone(ink), 0.0, 1.0)
+    let t = if map.reverse == 1 { 1.0 - tone } else { tone }
+    let place = doctored.gradient_field.segment(stops.len(), t, { i => stops[i].position })
+    let .Some(at) = place else { return ink }
+    let a = stops[at.i]
+    let b = stops[at.j]
+    let f = at.f
+    let out = ink
+    if map.classic == 0 {
+        let opacity = std.f32.clamp(a.opacity + (b.opacity - a.opacity) * f, 0.0, 1.0)
+        for p in 0..4 {
+            let mapped = a.ink[p] + (b.ink[p] - a.ink[p]) * f
+            out[p] = ink[p] + (mapped - ink[p]) * opacity
+        }
+        return out
+    }
+    let fo = if at.i == at.j {
+        f
+    } else {
+        doctored.gradient_field.midpoint_fraction(f, a.opacity_midpoint)
+    }
+    let opacity = std.f32.clamp(a.opacity + (b.opacity - a.opacity) * fo, 0.0, 1.0)
+    let mapped = doctored.gradient_field.smooth_color(
+        stops.len(),
+        t,
+        map.smoothness,
+        .Bracket,
+        { s => stops[s].colored() },
+    )
+    for p in 0..4 { out[p] = ink[p] + (mapped[p] - ink[p]) * opacity }
+    out
+}
+
+/// Replace Color's weight (module doc) of one ink against the nearest of `listed`, in 8-bit code units.
+fn weight(listed: [[f32; 4]], fuzziness: f32, ink: [f32; 4]) -> f32 {
+    let d = std.f32.INFINITY
+    for i in 0..listed.len() {
+        // Rust's float `sum` starts from −0.
+        let sum: f32 = -0.0
+        for p in 0..4 {
+            let e = ink[p] * 255.0 - listed[i][p]
+            sum += e * e
+        }
+        d = doctored.float.min32(d, sum.sqrt())
+    }
+    doctored.adjust_replace_color.falloff(d, fuzziness)
+}
+
+/// Replace Color on one ink (module doc); `edit` with its `table` is the Hue/Saturation the matched inks take.
+fn replaced(
+    listed: [[f32; 4]],
+    fuzziness: f32,
+    edit: doctored.adjust_hue_saturation.HueSaturation,
+    table: [f32],
+    ink: [f32; 4],
+) -> [f32; 4] {
+    let w = weight(listed, fuzziness, ink)
+    if w <= 0.0 { return ink }
+    let rgb = edit.apply(table, [1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]])
+    let edited: [f32; 4] = [1.0 - rgb[0], 1.0 - rgb[1], 1.0 - rgb[2], ink[3]]
+    if w >= 1.0 { return edited }
+    let out = ink
+    for p in 0..4 { out[p] = ink[p] + w * (edited[p] - ink[p]) }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_adjust_ink.rs`. An op edits `inks` in place. Each answers 1; a trap answers 0.
+
+@export("drb_ink_tone")
+pub fn export_tone(inks: [[f32; 4]], mut out: [f32]) -> i32 {
+    for i in 0..inks.len() { out[i] = ink_tone(inks[i]) }
+    1
+}
+
+@export("drb_ink_mixer")
+pub fn export_mixer(rows: [[f32; 5]], mut inks: [[f32; 4]]) -> i32 {
+    for i in 0..inks.len() { inks[i] = mixed(rows, inks[i]) }
+    1
+}
+
+@export("drb_ink_mixer_is_identity")
+pub fn export_mixer_is_identity(rows: [[f32; 5]], mut out: bool) -> i32 {
+    out = mixes_nothing(rows)
+    1
+}
+
+@export("drb_ink_selective")
+pub fn export_selective(op: [doctored.adjust_mix.SelectiveColor], mut inks: [[f32; 4]]) -> i32 {
+    for i in 0..inks.len() { inks[i] = selected(op[0], inks[i]) }
+    1
+}
+
+@export("drb_ink_threshold")
+pub fn export_threshold(level: f32, mut inks: [[f32; 4]]) -> i32 {
+    for i in 0..inks.len() { inks[i] = thresholded(level, inks[i]) }
+    1
+}
+
+@export("drb_ink_gradient_map")
+pub fn export_gradient_map(stops: [InkStop], map: [MapSettings], mut inks: [[f32; 4]]) -> i32 {
+    for i in 0..inks.len() { inks[i] = gradient_mapped(stops, map[0], inks[i]) }
+    1
+}
+
+/// Whether no stop shows.
+@export("drb_ink_gradient_map_is_identity")
+pub fn export_gradient_map_is_identity(stops: [InkStop], mut out: bool) -> i32 {
+    out = stops.all { s => s.opacity == 0.0 }
+    1
+}
+
+@export("drb_ink_replace_color")
+pub fn export_replace_color(
+    listed: [[f32; 4]],
+    fuzziness: f32,
+    edit: [doctored.adjust_hue_saturation.HueSaturation],
+    table: [f32],
+    mut inks: [[f32; 4]],
+) -> i32 {
+    for i in 0..inks.len() { inks[i] = replaced(listed, fuzziness, edit[0], table, inks[i]) }
+    1
+}
+
+/// The weight alone, which an edit that moves nothing hides.
+@export("drb_ink_replace_weight")
+pub fn export_replace_weight(listed: [[f32; 4]], fuzziness: f32, ink: [f32], mut out: f32) -> i32 {
+    out = weight(listed, fuzziness, [ink[0], ink[1], ink[2], ink[3]])
+    1
+}

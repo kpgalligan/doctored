@@ -128,19 +128,23 @@
 //! colour a [`PlaneColor::Pattern`]. The band is a window onto the overlay's
 //! plane: `stroke_fill_take.py`'s take1 (PLACE = OVERLAY) matched every
 //! pattern stroke row exactly.
+//!
+//! The inside band's choice and the gradient's coverage are Blood's (`blood/style_fx_stroke.blood`), as the bands are.
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::pattern_tile::PatternSampler;
 use crate::style::{EffectKind, Stroke, StrokeFill, StrokePosition};
-use crate::style_aa_band::has_partial;
+use crate::style_fx_gradient_overlay::Visited;
 use crate::style_fx_pattern_overlay::apply_tile_alpha;
-use crate::style_gradient::{gradient_color, BurstField, GradientSampler};
+use crate::style_gradient::{BurstField, GradientSampler, Stop};
+use crate::style_plane_ops::is_clear;
 use crate::style_render::{
-    inside_stroke_band, slot_color, Contribution, Part, Placement, PlaneColor, RenderContext, Shape,
+    slot_color, Contribution, Part, Placement, PlaneColor, RenderContext, Shape,
 };
-use crate::style_stroke_distance::{inside_corner_band, outside_corner_band};
+use crate::style_stroke_distance::outside_corner_band;
 use crate::style_stroke_fill::{burst_field, stroke_box};
 
 /// Renders `fx` over `shape`: one Below (outside), one Interior (inside) or
@@ -239,25 +243,23 @@ pub(crate) fn render(
 /// (`inside_corner_band`) for Center's inner half, and for Inside when the
 /// shape has a partial pixel; else (Inside on a binary shape)
 /// `inside_stroke_band`, byte for byte as before.
-///
-/// `has_partial` gates the whole plane, so one partial pixel moves the
-/// shape's binary regions to NA1 too. Along a hard axis-aligned edge the two
-/// bands are equal at an integer `n` (every dialog Size; the confirm
-/// runner's selftest checks n = 2, 3, 5, 8, 12): the nearest transparent
-/// pixel is axial, so the chamfer distance is the Euclidean one. On a hard
-/// diagonal or curved edge, and at a fractional `n` (an MCP Size), the two
-/// can differ by the chamfer's off-axis lengths (`style_stroke_distance`'s
-/// module doc); no take measured that.
 fn inner_band(
     position: StrokePosition,
     shape: &Shape,
     n: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    if position == StrokePosition::Center || has_partial(&shape.coverage) {
-        return inside_corner_band(&shape.coverage, shape.w, shape.h, n, job);
-    }
-    inside_stroke_band(&shape.coverage, shape.w, shape.h, n, job)
+    let mut band = vec![0; shape.coverage.len()];
+    blood::finished(blood::fx_stroke_inner_band(
+        position as u32,
+        &shape.coverage,
+        shape.w,
+        shape.h,
+        n,
+        &mut band,
+        blood::host(&job),
+    ))?;
+    Ok(band)
 }
 
 /// One contribution of `band` at `placement` with the stroke's fill, or
@@ -276,7 +278,7 @@ fn contribution(
     job: JobContext<'_>,
 ) -> Result<Option<Contribution>, String> {
     job.check()?;
-    if band.iter().all(|&v| v == 0) {
+    if is_clear(&band) {
         return Ok(None);
     }
     let color = match fx.fill_type {
@@ -333,24 +335,13 @@ fn gradient_fill(
     if let Some(field) = burst {
         sampler = sampler.with_burst(field);
     }
-    for y in 0..shape.h {
-        job.check()?;
-        for x in 0..shape.w {
-            let i = shape.idx(x, y);
-            let cov = band[i];
-            if cov == 0 {
-                continue;
-            }
-            let lx = (i64::from(x) + shape.origin.0) as f32 + 0.5;
-            let ly = (i64::from(y) + shape.origin.1) as f32 + 0.5;
-            let (_, a) = gradient_color(fill, sampler.t(lx, ly));
-            let a = if a.is_finite() {
-                a.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            band[i] = (f32::from(cov) * a).round() as u8;
-        }
-    }
+    blood::finished(blood::fx_stroke_gradient(
+        band,
+        &Visited::new(shape, (0, 0, shape.w, shape.h)),
+        &sampler.numbers(),
+        sampler.field(),
+        &Stop::authored(fill),
+        blood::host(&job),
+    ))?;
     Ok(PlaneColor::Gradient(sampler))
 }

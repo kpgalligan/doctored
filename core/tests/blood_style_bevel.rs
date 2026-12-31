@@ -145,6 +145,58 @@ fn a_smooth_height_and_its_pillow_match() {
     }
 }
 
+/// A coverage or a shading longer than its plane is read as far as the plane goes, and the answer is as long as it was.
+#[test]
+fn a_bevels_plane_of_another_size_matches() {
+    let mut random = Random(3306);
+    for round in 0..300 {
+        let (w, h) = size(&mut random, 30);
+        let longer = (w, h + 1 + random.below(9) as u32);
+        let shape = coverage(&mut random, longer);
+        let d = heights(&mut random, shape.len());
+        let (style, size) = (STYLES[round % 4], px(&mut random, 12.0));
+        let case = format!("{round}: {} for {w} x {h}, {size:?}", shape.len());
+        same_run(
+            &mut random,
+            &case,
+            |control| live::smooth_height(&shape, (w, h), style, size, control).map(plane_bits),
+            |job| smooth::smooth_height_with_job(&shape, w, h, style, size, job).map(plane_bits),
+        );
+        same_run(
+            &mut random,
+            &case,
+            |control| live::soften_shading(&d, (w, h), size, control).map(plane_bits),
+            |job| smooth::soften_shading_with_job(d.clone(), w, h, size, job).map(plane_bits),
+        );
+        let lit = (random.unit() * 9.0, light(&mut random), false);
+        same_run(
+            &mut random,
+            &case,
+            |control| live::smooth_shade(&d, None, (w, h), lit, control).map(plane_bits),
+            |job| {
+                let (gain, light, down) = lit;
+                smooth::smooth_shade_with_job(&d, None, w, h, gain, light, down, job)
+                    .map(plane_bits)
+            },
+        );
+        let (given, n_out) = (
+            d.len().saturating_sub(random.below(12)),
+            random.below(6) as u32,
+        );
+        same_run(
+            &mut random,
+            &case,
+            |control| {
+                live::cut_outside(&d[..given], &shape, (w, h), n_out, control).map(plane_bits)
+            },
+            |job| {
+                let given = d[..given].to_vec();
+                smooth::cut_outside_with_job(given, &shape, w, h, n_out, job).map(plane_bits)
+            },
+        );
+    }
+}
+
 #[test]
 fn a_smooth_shading_softened_and_cut_matches() {
     let mut random = Random(3302);

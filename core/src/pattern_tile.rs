@@ -679,6 +679,11 @@ pub struct InkSampler {
 }
 
 impl InkSampler {
+    /// The placed level, for a Blood kernel that samples it.
+    pub(crate) fn placed(&self) -> Placed {
+        Placed::new(&self.level, self.origin, false)
+    }
+
     /// Straight unit C, M, Y, K and alpha at layer pixel (lx, ly).
     pub fn at(&self, lx: i64, ly: i64) -> [f32; 5] {
         sample(&self.level, self.origin, lx as f64, ly as f64, false)

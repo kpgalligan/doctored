@@ -49,17 +49,42 @@
 //! a per-pixel gradient evaluation every frame), or with no stops (the
 //! parser requires at least two; a direct construction with none has
 //! nothing to draw).
+//!
+//! The coverage is Blood's (`blood/style_fx_gradient_overlay.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, GradientOverlay};
-use crate::style_gradient::{gradient_box, gradient_color, GradientSampler};
+use crate::style_gradient::{gradient_box, GradientSampler, Stop};
+use crate::style_plane_ops::is_clear;
 use crate::style_render::{Contribution, Part, Placement, PlaneColor, RenderContext, Shape};
+
+/// An effect's plane as Blood takes it: its size, the layer pixel its first pixel is, and the part `(x0, y0, x1, y1)` of it
+/// a loop visits, end exclusive.
+#[repr(C)]
+pub(crate) struct Visited {
+    w: u32,
+    h: u32,
+    origin: [i64; 2],
+    rect: [u32; 4],
+}
+
+impl Visited {
+    pub(crate) fn new(shape: &Shape, rect: (u32, u32, u32, u32)) -> [Self; 1] {
+        [Visited {
+            w: shape.w,
+            h: shape.h,
+            origin: shape.origin.into(),
+            rect: rect.into(),
+        }]
+    }
+}
 
 /// Renders `fx` over `shape`: one Interior contribution (kind
 /// GradientOverlay, gradient colour, coverage = shape coverage × stop
 /// opacity, the effect's blend and opacity, no shift, no knock-out). Empty
 /// at opacity 0, over a shape with no coverage, or with no stops. Polls
-/// `job` before the all-zero scan and the allocation and once per ROW of the
+/// `job` before the all-zero scan and the loop and once per ROW of the
 /// per-pixel loop (13A-5b-i).
 pub(crate) fn render(
     fx: &GradientOverlay,
@@ -71,33 +96,21 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     job.check()?;
-    if shape.coverage.iter().all(|&c| c == 0) {
+    if is_clear(&shape.coverage) {
         return Ok(Vec::new());
     }
     let (bx, by, bw, bh) = gradient_box(&fx.gradient, shape, ctx);
     let sampler = GradientSampler::new(&fx.gradient, bx, by, bw, bh);
-    job.check()?;
     let mut coverage = vec![0u8; shape.coverage.len()];
-    let (x0, y0, x1, y1) = shape.layer_rect();
-    for y in y0..y1 {
-        job.check()?;
-        for x in x0..x1 {
-            let i = shape.idx(x, y);
-            let cov = shape.coverage[i];
-            if cov == 0 {
-                continue;
-            }
-            let lx = (i64::from(x) + shape.origin.0) as f32 + 0.5;
-            let ly = (i64::from(y) + shape.origin.1) as f32 + 0.5;
-            let (_, a) = gradient_color(&fx.gradient, sampler.t(lx, ly));
-            let a = if a.is_finite() {
-                a.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            coverage[i] = (f32::from(cov) * a).round() as u8;
-        }
-    }
+    blood::finished(blood::fx_gradient_overlay(
+        &shape.coverage,
+        &Visited::new(shape, shape.layer_rect()),
+        &sampler.numbers(),
+        sampler.field(),
+        &Stop::authored(&fx.gradient),
+        &mut coverage,
+        blood::host(&job),
+    ))?;
     Ok(vec![Contribution {
         kind: EffectKind::GradientOverlay,
         part: Part::Main,

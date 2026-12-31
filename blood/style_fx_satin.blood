@@ -1,0 +1,161 @@
+// The Satin's plane, ported from `core/src/style_fx_satin.rs`, whose module doc has the algorithm, why these numbers and how
+// they were measured. The law's matte is lent, since its memory may fail to be allocated.
+namespace doctored.style_fx_satin
+
+/// The satin's soft matte where the law does not run (size 0), `G1/2.5 ·
+/// Rnone · γ 1` (module doc): the ONE sizing of its blur (`split(size,
+/// 0)`), read through `satin_sigma` and `satin_reach`.
+const MATTE: doctored.style_matte.Matte = doctored.style_matte.Matte {
+    ratio: 0.4f32,
+    range: .None,
+    gamma: 1.0,
+}
+
+/// The two copies combine as `|a - b|` (`abs_xor`, #2), not the soft
+/// XOR (`soft_xor`) it replaced (module doc).
+const SATIN_COMBINE_ABS: bool = true
+
+/// The contour maps each shifted copy before the combine (module doc, #2
+/// part 3's SA2); false is the site it replaced, the combined plane before
+/// `invert`.
+const CONTOUR_PER_COPY: bool = true
+
+/// Whether the box-pair law renders the satin's matte (module doc):
+/// `style_matte.law_applies(size, 0)`, every size above 0.
+pub fn satin_law_applies(size: f32) -> bool { doctored.style_matte.law_applies(size, 0.0) }
+
+/// How far the satin reads or writes from any pixel (`Effect::reach`):
+/// `law_reach(size, 0) + ceil(distance)` under the law, else the Gaussian's
+/// `blur_reach(sigma) + ceil(distance)`. Every addition saturates.
+pub fn satin_reach(size: f32, distance: f32) -> u32 {
+    let shift = doctored.float.max32(distance, 0.0).ceil().to_u32()
+    let matte = if satin_law_applies(size) {
+        doctored.style_matte.law_reach(size, 0.0)
+    } else {
+        doctored.style_plane_ops.blur_reach(satin_sigma(size))
+    }
+    std.u32.saturating_add(matte, shift)
+}
+
+/// The Gaussian sigma the satin runs (the typed scratch plan's
+/// `blur_sigma`): 0 under the law, `MATTE.split(size, 0).sigma` otherwise.
+pub fn satin_sigma(size: f32) -> f32 {
+    if satin_law_applies(size) { 0.0 } else { MATTE.split(size, 0.0).sigma }
+}
+
+/// The matte `p` of the module doc's algorithm as bytes, in `soft`: the law's at
+/// spread 0 (`m`, `satin_law_applies`), else today's `MATTE` blur.
+fn matte(
+    fx: doctored.style_matte.Soft,
+    coverage: [u8],
+    m: [f64],
+    mut soft: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if satin_law_applies(fx.size) {
+        doctored.style_matte.law_bytes(m, mut soft)
+        return
+    }
+    for i in 0..coverage.len() { soft[i] = coverage[i] }
+    let field: Vec<f32> = []
+    MATTE.blur(mut soft, fx.w, fx.h, satin_sigma(fx.size), mut field, job)?
+}
+
+/// Renders the sheen of `coverage`, in `plane`, of the coverage's size: the (with `invert` inverted) combine of the two
+/// offset copies of the
+/// blurred shape, bounded by `coverage` (the Interior rule). `m` is the law's matte
+/// (`style_matte.law_matte`) where the law runs, and is not read elsewhere.
+/// Polls `job` before every primitive, inside the blur and once per ROW of
+/// the combine (13A-5b-i).
+pub fn render(
+    fx: doctored.style_matte.Soft,
+    contour: doctored.style_contour.Contour,
+    invert: bool,
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let n = coverage.len()
+    // `plane` holds the soft matte until both copies are made of it.
+    matte(fx, coverage, m, mut plane, job)?
+    let by = doctored.style_plane_ops.light_offset(fx.angle, fx.distance)
+    job.check()?
+    let a: Vec<u8> = Vec.filled(n, 0)
+    doctored.style_plane_ops.shift_plane(plane, fx.w, fx.h, by, 0, mut a)
+    job.check()?
+    let b: Vec<u8> = Vec.filled(n, 0)
+    let back: [i32; 2] = [saturating_neg(by[0]), saturating_neg(by[1])]
+    doctored.style_plane_ops.shift_plane(plane, fx.w, fx.h, back, 0, mut b)
+    let lut = doctored.style_contour.effect_lut(contour, .None)
+    if CONTOUR_PER_COPY {
+        if lut is .Some(table) {
+            doctored.style_contour.map_plane(mut a, fx.w, table, job)?
+            doctored.style_contour.map_plane(mut b, fx.w, table, job)?
+        }
+    }
+    let row = std.num.max(fx.w.to_u64(), 1)
+    for i in 0..n {
+        if i % row == 0 { job.check()? }
+        plane[i] = if SATIN_COMBINE_ABS { abs_xor(a[i], b[i]) } else { soft_xor(a[i], b[i]) }
+    }
+    if !CONTOUR_PER_COPY {
+        if lut is .Some(table) { doctored.style_contour.map_plane(mut plane, fx.w, table, job)? }
+    }
+    if invert {
+        job.check()?
+        doctored.style_plane_ops.invert_plane(mut plane)
+    }
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut plane, coverage)
+}
+
+/// `light_offset` clamps to the i32 range, and
+/// negating its least would overflow for a directly constructed absurd distance.
+fn saturating_neg(v: i32) -> i32 { if v == std.i32.MIN { std.i32.MAX } else { -v } }
+
+/// `round(255 (a + b - 2ab))` for coverage bytes `a`, `b` — the soft XOR
+/// of the module doc in its exact integer form (the member `abs_xor`
+/// replaced, #2).
+fn soft_xor(a: u8, b: u8) -> u8 {
+    let x = a.to_u32()
+    let y = b.to_u32()
+    (((x + y) * 255 - 2 * x * y + 127) / 255).to_u8()
+}
+
+/// `|a - b|` for coverage bytes `a`, `b` — the shipped combine (module
+/// doc), exact on the bytes.
+fn abs_xor(a: u8, b: u8) -> u8 { if a > b { a - b } else { b - a } }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_fx_satin.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_fx_satin")
+pub fn export_render(
+    fx: [doctored.style_matte.Soft],
+    contour: [doctored.style_contour.Contour],
+    invert: bool,
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        render(fx[0], contour[0], invert, coverage, m, mut plane, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_satin_numbers")
+pub fn export_numbers(size: f32, distance: f32, mut law: bool, mut reach: u32, mut sigma: f32) -> i32 {
+    law = satin_law_applies(size)
+    reach = satin_reach(size, distance)
+    sigma = satin_sigma(size)
+    1
+}

@@ -13,9 +13,9 @@
 //! linear between the stops at the unsmoothed `t`
 //! (`GLOW_RAMP_SMOOTH_OPACITY` false), with `cap(v₀) = min(255, round(k
 //! v₀))` on the Outer Glow — `style_contour`'s Below cap `k`
-//! ([`crate::style_contour::BELOW_CAP_OUTER_GLOW`]), the same bound its colour
+//! (`style_contour::BELOW_CAP_OUTER_GLOW`), the same bound its colour
 //! plane and its noise are held to, read on the plane BEFORE the contour/Range
-//! map ([`GLOW_CAP_BEFORE_CONTOUR`]) as the noise's is — and 255 wherever
+//! map (`GLOW_CAP_BEFORE_CONTOUR`) as the noise's is — and 255 wherever
 //! `v > 0` on the Inner Glow. So the default Foreground to Transparent
 //! glow draws the colour glow's falloff. The COLOUR is read at the smoothed
 //! `t'`: between the bracketing stops `p_i < p_j` the fraction `f` becomes
@@ -66,7 +66,7 @@
 //! # The site
 //!
 //! The ramp reads `t` from the plane after the contour/Range map
-//! ([`GLOW_RAMP_SITE_AFTER_CONTOUR`], take 4's SITE best fit) and runs
+//! (`GLOW_RAMP_SITE_AFTER_CONTOUR`, take 4's SITE best fit) and runs
 //! before the outer glow's knock-out or the inner glow's coverage multiply,
 //! so neither reaches past the shape's own clip.
 //!
@@ -74,71 +74,9 @@
 
 use std::sync::Arc;
 
-use crate::blood;
-use crate::job_control::JobContext;
-use crate::style_gradient::{BurstField, GradientSampler, Stop};
+use crate::style_gradient::{BurstField, GradientSampler};
 use crate::style_model::{GlowFill, GradientFill};
 use crate::style_render::PlaneColor;
-
-/// The SITE: true reads `t` from the plane after the contour/Range map
-/// (module doc), false from the blurred plane before it.
-pub(crate) const GLOW_RAMP_SITE_AFTER_CONTOUR: bool = true;
-
-/// Whether the Outer Glow's cap reads the plane before the contour/Range
-/// map (the post-take hypothesis) rather than after it (module doc).
-pub(crate) const GLOW_CAP_BEFORE_CONTOUR: bool = true;
-
-/// The Outer Glow's Below cap (module doc): its `k`, and the plane it reads
-/// (`None`: the ramped plane itself).
-#[derive(Clone, Copy)]
-pub(crate) struct GlowCap<'a> {
-    pub k: f64,
-    pub plane: Option<&'a [u8]>,
-}
-
-/// The glow's per-pixel `t` field and its coverage, in one pass over a plane
-/// `w` pixels wide whose pixel `(x, y)` is layer pixel `(x + origin.0, y +
-/// origin.1)` (module doc). Returns `round(65535 t')` per pixel, `t'` the
-/// jittered and smoothed parameter the colour is read at (0 where the plane
-/// is 0), and rewrites `plane` to the coverage (module doc, the ramp): the
-/// stop opacity `a` against `cap`'s `min(255, round(k v₀))`, `v₀` the cap's
-/// own plane (`None`: the plane itself), or 255 without a cap. `source` is
-/// the plane `t` is read from when the site is BEFORE the contour (`None`:
-/// the plane itself). `stream` is the effect kind (module doc, Jitter).
-/// Polls `job` once per row.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn ramp_field_with_job(
-    plane: &mut [u8],
-    source: Option<&[u8]>,
-    w: u32,
-    origin: (i64, i64),
-    fill: &GradientFill,
-    jitter: f32,
-    stream: u64,
-    cap: Option<GlowCap<'_>>,
-    job: JobContext<'_>,
-) -> Result<Vec<u16>, String> {
-    let mut field = vec![0; plane.len()];
-    let ((x, y), host) = (origin, blood::host(&job));
-    let k = cap.map_or(0.0, |cap| cap.k);
-    let cap_plane = cap.and_then(|cap| cap.plane).unwrap_or(&[]);
-    blood::finished(blood::glow_ramp_field(
-        plane,
-        source.unwrap_or(&[]),
-        w,
-        x,
-        y,
-        &Stop::authored(fill),
-        jitter,
-        stream,
-        cap.is_some(),
-        k,
-        cap_plane,
-        &mut field,
-        host,
-    ))?;
-    Ok(field)
-}
 
 /// Whether a glow's `gradient` is part of what it stores: its Fill is
 /// Gradient, or the stops are not the default (a Color glow that was once a
@@ -149,7 +87,7 @@ pub(crate) fn glow_carries_stops(fill_type: GlowFill, gradient: &GradientFill) -
 }
 
 /// A gradient glow's colour (module doc): the ONE `GradientSampler` over
-/// `fill` reading `t` (from [`ramp_field_with_job`]) on a `w × h` plane whose
+/// `fill` reading `t` (from Blood's `ramp_field`) on a `w × h` plane whose
 /// pixel (0, 0) is layer pixel `origin`. The box is unused: an attached
 /// field wins whatever the style (`style_gradient`).
 pub(crate) fn ramp_color(

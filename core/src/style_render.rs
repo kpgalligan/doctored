@@ -76,9 +76,8 @@ use crate::style::{Effect, EffectKind, GlobalLight, LayerStyle};
 use crate::style_float::FloatStyle;
 use crate::style_gradient::GradientSampler;
 pub(crate) use crate::style_plane_ops::{
-    blur_plane_with_job, blur_reach, dilate_plane_with_job, downsample_factor,
-    erode_plane_with_job, feather_radius, inside_stroke_band, invert_plane, light_offset,
-    multiply_planes, reduced_sigma, shift_plane, sigma_for_size, spread_split, SUB_PLANE_ALIGN,
+    blur_plane_with_job, blur_reach, downsample_factor, feather_radius, light_offset,
+    reduced_sigma, sigma_for_size, spread_split, SUB_PLANE_ALIGN,
 };
 use crate::{
     style_fx_bevel_emboss, style_fx_color_overlay, style_fx_drop_shadow, style_fx_gradient_overlay,

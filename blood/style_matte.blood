@@ -43,6 +43,26 @@ pub fn law_reach(size: f32, choke: f32) -> u32 {
     std.u32.saturating_add(band, std.u32.saturating_sub(law.width, 1))
 }
 
+/// What an effect whose plane is a soft matte is rendered from: its plane, whose first pixel is layer pixel `origin`,
+/// and its settings. `spread` is a shadow's Choke, `range` a glow's Range, `angle` the resolved light's in degrees and
+/// `stream` the effect's kind; an effect reads those it has.
+@repr(C) @derive(Copy)
+pub struct Soft {
+    pub w: u32
+    pub h: u32
+    pub origin: [i64; 2]
+    pub size: f32
+    pub spread: f32
+    pub range: f32
+    pub noise: f32
+    pub jitter: f32
+    pub angle: f32
+    pub distance: f32
+    /// Unread; it keeps the stream on its alignment.
+    pad: u32
+    pub stream: u64
+}
+
 /// Which contour the law's band is measured from (module doc).
 @derive(Copy, Eq)
 pub enum LawBand {
@@ -65,7 +85,9 @@ pub fn law_band(
     band: LawBand,
     mut grown: [u8],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+) needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled, doctored.style_aa_band.PlaneSize }
+{
     job.check()?
     if band == .AntiAliased && doctored.style_aa_band.has_partial(u) {
         let partial: Vec<u8> = Vec.filled(u.len(), 0)
@@ -117,6 +139,14 @@ pub fn law_matte(
 
 /// The law's one rounding of a unit value to a byte, `floor(255·v + 1/2)`.
 pub fn law_byte(v: f64) -> u8 { std.f64.clamp((255.0 * v + 0.5).floor(), 0.0, 255.0).to_u8() }
+
+/// `law_byte` of each value of `m`, in `out`.
+pub fn law_bytes(m: [f64], mut out: [u8]) { for i in 0..m.len() { out[i] = law_byte(m[i]) } }
+
+/// A glow's Range as the law reads it, `min(1, B / r)`'s `r`: 0.01..=1, and 1 where it is not finite.
+pub fn law_range(range: f32) -> f64 {
+    if range.is_finite() { std.f64.clamp(range.to_f64(), 0.01, 1.0) } else { 1.0 }
+}
 
 /// The map a member applies to its blurred plane (module doc).
 @derive(Copy, Eq)
@@ -249,7 +279,10 @@ pub fn export_law_band(
     try {
         law_band(u, w, h, n, band, mut grown, host)?
         1
-    } catch { doctored.job.Cancelled { .. } => 2 }
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.style_aa_band.PlaneSize { .. } => doctored.style_aa_band.PLANE_SIZE,
+    }
 }
 
 @export("drb_law_matte")
@@ -277,7 +310,7 @@ pub fn export_law_matte(
 /// `law_byte` of each value.
 @export("drb_law_bytes")
 pub fn export_law_bytes(m: [f64], mut out: [u8]) -> i32 {
-    for i in 0..m.len() { out[i] = law_byte(m[i]) }
+    law_bytes(m, mut out)
     1
 }
 

@@ -1,0 +1,19 @@
+namespace doctored.cmyk_adjust_ink
+
+test "the identity rows change no ink" {
+    let rows: [[f32; 5]; 4] = [
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0, 0.0],
+    ]
+    assert mixes_nothing(rows)
+    let ink: [f32; 4] = [0.25, 0.5, 0.75, 1.0]
+    assert mixed(rows, ink) == ink
+}
+
+test "paper reads 1, black ink 0, and a threshold at an ink's own tone is paper" {
+    assert ink_tone([0.0, 0.0, 0.0, 1.0]) == 0.0
+    let ink: [f32; 4] = [0.25, 0.5, 0.75, 0.125]
+    assert thresholded(ink_tone(ink), ink) == [0.0, 0.0, 0.0, 0.0]
+}

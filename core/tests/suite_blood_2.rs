@@ -3,8 +3,32 @@
 #![allow(clippy::duplicate_mod)]
 
 #[allow(dead_code)]
+#[path = "common/adjust_bw8_oracle.rs"]
+mod adjust_bw8_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_color_balance_oracle.rs"]
+mod adjust_color_balance_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_curve_maps_oracle.rs"]
+mod adjust_curve_maps_oracle;
+#[allow(dead_code)]
 #[path = "common/adjust_curves_oracle.rs"]
 mod adjust_curves_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_hue_saturation_oracle.rs"]
+mod adjust_hue_saturation_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_levels_oracle.rs"]
+mod adjust_levels_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_math_oracle.rs"]
+mod adjust_math_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_mix_oracle.rs"]
+mod adjust_mix_oracle;
+#[allow(dead_code)]
+#[path = "common/adjust_replace_color_oracle.rs"]
+mod adjust_replace_color_oracle;
 #[allow(dead_code)]
 #[path = "common/artwork_coverage_oracle.rs"]
 mod artwork_coverage_oracle;
@@ -21,8 +45,29 @@ mod artwork_window_oracle;
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
 #[allow(dead_code)]
+#[path = "common/clip_unit_oracle.rs"]
+mod clip_unit_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_adjust_ink_oracle.rs"]
+mod cmyk_adjust_ink_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_adjust_oracle.rs"]
+mod cmyk_adjust_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_artwork_render_oracle.rs"]
+mod cmyk_artwork_render_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_composite_oracle.rs"]
+mod cmyk_composite_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_style_row_oracle.rs"]
+mod cmyk_style_row_oracle;
+#[allow(dead_code)]
 #[path = "common/doc_select_oracle.rs"]
 mod doc_select_oracle;
+#[allow(dead_code)]
+#[path = "common/effect_inputs.rs"]
+mod effect_inputs;
 #[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
@@ -44,6 +89,9 @@ mod kernel_parity;
 #[allow(dead_code)]
 #[path = "common/landmark_region_oracle.rs"]
 mod landmark_region_oracle;
+#[allow(dead_code)]
+#[path = "common/opacity_byte_oracle.rs"]
+mod opacity_byte_oracle;
 #[allow(dead_code)]
 #[path = "common/outline_envelope_oracle.rs"]
 mod outline_envelope_oracle;
@@ -111,8 +159,44 @@ mod style_bevel_smooth_oracle;
 #[path = "common/style_blend_if_oracle.rs"]
 mod style_blend_if_oracle;
 #[allow(dead_code)]
+#[path = "common/style_composite_landing_oracle.rs"]
+mod style_composite_landing_oracle;
+#[allow(dead_code)]
+#[path = "common/style_composite_oracle.rs"]
+mod style_composite_oracle;
+#[allow(dead_code)]
 #[path = "common/style_contour_oracle.rs"]
 mod style_contour_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_bevel_emboss_oracle.rs"]
+mod style_fx_bevel_emboss_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_color_overlay_oracle.rs"]
+mod style_fx_color_overlay_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_drop_shadow_oracle.rs"]
+mod style_fx_drop_shadow_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_gradient_overlay_oracle.rs"]
+mod style_fx_gradient_overlay_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_inner_glow_oracle.rs"]
+mod style_fx_inner_glow_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_inner_shadow_oracle.rs"]
+mod style_fx_inner_shadow_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_outer_glow_oracle.rs"]
+mod style_fx_outer_glow_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_pattern_overlay_oracle.rs"]
+mod style_fx_pattern_overlay_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_satin_oracle.rs"]
+mod style_fx_satin_oracle;
+#[allow(dead_code)]
+#[path = "common/style_fx_stroke_oracle.rs"]
+mod style_fx_stroke_oracle;
 #[allow(dead_code)]
 #[path = "common/style_glow_gradient_oracle.rs"]
 mod style_glow_gradient_oracle;
@@ -135,6 +219,9 @@ mod style_noise_oracle;
 #[path = "common/style_plane_ops_oracle.rs"]
 mod style_plane_ops_oracle;
 #[allow(dead_code)]
+#[path = "common/style_shape_oracle.rs"]
+mod style_shape_oracle;
+#[allow(dead_code)]
 #[path = "common/style_stroke_distance_oracle.rs"]
 mod style_stroke_distance_oracle;
 #[allow(dead_code)]
@@ -147,6 +234,10 @@ mod style_texture_oracle;
 #[path = "common/vector_mask_combine_oracle.rs"]
 mod vector_mask_combine_oracle;
 
+#[path = "blood_cmyk_ops.rs"]
+mod blood_cmyk_ops;
+#[path = "blood_cmyk_rows.rs"]
+mod blood_cmyk_rows;
 #[path = "blood_coverage.rs"]
 mod blood_coverage;
 #[path = "blood_outlines.rs"]
@@ -157,6 +248,8 @@ mod blood_path_trace;
 mod blood_paths;
 #[path = "blood_style_bevel.rs"]
 mod blood_style_bevel;
+#[path = "blood_style_effects.rs"]
+mod blood_style_effects;
 #[path = "blood_style_gradient.rs"]
 mod blood_style_gradient;
 #[path = "blood_style_planes.rs"]

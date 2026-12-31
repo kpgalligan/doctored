@@ -169,12 +169,19 @@ impl Stop {
         }
     }
 
+    /// Every stop of `fill`, stop `i` with the colour `color_of(i)`.
+    pub(crate) fn colored<const N: usize>(
+        fill: &GradientFill,
+        color_of: impl Fn(usize) -> [f32; N],
+    ) -> Vec<Stop> {
+        (0..fill.stops.len())
+            .map(|i| Stop::of(fill, i, color_of(i)))
+            .collect()
+    }
+
     /// Every stop of `fill`, its colour the authored one.
     pub(crate) fn authored(fill: &GradientFill) -> Vec<Stop> {
-        let color = |i: usize| unit_color(fill.stops[i].color);
-        (0..fill.stops.len())
-            .map(|i| Stop::of(fill, i, color(i)))
-            .collect()
+        Stop::colored(fill, |i| unit_color(fill.stops[i].color))
     }
 }
 
@@ -241,9 +248,14 @@ impl GradientSampler {
         }
     }
 
+    /// The field this sampler reads, as Blood takes it: nothing without one.
+    pub(crate) fn field(&self) -> &[u16] {
+        self.burst.as_deref().map_or(&[], |field| &field.t)
+    }
+
     /// The numbers under the fill as it stands, which a cached plane's re-stamp
     /// replaces whole (`style_reuse::regraded`).
-    fn numbers(&self) -> [Numbers; 1] {
+    pub(crate) fn numbers(&self) -> [Numbers; 1] {
         [Numbers {
             style: self.fill.style as u32,
             reverse: self.fill.reverse.into(),
@@ -315,9 +327,8 @@ impl GradientSampler {
     /// whatever the style; Shape Burst without one reads 0. Dither then adds its
     /// threshold (module doc). Clamped, then `1 - t` when `reverse`.
     pub(crate) fn t(&self, x: f32, y: f32) -> f32 {
-        let field = self.burst.as_deref().map_or(&[][..], |field| &field.t);
         let mut out = 0.0;
-        blood::gradient_t(&self.numbers(), field, x, y, &mut out);
+        blood::gradient_t(&self.numbers(), self.field(), x, y, &mut out);
         out
     }
 

@@ -1,0 +1,145 @@
+// Levels, Curves and Hue/Saturation on CMYK ink, ported from `core/src/cmyk_adjust.rs`, whose module doc has each op's
+// domain and what it was measured by. The ops' JSON stays there. Each op edits a run of straight ink quadruples in [0, 1].
+namespace doctored.cmyk_adjust
+
+/// Hue/Saturation on one straight ink quadruple in [0, 1] (module doc): the
+/// RGB kernel on `1 − C`, `1 − M`, `1 − Y` with K kept, or under Colorize
+/// the naive RGB of the ink through the kernel, separated with full GCR.
+fn hue_saturation_on_ink(
+    kernel: doctored.adjust_hue_saturation.HueSaturation,
+    table: [f32],
+    ink: [f32; 4],
+) -> [f32; 4] {
+    let c = ink[0]
+    let m = ink[1]
+    let y = ink[2]
+    let k = ink[3]
+    if !kernel.colorizes() {
+        let kept = kernel.apply(table, [1.0 - c, 1.0 - m, 1.0 - y])
+        return [1.0 - kept[0], 1.0 - kept[1], 1.0 - kept[2], k]
+    }
+    let paper = 1.0 - k
+    let out = kernel.apply(table, [(1.0 - c) * paper, (1.0 - m) * paper, (1.0 - y) * paper])
+    let k_out = std.f32.clamp(1.0 - doctored.adjust_math.largest(out), 0.0, 1.0)
+    let room = 1.0 - k_out
+    [plate(out[0], k_out, room), plate(out[1], k_out, room), plate(out[2], k_out, room), k_out]
+}
+
+fn plate(v: f32, k_out: f32, room: f32) -> f32 {
+    if room <= 0.0 { 0.0 } else { std.f32.clamp((1.0 - v - k_out) / room, 0.0, 1.0) }
+}
+
+/// Levels on one ink (module doc): `stages` are the composite's, then C, M, Y and K's; an identity stage is skipped.
+fn levels(stages: [doctored.adjust_levels.LevelsStage], ink: [f32; 4]) -> [f32; 4]
+    needs { doctored.libm.Libm }
+{
+    let out = ink
+    for c in 0..4 {
+        let l = 1.0 - ink[c]
+        if !stages[1 + c].is_identity() { l = stages[1 + c].apply(l) }
+        if !stages[0].is_identity() { l = stages[0].apply(l) }
+        out[c] = 1.0 - l
+    }
+    out
+}
+
+/// One plate's ink through its curve and then the composite's (module doc), each absent where it has no points.
+fn curved(own: doctored.adjust_curves.Spline, master: doctored.adjust_curves.Spline, ink: f32) -> f32 {
+    let x = ink.to_f64() * 255.0
+    if own.points.len != 0 { x = own.value(x) }
+    if master.points.len != 0 { x = master.value(x) }
+    (x / 255.0).to_f32()
+}
+
+/// The entries of one drawn map.
+const MAP: u64 = 256
+
+/// The entries of one composed 15-bit table.
+const NODES: u64 = 4097
+
+/// A drawn curve on one ink (module doc): at 8 bits plate `p`'s map, `maps[1 + p]`, then the composite's, `maps[0]`; at 16
+/// its composed table, `stages[p]`.
+fn curve_maps(maps: [u8], stages: [u16], depth_bits: u32, ink: [f32; 4]) -> [f32; 4] {
+    let out = ink
+    for p in 0..4 {
+        out[p] = if depth_bits <= 8 {
+            let index = (std.f32.clamp(ink[p], 0.0, 1.0) * 255.0).round().to_u64()
+            maps[maps[(1 + p) * MAP + index].to_u64()].to_f32() / 255.0
+        } else {
+            doctored.adjust_curves.read_map_table(stages[p * NODES..(p + 1) * NODES], ink[p])
+        }
+    }
+    out
+}
+
+/// A curve through `(0, 0)`, `(255, 255)` and only diagonal points: the
+/// natural spline through collinear points is that line, the identity
+/// (`adjust_curves::CurveLuts::is_identity`'s rule).
+fn straight(points: [[f64; 2]]) -> bool {
+    let n = points.len()
+    if n == 0 { return false }
+    let first = points[0]
+    let last = points[n - 1]
+    first[0] == 0.0
+        && first[1] == 0.0
+        && last[0] == 255.0
+        && last[1] == 255.0
+        && points.all { p => p[0] == p[1] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_adjust.rs`. An op edits `inks` in place. Each answers 1; a trap answers 0.
+
+@export("drb_ink_hue_saturation")
+pub fn export_hue_saturation(
+    op: [doctored.adjust_hue_saturation.HueSaturation],
+    table: [f32],
+    mut inks: [[f32; 4]],
+) -> i32 {
+    for i in 0..inks.len() { inks[i] = hue_saturation_on_ink(op[0], table, inks[i]) }
+    1
+}
+
+@export("drb_ink_levels")
+pub fn export_levels(stages: [doctored.adjust_levels.LevelsStage], mut inks: [[f32; 4]]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for i in 0..inks.len() { inks[i] = levels(stages, inks[i]) }
+    1
+}
+
+/// Plate `p` alone.
+@export("drb_ink_curve")
+pub fn export_curve(
+    p: u64,
+    points: [[f64; 2]],
+    m: [f64],
+    master_points: [[f64; 2]],
+    master_m: [f64],
+    mut inks: [[f32; 4]],
+) -> i32 {
+    let own = doctored.adjust_curves.Spline { points, m }
+    let master = doctored.adjust_curves.Spline { points: master_points, m: master_m }
+    for i in 0..inks.len() { inks[i][p] = curved(own, master, inks[i][p]) }
+    1
+}
+
+@export("drb_ink_curve_maps")
+pub fn export_curve_maps(maps: [u8], stages: [u16], depth_bits: u32, mut inks: [[f32; 4]]) -> i32 {
+    for i in 0..inks.len() { inks[i] = curve_maps(maps, stages, depth_bits, inks[i]) }
+    1
+}
+
+@export("drb_ink_curve_is_straight")
+pub fn export_straight(points: [[f64; 2]], mut out: bool) -> i32 {
+    out = straight(points)
+    1
+}
+
+/// Whether every map is the identity.
+@export("drb_ink_maps_are_identity")
+pub fn export_maps_are_identity(maps: [u8], mut out: bool) -> i32 {
+    out = true
+    for i in 0..maps.len() { if maps[i].to_u64() != i % MAP { out = false } }
+    1
+}

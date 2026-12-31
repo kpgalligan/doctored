@@ -26,12 +26,12 @@
 //!   of its own.
 //! - THE CHOKE 100 % MEMBER `M` (`size · (1 − choke) == 0` and size > 0: an
 //!   `edge` glow at every such size, a `center` glow below
-//!   [`FULL_CHOKE_CENTRE_LIMIT`] = 24; #2's second identify take). The
+//!   `FULL_CHOKE_CENTRE_LIMIT` = 24; #2's second identify take). The
 //!   band is today's, `shape.inverted()` grown by `dilate = size`
 //!   (`dilate_plane_with_job`); `e` is 1 on a pixel fully inside it (byte
 //!   255: it glows full at every Range) and today's Divide `min(1, b / 2r)`
 //!   on every other pixel, unrounded; the edge glow is `e`, the centre glow
-//!   `1 − e` (the mirror), rounded once to a byte ([`full_choke_plane`]). The
+//!   `1 − e` (the mirror), rounded once to a byte (`full_choke_plane`). The
 //!   contour then maps that byte with no Range of its own, as under the law.
 //! - TODAY'S KERNEL (`size · (1 − choke) == 0` otherwise: a `center` glow at
 //!   Choke 100 % from Size 24, or Size 0), byte for byte as before #2
@@ -129,17 +129,16 @@
 //! the coverage becomes the stops' opacity wherever the plane is above 0
 //! (an Interior effect has no Below cap), and the colour is the gradient
 //! read through the per-pixel `t` field. A Color glow runs none of it.
+//!
+//! The plane and a gradient's field are Blood's (`blood/style_fx_inner_glow.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, GlowFill, GlowSource, InnerGlow};
-use crate::style_contour::{effect_lut, map_plane_with_job};
-use crate::style_glow_gradient::{ramp_color, ramp_field_with_job, GLOW_RAMP_SITE_AFTER_CONTOUR};
-use crate::style_matte::{law_applies, law_byte, law_matte_with_job, LawBand};
-use crate::style_noise::{apply_noise_with_job, NOISE_AFTER_CONTOUR};
-use crate::style_render::{
-    blur_plane_with_job, dilate_plane_with_job, erode_plane_with_job, multiply_planes, slot_color,
-    spread_split, Contribution, Placement, RenderContext, Shape,
-};
+use crate::style_glow_gradient::ramp_color;
+use crate::style_gradient::Stop;
+use crate::style_matte::{LawBand, Soft};
+use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Shape};
 
 /// Renders `fx` over `shape`: one Interior contribution whose coverage is
 /// bounded by `shape.coverage` (module doc), or none when there is nothing
@@ -160,83 +159,40 @@ pub(crate) fn render(
     if fx.skipped_by_settings() {
         return Ok(Vec::new());
     }
-    if law_applies(fx.size, fx.choke) {
-        let plane = law_plane(fx, shape, job)?;
-        return finish(fx, shape, plane, None, job);
-    }
-    if full_choke_applies(fx.size, fx.choke, fx.source) {
-        let plane = full_choke_plane(fx, shape, job)?;
-        return finish(fx, shape, plane, None, job);
-    }
-    let (dilate, sigma) = spread_split(fx.size, fx.choke);
-    let mut plane = match fx.source {
-        GlowSource::Edge => {
-            job.check()?;
-            let mut plane = shape.inverted();
-            job.check()?;
-            dilate_plane_with_job(&mut plane, shape.w, shape.h, dilate, job)?;
-            plane
-        }
-        GlowSource::Center => {
-            job.check()?;
-            let mut plane = shape.coverage.clone();
-            job.check()?;
-            erode_plane_with_job(&mut plane, shape.w, shape.h, dilate, job)?;
-            plane
-        }
-    };
-    job.check()?;
-    blur_plane_with_job(&mut plane, shape.w, shape.h, sigma, job)?;
-    finish(fx, shape, plane, Some(fx.range), job)
-}
-
-/// Every regime's tail on the glow's byte plane: the noise and the contour
-/// (with `range`, today's Divide rule, or none under the law and `M`), the
-/// gradient ramp, the coverage multiply and the contribution. Today's kernel
-/// runs it exactly as its body did before the law shipped.
-fn finish(
-    fx: &InnerGlow,
-    shape: &Shape,
-    mut plane: Vec<u8>,
-    range: Option<f32>,
-    job: JobContext<'_>,
-) -> Result<Vec<Contribution>, String> {
     let gradient = fx.fill_type == GlowFill::Gradient;
-    let source = (gradient && !GLOW_RAMP_SITE_AFTER_CONTOUR).then(|| plane.clone());
-    let stream = EffectKind::InnerGlow as u64;
-    let noise = |plane: &mut Vec<u8>| {
-        apply_noise_with_job(plane, shape.w, shape.origin, fx.noise, stream, job)
+    let soft = Soft {
+        range: fx.range,
+        noise: fx.noise,
+        jitter: fx.jitter,
+        ..Soft::of(EffectKind::InnerGlow, shape, fx.size, fx.choke)
     };
-    if !NOISE_AFTER_CONTOUR {
-        noise(&mut plane)?;
-    }
-    if let Some(lut) = effect_lut(&fx.contour, fx.anti_aliased, range) {
+    let m = if crate::style_matte::law_applies(fx.size, fx.choke) {
         job.check()?;
-        map_plane_with_job(&mut plane, shape.w, &lut, None, job)?;
-    }
-    if NOISE_AFTER_CONTOUR {
-        noise(&mut plane)?;
-    }
-    let ramp = if gradient {
-        job.check()?;
-        Some(ramp_field_with_job(
-            &mut plane,
-            source.as_deref(),
-            shape.w,
-            shape.origin,
-            &fx.gradient,
-            fx.jitter,
-            stream,
-            None,
-            job,
-        )?)
+        let band = if aa_applies(true, fx.source) {
+            LawBand::AntiAliased
+        } else {
+            LawBand::Binarized
+        };
+        soft.law_matte(&shape.inverted(), band, job)?
     } else {
-        None
+        Vec::new()
     };
-    job.check()?;
-    multiply_planes(&mut plane, &shape.coverage);
-    job.check()?;
-    if plane.iter().all(|&v| v == 0) {
+    let (mut plane, mut found) = (vec![0; shape.coverage.len()], false);
+    let mut field = vec![0; if gradient { plane.len() } else { 0 }];
+    blood::finished(blood::fx_inner_glow(
+        &[soft],
+        fx.source as u32,
+        &[(&fx.contour).into()],
+        gradient.into(),
+        &Stop::authored(&fx.gradient),
+        &shape.coverage,
+        &m,
+        &mut plane,
+        &mut field,
+        &mut found,
+        blood::host(&job),
+    ))?;
+    if !found {
         return Ok(Vec::new());
     }
     let mut out = Contribution::solid(
@@ -247,8 +203,8 @@ fn finish(
         fx.opacity,
         Placement::Interior,
     );
-    if let Some(t) = ramp {
-        out.color = ramp_color(&fx.gradient, shape.origin, shape.w, shape.h, t);
+    if gradient {
+        out.color = ramp_color(&fx.gradient, shape.origin, shape.w, shape.h, field);
     }
     Ok(vec![out])
 }
@@ -262,90 +218,21 @@ fn aa_applies(law: bool, source: GlowSource) -> bool {
     law && matches!(source, GlowSource::Edge | GlowSource::Center)
 }
 
-/// The law's byte plane before the contour (module doc): the band (from the
-/// anti-aliased contour where the shape has a partial pixel), the box pair,
-/// the Range, one rounding.
-fn law_plane(fx: &InnerGlow, shape: &Shape, job: JobContext<'_>) -> Result<Vec<u8>, String> {
-    job.check()?;
-    let inverted = shape.inverted();
-    let band = if aa_applies(true, fx.source) {
-        LawBand::AntiAliased
-    } else {
-        LawBand::Binarized
-    };
-    let b = law_matte_with_job(&inverted, shape.w, shape.h, fx.size, fx.choke, band, job)?;
-    drop(inverted);
-    let r = if fx.range.is_finite() {
-        f64::from(fx.range).clamp(0.01, 1.0)
-    } else {
-        1.0
-    };
-    let center = fx.source == GlowSource::Center;
-    job.check()?;
-    Ok(b.iter()
-        .map(|&v| {
-            let e = (v / r).min(1.0);
-            law_byte(if center { 1.0 - e } else { e })
-        })
-        .collect())
-}
-
-/// The size from which a `center` glow at Choke 100 % keeps today's kernel
-/// (module doc): the regime the inner-glow law batch named before scoring
-/// ("Choke 100 at Size 1, 8 or 32, or Size >= 24"), the runner's
-/// `CENTRE_LIMIT`.
-pub(crate) const FULL_CHOKE_CENTRE_LIMIT: f32 = 24.0;
-
 /// Whether the Choke 100 % member `M` runs (module doc): the law does not
-/// ([`law_applies`] false, so Size·(1 − Choke) is 0), the size sanitized as
+/// (`law_applies` false, so Size·(1 − Choke) is 0), the size sanitized as
 /// `spread_split` sanitizes it is above 0, and, for a `center` glow, below
-/// [`FULL_CHOKE_CENTRE_LIMIT`] (the controller's split of the centre STOP).
+/// `FULL_CHOKE_CENTRE_LIMIT` (the controller's split of the centre STOP).
 pub(crate) fn full_choke_applies(size: f32, choke: f32, source: GlowSource) -> bool {
-    let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
-    !law_applies(size, choke)
-        && size > 0.0
-        && (source == GlowSource::Edge || size < FULL_CHOKE_CENTRE_LIMIT)
+    let mut out = false;
+    blood::full_choke_applies(size, choke, source as u32, &mut out);
+    out
 }
 
 /// How far `M` reads or writes from any pixel (`style_effects::reach`):
 /// today's band of `size` px plus one for its anti-aliased edge, today's
 /// `ceil(dilate) + 1` at Choke 100 %.
 pub(crate) fn full_choke_reach(size: f32) -> u32 {
-    let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
-    (size.ceil() as u32).saturating_add(1)
-}
-
-/// `M`'s byte plane before the contour (module doc): today's band grown by
-/// `size` px, then `e` = 1 where the band is full and today's Divide `min(1,
-/// b / 2r)` elsewhere, unrounded; `g = e` for an `edge` glow and `1 − e` for
-/// a `center` glow (the mirror), rounded once. A non-finite Range reads as
-/// none, today's identity, which the Divide gives at 1/2. Both are
-/// duplicates applied per pixel here rather than through a LUT: the master
-/// copies are `style_contour`'s `range_input` (`RangeRule::Divide`) and
-/// `sanitized_range`.
-fn full_choke_plane(fx: &InnerGlow, shape: &Shape, job: JobContext<'_>) -> Result<Vec<u8>, String> {
-    let (dilate, _) = spread_split(fx.size, fx.choke);
-    job.check()?;
-    let mut band = shape.inverted();
-    job.check()?;
-    dilate_plane_with_job(&mut band, shape.w, shape.h, dilate, job)?;
-    let r = if fx.range.is_finite() {
-        f64::from(fx.range).clamp(0.01, 1.0)
-    } else {
-        0.5
-    };
-    let center = fx.source == GlowSource::Center;
-    job.check()?;
-    Ok(band
-        .iter()
-        .map(|&v| {
-            let e = if v == 255 {
-                1.0
-            } else {
-                (f64::from(v) / 255.0 / (2.0 * r)).min(1.0)
-            };
-            let g = if center { 1.0 - e } else { e };
-            (255.0 * g + 0.5).floor().clamp(0.0, 255.0) as u8
-        })
-        .collect())
+    let mut out = 0;
+    blood::full_choke_reach(size, &mut out);
+    out
 }

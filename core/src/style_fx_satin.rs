@@ -1,5 +1,5 @@
 //! Satin (Layer Style > Satin): the sheen of folded fabric. Two
-//! copies of the shape's soft matte (the box-pair law, [`satin_law_applies`])
+//! copies of the shape's soft matte (the box-pair law, `satin_law_applies`)
 //! are pushed apart along `angle` by `distance` — one copy each way — mapped
 //! through the contour each, and combined by their difference `|C(a) −
 //! C(b)|`, which is what one covers and the other does not; `invert` takes
@@ -16,7 +16,7 @@
 //! `MATTE.blur_with_job` at sigma 0, the coverage itself;
 //! `(dx, dy) = light_offset(angle, distance)`;
 //! `a = shift_plane(p, dx, dy, 0)`, `b = shift_plane(p, -dx, -dy, 0)`;
-//! the contour maps `a` and `b` each ([`CONTOUR_PER_COPY`]; Linear skips
+//! the contour maps `a` and `b` each (`CONTOUR_PER_COPY`; Linear skips
 //! it); per pixel `s = |a - b|` (`SATIN_COMBINE_ABS`; the soft XOR `a + b -
 //! 2ab` with `a`, `b` in 0..1 is the member it replaced); `invert` → `1 -
 //! s`; then `s * coverage`. Every plane primitive is shared — the ONE law,
@@ -63,7 +63,7 @@
 //!   size 20 at 135° without invert 31.05 / 1.470 -> 3.23 / 0.163; size 10
 //!   at 90° 30.83 / 1.301 -> 2.80 / 0.118). The module's SHIP rows are
 //!   recorded in the runner's RECORDED section. The Gaussian matte that
-//!   fit used is the law's since part 3 (above); [`MATTE`] keeps size 0.
+//!   fit used is the law's since part 3 (above); `MATTE` keeps size 0.
 //! - **Integer form.** With `a`, `b` in 0..=255, `|a - b|` is exact on the
 //!   bytes. The soft XOR is `((a + b) * 255 - 2ab + 127) / 255`, one
 //!   rounding: the numerator is never negative
@@ -88,7 +88,7 @@
 //!
 //! - **Contour** (`style_contour`; the site since #2 part 3): each
 //!   shifted copy is mapped in place, every pixel, before the combine
-//!   ([`CONTOUR_PER_COPY`]); the combined plane before `invert` is the site
+//!   (`CONTOUR_PER_COPY`); the combined plane before `invert` is the site
 //!   it replaced (contour-557's best fit, which missed). Linear skips the
 //!   pass, so a Linear satin's only change is the law's matte.
 //! - **Locality.** The law reads `law_reach(size, 0)` px (`w`: the band
@@ -97,83 +97,34 @@
 //!   once per row (13A-5b-i). The law's f64 planes fit inside the scratch
 //!   plan every styled render charges ([`satin_sigma`] reports 0 under the
 //!   law, the shadows' precedent in `style_matte`).
+//!
+//! The plane and its numbers are Blood's (`blood/style_fx_satin.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, Satin};
-use crate::style_contour::{effect_lut, map_plane_with_job};
-use crate::style_matte::{
-    law_applies, law_bytes, law_matte_with_job, law_reach, LawBand, Matte, MatteRange,
-};
-use crate::style_render::{
-    blur_reach, invert_plane, light_offset, multiply_planes, shift_plane, slot_color, Contribution,
-    Placement, RenderContext, Shape,
-};
+use crate::style_matte::{LawBand, Soft};
+use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Shape};
 
-/// The satin's soft matte where the law does not run (size 0), `G1/2.5 ·
-/// Rnone · γ 1` (module doc): the ONE sizing of its blur (`split(size,
-/// 0)`), read through [`satin_sigma`] and [`satin_reach`].
-pub(crate) const MATTE: Matte = Matte {
-    ratio: 0.4,
-    range: MatteRange::None,
-    gamma: 1.0,
-};
-
-/// The two copies combine as `|a - b|` ([`abs_xor`], #2), not the soft
-/// XOR ([`soft_xor`]) it replaced (module doc).
-const SATIN_COMBINE_ABS: bool = true;
-
-/// The contour maps each shifted copy before the combine (module doc, #2
-/// part 3's SA2); false is the site it replaced, the combined plane before
-/// `invert`.
-const CONTOUR_PER_COPY: bool = true;
-
-/// Whether the box-pair law renders the satin's matte (module doc):
-/// `style_matte::law_applies(size, 0)`, every size above 0.
-pub(crate) fn satin_law_applies(size: f32) -> bool {
-    law_applies(size, 0.0)
+/// Whether the box-pair law renders the satin's matte (module doc), how far the satin reads or writes from any pixel, and
+/// the Gaussian sigma it runs.
+fn numbers(size: f32, distance: f32) -> (bool, u32, f32) {
+    let (mut law, mut reach, mut sigma) = (false, 0, 0.0);
+    blood::satin_numbers(size, distance, &mut law, &mut reach, &mut sigma);
+    (law, reach, sigma)
 }
 
 /// How far the satin reads or writes from any pixel (`Effect::reach`):
 /// `law_reach(size, 0) + ceil(distance)` under the law, else the Gaussian's
 /// `blur_reach(sigma) + ceil(distance)`. Every addition saturates.
 pub(crate) fn satin_reach(size: f32, distance: f32) -> u32 {
-    let shift = distance.max(0.0).ceil() as u32;
-    let matte = if satin_law_applies(size) {
-        law_reach(size, 0.0)
-    } else {
-        blur_reach(satin_sigma(size))
-    };
-    matte.saturating_add(shift)
+    numbers(size, distance).1
 }
 
 /// The Gaussian sigma the satin runs (the typed scratch plan's
 /// `blur_sigma`): 0 under the law, `MATTE.split(size, 0).1` otherwise.
 pub(crate) fn satin_sigma(size: f32) -> f32 {
-    if satin_law_applies(size) {
-        0.0
-    } else {
-        MATTE.split(size, 0.0).1
-    }
-}
-
-/// The matte `p` of the module doc's algorithm as bytes: the law's at
-/// spread 0 ([`satin_law_applies`]), else today's `MATTE` blur.
-fn matte_with_job(
-    coverage: &[u8],
-    w: u32,
-    h: u32,
-    size: f32,
-    job: JobContext<'_>,
-) -> Result<Vec<u8>, String> {
-    if satin_law_applies(size) {
-        let m = law_matte_with_job(coverage, w, h, size, 0.0, LawBand::AntiAliased, job)?;
-        job.check()?;
-        return Ok(law_bytes(&m));
-    }
-    let mut soft = coverage.to_vec();
-    job.check()?;
-    MATTE.blur_with_job(&mut soft, w, h, satin_sigma(size), job)?;
-    Ok(soft)
+    numbers(size, 0.0).2
 }
 
 /// Renders `fx` over `shape`: one Interior contribution whose coverage is
@@ -192,50 +143,22 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     job.check()?;
-    let soft = matte_with_job(&shape.coverage, shape.w, shape.h, fx.size, job)?;
-    let (dx, dy) = light_offset(fx.angle, fx.distance);
-    job.check()?;
-    let mut a = shift_plane(&soft, shape.w, shape.h, dx, dy, 0);
-    job.check()?;
-    // `saturating_neg`: `light_offset` clamps to the i32 range, and
-    // `-i32::MIN` would overflow for a directly constructed absurd distance.
-    let mut b = shift_plane(
-        &soft,
-        shape.w,
-        shape.h,
-        dx.saturating_neg(),
-        dy.saturating_neg(),
-        0,
-    );
-    drop(soft);
-    let lut = effect_lut(&fx.contour, fx.anti_aliased, None);
-    if let (Some(lut), true) = (&lut, CONTOUR_PER_COPY) {
-        map_plane_with_job(&mut a, shape.w, lut, None, job)?;
-        map_plane_with_job(&mut b, shape.w, lut, None, job)?;
-    }
-    // Row by row (`chunks`, so a ragged tail is still visited): the same
-    // pairs in the same order as one whole-plane zip.
-    let row = (shape.w as usize).max(1);
-    let mut plane: Vec<u8> = Vec::with_capacity(a.len().min(b.len()));
-    for (ra, rb) in a.chunks(row).zip(b.chunks(row)) {
-        job.check()?;
-        plane.extend(ra.iter().zip(rb).map(|(&a, &b)| {
-            if SATIN_COMBINE_ABS {
-                abs_xor(a, b)
-            } else {
-                soft_xor(a, b)
-            }
-        }));
-    }
-    if let (Some(lut), false) = (&lut, CONTOUR_PER_COPY) {
-        map_plane_with_job(&mut plane, shape.w, lut, None, job)?;
-    }
-    if fx.invert {
-        job.check()?;
-        invert_plane(&mut plane);
-    }
-    job.check()?;
-    multiply_planes(&mut plane, &shape.coverage);
+    let soft = Soft {
+        angle: fx.angle,
+        distance: fx.distance,
+        ..Soft::of(EffectKind::Satin, shape, fx.size, 0.0)
+    };
+    let m = soft.law_matte(&shape.coverage, LawBand::AntiAliased, job)?;
+    let mut plane = vec![0; shape.coverage.len()];
+    blood::finished(blood::fx_satin(
+        &[soft],
+        &[(&fx.contour).into()],
+        fx.invert,
+        &shape.coverage,
+        &m,
+        &mut plane,
+        blood::host(&job),
+    ))?;
     Ok(vec![Contribution::solid(
         EffectKind::Satin,
         plane,
@@ -244,18 +167,4 @@ pub(crate) fn render(
         fx.opacity,
         Placement::Interior,
     )])
-}
-
-/// `round(255 (a + b - 2ab))` for coverage bytes `a`, `b` — the soft XOR
-/// of the module doc in its exact integer form (the member `abs_xor`
-/// replaced, #2).
-fn soft_xor(a: u8, b: u8) -> u8 {
-    let (a, b) = (u32::from(a), u32::from(b));
-    (((a + b) * 255 - 2 * a * b + 127) / 255) as u8
-}
-
-/// `|a - b|` for coverage bytes `a`, `b` — the shipped combine (module
-/// doc), exact on the bytes.
-fn abs_xor(a: u8, b: u8) -> u8 {
-    a.abs_diff(b)
 }

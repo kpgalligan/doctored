@@ -1,0 +1,74 @@
+// The Gradient Overlay's coverage, ported from `core/src/style_fx_gradient_overlay.rs`, whose module doc has the box and the
+// sampling. The colour is sampled where the overlay is composited.
+namespace doctored.style_fx_gradient_overlay
+
+/// An effect's plane: its size, the layer pixel its first pixel is, and the part `[x0, y0, x1, y1)` of it a loop visits.
+@repr(C) @derive(Copy)
+pub struct Visited {
+    pub w: u32
+    pub h: u32
+    pub origin: [i64; 2]
+    pub rect: [u32; 4]
+}
+
+/// `cov` times the opacity of `stops` where `sampler` (its field `field`) puts layer pixel `(lx, ly)`, sampled at its
+/// centre.
+@overflow(wrap)
+pub fn at_stop_opacity(
+    cov: u8,
+    sampler: doctored.style_gradient.Sampler,
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    lx: i64,
+    ly: i64,
+) -> u8 needs { doctored.libm.Libm } {
+    let t = sampler.t(field, lx.to_f32() + 0.5, ly.to_f32() + 0.5)
+    let opacity = doctored.style_gradient.gradient_color(stops, t).opacity
+    let a: f32 = if opacity.is_finite() { std.f32.clamp(opacity, 0.0, 1.0) } else { 0.0 }
+    (cov.to_f32() * a).round().to_u8()
+}
+
+/// The overlay's coverage over `coverage`, in `out` (zeros at the start): the shape's times the stops' opacity, inside
+/// `on.rect`. Polls `job` before the allocation and once per ROW (13A-5b-i).
+@overflow(wrap)
+pub fn render(
+    coverage: [u8],
+    on: Visited,
+    sampler: doctored.style_gradient.Sampler,
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    mut out: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    job.check()?
+    let across = on.w.to_u64()
+    for y in on.rect[1]..on.rect[3] {
+        job.check()?
+        for x in on.rect[0]..on.rect[2] {
+            let i = y.to_u64() * across + x.to_u64()
+            let cov = coverage[i]
+            if cov == 0 { continue }
+            let lx = x.to_i64() + on.origin[0]
+            let ly = y.to_i64() + on.origin[1]
+            out[i] = at_stop_opacity(cov, sampler, field, stops, lx, ly)
+        }
+    }
+}
+
+/// For `core/src/style_fx_gradient_overlay.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_fx_gradient_overlay")
+pub fn export_render(
+    coverage: [u8],
+    on: [Visited],
+    sampler: [doctored.style_gradient.Sampler],
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    mut out: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        render(coverage, on[0], sampler[0], field, stops, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

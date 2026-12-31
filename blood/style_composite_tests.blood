@@ -1,0 +1,23 @@
+namespace doctored.style_composite
+
+fn on() -> ShapePlane { ShapePlane { w: 2, h: 1, origin: [0, 0] } }
+
+fn landing(kind: u32, below: u32, knocked_out: u32) -> Landing {
+    Landing { kind, below, shift: [1, 0], knocked_out }
+}
+
+test "a knocked-out contribution is gone where the shape is full, and whole past its plane" {
+    let shape: [u8; 2] = [0, 255]
+    let plane: [u8; 2] = [255, 255]
+    // A knocked-out Color Overlay: no kind of its own to land under the layer.
+    let c = landing(5, 1, 1)
+    assert contribution_alpha(on(), shape, c, plane, 0, 0, 0.5, 1.0) == 0.0
+    assert contribution_alpha(on(), shape, c, plane, 1, 0, 0.5, 1.0) == 0.5
+}
+
+test "a band without an outer half takes the shape's own alpha" {
+    let shape: [u8; 2] = [51, 255]
+    let none: Vec<u8> = []
+    assert band_ink_alpha(on(), shape, landing(2, 1, 0), none, 0, 0, 1.0, 1.0) == 51.0 / 255.0
+    assert band_ink_alpha(on(), shape, landing(2, 1, 0), none, 1, 0, 0.5, 1.0) == 0.5
+}

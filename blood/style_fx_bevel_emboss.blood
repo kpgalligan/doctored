@@ -1,0 +1,536 @@
+// Bevel & Emboss's shading and its lit and unlit planes, ported from `core/src/style_fx_bevel_emboss.rs`, whose module doc
+// has the laws, the height, the shading, the contours, the texture and how they were measured. The order of the laws'
+// stages is that module's: a box pair's memory, which may fail to be allocated, is lent between two of them.
+namespace doctored.style_fx_bevel_emboss
+
+/// Pixels of bevel per pixel of derivative stencil (module doc): the
+/// stencil half-width is `round(size / STENCIL_DIVISOR)`, at least 1.
+const STENCIL_DIVISOR: f32 = 8.0
+
+/// Whether the texture is masked by the bevel's height / 255 instead of the
+/// shape's coverage / 255 (`style_texture`'s module doc: take 3's MASK, the smaller miss).
+const TEXTURE_MASK_HEIGHT: bool = true
+
+/// The bevel contour's SITE for the bevels that keep today's kernel (the
+/// Chisels outside the Chisel law; a Smooth bevel's measured law maps its
+/// unit height before the shading and softens the shading instead,
+/// `style_bevel_smooth`, and the Chisel law maps its softened height,
+/// `style_bevel_chisel`, #2):
+/// true maps the height before `soften`. The two
+/// sites scored the same to the code in the take, so the site that keeps
+/// the render independent of the pad wins: AFTER. Mapped before, a contour
+/// with `C(0) > 0` lifts the zero ground to a plateau reaching the plane
+/// border, and the soften blur's zero-padded right and bottom edges
+/// (Soften > 6, a downsampled blur) dip it there into a line the Below
+/// halves draw.
+pub const BEVEL_BEFORE_SOFTEN: bool = false
+
+/// The central-difference stencil half-width for a bevel of `size` px
+/// (module doc): `round(size / 8)` clamped to 1..=64. Shared with
+/// `reach`, which pads the plane by it.
+fn stencil_half_width(size: f32) -> u32 {
+    if size.is_finite() {
+        std.f32.clamp((size / STENCIL_DIVISOR).round(), 1.0, 64.0).to_u32()
+    } else {
+        1
+    }
+}
+
+/// How far, in px, the height field of a bevel moves when the coverage changes
+/// (module doc's Technique): Smooth's blur reach, a Chisel's distance clamp
+/// `ceil(size) + 1` (0 for a non-finite size), plus Chisel Soft's blur
+/// reach. `reach` adds the soften blur and the stencil.
+@overflow(wrap)
+fn height_reach(technique: doctored.style_model.BevelTechnique, size: f32) -> u32 {
+    let clamp: u32 = if size.is_finite() {
+        doctored.float.max32(size, 0.0).ceil().to_u32() + 1
+    } else {
+        0
+    }
+    match technique {
+        // `applies` routes every Smooth bevel through the law, whose reach
+        // is `smooth_reach`: no Smooth height is built here.
+        .Smooth => 0,
+        .ChiselHard => clamp,
+        .ChiselSoft => clamp + doctored.style_plane_ops.blur_reach(chisel_soft_sigma(size)),
+    }
+}
+
+/// Chisel Soft's blur of its height.
+fn chisel_soft_sigma(size: f32) -> f32 {
+    doctored.style_plane_ops.sigma_for_size(size * doctored.style_bevel_chisel.CHISEL_SOFT_RATIO)
+}
+
+/// A bevel's reach in px for `Effect::reach` (module doc): the law's
+/// `smooth_reach` for a Smooth bevel (its style picks the width), the Chisel
+/// law's `chisel_law_reach` for its arms; otherwise the height field's own
+/// reach (`height_reach`: a Chisel's distance clamp,
+/// plus Chisel Soft's blur), plus the soften blur and the central
+/// difference's stencil half-width, which reads that many neighbours
+/// further out.
+@overflow(wrap)
+pub fn reach(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+    size: f32,
+    soften: f32,
+) -> u32 {
+    if doctored.style_bevel_smooth.applies(style, technique) {
+        doctored.style_bevel_smooth.smooth_reach(style, size, soften)
+    } else if doctored.style_bevel_chisel.chisel_law_applies(style, technique) {
+        doctored.style_bevel_chisel.chisel_law_reach(style, technique, size, soften)
+    } else {
+        let softened = doctored.style_plane_ops.blur_reach(doctored.style_plane_ops.sigma_for_size(soften))
+        height_reach(technique, size) + softened + stencil_half_width(size)
+    }
+}
+
+/// A bevel's plane, whose first pixel is layer pixel `origin`, and its settings; a style and a technique by their
+/// places, `angle` and `altitude` the resolved light's in degrees, `down` 1 for that direction and `contoured` 1 where
+/// the Contour sub-panel is on.
+@repr(C)
+pub struct Bevel {
+    w: u32
+    h: u32
+    origin: [i64; 2]
+    style: u32
+    technique: u32
+    depth: f32
+    size: f32
+    soften: f32
+    angle: f32
+    altitude: f32
+    down: u32
+    contoured: u32
+    contour_range: f32
+    texture_depth: f32
+    texture_invert: u32
+}
+
+fn Bevel.style_read(fx: Bevel) -> doctored.style_model.BevelStyle {
+    doctored.style_model.BevelStyle.from_code(fx.style)
+}
+
+fn Bevel.technique_read(fx: Bevel) -> doctored.style_model.BevelTechnique {
+    doctored.style_model.BevelTechnique.from_code(fx.technique)
+}
+
+/// The table of the Contour sub-panel, `None` where it is off or changes nothing.
+fn Bevel.contour_table(fx: Bevel, contour: doctored.style_contour.Contour) -> Option<[u8; 256]> {
+    if fx.contoured == 0 { return .None }
+    doctored.style_contour.bevel_contour_lut(contour, fx.contour_range)
+}
+
+/// The light `[lx, ly, lz]` of the module doc's Shading, from
+/// the resolved angle and altitude (y-down).
+fn Bevel.light_vector(fx: Bevel) -> [f32; 3] needs { doctored.libm.Libm } {
+    let angle = doctored.libm.Libm.sin_cosf(fx.angle * (std.f32.PI / 180.0f32))
+    let altitude = doctored.libm.Libm.sin_cosf(fx.altitude * (std.f32.PI / 180.0f32))
+    [altitude.cos * angle.cos, -altitude.cos * angle.sin, altitude.sin]
+}
+
+/// The unit height `plane` mapped in place through the Contour sub-panel, where it is on; polls `job` before it and once
+/// per row.
+pub fn map_height(
+    fx: Bevel,
+    contour: doctored.style_contour.Contour,
+    mut plane: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if fx.contour_table(contour) is .Some(lut) {
+        job.check()?
+        doctored.style_contour.map_unit_plane(mut plane, fx.w, lut, job)?
+    }
+}
+
+/// A texture's mask, `round(255 · c(H))` of the height `source`, in `mask`; polls `job` once per row.
+pub fn height_mask(fx: Bevel, source: [f32], mut mask: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let row = fx.w.to_u64()
+    for i in 0..source.len() {
+        if i % row == 0 { job.check()? }
+        mask[i] = coverage_byte(source[i])
+    }
+}
+
+/// The laws' signed shading of the contoured `height`, in `out` (module doc): with `texels`, a texture's level `level`
+/// masked by `mask`; at `SMOOTH_GAIN · depth · W` with `W = law_width(style, size)`, or at `facet_gain` for the Chisel
+/// law. Polls `job` once per row of each loop.
+pub fn law_shade(
+    fx: Bevel,
+    height: [f32],
+    mask: [u8],
+    level: [doctored.pattern_tile.Placed],
+    texels: [f32],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let t: Vec<f32> = []
+    if !level.is_empty() {
+        t = Vec.filled(height.len(), 0.0)
+        texture_plane(fx, mask, level[0], texels, mut t, job)?
+    }
+    let style = fx.style_read()
+    let technique = fx.technique_read()
+    let gain = if doctored.style_bevel_chisel.chisel_law_applies(style, technique) {
+        doctored.style_bevel_chisel.facet_gain(style, technique, fx.size, fx.depth)
+    } else {
+        let width = doctored.style_bevel_smooth.law_width(style, fx.size)
+        doctored.style_bevel_smooth.SMOOTH_GAIN * fx.depth * width.to_f32()
+    }
+    doctored.style_bevel_smooth.smooth_shade(
+        height,
+        textured(t, fx),
+        [fx.w, fx.h],
+        gain,
+        fx.light_vector(),
+        fx.down == 1,
+        mut out,
+        job,
+    )?
+}
+
+/// The texture whose heights are `t`, or none where there are none.
+fn textured(t: [f32], fx: Bevel) -> Option<doctored.style_bevel_smooth.Texture> {
+    if t.is_empty() { return .None }
+    .Some(doctored.style_bevel_smooth.Texture { t, gain: fx.texture_gain() })
+}
+
+fn Bevel.texture_gain(fx: Bevel) -> f32 {
+    doctored.style_texture.texture_gain(fx.texture_depth, fx.texture_invert == 1, fx.depth, fx.size)
+}
+
+/// The Chisel law's `m_s`, in `m` (module doc's Chisel law): THE distance transform,
+/// the facet height `m`, and for Chisel Soft THE blur at
+/// `sigma_for_size(size · CHISEL_SOFT_RATIO)`. Polls `job` inside each.
+pub fn chisel_law_height(fx: Bevel, coverage: [u8], mut m: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled }
+{
+    job.check()?
+    facet(fx, coverage, mut m, job)?
+    if fx.technique_read() == .ChiselSoft {
+        job.check()?
+        doctored.plane_blur.floats(mut m, fx.w, fx.h, chisel_soft_sigma(fx.size), job)?
+    }
+}
+
+/// The facet height of `coverage`, in `m`; the distances go with this call.
+fn facet(fx: Bevel, coverage: [u8], mut m: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let signed: Vec<f32> = Vec.filled(coverage.len(), 0.0)
+    doctored.doc_select.mask_distance(coverage, fx.w.to_u64(), fx.h.to_u64(), mut signed, job)?
+    doctored.style_bevel_chisel.facet_height(signed, fx.w, fx.style_read(), fx.size, mut m, job)?
+}
+
+/// The signed shading of a bevel no law renders, in `out` (module doc): its height field, the texture where there is a
+/// `level`, and `shade`. `out` holds the distances until the height is made of them.
+pub fn height_shade(
+    fx: Bevel,
+    contour: doctored.style_contour.Contour,
+    coverage: [u8],
+    level: [doctored.pattern_tile.Placed],
+    texels: [f32],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let height: Vec<u8> = Vec.filled(coverage.len(), 0)
+    height_field(fx, contour, coverage, mut out, mut height, job)?
+    let t: Vec<f32> = []
+    if !level.is_empty() {
+        t = Vec.filled(coverage.len(), 0.0)
+        texture_plane(fx, if TEXTURE_MASK_HEIGHT { height.view_of() } else { coverage }, level[0], texels, mut t, job)?
+    }
+    shade(fx, height, t, mut out, job)?
+}
+
+/// The unit-scaled height field of the module doc as a u8 plane, in `height` (zeros at the start): the
+/// technique's height shaped per style, then the shared tail (contour,
+/// soften). Polls `job` before every primitive and inside every blur and
+/// distance transform.
+fn height_field(
+    fx: Bevel,
+    contour: doctored.style_contour.Contour,
+    coverage: [u8],
+    mut signed: [f32],
+    mut height: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    match fx.technique_read() {
+        // `applies` routes every Smooth bevel through the law, so this arm never runs: a flat 0 plane.
+        .Smooth => {},
+        .ChiselHard => chisel_height(fx, coverage, mut signed, mut height, job)?,
+        .ChiselSoft => {
+            chisel_height(fx, coverage, mut signed, mut height, job)?
+            job.check()?
+            doctored.plane_blur.bytes(mut height, fx.w, fx.h, chisel_soft_sigma(fx.size), job)?
+        }
+    }
+    let table = fx.contour_table(contour)
+    if BEVEL_BEFORE_SOFTEN {
+        if table is .Some(lut) { doctored.style_contour.map_plane(mut height, fx.w, lut, job)? }
+    }
+    job.check()?
+    let sigma = doctored.style_plane_ops.sigma_for_size(fx.soften)
+    doctored.plane_blur.bytes(mut height, fx.w, fx.h, sigma, job)?
+    if !BEVEL_BEFORE_SOFTEN {
+        if table is .Some(lut) { doctored.style_contour.map_plane(mut height, fx.w, lut, job)? }
+    }
+}
+
+/// Chisel Hard's height (module doc's Technique) as a u8 plane, in `height`, from THE
+/// distance transform, which it leaves in `signed`; polls `job` inside it and once per ROW.
+fn chisel_height(
+    fx: Bevel,
+    coverage: [u8],
+    mut signed: [f32],
+    mut height: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let row = fx.w.to_u64()
+    job.check()?
+    doctored.doc_select.mask_distance(coverage, row, fx.h.to_u64(), mut signed, job)?
+    let size = fx.size
+    let style = fx.style_read()
+    for i in 0..signed.len() {
+        if i % row == 0 { job.check()? }
+        let s = signed[i]
+        let inside: f32 = if s > 0.0 { std.f32.clamp((s + 0.5) / size, 0.0, 1.0) } else { 0.0 }
+        let outside: f32 = if s < 0.0 { std.f32.clamp((0.5 - s) / size, 0.0, 1.0) } else { 0.0 }
+        let unit = match style {
+            .InnerBevel => inside,
+            .OuterBevel => 1.0 - outside,
+            .Emboss => (1.0 + inside - outside) / 2.0,
+            .PillowEmboss => (1.0 - inside - outside) / 2.0,
+        }
+        height[i] = (255.0 * unit).round().to_u8()
+    }
+}
+
+/// A texture's heights at each plane pixel's layer coordinate, masked by `mask`, in `t`. Polls `job` once per row.
+fn texture_plane(
+    fx: Bevel,
+    mask: [u8],
+    level: doctored.pattern_tile.Placed,
+    texels: [f32],
+    mut t: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    doctored.style_texture.texture_heights(level, texels, fx.w, fx.h, fx.origin, mut t, job)?
+    job.check()?
+    doctored.style_texture.mask_heights(mut t, mask)
+}
+
+/// The shading `d` of the module doc for every plane pixel, in `out`: the lateral
+/// dot product of the surface normal with the light, negated for
+/// direction `down`; with a texture's heights `t`, its slopes added and the kernel's law
+/// (module doc's Texture). Polls `job` before the all-zero scan and once
+/// per ROW (13A-5b-i).
+fn shade(fx: Bevel, height: [u8], t: [f32], mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled }
+{
+    job.check()?
+    if doctored.style_plane_ops.is_clear(height) {
+        job.check()?
+        for i in 0..out.len() { out[i] = 0.0 }
+        return
+    }
+    let w = fx.w.to_i64()
+    let h = fx.h.to_i64()
+    let s = stencil_half_width(fx.size).to_i64()
+    // depth·k·∂h/∂x with ∂h/∂x = (h[x+s] − h[x−s]) / (255 · 2s) — the u8
+    // height's unit scale and the stencil width folded into one gain.
+    let gain = fx.depth * fx.size / (255.0 * 2.0 * s.to_f32())
+    let light = fx.light_vector()
+    let sign: f32 = if fx.down == 1 { -1.0 } else { 1.0 }
+    let tgain = fx.texture_gain()
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let hx = (at(height, w, h, x + s, y) - at(height, w, h, x - s, y)) * gain
+            let hy = (at(height, w, h, x, y + s) - at(height, w, h, x, y - s)) * gain
+            out[(y * w + x).to_u64()] = if t.is_empty() {
+                // n = (−hx, −hy, 1) / |(−hx, −hy, 1)|; d = n.x·L.x + n.y·L.y.
+                let inv_len = 1.0 / (1.0 + hx * hx + hy * hy).sqrt()
+                -(hx * light[0] + hy * light[1]) * inv_len * sign
+            } else {
+                let step = doctored.style_texture.TEXTURE_STENCIL
+                let slope = doctored.style_texture.texture_slope(t, [fx.w, fx.h], x, y, step, tgain)
+                // Direction `down` inverts the whole relief (module doc).
+                doctored.style_texture.shade((hx + slope[0]) * sign, (hy + slope[1]) * sign, light)
+            }
+        }
+    }
+}
+
+/// The byte height at `(x, y)`, the read clamped to the plane.
+@inline(always)
+fn at(height: [u8], w: i64, h: i64, x: i64, y: i64) -> f32 {
+    height[(std.num.clamp(y, 0, h - 1) * w + std.num.clamp(x, 0, w - 1)).to_u64()].to_f32()
+}
+
+/// `round(255 · clamp(d, 0, 1))`; NaN clamps to NaN and casts to 0.
+fn coverage_byte(d: f32) -> u8 { (255.0 * std.f32.clamp(d, 0.0, 1.0)).round().to_u8() }
+
+/// The lit and the unlit bytes of `shading`, `w` a row, in one row loop.
+/// The gloss contour, when there is one, maps `d` first (module doc). Polls `job` once per row.
+pub fn light_planes(
+    shading: [f32],
+    w: u32,
+    gloss: doctored.style_contour.Contour,
+    mut highlight: [u8],
+    mut shadow: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let table = doctored.style_contour.effect_lut(gloss, .None)
+    let row = w.to_u64()
+    for i in 0..shading.len() {
+        if i % row == 0 { job.check()? }
+        let d = shading[i]
+        if table is .Some(lut) {
+            let support = std.num.max(coverage_byte(d), coverage_byte(-d))
+            d = if support >= doctored.style_contour.SUPPORT_MIN {
+                doctored.style_contour.map_gloss(d, lut)
+            } else {
+                0.0
+            }
+        }
+        highlight[i] = coverage_byte(d)
+        shadow[i] = coverage_byte(-d)
+    }
+}
+
+/// `plane × band / 255`, in `out`; answers whether any of it is there. Polls `job` before the copy, the multiply and the
+/// scan.
+pub fn banded(plane: [u8], band: [u8], mut out: [u8], job: doctored.job.JobContext) -> bool
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    job.check()?
+    for i in 0..plane.len() { out[i] = plane[i] }
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut out, band)
+    job.check()?
+    !doctored.style_plane_ops.is_clear(out)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_fx_bevel_emboss.rs`. A texture's `level` is empty for none. Each answers 1, or 2 when cancelled; a
+// trap answers 0.
+
+@export("drb_fx_bevel_reach")
+pub fn export_reach(style: u32, technique: u32, size: f32, soften: f32, mut out: u32) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    out = reach(of, doctored.style_model.BevelTechnique.from_code(technique), size, soften)
+    1
+}
+
+/// The light a bevel shades under, which a byte hides.
+@export("drb_fx_bevel_light")
+pub fn export_light(fx: [Bevel], mut out: [f32]) -> i32 needs { doctored.libm.Libm } {
+    let light = fx[0].light_vector()
+    for c in 0..3 { out[c] = light[c] }
+    1
+}
+
+@export("drb_fx_bevel_map_height")
+pub fn export_map_height(
+    fx: [Bevel],
+    contour: [doctored.style_contour.Contour],
+    mut plane: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        map_height(fx[0], contour[0], mut plane, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_bevel_mask")
+pub fn export_mask(fx: [Bevel], source: [f32], mut mask: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        height_mask(fx[0], source, mut mask, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_bevel_law_shade")
+pub fn export_law_shade(
+    fx: [Bevel],
+    height: [f32],
+    mask: [u8],
+    level: [doctored.pattern_tile.Placed],
+    texels: [f32],
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        law_shade(fx[0], height, mask, level, texels, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_bevel_chisel_height")
+pub fn export_chisel_height(fx: [Bevel], coverage: [u8], mut m: [f32], job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        chisel_law_height(fx[0], coverage, mut m, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_bevel_height_shade")
+pub fn export_height_shade(
+    fx: [Bevel],
+    contour: [doctored.style_contour.Contour],
+    coverage: [u8],
+    level: [doctored.pattern_tile.Placed],
+    texels: [f32],
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        height_shade(fx[0], contour[0], coverage, level, texels, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_bevel_light_planes")
+pub fn export_light_planes(
+    shading: [f32],
+    w: u32,
+    gloss: [doctored.style_contour.Contour],
+    mut highlight: [u8],
+    mut shadow: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        light_planes(shading, w, gloss[0], mut highlight, mut shadow, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `found` says whether the plane holds anything.
+@export("drb_fx_bevel_banded")
+pub fn export_banded(
+    plane: [u8],
+    band: [u8],
+    mut out: [u8],
+    mut found: bool,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        found = banded(plane, band, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

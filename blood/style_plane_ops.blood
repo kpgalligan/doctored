@@ -135,6 +135,14 @@ pub fn multiply_planes(mut a: [u8], b: [u8]) {
     }
 }
 
+/// Whether nothing of `plane` is covered.
+pub fn is_clear(plane: [u8]) -> bool { !plane.any { v => v != 0 } }
+
+/// `255 - coverage` per pixel, in `out`: the layer's transparency (`Shape::inverted`).
+pub fn invert_into(coverage: [u8], mut out: [u8]) {
+    for i in 0..coverage.len() { out[i] = 255 - coverage[i] }
+}
+
 /// `a = a.saturating_sub(b)` per pixel.
 pub fn subtract_planes(mut a: [u8], b: [u8]) {
     for i in 0..std.num.min(a.len(), b.len()) { a[i] = if a[i] > b[i] { a[i] - b[i] } else { 0 } }
@@ -266,6 +274,12 @@ pub fn export_shift(plane: [u8], w: u32, h: u32, dx: i32, dy: i32, fill: u8, mut
 @export("drb_subtract_planes")
 pub fn export_subtract_planes(mut a: [u8], b: [u8]) -> i32 {
     subtract_planes(mut a, b)
+    1
+}
+
+@export("drb_is_clear")
+pub fn export_is_clear(plane: [u8], mut out: bool) -> i32 {
+    out = is_clear(plane)
     1
 }
 

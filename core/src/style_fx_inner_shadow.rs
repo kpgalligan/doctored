@@ -56,7 +56,7 @@
 //! reads the law's unrounded matte, each value through `read_lut` (the
 //! table read piecewise linearly at `255 m`) and rounded once by
 //! `law_byte`, before the shift, whose fill is then `C(255)`
-//! ([`CONTOUR_UNROUNDED`]; the map is per pixel, so mapping before the
+//! (`CONTOUR_UNROUNDED`; the map is per pixel, so mapping before the
 //! shift equals mapping after it); elsewhere it maps the shifted byte plane
 //! in place between steps 2 and 3.
 //!
@@ -121,32 +121,23 @@
 //! 60° 8.12 / 0.188 -> 2.94 / 0.039; size 9 choke 30 % at 30° 7.69 / 0.406
 //! -> 5.68 / 0.287; size 8 at 90° 6.95 / 0.357 -> 3.45 / 0.115). The
 //! module's SHIP rows are recorded in the runner's RECORDED section.
+//!
+//! The plane is Blood's (`blood/style_fx_inner_shadow.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, InnerShadow};
-use crate::style_contour::{effect_lut, map_plane_with_job, read_lut};
-use crate::style_matte::{
-    law_applies, law_byte, law_bytes, law_matte_with_job, LawBand, Matte, MatteRange,
-};
-use crate::style_noise::{apply_noise_with_job, NOISE_AFTER_CONTOUR};
-use crate::style_render::{
-    dilate_plane_with_job, light_offset, multiply_planes, shift_plane, slot_color, Contribution,
-    Placement, RenderContext, Shape,
-};
+use crate::style_matte::{LawBand, Matte, MatteRange, Soft};
+use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Shape};
 
 /// The band the inner shadow's law measures (module doc): the anti-aliased
 /// contour, the confirmed candidate I1.
 pub(crate) const LAW_BAND: LawBand = LawBand::AntiAliased;
 
-/// Whether the contour reads the law's UNROUNDED matte (module doc, "Why
-/// the contour reads the unrounded matte"): the confirmed candidate IC1.
-/// Outside the law, and for a Linear contour, nothing changes.
-const CONTOUR_UNROUNDED: bool = true;
-
 /// The inner shadow's matte where the law does not run (Size·(1 − Choke)
 /// == 0, so its sigma is 0 and only the dilation remains): `G1/2.5 · Rnone
-/// · γ 1` (module doc), read by the render, `Effect::reach` and the typed
-/// scratch plan's `blur_sigma`.
+/// · γ 1` (module doc), read by `Effect::reach` and the typed
+/// scratch plan's `blur_sigma`. `blood/style_fx_inner_shadow.blood` has the same numbers for the render.
 pub(crate) const MATTE: Matte = Matte {
     ratio: 0.4,
     range: MatteRange::None,
@@ -167,64 +158,24 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     job.check()?;
-    let lut = effect_lut(&fx.contour, fx.anti_aliased, None);
-    let mut plane = shape.inverted();
-    // The shift's fill and whether the contour still has to run after the
-    // shift: under the law with a contour (`CONTOUR_UNROUNDED`) the matte is
-    // mapped here, so beyond the plane is `C(255)` and no pass follows. This
-    // runs the contour before the noise, which assumes `NOISE_AFTER_CONTOUR`.
-    let mut fill = 255u8;
-    let mut mapped = false;
-    if law_applies(fx.size, fx.choke) {
-        let m = law_matte_with_job(&plane, shape.w, shape.h, fx.size, fx.choke, LAW_BAND, job)?;
-        job.check()?;
-        plane = match lut.as_ref().filter(|_| CONTOUR_UNROUNDED) {
-            Some(lut) => {
-                fill = lut[255];
-                mapped = true;
-                m.into_iter()
-                    .map(|v| law_byte(read_lut(lut, 255.0 * v) / 255.0))
-                    .collect()
-            }
-            None => law_bytes(&m),
-        };
-    } else {
-        let (dilate, sigma) = MATTE.split(fx.size, fx.choke);
-        job.check()?;
-        dilate_plane_with_job(&mut plane, shape.w, shape.h, dilate, job)?;
-        job.check()?;
-        MATTE.blur_with_job(&mut plane, shape.w, shape.h, sigma, job)?;
-    }
-    let (dx, dy) = light_offset(fx.resolved_angle(ctx.light), fx.distance);
-    // `shift_plane` allocates a second plane; at distance 0 (or an angle
-    // whose rounded offset is zero) the shifted plane would be a copy.
-    if (dx, dy) != (0, 0) {
-        job.check()?;
-        // Fill 255 (or `C(255)` once mapped): beyond the plane is outside
-        // the shape, hence shadow (module doc, step 2).
-        plane = shift_plane(&plane, shape.w, shape.h, dx, dy, fill);
-    }
-    let stream = EffectKind::InnerShadow as u64;
-    let noise = |plane: &mut Vec<u8>| {
-        apply_noise_with_job(plane, shape.w, shape.origin, fx.noise, stream, job)
+    let soft = Soft {
+        noise: fx.noise,
+        angle: fx.resolved_angle(ctx.light),
+        distance: fx.distance,
+        ..Soft::of(EffectKind::InnerShadow, shape, fx.size, fx.choke)
     };
-    if !NOISE_AFTER_CONTOUR {
-        noise(&mut plane)?;
-    }
-    if let Some(lut) = lut.filter(|_| !mapped) {
-        job.check()?;
-        map_plane_with_job(&mut plane, shape.w, &lut, None, job)?;
-    }
-    if NOISE_AFTER_CONTOUR {
-        noise(&mut plane)?;
-    }
-    job.check()?;
-    multiply_planes(&mut plane, &shape.coverage);
-    job.check()?;
-    // An empty plane would cost the compositor a full pass over the shape
-    // for nothing; the scan is one byte per pixel against a blur that was
-    // dozens of taps per pixel.
-    if plane.iter().all(|&v| v == 0) {
+    let m = soft.law_matte(&shape.inverted(), LAW_BAND, job)?;
+    let (mut plane, mut found) = (vec![0; shape.coverage.len()], false);
+    blood::finished(blood::fx_inner_shadow(
+        &[soft],
+        &[(&fx.contour).into()],
+        &shape.coverage,
+        &m,
+        &mut plane,
+        &mut found,
+        blood::host(&job),
+    ))?;
+    if !found {
         return Ok(Vec::new());
     }
     Ok(vec![Contribution::solid(

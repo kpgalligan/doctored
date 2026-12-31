@@ -67,6 +67,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   `vote_into`).
 - **A map a walk reads through is an export for each kind** (`puppet_render`'s `render_pose`, `render_projection`): the walk
   runs whole in Blood, and Rust's trait gives the call, not a point.
+- **A walk whose pixel reads a list of parts, each with a buffer of its own**, is turned inside out: Rust walks batches of the
+  run the kernel polled at, and each part is one pass over the batch in the list's order, so every pixel still takes its
+  parts in that order (`cmyk_artwork_render`, a record's row in `cmyk_style_row`).
 - **Memory whose size a kernel finds midway** is Rust's to allocate where that may fail: the kernel is two exports, and what
   the first leaves the second is lent to both (`puppet_arap`).
 - **A binary64 answer an f32 or a byte hides** is tested where rounding is all that is left: an opaque ramp

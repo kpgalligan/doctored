@@ -1,0 +1,18 @@
+// The typed styles' one depth reduction, ported from `core/src/precision_style_render.rs`. The rest of that module is Rust
+// still.
+namespace doctored.precision_style_render
+
+/// `typed_shape`'s pixel (module doc): `round(a16 · coverage / 257)` clamped
+/// to a byte — the ONE depth reduction. The regional compositor
+/// (`precision_regional_tree`) reads a styled clip base's pad-0 shape sample
+/// by sample through this same statement.
+pub fn typed_coverage_byte(a16: f32, coverage: f32) -> u8 {
+    std.f32.clamp((a16 * coverage / 257.0).round(), 0.0, 255.0).to_u8()
+}
+
+/// For `core/src/precision_style_render.rs`. Answers 1; a trap answers 0.
+@export("drb_typed_coverage_byte")
+pub fn export_typed_coverage_byte(a16: f32, coverage: f32, mut out: u8) -> i32 {
+    out = typed_coverage_byte(a16, coverage)
+    1
+}

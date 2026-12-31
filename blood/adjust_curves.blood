@@ -1,5 +1,5 @@
 // The crate's one natural cubic, ported from `core/src/adjust_curves.rs`, whose module doc gives its
-// measurements. The Curves adjustment itself is Rust.
+// measurements, and the 15-bit reading of a drawn curve. The Curves adjustment itself is Rust.
 namespace doctored.adjust_curves
 
 /// The natural cubic spline through `points` (x increasing): `m` holds the second
@@ -103,6 +103,68 @@ fn Spline.value_float(s: Spline, x: f64) -> f64 {
     s.segment(s.segment_at(x), x)
 }
 
+/// Intervals of Photoshop's 15-bit stage table (module doc): 4097
+/// nodes over 0…32768, eight 15-bit codes per interval.
+const STAGE_NODES: u64 = 4096
+
+/// `S_m`, one map's 15-bit stage table (module doc): each entry
+/// `q_i = R(32768·m_i, 255)`, then node `j` of 0…4096 the straight line
+/// between the two entries bracketing `255·j/4096`, rounded half up in
+/// integers, so the identity map gives `S[j] = 8·j` exactly.
+fn stage15(map: [u8]) -> Vec<u16> {
+    let q = [0i64; 256]
+    for i in 0u64..256 { q[i] = doctored.adjust_color_balance.round_ratio(32768 * map[i].to_i64(), 255) }
+    let nodes = STAGE_NODES.to_i64()
+    let out: Vec<u16> = []
+    for j in 0..=nodes {
+        let i = std.num.min(255 * j / nodes, 254)
+        let at = i.to_u64()
+        let step = (q[at + 1] - q[at]) * (255 * j - nodes * i)
+        out.push((q[at] + doctored.adjust_color_balance.round_ratio(step, nodes)).to_u16())
+    }
+    out
+}
+
+/// `T_c[j] = read(S_master, S_channel[j])` (module doc), in `out`: one channel's
+/// composed 15-bit table, the master map applied after the channel's. The
+/// 16-bit map reading of RGB curves and of CMYK ink curves
+/// (`cmyk_adjust.curve_maps`).
+fn composed_map_table(master: [u8], channel: [u8], mut out: [u16]) {
+    let after = stage15(master)
+    let first = stage15(channel)
+    for j in 0..first.len() { out[j] = read15(after, first[j].to_u32()) }
+}
+
+/// A [0, 1] value through a `composed_map_table` at its 16-bit code (module
+/// doc): `k = R(32768·u, 65535)`, read, written back as `R(65535·read, 32768)`.
+pub fn read_map_table(table: [u16], v: f32) -> f32 { unit16(read15(table, code15(v))) }
+
+/// `read(A, x)` (module doc): the 15-bit code `x`, clamped to 0…32768, read
+/// on a 4097-node table as the straight line between the two nodes eight
+/// codes apart that bracket it, rounded half up in integers.
+fn read15(table: [u16], code: u32) -> u16 {
+    let x = std.num.min(code, 32768).to_i64()
+    let i = std.num.min(x / 8, STAGE_NODES.to_i64() - 1)
+    let low = table[i.to_u64()].to_i64()
+    let high = table[i.to_u64() + 1].to_i64()
+    (low + doctored.adjust_color_balance.round_ratio((high - low) * (x - 8 * i), 8)).to_u16()
+}
+
+/// The 15-bit code `k = R(32768·u, 65535)` of a [0, 1] value through its
+/// nearest 16-bit code `u` (module doc), which is what a 16-bit document
+/// stores; out-of-range and NaN inputs clamp first.
+fn code15(v: f32) -> u32 {
+    let u = (std.f32.clamp(v, 0.0, 1.0) * 65535.0).round()
+    let whole: i64 = if u.is_finite() { u.to_i64() } else { 0 }
+    doctored.adjust_color_balance.round_ratio(32768 * whole, 65535).to_u32()
+}
+
+/// A 15-bit result as the [0, 1] value of its 16-bit code
+/// `R(65535·code, 32768)`, which the u16 writer stores back exactly.
+fn unit16(code: u16) -> f32 {
+    doctored.adjust_color_balance.round_ratio(65535 * code.to_i64(), 32768).to_f32() / 65535.0
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/adjust_curves.rs`. Each answers 1; a trap answers 0.
 
@@ -117,5 +179,17 @@ pub fn export_solve(points: [[f64; 2]], mut m: [f64]) -> i32 {
 pub fn export_value(points: [[f64; 2]], m: [f64], float: bool, x: f64, mut out: f64) -> i32 {
     let s = Spline { points, m }
     out = if float { s.value_float(x) } else { s.value(x) }
+    1
+}
+
+@export("drb_composed_map_table")
+pub fn export_composed(master: [u8], channel: [u8], mut out: [u16]) -> i32 {
+    composed_map_table(master, channel, mut out)
+    1
+}
+
+@export("drb_read_map_table")
+pub fn export_read_map(table: [u16], v: f32, mut out: f32) -> i32 {
+    out = read_map_table(table, v)
     1
 }

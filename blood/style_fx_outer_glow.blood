@@ -1,0 +1,150 @@
+// The Outer Glow's plane and its gradient's field, ported from `core/src/style_fx_outer_glow.rs`, whose module doc has the
+// two regimes, the knock-out, the contour, the noise, the ramp and how they were measured. The law's matte is lent, since
+// its memory may fail to be allocated.
+namespace doctored.style_fx_outer_glow
+
+/// The outer glow's member, `Mdilate · 1/2.5 · Rscale` (`style_matte`'s module doc), which
+/// `core/src/style_matte.rs` has too for the reach and the scratch plan.
+const OUTER_GLOW: doctored.style_matte.Matte = doctored.style_matte.Matte {
+    ratio: 0.4f32,
+    range: .Scale,
+    gamma: 1.0,
+}
+
+/// Renders the glow around `coverage`, in `plane`, of the coverage's size, already knocked out by the shape; and for a
+/// `gradient` glow, over `stops`, the parameter its colour is read at, in `field` (zeros at the start; empty otherwise).
+/// `m` is the law's matte
+/// (`style_matte.law_matte`) where the law runs, and is not read elsewhere. Polls `job` before every primitive and inside
+/// the dilate and the blur (13A-5b-i).
+pub fn render(
+    fx: doctored.style_matte.Soft,
+    contour: doctored.style_contour.Contour,
+    gradient: bool,
+    stops: [doctored.style_gradient.Stop],
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    mut field: [u16],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let law = doctored.style_matte.law_applies(fx.size, fx.spread)
+    // The Range: in the law's plane (`min(1, B / r)`), or the contour's
+    // Divide in today's kernel (module doc, Contour and Range).
+    let range: Option<f32> = if law { .None } else { .Some(fx.range) }
+    let cap = doctored.style_contour.BELOW_CAP_OUTER_GLOW
+    let lut = doctored.style_contour.below_lut(contour, range, cap)
+    let unmapped: Option<Vec<u8>> = .None
+    if law {
+        unmapped = law_plane(fx, gradient, m, mut plane, job)?
+    } else {
+        job.check()?
+        for i in 0..coverage.len() { plane[i] = coverage[i] }
+        let split = OUTER_GLOW.split(fx.size, fx.spread)
+        doctored.style_plane_ops.dilate_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+        job.check()?
+        // Its sigma is 0 here, so the blur takes no field.
+        let none: Vec<f32> = []
+        OUTER_GLOW.blur(mut plane, fx.w, fx.h, split.sigma, mut none, job)?
+        // A Gradient glow keeps the unmapped plane when the pass below
+        // changes it and the ramp reads it (its site or its cap;
+        // `style_glow_gradient`).
+        let read = !doctored.style_glow_gradient.GLOW_RAMP_SITE_AFTER_CONTOUR
+            || doctored.style_glow_gradient.GLOW_CAP_BEFORE_CONTOUR
+        if gradient && read && (fx.noise > 0.0 || lut.is_some()) { unmapped = .Some(plane.to_vec()) }
+    }
+    doctored.style_fx_drop_shadow.below_pass(fx, lut, range, cap, mut plane, job)?
+    if gradient {
+        job.check()?
+        ramp(fx, cap, stops, unmapped, mut plane, mut field, job)?
+    }
+    job.check()?
+    let inverted: Vec<u8> = Vec.filled(coverage.len(), 0)
+    doctored.style_plane_ops.invert_into(coverage, mut inverted)
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut plane, inverted)
+}
+
+/// The gradient's ramp over `plane`; `unmapped` is the plane before the contour and the noise, where it is another.
+fn ramp(
+    fx: doctored.style_matte.Soft,
+    k: f64,
+    stops: [doctored.style_gradient.Stop],
+    unmapped: Option<Vec<u8>>,
+    mut plane: [u8],
+    mut field: [u16],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let nothing: Vec<u8> = []
+    let before: Vec<u8> = unmapped ?? []
+    let site = doctored.style_glow_gradient.GLOW_RAMP_SITE_AFTER_CONTOUR
+    let capped = doctored.style_glow_gradient.GLOW_CAP_BEFORE_CONTOUR
+    doctored.style_glow_gradient.ramp_field(
+        mut plane,
+        if site { nothing.view_of() } else { before.view_of() },
+        fx.w,
+        fx.origin,
+        stops,
+        fx.jitter,
+        fx.stream,
+        .Some(doctored.style_glow_gradient.GlowCap {
+            k,
+            plane: if capped { before.view_of() } else { nothing.view_of() },
+        }),
+        mut field,
+        job,
+    )?
+}
+
+/// The law's byte plane before the contour, in `plane` (module doc): the coverage's
+/// band and box pair `B` (`m`), the Range as
+/// `min(1, B / r)`, one rounding; and, for a Gradient glow, the plane its
+/// ramp's cap reads (module doc, Gradient and Jitter): the glow before its
+/// Range map, which the take measured as the glow at Range 50 % (`v₀`,
+/// `style_glow_gradient`; today's kernel keeps its stretched matte `min(1,
+/// 2a)` for it), so `min(1, B / 0.5)` rounded once. A non-finite Range reads
+/// as 1, as the inner glow's law reads it (`style_matte.law_range`).
+fn law_plane(
+    fx: doctored.style_matte.Soft,
+    gradient: bool,
+    m: [f64],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) -> Option<Vec<u8>> needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let r = doctored.style_matte.law_range(fx.range)
+    job.check()?
+    let unmapped: Option<Vec<u8>> = .None
+    if gradient {
+        let before: Vec<u8> = []
+        for v in m {
+            before.push(doctored.style_matte.law_byte(doctored.float.min64(v / 0.5, 1.0)))
+        }
+        unmapped = .Some(before)
+    }
+    job.check()?
+    for i in 0..m.len() {
+        plane[i] = doctored.style_matte.law_byte(doctored.float.min64(m[i] / r, 1.0))
+    }
+    unmapped
+}
+
+/// For `core/src/style_fx_outer_glow.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_fx_outer_glow")
+pub fn export_render(
+    fx: [doctored.style_matte.Soft],
+    contour: [doctored.style_contour.Contour],
+    gradient: bool,
+    stops: [doctored.style_gradient.Stop],
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    mut field: [u16],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        render(fx[0], contour[0], gradient, stops, coverage, m, mut plane, mut field, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

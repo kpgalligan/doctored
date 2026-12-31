@@ -1,0 +1,32 @@
+// The typed renderer's one alpha rule, ported from `core/src/precision_render.rs`, whose module doc has the floor. The rest
+// of that module is Rust still.
+namespace doctored.precision_render
+
+/// 2^-96: the least alpha the typed renderer's arithmetic takes, `core/src/precision_render.rs`'s `MIN_RENDER_ALPHA`.
+const MIN_RENDER_ALPHA: f32 = 1.0f32 / 79228162514264337593543950336.0f32
+
+/// The alpha is not a number, or below the floor.
+@derive(Copy)
+pub struct BelowFloor { alpha: f32 = 0.0 }
+
+/// What an export answers for `BelowFloor`.
+pub const BELOW_FLOOR: i32 = 3
+
+/// The three factors' product; 0 where one of them is.
+pub fn checked_alpha(alpha: f32, opacity: f32, coverage: f32) -> f32 fails { BelowFloor } {
+    if alpha == 0.0 { return 0.0 }
+    if opacity == 0.0 { return 0.0 }
+    if coverage == 0.0 { return 0.0 }
+    let effective = alpha * opacity * coverage
+    if !effective.is_finite() || effective < MIN_RENDER_ALPHA { fail BelowFloor {} }
+    effective
+}
+
+/// For `core/src/precision_render.rs`. Answers 1, or 3 for `BelowFloor`; a trap answers 0.
+@export("drb_checked_alpha")
+pub fn export_checked_alpha(alpha: f32, opacity: f32, coverage: f32, mut out: f32) -> i32 {
+    try {
+        out = checked_alpha(alpha, opacity, coverage)?
+        1
+    } catch { BelowFloor { .. } => BELOW_FLOOR }
+}

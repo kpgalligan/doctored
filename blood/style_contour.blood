@@ -29,8 +29,20 @@ pub struct Contour {
 /// The gloss contour's support (module doc, Gloss): a pixel's gloss is
 /// mapped only where one of its two pre-gloss bytes reaches this. The
 /// take's EXTENT winner (`contour_take.py`, which missed: a Below effect
-/// uses the cap instead). `core/src/style_contour.rs` has the same number.
-const SUPPORT_MIN: u8 = 8
+/// uses the cap instead, `BELOW_CAP_DROP_SHADOW`).
+pub const SUPPORT_MIN: u8 = 8
+
+/// The Below cap's slope on the drop shadow's own plane (module doc,
+/// Extent): `min(C(R(v)), k R(v))`. Fitted on take1's tails (the REFIT in
+/// `contour_take.py`, a hypothesis until a fresh take confirms it): every
+/// contoured drop shadow reads the same bytes there whatever its curve,
+/// about 8.25 times the shadow's blur (k 8.0 and 8.5 fit worse).
+pub const BELOW_CAP_DROP_SHADOW: f64 = 8.25
+
+/// The cap on the outer glow's own plane: half the drop shadow's, because
+/// the glow plane is twice the shadow's blur at the same size and
+/// the cap follows the blur (take1: og_linear = 2 ds_linear).
+pub const BELOW_CAP_OUTER_GLOW: f64 = BELOW_CAP_DROP_SHADOW / 2.0
 
 /// How Range reshapes the LUT's input `x` in 0..1 at range `r` (0.01..=1);
 /// each is the identity at 0.5.
@@ -39,7 +51,7 @@ enum RangeRule {
     /// The outer glow's, and the inner glow's where Size·(1 − Choke) is 0
     /// and today's kernel runs (the take's RANGE winner): `min(1, x / 2r)`.
     /// The edge glow's Choke 100 % member applies the same rule to its
-    /// partial pixels itself (`style_fx_inner_glow::full_choke_plane`).
+    /// partial pixels itself (`style_fx_inner_glow.full_choke_plane`).
     Divide
     /// The bevel contour's (the take's BEVEL best fit): `max(0, 1 - (1 - x) / 2r)`.
     Complement

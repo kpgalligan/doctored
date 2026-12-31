@@ -1,0 +1,113 @@
+// The Inner Shadow's plane, ported from `core/src/style_fx_inner_shadow.rs`, whose module doc has the steps, where the
+// contour reads and how they were measured. The law's matte is lent, since its memory may fail to be allocated.
+namespace doctored.style_fx_inner_shadow
+
+/// Whether the contour reads the law's UNROUNDED matte (module doc, "Why
+/// the contour reads the unrounded matte"): the confirmed candidate IC1.
+/// Outside the law, and for a Linear contour, nothing changes.
+const CONTOUR_UNROUNDED: bool = true
+
+/// The inner shadow's matte where the law does not run (Size·(1 − Choke)
+/// == 0, so its sigma is 0 and only the dilation remains): `G1/2.5 · Rnone
+/// · γ 1` (module doc). `core/src/style_fx_inner_shadow.rs` has the same numbers for the reach and the scratch plan.
+const MATTE: doctored.style_matte.Matte = doctored.style_matte.Matte {
+    ratio: 0.4f32,
+    range: .None,
+    gamma: 1.0,
+}
+
+/// Renders the shadow inside `coverage`, in `plane`, of the coverage's size; answers whether any of it is there (a
+/// clipped plane that is all zero is an invisible effect). `m` is the law's matte of the inverted coverage
+/// (`style_matte.law_matte`) where the law runs, and is not read elsewhere.
+/// Polls `job` before every primitive and inside the dilate and the blur
+/// (13A-5b-i).
+pub fn render(
+    fx: doctored.style_matte.Soft,
+    contour: doctored.style_contour.Contour,
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let lut = doctored.style_contour.effect_lut(contour, .None)
+    // The shift's fill and whether the contour still has to run after the
+    // shift: under the law with a contour (`CONTOUR_UNROUNDED`) the matte is
+    // mapped here, so beyond the plane is `C(255)` and no pass follows. This
+    // runs the contour before the noise, which assumes `NOISE_AFTER_CONTOUR`.
+    let fill: u8 = 255
+    let mapped = false
+    job.check()?
+    if doctored.style_matte.law_applies(fx.size, fx.spread) {
+        if CONTOUR_UNROUNDED && lut.is_some() {
+            if lut is .Some(table) {
+                fill = table[255]
+                for i in 0..m.len() {
+                    let read = doctored.style_contour.read_lut(table, 255.0 * m[i])
+                    plane[i] = doctored.style_matte.law_byte(read / 255.0)
+                }
+            }
+            mapped = true
+        } else {
+            doctored.style_matte.law_bytes(m, mut plane)
+        }
+    } else {
+        doctored.style_plane_ops.invert_into(coverage, mut plane)
+        let split = MATTE.split(fx.size, fx.spread)
+        doctored.style_plane_ops.dilate_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+        job.check()?
+        let field: Vec<f32> = []
+        MATTE.blur(mut plane, fx.w, fx.h, split.sigma, mut field, job)?
+    }
+    let by = doctored.style_plane_ops.light_offset(fx.angle, fx.distance)
+    // `shift_plane` takes a second plane; at distance 0 (or an angle
+    // whose rounded offset is zero) the shifted plane would be a copy.
+    if by[0] != 0 || by[1] != 0 {
+        job.check()?
+        // Fill 255 (or `C(255)` once mapped): beyond the plane is outside
+        // the shape, hence shadow (module doc, step 2).
+        let still = plane.to_vec()
+        doctored.style_plane_ops.shift_plane(still, fx.w, fx.h, by, fill, mut plane)
+    }
+    if !doctored.style_noise.NOISE_AFTER_CONTOUR { noise(fx, mut plane, job)? }
+    if !mapped {
+        if lut is .Some(table) {
+            job.check()?
+            doctored.style_contour.map_plane(mut plane, fx.w, table, job)?
+        }
+    }
+    if doctored.style_noise.NOISE_AFTER_CONTOUR { noise(fx, mut plane, job)? }
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut plane, coverage)
+    job.check()?
+    // An empty plane would cost the compositor a full pass over the shape
+    // for nothing; the scan is one byte per pixel against a blur that was
+    // dozens of taps per pixel.
+    !doctored.style_plane_ops.is_clear(plane)
+}
+
+/// An Interior effect's noise pass.
+pub fn noise(fx: doctored.style_matte.Soft, mut plane: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    doctored.style_noise.apply_noise(mut plane, fx.w, fx.origin, fx.noise, fx.stream, job)?
+}
+
+/// For `core/src/style_fx_inner_shadow.rs`. Answers 1, or 2 when cancelled; a trap answers 0. `found` says whether the
+/// plane holds anything.
+@export("drb_fx_inner_shadow")
+pub fn export_render(
+    fx: [doctored.style_matte.Soft],
+    contour: [doctored.style_contour.Contour],
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    mut found: bool,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    try {
+        found = render(fx[0], contour[0], coverage, m, mut plane, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

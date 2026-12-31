@@ -441,7 +441,9 @@ pub(crate) fn typed_shape(
 /// by sample through this same statement.
 #[inline]
 pub(crate) fn typed_coverage_byte(a16: f32, coverage: f32) -> u8 {
-    (a16 * coverage / 257.0).round().clamp(0.0, 255.0) as u8
+    let mut out = 0;
+    crate::blood::typed_coverage_byte(a16, coverage, &mut out);
+    out
 }
 
 fn saturating_i32(v: i64) -> i32 {

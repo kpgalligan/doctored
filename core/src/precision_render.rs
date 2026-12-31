@@ -34,6 +34,7 @@ use crate::blend::{
     composite_source_into, dissolve_threshold, gate_source_into, mix_adjusted_rgb, BlendKind,
     BlendMode,
 };
+use crate::blood;
 use crate::clip_unit::{clip_pass, ClipStep};
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
@@ -161,17 +162,20 @@ fn opacity_valid(opacity: f32) -> Result<(), String> {
 }
 
 pub(crate) fn checked_alpha(alpha: f32, opacity: f32, coverage: f32) -> Result<f32, String> {
-    if alpha == 0.0 || opacity == 0.0 || coverage == 0.0 {
-        return Ok(0.0);
-    }
-    let effective = alpha * opacity * coverage;
-    if !effective.is_finite() || effective < MIN_RENDER_ALPHA {
-        return Err(
+    let mut out = 0.0;
+    alpha_checked(blood::checked_alpha(alpha, opacity, coverage, &mut out))?;
+    Ok(out)
+}
+
+/// The answer of a Blood kernel that checks its alphas as [`checked_alpha`] does (`blood/precision_render.blood`).
+pub(crate) fn alpha_checked(answer: i32) -> Result<(), String> {
+    match answer {
+        3 => Err(
             "precision prototype effective alpha is below the supported 2^-96 arithmetic floor"
                 .into(),
-        );
+        ),
+        answer => blood::finished(answer),
     }
-    Ok(effective)
 }
 
 fn structure(layers: &[PrecisionLayer]) -> Result<(usize, usize), String> {

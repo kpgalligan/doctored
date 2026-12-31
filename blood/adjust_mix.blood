@@ -249,7 +249,7 @@ fn SelectiveColor.apply(op: SelectiveColor, rgb: [f32; 3]) -> [f32; 3] {
 /// Absolute fades the hue ranges out near neutral
 /// (`ABSOLUTE_FULL_CHROMA`). A CMYK document reads them off its
 /// `L = 1 − ink` triple (`cmyk_adjust_ink`).
-fn SelectiveColor.weights(op: SelectiveColor, rgb: [f32; 3]) -> [f32; 9] {
+pub fn SelectiveColor.weights(op: SelectiveColor, rgb: [f32; 3]) -> [f32; 9] {
     let weights: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let parts = doctored.adjust_math.decompose(rgb)
     let mx = doctored.adjust_math.largest(rgb)
@@ -273,7 +273,7 @@ fn SelectiveColor.weights(op: SelectiveColor, rgb: [f32; 3]) -> [f32; 9] {
 /// membership `weights`: relative scales each ink by `1 + Σ w·nudge`,
 /// absolute adds it, then clamps. RGB runs it on the naive separation
 /// (`apply`); a CMYK document on its stored ink.
-fn SelectiveColor.nudged(op: SelectiveColor, ink: [f32; 4], weights: [f32; 9]) -> [f32; 4] {
+pub fn SelectiveColor.nudged(op: SelectiveColor, ink: [f32; 4], weights: [f32; 9]) -> [f32; 4] {
     let delta: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     for r in 0..9 {
         if weights[r] == 0.0 { continue }

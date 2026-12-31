@@ -15,9 +15,9 @@ use crate::style::{
 use crate::style_gradient::{self, BurstField, GradientSampler, Stop};
 use crate::style_matte::{self, LawBand, Matte, MatteRange};
 use crate::style_render::{RenderContext, Shape};
-use crate::{style_aa_band, style_bevel_chisel as chisel, style_bevel_smooth as smooth};
-use crate::{style_blend_if, style_contour, style_glow_gradient, style_inside_layer, style_noise};
-use crate::{style_plane_ops as planes, style_stroke_fill, style_texture};
+use crate::{style_bevel_chisel as chisel, style_bevel_smooth as smooth};
+use crate::{style_blend_if, style_inside_layer};
+use crate::{style_plane_ops as planes, style_stroke_fill};
 
 type Size = (u32, u32);
 
@@ -45,23 +45,24 @@ pub fn grow(
     control: &DrJobControl,
 ) -> Result<Vec<u8>, String> {
     let (mut out, job) = (plane.to_vec(), JobContext::new(control));
-    if outward {
-        planes::dilate_plane_with_job(&mut out, size.0, size.1, px, job)?;
-    } else {
-        planes::erode_plane_with_job(&mut out, size.0, size.1, px, job)?;
-    }
+    let host = blood::host(&job);
+    blood::finished(blood::grow_plane(
+        &mut out, size.0, size.1, px, outward, host,
+    ))?;
     Ok(out)
 }
 
 pub fn shift(plane: &[u8], size: Size, by: (i32, i32), fill: u8) -> Vec<u8> {
-    planes::shift_plane(plane, size.0, size.1, by.0, by.1, fill)
+    let mut out = vec![0; plane.len()];
+    blood::shift_plane(plane, size.0, size.1, by.0, by.1, fill, &mut out);
+    out
 }
 
 /// `a` less `b`, and `a` inverted.
 pub fn subtract_invert(a: &[u8], b: &[u8]) -> [Vec<u8>; 2] {
     let mut out = [a.to_vec(), a.to_vec()];
     blood::subtract_planes(&mut out[0], b);
-    planes::invert_plane(&mut out[1]);
+    blood::invert_plane(&mut out[1]);
     out
 }
 
@@ -81,7 +82,9 @@ pub fn stroke_band(
 }
 
 pub fn has_partial(u: &[u8]) -> bool {
-    style_aa_band::has_partial(u)
+    let mut out = false;
+    blood::has_partial(u, &mut out);
+    out
 }
 
 /// The anti-aliased band's two terms.
@@ -94,7 +97,10 @@ pub fn aa_band(
     let [mut full, mut partial] = [vec![0; u.len()], vec![0; u.len()]];
     let job = JobContext::new(control);
     let host = blood::host(&job);
-    blood::finished(blood::aa_band(u, w, h, n, &mut full, &mut partial, host))?;
+    match blood::aa_band(u, w, h, n, &mut full, &mut partial, host) {
+        3 => return Err("internal error: anti-aliased band plane size".into()),
+        answer => blood::finished(answer)?,
+    }
     Ok([full, partial])
 }
 
@@ -123,12 +129,9 @@ pub fn law_matte(
 }
 
 pub fn law_bytes(m: &[f64]) -> Vec<u8> {
-    let whole = style_matte::law_bytes(m);
-    assert!(m
-        .iter()
-        .zip(&whole)
-        .all(|(&v, &b)| style_matte::law_byte(v) == b));
-    whole
+    let mut out = vec![0; m.len()];
+    blood::law_bytes(m, &mut out);
+    out
 }
 
 fn matte((ratio, scaled, gamma): Member) -> Matte {
@@ -156,7 +159,13 @@ pub fn matte_blur(
     control: &DrJobControl,
 ) -> Result<Vec<u8>, String> {
     let mut out = plane.to_vec();
-    matte(member).blur_with_job(&mut out, w, h, sigma, JobContext::new(control))?;
+    let ((ratio, scaled, gamma), mut len) = (member, 0);
+    blood::matte_field_len(ratio, scaled, gamma, sigma, plane.len(), &mut len);
+    let (mut field, job) = (vec![0.0; len], JobContext::new(control));
+    let host = blood::host(&job);
+    blood::finished(blood::matte_blur(
+        ratio, scaled, gamma, &mut out, w, h, sigma, &mut field, host,
+    ))?;
     Ok(out)
 }
 
@@ -178,12 +187,14 @@ pub fn noise(
     control: &DrJobControl,
 ) -> Result<Vec<u8>, String> {
     let (mut out, job) = (plane.to_vec(), JobContext::new(control));
-    match below {
-        None => style_noise::apply_noise_with_job(&mut out, w, origin, amount, stream, job)?,
-        Some((map, cap)) => style_noise::apply_noise_below_with_job(
-            &mut out, w, origin, amount, stream, map, cap, job,
-        )?,
-    }
+    let (map, cap): (&[u8], &[u8]) = match below {
+        None => (&[], &[]),
+        Some((map, cap)) => (map.map_or(&[], |map| map), cap),
+    };
+    let ((x, y), host) = (origin, blood::host(&job));
+    blood::finished(blood::apply_noise(
+        &mut out, w, x, y, amount, stream, map, cap, host,
+    ))?;
     Ok(out)
 }
 
@@ -193,25 +204,39 @@ pub fn texture_heights(
     origin: (i64, i64),
     control: &DrJobControl,
 ) -> Result<Vec<f32>, String> {
-    style_texture::texture_heights_with_job(sampler, w, h, origin, JobContext::new(control))
+    let mut out = vec![0.0; w as usize * h as usize];
+    let (placed, (x, y)) = ([sampler.placed()], origin);
+    let texels = sampler.level.premultiplied.as_flattened();
+    let job = JobContext::new(control);
+    let host = blood::host(&job);
+    blood::finished(blood::texture_heights(
+        &placed, texels, w, h, x, y, &mut out, host,
+    ))?;
+    Ok(out)
 }
 
 pub fn mask_heights(t: &[f32], mask: &[u8]) -> Vec<f32> {
     let mut out = t.to_vec();
-    style_texture::mask_heights(&mut out, mask);
+    blood::mask_heights(&mut out, mask);
     out
 }
 
 pub fn texture_gain(depth: f32, invert: bool, bevel_depth: f32, size: f32) -> f32 {
-    style_texture::texture_gain(depth, invert, bevel_depth, size)
+    let mut out = 0.0;
+    blood::texture_gain(depth, invert, bevel_depth, size, &mut out);
+    out
 }
 
 pub fn texture_slope(t: &[f32], (w, h): Size, at: (i64, i64), k: i64, gain: f32) -> (f32, f32) {
-    style_texture::texture_slope(t, w, h, at.0, at.1, k, gain)
+    let mut out = [0.0; 2];
+    blood::texture_slope(t, w, h, at.0, at.1, k, gain, &mut out);
+    out.into()
 }
 
 pub fn texture_shade(hx: f32, hy: f32, light: (f32, f32, f32)) -> f32 {
-    style_texture::shade(hx, hy, light)
+    let mut out = 0.0;
+    blood::texture_shade(hx, hy, &<[f32; 3]>::from(light), &mut out);
+    out
 }
 
 /// What a contour's tables are asked for.
@@ -223,15 +248,26 @@ pub enum Table {
 }
 
 pub fn contour_table(contour: &Contour, range: Option<f32>, table: Table) -> Option<[u8; 256]> {
+    let (contour, range) = ([contour.into()], range.unwrap_or(f32::NAN));
+    let (mut lut, mut found) = ([0; 256], false);
     match table {
-        Table::Interior => style_contour::effect_lut(contour, false, range),
-        Table::Below(cap) => style_contour::below_lut(contour, false, range, cap),
-        Table::Bevel => style_contour::bevel_contour_lut(contour, false, range.unwrap_or(f32::NAN)),
+        Table::Interior => {
+            blood::contour_effect_lut(&contour, range, 0.0, &mut lut, &mut found);
+        }
+        Table::Below(cap) => {
+            blood::contour_effect_lut(&contour, range, cap, &mut lut, &mut found);
+        }
+        Table::Bevel => {
+            blood::contour_bevel_lut(&contour, range, &mut lut, &mut found);
+        }
     }
+    found.then_some(lut)
 }
 
 pub fn contour_cap(range: Option<f32>, cap: f64) -> [u8; 256] {
-    style_contour::below_cap_table(range, cap)
+    let mut out = [0; 256];
+    blood::contour_below_cap(range.unwrap_or(f32::NAN), cap, &mut out);
+    out
 }
 
 /// The curve before a table rounds it.
@@ -249,7 +285,12 @@ pub fn map_plane(
     control: &DrJobControl,
 ) -> Result<Vec<u8>, String> {
     let mut out = plane.to_vec();
-    style_contour::map_plane_with_job(&mut out, w, lut, support, JobContext::new(control))?;
+    let job = JobContext::new(control);
+    let (supported, host) = (support.is_some(), blood::host(&job));
+    let support = support.unwrap_or(&[]);
+    blood::finished(blood::contour_map_plane(
+        &mut out, w, lut, supported, support, host,
+    ))?;
     Ok(out)
 }
 
@@ -260,16 +301,22 @@ pub fn map_unit_plane(
     control: &DrJobControl,
 ) -> Result<Vec<f32>, String> {
     let mut out = plane.to_vec();
-    style_contour::map_unit_plane_with_job(&mut out, w, lut, JobContext::new(control))?;
+    let job = JobContext::new(control);
+    let host = blood::host(&job);
+    blood::finished(blood::contour_map_unit_plane(&mut out, w, lut, host))?;
     Ok(out)
 }
 
 pub fn read_lut(lut: &[u8; 256], at: f64) -> f64 {
-    style_contour::read_lut(lut, at)
+    let mut out = 0.0;
+    blood::contour_read_lut(lut, at, &mut out);
+    out
 }
 
 pub fn map_gloss(d: f32, lut: &[u8; 256]) -> f32 {
-    style_contour::map_gloss(d, lut)
+    let mut out = 0.0;
+    blood::contour_map_gloss(d, lut, &mut out);
+    out
 }
 
 /// A glow's or a Shape Burst's field: its origin, its size and its codes.
@@ -281,7 +328,7 @@ pub struct Field {
 }
 
 /// A gradient over a box, as the renderers hold it.
-pub struct Sampler(GradientSampler);
+pub struct Sampler(pub(crate) GradientSampler);
 
 impl Sampler {
     /// `bracketed` takes the bound of a Gradient Fill layer (`fill_bound`).
@@ -404,20 +451,24 @@ pub fn glow_ramp(
     control: &DrJobControl,
 ) -> Result<(Vec<u8>, Vec<u16>), String> {
     let mut plane = glow.plane.to_vec();
-    let cap = glow
-        .cap
-        .map(|(k, plane)| style_glow_gradient::GlowCap { k, plane });
-    let field = style_glow_gradient::ramp_field_with_job(
+    let mut field = vec![0; plane.len()];
+    let (k, cap_plane) = glow.cap.unwrap_or_default();
+    let job = JobContext::new(control);
+    blood::finished(blood::glow_ramp_field(
         &mut plane,
-        glow.source,
+        glow.source.unwrap_or(&[]),
         glow.w,
-        glow.origin,
-        fill,
+        glow.origin.0,
+        glow.origin.1,
+        &Stop::authored(fill),
         glow.jitter,
         glow.stream,
-        cap,
-        JobContext::new(control),
-    )?;
+        glow.cap.is_some(),
+        k,
+        cap_plane.unwrap_or(&[]),
+        &mut field,
+        blood::host(&job),
+    ))?;
     Ok((plane, field))
 }
 
@@ -484,6 +535,19 @@ pub struct BevelNumbers {
     pub gain: u32,
 }
 
+/// The Chisel's gain.
+fn facet_gain(b: Bevel) -> f32 {
+    let mut out = 0.0;
+    blood::bevel_facet_gain(
+        b.style as u32,
+        b.technique as u32,
+        b.size,
+        b.depth,
+        &mut out,
+    );
+    out
+}
+
 pub fn bevel_numbers(b: Bevel) -> BevelNumbers {
     BevelNumbers {
         smooth: smooth::applies(b.style, b.technique),
@@ -493,7 +557,7 @@ pub fn bevel_numbers(b: Bevel) -> BevelNumbers {
         smooth_reach: smooth::smooth_reach(b.style, b.size, b.soften),
         chisel_reach: chisel::chisel_law_reach(b.style, b.technique, b.size, b.soften),
         cut: smooth::outside_cut(b.style, b.technique, b.size, b.altitude),
-        gain: chisel::facet_gain(b.style, b.technique, b.size, b.depth).to_bits(),
+        gain: facet_gain(b).to_bits(),
     }
 }
 
@@ -533,7 +597,21 @@ pub fn smooth_shade(
     control: &DrJobControl,
 ) -> Result<Vec<f32>, String> {
     let job = JobContext::new(control);
-    smooth::smooth_shade_with_job(height, texture, w, h, gain, light, down, job)
+    let (t, tgain) = texture.unwrap_or((&[], 0.0));
+    let mut out = vec![0.0; w as usize * h as usize];
+    blood::finished(blood::bevel_smooth_shade(
+        height,
+        t,
+        tgain,
+        w,
+        h,
+        gain,
+        &<[f32; 3]>::from(light),
+        down,
+        &mut out,
+        blood::host(&job),
+    ))?;
+    Ok(out)
 }
 
 pub fn soften_shading(
@@ -552,7 +630,17 @@ pub fn facet_height(
     size: f32,
     control: &DrJobControl,
 ) -> Result<Vec<f32>, String> {
-    chisel::facet_height_with_job(signed, w, style, size, JobContext::new(control))
+    let (mut out, job) = (vec![0.0; signed.len()], JobContext::new(control));
+    let host = blood::host(&job);
+    blood::finished(blood::bevel_facet_height(
+        signed,
+        w,
+        style as u32,
+        size,
+        &mut out,
+        host,
+    ))?;
+    Ok(out)
 }
 
 pub fn inside_applies(mode: crate::blend::BlendMode, adjusted: bool) -> bool {

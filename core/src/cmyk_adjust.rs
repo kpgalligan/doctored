@@ -16,7 +16,7 @@
 //! RGB schema row unchanged, so the sliders mean what they mean on RGB), and
 //! the kernel is the RGB one (`HueSaturation::apply`) run on the C, M and Y
 //! plates' stored domain, with K handled as Photoshop handles it
-//! ([`hue_saturation_on_ink`]; #1, fitted on the Hue/Saturation take1 and
+//! (`hue_saturation_on_ink`; #1, fitted on the Hue/Saturation take1 and
 //! confirmed by `scripts/photoshop-probe/cmyk_k_take.py`'s one take):
 //!
 //! * not Colorize: `out = apply([1 − C, 1 − M, 1 − Y])`, `C' = 1 − out_r`
@@ -74,16 +74,17 @@
 //! the key; an unknown key or a value outside a stage's ranges refuses as
 //! malformed. A missing ink stage or curve is the identity and is skipped,
 //! never evaluated.
+//!
+//! The ops on ink are Blood's (`blood/cmyk_adjust.blood`), a run of inks at a time.
 
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::adjust_curves::{
-    composed_map_table, parse_map, parse_points, read_map_table, Spline, STAGE_NODES,
-};
+use crate::adjust_curves::{composed_map_table, parse_map, parse_points, Spline, STAGE_NODES};
 use crate::adjust_hue_saturation::HueSaturation;
 use crate::adjust_levels::LevelsStage;
+use crate::blood;
 use crate::cmyk_adjust_ink::InkKernel;
 use crate::cmyk_document::refused_sentence;
 
@@ -114,33 +115,10 @@ pub(crate) enum CmykAdjustment {
         maps: Arc<[[u8; 256]; 5]>,
         stages: Arc<[[u16; STAGE_NODES + 1]; 4]>,
     },
-    /// [`hue_saturation_on_ink`] (module doc).
+    /// `hue_saturation_on_ink` (module doc).
     HueSaturation(HueSaturation),
     /// Every other CMYK op (module doc).
     Ink(Arc<dyn InkKernel>),
-}
-
-/// Hue/Saturation on one straight ink quadruple in [0, 1] (module doc): the
-/// RGB kernel on `1 − C`, `1 − M`, `1 − Y` with K kept, or under Colorize
-/// the naive RGB of the ink through the kernel, separated with full GCR.
-pub(crate) fn hue_saturation_on_ink(kernel: &HueSaturation, ink: [f32; 4]) -> [f32; 4] {
-    let [c, m, y, k] = ink;
-    if !kernel.colorizes() {
-        let out = kernel.apply([1.0 - c, 1.0 - m, 1.0 - y]);
-        return [1.0 - out[0], 1.0 - out[1], 1.0 - out[2], k];
-    }
-    let paper = 1.0 - k;
-    let out = kernel.apply([(1.0 - c) * paper, (1.0 - m) * paper, (1.0 - y) * paper]);
-    let k_out = (1.0 - out[0].max(out[1]).max(out[2])).clamp(0.0, 1.0);
-    let room = 1.0 - k_out;
-    let plate = |v: f32| {
-        if room <= 0.0 {
-            0.0
-        } else {
-            ((1.0 - v - k_out) / room).clamp(0.0, 1.0)
-        }
-    };
-    [plate(out[0]), plate(out[1]), plate(out[2]), k_out]
 }
 
 /// The refusal of an RGB channel key in a CMYK document.
@@ -158,13 +136,16 @@ fn stage(params: &Map<String, Value>, what: &str) -> Result<LevelsStage, String>
     Ok(stage.without_toe())
 }
 
-/// A curve through `(0, 0)`, `(255, 255)` and only diagonal points: the
-/// natural spline through collinear points is that line, the identity
-/// (`adjust_curves::CurveLuts::is_identity`'s rule).
+/// A curve that is the identity (Blood's `straight`).
 fn straight(spline: &Spline) -> bool {
-    spline.points.first() == Some(&[0.0, 0.0])
-        && spline.points.last() == Some(&[255.0, 255.0])
-        && spline.points.iter().all(|p| p[0] == p[1])
+    let mut out = false;
+    blood::ink_curve_is_straight(&spline.points, &mut out);
+    out
+}
+
+/// A curve's points and second derivatives as Blood takes them, nothing for an absent one.
+fn knots(spline: &Option<Spline>) -> (&[[f64; 2]], &[f64]) {
+    spline.as_ref().map_or((&[], &[]), |s| (&s.points, &s.m))
 }
 
 impl CmykAdjustment {
@@ -266,40 +247,33 @@ impl CmykAdjustment {
     /// and absent curves are skipped. `depth_bits` (the document's, 8 or 16)
     /// is read only by a drawn curve.
     pub(crate) fn apply(&self, ink: [f32; 4], depth_bits: u32) -> [f32; 4] {
+        let mut inks = [ink];
+        self.apply_run(&mut inks, depth_bits);
+        inks[0]
+    }
+
+    /// [`Self::apply`] of each of a run of inks.
+    pub(crate) fn apply_run(&self, inks: &mut [[f32; 4]], depth_bits: u32) {
         match self {
-            Self::HueSaturation(kernel) => hue_saturation_on_ink(kernel, ink),
-            Self::CurveMaps { maps, stages } => std::array::from_fn(|p| {
-                if depth_bits <= 8 {
-                    let index = (ink[p].clamp(0.0, 1.0) * 255.0).round() as usize;
-                    f32::from(maps[0][usize::from(maps[1 + p][index])]) / 255.0
-                } else {
-                    read_map_table(&stages[p], ink[p])
-                }
-            }),
-            Self::Ink(kernel) => kernel.apply(ink),
-            Self::Levels { master, inks } => {
-                let master = (!master.is_identity()).then_some(master);
-                std::array::from_fn(|c| {
-                    let mut l = 1.0 - ink[c];
-                    if !inks[c].is_identity() {
-                        l = inks[c].apply(l);
-                    }
-                    if let Some(stage) = master {
-                        l = stage.apply(l);
-                    }
-                    1.0 - l
-                })
+            Self::HueSaturation(kernel) => {
+                blood::ink_hue_saturation(kernel.sliders(), kernel.table(), inks);
             }
-            Self::Curves { master, inks } => std::array::from_fn(|c| {
-                let mut x = f64::from(ink[c]) * 255.0;
-                if let Some(spline) = &inks[c] {
-                    x = spline.value(x);
+            Self::CurveMaps { maps, stages } => {
+                let (maps, stages) = (maps.as_flattened(), stages.as_flattened());
+                blood::ink_curve_maps(maps, stages, depth_bits, inks);
+            }
+            Self::Ink(kernel) => kernel.apply_run(inks),
+            Self::Levels { master, inks: own } => {
+                let [c, m, y, k] = *own;
+                blood::ink_levels(&[*master, c, m, y, k], inks);
+            }
+            Self::Curves { master, inks: own } => {
+                let (master_points, master_m) = knots(master);
+                for (p, curve) in own.iter().enumerate() {
+                    let (points, m) = knots(curve);
+                    blood::ink_curve(p, points, m, master_points, master_m, inks);
                 }
-                if let Some(spline) = master {
-                    x = spline.value(x);
-                }
-                (x / 255.0) as f32
-            }),
+            }
         }
     }
 
@@ -312,9 +286,11 @@ impl CmykAdjustment {
             Self::Curves { master, inks } => std::iter::once(master)
                 .chain(inks.iter())
                 .all(|curve| curve.as_ref().is_none_or(straight)),
-            Self::CurveMaps { maps, .. } => maps
-                .iter()
-                .all(|map| map.iter().enumerate().all(|(i, &v)| usize::from(v) == i)),
+            Self::CurveMaps { maps, .. } => {
+                let mut out = false;
+                blood::ink_maps_are_identity(maps.as_flattened(), &mut out);
+                out
+            }
             Self::HueSaturation(kernel) => kernel.is_identity(),
             Self::Ink(kernel) => kernel.is_identity(),
         }

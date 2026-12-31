@@ -42,15 +42,18 @@
 //! keeps it beside the JSON (`parsed`), and [`pattern_scratch`] and
 //! [`assemble_cmyk`] read it there, parsing only a component built without
 //! one. The finished sample is `cmyk_composite::codes`.
+//!
+//! The passes are Blood's (`blood/cmyk_artwork_render.blood`): the raster is walked a batch of pixels at a time, and each
+//! component composites its pass over the batch in the list's order, so each pixel takes its components in that order.
 
 use crate::artwork_render::{gradient_fill, gradient_frame, pattern_fill, MAX_COMPONENTS};
 use crate::artwork_window::{totals, Window};
-use crate::cmyk_composite::{codes, over};
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::pattern_tile::{ink_sampler, ink_scratch_bytes, InkSampler};
 use crate::precision_image::{pixel_count, reserved_vec};
-use crate::precision_render::checked_alpha;
-use crate::style_gradient::{fill_bound, GradientSampler};
+use crate::precision_render::alpha_checked;
+use crate::style_gradient::{fill_bound, GradientSampler, Stop};
 use crate::style_pattern_fill::PatternFill;
 use serde::Deserialize;
 
@@ -277,67 +280,78 @@ pub(crate) fn assemble_cmyk(
     }
     let mut out = reserved_vec(n)?;
     let w = width as usize;
-    let (mut px, mut py) = (0usize, 0usize);
-    for i in 0..n {
-        job.every(i)?;
-        let mut pixel = [0.0f32; 5];
+    let mut batch = vec![[0.0f32; 5]; n.min(BATCH)];
+    for start in (0..n).step_by(BATCH) {
+        job.every(start)?;
+        let acc = &mut batch[..(n - start).min(BATCH)];
+        acc.fill([0.0; 5]);
         for (index, component) in components.iter().enumerate() {
             let offset = offsets[index];
             // Outside its window a plane reads 0 (`artwork_window`).
-            let at = windows[index].and_then(|(window, _)| window.at(px, py));
+            let window: Vec<Window> = windows[index].iter().map(|&(window, _)| window).collect();
             match component {
                 CmykComponent::Coverage { ink, .. } => {
-                    let coverage = at.map_or(0, |k| samples[offset + k]);
-                    let alpha = checked_alpha(ink[4], 1.0, f32::from(coverage) / 65535.0)?;
-                    over(&mut pixel, [ink[0], ink[1], ink[2], ink[3]], alpha);
+                    let plane = &samples[offset..];
+                    alpha_checked(blood::ink_artwork_coverage(
+                        acc, start, w, &window, plane, ink,
+                    ))?;
                 }
                 CmykComponent::IntrinsicRgba8 { opacity, .. } => {
-                    let s = at.map_or([0; 4], |k| {
-                        let at = offset + k * 4;
-                        [
-                            intrinsic[at],
-                            intrinsic[at + 1],
-                            intrinsic[at + 2],
-                            intrinsic[at + 3],
-                        ]
-                    });
-                    let alpha = checked_alpha(*opacity, 1.0, f32::from(s[3]) / 255.0)?;
-                    if alpha > 0.0 {
-                        over(&mut pixel, intrinsic_ink([s[0], s[1], s[2]]), alpha);
-                    }
+                    let bytes = &intrinsic[offset..];
+                    let (mut alphas, mut count) = (vec![0.0; acc.len()], 0);
+                    let mut glyphs = vec![[0; 3]; acc.len()];
+                    alpha_checked(blood::ink_artwork_glyphs(
+                        start,
+                        w,
+                        &window,
+                        bytes,
+                        *opacity,
+                        &mut alphas,
+                        &mut glyphs,
+                        &mut count,
+                    ))?;
+                    let inks: Vec<[f32; 4]> =
+                        glyphs[..count].iter().map(|&s| intrinsic_ink(s)).collect();
+                    blood::ink_artwork_glyph_inks(acc, &alphas, &inks);
                 }
                 CmykComponent::Fill { ink } => {
-                    let alpha = checked_alpha(ink[4], 1.0, 1.0)?;
-                    over(&mut pixel, [ink[0], ink[1], ink[2], ink[3]], alpha);
+                    alpha_checked(blood::ink_artwork_fill(acc, ink))?;
                 }
                 CmykComponent::Gradient { inks, .. } => {
                     let Some(sampler) = samplers[index].as_ref() else {
                         return Err("artwork gradient component has no sampler".into());
                     };
-                    let t = sampler.t(px as f32 + 0.5, py as f32 + 0.5);
-                    let (cmy, opacity) =
-                        sampler.color_with(t, |k| [inks[k][0], inks[k][1], inks[k][2]]);
-                    let (k, _) = sampler.color_with(t, |k| [inks[k][3]; 3]);
-                    let alpha = checked_alpha(opacity, 1.0, 1.0)?;
-                    over(&mut pixel, [cmy[0], cmy[1], cmy[2], k[0]], alpha);
+                    let cmy = |k: usize| [inks[k][0], inks[k][1], inks[k][2]];
+                    let black = |k: usize| [inks[k][3]; 3];
+                    alpha_checked(blood::ink_artwork_gradient(
+                        acc,
+                        start,
+                        w,
+                        &sampler.numbers(),
+                        &Stop::colored(&sampler.fill, cmy),
+                        &Stop::colored(&sampler.fill, black),
+                    ))?;
                 }
                 CmykComponent::Pattern { .. } => {
                     let Some(sampler) = patterns[index].as_ref() else {
                         return Err("artwork pattern component has no sampler".into());
                     };
-                    let s = sampler.at(px as i64, py as i64);
-                    let alpha = checked_alpha(s[4], 1.0, 1.0)?;
-                    if alpha > 0.0 {
-                        over(&mut pixel, [s[0], s[1], s[2], s[3]], alpha);
-                    }
+                    let texels = sampler.level.premultiplied.as_flattened();
+                    alpha_checked(blood::ink_artwork_pattern(
+                        acc,
+                        start,
+                        w,
+                        &[sampler.placed()],
+                        texels,
+                    ))?;
                 }
             }
         }
-        out.push(codes(pixel));
-        px += 1;
-        if px == w {
-            (px, py) = (0, py + 1);
-        }
+        out.resize(start + acc.len(), [0; 5]);
+        blood::ink_artwork_codes(acc, &mut out[start..]);
     }
     Ok(out)
 }
+
+/// The pixels of one batch: the run the walk polls at.
+const BATCH: usize = 4096;

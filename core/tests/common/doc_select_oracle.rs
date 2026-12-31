@@ -128,3 +128,12 @@ pub fn offset_contour(
     }
     Ok(())
 }
+
+pub fn signed_distance_field_with_context(
+    mask: &[u8],
+    w: usize,
+    h: usize,
+    control: JobContext<'_>,
+) -> Result<Vec<f32>, String> {
+    signed_distance_from_membership(w, h, |i| mask[i] >= 128, control)
+}

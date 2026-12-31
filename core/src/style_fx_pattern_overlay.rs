@@ -16,10 +16,15 @@
 //!
 //! Only the layer rect of the plane is visited, polling `job` once per row.
 //! Nothing renders at opacity 0 or over a shape with no coverage.
+//!
+//! The coverage's loop is Blood's (`blood/style_fx_pattern_overlay.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::pattern_tile::PatternSampler;
 use crate::style::{EffectKind, PatternOverlay};
+use crate::style_fx_gradient_overlay::Visited;
+use crate::style_plane_ops::is_clear;
 use crate::style_render::{Contribution, Part, Placement, PlaneColor, RenderContext, Shape};
 
 /// Renders `fx` over `shape`: one Interior contribution (kind PatternOverlay,
@@ -36,7 +41,7 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     job.check()?;
-    if shape.coverage.iter().all(|&c| c == 0) {
+    if is_clear(&shape.coverage) {
         return Ok(Vec::new());
     }
     let sampler = crate::lab_style::painted_sampler(&fx.fill, ctx);
@@ -70,20 +75,11 @@ pub(crate) fn apply_tile_alpha(
     rect: (u32, u32, u32, u32),
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let (x0, y0, x1, y1) = rect;
-    for y in y0..y1 {
-        job.check()?;
-        for x in x0..x1 {
-            let i = shape.idx(x, y);
-            let cov = coverage[i];
-            if cov == 0 {
-                continue;
-            }
-            let lx = i64::from(x) + shape.origin.0;
-            let ly = i64::from(y) + shape.origin.1;
-            let a = sampler.at(lx, ly)[3];
-            coverage[i] = (f32::from(cov) * a).round() as u8;
-        }
-    }
-    Ok(())
+    blood::finished(blood::fx_tile_alpha(
+        &[sampler.placed()],
+        sampler.level.premultiplied.as_flattened(),
+        coverage,
+        &Visited::new(shape, rect),
+        blood::host(&job),
+    ))
 }

@@ -1,0 +1,200 @@
+// The ONE ink assembly loop's passes, ported from `core/src/cmyk_artwork_render.rs`, whose module doc has the components and
+// the ink each composites. The list's JSON, its samplers and the two conversions to ink, a document's profile's, stay
+// there, and so does the walk: a batch of pixels at a time, each component's pass over the batch in the list's order, which
+// is each pixel's components in that order.
+namespace doctored.cmyk_artwork_render
+
+/// The raster pixels a pass composites onto, in row-major order: the first one's index, and the raster's width.
+@derive(Copy)
+pub struct Batch {
+    pub start: u64
+    pub width: u64
+}
+
+fn Batch.x(b: Batch, k: u64) -> u64 { (b.start + k) % b.width }
+
+fn Batch.y(b: Batch, k: u64) -> u64 { (b.start + k) / b.width }
+
+fn inks(p: [f32; 5]) -> [f32; 4] { [p[0], p[1], p[2], p[3]] }
+
+/// A coverage component's `ink` at its alpha times the coverage of `samples`, its plane over `window`; outside its window
+/// a plane reads 0 (`artwork_window`).
+pub fn coverage_pass(
+    mut acc: [[f32; 5]],
+    batch: Batch,
+    window: doctored.artwork_window.Window,
+    samples: [u16],
+    ink: [f32; 5],
+) fails { doctored.precision_render.BelowFloor } {
+    for k in 0..acc.len() {
+        let at = window.at(batch.x(k), batch.y(k))
+        let coverage: u16 = if at is .Some(i) { samples[i] } else { 0 }
+        let alpha = doctored.precision_render.checked_alpha(ink[4], 1.0, coverage.to_f32() / 65535.0)?
+        doctored.cmyk_composite.over(mut acc[k], inks(ink), alpha)
+    }
+}
+
+/// An intrinsic component's glyph pixels: the alpha each lands at, in `alphas`, and the sRGB of those that land at all, in
+/// order, in `glyphs`; answers how many they are. `bytes` is its RGBA8 plane over `window`.
+pub fn glyph_pass(
+    batch: Batch,
+    window: doctored.artwork_window.Window,
+    bytes: [u8],
+    opacity: f32,
+    mut alphas: [f32],
+    mut glyphs: [[u8; 3]],
+) -> u64 fails { doctored.precision_render.BelowFloor } {
+    let count: u64 = 0
+    for k in 0..alphas.len() {
+        let at = window.at(batch.x(k), batch.y(k))
+        let s: [u8; 4] = [0, 0, 0, 0]
+        if at is .Some(i) { for c in 0..4 { s[c] = bytes[i * 4 + c] } }
+        let alpha = doctored.precision_render.checked_alpha(opacity, 1.0, s[3].to_f32() / 255.0)?
+        alphas[k] = alpha
+        if alpha > 0.0 {
+            glyphs[count] = [s[0], s[1], s[2]]
+            count += 1
+        }
+    }
+    count
+}
+
+/// The glyph pixels' inks, `glyph_pass`' answers converted, over the batch.
+pub fn glyph_inks(mut acc: [[f32; 5]], alphas: [f32], converted: [[f32; 4]]) {
+    let next: u64 = 0
+    for k in 0..acc.len() {
+        if alphas[k] > 0.0 {
+            doctored.cmyk_composite.over(mut acc[k], converted[next], alphas[k])
+            next += 1
+        }
+    }
+}
+
+/// A fill's `ink` at its alpha.
+pub fn fill_pass(mut acc: [[f32; 5]], ink: [f32; 5]) fails { doctored.precision_render.BelowFloor } {
+    for k in 0..acc.len() {
+        let alpha = doctored.precision_render.checked_alpha(ink[4], 1.0, 1.0)?
+        doctored.cmyk_composite.over(mut acc[k], inks(ink), alpha)
+    }
+}
+
+/// A gradient's ink at each pixel's centre: C, M and Y interpolated as one colour over `cmy`, and K as a second over
+/// `black`, each stop's K in all three slots, channel 0 read.
+pub fn gradient_pass(
+    mut acc: [[f32; 5]],
+    batch: Batch,
+    sampler: doctored.style_gradient.Sampler,
+    cmy: [doctored.style_gradient.Stop],
+    black: [doctored.style_gradient.Stop],
+) needs { doctored.libm.Libm } fails { doctored.precision_render.BelowFloor } {
+    let none: Vec<u16> = []
+    for k in 0..acc.len() {
+        let t = sampler.t(none, batch.x(k).to_f32() + 0.5, batch.y(k).to_f32() + 0.5)
+        let shade = sampler.color(cmy, t)
+        let key = sampler.color(black, t).color[0]
+        let alpha = doctored.precision_render.checked_alpha(shade.opacity, 1.0, 1.0)?
+        let ink: [f32; 4] = [shade.color[0], shade.color[1], shade.color[2], key]
+        doctored.cmyk_composite.over(mut acc[k], ink, alpha)
+    }
+}
+
+/// A pattern's ink at each pixel's grid point, sampled from the placed ink `level` (its texels `px`), at its alpha.
+pub fn pattern_pass(
+    mut acc: [[f32; 5]],
+    batch: Batch,
+    level: doctored.pattern_tile.Placed,
+    px: [f32],
+) fails { doctored.precision_render.BelowFloor } {
+    for k in 0..acc.len() {
+        let s = doctored.pattern_tile.sample(level, px, 5, batch.x(k).to_f64(), batch.y(k).to_f64())
+        let alpha = doctored.precision_render.checked_alpha(s[4], 1.0, 1.0)?
+        if alpha > 0.0 { doctored.cmyk_composite.over(mut acc[k], inks(s), alpha) }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_artwork_render.rs`. Each answers 1, or 3 for `precision_render.BelowFloor`; a trap answers 0.
+
+fn five(v: [f32]) -> [f32; 5] { [v[0], v[1], v[2], v[3], v[4]] }
+
+@export("drb_ink_artwork_coverage")
+pub fn export_coverage(
+    mut acc: [[f32; 5]],
+    start: u64,
+    width: u64,
+    window: [doctored.artwork_window.Window],
+    samples: [u16],
+    ink: [f32],
+) -> i32 {
+    try {
+        coverage_pass(mut acc, Batch { start, width }, window[0], samples, five(ink))?
+        1
+    } catch { doctored.precision_render.BelowFloor { .. } => doctored.precision_render.BELOW_FLOOR }
+}
+
+@export("drb_ink_artwork_glyphs")
+pub fn export_glyphs(
+    start: u64,
+    width: u64,
+    window: [doctored.artwork_window.Window],
+    bytes: [u8],
+    opacity: f32,
+    mut alphas: [f32],
+    mut glyphs: [[u8; 3]],
+    mut count: u64,
+) -> i32 {
+    try {
+        count = glyph_pass(Batch { start, width }, window[0], bytes, opacity, mut alphas, mut glyphs)?
+        1
+    } catch { doctored.precision_render.BelowFloor { .. } => doctored.precision_render.BELOW_FLOOR }
+}
+
+@export("drb_ink_artwork_glyph_inks")
+pub fn export_glyph_inks(mut acc: [[f32; 5]], alphas: [f32], converted: [[f32; 4]]) -> i32 {
+    glyph_inks(mut acc, alphas, converted)
+    1
+}
+
+@export("drb_ink_artwork_fill")
+pub fn export_fill(mut acc: [[f32; 5]], ink: [f32]) -> i32 {
+    try {
+        fill_pass(mut acc, five(ink))?
+        1
+    } catch { doctored.precision_render.BelowFloor { .. } => doctored.precision_render.BELOW_FLOOR }
+}
+
+@export("drb_ink_artwork_gradient")
+pub fn export_gradient(
+    mut acc: [[f32; 5]],
+    start: u64,
+    width: u64,
+    sampler: [doctored.style_gradient.Sampler],
+    cmy: [doctored.style_gradient.Stop],
+    black: [doctored.style_gradient.Stop],
+) -> i32 needs { doctored.libm.Libm } {
+    try {
+        gradient_pass(mut acc, Batch { start, width }, sampler[0], cmy, black)?
+        1
+    } catch { doctored.precision_render.BelowFloor { .. } => doctored.precision_render.BELOW_FLOOR }
+}
+
+@export("drb_ink_artwork_pattern")
+pub fn export_pattern(
+    mut acc: [[f32; 5]],
+    start: u64,
+    width: u64,
+    level: [doctored.pattern_tile.Placed],
+    px: [f32],
+) -> i32 {
+    try {
+        pattern_pass(mut acc, Batch { start, width }, level[0], px)?
+        1
+    } catch { doctored.precision_render.BelowFloor { .. } => doctored.precision_render.BELOW_FLOOR }
+}
+
+/// Each finished sample's stored codes.
+@export("drb_ink_artwork_codes")
+pub fn export_codes(acc: [[f32; 5]], mut out: [[u16; 5]]) -> i32 {
+    for k in 0..acc.len() { out[k] = doctored.cmyk_composite.codes(acc[k]) }
+    1
+}

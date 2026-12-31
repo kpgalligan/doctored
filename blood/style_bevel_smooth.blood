@@ -4,7 +4,7 @@
 namespace doctored.style_bevel_smooth
 
 /// The slope's gain `c` (module doc): the runner's FIT, 1.00 on the grid
-/// 0.90..=1.10. `core/src/style_bevel_smooth.rs` has the same number.
+/// 0.90..=1.10.
 pub const SMOOTH_GAIN: f32 = 1.0
 
 /// The lowest light altitude, in degrees, at which a Smooth Outer Bevel's

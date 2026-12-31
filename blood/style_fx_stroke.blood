@@ -1,0 +1,105 @@
+// The Stroke's inside band and its gradient's coverage, ported from `core/src/style_fx_stroke.rs`, whose module doc has the
+// bands, the fills and how they were measured. The outside band is `style_stroke_distance`'s.
+namespace doctored.style_fx_stroke
+
+/// The inside band of `position` at `n` px, in `band`, of the coverage's size (module doc): NA1
+/// (`inside_corner_band`) for Center's inner half, and for Inside when the
+/// shape has a partial pixel; else (Inside on a binary shape)
+/// `inside_stroke_band`, byte for byte as before.
+///
+/// `has_partial` gates the whole plane, so one partial pixel moves the
+/// shape's binary regions to NA1 too. Along a hard axis-aligned edge the two
+/// bands are equal at an integer `n` (every dialog Size; the confirm
+/// runner's selftest checks n = 2, 3, 5, 8, 12): the nearest transparent
+/// pixel is axial, so the chamfer distance is the Euclidean one. On a hard
+/// diagonal or curved edge, and at a fractional `n` (an MCP Size), the two
+/// can differ by the chamfer's off-axis lengths (`style_stroke_distance`'s
+/// module doc); no take measured that.
+pub fn inner_band(
+    position: doctored.style_model.StrokePosition,
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    n: f32,
+    mut band: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if position == .Center || doctored.style_aa_band.has_partial(coverage) {
+        let across = w.to_u64()
+        let down = h.to_u64()
+        doctored.style_stroke_distance.inside_corner_band(coverage, across, down, n, mut band, job)?
+        return
+    }
+    doctored.style_plane_ops.inside_stroke_band(coverage, w, h, n, mut band, job)?
+}
+
+/// Multiplies every covered pixel of `band` by the opacity of `stops` at its centre (layer coordinates), over the
+/// stroke's box or, for a Shape Burst, reading its field. Only covered pixels are visited — with a
+/// large shadow beside the stroke the padding can be most of the plane.
+/// Polls `job` once per ROW (13A-5b-i).
+@overflow(wrap)
+pub fn gradient_fill(
+    mut band: [u8],
+    on: doctored.style_fx_gradient_overlay.Visited,
+    sampler: doctored.style_gradient.Sampler,
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let across = on.w.to_u64()
+    for y in on.rect[1]..on.rect[3] {
+        job.check()?
+        for x in on.rect[0]..on.rect[2] {
+            let i = y.to_u64() * across + x.to_u64()
+            let cov = band[i]
+            if cov == 0 { continue }
+            let lx = x.to_i64() + on.origin[0]
+            let ly = y.to_i64() + on.origin[1]
+            band[i] = doctored.style_fx_gradient_overlay.at_stop_opacity(
+                cov,
+                sampler,
+                field,
+                stops,
+                lx,
+                ly,
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_fx_stroke.rs`. A position crosses as its place. Each answers 1, or 2 when cancelled; a trap
+// answers 0.
+
+@export("drb_fx_stroke_inner_band")
+pub fn export_inner_band(
+    position: u32,
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    n: f32,
+    mut band: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let at = doctored.style_model.StrokePosition.from_code(position)
+    try {
+        inner_band(at, coverage, w, h, n, mut band, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fx_stroke_gradient")
+pub fn export_gradient_fill(
+    mut band: [u8],
+    on: [doctored.style_fx_gradient_overlay.Visited],
+    sampler: [doctored.style_gradient.Sampler],
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        gradient_fill(mut band, on[0], sampler[0], field, stops, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

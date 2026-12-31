@@ -33,6 +33,18 @@ pub fn StrokePosition.from_code(code: u32) -> StrokePosition {
     positions[code.to_u64()]
 }
 
+/// Where a glow comes from: the inside of the contour, or the interior.
+@derive(Copy, Eq)
+pub enum GlowSource {
+    Edge
+    Center
+}
+
+pub fn GlowSource.from_code(code: u32) -> GlowSource {
+    let sources: [GlowSource; 2] = [.Edge, .Center]
+    sources[code.to_u64()]
+}
+
 @derive(Copy, Eq)
 pub enum BevelStyle {
     OuterBevel
@@ -77,4 +89,35 @@ pub fn BlendIfChannel.from_code(code: u32) -> BlendIfChannel {
     let channels: [BlendIfChannel; 8]
         = [.Gray, .Red, .Green, .Blue, .Cyan, .Magenta, .Yellow, .Black]
     channels[code.to_u64()]
+}
+
+/// The ten effect kinds, in `core/src/style_effects.rs`'s order, which is the render order.
+@derive(Copy, Eq)
+pub enum EffectKind {
+    DropShadow
+    OuterGlow
+    Stroke
+    PatternOverlay
+    GradientOverlay
+    ColorOverlay
+    Satin
+    InnerGlow
+    InnerShadow
+    BevelEmboss
+}
+
+pub fn EffectKind.from_code(code: u32) -> EffectKind {
+    let kinds: [EffectKind; 10] = [
+        .DropShadow,
+        .OuterGlow,
+        .Stroke,
+        .PatternOverlay,
+        .GradientOverlay,
+        .ColorOverlay,
+        .Satin,
+        .InnerGlow,
+        .InnerShadow,
+        .BevelEmboss,
+    ]
+    kinds[code.to_u64()]
 }

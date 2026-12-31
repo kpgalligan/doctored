@@ -97,7 +97,7 @@ pub(crate) struct RangeRecord {
 }
 
 /// `blend_if`'s ranges, the primary first, and how many they are.
-fn ranges(blend_if: &BlendIf) -> ([RangeRecord; 1 + MAX_EXTRA_RANGES], usize) {
+pub(crate) fn ranges(blend_if: &BlendIf) -> ([RangeRecord; 1 + MAX_EXTRA_RANGES], usize) {
     let mut out = [RangeRecord::default(); 1 + MAX_EXTRA_RANGES];
     let mut count = 0;
     for (slot, range) in out.iter_mut().zip(blend_if.ranges()) {

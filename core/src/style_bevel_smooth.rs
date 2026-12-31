@@ -20,9 +20,9 @@
 //!   that draws; Emboss draws both halves. Pillow Emboss shades
 //!   [`pillow_height`] instead, `H·a + (1 − H)(1 − a)`: the inside falls
 //!   toward the edge and the outside rises away from it.
-//! - SLOPE and SHADING ([`smooth_shade_with_job`]): `hx = c · depth · W ·
+//! - SLOPE and SHADING (`smooth_shade`): `hx = c · depth · W ·
 //!   (h[x+1] − h[x−1]) / 2` and the same in y, reads clamped to the plane,
-//!   with `c` = [`SMOOTH_GAIN`]; a Texture adds its slopes
+//!   with `c` = `SMOOTH_GAIN`; a Texture adds its slopes
 //!   (`style_texture::texture_slope`); direction `down` negates both; then
 //!   `style_texture::shade`, the NORMALIZED law, with or without a texture.
 //! - SOFTEN ([`soften_shading_with_job`]): the signed shading through a box
@@ -107,10 +107,6 @@ use crate::job_control::JobContext;
 use crate::sampling_box::{self, BoxRows, PairMemory};
 use crate::style_model::{BevelStyle, BevelTechnique};
 
-/// The slope's gain `c` (module doc): the runner's FIT, 1.00 on the grid
-/// 0.90..=1.10. `blood/style_bevel_smooth.blood` has the same number.
-pub(crate) const SMOOTH_GAIN: f32 = 1.0;
-
 /// The outside count `n_out` of the module doc's OUTSIDE CUT: `law_width(
 /// style, size) − 1` for a Smooth Outer Bevel lit from at least
 /// `CUT_ALTITUDE` degrees (`altitude` the resolved one); `None` for every
@@ -151,6 +147,8 @@ pub(crate) fn cut_outside_with_job(
     let mut ring = sampling_box::zeros(BoxRows::ring_len(wu, hu, n_out as usize))?;
     let mut column = sampling_box::zeros(wu)?;
     let mut members = sampling_box::zeros(wu * hu)?;
+    // As many as the shading, the coverage and the box sums each have.
+    d.truncate(coverage.len().min(members.len()));
     sampling_box::checked(blood::bevel_cut_outside(
         &mut d,
         coverage,
@@ -216,7 +214,12 @@ pub(crate) fn smooth_height_with_job(
 ) -> Result<Vec<f32>, String> {
     let width = law_width(style, size);
     let mut memory = PairMemory::new(w as usize, h as usize, width)?;
-    let mut out = vec![0.0; coverage.len()];
+    let len = if width == 0 {
+        coverage.len()
+    } else {
+        memory.out.len()
+    };
+    let mut out = vec![0.0; len];
     sampling_box::checked(blood::bevel_smooth_height(
         coverage,
         w,
@@ -242,38 +245,6 @@ pub(crate) fn pillow_height(height: &[f32], coverage: &[u8]) -> Vec<f32> {
     out
 }
 
-/// The signed shading `d` per pixel (module doc): the central differences
-/// of `height` times `gain / 2` (reads clamped), plus the texture's slopes
-/// (`(t, gain)`) when there is one, negated for `down`, through the
-/// NORMALIZED law under `light` `(lx, ly, lz)`. Polls `job` once per row.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn smooth_shade_with_job(
-    height: &[f32],
-    texture: Option<(&[f32], f32)>,
-    w: u32,
-    h: u32,
-    gain: f32,
-    light: (f32, f32, f32),
-    down: bool,
-    job: JobContext<'_>,
-) -> Result<Vec<f32>, String> {
-    let (t, tgain) = texture.unwrap_or((&[], 0.0));
-    let mut out = vec![0.0; height.len()];
-    blood::finished(blood::bevel_smooth_shade(
-        height,
-        t,
-        tgain,
-        w,
-        h,
-        gain,
-        &<[f32; 3]>::from(light),
-        down,
-        &mut out,
-        blood::host(&job),
-    ))?;
-    Ok(out)
-}
-
 /// Soften on the shading (module doc): `d` through a box pair of
 /// `pair_width(soften)`; `d` unchanged at width 0.
 pub(crate) fn soften_shading_with_job(
@@ -296,5 +267,8 @@ pub(crate) fn soften_shading_with_job(
         &mut memory.out,
         blood::host(&job),
     ))?;
+    if width > 0 {
+        d.truncate(memory.out.len());
+    }
     Ok(d)
 }

@@ -57,6 +57,8 @@
 //!   pixel moves `w` of the way to it. `colors` (RGB numbers) refuses.
 //!   Replace Color applies to pixels only, so it refuses as an adjustment
 //!   layer ([`InkKernel::layer_refusal`]).
+//!
+//! The tone and the ops are Blood's (`blood/cmyk_adjust_ink.blood`), a run of inks at a time; their parse is here.
 
 use std::sync::Arc;
 
@@ -64,21 +66,24 @@ use serde_json::{Map, Value};
 
 use crate::adjust_hue_saturation::HueSaturation;
 use crate::adjust_map::MapMethod;
-use crate::adjust_math::luma;
 use crate::adjust_mix::{truncate_1024, SelectiveColor};
 use crate::adjust_parse::{boolean, num_in, num_in_f64};
-use crate::adjust_replace_color::falloff;
+use crate::blood;
 use crate::cmyk_document::refused_sentence;
-use crate::gradient_field::{
-    midpoint_fraction, midpoint_valid, round_midpoint, segment, smooth_color, ClassicBound,
-};
+use crate::gradient_field::{midpoint_valid, round_midpoint};
 
 /// One ink op on a CMYK document: straight ink quadruples in [0, 1].
 pub(crate) trait InkKernel: Send + Sync {
     /// The op name the inspection reports (`levels`, `channel_mixer`, …).
     fn operation(&self) -> &'static str;
-    /// One straight ink quadruple (C, M, Y, K) in [0, 1].
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4];
+    /// Each of a run of straight ink quadruples (C, M, Y, K) in [0, 1].
+    fn apply_run(&self, inks: &mut [[f32; 4]]);
+    /// [`InkKernel::apply_run`] of one.
+    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
+        let mut inks = [ink];
+        self.apply_run(&mut inks);
+        inks[0]
+    }
     /// Whether the op changes nothing whatever the ink.
     fn is_identity(&self) -> bool;
     /// The heap bytes the parsed op holds.
@@ -101,7 +106,9 @@ pub(crate) trait InkKernel: Send + Sync {
 
 /// The ONE CMYK tone formula (module doc).
 pub(crate) fn ink_tone(ink: [f32; 4]) -> f32 {
-    luma([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]) * (1.0 - ink[3])
+    let mut out = [0.0];
+    blood::ink_tone(&[ink], &mut out);
+    out[0]
 }
 
 /// The refusal of an RGB key in a CMYK op's params.
@@ -191,18 +198,14 @@ impl InkKernel for InkMixer {
         "channel_mixer"
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        self.rows.map(|r| {
-            (r[0] * ink[0] + r[1] * ink[1] + r[2] * ink[2] + r[3] * ink[3] + r[4]).clamp(0.0, 1.0)
-        })
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        blood::ink_mixer(&self.rows, inks);
     }
 
     fn is_identity(&self) -> bool {
-        self.rows.iter().enumerate().all(|(o, r)| {
-            r.iter()
-                .enumerate()
-                .all(|(j, v)| *v == if j == o { 1.0 } else { 0.0 })
-        })
+        let mut out = false;
+        blood::ink_mixer_is_identity(&self.rows, &mut out);
+        out
     }
 
     fn heap_bytes(&self) -> u64 {
@@ -248,11 +251,8 @@ impl InkKernel for InkSelective {
         "selective_color"
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        let weights = self
-            .kernel
-            .weights([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]);
-        self.kernel.nudged(ink, weights)
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        blood::ink_selective(std::slice::from_ref(&self.kernel), inks);
     }
 
     fn is_identity(&self) -> bool {
@@ -286,12 +286,8 @@ impl InkKernel for InkThreshold {
         "threshold"
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        if ink_tone(ink) >= self.level {
-            [0.0; 4]
-        } else {
-            [0.0, 0.0, 0.0, 1.0]
-        }
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        blood::ink_threshold(self.level, inks);
     }
 
     fn is_identity(&self) -> bool {
@@ -311,12 +307,21 @@ const MAX_STOPS: usize = 32;
 /// One gradient-map stop: position, ink and opacity, each in [0, 1], and
 /// its colour and opacity midpoints toward the next stop (module doc).
 #[derive(Clone, Copy)]
-struct InkStop {
+#[repr(C)]
+pub(crate) struct InkStop {
     position: f32,
     ink: [f32; 4],
     opacity: f32,
     midpoint: f32,
     opacity_midpoint: f32,
+}
+
+/// Gradient Map's settings as Blood takes them, each flag 1 or 0.
+#[repr(C)]
+pub(crate) struct MapSettings {
+    reverse: u32,
+    classic: u32,
+    smoothness: f32,
 }
 
 /// Gradient Map on ink (module doc).
@@ -441,43 +446,19 @@ impl InkKernel for InkGradientMap {
         "gradient_map"
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        let mut t = ink_tone(ink).clamp(0.0, 1.0);
-        if self.reverse {
-            t = 1.0 - t;
-        }
-        let Some((i, j, f)) = segment(self.stops.len(), t, |i| self.stops[i].position) else {
-            return ink;
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        let settings = MapSettings {
+            reverse: self.reverse.into(),
+            classic: (self.method == Some(MapMethod::Classic)).into(),
+            smoothness: self.smoothness,
         };
-        let (a, b) = (self.stops[i], self.stops[j]);
-        let Some(MapMethod::Classic) = self.method else {
-            let opacity = (a.opacity + (b.opacity - a.opacity) * f).clamp(0.0, 1.0);
-            return std::array::from_fn(|p| {
-                let mapped = a.ink[p] + (b.ink[p] - a.ink[p]) * f;
-                ink[p] + (mapped - ink[p]) * opacity
-            });
-        };
-        let fo = if i == j {
-            f
-        } else {
-            midpoint_fraction(f, a.opacity_midpoint)
-        };
-        let opacity = (a.opacity + (b.opacity - a.opacity) * fo).clamp(0.0, 1.0);
-        let stops = &self.stops;
-        let mapped = smooth_color::<4>(
-            stops.len(),
-            t,
-            self.smoothness,
-            ClassicBound::Bracket,
-            |s| stops[s].position,
-            |s| stops[s].midpoint,
-            |s| stops[s].ink,
-        );
-        std::array::from_fn(|p| ink[p] + (mapped[p] - ink[p]) * opacity)
+        blood::ink_gradient_map(&self.stops, &[settings], inks);
     }
 
     fn is_identity(&self) -> bool {
-        self.stops.iter().all(|s| s.opacity == 0.0)
+        let mut out = false;
+        blood::ink_gradient_map_is_identity(&self.stops, &mut out);
+        out
     }
 
     fn heap_bytes(&self) -> u64 {
@@ -534,21 +515,6 @@ impl InkReplaceColor {
             edit,
         })
     }
-
-    fn weight(&self, ink: [f32; 4]) -> f32 {
-        let code = ink.map(|v| v * 255.0);
-        let d = self
-            .inks
-            .iter()
-            .map(|c| {
-                (0..4)
-                    .map(|p| (code[p] - c[p]) * (code[p] - c[p]))
-                    .sum::<f32>()
-                    .sqrt()
-            })
-            .fold(f32::INFINITY, f32::min);
-        falloff(d, self.fuzziness)
-    }
 }
 
 impl InkKernel for InkReplaceColor {
@@ -556,17 +522,9 @@ impl InkKernel for InkReplaceColor {
         "replace_color"
     }
 
-    fn apply(&self, ink: [f32; 4]) -> [f32; 4] {
-        let w = self.weight(ink);
-        if w <= 0.0 {
-            return ink;
-        }
-        let rgb = self.edit.apply([1.0 - ink[0], 1.0 - ink[1], 1.0 - ink[2]]);
-        let edited = [1.0 - rgb[0], 1.0 - rgb[1], 1.0 - rgb[2], ink[3]];
-        if w >= 1.0 {
-            return edited;
-        }
-        std::array::from_fn(|p| ink[p] + w * (edited[p] - ink[p]))
+    fn apply_run(&self, inks: &mut [[f32; 4]]) {
+        let (sliders, table) = (self.edit.sliders(), self.edit.table());
+        blood::ink_replace_color(&self.inks, self.fuzziness, sliders, table, inks);
     }
 
     fn is_identity(&self) -> bool {

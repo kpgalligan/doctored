@@ -15,12 +15,12 @@ Detail belongs in the source file's own header comment.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
 - `cmyk_color.rs` — the RGB→CMYK, CMYK→RGB and (4c) CMYK→CMYK legs over the ICC engine (shared with soft proof and the flat open) and the 33⁴ view link.
 - `cmyk_style.rs` — CMYK layer styles: a styled record's shape, planes, inks (`TexelInk`, the sRGB → ink leg) and tone for `cmyk_style_row`; hex, D-K black, plans.
-- `cmyk_style_row.rs` — KERNEL: one styled CMYK record onto an ink row in D3 order (Below, knockout unit vs `B0`, Interior, D6); an adjustment's interior.
+- `cmyk_style_row.rs` — KERNEL: one styled CMYK record onto an ink row in D3 order: the order and the document's reads; each pass over the row is `blood/cmyk_style_row.blood`.
 - `cmyk_composite.rs` — KERNEL: CMYKA over and moded over/tone mix on `1 − ink` (`ink_blended`), Pass Through gate, frozen over, paper flatten (masters in `blend.rs`).
 - `cmyk_stack.rs` — the ONE CMYK row compositor over the record tree: modes, Fill, masks, groups, clip units, tone records, styled records, knockout `B0`; strided rows.
-- `cmyk_adjust.rs` — KERNEL: Levels on `1 − ink`, Curves on ink points and drawn maps, Hue/Saturation on `1 − C/M/Y` with K held.
+- `cmyk_adjust.rs` — KERNEL: Levels, Curves, drawn maps and Hue/Saturation on ink: the parsed op and its JSON; `blood/cmyk_adjust.blood` runs it on a run of inks.
 - `cmyk_adjust_layer.rs` — `CmykAdjustmentState`, the CMYK adjustment record, add/add-at/set/destructive apply and their plans.
-- `cmyk_adjust_ink.rs` — KERNEL: `InkKernel`, `ink_tone`, and Channel Mixer, Selective Color, Threshold, Gradient Map, Replace Color on ink.
+- `cmyk_adjust_ink.rs` — KERNEL: `InkKernel`, `ink_tone` and the parse of the five native ink ops, which `blood/cmyk_adjust_ink.blood` runs.
 - `cmyk_adjust_rgb.rs` — `parse_cmyk` (the one CMYK op dispatch), `InkRgb` (an RGB kernel per plate or on CMY), the refusal table.
 - `cmyk_filter.rs` — Filter menu on CMYK as two RGBA16 `L` passes of the RGB selected-filter path; lock rule, plans, refusals.
 - `cmyk_passes.rs` — the two `L = 1 − ink` RGBA16 pass documents a CMYK edit runs a shipped RGB16 op on, and `join_sample`, the join back into ink.
@@ -59,7 +59,7 @@ Detail belongs in the source file's own header comment.
 - `cmyk_export_ink.rs` — kept-CMYK export stages on paper: `resize_cmyk`, PLATE-L output sharpen, depth; its plan, the max stage peak.
 - `cmyk_preset_file.rs` — `.acv`/`.alv` with ink channels → CMYK Levels/Curves params.
 - `ffi_cmyk_colour.rs` — the CMYK colour exports: profile edits, New in CMYK, proof, separate, tone analysis, clip display, preset decode.
-- `cmyk_artwork_render.rs` — KERNEL: type/shape/fill/pattern on ink: `cmyk_components`, `assemble_cmyk` (`artwork_render`'s walk), `pattern_scratch`.
+- `cmyk_artwork_render.rs` — KERNEL: type/shape/fill/pattern on ink: `cmyk_components`, `assemble_cmyk` (passes in `blood/cmyk_artwork_render.blood`), `pattern_scratch`.
 - `cmyk_artwork.rs` — `PrecisionDocument::cmyk_artwork` (publish a CMYK raster with its description), the glyph sRGB→ink leg, `artwork_colors`.
 - `cmyk_lock.rs` — `restoring_cmyk_alpha`: a transparency lock's restore on a CMYK raster, `restoring_alpha`'s arm (a read-only scan, then a banded write).
 - `ffi_cmyk_artwork.rs` — `dr_precision_doc_cmyk_artwork`, `dr_cmyk_artwork_colors`.
@@ -405,21 +405,18 @@ Detail belongs in the source file's own header comment.
 - `style_inside_layer.rs` — KERNEL: the Inner Shadow composited inside the layer on its partial-alpha ring (IK1): the walk; the weights, `X` and the delta are `blood/style_inside_layer.blood`.
 - `style_adjustment.rs` — a style / Blend If on an 8-bit adjustment layer: its shape (mask over the canvas) and the in-place interior `style_composite` applies after its Below effects.
 - `style_float.rs` — a style in a 32-bit float document: `FloatStyle`, sRGB → linear effect colour and the effect's float kind, measured in Photoshop.
-- `style_fx_*.rs` / `style_blend_if.rs` — one effect each (shadows, glows, stroke, colour/gradient overlay, bevel/emboss, satin) and the Blend If weight (`blood/style_blend_if.blood`).
+- `style_fx_*.rs` / `style_blend_if.rs` — one effect each (its contributions; its planes are `blood/style_fx_*.blood`) and the Blend If weight (`blood/style_blend_if.blood`).
 - `style_bevel_smooth.rs` — KERNEL: the measured Smooth bevel law `B`: box-pair height, Depth·W slope, NORMALIZED shading, Soften, Outer's W − 1 cut at ≥ 45° (`blood/style_bevel_smooth.blood`).
 - `style_bevel_chisel.rs` — KERNEL: the measured Chisel law on Pillow Emboss Hard/Soft (other arms keep the lateral kernel: #2): facet, gain, reach (`blood/style_bevel_chisel.blood`).
-- `style_matte.rs` — KERNEL: the effects' box-pair law (`law_matte_with_job`, `LawBand`) for shadows, glows and satin, and `Matte` (satin at Size 0; Spread 100 %); in `blood/`.
-- `style_fx_satin.rs` — Satin: the law's matte at spread 0, the two shifted copies each contour-mapped, `|C(a) − C(b)|`, invert, × coverage.
-- `style_fx_pattern_overlay.rs` — KERNEL: the Pattern Overlay renderer (one Interior contribution; coverage × tile alpha; layer coordinates only).
+- `style_matte.rs` — KERNEL: the effects' box-pair law (`law_matte_with_job`, `LawBand`), `Soft` (what a soft effect crosses as) and `Matte` (Size 0; Spread 100 %); in `blood/`.
+- `style_fx_satin.rs` — Satin: the law's matte at spread 0, the two shifted copies each contour-mapped, `|C(a) − C(b)|`, invert, × coverage (in `blood/`).
+- `style_fx_pattern_overlay.rs` — KERNEL: the Pattern Overlay renderer (one Interior contribution; coverage × tile alpha, in `blood/`; layer coordinates only).
 - `style_stroke_distance.rs` — KERNEL: 5×5 chamfer, `outside_corner_band`, `band_under_layer`, `inside_corner_band` (Center, AA Inside), `inner_half_alpha`, `contour_distance`; in `blood/`.
-- `style_aa_band.rs` — KERNEL: `has_partial`; the law's band measured from the anti-aliased contour (`b_full`, `b_part`, their max) is `blood/style_aa_band.blood`.
 - `opacity_byte.rs` — KERNEL leaf: the byte Opacity and Fill below 32 bits (measured), `code` / `quantized` / `composite` / `joint` (both bytes' product); composites and PSD bytes read it.
 - `style_stroke_fill.rs` — KERNEL: the Stroke's Shape Burst field (`burst_t`, `burst_field`) and its gradient box grown by the band's reach (`blood/style_stroke_fill.blood`).
 - `style_contour.rs` — KERNEL: layer style contours: `Contour`, its presets and curves; the measured tables, spline, Range, Below cap and maps are `blood/style_contour.blood`.
 - `style_contour_json.rs` — the contour keys of the style JSON: the contour object both ways, the conditional writers, `carries_contour`.
-- `style_noise.rs` — KERNEL: layer style Noise: take 2's ADD law, the positional grain at layer coordinates, the Below-capped fused pass (`blood/style_noise.blood`).
-- `style_texture.rs` — KERNEL: the Bevel & Emboss Texture: Gray heights from the placed tile, take 2's REFIT law and gain, the slopes (`blood/style_texture.blood`).
-- `style_glow_gradient.rs` — KERNEL: gradient glows and Jitter: the post-take ramp, SPREAD-1, the t field (`blood/style_glow_gradient.blood`); `ramp_color`, `glow_carries_stops`.
+- `style_glow_gradient.rs` — KERNEL: gradient glows: `ramp_color`, `glow_carries_stops`; the ramp, Jitter and the t field are `blood/style_glow_gradient.blood`.
 - `resources.rs` / `ffi_resources.rs` / `render_scratch.rs` — one-live-set allocation identity accounting, synchronized cache eviction and conservative projection scratch estimates.
 - `resources_cache.rs` — pinned style-cache inventory snapshots, kept apart from the cache lookup so accounting cannot change its keys or pixels.
 - `regional.rs` / `regional_plan.rs` / `doc_regional.rs` / `doc_regional_walk.rs` — Phase 13A's REGIONAL COMPOSITOR, 8/16/float (`regional.rs`'s module doc IS the contract); plan types; byte walk.

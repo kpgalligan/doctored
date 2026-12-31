@@ -1,0 +1,47 @@
+// The Pattern Overlay's coverage, ported from `core/src/style_fx_pattern_overlay.rs`, whose module doc has where the tile
+// sits. The colour is sampled where the overlay is composited.
+namespace doctored.style_fx_pattern_overlay
+
+/// The ONE coverage × tile-alpha loop, shared by the overlay and a
+/// Pattern stroke's band (`style_fx_stroke`): every nonzero `coverage` byte
+/// of the plane inside `on.rect` (plane px, end exclusive)
+/// becomes `round(c × a)`, `a` the alpha of the placed tile `level` (its texels `px`) at that pixel's layer
+/// grid point. A byte outside the rect is left as it is, so the caller's
+/// rect must hold every nonzero byte. Polls `job` once per row.
+@overflow(wrap)
+pub fn apply_tile_alpha(
+    level: doctored.pattern_tile.Placed,
+    px: [f32],
+    mut coverage: [u8],
+    on: doctored.style_fx_gradient_overlay.Visited,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let across = on.w.to_u64()
+    for y in on.rect[1]..on.rect[3] {
+        job.check()?
+        for x in on.rect[0]..on.rect[2] {
+            let i = y.to_u64() * across + x.to_u64()
+            let cov = coverage[i]
+            if cov == 0 { continue }
+            let lx = (x.to_i64() + on.origin[0]).to_f64()
+            let ly = (y.to_i64() + on.origin[1]).to_f64()
+            let a = doctored.pattern_tile.sample(level, px, 4, lx, ly)[3]
+            coverage[i] = (cov.to_f32() * a).round().to_u8()
+        }
+    }
+}
+
+/// For `core/src/style_fx_pattern_overlay.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_fx_tile_alpha")
+pub fn export_tile_alpha(
+    level: [doctored.pattern_tile.Placed],
+    px: [f32],
+    mut coverage: [u8],
+    on: [doctored.style_fx_gradient_overlay.Visited],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        apply_tile_alpha(level[0], px, mut coverage, on[0], doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -540,16 +540,25 @@ pub fn corner_band(
     if outside {
         stroke::outside_corner_band(coverage, w, h, size, job)
     } else {
-        stroke::inside_corner_band(coverage, w, h, size, job)
+        let mut band = vec![0; coverage.len()];
+        let (w, h, host) = (w as usize, h as usize, super::host(&job));
+        super::finished(super::corner_band(
+            coverage, w, h, size, false, &mut band, host,
+        ))?;
+        Ok(band)
     }
 }
 
 pub fn band_under_layer(sa: f32, layer_alpha: f32) -> f32 {
-    stroke::band_under_layer(sa, layer_alpha)
+    let mut out = 0.0;
+    super::band_under_layer(sa, layer_alpha, &mut out);
+    out
 }
 
 pub fn inner_half_alpha(shape_alpha: f32, outer_alpha: f32, landed: f32) -> f32 {
-    stroke::inner_half_alpha(shape_alpha, outer_alpha, landed)
+    let mut out = 0.0;
+    super::inner_half_alpha(shape_alpha, outer_alpha, landed, &mut out);
+    out
 }
 
 pub fn coverage_byte(x: f32) -> u8 {
@@ -557,5 +566,5 @@ pub fn coverage_byte(x: f32) -> u8 {
 }
 
 pub fn multiply_planes(a: &mut [u8], b: &[u8]) {
-    crate::style_plane_ops::multiply_planes(a, b);
+    super::multiply_planes(a, b);
 }

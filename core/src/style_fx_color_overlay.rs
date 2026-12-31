@@ -21,7 +21,10 @@
 //! carrying a pasted style would otherwise cost the compositor one pass
 //! over a plane that draws nothing, on every frame, for as long as the
 //! layer stays empty.
+//!
+//! The plane is Blood's (`blood/style_fx_color_overlay.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{ColorOverlay, EffectKind};
 use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Shape};
@@ -31,7 +34,7 @@ use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Sh
 /// shift, no knock-out). Empty at opacity 0 or over a shape with no
 /// coverage. The render context is unused — the overlay reads neither the
 /// global light nor the canvas (it is never canvas-aligned). Polls `job`
-/// before the all-zero scan and the clone (13A-5b-i).
+/// before the all-zero scan and the copy (13A-5b-i).
 pub(crate) fn render(
     fx: &ColorOverlay,
     shape: &Shape,
@@ -41,14 +44,19 @@ pub(crate) fn render(
     if fx.skipped_by_settings() {
         return Ok(Vec::new());
     }
-    job.check()?;
-    if shape.coverage.iter().all(|&c| c == 0) {
+    let (mut plane, mut found) = (vec![0; shape.coverage.len()], false);
+    blood::finished(blood::fx_color_overlay(
+        &shape.coverage,
+        &mut plane,
+        &mut found,
+        blood::host(&job),
+    ))?;
+    if !found {
         return Ok(Vec::new());
     }
-    job.check()?;
     Ok(vec![Contribution::solid(
         EffectKind::ColorOverlay,
-        shape.coverage.clone(),
+        plane,
         slot_color(fx.color, fx.linear),
         fx.blend,
         fx.opacity,

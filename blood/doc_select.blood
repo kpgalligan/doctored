@@ -72,7 +72,7 @@ pub fn offset_contour(
 }
 
 /// `signed_distance` of a coverage mask, in at 128 and over.
-fn mask_distance(mask: [u8], w: u64, h: u64, mut out: [f32], job: doctored.job.JobContext)
+pub fn mask_distance(mask: [u8], w: u64, h: u64, mut out: [f32], job: doctored.job.JobContext)
     needs { doctored.job.Host }
     fails { doctored.job.Cancelled }
 {

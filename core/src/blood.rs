@@ -31,6 +31,8 @@ use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
 use crate::closed_form_matting;
+use crate::cmyk_adjust_ink::{InkStop, MapSettings};
+use crate::cmyk_style_row::{LayerPixel, RowAt};
 use crate::depth_blur;
 use crate::doc_transform::SourceMap;
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
@@ -74,8 +76,12 @@ use crate::sampling_smart_sharpen::SharpenRecord;
 use crate::sky_decontaminate::Grids;
 use crate::sky_harmonize::{Harmony, Placed as SkyPlaced, SkySliders};
 use crate::style_blend_if::RangeRecord as BlendIfRange;
+use crate::style_composite::{Landing, ShapePlane};
 use crate::style_contour::ContourRecord;
+use crate::style_fx_bevel_emboss::BevelRecord;
+use crate::style_fx_gradient_overlay::Visited;
 use crate::style_gradient::{Numbers as SamplerNumbers, Placement, Stop};
+use crate::style_matte::Soft;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 
@@ -597,6 +603,155 @@ exports! {
         slice signed: f32, val w: u32, val style: u32, val size: f32, edit out: f32, val job: u64);
     fn bevel_chisel_reach = drb_bevel_chisel_reach(
         val style: u32, val technique: u32, val size: f32, val soften: f32, out out: u32);
+
+    // The effects themselves, each in the `blood/` file its Rust module names; `m` is a law's matte, empty where the law
+    // does not run, and a glow's `field` is empty without a gradient.
+    fn is_clear = drb_is_clear(slice plane: u8, out out: bool);
+    fn fx_drop_shadow = drb_fx_drop_shadow(
+        slice fx: Soft, slice contour: ContourRecord, slice coverage: u8, slice m: f64,
+        edit plane: u8, val job: u64);
+    fn fx_inner_shadow = drb_fx_inner_shadow(
+        slice fx: Soft, slice contour: ContourRecord, slice coverage: u8, slice m: f64,
+        edit plane: u8, out found: bool, val job: u64);
+    fn fx_outer_glow = drb_fx_outer_glow(
+        slice fx: Soft, slice contour: ContourRecord, val gradient: bool, slice stops: Stop,
+        slice coverage: u8, slice m: f64, edit plane: u8, edit field: u16, val job: u64);
+    fn fx_inner_glow = drb_fx_inner_glow(
+        slice fx: Soft, val source: u32, slice contour: ContourRecord, val gradient: u32,
+        slice stops: Stop, slice coverage: u8, slice m: f64, edit plane: u8, edit field: u16,
+        out found: bool, val job: u64);
+    fn full_choke_applies = drb_full_choke_applies(
+        val size: f32, val choke: f32, val source: u32, out out: bool);
+    fn full_choke_reach = drb_full_choke_reach(val size: f32, out out: u32);
+    fn fx_satin = drb_fx_satin(
+        slice fx: Soft, slice contour: ContourRecord, val invert: bool, slice coverage: u8,
+        slice m: f64, edit plane: u8, val job: u64);
+    fn satin_numbers = drb_satin_numbers(
+        val size: f32, val distance: f32, out law: bool, out reach: u32, out sigma: f32);
+    fn fx_color_overlay = drb_fx_color_overlay(
+        slice coverage: u8, edit plane: u8, out found: bool, val job: u64);
+    fn fx_gradient_overlay = drb_fx_gradient_overlay(
+        slice coverage: u8, slice on: Visited, slice sampler: SamplerNumbers, slice field: u16,
+        slice stops: Stop, edit out: u8, val job: u64);
+    fn fx_tile_alpha = drb_fx_tile_alpha(
+        slice level: Placed, slice px: f32, edit coverage: u8, slice on: Visited, val job: u64);
+    fn fx_stroke_inner_band = drb_fx_stroke_inner_band(
+        val position: u32, slice coverage: u8, val w: u32, val h: u32, val n: f32, edit band: u8,
+        val job: u64);
+    fn fx_stroke_gradient = drb_fx_stroke_gradient(
+        edit band: u8, slice on: Visited, slice sampler: SamplerNumbers, slice field: u16,
+        slice stops: Stop, val job: u64);
+    fn fx_bevel_reach = drb_fx_bevel_reach(
+        val style: u32, val technique: u32, val size: f32, val soften: f32, out out: u32);
+    fn fx_bevel_light = drb_fx_bevel_light(slice fx: BevelRecord, edit out: f32);
+    fn fx_bevel_map_height = drb_fx_bevel_map_height(
+        slice fx: BevelRecord, slice contour: ContourRecord, edit plane: f32, val job: u64);
+    fn fx_bevel_mask = drb_fx_bevel_mask(
+        slice fx: BevelRecord, slice source: f32, edit mask: u8, val job: u64);
+    fn fx_bevel_law_shade = drb_fx_bevel_law_shade(
+        slice fx: BevelRecord, slice height: f32, slice mask: u8, slice level: Placed,
+        slice texels: f32, edit out: f32, val job: u64);
+    fn fx_bevel_chisel_height = drb_fx_bevel_chisel_height(
+        slice fx: BevelRecord, slice coverage: u8, edit m: f32, val job: u64);
+    fn fx_bevel_height_shade = drb_fx_bevel_height_shade(
+        slice fx: BevelRecord, slice contour: ContourRecord, slice coverage: u8,
+        slice level: Placed, slice texels: f32, edit out: f32, val job: u64);
+    fn fx_bevel_light_planes = drb_fx_bevel_light_planes(
+        slice shading: f32, val w: u32, slice gloss: ContourRecord, edit highlight: u8,
+        edit shadow: u8, val job: u64);
+    fn fx_bevel_banded = drb_fx_bevel_banded(
+        slice plane: u8, slice band: u8, edit out: u8, out found: bool, val job: u64);
+
+    // `blood/style_composite.blood` (its mix is below), `blood/precision_render.blood` and
+    // `blood/precision_style_render.blood`.
+    fn contribution_alpha = drb_contribution_alpha(
+        slice on: ShapePlane, slice shape: u8, slice c: Landing, slice plane: u8, val band: bool,
+        val px: i64, val py: i64, val scale: f32, val occluding_fill: f32, out out: f32);
+    fn checked_alpha = drb_checked_alpha(
+        val alpha: f32, val opacity: f32, val coverage: f32, out out: f32);
+    fn typed_coverage_byte = drb_typed_coverage_byte(val a16: f32, val coverage: f32, out out: u8);
+
+    // `blood/cmyk_adjust.blood`, `blood/cmyk_adjust_ink.blood` and `blood/adjust_curves.blood`'s drawn maps. An op edits a
+    // run of inks.
+    fn ink_hue_saturation = drb_ink_hue_saturation(
+        slice op: Sliders, slice table: f32, edit inks: [f32; 4]);
+    fn ink_levels = drb_ink_levels(slice stages: LevelsStage, edit inks: [f32; 4]);
+    fn ink_curve = drb_ink_curve(
+        val p: usize, slice points: [f64; 2], slice m: f64, slice master_points: [f64; 2],
+        slice master_m: f64, edit inks: [f32; 4]);
+    fn ink_curve_maps = drb_ink_curve_maps(
+        slice maps: u8, slice stages: u16, val depth_bits: u32, edit inks: [f32; 4]);
+    fn ink_curve_is_straight = drb_ink_curve_is_straight(slice points: [f64; 2], out out: bool);
+    fn ink_maps_are_identity = drb_ink_maps_are_identity(slice maps: u8, out out: bool);
+    fn composed_map_table = drb_composed_map_table(
+        slice master: u8, slice channel: u8, edit out: u16);
+    fn read_map_table = drb_read_map_table(slice table: u16, val v: f32, out out: f32);
+    fn ink_tone = drb_ink_tone(slice inks: [f32; 4], edit out: f32);
+    fn ink_mixer = drb_ink_mixer(slice rows: [f32; 5], edit inks: [f32; 4]);
+    fn ink_mixer_is_identity = drb_ink_mixer_is_identity(slice rows: [f32; 5], out out: bool);
+    fn ink_selective = drb_ink_selective(slice op: SelectiveColor, edit inks: [f32; 4]);
+    fn ink_threshold = drb_ink_threshold(val level: f32, edit inks: [f32; 4]);
+    fn ink_gradient_map = drb_ink_gradient_map(
+        slice stops: InkStop, slice map: MapSettings, edit inks: [f32; 4]);
+    fn ink_gradient_map_is_identity = drb_ink_gradient_map_is_identity(
+        slice stops: InkStop, out out: bool);
+    fn ink_replace_color = drb_ink_replace_color(
+        slice listed: [f32; 4], val fuzziness: f32, slice edit: Sliders, slice table: f32,
+        edit inks: [f32; 4]);
+    fn ink_replace_weight = drb_ink_replace_weight(
+        slice listed: [f32; 4], val fuzziness: f32, slice ink: f32, out out: f32);
+
+    // `blood/cmyk_style_row.blood`: a styled record's passes over one row.
+    fn ink_land_package = drb_ink_land_package(
+        edit acc: [f32; 5], slice package: [f32; 5], slice row: RowAt, slice on: ShapePlane,
+        slice shifts: [i32; 2], val opacity: f32);
+    fn ink_backdrop_row = drb_ink_backdrop_row(
+        slice t: [f32; 5], val punched: bool, slice b0: [f32; 5], edit out: [f32; 5]);
+    fn ink_tone_inks = drb_ink_tone_inks(
+        slice t: [f32; 5], slice pixels: LayerPixel, val fill: f32, val opacity: f32,
+        val members: bool, edit out: [f32; 4], out count: usize);
+    fn ink_routed_pixels = drb_ink_routed_pixels(
+        slice t: [f32; 5], slice adjusted: [f32; 4], edit pixels: LayerPixel);
+    fn ink_tone_interior = drb_ink_tone_interior(
+        edit t: [f32; 5], slice row: RowAt, slice pixels: LayerPixel, slice adjusted: [f32; 4],
+        slice ranges: BlendIfRange, slice under: [f32; 5], val code_max: f32, val fill: f32,
+        val opacity: f32, val mode: i32, slice unit: [f32; 5]);
+    fn ink_land_unit = drb_ink_land_unit(
+        edit t: [f32; 5], slice row: RowAt, slice unit: [f32; 5], val fill: f32, val opacity: f32,
+        val mode: i32);
+    fn ink_land_routed = drb_ink_land_routed(
+        edit t: [f32; 5], slice row: RowAt, slice pixels: LayerPixel, slice unit: [f32; 5],
+        val punched: bool, slice b0: [f32; 5], val fill: f32, val opacity: f32, val mode: i32);
+    fn ink_pixels_row = drb_ink_pixels_row(
+        edit t: [f32; 5], slice row: RowAt, slice pixels: LayerPixel, slice ranges: BlendIfRange,
+        slice under: [f32; 5], val code_max: f32, val fill: f32, val opacity: f32, val mode: i32);
+    fn ink_clip_footprint = drb_ink_clip_footprint(
+        edit buf: [f32; 5], slice row: RowAt, slice on: ShapePlane, slice shape: u8,
+        slice pixels: LayerPixel, val step: i32);
+    fn ink_restore_alphas = drb_ink_restore_alphas(edit t: [f32; 5], slice kept: [f32; 5]);
+    fn ink_contribution_row = drb_ink_contribution_row(
+        val pass: u32, edit t: [f32; 5], slice row: RowAt, slice on: ShapePlane, slice shape: u8,
+        slice landings: Landing, slice plane: u8, slice half: u8, val blend: i32,
+        slice numbers: f32, slice sampler: SamplerNumbers, slice field: u16, slice stops: Stop,
+        slice level: Placed, slice texels: f32, slice beneath: [f32; 5]);
+
+    // `blood/cmyk_artwork_render.blood`: a component's pass over a batch of the raster's pixels.
+    fn ink_artwork_coverage = drb_ink_artwork_coverage(
+        edit acc: [f32; 5], val start: usize, val width: usize, slice window: Window,
+        slice samples: u16, slice ink: f32);
+    fn ink_artwork_glyphs = drb_ink_artwork_glyphs(
+        val start: usize, val width: usize, slice window: Window, slice bytes: u8,
+        val opacity: f32, edit alphas: f32, edit glyphs: [u8; 3], out count: usize);
+    fn ink_artwork_glyph_inks = drb_ink_artwork_glyph_inks(
+        edit acc: [f32; 5], slice alphas: f32, slice converted: [f32; 4]);
+    fn ink_artwork_fill = drb_ink_artwork_fill(edit acc: [f32; 5], slice ink: f32);
+    fn ink_artwork_gradient = drb_ink_artwork_gradient(
+        edit acc: [f32; 5], val start: usize, val width: usize, slice sampler: SamplerNumbers,
+        slice cmy: Stop, slice black: Stop);
+    fn ink_artwork_pattern = drb_ink_artwork_pattern(
+        edit acc: [f32; 5], val start: usize, val width: usize, slice level: Placed,
+        slice px: f32);
+    fn ink_artwork_codes = drb_ink_artwork_codes(slice acc: [f32; 5], edit out: [u16; 5]);
     fn inside_layer_applies = drb_inside_layer_applies(
         val mode: i32, val adjusted: bool, out out: u32);
     fn inside_layer_weights = drb_inside_layer_weights(
@@ -2062,6 +2217,10 @@ pub mod probe_sky;
 #[doc(hidden)]
 #[path = "blood_probe_styles.rs"]
 pub mod probe_styles;
+
+#[doc(hidden)]
+#[path = "blood_probe_effects.rs"]
+pub mod probe_effects;
 
 #[doc(hidden)]
 #[path = "blood_probe_warp.rs"]

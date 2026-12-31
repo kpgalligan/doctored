@@ -9,7 +9,7 @@
 //!   goes through. The satin's `MATTE` runs only at Size 0 (sigma 0); the outer glow's
 //!   [`OUTER_GLOW`] and the shadows' `MATTE` run only where the law does not
 //!   (Size·(1 − Spread) == 0, so sigma is 0 and only the dilation and the
-//!   outer glow's stretch remain). [`Matte::blur_with_job`] is the ONE f32
+//!   outer glow's stretch remain). `Matte.blur` is the ONE f32
 //!   blur-and-map every member that is not the plain byte blur runs.
 //!
 //! # The law
@@ -24,7 +24,7 @@
 //! it (`sampling_box::box_pair`, the separable triangle `(w − |j|) / w²`), or
 //! the band itself at `w = 0`, as unit values; each caller applies its own
 //! Range (the glows' `min(1, B / r)`) and rounds once to a byte with
-//! [`law_byte`].
+//! `law_byte` (`blood/style_matte.blood`).
 //!
 //! Why: the inner glow's law (`inner_glow_578_law_fit.py`, shipped first)
 //! is the box pair of a band, with no free number, and its sigma `w / √6`
@@ -63,7 +63,7 @@
 //!   ratio`: at ratio 1/2 (`TODAY_RATIO`) it IS `spread_split`, and `2 · 0.4` is
 //!   the outer glow's former `2 / 2.5` in f32 exactly, so the glow renders
 //!   byte for byte as it did.
-//! - [`Matte::blur_with_job`] at `MatteRange::None` and γ 1 is
+//! - `Matte.blur` at `MatteRange::None` and γ 1 is
 //!   `blur_plane_with_job`, byte for byte. Any other member blurs the plane
 //!   as unit f32 (`plane_blur::floats`, the byte blur's own schedule without
 //!   its byte rounding; its fields live in 0..1), maps each value and rounds
@@ -84,6 +84,8 @@
 use crate::blood;
 use crate::job_control::JobContext;
 use crate::sampling_box::{self, PairMemory};
+use crate::style_effects::EffectKind;
+use crate::style_render::Shape;
 
 /// Whether the law runs (module doc): Size·(1 − Choke) > 0, read
 /// as `spread_split`'s sigma, so a non-finite or negative size or choke is
@@ -117,6 +119,57 @@ pub(crate) fn law_reach(size: f32, choke: f32) -> u32 {
     out
 }
 
+/// What an effect whose plane is a soft matte is rendered from, as Blood takes it: its plane, whose first pixel is layer
+/// pixel `origin`, and its settings; an effect reads those it has (`blood/style_matte.blood`).
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct Soft {
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+    pub(crate) origin: [i64; 2],
+    pub(crate) size: f32,
+    /// A shadow's or a glow's Spread, or its Choke.
+    pub(crate) spread: f32,
+    pub(crate) range: f32,
+    pub(crate) noise: f32,
+    pub(crate) jitter: f32,
+    /// The resolved light's, in degrees.
+    pub(crate) angle: f32,
+    pub(crate) distance: f32,
+    pub(crate) pad: u32,
+    /// The effect's kind, the stream its noise and Jitter are drawn from.
+    pub(crate) stream: u64,
+}
+
+impl Soft {
+    /// `kind` over `shape` at `size` and `spread`; the other settings are 0.
+    pub(crate) fn of(kind: EffectKind, shape: &Shape, size: f32, spread: f32) -> Self {
+        Soft {
+            w: shape.w,
+            h: shape.h,
+            origin: shape.origin.into(),
+            size,
+            spread,
+            stream: kind as u64,
+            ..Default::default()
+        }
+    }
+
+    /// [`law_matte_with_job`] of `u`, a coverage of this effect's plane, where the law runs, and nothing elsewhere: what
+    /// each of these effects is lent.
+    pub(crate) fn law_matte(
+        &self,
+        u: &[u8],
+        band: LawBand,
+        job: JobContext<'_>,
+    ) -> Result<Vec<f64>, String> {
+        if !law_applies(self.size, self.spread) {
+            return Ok(Vec::new());
+        }
+        law_matte_with_job(u, self.w, self.h, self.size, self.spread, band, job)
+    }
+}
+
 /// Which contour the law's band is measured from (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LawBand {
@@ -128,8 +181,8 @@ pub(crate) enum LawBand {
 
 /// The law's matte (module doc): the band of `n` px grown into `u` (a `w ×
 /// h` byte coverage), then `sampling_box::box_pair` at width `w` (the band
-/// itself at `w == 0`), unit values. `AntiAliased`: `aa_band_with_job(..)
-/// .joined()` when `has_partial(u)`, else `dilate_plane_with_job`;
+/// itself at `w == 0`), unit values. `AntiAliased`: `aa_band` joined
+/// when `has_partial(u)`, else `dilate_plane`;
 /// `Binarized`: always the dilation. Polls `job` before each primitive and
 /// inside them; the box pair reports its rows on `job`'s range at stage 6,
 /// as the Gaussian it replaced did.
@@ -146,7 +199,10 @@ pub(crate) fn law_matte_with_job(
     let host = blood::host(&job);
     let binarized = band == LawBand::Binarized;
     let mut grown = vec![0; u.len()];
-    blood::finished(blood::law_band(u, w, h, n, binarized, &mut grown, host))?;
+    match blood::law_band(u, w, h, n, binarized, &mut grown, host) {
+        3 => return Err("internal error: anti-aliased band plane size".into()),
+        answer => blood::finished(answer)?,
+    }
     let mut memory = PairMemory::new(w as usize, h as usize, width)?;
     if width == 0 {
         memory.out = vec![0.0; u.len()];
@@ -163,20 +219,6 @@ pub(crate) fn law_matte_with_job(
         host,
     ))?;
     Ok(memory.out)
-}
-
-/// [`law_byte`] of each value.
-pub(crate) fn law_bytes(m: &[f64]) -> Vec<u8> {
-    let mut out = vec![0; m.len()];
-    blood::law_bytes(m, &mut out);
-    out
-}
-
-/// The law's one rounding of a unit value to a byte, `floor(255·v + 1/2)`.
-pub(crate) fn law_byte(v: f64) -> u8 {
-    let mut out = [0];
-    blood::law_bytes(&[v], &mut out);
-    out[0]
 }
 
 /// The map a member applies to its blurred plane (module doc).
@@ -217,32 +259,5 @@ impl Matte {
         let (mut dilate, mut sigma) = (0.0, 0.0);
         blood::matte_split(ratio, scaled, gamma, size, spread, &mut dilate, &mut sigma);
         (dilate, sigma)
-    }
-
-    /// The blur at `sigma` and this member's map (module doc): the byte
-    /// blur when there is no map, else the f32 blur, the map and one
-    /// rounding. Polls `job` inside the blur and per 4096 pixels of each
-    /// pass.
-    pub(crate) fn blur_with_job(
-        &self,
-        plane: &mut [u8],
-        w: u32,
-        h: u32,
-        sigma: f32,
-        job: JobContext<'_>,
-    ) -> Result<(), String> {
-        let (ratio, scaled, gamma) = self.code();
-        let mut len = 0;
-        blood::matte_field_len(ratio, scaled, gamma, sigma, plane.len(), &mut len);
-        // One exact, fallible allocation: the plan charges one f32 plane.
-        let mut field: Vec<f32> = Vec::new();
-        field
-            .try_reserve_exact(len)
-            .map_err(|_| "could not allocate effect blur field".to_string())?;
-        field.resize(len, 0.0);
-        let host = blood::host(&job);
-        blood::finished(blood::matte_blur(
-            ratio, scaled, gamma, plane, w, h, sigma, &mut field, host,
-        ))
     }
 }

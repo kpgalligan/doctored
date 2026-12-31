@@ -1,0 +1,227 @@
+// The Inner Glow's plane and its gradient's field, ported from `core/src/style_fx_inner_glow.rs`, whose module doc has the
+// three regimes, why they part where they do and how they were measured. The law's matte is lent, since its memory may
+// fail to be allocated.
+namespace doctored.style_fx_inner_glow
+
+/// A glow's gradient: whether it has one, and its stops.
+@derive(Copy)
+pub struct Ramp {
+    pub gradient: bool
+    pub stops: view [doctored.style_gradient.Stop]
+}
+
+/// Renders the glow inside `coverage`, in `plane`, of the coverage's size and bounded by it (module doc), and for a
+/// gradient glow the parameter its colour is read at, in `field` (zeros at the start; empty otherwise); answers whether
+/// any of it is there. `m` is the law's matte of the inverted coverage
+/// (`style_matte.law_matte`) where the law runs, and is not read elsewhere. An `edge` glow of size 0, which would draw
+/// `inverted × coverage` along anti-aliased edges alone, is the caller's to leave out; a `center` glow of size 0 is the
+/// whole shape. Polls `job` before every primitive and inside the dilate/erode and the blur
+/// (13A-5b-i).
+pub fn render(
+    fx: doctored.style_matte.Soft,
+    source: doctored.style_model.GlowSource,
+    contour: doctored.style_contour.Contour,
+    ramp: Ramp,
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    mut field: [u16],
+    job: doctored.job.JobContext,
+) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let range: Option<f32> = .None
+    if doctored.style_matte.law_applies(fx.size, fx.spread) {
+        law_plane(fx, source, m, mut plane, job)?
+    } else if full_choke_applies(fx.size, fx.spread, source) {
+        full_choke_plane(fx, source, coverage, mut plane, job)?
+    } else {
+        range = .Some(fx.range)
+        let split = doctored.style_plane_ops.spread_split(fx.size, fx.spread)
+        job.check()?
+        match source {
+            .Edge => {
+                doctored.style_plane_ops.invert_into(coverage, mut plane)
+                job.check()?
+                doctored.style_plane_ops.dilate_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+            }
+            .Center => {
+                for i in 0..coverage.len() { plane[i] = coverage[i] }
+                job.check()?
+                doctored.style_plane_ops.erode_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+            }
+        }
+        job.check()?
+        doctored.plane_blur.bytes(mut plane, fx.w, fx.h, split.sigma, job)?
+    }
+    finish(fx, contour, range, ramp, coverage, mut plane, mut field, job)?
+}
+
+/// Every regime's tail on the glow's byte plane: the noise and the contour
+/// (with `range`, today's Divide rule, or none under the law and `M`), the
+/// gradient ramp, the coverage multiply and whether anything is left. Today's kernel
+/// runs it exactly as its body did before the law shipped.
+fn finish(
+    fx: doctored.style_matte.Soft,
+    contour: doctored.style_contour.Contour,
+    range: Option<f32>,
+    ramp: Ramp,
+    coverage: [u8],
+    mut plane: [u8],
+    mut field: [u16],
+    job: doctored.job.JobContext,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let source: Vec<u8> = []
+    if ramp.gradient && !doctored.style_glow_gradient.GLOW_RAMP_SITE_AFTER_CONTOUR {
+        source = plane.to_vec()
+    }
+    if !doctored.style_noise.NOISE_AFTER_CONTOUR {
+        doctored.style_fx_inner_shadow.noise(fx, mut plane, job)?
+    }
+    if doctored.style_contour.effect_lut(contour, range) is .Some(table) {
+        job.check()?
+        doctored.style_contour.map_plane(mut plane, fx.w, table, job)?
+    }
+    if doctored.style_noise.NOISE_AFTER_CONTOUR {
+        doctored.style_fx_inner_shadow.noise(fx, mut plane, job)?
+    }
+    if ramp.gradient {
+        job.check()?
+        doctored.style_glow_gradient.ramp_field(
+            mut plane,
+            source,
+            fx.w,
+            fx.origin,
+            ramp.stops,
+            fx.jitter,
+            fx.stream,
+            .None,
+            mut field,
+            job,
+        )?
+    }
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut plane, coverage)
+    job.check()?
+    !doctored.style_plane_ops.is_clear(plane)
+}
+
+/// The law's byte plane before the contour, in `plane` (module doc): the box pair `m` of the band under
+/// the Range, one rounding.
+fn law_plane(
+    fx: doctored.style_matte.Soft,
+    source: doctored.style_model.GlowSource,
+    m: [f64],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let r = doctored.style_matte.law_range(fx.range)
+    job.check()?
+    for i in 0..m.len() {
+        let e = doctored.float.min64(m[i] / r, 1.0)
+        plane[i] = doctored.style_matte.law_byte(if source == .Center { 1.0 - e } else { e })
+    }
+}
+
+/// The size from which a `center` glow at Choke 100 % keeps today's kernel
+/// (module doc): the regime the inner-glow law batch named before scoring
+/// ("Choke 100 at Size 1, 8 or 32, or Size >= 24"), the runner's
+/// `CENTRE_LIMIT`.
+const FULL_CHOKE_CENTRE_LIMIT: f32 = 24.0
+
+/// A size as `spread_split` sanitizes it.
+fn sanitized(size: f32) -> f32 {
+    if size.is_finite() { doctored.float.max32(size, 0.0) } else { 0.0 }
+}
+
+/// Whether the Choke 100 % member `M` runs (module doc): the law does not
+/// (`law_applies` false, so Size·(1 − Choke) is 0), the size sanitized as
+/// `spread_split` sanitizes it is above 0, and, for a `center` glow, below
+/// `FULL_CHOKE_CENTRE_LIMIT` (the controller's split of the centre STOP).
+pub fn full_choke_applies(size: f32, choke: f32, source: doctored.style_model.GlowSource) -> bool {
+    let px = sanitized(size)
+    !doctored.style_matte.law_applies(px, choke)
+        && px > 0.0
+        && (source == .Edge || px < FULL_CHOKE_CENTRE_LIMIT)
+}
+
+/// How far `M` reads or writes from any pixel (`style_effects::reach`):
+/// today's band of `size` px plus one for its anti-aliased edge, today's
+/// `ceil(dilate) + 1` at Choke 100 %.
+pub fn full_choke_reach(size: f32) -> u32 {
+    std.u32.saturating_add(sanitized(size).ceil().to_u32(), 1)
+}
+
+/// `M`'s byte plane before the contour, in `plane` (module doc): today's band grown by
+/// `size` px, then `e` = 1 where the band is full and today's Divide `min(1,
+/// b / 2r)` elsewhere, unrounded; `g = e` for an `edge` glow and `1 − e` for
+/// a `center` glow (the mirror), rounded once. A non-finite Range reads as
+/// none, today's identity, which the Divide gives at 1/2. Both are
+/// duplicates applied per pixel here rather than through a LUT: the master
+/// copies are `style_contour`'s `range_input` (`RangeRule.Divide`) and
+/// `sanitized_range`.
+fn full_choke_plane(
+    fx: doctored.style_matte.Soft,
+    source: doctored.style_model.GlowSource,
+    coverage: [u8],
+    mut plane: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let split = doctored.style_plane_ops.spread_split(fx.size, fx.spread)
+    job.check()?
+    doctored.style_plane_ops.invert_into(coverage, mut plane)
+    job.check()?
+    doctored.style_plane_ops.dilate_plane(mut plane, fx.w, fx.h, split.dilate, job)?
+    let r: f64 = if fx.range.is_finite() { std.f64.clamp(fx.range.to_f64(), 0.01, 1.0) } else { 0.5 }
+    job.check()?
+    for i in 0..plane.len() {
+        let v = plane[i]
+        let e: f64 = if v == 255 {
+            1.0
+        } else {
+            doctored.float.min64(v.to_f64() / 255.0 / (2.0 * r), 1.0)
+        }
+        let g = if source == .Center { 1.0 - e } else { e }
+        plane[i] = std.f64.clamp((255.0 * g + 0.5).floor(), 0.0, 255.0).to_u8()
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_fx_inner_glow.rs`. A source crosses as its place. Each answers 1, or 2 when cancelled; a trap
+// answers 0.
+
+/// `gradient` is 1 or 0; `found` says whether the plane holds anything.
+@export("drb_fx_inner_glow")
+pub fn export_render(
+    fx: [doctored.style_matte.Soft],
+    source: u32,
+    contour: [doctored.style_contour.Contour],
+    gradient: u32,
+    stops: [doctored.style_gradient.Stop],
+    coverage: [u8],
+    m: [f64],
+    mut plane: [u8],
+    mut field: [u16],
+    mut found: bool,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let from = doctored.style_model.GlowSource.from_code(source)
+    let ramp = Ramp { gradient: gradient == 1, stops }
+    try {
+        found = render(fx[0], from, contour[0], ramp, coverage, m, mut plane, mut field, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_full_choke_applies")
+pub fn export_full_choke_applies(size: f32, choke: f32, source: u32, mut out: bool) -> i32 {
+    out = full_choke_applies(size, choke, doctored.style_model.GlowSource.from_code(source))
+    1
+}
+
+@export("drb_full_choke_reach")
+pub fn export_full_choke_reach(size: f32, mut out: u32) -> i32 {
+    out = full_choke_reach(size)
+    1
+}

@@ -80,7 +80,6 @@
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
-use crate::adjust_color_balance::round_ratio;
 use crate::blood;
 
 /// The point-form channel keys, composite first (the `curv` bit order).
@@ -290,22 +289,6 @@ pub(crate) fn parse_map(value: &Value) -> Option<[u8; 256]> {
     Some(table)
 }
 
-/// `S_m`, one map's 15-bit stage table (module doc): each entry
-/// `q_i = R(32768·m_i, 255)`, then node `j` of 0…4096 the straight line
-/// between the two entries bracketing `255·j/4096`, rounded half up in
-/// integers, so the identity map gives `S[j] = 8·j` exactly.
-fn stage15(map: &[u8; 256]) -> [u16; STAGE_NODES + 1] {
-    let q: [i64; 256] = std::array::from_fn(|i| round_ratio(32768 * i64::from(map[i]), 255));
-    let nodes = STAGE_NODES as i64;
-    std::array::from_fn(|j| {
-        let j = j as i64;
-        let i = (255 * j / nodes).min(254);
-        let i_at = i as usize;
-        let step = (q[i_at + 1] - q[i_at]) * (255 * j - nodes * i);
-        (q[i_at] + round_ratio(step, nodes)) as u16
-    })
-}
-
 /// `T_c[j] = read(S_master, S_channel[j])` (module doc): one channel's
 /// composed 15-bit table, the master map applied after the channel's. The
 /// 16-bit map reading of RGB curves and of CMYK ink curves
@@ -314,48 +297,24 @@ pub(crate) fn composed_map_table(
     master: &[u8; 256],
     channel: &[u8; 256],
 ) -> [u16; STAGE_NODES + 1] {
-    let master = stage15(master);
-    let stage = stage15(channel);
-    std::array::from_fn(|j| read15(&master, u32::from(stage[j])))
+    let mut out = [0; STAGE_NODES + 1];
+    blood::composed_map_table(master, channel, &mut out);
+    out
 }
 
 /// A [0, 1] value through a [`composed_map_table`] at its 16-bit code (module
 /// doc): `k = R(32768·u, 65535)`, read, written back as `R(65535·read, 32768)`.
 pub(crate) fn read_map_table(table: &[u16; STAGE_NODES + 1], v: f32) -> f32 {
-    unit16(read15(table, code15(v)))
-}
-
-/// `read(A, x)` (module doc): the 15-bit code `x`, clamped to 0…32768, read
-/// on a 4097-node table as the straight line between the two nodes eight
-/// codes apart that bracket it, rounded half up in integers.
-fn read15(table: &[u16; STAGE_NODES + 1], code: u32) -> u16 {
-    let x = i64::from(code.min(32768));
-    let i = (x / 8).min(STAGE_NODES as i64 - 1);
-    let low = i64::from(table[i as usize]);
-    let high = i64::from(table[i as usize + 1]);
-    (low + round_ratio((high - low) * (x - 8 * i), 8)) as u16
-}
-
-/// The 15-bit code `k = R(32768·u, 65535)` of a [0, 1] value through its
-/// nearest 16-bit code `u` (module doc), which is what a 16-bit document
-/// stores; out-of-range and NaN inputs clamp first.
-fn code15(v: f32) -> u32 {
-    let u = (v.clamp(0.0, 1.0) * 65535.0).round();
-    let u = if u.is_finite() { u as i64 } else { 0 };
-    round_ratio(32768 * u, 65535) as u32
-}
-
-/// A 15-bit result as the [0, 1] value of its 16-bit code
-/// `R(65535·code, 32768)`, which the u16 writer stores back exactly.
-fn unit16(code: u16) -> f32 {
-    round_ratio(65535 * i64::from(code), 32768) as f32 / 65535.0
+    let mut out = 0.0;
+    blood::read_map_table(table, v, &mut out);
+    out
 }
 
 /// The 32-bit reading of one map (module doc): the straight line
 /// between the two entries that bracket `x`, with `x` NOT clamped, so below 0
 /// the first segment (0…1) continues along its slope and above 255 the last
 /// (254…255) does. 16 bits read the 15-bit stage tables instead
-/// ([`stage15`]), where Photoshop's render stays inside 0…255.
+/// (Blood's `stage15`), where Photoshop's render stays inside 0…255.
 fn map_value_float(table: &[u8; 256], x: f64) -> f64 {
     // A NaN index lands on segment 0 and stays NaN through the arithmetic,
     // which the float render refuses with its own sentence.

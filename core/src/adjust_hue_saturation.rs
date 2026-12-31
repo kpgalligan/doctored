@@ -246,12 +246,6 @@ impl HueSaturation {
         found.then_some(rgb)
     }
 
-    /// Colorize is on (it replaces hue and saturation rather than shifting
-    /// them; `cmyk_adjust::hue_saturation_on_ink` treats K differently then).
-    pub(crate) fn colorizes(&self) -> bool {
-        self.sliders.colorize == 1
-    }
-
     pub fn is_identity(&self) -> bool {
         let s = &self.sliders;
         s.colorize == 0

@@ -47,7 +47,7 @@ pub fn clip_pass(mut buf: [f32], channels: u64, footprint: [f32], step: ClipStep
 
 // For `core/src/clip_unit.rs`. Each answers 1; a trap answers 0. A step is 0 Open, 1 Settle, 2 Close.
 
-fn step_from(step: i32) -> ClipStep {
+pub fn step_from(step: i32) -> ClipStep {
     assert step >= 0 && step <= 2
     if step == 0 { .Open } else if step == 1 { .Settle } else { .Close }
 }

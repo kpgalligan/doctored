@@ -98,7 +98,7 @@ fn LevelsStage.input(black: f32, white: f32, gamma: f32) -> Option<LevelsStage>
     })
 }
 
-fn LevelsStage.is_identity(s: LevelsStage) -> bool {
+pub fn LevelsStage.is_identity(s: LevelsStage) -> bool {
     s.black == 0.0
         && s.range == 1.0
         && s.inv_gamma == 1.0
@@ -107,7 +107,7 @@ fn LevelsStage.is_identity(s: LevelsStage) -> bool {
         && s.has_toe == 0
 }
 
-fn LevelsStage.apply(s: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
+pub fn LevelsStage.apply(s: LevelsStage, v: f32) -> f32 needs { doctored.libm.Libm } {
     let t = stage_curve((v - s.black) / s.range, s.inv_gamma, s.toe_of())
     if s.out_black == 0.0 && s.out_range == 1.0 { t } else { s.out_black + s.out_range * t }
 }

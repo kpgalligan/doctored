@@ -1,5 +1,5 @@
-// The one premultiplied mix, ported from `core/src/style_composite.rs`, whose module doc says what it packages.
-// The rest of that module is Rust still.
+// The one premultiplied mix and the alpha a contribution lands with, ported from `core/src/style_composite.rs`, whose module
+// doc has the order of a style's composite and how each landing was measured. The rest of that module is Rust still.
 namespace doctored.style_composite
 
 /// `backdrop + (packaged - backdrop) x t` in premultiplied space, returned straight; transparent black
@@ -33,7 +33,142 @@ pub fn mix_premultiplied(
     out[a] = doctored.float.min32(alpha, 1.0)
 }
 
-/// For `core/src/style_composite.rs`. Answers 1; a trap answers 0.
+/// An effect stack's plane: its size, and the layer pixel its first pixel is.
+@repr(C) @derive(Copy)
+pub struct ShapePlane {
+    pub w: u32
+    pub h: u32
+    pub origin: [i64; 2]
+}
+
+/// Coverage at plane pixel (x, y); 0 outside the plane.
+pub fn ShapePlane.at(on: ShapePlane, coverage: [u8], x: i64, y: i64) -> u8 {
+    if x < 0 || y < 0 || x >= on.w.to_i64() || y >= on.h.to_i64() { return 0 }
+    coverage[on.index(x, y)]
+}
+
+/// Row-major index of plane pixel (x, y), which is inside the plane.
+pub fn ShapePlane.index(on: ShapePlane, x: i64, y: i64) -> u64 {
+    y.to_u64() * on.w.to_u64() + x.to_u64()
+}
+
+/// What of a contribution decides where it lands and at what alpha: its effect's kind by its place, whether it is
+/// placed below, its canvas shift, and whether the shape knocks it out there.
+@repr(C) @derive(Copy)
+pub struct Landing {
+    kind: u32
+    below: u32
+    pub shift: [i32; 2]
+    knocked_out: u32
+}
+
+/// Whether a knocked-out drop shadow lands under the layer
+/// (`contribution_alpha`, module doc step 2): #2 part 4's confirmed
+/// candidate DK1 (`scripts/photoshop-probe/effect_kernels_578_p4_take.py`).
+/// Its knock-out at the landing leaves `m (1 − a)`; landing at `sa / (1 −
+/// a·fill)` keeps exactly that after the layer's `over`, where landing at `sa`
+/// left `m (1 − a)(1 − a·fill)`. A shadow with Layer Knocks Out off is
+/// untouched.
+const SHADOW_UNDER_LAYER: bool = true
+
+/// The effective alpha one contribution, `c` with the plane `plane`, lands with at plane pixel
+/// `(px, py)` of the shape `shape`: its coverage (0 → nothing), the shape knock-out at the landing
+/// position (`1 − shape(p + shift)`, rounded on the byte grid), then
+/// `cov / 255 · scale`; a knocked-out DROP SHADOW then lands under the layer
+/// at its landing position (`band_under_layer` at `shape(p + shift) / 255 ·
+/// occluding_fill`, `SHADOW_UNDER_LAYER`), and a Below STROKE band and an
+/// OUTER GLOW under the layer at `shape(p) / 255 · occluding_fill` (module
+/// doc step 2; the glow's plane is already `g (1 − a)`, so the layer's
+/// `over` leaves the measured `g (1 − a)`, #2, `style_fx_outer_glow`). The
+/// ONE coverage rule, shared by `composite_contribution_sample`
+/// and the CMYK styled row (`cmyk_style_row`, #1); 0 means "draws nothing
+/// here".
+@overflow(wrap)
+pub fn contribution_alpha(
+    on: ShapePlane,
+    shape: [u8],
+    c: Landing,
+    plane: [u8],
+    px: i64,
+    py: i64,
+    scale: f32,
+    occluding_fill: f32,
+) -> f32 {
+    let cov = plane[on.index(px, py)].to_u32()
+    if cov == 0 { return 0.0 }
+    let kind = doctored.style_model.EffectKind.from_code(c.kind)
+    if c.knocked_out == 1 {
+        let under = on.at(shape, px + c.shift[0].to_i64(), py + c.shift[1].to_i64())
+        cov = (cov * (255 - under.to_u32()) + 127) / 255
+        if cov == 0 { return 0.0 }
+        if SHADOW_UNDER_LAYER && kind == .DropShadow {
+            // The knocked-out drop shadow lands under the layer (module doc,
+            // step 2), so the layer's `over` leaves the measured `m (1 − a)`.
+            return under_layer(cov, under, scale, occluding_fill)
+        }
+    }
+    if kind is .Stroke | .OuterGlow && c.below == 1 {
+        return under_layer(cov, on.at(shape, px, py), scale, occluding_fill)
+    }
+    cov.to_f32() / 255.0 * scale
+}
+
+fn under_layer(cov: u32, under: u8, scale: f32, occluding_fill: f32) -> f32 {
+    let sa = cov.to_f32() / 255.0 * scale
+    doctored.style_stroke_distance.band_under_layer(sa, under.to_f32() / 255.0 * occluding_fill)
+}
+
+/// The ONE home of the inside band's ink alpha at plane pixel `(px, py)`
+/// (module doc, step 4): `shape / 255 · scale` where the band has no outer
+/// half (`outer`, with the plane `half`, empty for none) or the outer half has no coverage there (every Inside stroke,
+/// every pixel off a Center stroke's partial edge); else
+/// `style_stroke_distance.inner_half_alpha`, the alpha that completes the
+/// stroke's share of the pixel over B0, with the outer half's landed alpha
+/// from `contribution_alpha` (its coverage, `scale` and `occluding_fill`).
+/// A non-Normal stroke blend takes the same alpha; no take measured one.
+pub fn band_ink_alpha(
+    on: ShapePlane,
+    shape: [u8],
+    outer: Landing,
+    half: [u8],
+    px: i64,
+    py: i64,
+    scale: f32,
+    occluding_fill: f32,
+) -> f32 {
+    let i = on.index(px, py)
+    let sa = shape[i].to_f32() / 255.0 * scale
+    if half.is_empty() || half[i] == 0 { return sa }
+    let outer_alpha = half[i].to_f32() / 255.0 * scale
+    let landed = contribution_alpha(on, shape, outer, half, px, py, scale, occluding_fill)
+    doctored.style_stroke_distance.inner_half_alpha(sa, outer_alpha, landed)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_composite.rs`. Each answers 1; a trap answers 0.
+
+/// `contribution_alpha`, or `band_ink_alpha` where `band`.
+@export("drb_contribution_alpha")
+pub fn export_contribution_alpha(
+    on: [ShapePlane],
+    shape: [u8],
+    c: [Landing],
+    plane: [u8],
+    band: bool,
+    px: i64,
+    py: i64,
+    scale: f32,
+    occluding_fill: f32,
+    mut out: f32,
+) -> i32 {
+    out = if band {
+        band_ink_alpha(on[0], shape, c[0], plane, px, py, scale, occluding_fill)
+    } else {
+        contribution_alpha(on[0], shape, c[0], plane, px, py, scale, occluding_fill)
+    }
+    1
+}
+
 @export("drb_mix_premultiplied")
 pub fn export_mix(
     backdrop: [f32],

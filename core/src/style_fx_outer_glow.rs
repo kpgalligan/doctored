@@ -120,19 +120,16 @@
 //! is); the contribution's colour is the
 //! gradient sampled through that per-pixel `t` field. A Color glow runs none
 //! of it.
+//!
+//! The plane and a gradient's field are Blood's (`blood/style_fx_outer_glow.blood`).
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, GlowFill, OuterGlow};
-use crate::style_contour::{below_cap_table, below_lut, map_plane_with_job, BELOW_CAP_OUTER_GLOW};
-use crate::style_glow_gradient::{
-    ramp_color, ramp_field_with_job, GlowCap, GLOW_CAP_BEFORE_CONTOUR, GLOW_RAMP_SITE_AFTER_CONTOUR,
-};
-use crate::style_matte::{law_applies, law_byte, law_matte_with_job, LawBand, OUTER_GLOW};
-use crate::style_noise::apply_noise_below_with_job;
-use crate::style_render::{
-    dilate_plane_with_job, multiply_planes, slot_color, Contribution, Placement, RenderContext,
-    Shape,
-};
+use crate::style_glow_gradient::ramp_color;
+use crate::style_gradient::Stop;
+use crate::style_matte::{LawBand, Soft};
+use crate::style_render::{slot_color, Contribution, Placement, RenderContext, Shape};
 
 /// The band the outer glow's law measures (module doc): the anti-aliased
 /// contour, the confirmed candidate O1.
@@ -155,73 +152,27 @@ pub(crate) fn render(
         return Ok(Vec::new());
     }
     let gradient = fx.fill_type == GlowFill::Gradient;
-    let law = law_applies(fx.size, fx.spread);
-    // The Range: in the law's plane (`min(1, B / r)`), or the contour's
-    // Divide in today's kernel (module doc, Contour and Range).
-    let range = (!law).then_some(fx.range);
-    let lut = below_lut(&fx.contour, fx.anti_aliased, range, BELOW_CAP_OUTER_GLOW);
     job.check()?;
-    let (mut plane, unmapped) = if law {
-        law_plane(fx, shape, gradient, job)?
-    } else {
-        let mut plane = shape.coverage.clone();
-        let (dilate, sigma) = OUTER_GLOW.split(fx.size, fx.spread);
-        job.check()?;
-        dilate_plane_with_job(&mut plane, shape.w, shape.h, dilate, job)?;
-        job.check()?;
-        OUTER_GLOW.blur_with_job(&mut plane, shape.w, shape.h, sigma, job)?;
-        // A Gradient glow keeps the unmapped plane when the pass below
-        // changes it and the ramp reads it (its site or its cap;
-        // `style_glow_gradient`). Dropped before the knock-out's inverted
-        // plane is made, so it adds nothing to the effect's peak.
-        let unmapped = (gradient
-            && (!GLOW_RAMP_SITE_AFTER_CONTOUR || GLOW_CAP_BEFORE_CONTOUR)
-            && (fx.noise > 0.0 || lut.is_some()))
-        .then(|| plane.clone());
-        (plane, unmapped)
+    let soft = Soft {
+        range: fx.range,
+        noise: fx.noise,
+        jitter: fx.jitter,
+        ..Soft::of(EffectKind::OuterGlow, shape, fx.size, fx.spread)
     };
-    if fx.noise > 0.0 {
-        job.check()?;
-        let cap = below_cap_table(range, BELOW_CAP_OUTER_GLOW);
-        apply_noise_below_with_job(
-            &mut plane,
-            shape.w,
-            shape.origin,
-            fx.noise,
-            EffectKind::OuterGlow as u64,
-            lut.as_ref(),
-            &cap,
-            job,
-        )?;
-    } else if let Some(lut) = lut {
-        job.check()?;
-        map_plane_with_job(&mut plane, shape.w, &lut, None, job)?;
-    }
-    let ramp = if gradient {
-        job.check()?;
-        let unmapped = unmapped.as_deref();
-        Some(ramp_field_with_job(
-            &mut plane,
-            unmapped.filter(|_| !GLOW_RAMP_SITE_AFTER_CONTOUR),
-            shape.w,
-            shape.origin,
-            &fx.gradient,
-            fx.jitter,
-            EffectKind::OuterGlow as u64,
-            Some(GlowCap {
-                k: BELOW_CAP_OUTER_GLOW,
-                plane: unmapped.filter(|_| GLOW_CAP_BEFORE_CONTOUR),
-            }),
-            job,
-        )?)
-    } else {
-        None
-    };
-    drop(unmapped);
-    job.check()?;
-    let inverted = shape.inverted();
-    job.check()?;
-    multiply_planes(&mut plane, &inverted);
+    let m = soft.law_matte(&shape.coverage, LAW_BAND, job)?;
+    let mut plane = vec![0; shape.coverage.len()];
+    let mut field = vec![0; if gradient { plane.len() } else { 0 }];
+    blood::finished(blood::fx_outer_glow(
+        &[soft],
+        &[(&fx.contour).into()],
+        gradient,
+        &Stop::authored(&fx.gradient),
+        &shape.coverage,
+        &m,
+        &mut plane,
+        &mut field,
+        blood::host(&job),
+    ))?;
     let mut out = Contribution::solid(
         EffectKind::OuterGlow,
         plane,
@@ -230,43 +181,8 @@ pub(crate) fn render(
         fx.opacity,
         Placement::Below,
     );
-    if let Some(t) = ramp {
-        out.color = ramp_color(&fx.gradient, shape.origin, shape.w, shape.h, t);
+    if gradient {
+        out.color = ramp_color(&fx.gradient, shape.origin, shape.w, shape.h, field);
     }
     Ok(vec![out])
-}
-
-/// The law's byte plane before the contour (module doc): the coverage's
-/// band and box pair `B` (`style_matte::law_matte_with_job`), the Range as
-/// `min(1, B / r)`, one rounding; and, for a Gradient glow, the plane its
-/// ramp's cap reads (module doc, Gradient and Jitter): the glow before its
-/// Range map, which the take measured as the glow at Range 50 % (`v₀`,
-/// `style_glow_gradient`; today's kernel keeps its stretched matte `min(1,
-/// 2a)` for it), so `min(1, B / 0.5)` rounded once. A non-finite Range reads
-/// as 1, as the inner glow's law reads it (`style_fx_inner_glow::law_plane`).
-fn law_plane(
-    fx: &OuterGlow,
-    shape: &Shape,
-    gradient: bool,
-    job: JobContext<'_>,
-) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
-    let b = law_matte_with_job(
-        &shape.coverage,
-        shape.w,
-        shape.h,
-        fx.size,
-        fx.spread,
-        LAW_BAND,
-        job,
-    )?;
-    let r = if fx.range.is_finite() {
-        f64::from(fx.range).clamp(0.01, 1.0)
-    } else {
-        1.0
-    };
-    job.check()?;
-    let unmapped = gradient.then(|| b.iter().map(|&v| law_byte((v / 0.5).min(1.0))).collect());
-    job.check()?;
-    let plane = b.iter().map(|&v| law_byte((v / r).min(1.0))).collect();
-    Ok((plane, unmapped))
 }

@@ -1,0 +1,632 @@
+// One styled CMYK record onto an ink row, ported from `core/src/cmyk_style_row.rs`, whose module doc has the order of the
+// steps, their masters and the ink substitutions. Each step's loop over the row is here; the order of the steps is that
+// module's, since between them the record's clip members and its adjustment, a document's, write the row.
+namespace doctored.cmyk_style_row
+
+/// Transparent: what a knockout punches to with no backdrop (D4).
+const TRANSPARENT: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+/// The row cursor every pass shares.
+@repr(C) @derive(Copy)
+pub struct RowAt {
+    y: i64
+    x0: i64
+    /// Canvas columns between buffer indices (1 but for a reduced-resolution
+    /// region render, `cmyk_stack::CmykStack::row_strided`).
+    step: i64
+    /// The canvas pixel of the record's layer pixel (0, 0).
+    origin: [i32; 2]
+}
+
+/// Canvas column of buffer index `k`.
+@overflow(wrap)
+fn RowAt.x(row: RowAt, k: u64) -> i64 { row.x0 + k.to_i64() * row.step }
+
+/// Plane pixel of canvas column `x` for a contribution shifted by
+/// `shift`, `None` outside the plane.
+@overflow(wrap)
+fn RowAt.plane_xy(
+    row: RowAt,
+    on: doctored.style_composite.ShapePlane,
+    x: i64,
+    shift: [i32; 2],
+) -> Option<(i64, i64)> {
+    let px = x - row.origin[0].to_i64() - on.origin[0] - shift[0].to_i64()
+    let py = row.y - row.origin[1].to_i64() - on.origin[1] - shift[1].to_i64()
+    if px >= 0 && py >= 0 && px < on.w.to_i64() && py < on.h.to_i64() { .Some((px, py)) } else { .None }
+}
+
+/// The layer's own pixel at a canvas position: its ink, alpha and mask
+/// coverage; `present` 0 outside the layer.
+@repr(C) @derive(Copy)
+pub struct LayerPixel {
+    ink: [f32; 4]
+    alpha: f32
+    coverage: f32
+    present: u32
+}
+
+/// One contribution's colour in INK, resolved once per render: a gradient's sampler with one ink per stop
+/// where there is a `sampler`, a pattern's placed ink level where there is a `level`, else the solid ink.
+pub struct InkColor {
+    pub solid: [f32; 4]
+    pub sampler: view [doctored.style_gradient.Sampler]
+    pub field: view [u16]
+    pub stops: view [doctored.style_gradient.Stop]
+    pub level: view [doctored.pattern_tile.Placed]
+    pub texels: view [f32]
+}
+
+/// The ink at LAYER pixel `(lx, ly)` (`PlaneColor::at`'s rule: a
+/// gradient sampled at the pixel's centre, interpolated over the stops'
+/// ink; a pattern at the pixel's grid point, its alpha already in the
+/// contribution's coverage).
+fn InkColor.at(ink: InkColor, lx: i64, ly: i64) -> [f32; 4] needs { doctored.libm.Libm } {
+    if ink.sampler.len != 0 {
+        let t = ink.sampler[0].t(ink.field, lx.to_f32() + 0.5, ly.to_f32() + 0.5)
+        return ink.sampler[0].color(ink.stops, t).color
+    }
+    if ink.level.len != 0 {
+        let p = doctored.pattern_tile.sample(ink.level[0], ink.texels, 5, lx.to_f64(), ly.to_f64())
+        return [p[0], p[1], p[2], p[3]]
+    }
+    ink.solid
+}
+
+fn inks(p: [f32; 5]) -> [f32; 4] { [p[0], p[1], p[2], p[3]] }
+
+fn mix(backdrop: [f32; 5], packaged: [f32; 5], t: f32) -> [f32; 5] {
+    let out = TRANSPARENT
+    doctored.style_composite.mix_premultiplied(backdrop, packaged, t, true, mut out)
+    out
+}
+
+/// The package mixed back onto the row at `opacity`, over the window the record can touch
+/// (`style_composite::affected_window`): `shifts` are its Below contributions'.
+@overflow(wrap)
+pub fn land_package(
+    mut acc: [[f32; 5]],
+    package: [[f32; 5]],
+    row: RowAt,
+    on: doctored.style_composite.ShapePlane,
+    shifts: [[i32; 2]],
+    opacity: f32,
+) {
+    let lo: [i64; 2] = [0, 0]
+    let hi: [i64; 2] = [0, 0]
+    for shift in shifts {
+        for c in 0..2 {
+            lo[c] = std.num.min(lo[c], shift[c].to_i64())
+            hi[c] = std.num.max(hi[c], shift[c].to_i64())
+        }
+    }
+    let base_x = row.origin[0].to_i64() + on.origin[0]
+    let base_y = row.origin[1].to_i64() + on.origin[1]
+    if row.y < base_y + lo[1] || row.y >= base_y + on.h.to_i64() + hi[1] { return }
+    let from = row.index_up(base_x + lo[0], acc.len())
+    let to = row.index_up(base_x + on.w.to_i64() + hi[0], acc.len())
+    for k in from..to { acc[k] = mix(acc[k], package[k], opacity) }
+}
+
+/// Canvas column `x` as an index of a buffer of `n`, rounded up.
+@overflow(wrap)
+fn RowAt.index_up(row: RowAt, x: i64, n: u64) -> u64 {
+    let d = x - row.x0 + row.step - 1
+    let q = d / row.step
+    let k = if d % row.step < 0 { q - 1 } else { q }
+    std.num.clamp(k, 0, n.to_i64()).to_u64()
+}
+
+/// What a record punches to: `b0` where it is a knockout's (transparent past its end), else the row itself.
+@derive(Copy)
+pub struct Backdrop {
+    pub punched: bool
+    pub b0: view [[f32; 5]]
+}
+
+fn Backdrop.at(b: Backdrop, row: [[f32; 5]], k: u64) -> [f32; 5] {
+    if !b.punched { return row[k] }
+    if k < b.b0.len { b.b0[k] } else { TRANSPARENT }
+}
+
+/// A record's Blend If: its ranges, none for none, the row beneath it and the code range its ramps read.
+@derive(Copy)
+pub struct BlendIf {
+    pub ranges: view [doctored.style_blend_if.BlendIfRange]
+    pub under: view [[f32; 5]]
+    pub code_max: f32
+}
+
+fn BlendIf.weight(b: BlendIf, source: [f32; 4], k: u64) -> f32 {
+    if b.ranges.len == 0 { return 1.0 }
+    doctored.style_blend_if.source_weight_ink(b.ranges, source, inks(b.under[k]), b.code_max)
+}
+
+/// The inks an adjustment is asked for, in the row's order, into `out`; answers how many. They are those of the samples
+/// with alpha the adjustment reaches: every one where there are no `pixels` (a routed pass), else those with some
+/// `coverage · joint`.
+pub fn tone_inks(t: [[f32; 5]], pixels: [LayerPixel], joint: f32, mut out: [[f32; 4]]) -> u64 {
+    let count: u64 = 0
+    for k in 0..t.len() {
+        if !reached(t[k], pixels, joint, k) { continue }
+        out[count] = inks(t[k])
+        count += 1
+    }
+    count
+}
+
+fn reached(sample: [f32; 5], pixels: [LayerPixel], joint: f32, k: u64) -> bool {
+    if !(sample[4] > 0.0) { return false }
+    if pixels.is_empty() { return true }
+    pixels[k].present == 1 && pixels[k].coverage * joint > 0.0
+}
+
+/// A routed adjustment's pixels, in `pixels`: the row after the Below group adjusted at `k = 1` under Normal
+/// (`adjusted`, `tone_inks`' answers), at its own alpha (`Adjusted16::interior_frame`), each keeping its mask coverage.
+pub fn routed_pixels(t: [[f32; 5]], adjusted: [[f32; 4]], mut pixels: [LayerPixel]) {
+    let next: u64 = 0
+    for k in 0..t.len() {
+        if t[k][4] > 0.0 {
+            pixels[k].ink = adjusted[next]
+            pixels[k].alpha = t[k][4]
+            next += 1
+        } else {
+            pixels[k].ink = [0.0, 0.0, 0.0, 0.0]
+            pixels[k].alpha = 0.0
+        }
+    }
+}
+
+/// How a pass lands: its Fill and opacity, and its mode.
+@derive(Copy)
+pub struct Drawn {
+    pub fill: f32
+    pub opacity: f32
+    pub mode: doctored.blend.BlendMode
+}
+
+/// Step 4 of a styled ADJUSTMENT (module doc):
+/// `precision_style_adjustment::Adjusted16::interior_into`, the master, on
+/// ink — each sample with alpha adjusted in place by `tone_mix_mode` at `k =
+/// mask × fill × weight × scale`, alpha kept, the weight reading the adjusted
+/// ink (`adjusted`, `tone_inks`' answers) against the underlying row. Without a `unit` `scale` is `opacity`;
+/// with one it is 1, the unit (the members only, frozen to the footprint)
+/// is laid over each adjusted sample through the mode and the result mixes
+/// back toward the sample before the step at `opacity`.
+pub fn tone_interior(
+    mut t: [[f32; 5]],
+    row: RowAt,
+    pixels: [LayerPixel],
+    adjusted: [[f32; 4]],
+    blend_if: BlendIf,
+    drawn: Drawn,
+    unit: [[f32; 5]],
+) {
+    let has_members = !unit.is_empty()
+    let joint = tone_joint(drawn, has_members)
+    let next: u64 = 0
+    for k in 0..t.len() {
+        if pixels[k].present == 0 { continue }
+        let xy = (row.x(k), row.y)
+        let before = t[k]
+        let px = before
+        if reached(before, pixels, joint, k) {
+            let ink = adjusted[next]
+            next += 1
+            let amount = pixels[k].coverage * joint * blend_if.weight(ink, k)
+            if amount > 0.0 {
+                doctored.cmyk_composite.tone_mix_mode(mut px, ink, amount, drawn.mode, xy)
+            }
+        }
+        if has_members {
+            let src = unit[k]
+            if src[4] > 0.0 {
+                doctored.cmyk_composite.over_mode(mut px, inks(src), src[4], drawn.mode, xy)
+            }
+            if drawn.opacity < 1.0 { px = mix(before, px, drawn.opacity) }
+        }
+        t[k] = px
+    }
+}
+
+fn tone_joint(drawn: Drawn, has_members: bool) -> f32 {
+    doctored.opacity_byte.joint(drawn.fill, if has_members { 1.0 } else { drawn.opacity }, false)
+}
+
+/// A finished clip unit onto the row through the record's mode, at the Fill it lands with and the opacity.
+pub fn land_unit(mut t: [[f32; 5]], row: RowAt, unit: [[f32; 5]], drawn: Drawn) {
+    let w = doctored.opacity_byte.joint(drawn.fill, drawn.opacity, false)
+    for k in 0..t.len() {
+        let sa = unit[k][4] * w
+        if sa > 0.0 {
+            let xy = (row.x(k), row.y)
+            doctored.cmyk_composite.over_mode(mut t[k], inks(unit[k]), sa, drawn.mode, xy)
+        }
+    }
+}
+
+/// D3's landing (`style_knockout::composite_interior_unit_into`, the
+/// master): per pixel `K = over_mode(B0, U, q, M)` mixed into `t` by the shape × opacity.
+pub fn land_routed(
+    mut t: [[f32; 5]],
+    row: RowAt,
+    pixels: [LayerPixel],
+    unit: [[f32; 5]],
+    backdrop: Backdrop,
+    drawn: Drawn,
+) {
+    for k in 0..t.len() {
+        if pixels[k].present == 0 { continue }
+        let s = pixels[k].alpha * pixels[k].coverage
+        if s <= 0.0 { continue }
+        let u = unit[k]
+        let q = std.f32.clamp(drawn.fill * doctored.float.min32(u[4] / s, 1.0), 0.0, 1.0)
+        // A `q` of 0 is the HOLE: `K` stays `B0`.
+        let kp = backdrop.at(t, k)
+        if q > 0.0 {
+            doctored.cmyk_composite.over_mode(mut kp, inks(u), q, drawn.mode, (row.x(k), row.y))
+        }
+        t[k] = mix(t[k], kp, s * drawn.opacity)
+    }
+}
+
+/// The record's pixels onto `t` through `mode` at `alpha × mask × fill ×
+/// weight × opacity` (`precision_style_render::composite_pixels_sample16`,
+/// the master, on ink): a transparent target under Normal takes the pixel
+/// directly. The weight reads the underlying row.
+pub fn pixels_row(
+    mut t: [[f32; 5]],
+    row: RowAt,
+    pixels: [LayerPixel],
+    blend_if: BlendIf,
+    drawn: Drawn,
+) {
+    if drawn.fill <= 0.0 { return }
+    if drawn.opacity <= 0.0 { return }
+    // The Fill and the opacity in one product (`opacity_byte.joint`).
+    let joint = doctored.opacity_byte.joint(drawn.fill, drawn.opacity, false)
+    for k in 0..t.len() {
+        if pixels[k].present == 0 { continue }
+        let ink = pixels[k].ink
+        let sa = pixels[k].alpha * pixels[k].coverage * blend_if.weight(ink, k) * joint
+        if sa <= 0.0 { continue }
+        if drawn.mode is .Normal && t[k][4] <= 0.0 {
+            t[k] = [ink[0], ink[1], ink[2], ink[3], sa]
+            continue
+        }
+        doctored.cmyk_composite.over_mode(mut t[k], ink, sa, drawn.mode, (row.x(k), row.y))
+    }
+}
+
+/// `clip_unit`'s `step` against the footprint, the SHAPE
+/// (`style_composite::clip_pass_shape`, the master) — the planes' (`on` and `shape`) when
+/// rendered, else the record's own `alpha × mask` on the byte grid
+/// (`typed_coverage_byte`, the pad-0 shape).
+pub fn clip_footprint(
+    mut buf: [[f32; 5]],
+    row: RowAt,
+    on: Option<doctored.style_composite.ShapePlane>,
+    shape: [u8],
+    pixels: [LayerPixel],
+    step: doctored.clip_unit.ClipStep,
+) {
+    for k in 0..buf.len() {
+        let limit: f32 = 0.0
+        if on is .Some(plane) {
+            if row.plane_xy(plane, row.x(k), [0, 0]) is .Some(at) {
+                limit = plane.at(shape, at.0, at.1).to_f32() / 255.0
+            }
+        } else if pixels[k].present == 1 {
+            let a16 = (pixels[k].alpha * 65535.0).round()
+            let byte = doctored.precision_style_render.typed_coverage_byte(a16, pixels[k].coverage)
+            limit = byte.to_f32() / 255.0
+        }
+        buf[k][4] = doctored.clip_unit.clip_alpha(buf[k][4], limit, step)
+    }
+}
+
+/// A contribution on the shape's plane, and what it draws with: `scale` its opacity times the pass's, and
+/// `occluding_fill` what a Below stroke band divides by.
+pub struct Contribution {
+    pub on: doctored.style_composite.ShapePlane
+    pub shape: view [u8]
+    pub landing: doctored.style_composite.Landing
+    pub plane: view [u8]
+    pub blend: doctored.blend.BlendMode
+    pub scale: f32
+    pub occluding_fill: f32
+}
+
+fn Contribution.alpha(c: Contribution, px: i64, py: i64) -> f32 {
+    doctored.style_composite.contribution_alpha(
+        c.on,
+        c.shape,
+        c.landing,
+        c.plane,
+        px,
+        py,
+        c.scale,
+        c.occluding_fill,
+    )
+}
+
+/// `sample` under the contribution's ink at plane pixel `(px, py)`, at the alpha `sa`.
+@overflow(wrap)
+fn Contribution.draw(
+    c: Contribution,
+    mut sample: [f32; 5],
+    ink: InkColor,
+    px: i64,
+    py: i64,
+    sa: f32,
+    xy: (i64, i64),
+) needs { doctored.libm.Libm } {
+    let cs = ink.at(px + c.on.origin[0], py + c.on.origin[1])
+    doctored.cmyk_composite.over_mode(mut sample, cs, sa, c.blend, xy)
+}
+
+/// One contribution onto `t` (`style_composite::composite_contribution`,
+/// the master): `sa = contribution_alpha(..., scale, occluding_fill)`, the ink at the plane
+/// pixel's layer coordinate, `over_mode` with the contribution's own mode.
+pub fn contribution_row(mut t: [[f32; 5]], row: RowAt, c: Contribution, ink: InkColor)
+    needs { doctored.libm.Libm }
+{
+    if !(c.scale > 0.0) || c.plane.len != c.shape.len { return }
+    for k in 0..t.len() {
+        let x = row.x(k)
+        let .Some(at) = row.plane_xy(c.on, x, c.landing.shift) else { continue }
+        let sa = c.alpha(at.0, at.1)
+        if sa <= 0.0 { continue }
+        c.draw(mut t[k], ink, at.0, at.1, sa, (x, row.y))
+    }
+}
+
+/// An Inner Shadow onto `t` composited inside the record
+/// (`style_inside_layer::composite_inside_layer_sample`, the master, on five
+/// planes): on the ring (`style_inside_layer.weights`) the open record `X =
+/// open_inside(t0, t)` takes the shadow through `over_mode` and the row lands
+/// the delta (`land_inside`); everywhere else `contribution_row`'s
+/// statement. `t0` is the row after the Below group.
+pub fn inside_layer_row(
+    mut t: [[f32; 5]],
+    row: RowAt,
+    c: Contribution,
+    ink: InkColor,
+    t0: [[f32; 5]],
+) needs { doctored.libm.Libm } {
+    if !(c.scale > 0.0) || c.plane.len != c.shape.len { return }
+    for k in 0..t.len() {
+        let x = row.x(k)
+        let .Some(at) = row.plane_xy(c.on, x, c.landing.shift) else { continue }
+        let i = c.on.index(at.0, at.1)
+        let ring = doctored.style_inside_layer.weights(c.shape[i], c.plane[i], c.scale)
+        if !(ring.a > 0.0) {
+            let sa = c.alpha(at.0, at.1)
+            if sa > 0.0 { c.draw(mut t[k], ink, at.0, at.1, sa, (x, row.y)) }
+            continue
+        }
+        let open = TRANSPARENT
+        doctored.style_inside_layer.open_inside(t0[k], t[k], ring.a, true, mut open)
+        let shadowed = open
+        c.draw(mut shadowed, ink, at.0, at.1, ring.sa, (x, row.y))
+        doctored.style_inside_layer.land_inside(mut t[k], open, shadowed, ring.a, true)
+    }
+}
+
+/// The inside band's REPLACEMENT on the row
+/// (`style_composite::replace_under_band_sample`, the master): with `s =
+/// band / shape`, `t = lerp(t, over(B0, band at band_ink_alpha), s)`;
+/// `outer`, with the plane `half`, is the band's `style_composite::outer_half`, `half` empty for none.
+pub fn replace_under_band_row(
+    mut t: [[f32; 5]],
+    row: RowAt,
+    c: Contribution,
+    outer: doctored.style_composite.Landing,
+    half: [u8],
+    ink: InkColor,
+    band_b0: [[f32; 5]],
+) needs { doctored.libm.Libm } {
+    // A band at opacity 0 still replaces (`Ocut`).
+    if !(c.scale >= 0.0) || c.plane.len != c.shape.len { return }
+    for k in 0..t.len() {
+        let x = row.x(k)
+        let .Some(at) = row.plane_xy(c.on, x, c.landing.shift) else { continue }
+        let i = c.on.index(at.0, at.1)
+        let band = c.plane[i]
+        let cov = c.shape[i]
+        if band == 0 || cov == 0 { continue }
+        let s = doctored.float.min32(band.to_f32() / cov.to_f32(), 1.0)
+        let sa = doctored.style_composite.band_ink_alpha(
+            c.on,
+            c.shape,
+            outer,
+            half,
+            at.0,
+            at.1,
+            c.scale,
+            c.occluding_fill,
+        )
+        let replaced = band_b0[k]
+        if sa > 0.0 { c.draw(mut replaced, ink, at.0, at.1, sa, (x, row.y)) }
+        t[k] = mix(t[k], replaced, s)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_style_row.rs`. A mode is its `BlendMode` value, a flag 1 or 0. Each answers 1; a trap answers 0.
+
+@export("drb_ink_land_package")
+pub fn export_land_package(
+    mut acc: [[f32; 5]],
+    package: [[f32; 5]],
+    row: [RowAt],
+    on: [doctored.style_composite.ShapePlane],
+    shifts: [[i32; 2]],
+    opacity: f32,
+) -> i32 {
+    land_package(mut acc, package, row[0], on[0], shifts, opacity)
+    1
+}
+
+/// The backdrop row, in `out`.
+@export("drb_ink_backdrop_row")
+pub fn export_backdrop_row(t: [[f32; 5]], punched: bool, b0: [[f32; 5]], mut out: [[f32; 5]]) -> i32 {
+    let backdrop = Backdrop { punched, b0 }
+    for k in 0..t.len() { out[k] = backdrop.at(t, k) }
+    1
+}
+
+@export("drb_ink_tone_inks")
+pub fn export_tone_inks(
+    t: [[f32; 5]],
+    pixels: [LayerPixel],
+    fill: f32,
+    opacity: f32,
+    members: bool,
+    mut out: [[f32; 4]],
+    mut count: u64,
+) -> i32 {
+    let joint = tone_joint(Drawn { fill, opacity, mode: .Normal }, members)
+    count = tone_inks(t, pixels, joint, mut out)
+    1
+}
+
+@export("drb_ink_routed_pixels")
+pub fn export_routed_pixels(t: [[f32; 5]], adjusted: [[f32; 4]], mut pixels: [LayerPixel]) -> i32 {
+    routed_pixels(t, adjusted, mut pixels)
+    1
+}
+
+/// `unit` is empty for a record without clip members.
+@export("drb_ink_tone_interior")
+pub fn export_tone_interior(
+    mut t: [[f32; 5]],
+    row: [RowAt],
+    pixels: [LayerPixel],
+    adjusted: [[f32; 4]],
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    under: [[f32; 5]],
+    code_max: f32,
+    fill: f32,
+    opacity: f32,
+    mode: i32,
+    unit: [[f32; 5]],
+) -> i32 {
+    let blend_if = BlendIf { ranges, under, code_max }
+    let drawn = Drawn { fill, opacity, mode: doctored.blend.mode_from(mode) }
+    tone_interior(mut t, row[0], pixels, adjusted, blend_if, drawn, unit)
+    1
+}
+
+@export("drb_ink_land_unit")
+pub fn export_land_unit(
+    mut t: [[f32; 5]],
+    row: [RowAt],
+    unit: [[f32; 5]],
+    fill: f32,
+    opacity: f32,
+    mode: i32,
+) -> i32 {
+    land_unit(mut t, row[0], unit, Drawn { fill, opacity, mode: doctored.blend.mode_from(mode) })
+    1
+}
+
+@export("drb_ink_land_routed")
+pub fn export_land_routed(
+    mut t: [[f32; 5]],
+    row: [RowAt],
+    pixels: [LayerPixel],
+    unit: [[f32; 5]],
+    punched: bool,
+    b0: [[f32; 5]],
+    fill: f32,
+    opacity: f32,
+    mode: i32,
+) -> i32 {
+    let drawn = Drawn { fill, opacity, mode: doctored.blend.mode_from(mode) }
+    land_routed(mut t, row[0], pixels, unit, Backdrop { punched, b0 }, drawn)
+    1
+}
+
+@export("drb_ink_pixels_row")
+pub fn export_pixels_row(
+    mut t: [[f32; 5]],
+    row: [RowAt],
+    pixels: [LayerPixel],
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    under: [[f32; 5]],
+    code_max: f32,
+    fill: f32,
+    opacity: f32,
+    mode: i32,
+) -> i32 {
+    let blend_if = BlendIf { ranges, under, code_max }
+    let drawn = Drawn { fill, opacity, mode: doctored.blend.mode_from(mode) }
+    pixels_row(mut t, row[0], pixels, blend_if, drawn)
+    1
+}
+
+/// `on` is empty for a record without planes; a step is `clip_unit`'s.
+@export("drb_ink_clip_footprint")
+pub fn export_clip_footprint(
+    mut buf: [[f32; 5]],
+    row: [RowAt],
+    on: [doctored.style_composite.ShapePlane],
+    shape: [u8],
+    pixels: [LayerPixel],
+    step: i32,
+) -> i32 {
+    let plane: Option<doctored.style_composite.ShapePlane> = if on.is_empty() { .None } else { .Some(on[0]) }
+    clip_footprint(mut buf, row[0], plane, shape, pixels, doctored.clip_unit.step_from(step))
+    1
+}
+
+/// `t` with the alphas of `kept`.
+@export("drb_ink_restore_alphas")
+pub fn export_restore_alphas(mut t: [[f32; 5]], kept: [[f32; 5]]) -> i32 {
+    for k in 0..t.len() { t[k][4] = kept[k][4] }
+    1
+}
+
+/// One contribution: `pass` 0 is `contribution_row`, 1 `inside_layer_row` with `beneath` its T0, 2
+/// `replace_under_band_row` with `beneath` its B0. `landings` is the contribution's, then its outer half's, whose plane is
+/// `half`. `numbers` are the scale, the occluding Fill and the solid ink.
+@export("drb_ink_contribution_row")
+pub fn export_contribution_row(
+    pass: u32,
+    mut t: [[f32; 5]],
+    row: [RowAt],
+    on: [doctored.style_composite.ShapePlane],
+    shape: [u8],
+    landings: [doctored.style_composite.Landing],
+    plane: [u8],
+    half: [u8],
+    blend: i32,
+    numbers: [f32],
+    sampler: [doctored.style_gradient.Sampler],
+    field: [u16],
+    stops: [doctored.style_gradient.Stop],
+    level: [doctored.pattern_tile.Placed],
+    texels: [f32],
+    beneath: [[f32; 5]],
+) -> i32 needs { doctored.libm.Libm } {
+    let c = Contribution {
+        on: on[0],
+        shape,
+        landing: landings[0],
+        plane,
+        blend: doctored.blend.mode_from(blend),
+        scale: numbers[0],
+        occluding_fill: numbers[1],
+    }
+    let solid: [f32; 4] = [numbers[2], numbers[3], numbers[4], numbers[5]]
+    let ink = InkColor { solid, sampler, field, stops, level, texels }
+    if pass == 0 {
+        contribution_row(mut t, row[0], c, ink)
+    } else if pass == 1 {
+        inside_layer_row(mut t, row[0], c, ink, beneath)
+    } else {
+        replace_under_band_row(mut t, row[0], c, landings[1], half, ink, beneath)
+    }
+    1
+}
