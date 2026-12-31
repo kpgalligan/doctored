@@ -175,7 +175,7 @@ Detail belongs in the source file's own header comment.
 - `comps_unrecorded.rs` — the one predicate: the non-group layers no entry of a comp names, which apply hides at both depths (measured against Photoshop).
 - `comps_geometry.rs` — comps follow whole-canvas geometry and layer storage growth. INVARIANT: every new whole-canvas geometry op builds its comps through `remapped_comps`.
 - `doc_select.rs` / `doc_transform.rs` — selections/fill/gradient and mask morphology; free transform.
-- `doc_perspective.rs` — perspective transform: one layer resampled onto a convex destination QUAD over `doc_transform`'s resamplers, extent rounding and epsilon rules.
+- `doc_perspective.rs` — perspective transform: one layer resampled onto a convex destination QUAD over `doc_transform`'s resamplers; the homography solve is `blood/doc_perspective.blood`.
 - `doc_content.rs` — atomic layer-content replacement (pixels, offset and mask in one step): the re-render primitive behind described layers (text, shapes).
 - `doc_pixels.rs` / `ffi_pixels.rs` — the agent's `put_pixels` (pixel art): one canvas rect of straight RGBA8 written onto one raster layer with REPLACE semantics.
 - `doc_fill_stroke.rs` / `ffi_fill_stroke.rs` — Edit ▸ Fill… and Stroke… at 8 bits: `fill_selection`, Pattern twin `fill_selection_pattern`, `stroke_mask`, `stroke_layer_edge`; the byte master.
@@ -322,9 +322,9 @@ Detail belongs in the source file's own header comment.
 - `sampling_disc.rs` — Lens Blur and Tilt-Shift: a weighted disc mean from ring-held row prefix sums, the radius per pixel (`blood/sampling_disc.blood`).
 - `liquify.rs` / `ffi_liquify.rs` — Liquify: strokes into a displacement/freeze field, its bicubic render, the `dr_liquify_field_*` handle; dabs and render in `blood/`.
 - `depth_blur.rs` — Depth Blur kernel: host depth map normalized, guided field (`edge_refine`), Lens Blur's disc at a depth radius, haze, grade, grain; its stages in `blood/`.
-- `puppet_mesh.rs` / `puppet_cholesky.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp kernels: mesh (`blood/puppet_mesh.blood`), envelope Cholesky, ARAP solve, pose map, render.
+- `puppet_mesh.rs` / `puppet_arap.rs` / `puppet_render.rs` — Puppet Warp's mesh, pins, pose and inverse map: requests, refusals, plans; the math (envelope Cholesky too) is `blood/puppet_*.blood`.
 - `doc_puppet.rs` / `precision_puppet.rs` / `selected_pixels_puppet.rs` / `ffi_puppet.rs` — Puppet Warp's byte and typed (CMYK too) layer edits, the selection float form, the FFI.
-- `perspective_plane.rs` / `perspective_mesh.rs` / `perspective_warp.rs` — Perspective Warp kernels: quads, joins, straighten, homographies; the plane mesh; the ARAP extension and map.
+- `perspective_plane.rs` / `perspective_mesh.rs` / `perspective_warp.rs` — Perspective Warp's request, layout, plane mesh and the stages' order; the math is `blood/perspective_*.blood`.
 - `doc_perspective_warp.rs` / `precision_perspective_warp.rs` / `selected_pixels_perspective.rs` / `ffi_perspective_warp.rs` — Perspective Warp's byte and typed layer edits, float form, FFI.
 - `align_projection.rs` — KERNEL: Auto-Align's Cylindrical, Spherical and lens plane, a layer onto each, clip and rect; the maps are `blood/align_projection.blood`.
 - `doc_align_projection.rs` / `precision_align_projection.rs` / `ffi_align_projection.rs` — the `project_layer` request, byte and typed edits, FFI.
@@ -636,8 +636,8 @@ Detail belongs in the source file's own header comment.
 - `ffi.rs` / `ffi_doc.rs` / `ffi_filters.rs` / `ffi_agent.rs` / `ffi_style.rs` / `ffi_color.rs` / `ffi_heal.rs` — thin shims only; shared plumbing lives in `ffi_util.rs`, never copy-pasted.
 - `scoped_statistics.rs` / `precision_scoped_source.rs` / `ffi_scoped_statistics.rs` — code/coverage counting for named scopes and projections; `float_bins` picks float stop or unit bins.
 - `doc_cutout_render.rs` / `ffi_cutout.rs` — the internal byte cutout's one visible plain root/default mask, validated, then `doc::composite_layer_into` and `doc::quantize` in ≤4096-pixel chunks.
-- `trim_bounds.rs` / `ffi_trim.rs` — Image ▸ Trim scan: the kept rect past transparent or corner-equal rows and columns, at u8, u16 and f32.
-- `perspective_crop.rs` / `doc_perspective_crop.rs` / `precision_perspective_crop.rs` — Perspective Crop: request and homography kernel, byte and typed adapters.
+- `trim_bounds.rs` / `ffi_trim.rs` — Image ▸ Trim: the kept rect past transparent or corner-equal rows and columns, at u8, u16, f32 and CMYK; the scan is `blood/trim_bounds.blood`.
+- `perspective_crop.rs` / `doc_perspective_crop.rs` / `precision_perspective_crop.rs` — Perspective Crop: request (maps: `blood/perspective_crop.blood`), byte and typed adapters.
 - `path_geometry.rs` — KERNEL: `PathShape` (anchors, subpaths, fill rule, held `ops`), `SubpathOp`'s one home, `PathHit`, JSON, caps, validation, commands, maps, coverage.
 - `path_flatten.rs` — KERNEL: `PathShape::flattened`, each subpath as a polyline within a tolerance (`flatten_cubic`), beside `path_geometry`.
 - `path_edit.rs` — KERNEL: the Pen's geometry, `PathShape::hit`, `subpath_at` (`winding`), `inserting_anchor`, `converting_anchor` (`nearest_on_cubic`), beside `path_geometry`.
@@ -685,7 +685,7 @@ Detail belongs in the source file's own header comment.
 - `doc_gen_variations.rs` / `ffi_gen_variations.rs` — Generative Layer bindings, live rule, info/select/more-input/add at 8/16 bits and CMYK 8.
 - `generated_native.rs` — the native `GVAR` table shared by both depths: word 92 at every depth, CMYK too (after the rung), entry checks.
 - `cmyk_gen_fill.rs` — Generative Fill on 8-bit CMYK: plate ink→sRGB input, sRGB→ink apply/select, the CMYK plan.
-- `crop_background.rs` — KERNEL: crop past the canvas: `window_fits` (signed window), the Background `pad_rect` (+`PAD_REACH`) and `padded`.
+- `crop_background.rs` — KERNEL: crop past the canvas: `window_fits` (signed window), the Background `pad_rect` and `padded` (`blood/crop_background.blood`).
 - `doc_crop_extend.rs` — byte/typed D5 Background pad of a crop past the canvas or a coloured Canvas Size, `pads_background`, plan bytes, filled stand-in, `extended_crop`/`extended_straighten`.
 - `neural_colorize.rs` — KERNEL: Colorize: the model's gray L* input, the adjusted a*b* plane (blur, saturation, balance), bilinear chroma onto the source L*, gamut map.
 - `neural_colorize_run.rs` — Colorize adapter at 8/16 bits: document profile → model/encoder, plan, admission, input and apply.

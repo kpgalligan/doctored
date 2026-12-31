@@ -416,6 +416,16 @@ impl PuppetMesh {
         self.data.spacing
     }
 
+    /// The canvas position of corner (0, 0).
+    pub(crate) fn origin(&self) -> [f64; 2] {
+        self.data.origin
+    }
+
+    /// The kept cells `[row, column]`, row-major.
+    pub(crate) fn cells(&self) -> &[[u32; 2]] {
+        &self.data.cells
+    }
+
     /// The first rest triangle (index order) whose closed area holds `p`.
     pub fn locate(&self, p: [f64; 2]) -> Option<usize> {
         let d = &self.data;

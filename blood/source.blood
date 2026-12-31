@@ -53,6 +53,8 @@ pub extern service Source {
     fn codes16(context: u64, at: [u64], mut out: [[u16; 4]]) -> i32 = "drb_host_codes16";
     /// The stored alphas of the pixels `at`, a byte's or a u16's code.
     fn alphas(context: u64, at: [u64], mut out: [u16]) -> i32 = "drb_host_alphas";
+    /// Row `y` of a CMYK image: four inks and alpha a pixel.
+    fn inks(context: u64, y: u32, mut out: [[u16; 5]]) -> i32 = "drb_host_inks";
     /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
     fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }
@@ -117,6 +119,12 @@ pub fn alphas(context: u64, at: [u64], mut out: [u16]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.alphas(context, at, mut out))?
+}
+
+pub fn inks(context: u64, y: u32, mut out: [[u16; 5]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.inks(context, y, mut out))?
 }
 
 pub fn stream(context: u64, again: bool, mut out: [[f32; 4]]) -> u64 needs { Source }

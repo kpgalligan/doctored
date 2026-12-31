@@ -1,0 +1,174 @@
+// Image ▸ Trim's kept rectangle, ported from `core/src/trim_bounds.rs`, whose module doc says which pixel is
+// trimmable.
+namespace doctored.trim_bounds
+
+/// Basis: fully transparent pixels.
+const TRANSPARENT: u32 = 0
+/// Basis: pixels equal to the top-left pixel.
+const TOP_LEFT: u32 = 1
+/// Basis: pixels equal to the bottom-right pixel.
+const BOTTOM_RIGHT: u32 = 2
+
+/// Edge bits of the `edges` mask.
+const TOP: u32 = 1
+const BOTTOM: u32 = 2
+const LEFT: u32 = 4
+const RIGHT: u32 = 8
+
+/// The pixel of a `w`×`h` image every trimmable pixel equals, or `None` where that is any clear one
+/// (or the image is empty).
+fn corner(w: u32, h: u32, basis: u32) -> Option<u64> {
+    if w == 0 || h == 0 { return .None }
+    if basis == TOP_LEFT { return .Some(0) }
+    if basis == BOTTOM_RIGHT { return .Some(w.to_u64() * h.to_u64() - 1) }
+    .None
+}
+
+/// The kept rectangle `[x, y, width, height]` of a `w`×`h` row-major image.
+/// `keeps(i)` answers whether pixel `i` is not trimmable. `None` for an empty image, an unknown
+/// `basis`, or an image whose every pixel is trimmable (there is nothing to
+/// keep). Edges whose bit is clear in `edges` never move; a result equal to
+/// the whole image is still `Some` — the host decides that is no change.
+fn trim_rect(w: u32, h: u32, basis: u32, edges: u32, keeps: u64 -> bool fails E) -> Option<[u32; 4]>
+    fails E
+{
+    if w == 0 || h == 0 || basis > BOTTOM_RIGHT { return .None }
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    // One pass: the bounding box of every kept pixel.
+    let min: [u64; 2] = [std.u64.MAX, std.u64.MAX]
+    let max: [u64; 2] = [0, 0]
+    for y in 0..hu {
+        let row = y * wu
+        // The first and last kept pixel of the row bound it horizontally;
+        // scanning inward from both ends stops early on wide clear margins.
+        let first: u64 = 0
+        while first < wu && !keeps(row + first)? { first += 1 }
+        if first == wu { continue }
+        let last = wu - 1
+        while last > first && !keeps(row + last)? { last -= 1 }
+        min = [std.num.min(min[0], first), std.num.min(min[1], y)]
+        max = [std.num.max(max[0], last), std.num.max(max[1], y)]
+    }
+    if min[0] == std.u64.MAX { return .None }
+    let left = if edges & LEFT != 0 { min[0] } else { 0 }
+    let top = if edges & TOP != 0 { min[1] } else { 0 }
+    let right = if edges & RIGHT != 0 { max[0] } else { wu - 1 }
+    let bottom = if edges & BOTTOM != 0 { max[1] } else { hu - 1 }
+    .Some([
+        left.to_u32(),
+        top.to_u32(),
+        (right - left + 1).to_u32(),
+        (bottom - top + 1).to_u32(),
+    ])
+}
+
+/// Writes a rectangle when there is one; answers whether there was.
+fn put(rect: Option<[u32; 4]>, mut out: [u32]) -> bool {
+    if rect is .Some(r) {
+        for k in 0..4 { out[k] = r[k] }
+    }
+    rect.is_some()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/trim_bounds.rs`. `size` is the width and the height; `found` says whether `out` was written.
+// Each answers 1; a trap answers 0.
+
+@export("drb_trim_u8")
+pub fn export_trim_u8(
+    pixels: [[u8; 4]],
+    size: [u32],
+    basis: u32,
+    edges: u32,
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let reference = corner(size[0], size[1], basis)
+    let rect = trim_rect(size[0], size[1], basis, edges) { i =>
+        if reference is .Some(c) { pixels[i] != pixels[c] } else { pixels[i][3] != 0 }
+    }
+    found = put(rect, mut out)
+    1
+}
+
+@export("drb_trim_u16")
+pub fn export_trim_u16(
+    pixels: [[u16; 4]],
+    size: [u32],
+    basis: u32,
+    edges: u32,
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let reference = corner(size[0], size[1], basis)
+    let rect = trim_rect(size[0], size[1], basis, edges) { i =>
+        if reference is .Some(c) { pixels[i] != pixels[c] } else { pixels[i][3] != 0 }
+    }
+    found = put(rect, mut out)
+    1
+}
+
+/// Float samples compare as bits; a zero alpha of either sign is clear.
+@export("drb_trim_f32")
+pub fn export_trim_f32(
+    pixels: [[f32; 4]],
+    size: [u32],
+    basis: u32,
+    edges: u32,
+    mut out: [u32],
+    mut found: bool,
+) -> i32 {
+    let reference = corner(size[0], size[1], basis)
+    let rect = trim_rect(size[0], size[1], basis, edges) { i =>
+        if reference is .Some(c) {
+            !same_bits(pixels[i], pixels[c])
+        } else {
+            pixels[i][3] != 0.0
+        }
+    }
+    found = put(rect, mut out)
+    1
+}
+
+fn same_bits(a: [f32; 4], b: [f32; 4]) -> bool {
+    for k in 0..4 {
+        if a[k].to_bits() != b[k].to_bits() { return false }
+    }
+    true
+}
+
+/// A CMYK document's four inks and alpha; `context` answers `Source.inks`, asked for a row at a time.
+/// Answers 2 when the callback stopped.
+@export("drb_trim_cmyk")
+pub fn export_trim_cmyk(
+    context: u64,
+    size: [u32],
+    basis: u32,
+    edges: u32,
+    mut out: [u32],
+    mut found: bool,
+) -> i32 needs { doctored.source.Source } {
+    let w = size[0].to_u64()
+    let row: Vec<[u16; 5]> = Vec.filled(w, [0, 0, 0, 0, 0])
+    let held = std.u64.MAX
+    let color: [u16; 5] = [0, 0, 0, 0, 0]
+    let reference = corner(size[0], size[1], basis)
+    if reference is .Some(c) {
+        doctored.source.inks(context, (c / w).to_u32(), mut row) catch {
+            doctored.job.Cancelled { .. } => return 2
+        }
+        color = row[c % w]
+        held = c / w
+    }
+    let clear = reference.is_none()
+    let rect = trim_rect(size[0], size[1], basis, edges) { i => {
+        if i / w != held {
+            held = i / w
+            doctored.source.inks(context, held.to_u32(), mut row)?
+        }
+        if clear { row[i % w][4] != 0 } else { row[i % w] != color }
+    } } catch { doctored.job.Cancelled { .. } => return 2 }
+    found = put(rect, mut out)
+    1
+}

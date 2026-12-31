@@ -1,0 +1,437 @@
+// Perspective Warp's planes, ported from `core/src/perspective_plane.rs`, whose module doc has A QUAD, JOINS,
+// STRAIGHTEN and THE MAPS: a request's quads joined, straightened and solved. The request is parsed there, and
+// the resolved layout held.
+namespace doctored.perspective_plane
+
+/// `auto`'s and `near_*`'s reach from an axis, in degrees.
+const STRAIGHTEN_DEGREES: f64 = 30.0
+/// The relative turn floor; see the module doc.
+const TURN_EPSILON: f64 = 1e-6
+
+/// One quad of the request.
+@repr(C)
+pub struct PlaneQuad {
+    from: [f64; 8]
+    to: [f64; 8]
+}
+
+/// One straighten entry: as the request names it, `direction` a `Wanted`'s code, or as it resolved,
+/// a `Direction`'s; `degrees` is the direction's angle, where it has one.
+@repr(C) @derive(Copy)
+pub struct Straighten {
+    quad: u64
+    edge: u64
+    direction: u64
+    degrees: f64
+}
+
+/// A straighten entry's direction as the request names it.
+@derive(Copy)
+enum Wanted {
+    Auto
+    NearHorizontal
+    NearVertical
+    Horizontal
+    Vertical
+    Degrees(f64)
+}
+
+fn Straighten.wanted(s: Straighten) -> Wanted {
+    if s.direction == 0 { return .Auto }
+    if s.direction == 1 { return .NearHorizontal }
+    if s.direction == 2 { return .NearVertical }
+    if s.direction == 3 { return .Horizontal }
+    if s.direction == 4 { return .Vertical }
+    assert s.direction == 5
+    .Degrees(s.degrees)
+}
+
+/// A resolved straighten direction, by its code: `ANGLE` is a line at this many degrees (clockwise
+/// on the y-down canvas), `AS_DRAWN` `auto`'s "as drawn": the edge's own angle, so nothing moves.
+const HORIZONTAL: u64 = 0
+const VERTICAL: u64 = 1
+const ANGLE: u64 = 2
+const AS_DRAWN: u64 = 3
+
+/// How many of each a layout has.
+@repr(C) @derive(Copy)
+pub struct LayoutSize {
+    vertices: u64
+    shared_edges: u64
+    straighten: u64
+}
+
+/// Why a request is refused, with the quad to blame.
+@derive(Copy)
+enum Refusal {
+    Degenerate(u64)
+    Folds(u64)
+    /// Two quads share a corner but warp it to different points: the earlier and the later.
+    Corner(u64, u64)
+    Anchor
+}
+
+/// A resolved layout, which the Rust core holds: `[from, to]` per vertex, `to` after straightening,
+/// the quads over them, the shared edges and each quad's maps.
+pub struct Layout {
+    pub vertices: view [[[f64; 2]; 2]]
+    pub quads: view [[u32; 4]]
+    pub shared_edges: view [[u32; 2]]
+    pub forward: view [[f64; 9]]
+    pub inverse: view [[f64; 9]]
+}
+
+fn same(a: [f64; 2], b: [f64; 2]) -> bool { a[0] == b[0] && a[1] == b[1] }
+
+/// Validate, join, straighten and solve; see the module doc. `vertices` and `shared_edges` hold four a
+/// quad, `kept` an entry for each of `wanted`, the rest one a quad; `anchor` is a point or empty.
+fn resolve(
+    request: [PlaneQuad],
+    wanted: [Straighten],
+    anchor: [f64],
+    mut vertices: [[[f64; 2]; 2]],
+    mut quads: [[u32; 4]],
+    mut shared_edges: [[u32; 2]],
+    mut kept: [Straighten],
+    mut forward: [[f64; 9]],
+    mut inverse: [[f64; 9]],
+) -> LayoutSize needs { doctored.libm.Libm } fails { Refusal } {
+    let signs: Vec<f64> = Vec.with_capacity(request.len())
+    for i in 0..request.len() {
+        let .Some(sign) = turning(request[i].from) else { fail .Degenerate(i) }
+        signs.push(sign)
+    }
+    // Joins.
+    let count: u64 = 0
+    let owner: Vec<u64> = []
+    for i in 0..request.len() {
+        for k in 0..4 {
+            let from: [f64; 2] = [request[i].from[2 * k], request[i].from[2 * k + 1]]
+            let to: [f64; 2] = [request[i].to[2 * k], request[i].to[2 * k + 1]]
+            let j = position(vertices[0..count], 0, from)
+            if j < count {
+                if !same(vertices[j][1], to) { fail .Corner(owner[j], i) }
+            } else {
+                vertices[count] = [from, to]
+                count += 1
+                owner.push(i)
+            }
+            quads[i][k] = j.to_u32()
+        }
+    }
+    // Shared edges, in order of the side that makes them shared.
+    let shared: u64 = 0
+    let sides: Vec<([u32; 2], u64)> = []
+    for i in 0..request.len() {
+        for k in 0..4 {
+            let a = quads[i][k]
+            let b = quads[i][(k + 1) % 4]
+            let key: [u32; 2] = [std.num.min(a, b), std.num.max(a, b)]
+            let met = false
+            for side in mut sides {
+                if side.0[0] == key[0] && side.0[1] == key[1] {
+                    met = true
+                    side.1 += 1
+                    if side.1 == 2 {
+                        shared_edges[shared] = [a, b]
+                        shared += 1
+                    }
+                    break
+                }
+            }
+            if !met { sides.push((key, 1)) }
+        }
+    }
+    let pin: Option<u64> = .None
+    if anchor.len() > 0 {
+        let at = position(vertices[0..count], 1, doctored.lens_model.pair(anchor))
+        if at == count { fail .Anchor }
+        pin = .Some(at)
+    }
+    // Straighten: resolve, then apply.
+    let straightened: u64 = 0
+    let seen: Vec<[u32; 2]> = []
+    for entry in wanted {
+        let ids = quads[entry.quad]
+        let a = ids[entry.edge]
+        let b = ids[(entry.edge + 1) % 4]
+        let low = std.num.min(a, b)
+        let high = std.num.max(a, b)
+        if (seen.any { s => s[0] == low && s[1] == high }) { continue }
+        let p = vertices[a.to_u64()][1]
+        let q = vertices[b.to_u64()][1]
+        let theta = doctored.float.rem_euclid64(
+            doctored.float.degrees64(doctored.libm.Libm.atan2(q[1] - p[1], q[0] - p[0])),
+            180.0,
+        )
+        let near_h = theta <= STRAIGHTEN_DEGREES || theta >= 180.0 - STRAIGHTEN_DEGREES
+        let near_v = (theta - 90.0).abs() <= STRAIGHTEN_DEGREES
+        let direction: Option<(u64, f64)> = match entry.wanted() {
+            .Auto if near_h => .Some((HORIZONTAL, 0.0)),
+            .Auto if near_v => .Some((VERTICAL, 0.0)),
+            .Auto => .Some((AS_DRAWN, theta)),
+            .NearHorizontal => if near_h { .Some((HORIZONTAL, 0.0)) } else { .None },
+            .NearVertical => if near_v { .Some((VERTICAL, 0.0)) } else { .None },
+            .Horizontal => .Some((HORIZONTAL, 0.0)),
+            .Vertical => .Some((VERTICAL, 0.0)),
+            .Degrees(d) => .Some((ANGLE, d)),
+        }
+        if direction is .Some(d) {
+            seen.push([low, high])
+            kept[straightened] = Straighten {
+                quad: entry.quad,
+                edge: entry.edge,
+                direction: d.0,
+                degrees: d.1,
+            }
+            straightened += 1
+        }
+    }
+    align(quads, kept[0..straightened], HORIZONTAL, 1, pin, mut vertices[0..count])
+    align(quads, kept[0..straightened], VERTICAL, 0, pin, mut vertices[0..count])
+    for s in 0..straightened {
+        if kept[s].direction != ANGLE { continue }
+        let turn = doctored.libm.Libm.sin_cos(doctored.float.radians64(kept[s].degrees))
+        let (a, b) = edge(quads, kept[s])
+        let pa = vertices[a][1]
+        let pb = vertices[b][1]
+        if pin == .Some(a) {
+            vertices[b][1] = project(turn, pa, pb)
+        } else if pin == .Some(b) {
+            vertices[a][1] = project(turn, pb, pa)
+        } else {
+            let m: [f64; 2] = [(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0]
+            vertices[a][1] = project(turn, m, pa)
+            vertices[b][1] = project(turn, m, pb)
+        }
+    }
+    // The warped quads and the maps.
+    let unit: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+    for i in 0..request.len() {
+        let from = flat(vertices[0..count], quads[i], 0)
+        let to = flat(vertices[0..count], quads[i], 1)
+        let .Some(sign) = turning(to) else { fail .Folds(i) }
+        if sign != signs[i] { fail .Folds(i) }
+        if doctored.doc_perspective.solve_rect_to_quad(unit, from).is_none() {
+            fail .Degenerate(i)
+        }
+        let .Some(maps) = plane_maps(from, to) else { fail .Folds(i) }
+        forward[i] = maps.0
+        inverse[i] = maps.1
+    }
+    LayoutSize { vertices: count, shared_edges: shared, straighten: straightened }
+}
+
+/// The first vertex whose `side` (0 `from`, 1 `to`) is `p`, or how many there are.
+fn position(vertices: [[[f64; 2]; 2]], side: u64, p: [f64; 2]) -> u64 {
+    for j in 0..vertices.len() {
+        if same(vertices[j][side], p) { return j }
+    }
+    vertices.len()
+}
+
+/// The ends of an entry's edge.
+fn edge(quads: [[u32; 4]], s: Straighten) -> (u64, u64) {
+    let ids = quads[s.quad]
+    (ids[s.edge].to_u64(), ids[(s.edge + 1) % 4].to_u64())
+}
+
+/// `p` on the line of direction `turn` through `o`.
+fn project(turn: doctored.libm.SinCos, o: [f64; 2], p: [f64; 2]) -> [f64; 2] {
+    let t = (p[0] - o[0]) * turn.cos + (p[1] - o[1]) * turn.sin
+    [o[0] + t * turn.cos, o[1] + t * turn.sin]
+}
+
+/// Gives each group of edges in the direction `want` one coordinate along `axis`.
+fn align(
+    quads: [[u32; 4]],
+    straighten: [Straighten],
+    want: u64,
+    axis: u64,
+    anchor: Option<u64>,
+    mut vertices: [[[f64; 2]; 2]],
+) {
+    let n = vertices.len()
+    let parent: Vec<u64> = Vec.with_capacity(n)
+    for v in 0..n { parent.push(v) }
+    let member: Vec<bool> = Vec.filled(n, false)
+    for s in straighten {
+        if s.direction != want { continue }
+        let (a, b) = edge(quads, s)
+        let ra = doctored.puppet_arap.root(mut parent, a)
+        let rb = doctored.puppet_arap.root(mut parent, b)
+        parent[rb] = ra
+        member[a] = true
+        member[b] = true
+    }
+    let roots: Vec<u64> = Vec.with_capacity(n)
+    for v in 0..n { roots.push(doctored.puppet_arap.root(mut parent, v)) }
+    let done: Vec<bool> = Vec.filled(n, false)
+    let group: Vec<u64> = []
+    for v in 0..n {
+        let r = roots[v]
+        if !member[v] || done[r] { continue }
+        done[r] = true
+        group.clear()
+        let held = false
+        for u in 0..n {
+            if member[u] && roots[u] == r {
+                group.push(u)
+                if anchor == .Some(u) { held = true }
+            }
+        }
+        let value: f64 = -0.0
+        if held && anchor is .Some(a) {
+            value = vertices[a][1][axis]
+        } else {
+            // Rust's float `sum` starts from −0.
+            for u in group { value += vertices[u][1][axis] }
+            value = value / group.len().to_f64()
+        }
+        for u in group { vertices[u][1][axis] = value }
+    }
+}
+
+/// A quad's four points, `from` (0) or `to` (1).
+fn flat(vertices: [[[f64; 2]; 2]], ids: [u32; 4], side: u64) -> [f64; 8] {
+    let out: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for k in 0..4 {
+        let p = vertices[ids[k].to_u64()][side]
+        out[2 * k] = p[0]
+        out[2 * k + 1] = p[1]
+    }
+    out
+}
+
+/// The sign of a convex quad's turns, or `None`; see the module doc.
+fn turning(c: [f64; 8]) -> Option<f64> needs { doctored.libm.Libm } {
+    let sign: f64 = 0.0
+    for k in 0..4 {
+        let a = corner(c, k)
+        let b = corner(c, k + 1)
+        let d = corner(c, k + 2)
+        let e0: [f64; 2] = [b[0] - a[0], b[1] - a[1]]
+        let e1: [f64; 2] = [d[0] - b[0], d[1] - b[1]]
+        let z = e0[0] * e1[1] - e0[1] * e1[0]
+        let bound = TURN_EPSILON
+            * doctored.libm.Libm.hypot(e0[0], e0[1])
+            * doctored.libm.Libm.hypot(e1[0], e1[1])
+        if z.is_nan() || z.abs() <= bound { return .None }
+        if sign == 0.0 {
+            sign = z.signum()
+        } else if z.signum() != sign {
+            return .None
+        }
+    }
+    .Some(sign)
+}
+
+fn corner(c: [f64; 8], k: u64) -> [f64; 2] { [c[2 * (k % 4)], c[2 * (k % 4) + 1]] }
+
+/// The homogeneous w of `h` at `p`.
+pub fn w_at(h: [f64; 9], p: [f64; 2]) -> f64 { h[6] * p[0] + h[7] * p[1] + h[8] }
+
+/// `h` applied to `p`.
+pub fn apply(h: [f64; 9], p: [f64; 2]) -> [f64; 2] {
+    let w = w_at(h, p)
+    [
+        (h[0] * p[0] + h[1] * p[1] + h[2]) / w,
+        (h[3] * p[0] + h[4] * p[1] + h[5]) / w,
+    ]
+}
+
+/// `h` scaled so its w is positive at the centroid of `quad`; `None` when it
+/// is zero there or anything is not finite.
+fn normalised(h: [f64; 9], quad: [f64; 8]) -> Option<[f64; 9]> {
+    let c: [f64; 2] = [
+        (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0,
+        (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0,
+    ]
+    let w = w_at(h, c)
+    if !w.is_finite() || w == 0.0 { return .None }
+    if !doctored.align_vignette.finite(h) { return .None }
+    let out = h
+    if w < 0.0 {
+        for k in 0..9 { out[k] = -h[k] }
+    }
+    .Some(out)
+}
+
+/// The quad→quad maps `(forward, inverse)` of a plane; see the module doc.
+fn plane_maps(from: [f64; 8], to: [f64; 8]) -> Option<([f64; 9], [f64; 9])> {
+    let unit: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+    let f = doctored.doc_perspective.solve_rect_to_quad(unit, from)?
+    let t = doctored.doc_perspective.solve_rect_to_quad(unit, to)?
+    let f_inverse = doctored.doc_perspective.visible_inverse(f)?
+    let t_inverse = doctored.doc_perspective.visible_inverse(t)?
+    let forward = normalised(doctored.align_vignette.product(t, f_inverse), from)?
+    let inverse = normalised(doctored.align_vignette.product(f, t_inverse), to)?
+    // A map whose determinant vanishes collapses the plane.
+    if doctored.doc_perspective.determinant(forward) == 0.0 { return .None }
+    if doctored.doc_perspective.determinant(inverse) == 0.0 { return .None }
+    .Some((forward, inverse))
+}
+
+fn four(l: Layout, q: u64, side: u64) -> [[f64; 2]; 4] {
+    let ids = l.quads[q]
+    [
+        l.vertices[ids[0].to_u64()][side],
+        l.vertices[ids[1].to_u64()][side],
+        l.vertices[ids[2].to_u64()][side],
+        l.vertices[ids[3].to_u64()][side],
+    ]
+}
+
+/// Quad `q`'s rest corners.
+pub fn Layout.rest(l: Layout, q: u64) -> [[f64; 2]; 4] { four(l, q, 0) }
+
+/// Quad `q`'s warped corners.
+pub fn Layout.warped(l: Layout, q: u64) -> [[f64; 2]; 4] { four(l, q, 1) }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/perspective_plane.rs`. A trap answers 0.
+
+/// `vertices` and `shared_edges` hold four a quad. Answers 1; 3 when the quad `blame[0]` is degenerate, 4 when it
+/// folds, 5 when the quads `blame` warp one corner apart, 6 when the anchor is no corner.
+@export("drb_plane_resolve")
+pub fn export_resolve(
+    request: [PlaneQuad],
+    wanted: [Straighten],
+    anchor: [f64],
+    mut vertices: [[[f64; 2]; 2]],
+    mut quads: [[u32; 4]],
+    mut shared_edges: [[u32; 2]],
+    mut straighten: [Straighten],
+    mut forward: [[f64; 9]],
+    mut inverse: [[f64; 9]],
+    mut size: LayoutSize,
+    mut blame: [u64],
+) -> i32 needs { doctored.libm.Libm } {
+    size = resolve(
+        request,
+        wanted,
+        anchor,
+        mut vertices,
+        mut quads,
+        mut shared_edges,
+        mut straighten,
+        mut forward,
+        mut inverse,
+    ) catch {
+        Refusal.Degenerate(i) => {
+            blame[0] = i
+            return 3
+        }
+        Refusal.Folds(i) => {
+            blame[0] = i
+            return 4
+        }
+        Refusal.Corner(j, i) => {
+            blame[0] = j
+            blame[1] = i
+            return 5
+        }
+        Refusal.Anchor => return 6
+    }
+    1
+}

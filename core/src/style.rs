@@ -901,18 +901,9 @@ pub(crate) fn scaled_style(
 /// equals `sqrt(|det|)` when the quad is a parallelogram, so the affine and
 /// perspective commit paths agree.
 pub(crate) fn quad_mean_scale(quad: [f64; 8], lw: u32, lh: u32) -> f64 {
-    let mut twice_area = 0.0;
-    for i in 0..4 {
-        let (x0, y0) = (quad[2 * i], quad[2 * i + 1]);
-        let j = (i + 1) % 4;
-        let (x1, y1) = (quad[2 * j], quad[2 * j + 1]);
-        twice_area += x0 * y1 - x1 * y0;
-    }
-    let source = f64::from(lw) * f64::from(lh);
-    if source <= 0.0 {
-        return 1.0;
-    }
-    (twice_area.abs() / 2.0 / source).sqrt()
+    let mut out = 1.0;
+    crate::blood::quad_mean_scale(&quad, lw, lh, &mut out);
+    out
 }
 
 impl Layer {

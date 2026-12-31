@@ -112,6 +112,29 @@ pub(crate) fn map_into<P: Copy, Q, const C: usize>(
     host.settle(answer).map(drop)
 }
 
+/// [`map_into`] with a map Blood knows: `walk` is the export's whole call, given the context that
+/// answers its taps and its writes, and its job.
+pub(crate) fn walk_into<P: Copy, Q, const C: usize>(
+    walk: impl FnOnce(u64, u64) -> i32,
+    read: impl Fn(usize) -> P,
+    accumulate: impl Fn(&mut [f64; C], P, f64),
+    finish: impl Fn([f64; C]) -> Q,
+    write: impl FnMut(usize, Q),
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    let samples = Mapped {
+        map: |_: f64, _: f64, _: JobContext<'_>| Err("this walk has a map of its own".into()),
+        read,
+        accumulate,
+        finish,
+        write: RefCell::new(write),
+        job,
+    };
+    let host = Hosted::<dyn Walk<f64>>::new(&samples);
+    let answer = walk(host.context(), blood::host(&job));
+    host.settle(answer).map(drop)
+}
+
 /// The closures of the f32 walks.
 struct Tapped<P, R, A, F, W, const C: usize> {
     read: R,

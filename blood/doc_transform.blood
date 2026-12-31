@@ -1,6 +1,64 @@
-// The inverse map of an affine or projective transform, ported from `core/src/doc_transform.rs`,
-// which builds it. Only what the walks read is here.
+// The affine map of a transform and the inverse map its walks step through, ported from
+// `core/src/doc_transform.rs`, which builds the inverse map and holds the document's side.
 namespace doctored.doc_transform
+
+/// Smallest determinant magnitude that still counts as invertible. Anything
+/// smaller collapses the layer onto a line or a point, which cannot be
+/// inverse-mapped (and whose bounding box would be empty anyway).
+pub const MIN_DETERMINANT: f64 = 1e-9
+
+/// How far a number may lie from the exact one it stands for; `doc_transform::EXACT_EPSILON` has
+/// the reasons for this value.
+pub const EXACT_EPSILON: f64 = 1e-9
+
+/// `(x, y)` to `(a·x + c·y + tx, b·x + d·y + ty)`.
+@derive(Copy)
+pub struct Affine {
+    a: f64
+    b: f64
+    c: f64
+    d: f64
+    tx: f64
+    ty: f64
+}
+
+/// Reads the six elements in the order the FFI receives them
+/// (`[a, b, c, d, tx, ty]`).
+pub fn Affine.from_array(m: [f64; 6]) -> Affine {
+    Affine { a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5] }
+}
+
+fn Affine.is_finite(m: Affine) -> bool {
+    m.a.is_finite()
+        && m.b.is_finite()
+        && m.c.is_finite()
+        && m.d.is_finite()
+        && m.tx.is_finite()
+        && m.ty.is_finite()
+}
+
+fn Affine.determinant(m: Affine) -> f64 { m.a * m.d - m.b * m.c }
+
+pub fn Affine.apply(m: Affine, x: f64, y: f64) -> [f64; 2] {
+    [m.a * x + m.c * y + m.tx, m.b * x + m.d * y + m.ty]
+}
+
+/// The inverse map, or `None` when the matrix is singular (or so close to
+/// it that the inverse is meaningless).
+pub fn Affine.inverse(m: Affine) -> Option<Affine> {
+    let det = m.determinant()
+    if !det.is_finite() { return .None }
+    if det.abs() < MIN_DETERMINANT { return .None }
+    let inv = Affine {
+        a: m.d / det,
+        b: -m.b / det,
+        c: -m.c / det,
+        d: m.a / det,
+        tx: (m.c * m.ty - m.d * m.tx) / det,
+        ty: (m.b * m.tx - m.a * m.ty) / det,
+    }
+    if inv.is_finite() { .Some(inv) } else { .None }
+}
 
 /// `(nu, nv, nw)` in source space for each destination pixel centre, stepped along rows and
 /// columns; the source position is `(nu / nw, nv / nw)`.
@@ -46,7 +104,38 @@ pub fn covering_pixel(u: f64, v: f64, w: u32, h: u32) -> Option<u64> {
     .Some(y.to_u64() * w.to_u64() + x.to_u64())
 }
 
-/// `row_start` for `core/src/doc_transform.rs`. Answers 1; a trap answers 0.
+// ------------------------------------------------------------- the exports --
+// For `core/src/doc_transform.rs`. Each answers 1; a trap answers 0.
+
+/// The six elements `m`.
+pub fn six(m: [f64]) -> [f64; 6] { [m[0], m[1], m[2], m[3], m[4], m[5]] }
+
+@export("drb_affine_determinant")
+pub fn export_determinant(m: [f64], mut out: f64) -> i32 {
+    out = Affine.from_array(six(m)).determinant()
+    1
+}
+
+@export("drb_affine_apply")
+pub fn export_apply(m: [f64], x: f64, y: f64, mut out: [f64]) -> i32 {
+    let p = Affine.from_array(six(m)).apply(x, y)
+    out[0] = p[0]
+    out[1] = p[1]
+    1
+}
+
+/// `found` says whether `out` was written.
+@export("drb_affine_inverse")
+pub fn export_inverse(m: [f64], mut out: [f64], mut found: bool) -> i32 {
+    let inverse = Affine.from_array(six(m)).inverse()
+    found = inverse.is_some()
+    if inverse is .Some(v) {
+        let six = [v.a, v.b, v.c, v.d, v.tx, v.ty]
+        for k in 0..6 { out[k] = six[k] }
+    }
+    1
+}
+
 @export("drb_source_map_row_start")
 pub fn export_row_start(map: [SourceMap], j: u32, mut out: [f64]) -> i32 {
     let at = map[0].row_start(j)

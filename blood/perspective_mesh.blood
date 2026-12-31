@@ -1,0 +1,436 @@
+// Perspective Warp's plane mesh, ported from `core/src/perspective_mesh.rs`, whose module doc has GROUPS and the
+// affine sub-grid: the triangles a resolved layout renders its planes through.
+namespace doctored.perspective_mesh
+
+/// The seam agreement bound, relative to the rest edge length; see the
+/// module doc. A millionth of a pixel per pixel of edge is far below what a
+/// resample can show, and far above binary64 noise in the composed maps.
+const SEAM_EPSILON: f64 = 1e-6
+/// The affine sub-grid's target cell side in warped pixels.
+const SUB_TARGET_PX: f64 = 16.0
+const MIN_SUBDIVISIONS: f64 = 4.0
+const MAX_SUBDIVISIONS: f64 = 64.0
+
+/// One triangle: its vertices and its quad.
+@repr(C) @derive(Copy)
+pub struct PlaneTriangle {
+    vertices: [u32; 3]
+    pub quad: u32
+}
+
+/// The rendered plane mesh, which the Rust core holds.
+pub struct PlaneMesh {
+    pub rest: view [[f64; 2]]
+    pub warped: view [[f64; 2]]
+    /// Quads ascending.
+    pub triangles: view [PlaneTriangle]
+    /// Per quad: 1 for a projective group, else its group's `n`.
+    pub subdivisions: view [u32]
+    /// Each quad's triangle range.
+    pub ranges: view [[u64; 2]]
+}
+
+/// A quad's sub-triangle turns the other way once warped.
+@derive(Copy)
+pub struct Folds { quad: u64 }
+
+/// The quads holding each shared edge as a side.
+fn edge_quads(layout: doctored.perspective_plane.Layout) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for e in layout.shared_edges {
+        let holders: Vec<u64> = []
+        for q in 0..layout.quads.len {
+            if holds(layout.quads[q], e) { holders.push(q) }
+        }
+        out.push(holders)
+    }
+    out
+}
+
+/// Whether a side of `ids` has the ends `e` (either way).
+fn holds(ids: [u32; 4], e: [u32; 2]) -> bool {
+    for k in 0..4 {
+        if joins(e, ids[k], ids[(k + 1) % 4]) { return true }
+    }
+    false
+}
+
+fn joins(e: [u32; 2], a: u32, b: u32) -> bool {
+    e[0] == a && e[1] == b || e[0] == b && e[1] == a
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.hypot(a[0] - b[0], a[1] - b[1])
+}
+
+/// Per quad: 1 for a projective group, else its group's `n`.
+fn subdivisions(layout: doctored.perspective_plane.Layout, mut out: [u32])
+    needs { doctored.libm.Libm }
+{
+    let count = layout.quads.len
+    let holders = edge_quads(layout)
+    let parent: Vec<u64> = Vec.with_capacity(count)
+    for q in 0..count { parent.push(q) }
+    for quads in holders {
+        for i in 1..quads.len() {
+            let a = doctored.puppet_arap.root(mut parent, quads[i - 1])
+            let b = doctored.puppet_arap.root(mut parent, quads[i])
+            parent[b] = a
+        }
+    }
+    let group: Vec<u64> = Vec.with_capacity(count)
+    for q in 0..count { group.push(doctored.puppet_arap.root(mut parent, q)) }
+    let affine: Vec<bool> = Vec.filled(count, false)
+    for e in 0..layout.shared_edges.len {
+        if !agrees(layout, layout.shared_edges[e], holders[e]) { affine[group[holders[e][0]]] = true }
+    }
+    let longest: Vec<f64> = Vec.filled(count, 0.0)
+    for q in 0..count {
+        let g = group[q]
+        let w = layout.warped(q)
+        for k in 0..4 {
+            longest[g] = doctored.float.max64(longest[g], distance(w[k], w[(k + 1) % 4]))
+        }
+    }
+    for q in 0..count {
+        let g = group[q]
+        let n = (longest[g] / SUB_TARGET_PX).ceil()
+        out[q] = if affine[g] {
+            std.f64.clamp(n, MIN_SUBDIVISIONS, MAX_SUBDIVISIONS).to_u32()
+        } else {
+            1
+        }
+    }
+}
+
+/// Whether the forward maps of `quads` agree along their shared edge.
+fn agrees(layout: doctored.perspective_plane.Layout, edge: [u32; 2], quads: [u64]) -> bool
+    needs { doctored.libm.Libm }
+{
+    let a = layout.vertices[edge[0].to_u64()][0]
+    let b = layout.vertices[edge[1].to_u64()][0]
+    let tolerance = SEAM_EPSILON * doctored.float.max64(distance(a, b), 1.0)
+    let ts: [f64; 3] = [0.25, 0.5, 0.75]
+    for t in ts {
+        let r: [f64; 2] = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
+        let first = doctored.perspective_plane.apply(layout.forward[quads[0]], r)
+        for i in 1..quads.len() {
+            let there = doctored.perspective_plane.apply(layout.forward[quads[i]], r)
+            if !(distance(there, first) <= tolerance) { return false }
+        }
+    }
+    true
+}
+
+fn cross(t: [[f64; 2]; 3]) -> f64 {
+    (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])
+}
+
+/// The bilinear blend of `c` at `(u, v)`.
+fn blend(c: [[f64; 2]; 4], u: f64, v: f64) -> [f64; 2] {
+    let w: [f64; 4] = [(1.0 - u) * (1.0 - v), u * (1.0 - v), u * v, (1.0 - u) * v]
+    [
+        w[0] * c[0][0] + w[1] * c[1][0] + w[2] * c[2][0] + w[3] * c[3][0],
+        w[0] * c[0][1] + w[1] * c[1][1] + w[2] * c[2][1] + w[3] * c[3][1],
+    ]
+}
+
+/// Grid point `(i, j)` of side `k`'s `t`-th step from corner `k`.
+fn side_point(k: u64, t: u32, n: u32) -> (u32, u32) {
+    match k {
+        0 => (t, 0),
+        1 => (n, t),
+        2 => (n - t, n),
+        _ => (0, n - t),
+    }
+}
+
+/// An affine quad's sub-grid as its vertices are made.
+struct SubGrid {
+    n: u32
+    corners: [[f64; 2]; 4]
+    forward: [f64; 9]
+    /// The side corrections d at each side step (0 at the corners).
+    d: [Vec<[f64; 2]>; 4]
+}
+
+fn SubGrid.at(g: SubGrid, i: u32, j: u32) -> (f64, f64) {
+    (i.to_f64() / g.n.to_f64(), j.to_f64() / g.n.to_f64())
+}
+
+/// The sub-vertex `(i, j)`: its rest and its warped point.
+fn SubGrid.vertex(g: SubGrid, i: u32, j: u32) -> ([f64; 2], [f64; 2]) {
+    let (u, v) = g.at(i, j)
+    let r = blend(g.corners, u, v)
+    let base = doctored.perspective_plane.apply(g.forward, r)
+    // d(u,0) is side 0 at step i; d(1,v) side 1 at step j; d(u,1)
+    // side 2 at step n−i; d(0,v) side 3 at step n−j.
+    let bottom = g.d[0][i.to_u64()]
+    let right = g.d[1][j.to_u64()]
+    let top = g.d[2][(g.n - i).to_u64()]
+    let left = g.d[3][(g.n - j).to_u64()]
+    let c: [f64; 2] = [0.0, 0.0]
+    for x in 0..2 {
+        c[x] = (1.0 - v) * bottom[x] + u * right[x] + v * top[x] + (1.0 - u) * left[x]
+    }
+    (r, [base[0] + c[0], base[1] + c[1]])
+}
+
+/// A shared side's interior sub-vertices: the edge, the corner they run from, their ids.
+struct Made {
+    edge: u64
+    from: u32
+    ids: Vec<u32>
+}
+
+/// Build the plane mesh; see the module doc. `rest` and `warped` hold the layout's vertices and
+/// `(n + 1)²` more for each affine quad, `triangles` two a quad or `2n²`; how many vertices there are.
+fn build(
+    layout: doctored.perspective_plane.Layout,
+    subs: [u32],
+    mut rest: [[f64; 2]],
+    mut warped: [[f64; 2]],
+    mut triangles: [PlaneTriangle],
+    mut ranges: [[u64; 2]],
+) -> u64 fails { Folds } {
+    let holders = edge_quads(layout)
+    let count = layout.vertices.len
+    for v in 0..count {
+        rest[v] = layout.vertices[v][0]
+        warped[v] = layout.vertices[v][1]
+    }
+    let laid: u64 = 0
+    let made: Vec<Made> = []
+    for q in 0..layout.quads.len {
+        let ids = layout.quads[q]
+        let start = laid
+        let n = subs[q]
+        let tag = q.to_u32()
+        if n == 1 {
+            triangles[laid] = PlaneTriangle { vertices: [ids[0], ids[1], ids[2]], quad: tag }
+            triangles[laid + 1] = PlaneTriangle { vertices: [ids[0], ids[2], ids[3]], quad: tag }
+            laid += 2
+            ranges[q] = [start, laid]
+            continue
+        }
+        let shared: [Option<u64>; 4] = [.None, .None, .None, .None]
+        for k in 0..4 {
+            for e in 0..layout.shared_edges.len {
+                if joins(layout.shared_edges[e], ids[k], ids[(k + 1) % 4]) {
+                    shared[k] = .Some(e)
+                    break
+                }
+            }
+        }
+        let grid = sub_grid(layout, holders, q, n, shared)
+        let size = (n + 1).to_u64()
+        let slots: Vec<u32> = Vec.filled(size * size, std.u32.MAX)
+        for k in 0..4 {
+            let (i, j) = side_point(k, 0, n)
+            slots[j.to_u64() * size + i.to_u64()] = ids[k]
+        }
+        for k in 0..4 {
+            let from = ids[k]
+            let existing: Option<u64> = .None
+            if shared[k] is .Some(e) {
+                for m in 0..made.len() {
+                    if made[m].edge == e {
+                        existing = .Some(m)
+                        break
+                    }
+                }
+            }
+            if existing is .Some(m) {
+                for t in 1..n {
+                    let step = if made[m].from == from { t } else { n - t }
+                    let (i, j) = side_point(k, t, n)
+                    slots[j.to_u64() * size + i.to_u64()] = made[m].ids[step.to_u64() - 1]
+                }
+            } else {
+                let list: Vec<u32> = Vec.with_capacity(n.to_u64() - 1)
+                for t in 1..n {
+                    let (i, j) = side_point(k, t, n)
+                    let (r, w) = grid.vertex(i, j)
+                    rest[count] = r
+                    warped[count] = w
+                    slots[j.to_u64() * size + i.to_u64()] = count.to_u32()
+                    list.push(count.to_u32())
+                    count += 1
+                }
+                if shared[k] is .Some(e) { made.push(Made { edge: e, from, ids: list }) }
+            }
+        }
+        for j in 1..n {
+            for i in 1..n {
+                let (r, w) = grid.vertex(i, j)
+                rest[count] = r
+                warped[count] = w
+                slots[j.to_u64() * size + i.to_u64()] = count.to_u32()
+                count += 1
+            }
+        }
+        for j in 0..n.to_u64() {
+            for i in 0..n.to_u64() {
+                let a = slots[j * size + i]
+                let b = slots[j * size + i + 1]
+                let c = slots[(j + 1) * size + i + 1]
+                let e = slots[(j + 1) * size + i]
+                let halves: [[u32; 3]; 2] = [[a, b, c], [a, c, e]]
+                for tri in halves {
+                    let r = cross(doctored.puppet_arap.corners(rest, tri))
+                    let w = cross(doctored.puppet_arap.corners(warped, tri))
+                    if (r * w).is_nan() || r * w <= 0.0 { fail Folds { quad: q } }
+                    triangles[laid] = PlaneTriangle { vertices: tri, quad: tag }
+                    laid += 1
+                }
+            }
+        }
+        ranges[q] = [start, laid]
+    }
+    count
+}
+
+/// Quad `q`'s sub-grid at `n`, its side corrections found; `shared` is each side's shared edge.
+fn sub_grid(
+    layout: doctored.perspective_plane.Layout,
+    holders: [Vec<u64>],
+    q: u64,
+    n: u32,
+    shared: [Option<u64>; 4],
+) -> SubGrid {
+    let h = layout.forward[q]
+    let grid = SubGrid { n, corners: layout.rest(q), forward: h, d: [[], [], [], []] }
+    for k in 0..4 {
+        for t in 0..=n {
+            let correction: [f64; 2] = [0.0, 0.0]
+            if t > 0 && t < n && shared[k] is .Some(e) {
+                let (i, j) = side_point(k, t, n)
+                let (u, v) = grid.at(i, j)
+                let r = blend(grid.corners, u, v)
+                let own = doctored.perspective_plane.apply(h, r)
+                let mean: [f64; 2] = [0.0, 0.0]
+                for s in holders[e] {
+                    let p = doctored.perspective_plane.apply(layout.forward[s], r)
+                    mean[0] += p[0]
+                    mean[1] += p[1]
+                }
+                let m = holders[e].len().to_f64()
+                correction = [mean[0] / m - own[0], mean[1] / m - own[1]]
+            }
+            grid.d[k].push(correction)
+        }
+    }
+    grid
+}
+
+/// The barycentric coordinates of `p` in `t`, `None` when degenerate.
+fn barycentric(t: [[f64; 2]; 3], p: [f64; 2]) -> Option<[f64; 3]> {
+    let d = cross(t)
+    if d == 0.0 || !d.is_finite() { return .None }
+    let l1 = ((p[0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (p[1] - t[0][1])) / d
+    let l2 = ((t[1][0] - t[0][0]) * (p[1] - t[0][1]) - (p[0] - t[0][0]) * (t[1][1] - t[0][1])) / d
+    .Some([1.0 - l1 - l2, l1, l2])
+}
+
+/// Whether quad `q` belongs to a projective group.
+pub fn PlaneMesh.projective(m: PlaneMesh, q: u64) -> bool { m.subdivisions[q] == 1 }
+
+/// The rendered map at the rest point `p` inside quad `quad`: its
+/// homography for a projective quad, else the sub-triangle holding `p`
+/// (closed, 1e-9 barycentric slack) applied at rest.
+pub fn PlaneMesh.forward_at(
+    m: PlaneMesh,
+    layout: doctored.perspective_plane.Layout,
+    quad: u64,
+    p: [f64; 2],
+) -> Option<[f64; 2]> {
+    if m.projective(quad) {
+        return .Some(doctored.perspective_plane.apply(layout.forward[quad], p))
+    }
+    for t in m.ranges[quad][0]..m.ranges[quad][1] {
+        let tri = m.triangles[t].vertices
+        let .Some(l) = barycentric(doctored.puppet_arap.corners(m.rest, tri), p) else { continue }
+        if l[0] >= -1e-9 && l[1] >= -1e-9 && l[2] >= -1e-9 {
+            let w = doctored.puppet_arap.corners(m.warped, tri)
+            return .Some([
+                l[0] * w[0][0] + l[1] * w[1][0] + l[2] * w[2][0],
+                l[0] * w[0][1] + l[1] * w[1][1] + l[2] * w[2][1],
+            ])
+        }
+    }
+    .None
+}
+
+/// The map triangle of the mesh's triangle `t`, tagged with its quad; a later quad draws on top.
+pub fn PlaneMesh.map_triangle(
+    m: PlaneMesh,
+    layout: doctored.perspective_plane.Layout,
+    t: u64,
+) -> doctored.puppet_render.MapTriangle {
+    let tri = m.triangles[t].vertices
+    let quad = m.triangles[t].quad
+    let source = if m.projective(quad.to_u64()) {
+        doctored.puppet_render.TriangleSource.Projective(layout.inverse[quad.to_u64()])
+    } else {
+        doctored.puppet_render.TriangleSource.Rest(doctored.puppet_arap.corners(m.rest, tri))
+    }
+    doctored.puppet_render.MapTriangle.new(
+        doctored.puppet_arap.corners(m.warped, tri),
+        source,
+        quad,
+    )
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/perspective_mesh.rs`. A layout is its vertices, quads, shared edges and forward maps. A trap
+// answers 0.
+
+@export("drb_plane_subdivisions")
+pub fn export_subdivisions(
+    vertices: [[[f64; 2]; 2]],
+    quads: [[u32; 4]],
+    shared_edges: [[u32; 2]],
+    forward: [[f64; 9]],
+    mut out: [u32],
+) -> i32 needs { doctored.libm.Libm } {
+    let layout = doctored.perspective_plane.Layout {
+        vertices,
+        quads,
+        shared_edges,
+        forward,
+        inverse: forward,
+    }
+    subdivisions(layout, mut out)
+    1
+}
+
+/// Answers 1, or 3 when the quad `blame` folds.
+@export("drb_plane_build")
+pub fn export_build(
+    vertices: [[[f64; 2]; 2]],
+    quads: [[u32; 4]],
+    shared_edges: [[u32; 2]],
+    forward: [[f64; 9]],
+    subs: [u32],
+    mut rest: [[f64; 2]],
+    mut warped: [[f64; 2]],
+    mut triangles: [PlaneTriangle],
+    mut ranges: [[u64; 2]],
+    mut count: u64,
+    mut blame: u64,
+) -> i32 {
+    let layout = doctored.perspective_plane.Layout {
+        vertices,
+        quads,
+        shared_edges,
+        forward,
+        inverse: forward,
+    }
+    count = build(layout, subs, mut rest, mut warped, mut triangles, mut ranges) catch {
+        Folds { quad } => {
+            blame = quad
+            return 3
+        }
+    }
+    1
+}

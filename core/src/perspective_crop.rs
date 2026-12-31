@@ -43,17 +43,15 @@
 //! constant. The default test
 //! `perspective_crop_tests::plans_cover_the_measured_peaks` pins every plan
 //! at or above ⌈1.25 × max E⌉ of its case.
+//!
+//! The value checks, both maps and the Scale Effects factor are `blood/perspective_crop.blood`'s; the
+//! request, the refusals' wording and the plan are Rust's.
 
 use serde::Deserialize;
 
+use crate::blood;
 use crate::doc::MAX_PIXELS;
-use crate::doc_perspective::solve_rect_to_quad;
 use crate::precision_sampling::GeometryFilter;
-
-/// Largest corner coordinate accepted, in canvas pixels: far past any canvas
-/// the pixel budget allows, and small enough that the solve stays well inside
-/// f64's exact-integer range.
-pub const MAX_COORDINATE: f64 = 1e7;
 
 /// Copies of each DESTINATION plane a plan charges. One copy is what the
 /// resample stores; the measured 16-bit and float peaks (module doc) need
@@ -128,26 +126,18 @@ impl PerspectiveCropRequest {
     }
 
     /// The row-major destination → source homography, after every value
-    /// check: corners finite and within [`MAX_COORDINATE`], a positive size
+    /// check: corners finite and within `MAX_COORDINATE`, a positive size
     /// within `MAX_PIXELS`, and a quad that passes the fold check.
     pub(crate) fn source_map(&self) -> Result<[f64; 9], String> {
-        if !self
-            .quad
-            .iter()
-            .all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
-        {
-            return Err(CORNERS_INVALID.into());
-        }
-        if self.width == 0
-            || self.height == 0
-            || u64::from(self.width) * u64::from(self.height) > MAX_PIXELS
-        {
-            return Err(SIZE_INVALID.into());
-        }
-        let rect = (0.0, 0.0, f64::from(self.width), f64::from(self.height));
-        solve_rect_to_quad(rect, &self.quad)
-            .map(|h| h.0)
-            .ok_or_else(|| QUAD_INVALID.into())
+        let mut out = [0.0; 9];
+        let (w, h) = (self.width, self.height);
+        let refusal = match blood::crop_source_map(&self.quad, w, h, MAX_PIXELS, &mut out) {
+            3 => CORNERS_INVALID,
+            4 => SIZE_INVALID,
+            5 => QUAD_INVALID,
+            _ => return Ok(out),
+        };
+        Err(refusal.into())
     }
 
     /// The source → destination map (the visible-side inverse of
@@ -157,14 +147,9 @@ impl PerspectiveCropRequest {
         let forward = crate::doc_perspective::Homography(self.source_map()?);
         let g = forward.visible_inverse().ok_or(QUAD_INVALID)?;
         Ok(move |x: f64, y: f64| {
-            let w = g[6] * x + g[7] * y + g[8];
-            if w <= 0.0 {
-                return (f64::NAN, f64::NAN);
-            }
-            (
-                (g[0] * x + g[1] * y + g[2]) / w,
-                (g[3] * x + g[4] * y + g[5]) / w,
-            )
+            let mut out = [0.0; 2];
+            blood::crop_destination_point(&g, x, y, &mut out);
+            (out[0], out[1])
         })
     }
 
@@ -178,12 +163,9 @@ impl PerspectiveCropRequest {
     /// `doc_perspective::perspective_layer` uses for content landing on a
     /// quad, since here the quad lands on the rectangle.
     pub(crate) fn style_factor(&self) -> f64 {
-        let onto_quad = crate::style::quad_mean_scale(self.quad, self.width, self.height);
-        if onto_quad > 0.0 && onto_quad.is_finite() {
-            1.0 / onto_quad
-        } else {
-            1.0
-        }
+        let mut out = 1.0;
+        blood::crop_style_factor(&self.quad, self.width, self.height, &mut out);
+        out
     }
 
     /// Destination pixel count.

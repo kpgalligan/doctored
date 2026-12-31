@@ -1,0 +1,28 @@
+namespace doctored.puppet_cholesky
+
+/// A path of four unknowns, 2 on the diagonal and −1 beside it.
+const PATH: [Entry; 7] = [
+    Entry { row: 0, col: 0, value: 2.0 },
+    Entry { row: 1, col: 0, value: -1.0 },
+    Entry { row: 1, col: 1, value: 2.0 },
+    Entry { row: 2, col: 1, value: -1.0 },
+    Entry { row: 2, col: 2, value: 2.0 },
+    Entry { row: 3, col: 2, value: -1.0 },
+    Entry { row: 3, col: 3, value: 2.0 },
+]
+
+test "a path is ordered from its far end, a row of two for each unknown after the first" {
+    let rows: [Row; 4] = [Row { old: 0, first: 0, start: 0 }; 4]
+    let total = order(PATH, mut rows)?
+    assert total == 7
+    for k in 0..4 { assert rows[k].old == 3 - k }
+    assert rows[0].first == 0 && rows[3].first == 2 && rows[3].start == 5
+}
+
+test "a factor of ones solves by its rows" {
+    // L = [1 0; 1 1], so A = [1 1; 1 2].
+    let rows: [Row; 2] = [Row { old: 0, first: 0, start: 0 }, Row { old: 1, first: 0, start: 1 }]
+    let b: [f64; 2] = [3.0, 5.0]
+    solve_in_place(rows, [1.0, 1.0, 1.0], mut b)
+    assert b == [1.0, 2.0]
+}

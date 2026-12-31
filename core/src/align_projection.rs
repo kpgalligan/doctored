@@ -207,7 +207,7 @@ impl LayerProjection {
 }
 
 impl InverseMap for LayerProjection {
-    fn source_point(&self, p: [f64; 2]) -> Option<[f64; 2]> {
-        self.inverse(p)
+    fn walk(&self, rects: &[Place; 2], planes: usize, context: u64, job: u64) -> i32 {
+        blood::render_projection(std::slice::from_ref(self), rects, planes, context, job)
     }
 }

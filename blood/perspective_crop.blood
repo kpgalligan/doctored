@@ -1,0 +1,86 @@
+// Perspective Crop's homography, ported from `core/src/perspective_crop.rs`, whose module doc has the request and
+// says how both depths read the map.
+namespace doctored.perspective_crop
+
+/// Largest corner coordinate accepted, in canvas pixels: far past any canvas
+/// the pixel budget allows, and small enough that the solve stays well inside
+/// f64's exact-integer range.
+const MAX_COORDINATE: f64 = 1e7
+
+/// Why a request has no map.
+@derive(Copy)
+enum Refusal {
+    Corners
+    Size
+    Quad
+}
+
+fn Refusal.code(r: Refusal) -> i32 {
+    match r {
+        .Corners => 3,
+        .Size => 4,
+        .Quad => 5,
+    }
+}
+
+/// The row-major destination → source homography, after every value
+/// check: corners finite and within `MAX_COORDINATE`, a positive size
+/// within `most` pixels, and a quad that passes the fold check.
+fn source_map(quad: [f64; 8], width: u32, height: u32, most: u64) -> [f64; 9] fails { Refusal } {
+    for v in quad {
+        if !v.is_finite() || v.abs() > MAX_COORDINATE { fail .Corners }
+    }
+    if width == 0 || height == 0 || width.to_u64() * height.to_u64() > most { fail .Size }
+    let rect: [f64; 4] = [0.0, 0.0, width.to_f64(), height.to_f64()]
+    let .Some(m) = doctored.doc_perspective.solve_rect_to_quad(rect, quad) else { fail .Quad }
+    m
+}
+
+/// `(x, y)` through the source → destination map `g` (the visible-side inverse of `source_map`'s
+/// homography), for the points that follow the picture: colour samplers. NaN past the horizon.
+fn destination_point(g: [f64; 9], x: f64, y: f64) -> [f64; 2] {
+    let w = g[6] * x + g[7] * y + g[8]
+    if w <= 0.0 { return [std.f64.NAN, std.f64.NAN] }
+    [(g[0] * x + g[1] * y + g[2]) / w, (g[3] * x + g[4] * y + g[5]) / w]
+}
+
+/// Scale Effects: `sqrt(W·H / area(quad))`, the reciprocal of the factor
+/// `doc_perspective::perspective_layer` uses for content landing on a
+/// quad, since here the quad lands on the rectangle.
+fn style_factor(quad: [f64; 8], width: u32, height: u32) -> f64 {
+    let onto_quad = doctored.doc_perspective.quad_mean_scale(quad, width, height)
+    if onto_quad > 0.0 && onto_quad.is_finite() { 1.0 / onto_quad } else { 1.0 }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/perspective_crop.rs`. A trap answers 0.
+
+/// Answers 1, or a refusal's code: 3 for the corners, 4 for the size, 5 for the quad.
+@export("drb_crop_source_map")
+pub fn export_source_map(
+    quad: [f64],
+    width: u32,
+    height: u32,
+    most: u64,
+    mut out: [f64],
+) -> i32 {
+    let m = source_map(doctored.doc_perspective.eight(quad), width, height, most) catch {
+        e => return e.code()
+    }
+    for k in 0..9 { out[k] = m[k] }
+    1
+}
+
+@export("drb_crop_destination_point")
+pub fn export_destination_point(g: [f64], x: f64, y: f64, mut out: [f64]) -> i32 {
+    let p = destination_point(doctored.align_distortion.nine(g), x, y)
+    out[0] = p[0]
+    out[1] = p[1]
+    1
+}
+
+@export("drb_crop_style_factor")
+pub fn export_style_factor(quad: [f64], width: u32, height: u32, mut out: f64) -> i32 {
+    out = style_factor(doctored.doc_perspective.eight(quad), width, height)
+    1
+}

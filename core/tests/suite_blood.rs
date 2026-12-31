@@ -30,6 +30,18 @@ mod adjust_tone_oracle;
 #[path = "common/adjust_white_balance_oracle.rs"]
 mod adjust_white_balance_oracle;
 #[allow(dead_code)]
+#[path = "common/align_distortion_match_oracle.rs"]
+mod align_distortion_match_oracle;
+#[allow(dead_code)]
+#[path = "common/align_distortion_oracle.rs"]
+mod align_distortion_oracle;
+#[allow(dead_code)]
+#[path = "common/align_projection_oracle.rs"]
+mod align_projection_oracle;
+#[allow(dead_code)]
+#[path = "common/align_vignette_oracle.rs"]
+mod align_vignette_oracle;
+#[allow(dead_code)]
 #[path = "common/background_eraser_oracle.rs"]
 mod background_eraser_oracle;
 #[allow(dead_code)]
@@ -57,8 +69,14 @@ mod closed_form_matting_oracle;
 #[path = "common/color_range_band_oracle.rs"]
 mod color_range_band_oracle;
 #[allow(dead_code)]
+#[path = "common/crop_background_oracle.rs"]
+mod crop_background_oracle;
+#[allow(dead_code)]
 #[path = "common/depth_blur_oracle.rs"]
 mod depth_blur_oracle;
+#[allow(dead_code)]
+#[path = "common/doc_perspective_oracle.rs"]
+mod doc_perspective_oracle;
 #[allow(dead_code)]
 #[path = "common/doc_select_oracle.rs"]
 mod doc_select_oracle;
@@ -186,6 +204,18 @@ mod panorama_seam_oracle;
 #[path = "common/pattern_tile_oracle.rs"]
 mod pattern_tile_oracle;
 #[allow(dead_code)]
+#[path = "common/perspective_crop_oracle.rs"]
+mod perspective_crop_oracle;
+#[allow(dead_code)]
+#[path = "common/perspective_mesh_oracle.rs"]
+mod perspective_mesh_oracle;
+#[allow(dead_code)]
+#[path = "common/perspective_plane_oracle.rs"]
+mod perspective_plane_oracle;
+#[allow(dead_code)]
+#[path = "common/perspective_warp_oracle.rs"]
+mod perspective_warp_oracle;
+#[allow(dead_code)]
 #[path = "common/plane_blur_oracle.rs"]
 mod plane_blur_oracle;
 #[allow(dead_code)]
@@ -194,6 +224,18 @@ mod plane_scale_offset_oracle;
 #[allow(dead_code)]
 #[path = "common/plane_swatch_oracle.rs"]
 mod plane_swatch_oracle;
+#[allow(dead_code)]
+#[path = "common/puppet_arap_oracle.rs"]
+mod puppet_arap_oracle;
+#[allow(dead_code)]
+#[path = "common/puppet_cholesky_oracle.rs"]
+mod puppet_cholesky_oracle;
+#[allow(dead_code)]
+#[path = "common/puppet_mesh_oracle.rs"]
+mod puppet_mesh_oracle;
+#[allow(dead_code)]
+#[path = "common/puppet_render_oracle.rs"]
+mod puppet_render_oracle;
 #[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
@@ -309,6 +351,9 @@ mod thumbnail_reduce_oracle;
 #[path = "common/tiled_soft_matting_oracle.rs"]
 mod tiled_soft_matting_oracle;
 #[allow(dead_code)]
+#[path = "common/trim_bounds_oracle.rs"]
+mod trim_bounds_oracle;
+#[allow(dead_code)]
 #[path = "common/trimap_strokes_oracle.rs"]
 mod trimap_strokes_oracle;
 #[allow(dead_code)]
@@ -338,6 +383,10 @@ mod blood_matting;
 mod blood_ops;
 #[path = "blood_panorama.rs"]
 mod blood_panorama;
+#[path = "blood_perspective.rs"]
+mod blood_perspective;
+#[path = "blood_puppet.rs"]
+mod blood_puppet;
 #[path = "blood_refine.rs"]
 mod blood_refine;
 #[path = "blood_sampling.rs"]

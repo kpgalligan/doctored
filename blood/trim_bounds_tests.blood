@@ -1,0 +1,17 @@
+namespace doctored.trim_bounds
+
+/// A 4 × 3 image whose pixels 5 and 6 are kept.
+fn kept(edges: u32, basis: u32) -> Option<[u32; 4]> {
+    trim_rect(4, 3, basis, edges) { i => i == 5 || i == 6 }
+}
+
+test "only the edges asked for move" {
+    assert kept(TOP | BOTTOM | LEFT | RIGHT, TRANSPARENT) == .Some([1, 1, 2, 1])
+    assert kept(LEFT, TRANSPARENT) == .Some([1, 0, 3, 3])
+    assert kept(0, TRANSPARENT) == .Some([0, 0, 4, 3])
+}
+
+test "an unknown basis and an image of nothing but border keep nothing" {
+    assert kept(15, 3).is_none()
+    assert (trim_rect(4, 3, TOP_LEFT, 15) { _ => false }).is_none()
+}

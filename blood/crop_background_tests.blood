@@ -1,0 +1,21 @@
+namespace doctored.crop_background
+
+const LAYER: doctored.puppet_mesh.Rect = doctored.puppet_mesh.Rect { x: 0, y: 0, w: 4, h: 2 }
+const WINDOW: doctored.puppet_mesh.Rect = doctored.puppet_mesh.Rect { x: -1, y: 0, w: 4, h: 3 }
+
+test "a window past the layer pads to both, and reaches further when it turns" {
+    let straight = pad_rect(LAYER, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], WINDOW, 1000)?
+    assert straight == .Some(doctored.puppet_mesh.Rect { x: -1, y: 0, w: 5, h: 3 })
+    // A quarter turn maps the window back onto x 0..3, y −3..1.
+    let turned = pad_rect(LAYER, [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], WINDOW, 1000)?
+    assert turned == .Some(doctored.puppet_mesh.Rect { x: -4, y: -7, w: 11, h: 12 })
+}
+
+test "a layer is copied at its place in the pad" {
+    let to = doctored.puppet_mesh.Rect { x: -1, y: 0, w: 5, h: 3 }
+    let out: [u8; 15] = [9u8; 15]
+    let src: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    pad(src, LAYER, to, mut out)
+    assert out == [9, 1, 2, 3, 4, 9, 5, 6, 7, 8, 9, 9, 9, 9, 9]
+    assert placed(8, to, LAYER).is_none()
+}

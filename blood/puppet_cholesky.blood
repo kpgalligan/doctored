@@ -1,0 +1,215 @@
+// Puppet Warp's linear solver, ported from Rust: a reverse Cuthill–McKee ordering and
+// an envelope (skyline) Cholesky factor of the symmetric positive definite
+// system the ARAP global step solves (`puppet_arap`). Free functions over
+// plain triplets.
+//
+// WHY AN ENVELOPE. The system is the mesh's cotangent Laplacian with the
+// pinned vertices eliminated: at most `puppet_mesh::MAX_MESH_VERTICES`
+// unknowns, a handful of neighbours each. Reverse Cuthill–McKee numbers a
+// grid-like mesh so every row's nonzeros sit within about a row of cells of
+// the diagonal, and a Cholesky factor fills in only inside that envelope, so
+// the factor costs about `n·b²` and each solve `n·b` for a bandwidth `b` of
+// tens. The worst case is the dense triangle, which `SOLVER_BYTES`
+// (`core/src/puppet_arap.rs`) charges.
+// The factor is computed once per pinned set and reused by every iteration's
+// two solves (x and y share the matrix).
+//
+// RCM here starts each connected component at its lowest-degree vertex
+// (ties to the lower index) and visits neighbours in ascending (degree,
+// index), then reverses the whole order: deterministic, so a preview and a
+// commit factor the same matrix identically.
+//
+// The Rust side lends the factor's values, which it may fail to allocate, so the work is in two parts: `order`
+// says how many there are, `factor` fills them.
+namespace doctored.puppet_cholesky
+
+/// One entry of the lower triangle, row ≥ column; repeats add.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    row: u64
+    col: u64
+    value: f64
+}
+
+/// One row of a lower-triangular Cholesky factor `L` with `P·A·Pᵀ = L·Lᵀ`, stored by
+/// rows from each row's first nonzero column to the diagonal.
+@repr(C) @derive(Copy)
+pub struct Row {
+    /// The unknown this permuted row is.
+    old: u64
+    /// Its first stored column.
+    first: u64
+    /// Its offset into the values.
+    start: u64
+}
+
+/// The system is not positive definite.
+@derive(Copy)
+pub struct NotDefinite {}
+
+/// An entry names an unknown the system does not have.
+@derive(Copy)
+pub struct OutOfRange {}
+
+/// Orders the `rows.len()` unknowns and lays out the factor of the symmetric matrix whose lower
+/// triangle (row ≥ column) is the sum of `lower`'s entries (repeats add); how many values it holds.
+pub fn order(lower: [Entry], mut rows: [Row]) -> u64 fails { OutOfRange } {
+    let n = rows.len()
+    let neighbours: Vec<Vec<u64>> = []
+    for _ in 0..n { neighbours.push([]) }
+    for e in lower {
+        if e.row >= n || e.col >= n { fail OutOfRange {} }
+        if e.row != e.col {
+            neighbours[e.row].push(e.col)
+            neighbours[e.col].push(e.row)
+        }
+    }
+    for list in mut neighbours {
+        list.sort()
+        list.dedup()
+    }
+    let perm = reverse_cuthill_mckee(neighbours)
+    let inverse: Vec<u64> = Vec.filled(n, 0)
+    for new in 0..n { inverse[perm[new]] = new }
+    for row in 0..n { rows[row] = Row { old: perm[row], first: row, start: 0 } }
+    for old in 0..n {
+        let row = inverse[old]
+        for other in neighbours[old] {
+            let col = inverse[other]
+            if col < row { rows[row].first = std.num.min(rows[row].first, col) }
+        }
+    }
+    let total: u64 = 0
+    for row in 0..n {
+        rows[row].start = total
+        total += row - rows[row].first + 1
+    }
+    total
+}
+
+/// Factors the matrix `order` laid out into `values`, lent as zeros.
+pub fn factor(
+    rows: [Row],
+    lower: [Entry],
+    mut values: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, NotDefinite } {
+    let n = rows.len()
+    let inverse: Vec<u64> = Vec.filled(n, 0)
+    for new in 0..n { inverse[rows[new].old] = new }
+    for e in lower {
+        let a = inverse[e.row]
+        let b = inverse[e.col]
+        let row = std.num.max(a, b)
+        let col = std.num.min(a, b)
+        values[rows[row].start + col - rows[row].first] += e.value
+    }
+    for i in 0..n {
+        job.check()?
+        let fi = rows[i].first
+        let si = rows[i].start
+        for j in fi..i {
+            let fj = rows[j].first
+            let sj = rows[j].start
+            let k0 = std.num.max(fi, fj)
+            let sum = dot(values[si + k0 - fi..si + j - fi], values[sj + k0 - fj..sj + j - fj])
+            let diagonal = values[sj + j - fj]
+            let at = si + j - fi
+            values[at] = (values[at] - sum) / diagonal
+        }
+        let squares = dot(values[si..si + i - fi], values[si..si + i - fi])
+        let at = si + i - fi
+        let d = values[at] - squares
+        if !(d > 0.0 && d.is_finite()) { fail NotDefinite {} }
+        values[at] = d.sqrt()
+    }
+}
+
+/// Rust's float `sum` starts from −0.
+fn dot(a: [f64], b: [f64]) -> f64 {
+    let sum: f64 = -0.0
+    for k in 0..a.len() { sum += a[k] * b[k] }
+    sum
+}
+
+/// The RCM order (`perm[new] = old`); see the head of this file.
+fn reverse_cuthill_mckee(neighbours: [Vec<u64>]) -> Vec<u64> {
+    let n = neighbours.len()
+    let by_degree: Vec<(u64, u64)> = Vec.with_capacity(n)
+    for v in 0..n { by_degree.push((neighbours[v].len(), v)) }
+    by_degree.sort()
+    let visited: Vec<bool> = Vec.filled(n, false)
+    let order: Vec<u64> = Vec.with_capacity(n)
+    let next: Vec<(u64, u64)> = []
+    for seed in by_degree {
+        if visited[seed.1] { continue }
+        visited[seed.1] = true
+        let head = order.len()
+        order.push(seed.1)
+        while head < order.len() {
+            let v = order[head]
+            head += 1
+            next.clear()
+            for u in neighbours[v] {
+                if !visited[u] { next.push((neighbours[u].len(), u)) }
+            }
+            next.sort()
+            for u in next {
+                visited[u.1] = true
+                order.push(u.1)
+            }
+        }
+    }
+    order.reverse()
+    order
+}
+
+/// Solve `A·x = b` in place, by the factor in `rows` and `values`.
+pub fn solve_in_place(rows: [Row], values: [f64], mut b: [f64]) {
+    let n = rows.len()
+    let y: Vec<f64> = Vec.with_capacity(n)
+    for row in rows { y.push(b[row.old]) }
+    for i in 0..n {
+        let fi = rows[i].first
+        let at = rows[i].start
+        let sum = dot(values[at..at + i - fi], y[fi..i])
+        y[i] = (y[i] - sum) / values[at + i - fi]
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        let fi = rows[i].first
+        let at = rows[i].start
+        y[i] = y[i] / values[at + i - fi]
+        let yi = y[i]
+        for k in fi..i { y[k] -= values[at + k - fi] * yi }
+    }
+    for new in 0..n { b[rows[new].old] = y[new] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the tests; `puppet_arap` calls the functions. A trap answers 0.
+
+/// Answers 1, or 3 for an entry out of range.
+@export("drb_cholesky_order")
+pub fn export_order(lower: [Entry], mut rows: [Row], mut total: u64) -> i32 {
+    total = order(lower, mut rows) catch { OutOfRange { .. } => return 3 }
+    1
+}
+
+/// Answers 1, 2 when cancelled, or 3 for a system that is not positive definite.
+@export("drb_cholesky_factor")
+pub fn export_factor(rows: [Row], lower: [Entry], mut values: [f64], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    factor(rows, lower, mut values, doctored.job.JobContext { host: job }) catch {
+        doctored.job.Cancelled { .. } => return 2
+        NotDefinite { .. } => return 3
+    }
+    1
+}
+
+@export("drb_cholesky_solve")
+pub fn export_solve(rows: [Row], values: [f64], mut b: [f64]) -> i32 {
+    solve_in_place(rows, values, mut b)
+    1
+}

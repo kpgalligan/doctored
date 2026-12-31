@@ -4,7 +4,7 @@
 namespace doctored.puppet_mesh
 
 /// A canvas rectangle.
-@repr(C) @derive(Copy)
+@repr(C) @derive(Copy, Eq)
 pub struct Rect {
     x: i64
     y: i64
@@ -39,7 +39,7 @@ pub struct MeshFrame {
 /// The outward-rounded bounding box of `points` (at least 1 × 1). It wraps as Rust's does, for no
 /// points at all.
 @overflow(wrap)
-fn outward_bounds(points: [[f64; 2]]) -> Rect {
+pub fn outward_bounds(points: [[f64; 2]]) -> Rect {
     let low: [f64; 2] = [std.f64.INFINITY, std.f64.INFINITY]
     let high: [f64; 2] = [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
     for p in points {
@@ -272,14 +272,14 @@ fn corner_rows(cells: [[u32; 2]], rows: u32) -> Vec<CornerRow> {
 
 /// A finished mesh's cells, sorted, with where they lie.
 @derive(Copy)
-struct Cells {
+pub struct Cells {
     origin: [f64; 2]
     spacing: f64
     cells: view [[u32; 2]]
 }
 
 /// The first rest triangle (index order) whose closed area holds `p`.
-fn Cells.locate(d: Cells, p: [f64; 2]) -> Option<u64> {
+pub fn Cells.locate(d: Cells, p: [f64; 2]) -> Option<u64> {
     let fx = (p[0] - d.origin[0]) / d.spacing
     let fy = (p[1] - d.origin[1]) / d.spacing
     if !fx.is_finite() || !fy.is_finite() { return .None }
@@ -320,7 +320,7 @@ fn Cells.locate(d: Cells, p: [f64; 2]) -> Option<u64> {
 
 /// The nearest vertex of `triangle` (`locate`'s) to `p`, ties to the lower
 /// index.
-fn snap(vertices: [[f64; 2]], triangle: [u32], p: [f64; 2]) -> u64 {
+pub fn snap(vertices: [[f64; 2]], triangle: [u32], p: [f64; 2]) -> u64 {
     let best: Option<(f64, u64)> = .None
     for v in triangle {
         let q = vertices[v.to_u64()]

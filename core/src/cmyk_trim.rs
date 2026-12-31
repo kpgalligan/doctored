@@ -7,10 +7,11 @@
 //! canvas frame (Stamp Visible's, measured as `cmyk-admission`'s
 //! `stamp-16`), admitted against the caller's limit beside `other`.
 
+use crate::cmyk_image::CmykSample;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
-use crate::trim_bounds::trim_rect;
+use crate::trim_bounds::{trim_rect, Samples};
 
 impl PrecisionDocument {
     /// The kept rectangle `(x, y, w, h)` of the composite ink, or `None`
@@ -33,11 +34,11 @@ impl PrecisionDocument {
         )?;
         let image = self.cmyk_projection_image(frame, job)?;
         let (w, h) = image.dimensions();
-        let at = |i: usize| {
-            image
-                .sample_at((i % w as usize) as u32, (i / w as usize) as u32)
-                .unwrap_or_default()
+        let row = |y: u32, out: &mut [CmykSample]| {
+            for (x, sample) in (0..).zip(out) {
+                *sample = image.sample_at(x, y).unwrap_or_default();
+            }
         };
-        Ok(trim_rect(w, h, |i| at(i)[4] == 0, at, basis, edges))
+        Ok(trim_rect(w, h, Samples::Cmyk(&row), basis, edges))
     }
 }

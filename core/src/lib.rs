@@ -937,7 +937,6 @@ pub mod doc_puppet;
 pub mod ffi_puppet;
 mod precision_puppet;
 pub mod puppet_arap;
-mod puppet_cholesky;
 pub mod puppet_mesh;
 mod puppet_render;
 mod selected_pixels_puppet;

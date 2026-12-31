@@ -21,6 +21,7 @@
 use image::imageops::FilterType;
 use image::{GrayImage, RgbaImage};
 
+use crate::blood;
 use crate::doc::{DrDocument, Geometry, GrayRaster, Layer, LayerRaster, MAX_PIXELS};
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_lock::EditKind;
@@ -132,37 +133,29 @@ impl Affine {
             .all(|v| v.is_finite())
     }
 
+    /// The six elements in [`Self::from_array`]'s order.
+    fn elements(&self) -> [f64; 6] {
+        [self.a, self.b, self.c, self.d, self.tx, self.ty]
+    }
+
     pub(crate) fn determinant(&self) -> f64 {
-        self.a * self.d - self.b * self.c
+        let mut out = 0.0;
+        blood::affine_determinant(&self.elements(), &mut out);
+        out
     }
 
     pub(crate) fn apply(&self, x: f64, y: f64) -> (f64, f64) {
-        (
-            self.a * x + self.c * y + self.tx,
-            self.b * x + self.d * y + self.ty,
-        )
+        let mut out = [0.0; 2];
+        blood::affine_apply(&self.elements(), x, y, &mut out);
+        (out[0], out[1])
     }
 
     /// The inverse map, or `None` when the matrix is singular (or so close to
     /// it that the inverse is meaningless).
     pub(crate) fn inverse(&self) -> Option<Affine> {
-        let det = self.determinant();
-        if !det.is_finite() || det.abs() < MIN_DETERMINANT {
-            return None;
-        }
-        let inv = Affine {
-            a: self.d / det,
-            b: -self.b / det,
-            c: -self.c / det,
-            d: self.a / det,
-            tx: (self.c * self.ty - self.d * self.tx) / det,
-            ty: (self.b * self.tx - self.a * self.ty) / det,
-        };
-        if inv.is_finite() {
-            Some(inv)
-        } else {
-            None
-        }
+        let (mut out, mut found) = ([0.0; 6], false);
+        blood::affine_inverse(&self.elements(), &mut out, &mut found);
+        found.then(|| Affine::from_array(out))
     }
 }
 
@@ -296,7 +289,7 @@ impl SourceMap {
 
     pub(crate) fn row_start(&self, j: u32) -> [f64; 3] {
         let mut out = [0.0; 3];
-        crate::blood::source_map_row_start(std::slice::from_ref(self), j, &mut out);
+        blood::source_map_row_start(std::slice::from_ref(self), j, &mut out);
         out
     }
 }

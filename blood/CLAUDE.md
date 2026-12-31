@@ -59,6 +59,10 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   bytes and u16 codes has its reader answer what it compares, in one type (`selection_similar.keyed8`, `keyed16`).
 - **A walk that jumps asks for its places together**, a pixel's neighbours or a run's: what is asked of one place must
   not depend on another's answer (`selection_region.flood`, `selection_quick.grow`).
+- **A map a walk reads through is an export for each kind** (`puppet_render`'s `render_pose`, `render_projection`): the walk
+  runs whole in Blood, and Rust's trait gives the call, not a point.
+- **Memory whose size a kernel finds midway** is Rust's to allocate where that may fail: the kernel is two exports, and what
+  the first leaves the second is lent to both (`puppet_arap`).
 - **A binary64 answer an f32 or a byte hides** is tested where rounding is all that is left: an opaque ramp
   through 0 (`core/tests/common/kernel_parity.rs`), or an export of the sums.
 - **A step that compares bits can turn a NaN's payload into a number** (`DisplayEncoding::decode_changed`): of two

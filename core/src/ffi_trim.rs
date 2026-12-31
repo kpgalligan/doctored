@@ -9,7 +9,7 @@ use crate::ffi_util::{fallible_op, handle_get, img_get, required_handle};
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{PrecisionImage, PrecisionStorage};
-use crate::trim_bounds::trim_rect;
+use crate::trim_bounds::{trim_rect, Samples};
 use crate::DrImage;
 
 /// Writes `x, y, w, h` into the caller's four slots.
@@ -50,12 +50,11 @@ pub unsafe extern "C" fn dr_image_trim_rect(
     let rect = unsafe {
         img_get(img, None, |i| {
             let (w, h) = i.pixels.dimensions();
-            let raw = i.pixels.as_raw();
+            let (pixels, _) = i.pixels.as_raw().as_chunks::<4>();
             Some(trim_rect(
                 w,
                 h,
-                |p| raw[p * 4 + 3] == 0,
-                |p| [raw[p * 4], raw[p * 4 + 1], raw[p * 4 + 2], raw[p * 4 + 3]],
+                Samples::Rgba8(pixels),
                 basis_value(basis)?,
                 edges,
             ))
@@ -94,18 +93,11 @@ pub unsafe extern "C" fn dr_precision_image_trim_rect(
             match i.storage() {
                 PrecisionStorage::Rgba16Unorm => {
                     let px = i.transient_rgba16().ok()?;
-                    trim_rect(w, h, |p| px[p][3] == 0, |p| px[p], basis, edges)
+                    trim_rect(w, h, Samples::Rgba16(&px), basis, edges)
                 }
                 PrecisionStorage::Rgba32Float => {
                     let px = i.transient_rgba32().ok()?;
-                    trim_rect(
-                        w,
-                        h,
-                        |p| px[p][3] == 0.0,
-                        |p| px[p].map(f32::to_bits),
-                        basis,
-                        edges,
-                    )
+                    trim_rect(w, h, Samples::Rgba32(&px), basis, edges)
                 }
             }
         })

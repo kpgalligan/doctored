@@ -1,6 +1,6 @@
 // Auto-Align Layers' Cylindrical and Spherical projections and the lens-corrected plane, ported from
 // `core/src/align_projection.rs`, whose module doc gives THE CONVENTION, THE LENS, THE PLANE, THE CLIP, THE
-// DESTINATION and the epsilons. The resample through the inverse map is `puppet_render`'s, still Rust.
+// DESTINATION and the epsilons. The resample through the inverse map is `puppet_render`'s.
 namespace doctored.align_projection
 
 /// The ray-behind-the-camera cut, relative to |r| (module doc).
@@ -213,7 +213,7 @@ fn LayerProjection.pinhole(l: LayerProjection, p: [f64; 2]) -> Option<[f64; 2]>
 
 /// The canvas point of the layer that the destination point `p` comes
 /// from, or `None` where the module doc's clip says there is none.
-fn LayerProjection.inverse(l: LayerProjection, p: [f64; 2]) -> Option<[f64; 2]>
+pub fn LayerProjection.inverse(l: LayerProjection, p: [f64; 2]) -> Option<[f64; 2]>
     needs { doctored.libm.Libm }
 {
     let q = l.pinhole(p)?

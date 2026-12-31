@@ -1,0 +1,413 @@
+// Puppet Warp's as-rigid-as-possible solve, ported from `core/src/puppet_arap.rs`, whose module doc has THE PINS,
+// THE ENERGY, ROTATION and CONVERGENCE. The request is parsed there, and the finished pose held.
+//
+// The Rust side lends what the two parts share: `prepare` snaps the pins and assembles and orders the system, then
+// Rust allocates the factor's values, which may fail, and `solve` factors and iterates.
+namespace doctored.puppet_arap
+
+/// The stop rule: no vertex moved by this much (px) in the last iteration.
+const TOLERANCE: f64 = 1e-4
+const MAX_ITERATIONS: u64 = 50
+
+/// A vertex that is no unknown of the system.
+const HELD: u64 = std.u64.MAX
+
+/// The options bar's Mode.
+@derive(Copy)
+enum Mode {
+    Rigid
+    Normal
+    Distort
+}
+
+/// The mode of `code` (`puppet_arap::Mode`'s order); an unknown one traps.
+fn Mode.from_code(code: u32) -> Mode {
+    if code == 0 { return .Rigid }
+    if code == 1 { return .Normal }
+    assert code == 2
+    .Distort
+}
+
+/// One validated pin, canvas pixels.
+@repr(C) @derive(Copy)
+pub struct Pin {
+    pub from: [f64; 2]
+    pub to: [f64; 2]
+    pub depth: i32
+    /// Whether `rotate` is a Fixed rotation; 0 is Auto.
+    pub fixed: u32
+    /// Fixed rotation in degrees, 0 for Auto.
+    pub rotate: f64
+}
+
+/// A snapped pin in a pose.
+@repr(C) @derive(Copy)
+pub struct PosePin {
+    vertex: u64
+    /// The vertex's rest position (the snapped `from`).
+    pub from: [f64; 2]
+    pub depth: i32
+}
+
+/// Rest-triangle constants: area and the three basis gradients; and its Fixed rotation in radians,
+/// if it has one.
+@repr(C)
+pub struct Element {
+    area: f64
+    gradients: [[f64; 2]; 3]
+    fixed: u64
+    phi: f64
+}
+
+/// What `prepare` leaves for `solve`: the unknowns, the entries of the matrix and the values its
+/// factor holds.
+@repr(C) @derive(Copy)
+pub struct SystemSize {
+    count: u64
+    entries: u64
+    values: u64
+}
+
+/// Why a pose is refused.
+@derive(Copy)
+enum Refusal {
+    /// Pin `i` is outside the mesh.
+    Outside(u64)
+    /// Two pins share a vertex: the earlier and the later.
+    Shared(u64, u64)
+}
+
+/// A solve left the finite numbers.
+@derive(Copy)
+struct Diverged {}
+
+fn element(r: [[f64; 2]; 3], turn: Option<f64>) -> Element {
+    let e1: [f64; 2] = [r[1][0] - r[0][0], r[1][1] - r[0][1]]
+    let e2: [f64; 2] = [r[2][0] - r[0][0], r[2][1] - r[0][1]]
+    let det = e1[0] * e2[1] - e2[0] * e1[1]
+    // Rows of [e1 e2]⁻¹ are the gradients of the barycentric weights 1 and 2.
+    let g1: [f64; 2] = [e2[1] / det, -e2[0] / det]
+    let g2: [f64; 2] = [-e1[1] / det, e1[0] / det]
+    Element {
+        area: det.abs() / 2.0,
+        gradients: [[-g1[0] - g2[0], -g1[1] - g2[1]], g1, g2],
+        fixed: if turn.is_some() { 1 } else { 0 },
+        phi: turn ?? 0.0,
+    }
+}
+
+/// `J` of a triangle at `x` (its three deformed corners).
+fn gradient(e: Element, x: [[f64; 2]; 3]) -> [[f64; 2]; 2] {
+    let j: [[f64; 2]; 2] = [[0.0, 0.0], [0.0, 0.0]]
+    for k in 0..3 {
+        for c in 0..2 {
+            for d in 0..2 { j[c][d] += x[k][c] * e.gradients[k][d] }
+        }
+    }
+    j
+}
+
+/// The local step's target for `j`: see the module doc.
+fn fit(j: [[f64; 2]; 2], mode: Mode, fixed: Option<f64>) -> [[f64; 2]; 2]
+    needs { doctored.libm.Libm }
+{
+    let a = j[0][0]
+    let b = j[0][1]
+    let c = j[1][0]
+    let d = j[1][1]
+    let phi = if fixed is .Some(turn) {
+        turn
+    } else {
+        doctored.libm.Libm.atan2(c - b, a + d)
+    }
+    let turn = doctored.libm.Libm.sin_cos(phi)
+    let sin = turn.sin
+    let cos = turn.cos
+    let s = (cos * (a + d) + sin * (c - b)) / 2.0
+    let scale = match mode {
+        .Rigid => 1.0,
+        .Normal => (1.0 + s) / 2.0,
+        .Distort => s,
+    }
+    [[scale * cos, -scale * sin], [scale * sin, scale * cos]]
+}
+
+/// Union-find root with path halving.
+pub fn root(mut parent: [u64], from: u64) -> u64 {
+    let v = from
+    while parent[v] != v {
+        parent[v] = parent[parent[v]]
+        v = parent[v]
+    }
+    v
+}
+
+pub fn corners(points: [[f64; 2]], t: [u32; 3]) -> [[f64; 2]; 3] {
+    [points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()]]
+}
+
+/// Snap the pins (refusing by name) into `positions`, which come at rest, and assemble the system
+/// over the free vertices; see the module doc.
+fn prepare(
+    mesh: doctored.puppet_mesh.Cells,
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    pins: [Pin],
+    mut positions: [[f64; 2]],
+    mut snapped: [PosePin],
+    mut free: [u64],
+    mut elements: [Element],
+    mut lower: [doctored.puppet_cholesky.Entry],
+    mut constant: [[f64; 2]],
+    mut rows: [doctored.puppet_cholesky.Row],
+    job: doctored.job.JobContext,
+) -> SystemSize
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.puppet_cholesky.OutOfRange, Refusal }
+{
+    let n = rest.len()
+    let pinned: Vec<Option<u64>> = Vec.filled(n, .None)
+    for i in 0..pins.len() {
+        let pin = pins[i]
+        let .Some(t) = mesh.locate(pin.from) else { fail .Outside(i) }
+        let v = doctored.puppet_mesh.snap(rest, triangles[t], pin.from)
+        if pinned[v] is .Some(j) { fail .Shared(j, i) }
+        pinned[v] = .Some(i)
+        positions[v] = if pin.from[0] == rest[v][0] && pin.from[1] == rest[v][1] {
+            pin.to
+        } else {
+            [
+                rest[v][0] + (pin.to[0] - pin.from[0]),
+                rest[v][1] + (pin.to[1] - pin.from[1]),
+            ]
+        }
+        snapped[i] = PosePin { vertex: v, from: rest[v], depth: pin.depth }
+    }
+    // Components: a vertex is free when it is unpinned and its component
+    // holds a pin; everything else stays where it was put.
+    let parent: Vec<u64> = Vec.with_capacity(n)
+    for v in 0..n { parent.push(v) }
+    for t in triangles {
+        let a = root(mut parent, t[0].to_u64())
+        for k in 1..3 {
+            let b = root(mut parent, t[k].to_u64())
+            parent[b] = a
+        }
+    }
+    let anchored: Vec<bool> = Vec.filled(n, false)
+    for i in 0..pins.len() {
+        let r = root(mut parent, snapped[i].vertex)
+        anchored[r] = true
+    }
+    let count: u64 = 0
+    for v in 0..n {
+        let r = root(mut parent, v)
+        free[v] = HELD
+        if pinned[v].is_none() && anchored[r] {
+            free[v] = count
+            count += 1
+        }
+    }
+    for t in 0..triangles.len() {
+        // Fixed rotations: the lowest pin index wins a shared triangle.
+        let lowest: Option<u64> = .None
+        for v in triangles[t] {
+            let .Some(i) = pinned[v.to_u64()] else { continue }
+            if pins[i].fixed == 0 { continue }
+            lowest = .Some(if lowest is .Some(j) { std.num.min(i, j) } else { i })
+        }
+        let turn: Option<f64> = if lowest is .Some(i) {
+            .Some(doctored.float.radians64(pins[i].rotate))
+        } else {
+            .None
+        }
+        elements[t] = element(corners(rest, triangles[t]), turn)
+    }
+    if count == 0 { return SystemSize { count, entries: 0, values: 0 } }
+    // Assemble K_ff and the constant fixed-vertex right-hand side.
+    let entries: u64 = 0
+    for t in 0..triangles.len() {
+        job.every(t)?
+        let tri = triangles[t]
+        let area = elements[t].area
+        let g = elements[t].gradients
+        for a in 0..3 {
+            let fa = free[tri[a].to_u64()]
+            if fa == HELD { continue }
+            for b in 0..3 {
+                let vb = tri[b].to_u64()
+                let k = area * (g[a][0] * g[b][0] + g[a][1] * g[b][1])
+                let fb = free[vb]
+                if fb == HELD {
+                    for c in 0..2 { constant[fa][c] -= k * positions[vb][c] }
+                } else if fb <= fa {
+                    lower[entries] = doctored.puppet_cholesky.Entry { row: fa, col: fb, value: k }
+                    entries += 1
+                }
+            }
+        }
+    }
+    let values = doctored.puppet_cholesky.order(lower[0..entries], mut rows[0..count])?
+    SystemSize { count, entries, values }
+}
+
+/// Factors the system and alternates the two steps until the vertices rest; how many global steps it took.
+fn solve(
+    triangles: [[u32; 3]],
+    mode: Mode,
+    free: [u64],
+    elements: [Element],
+    lower: [doctored.puppet_cholesky.Entry],
+    constant: [[f64; 2]],
+    rows: [doctored.puppet_cholesky.Row],
+    mut values: [f64],
+    mut positions: [[f64; 2]],
+    job: doctored.job.JobContext,
+) -> u64
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled, doctored.puppet_cholesky.NotDefinite, Diverged }
+{
+    doctored.puppet_cholesky.factor(rows, lower, mut values, job)?
+    let count = rows.len()
+    let targets: Vec<[[f64; 2]; 2]> = Vec.filled(triangles.len(), [[1.0, 0.0], [0.0, 1.0]])
+    let x: Vec<f64> = Vec.filled(count, 0.0)
+    let y: Vec<f64> = Vec.filled(count, 0.0)
+    for iteration in 0..=MAX_ITERATIONS {
+        job.check()?
+        if iteration > 0 {
+            for t in 0..triangles.len() {
+                job.every(t)?
+                let j = gradient(elements[t], corners(positions, triangles[t]))
+                let fixed: Option<f64> = if elements[t].fixed != 0 {
+                    .Some(elements[t].phi)
+                } else {
+                    .None
+                }
+                targets[t] = fit(j, mode, fixed)
+            }
+        }
+        for f in 0..count {
+            x[f] = constant[f][0]
+            y[f] = constant[f][1]
+        }
+        for t in 0..triangles.len() {
+            let area = elements[t].area
+            for a in 0..3 {
+                let fa = free[triangles[t][a].to_u64()]
+                if fa == HELD { continue }
+                let g = elements[t].gradients[a]
+                x[fa] += area * (g[0] * targets[t][0][0] + g[1] * targets[t][0][1])
+                y[fa] += area * (g[0] * targets[t][1][0] + g[1] * targets[t][1][1])
+            }
+        }
+        doctored.puppet_cholesky.solve_in_place(rows, values, mut x)
+        doctored.puppet_cholesky.solve_in_place(rows, values, mut y)
+        let largest: f64 = 0.0
+        for v in 0..free.len() {
+            let f = free[v]
+            if f == HELD { continue }
+            let next: [f64; 2] = [x[f], y[f]]
+            if !next[0].is_finite() || !next[1].is_finite() { fail Diverged {} }
+            largest = doctored.float.max64(largest, (next[0] - positions[v][0]).abs())
+            largest = doctored.float.max64(largest, (next[1] - positions[v][1]).abs())
+            positions[v] = next
+        }
+        if iteration > 0 && largest < TOLERANCE { return iteration + 1 }
+    }
+    MAX_ITERATIONS + 1
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/puppet_arap.rs`. A trap answers 0.
+
+/// `origin`, `spacing` and `cells` are the mesh's, for `locate`. `positions` comes at rest; `free` and
+/// `rows` hold a vertex each, `elements` a triangle each, `lower` six entries a triangle, and `constant`
+/// zeros, a vertex each. Answers 1; 2 when cancelled; 3 for the pin `blame[0]` outside the mesh; 4 for the
+/// pins `blame` on one vertex; 5 for an entry out of range.
+@export("drb_puppet_prepare")
+pub fn export_prepare(
+    origin: [f64],
+    spacing: f64,
+    cells: [[u32; 2]],
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    pins: [Pin],
+    mut positions: [[f64; 2]],
+    mut snapped: [PosePin],
+    mut free: [u64],
+    mut elements: [Element],
+    mut lower: [doctored.puppet_cholesky.Entry],
+    mut constant: [[f64; 2]],
+    mut rows: [doctored.puppet_cholesky.Row],
+    job: u64,
+    mut size: SystemSize,
+    mut blame: [u64],
+) -> i32 needs { doctored.job.Host } {
+    let mesh = doctored.puppet_mesh.Cells {
+        origin: doctored.lens_model.pair(origin),
+        spacing,
+        cells,
+    }
+    size = prepare(
+        mesh,
+        rest,
+        triangles,
+        pins,
+        mut positions,
+        mut snapped,
+        mut free,
+        mut elements,
+        mut lower,
+        mut constant,
+        mut rows,
+        doctored.job.JobContext { host: job },
+    ) catch {
+        doctored.job.Cancelled { .. } => return 2
+        doctored.puppet_cholesky.OutOfRange { .. } => return 5
+        Refusal.Outside(i) => {
+            blame[0] = i
+            return 3
+        }
+        Refusal.Shared(j, i) => {
+            blame[0] = j
+            blame[1] = i
+            return 4
+        }
+    }
+    1
+}
+
+/// `lower`, `constant` and `rows` as `prepare` left them, cut to its sizes; `values` zeros. Answers 1; 2
+/// when cancelled; 5 for a system that is not positive definite; 6 for a solve that left the finite numbers.
+@export("drb_puppet_solve")
+pub fn export_solve(
+    triangles: [[u32; 3]],
+    mode: u32,
+    free: [u64],
+    elements: [Element],
+    lower: [doctored.puppet_cholesky.Entry],
+    constant: [[f64; 2]],
+    rows: [doctored.puppet_cholesky.Row],
+    mut values: [f64],
+    mut positions: [[f64; 2]],
+    job: u64,
+    mut steps: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    steps = solve(
+        triangles,
+        Mode.from_code(mode),
+        free,
+        elements,
+        lower,
+        constant,
+        rows,
+        mut values,
+        mut positions,
+        doctored.job.JobContext { host: job },
+    ) catch {
+        doctored.job.Cancelled { .. } => return 2
+        doctored.puppet_cholesky.NotDefinite { .. } => return 5
+        Diverged { .. } => return 6
+    }
+    1
+}

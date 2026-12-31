@@ -1,42 +1,24 @@
-//! Puppet Warp's linear solver: a reverse Cuthill–McKee ordering and
-//! an envelope (skyline) Cholesky factor of the symmetric positive definite
-//! system the ARAP global step solves (`puppet_arap`). Free functions over
-//! plain triplets.
-//!
-//! WHY AN ENVELOPE. The system is the mesh's cotangent Laplacian with the
-//! pinned vertices eliminated: at most `puppet_mesh::MAX_MESH_VERTICES`
-//! unknowns, a handful of neighbours each. Reverse Cuthill–McKee numbers a
-//! grid-like mesh so every row's nonzeros sit within about a row of cells of
-//! the diagonal, and a Cholesky factor fills in only inside that envelope, so
-//! the factor costs about `n·b²` and each solve `n·b` for a bandwidth `b` of
-//! tens. The worst case is the dense triangle, which `SOLVER_BYTES` charges.
-//! The factor is computed once per pinned set and reused by every iteration's
-//! two solves (x and y share the matrix).
-//!
-//! RCM here starts each connected component at its lowest-degree vertex
-//! (ties to the lower index) and visits neighbours in ascending (degree,
-//! index), then reverses the whole order: deterministic, so a preview and a
-//! commit factor the same matrix identically.
-use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
+//! The Rust kernel `blood/puppet_cholesky.blood` replaced, kept as its oracle: the core's own code as it stood.
+
+use crate::job_oracle::{reserved_vec, JobContext};
 
 /// A lower-triangular Cholesky factor `L` with `P·A·Pᵀ = L·Lᵀ`, stored by
 /// rows from each row's first nonzero column to the diagonal.
-pub(crate) struct Envelope {
+pub struct Envelope {
     /// `perm[new] = old`.
-    perm: Vec<usize>,
+    pub perm: Vec<usize>,
     /// Each permuted row's first stored column.
-    first: Vec<usize>,
+    pub first: Vec<usize>,
     /// Each permuted row's offset into `values`.
-    start: Vec<usize>,
-    values: Vec<f64>,
+    pub start: Vec<usize>,
+    pub values: Vec<f64>,
 }
 
 const NOT_DEFINITE: &str = "the Puppet Warp mesh system is not positive definite";
 
 /// Factor the `n × n` symmetric matrix whose lower triangle (row ≥ column) is
 /// the sum of `lower`'s entries (repeats add).
-pub(crate) fn factor(
+pub fn factor(
     n: usize,
     lower: &[(usize, usize, f64)],
     job: JobContext<'_>,
@@ -147,7 +129,7 @@ fn reverse_cuthill_mckee(neighbours: &[Vec<usize>]) -> Vec<usize> {
 
 impl Envelope {
     /// Solve `A·x = b` in place.
-    pub(crate) fn solve_in_place(&self, b: &mut [f64]) {
+    pub fn solve_in_place(&self, b: &mut [f64]) {
         let n = self.perm.len();
         let mut y: Vec<f64> = self.perm.iter().map(|&old| b[old]).collect();
         let at = |row: usize, col: usize| self.start[row] + col - self.first[row];

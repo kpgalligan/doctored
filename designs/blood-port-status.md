@@ -70,9 +70,9 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 117 are ported (eight
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 126 are ported (nine
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
-`stack_moments`, `matting_laplacian` and `matting_samples`, are Blood alone).
+`stack_moments`, `matting_laplacian`, `matting_samples` and `puppet_cholesky`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -105,14 +105,14 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   them: every walk that reads a document through a closure (the two fits' samples and patches, the mesh's
   opaque pixels), a profile's and the mesh options' JSON, the memory plans, and the mesh mask's offset,
   which is `doc_select`'s. The three walks go with Phase 5. The resample through a projection is
-  `puppet_render`'s (3j), which now calls Blood for each pixel.
+  `puppet_render`'s (3j).
   Tested: `core/tests/blood_lens.rs`, `core/tests/blood_align.rs`, `make gate`, and the stack align,
   stack projection, stack reach, Merge Panorama, Auto-Blend panorama, Lens Correction, Puppet Warp and
   Perspective Warp drives on the Release app. The Lensfun and float RAW drives, and the real-photograph
   cases of the stack drives, did not run (their fixtures were absent), so only the Rust suite covers a
   Lensfun profile and the RAW lens map.
   Time against Rust, best of 7: a registration 1.1, the vignette fit 1.1, the distortion fit 1.15, a
-  6-megapixel mask's mesh 1.05. One crossing a pixel: a projected pixel 25 ns against 10, a vignette's stops
+  6-megapixel mask's mesh 1.05. One crossing a pixel: a vignette's stops
   17 against 5, `radial_map` 11 against 1.
 - 3e, sampling: `filter_kernels`' combine steps and range, `sampling`, `sampling_walk`, `sampling_linear`,
   `sampling_box`, `sampling_rank`, the Gaussians (`sampling_gaussian`, `sampling_gaussian_fast`,
@@ -253,9 +253,30 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   samples 1.2, Sky Replacement 1.2, Grow and the wand 1.5 to 1.85, a coverage on another grid 3.2 (3 ms). One crossing
   a pixel: a nearest byte 5 ns against under 1, a stored Lab code 5 against 1, the ICC pair 14 against 1, a Lab
   adjustment's form 19 against 1, a Lab vignette 27 against 13.
+- 3j, warp: `puppet_cholesky`, `puppet_arap`, `puppet_render`, `perspective_plane`, `perspective_mesh`,
+  `perspective_warp`, `perspective_crop`, `crop_background`, `trim_bounds`. With them, what they call: the homography
+  solve, its inverse and determinant (`doc_perspective`), `doc_transform`'s affine map and `style`'s mean scale of a quad.
+  Still Rust in them: requests, JSON, refusals and plans; the order of Perspective Warp's stages with their admission;
+  the finished mesh, pose, layout and map; the factor's values, allocated between a solve's two parts since that may
+  fail; and `window_fits`, which is two of the document's own limits.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  An inverse map is now a whole walk in Blood, one export for each kind (`render_pose`, `render_projection`), so a render
+  crosses for its samples alone.
+  For later batches: `doc_perspective.solve_rect_to_quad` and `doc_transform.Affine` are ready for the geometry planners,
+  `puppet_arap.root` is the union-find, `sampling::walk_into` runs a walk whose map Blood knows, and `source.inks`
+  reads a CMYK row.
+  Tested: `core/tests/blood_{puppet,perspective}.rs` in `suite_blood` (the factor, the solution and its steps, the maps, the
+  meshes and a render's sums in binary64), `make gate`, and on the Release
+  app the Puppet Warp, Perspective Warp, stack align, stack projection, stack reach, Merge Panorama, straighten, canvas
+  size, Crop fill, action, linear-light warp, Warp Text, persisted warp, masks and fills, reference point, 8E, 12E and 12F
+  geometry, retouch, Lens Correction, pixel-art, Indexed, Bitmap, Grayscale and Lab drives (the stack drives without their
+  photographs, Lab without its fixture checks). Duotone, CMYK geometry (before its crop and its warps) and 12F-1b each
+  fail at a check the all-Rust app fails too, so the parity tests and the Rust suite cover the CMYK forms.
+  Time against Rust, best of 5 on 1.5 megapixels: a render through a pose or a projection 1.1, the solve at 3,000
+  vertices 1.15, a preview 0.85, a pad 1.05, a map's buckets 1.4 (0.1 ms), Trim 3.8 (1.3 ms).
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: warps, fills, paths, style and the rest.
+- Next: fills, paths, style and the rest.
 
 ## Open, upstream
 

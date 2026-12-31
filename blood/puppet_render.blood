@@ -1,0 +1,473 @@
+// Puppet Warp's render, ported from `core/src/puppet_render.rs`, whose module doc has THE MAP and THE RESAMPLE:
+// the piecewise-affine inverse map of a solved pose, and the resample through it or through a layer's
+// projection. The Rust side holds a map's triangles and buckets; a render's samples are its caller's closures.
+namespace doctored.puppet_render
+
+/// The source point of a destination outside the mesh.
+const NOWHERE: [f64; 2] = [-1e9, -1e9]
+/// Closed containment slack, in barycentric units.
+const SLACK: f64 = 1e-9
+/// The bucket grid's entry budget; a pose whose triangles would overfill it
+/// takes coarser buckets.
+const MAX_BUCKET_ENTRIES: u64 = 1_000_000
+/// The largest side of an interactive preview, in pixels.
+const MAX_PREVIEW_SIDE: f64 = 4096.0
+
+/// Where a map triangle's points come from: the rest triangle's point at the
+/// same barycentric coordinates (piecewise affine, Puppet Warp's mesh), or a
+/// 3×3 row-major homography applied to the canvas point (a plane of
+/// Perspective Warp, whose straight-edged image this triangle is).
+pub enum TriangleSource {
+    Rest([[f64; 2]; 3])
+    Projective([f64; 9])
+}
+
+/// One deformed triangle of an inverse map: its corners on the canvas, where
+/// its points come from, and a caller's tag (`PoseMap.locate` answers it).
+@repr(C)
+pub struct MapTriangle {
+    corners: [[f64; 2]; 3]
+    /// `Projective`'s matrix, or `Rest`'s three corners and three zeros.
+    source: [f64; 9]
+    projective: u32
+    tag: u32
+}
+
+pub fn MapTriangle.new(corners: [[f64; 2]; 3], source: TriangleSource, tag: u32) -> MapTriangle {
+    match source {
+        .Rest(r) => MapTriangle {
+            corners,
+            source: [r[0][0], r[0][1], r[1][0], r[1][1], r[2][0], r[2][1], 0.0, 0.0, 0.0],
+            projective: 0,
+            tag,
+        },
+        .Projective(h) => MapTriangle { corners, source: h, projective: 1, tag },
+    }
+}
+
+/// An inverse map's bucket grid: the deformed triangles' outward-rounded box and its square cells.
+@repr(C) @derive(Copy)
+pub struct Buckets {
+    dest: doctored.puppet_mesh.Rect
+    origin: [f64; 2]
+    cell: f64
+    columns: u64
+    rows: u64
+}
+
+/// An inverse map: deformed triangles in ascending draw order and a bucket
+/// grid over them.
+struct PoseMap {
+    triangles: view [MapTriangle]
+    grid: Buckets
+    /// CSR: bucket `b`'s triangles are `entries[offsets[b]..offsets[b + 1]]`,
+    /// in ascending draw order.
+    offsets: view [u64]
+    entries: view [u32]
+}
+
+/// A pose's triangles in ascending draw order: each deformed triangle at its depth (see the module
+/// doc), sources at rest, tags the triangle indices.
+fn pose_triangles(
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    positions: [[f64; 2]],
+    pins: [doctored.puppet_arap.PosePin],
+    mut out: [MapTriangle],
+) {
+    let order: Vec<(i32, u32)> = Vec.with_capacity(triangles.len())
+    for i in 0..triangles.len() {
+        order.push((depth(rest, triangles[i], pins), i.to_u32()))
+    }
+    order.sort()
+    for at in 0..order.len() {
+        let t = order[at].1
+        let tri = triangles[t.to_u64()]
+        let source = TriangleSource.Rest(doctored.puppet_arap.corners(rest, tri))
+        out[at] = MapTriangle.new(doctored.puppet_arap.corners(positions, tri), source, t)
+    }
+}
+
+/// The depth of the pin nearest the rest centroid of `t`.
+fn depth(rest: [[f64; 2]], t: [u32; 3], pins: [doctored.puppet_arap.PosePin]) -> i32 {
+    let r = doctored.puppet_arap.corners(rest, t)
+    let c: [f64; 2] = [
+        (r[0][0] + r[1][0] + r[2][0]) / 3.0,
+        (r[0][1] + r[1][1] + r[2][1]) / 3.0,
+    ]
+    let best: Option<(f64, i32)> = .None
+    for p in pins {
+        let dx = p.from[0] - c[0]
+        let dy = p.from[1] - c[1]
+        let d = dx * dx + dy * dy
+        let nearer = if best is .Some(b) { d < b.0 } else { true }
+        if nearer { best = .Some((d, p.depth)) }
+    }
+    if best is .Some(b) { b.1 } else { 0 }
+}
+
+/// A triangle's box, `[x0, y0, x1, y1]`.
+fn box_of(p: [[f64; 2]; 3]) -> [f64; 4] {
+    [
+        doctored.float.min64(doctored.float.min64(p[0][0], p[1][0]), p[2][0]),
+        doctored.float.min64(doctored.float.min64(p[0][1], p[1][1]), p[2][1]),
+        doctored.float.max64(doctored.float.max64(p[0][0], p[1][0]), p[2][0]),
+        doctored.float.max64(doctored.float.max64(p[0][1], p[1][1]), p[2][1]),
+    ]
+}
+
+/// The first and last cell along an axis that `lo..hi` reaches.
+fn span(lo: f64, hi: f64, cell: f64, origin: f64) -> (u64, u64) {
+    (
+        doctored.float.max64(((lo - origin) / cell).floor(), 0.0).to_u64(),
+        doctored.float.max64(((hi - origin) / cell).floor(), 0.0).to_u64(),
+    )
+}
+
+/// How many cells two spans cover. It wraps as Rust's does, for a corner past every number.
+@overflow(wrap)
+fn covered(x: (u64, u64), y: (u64, u64)) -> u64 { (x.1 - x.0 + 1) * (y.1 - y.0 + 1) }
+
+/// The bucket grid of `triangles` at `first` px (at least 1, doubled
+/// until the entries fit the budget), and each triangle's box.
+fn buckets(triangles: [MapTriangle], first: f64, mut boxes: [[f64; 4]]) -> Buckets {
+    let corners: Vec<[f64; 2]> = Vec.with_capacity(3 * triangles.len())
+    for t in triangles {
+        for p in t.corners { corners.push(p) }
+    }
+    let dest = doctored.puppet_mesh.outward_bounds(corners)
+    let origin: [f64; 2] = [dest.x.to_f64(), dest.y.to_f64()]
+    for t in 0..triangles.len() { boxes[t] = box_of(triangles[t].corners) }
+    let cell = doctored.float.max64(first, 1.0)
+    loop {
+        let columns = (dest.w.to_f64() / cell).floor().to_u64() + 1
+        let rows = (dest.h.to_f64() / cell).floor().to_u64() + 1
+        let total = std.u64.saturating_mul(columns, rows)
+        for b in boxes {
+            let x = span(b[0], b[2], cell, origin[0])
+            let y = span(b[1], b[3], cell, origin[1])
+            total = std.u64.saturating_add(total, covered(x, y))
+        }
+        if total <= MAX_BUCKET_ENTRIES { return Buckets { dest, origin, cell, columns, rows } }
+        cell *= 2.0
+    }
+}
+
+fn within(s: (u64, u64), limit: u64) -> (u64, u64) {
+    (std.num.min(s.0, limit - 1), std.num.min(s.1, limit - 1))
+}
+
+/// The columns and the rows of `g` that the box `b` reaches.
+fn Buckets.reach(g: Buckets, b: [f64; 4]) -> ((u64, u64), (u64, u64)) {
+    (
+        within(span(b[0], b[2], g.cell, g.origin[0]), g.columns),
+        within(span(b[1], b[3], g.cell, g.origin[1]), g.rows),
+    )
+}
+
+/// Each bucket's first entry, and after the last the number of them; `offsets` comes as zeros, one
+/// more than there are buckets.
+fn Buckets.count(g: Buckets, boxes: [[f64; 4]], mut offsets: [u64]) {
+    for b in boxes {
+        let (x, y) = g.reach(b)
+        for row in y.0..=y.1 {
+            for column in x.0..=x.1 { offsets[row * g.columns + column + 1] += 1 }
+        }
+    }
+    for i in 1..offsets.len() { offsets[i] += offsets[i - 1] }
+}
+
+/// Writes each bucket's triangles.
+fn Buckets.fill(g: Buckets, boxes: [[f64; 4]], offsets: [u64], mut entries: [u32]) {
+    let fill = offsets.to_vec()
+    for t in 0..boxes.len() {
+        let (x, y) = g.reach(boxes[t])
+        for row in y.0..=y.1 {
+            for column in x.0..=x.1 {
+                let bucket = row * g.columns + column
+                entries[fill[bucket]] = t.to_u32()
+                fill[bucket] += 1
+            }
+        }
+    }
+}
+
+/// The rest point the canvas point `p` comes from, or `None` outside
+/// every deformed triangle.
+fn PoseMap.source_point(m: PoseMap, p: [f64; 2]) -> Option<[f64; 2]> {
+    let found = m.locate(p)?
+    .Some(found.1)
+}
+
+/// The topmost deformed triangle holding `p`: its tag and the source
+/// point, or `None` outside every triangle.
+fn PoseMap.locate(m: PoseMap, p: [f64; 2]) -> Option<(u32, [f64; 2])> {
+    let g = m.grid
+    let fx = ((p[0] - g.origin[0]) / g.cell).floor()
+    let fy = ((p[1] - g.origin[1]) / g.cell).floor()
+    if !(fx >= 0.0 && fy >= 0.0) { return .None }
+    if fx.to_u64() >= g.columns || fy.to_u64() >= g.rows { return .None }
+    let bucket = fy.to_u64() * g.columns + fx.to_u64()
+    let first = m.offsets[bucket]
+    let after = m.offsets[bucket + 1]
+    while after > first {
+        after -= 1
+        let t = m.entries[after].to_u64()
+        let x0 = m.triangles[t].corners[0]
+        let x1 = m.triangles[t].corners[1]
+        let x2 = m.triangles[t].corners[2]
+        let e1: [f64; 2] = [x1[0] - x0[0], x1[1] - x0[1]]
+        let e2: [f64; 2] = [x2[0] - x0[0], x2[1] - x0[1]]
+        let d = e1[0] * e2[1] - e2[0] * e1[1]
+        if d == 0.0 || !d.is_finite() { continue }
+        let q: [f64; 2] = [p[0] - x0[0], p[1] - x0[1]]
+        let l1 = (q[0] * e2[1] - e2[0] * q[1]) / d
+        let l2 = (e1[0] * q[1] - q[0] * e1[1]) / d
+        let l0 = 1.0 - l1 - l2
+        if l0 >= -SLACK && l1 >= -SLACK && l2 >= -SLACK {
+            let s = m.triangles[t].source
+            let source: [f64; 2] = if m.triangles[t].projective == 0 {
+                [
+                    l0 * s[0] + l1 * s[2] + l2 * s[4],
+                    l0 * s[1] + l1 * s[3] + l2 * s[5],
+                ]
+            } else {
+                let w = s[6] * p[0] + s[7] * p[1] + s[8]
+                [
+                    (s[0] * p[0] + s[1] * p[1] + s[2]) / w,
+                    (s[3] * p[0] + s[4] * p[1] + s[5]) / w,
+                ]
+            }
+            return .Some((m.triangles[t].tag, source))
+        }
+    }
+    .None
+}
+
+/// Resample the plane standing at `source` into `dest` (both canvas rects) through the inverse map
+/// `point`, with Catmull-Rom taps; `context` answers `sampling_walk.map`'s `gather` and `put`.
+fn render(
+    source: doctored.puppet_mesh.Rect,
+    dest: doctored.puppet_mesh.Rect,
+    planes: u64,
+    context: u64,
+    job: doctored.job.JobContext,
+    point: ([f64; 2]) -> Option<[f64; 2]>,
+)
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let sx = source.x.to_f64()
+    let sy = source.y.to_f64()
+    let dx = dest.x.to_f64()
+    let dy = dest.y.to_f64()
+    walk([source.w, source.h], [dest.w, dest.h], .Bicubic, planes, context, job) { at =>
+        if point([dx + at[0], dy + at[1]]) is .Some(q) {
+            [q[0] - sx, q[1] - sy]
+        } else {
+            NOWHERE
+        }
+    }?
+}
+
+/// `sampling_walk.map` over the host's samples, `place` the source position of a destination
+/// pixel's centre.
+fn walk(
+    source: [u32; 2],
+    destination: [u32; 2],
+    kernel: doctored.sampling.Kernel,
+    planes: u64,
+    context: u64,
+    job: doctored.job.JobContext,
+    place: ([f64; 2]) -> [f64; 2],
+)
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    doctored.sampling_walk.map(
+        source,
+        destination,
+        kernel,
+        planes,
+        job,
+        { x, y, mut out => {
+            for k in 0..out.len() {
+                out[k] = place([x.to_f64() + k.to_f64() + 0.5, y.to_f64() + 0.5])
+            }
+        } },
+        { taps, ends, weights, mut acc => doctored.source.answered(
+            doctored.source.Source.gather64(context, taps, ends, weights, mut acc),
+        )? },
+        { to, acc => doctored.source.answered(
+            doctored.source.Source.put64(context, to, acc),
+        )? },
+    )?
+}
+
+/// An interactive preview: destination pixels a canvas pixel, the picture's size, and proxy pixels a
+/// canvas pixel each way.
+@repr(C) @derive(Copy)
+pub struct Preview {
+    k: f64
+    scale: [f64; 2]
+    size: [u32; 2]
+}
+
+/// The preview of a `proxy`-sized picture of `source` over the box `dest`; none of the sizes is 0.
+fn Preview.over(
+    proxy: [u32; 2],
+    source: doctored.puppet_mesh.Rect,
+    dest: doctored.puppet_mesh.Rect,
+) -> Preview {
+    let sx = proxy[0].to_f64() / source.w.to_f64()
+    let sy = proxy[1].to_f64() / source.h.to_f64()
+    let side = std.num.max(dest.w, dest.h).to_f64()
+    let k = doctored.float.min64(doctored.float.min64(sx, sy), MAX_PREVIEW_SIDE / side)
+    let ow = std.num.max((dest.w.to_f64() * k).ceil().to_u32(), 1)
+    let oh = std.num.max((dest.h.to_f64() * k).ceil().to_u32(), 1)
+    Preview { k, scale: [sx, sy], size: [ow, oh] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/puppet_render.rs`. A map is its triangles, a slice of one grid, its offsets and its entries;
+// `context` is a `Walk<f64>` of `core/src/blood_host.rs`. Each answers 1, or 2 when cancelled or refused by
+// a callback; a trap answers 0.
+
+/// `out` holds as many triangles as the mesh.
+@export("drb_pose_triangles")
+pub fn export_pose_triangles(
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    positions: [[f64; 2]],
+    pins: [doctored.puppet_arap.PosePin],
+    mut out: [MapTriangle],
+) -> i32 {
+    pose_triangles(rest, triangles, positions, pins, mut out)
+    1
+}
+
+@export("drb_map_buckets")
+pub fn export_buckets(
+    triangles: [MapTriangle],
+    cell: f64,
+    mut boxes: [[f64; 4]],
+    mut grid: Buckets,
+) -> i32 {
+    grid = buckets(triangles, cell, mut boxes)
+    1
+}
+
+@export("drb_map_offsets")
+pub fn export_offsets(grid: [Buckets], boxes: [[f64; 4]], mut offsets: [u64]) -> i32 {
+    grid[0].count(boxes, mut offsets)
+    1
+}
+
+@export("drb_map_entries")
+pub fn export_entries(
+    grid: [Buckets],
+    boxes: [[f64; 4]],
+    offsets: [u64],
+    mut entries: [u32],
+) -> i32 {
+    grid[0].fill(boxes, offsets, mut entries)
+    1
+}
+
+/// `found` says whether `tag` and `out` were written.
+@export("drb_map_locate")
+pub fn export_locate(
+    triangles: [MapTriangle],
+    grid: [Buckets],
+    offsets: [u64],
+    entries: [u32],
+    p: [f64],
+    mut tag: u32,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    let map = PoseMap { triangles, grid: grid[0], offsets, entries }
+    let hit = map.locate(doctored.lens_model.pair(p))
+    found = hit.is_some()
+    if hit is .Some(h) {
+        tag = h.0
+        out[0] = h.1[0]
+        out[1] = h.1[1]
+    }
+    1
+}
+
+/// `rects` are the source's and the destination's.
+@export("drb_render_pose")
+pub fn export_render_pose(
+    triangles: [MapTriangle],
+    grid: [Buckets],
+    offsets: [u64],
+    entries: [u32],
+    rects: [doctored.puppet_mesh.Rect],
+    planes: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let map = PoseMap { triangles, grid: grid[0], offsets, entries }
+    let control = doctored.job.JobContext { host: job }
+    render(rects[0], rects[1], planes, context, control) { p => map.source_point(p) } catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}
+
+/// `drb_render_pose` through a layer's projection.
+@export("drb_render_projection")
+pub fn export_render_projection(
+    projection: [doctored.align_projection.LayerProjection],
+    rects: [doctored.puppet_mesh.Rect],
+    planes: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let control = doctored.job.JobContext { host: job }
+    render(rects[0], rects[1], planes, context, control) { p => projection[0].inverse(p) } catch {
+        doctored.job.Cancelled { .. } => return 2
+    }
+    1
+}
+
+@export("drb_preview_over")
+pub fn export_preview_over(
+    proxy: [u32],
+    rects: [doctored.puppet_mesh.Rect],
+    mut out: Preview,
+) -> i32 {
+    out = Preview.over([proxy[0], proxy[1]], rects[0], rects[1])
+    1
+}
+
+/// The preview's resample, with bilinear taps in the proxy.
+@export("drb_render_preview")
+pub fn export_render_preview(
+    triangles: [MapTriangle],
+    grid: [Buckets],
+    offsets: [u64],
+    entries: [u32],
+    preview: [Preview],
+    proxy: [u32],
+    source: [doctored.puppet_mesh.Rect],
+    context: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let map = PoseMap { triangles, grid: grid[0], offsets, entries }
+    let to = preview[0]
+    let left = source[0].x.to_f64()
+    let top = source[0].y.to_f64()
+    let ox = map.grid.dest.x.to_f64()
+    let oy = map.grid.dest.y.to_f64()
+    let from: [u32; 2] = [proxy[0], proxy[1]]
+    walk(from, to.size, .Bilinear, 4, context, doctored.job.NONE) { at =>
+        if map.source_point([ox + at[0] / to.k, oy + at[1] / to.k]) is .Some(q) {
+            [(q[0] - left) * to.scale[0], (q[1] - top) * to.scale[1]]
+        } else {
+            NOWHERE
+        }
+    } catch { doctored.job.Cancelled { .. } => return 2 }
+    1
+}

@@ -1,0 +1,286 @@
+// Perspective Warp's extension and map, ported from `core/src/perspective_warp.rs`, whose module doc has THE
+// EXTENSION and THE MAP: how the rest of the layer follows the planes. The order of the stages, with their
+// admission, is there.
+namespace doctored.perspective_warp
+
+/// The grid tag of a map triangle.
+const EXTENSION: u32 = std.u32.MAX
+
+/// Is `p` inside (closed) the convex quad `c`?
+fn quad_contains(c: [[f64; 2]; 4], p: [f64; 2]) -> bool {
+    let sign: f64 = 0.0
+    for k in 0..4 {
+        let a = c[k]
+        let b = c[(k + 1) % 4]
+        let z = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        if z == 0.0 { continue }
+        if sign == 0.0 {
+            sign = z.signum()
+        } else if z.signum() != sign {
+            return false
+        }
+    }
+    true
+}
+
+/// Do the convex polygons `a` and `b` meet (touching counts)? Separating
+/// axes over both polygons' edge normals.
+fn meets(a: [[f64; 2]], b: [[f64; 2]]) -> bool { !parted(a, a, b) && !parted(b, a, b) }
+
+/// Whether an edge normal of `poly` separates `a` and `b`.
+fn parted(poly: [[f64; 2]], a: [[f64; 2]], b: [[f64; 2]]) -> bool {
+    for k in 0..poly.len() {
+        let p = poly[k]
+        let q = poly[(k + 1) % poly.len()]
+        let normal: [f64; 2] = [q[1] - p[1], p[0] - q[0]]
+        let (alo, ahi) = range(a, normal)
+        let (blo, bhi) = range(b, normal)
+        if doctored.float.max64(alo, blo) > doctored.float.min64(ahi, bhi) { return true }
+    }
+    false
+}
+
+/// Where `s` lies along `normal`.
+fn range(s: [[f64; 2]], normal: [f64; 2]) -> (f64, f64) {
+    let lo = std.f64.INFINITY
+    let hi = std.f64.NEG_INFINITY
+    for v in s {
+        let d = v[0] * normal[0] + v[1] * normal[1]
+        lo = doctored.float.min64(lo, d)
+        hi = doctored.float.max64(hi, d)
+    }
+    (lo, hi)
+}
+
+/// The box of `points`, `[x0, y0, x1, y1]`.
+fn box_of(points: [[f64; 2]]) -> [f64; 4] {
+    let b: [f64; 4] = [
+        std.f64.INFINITY,
+        std.f64.INFINITY,
+        std.f64.NEG_INFINITY,
+        std.f64.NEG_INFINITY,
+    ]
+    for p in points {
+        b[0] = doctored.float.min64(b[0], p[0])
+        b[1] = doctored.float.min64(b[1], p[1])
+        b[2] = doctored.float.max64(b[2], p[0])
+        b[3] = doctored.float.max64(b[3], p[1])
+    }
+    b
+}
+
+fn in_box(b: [f64; 4], p: [f64; 2]) -> bool {
+    p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]
+}
+
+/// The extension's pins and, per grid vertex, the projective quad whose
+/// homography pinned it (`std.u64.MAX` for none); see the module doc. Both hold a vertex each; how many
+/// pins there are.
+fn extension_pins(
+    layout: doctored.perspective_plane.Layout,
+    plane: doctored.perspective_mesh.PlaneMesh,
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    mut pins: [doctored.puppet_arap.Pin],
+    mut by_plane: [u64],
+    job: doctored.job.JobContext,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let quads: Vec<[[f64; 2]; 4]> = []
+    let boxes: Vec<[f64; 4]> = []
+    for q in 0..layout.quads.len {
+        let c = layout.rest(q)
+        boxes.push(box_of(c))
+        quads.push(c)
+    }
+    let inside: Vec<Option<u64>> = Vec.filled(rest.len(), .None)
+    for q in 0..quads.len() {
+        job.check()?
+        for v in 0..rest.len() {
+            if in_box(boxes[q], rest[v]) && quad_contains(quads[q], rest[v]) { inside[v] = .Some(q) }
+        }
+    }
+    let ring: Vec<Option<u64>> = Vec.filled(rest.len(), .None)
+    for t in 0..triangles.len() {
+        job.every(t)?
+        let corners = doctored.puppet_arap.corners(rest, triangles[t])
+        let tbox = box_of(corners)
+        for q in 0..quads.len() {
+            let b = boxes[q]
+            let overlap = tbox[0] <= b[2] && b[0] <= tbox[2] && tbox[1] <= b[3] && b[1] <= tbox[3]
+            if overlap && meets(corners, quads[q]) {
+                for v in triangles[t] {
+                    let r = ring[v.to_u64()] ?? q
+                    ring[v.to_u64()] = .Some(std.num.max(r, q))
+                }
+            }
+        }
+    }
+    let count: u64 = 0
+    for v in 0..rest.len() {
+        let p = rest[v]
+        by_plane[v] = std.u64.MAX
+        let target: [f64; 2] = [0.0, 0.0]
+        if inside[v] is .Some(q) {
+            if plane.projective(q) { by_plane[v] = q }
+            target = plane.forward_at(layout, q, p)
+                ?? doctored.perspective_plane.apply(layout.forward[q], p)
+        } else if ring[v] is .Some(q) {
+            let h = layout.forward[q]
+            let least = std.f64.INFINITY
+            for c in quads[q] {
+                least = doctored.float.min64(least, doctored.perspective_plane.w_at(h, c))
+            }
+            if doctored.perspective_plane.w_at(h, p) >= 0.5 * least {
+                if plane.projective(q) { by_plane[v] = q }
+                target = doctored.perspective_plane.apply(h, p)
+            } else {
+                let nearest: u64 = 0
+                let best = std.f64.INFINITY
+                for k in 0..4 {
+                    let dx = quads[q][k][0] - p[0]
+                    let dy = quads[q][k][1] - p[1]
+                    let d = dx * dx + dy * dy
+                    if d < best {
+                        best = d
+                        nearest = k
+                    }
+                }
+                let from = quads[q][nearest]
+                let to = layout.warped(q)[nearest]
+                target = [p[0] + (to[0] - from[0]), p[1] + (to[1] - from[1])]
+            }
+        } else {
+            continue
+        }
+        pins[count] = doctored.puppet_arap.Pin {
+            from: p,
+            to: target,
+            depth: 0,
+            fixed: 0,
+            rotate: 0.0,
+        }
+        count += 1
+    }
+    count
+}
+
+/// The inverse map's triangles, the grid's and then the plane mesh's; see the module doc. `by_plane` is
+/// `extension_pins`'.
+fn map_triangles(
+    layout: doctored.perspective_plane.Layout,
+    plane: doctored.perspective_mesh.PlaneMesh,
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    positions: [[f64; 2]],
+    by_plane: [u64],
+    mut out: [doctored.puppet_render.MapTriangle],
+) {
+    for t in 0..triangles.len() {
+        let tri = triangles[t]
+        let q = by_plane[tri[0].to_u64()]
+        let projective = q != std.u64.MAX
+            && by_plane[tri[1].to_u64()] == q
+            && by_plane[tri[2].to_u64()] == q
+        let source = if projective {
+            doctored.puppet_render.TriangleSource.Projective(layout.inverse[q])
+        } else {
+            doctored.puppet_render.TriangleSource.Rest(doctored.puppet_arap.corners(rest, tri))
+        }
+        out[t] = doctored.puppet_render.MapTriangle.new(
+            doctored.puppet_arap.corners(positions, tri),
+            source,
+            EXTENSION,
+        )
+    }
+    for t in 0..plane.triangles.len {
+        out[triangles.len() + t] = plane.map_triangle(layout, t)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/perspective_warp.rs`. A layout is its vertices, quads, shared edges and maps, a plane mesh its
+// vertices, triangles, subdivisions and ranges, the grid its vertices and triangles. A trap answers 0.
+
+/// Answers 1, or 2 when cancelled.
+@export("drb_extension_pins")
+pub fn export_pins(
+    vertices: [[[f64; 2]; 2]],
+    quads: [[u32; 4]],
+    shared_edges: [[u32; 2]],
+    forward: [[f64; 9]],
+    inverse: [[f64; 9]],
+    plane_rest: [[f64; 2]],
+    plane_warped: [[f64; 2]],
+    plane_triangles: [doctored.perspective_mesh.PlaneTriangle],
+    subdivisions: [u32],
+    ranges: [[u64; 2]],
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    mut pins: [doctored.puppet_arap.Pin],
+    mut by_plane: [u64],
+    job: u64,
+    mut count: u64,
+) -> i32 needs { doctored.job.Host } {
+    let layout = doctored.perspective_plane.Layout {
+        vertices,
+        quads,
+        shared_edges,
+        forward,
+        inverse,
+    }
+    let plane = doctored.perspective_mesh.PlaneMesh {
+        rest: plane_rest,
+        warped: plane_warped,
+        triangles: plane_triangles,
+        subdivisions,
+        ranges,
+    }
+    let control = doctored.job.JobContext { host: job }
+    count = extension_pins(
+        layout,
+        plane,
+        rest,
+        triangles,
+        mut pins,
+        mut by_plane,
+        control,
+    ) catch { doctored.job.Cancelled { .. } => return 2 }
+    1
+}
+
+/// `out` holds the grid's triangles and the plane mesh's.
+@export("drb_extension_map")
+pub fn export_map(
+    vertices: [[[f64; 2]; 2]],
+    quads: [[u32; 4]],
+    shared_edges: [[u32; 2]],
+    forward: [[f64; 9]],
+    inverse: [[f64; 9]],
+    plane_rest: [[f64; 2]],
+    plane_warped: [[f64; 2]],
+    plane_triangles: [doctored.perspective_mesh.PlaneTriangle],
+    subdivisions: [u32],
+    ranges: [[u64; 2]],
+    rest: [[f64; 2]],
+    triangles: [[u32; 3]],
+    positions: [[f64; 2]],
+    by_plane: [u64],
+    mut out: [doctored.puppet_render.MapTriangle],
+) -> i32 {
+    let layout = doctored.perspective_plane.Layout {
+        vertices,
+        quads,
+        shared_edges,
+        forward,
+        inverse,
+    }
+    let plane = doctored.perspective_mesh.PlaneMesh {
+        rest: plane_rest,
+        warped: plane_warped,
+        triangles: plane_triangles,
+        subdivisions,
+        ranges,
+    }
+    map_triangles(layout, plane, rest, triangles, positions, by_plane, mut out)
+    1
+}

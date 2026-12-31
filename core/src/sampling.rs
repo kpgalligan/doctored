@@ -29,7 +29,9 @@ use image::{GenericImageView, Rgba, RgbaImage};
 
 #[path = "sampling_walk.rs"]
 mod walk;
-pub(crate) use walk::{map_into, resample_into, resample_rows_into, resize_into, warp_into};
+pub(crate) use walk::{
+    map_into, resample_into, resample_rows_into, resize_into, walk_into, warp_into,
+};
 
 /// Storage specialization only: all weighted sampling keeps the same f32
 /// arithmetic. Byte callers keep their historical 0..255 accumulator units.

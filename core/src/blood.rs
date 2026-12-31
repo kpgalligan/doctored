@@ -48,7 +48,11 @@ use crate::merge_hdr::{Counts, FrameSample, Ghost};
 use crate::ops_spatial;
 use crate::panorama_seam::{Bounds, Grid as SeamGrid};
 use crate::pattern_tile::Placed;
+use crate::perspective_mesh::PlaneTriangle;
+use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
+use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
+use crate::puppet_render::{Buckets, MapTriangle, Preview};
 use crate::raw_local_range::{ColorRecord, LuminanceRecord};
 use crate::raw_local_tone::{self, LocalTone};
 use crate::sampled_matting::MattingParams;
@@ -690,6 +694,118 @@ exports! {
         slice projection: LayerProjection, slice p: f64, edit out: f64, out found: bool);
     fn projection_forward = drb_projection_forward(
         slice projection: LayerProjection, slice q: f64, edit out: f64, out found: bool);
+
+    // `blood/doc_transform.blood` and `blood/doc_perspective.blood`. A matrix is its elements in order.
+    fn affine_determinant = drb_affine_determinant(slice m: f64, out out: f64);
+    fn affine_apply = drb_affine_apply(slice m: f64, val x: f64, val y: f64, edit out: f64);
+    fn affine_inverse = drb_affine_inverse(slice m: f64, edit out: f64, out found: bool);
+    fn homography_solve = drb_homography_solve(
+        slice rect: f64, slice quad: f64, edit out: f64, out found: bool);
+    fn homography_determinant = drb_homography_determinant(slice m: f64, out out: f64);
+    fn homography_inverse = drb_homography_inverse(slice m: f64, edit out: f64, out found: bool);
+    fn quad_mean_scale = drb_quad_mean_scale(slice quad: f64, val lw: u32, val lh: u32, out out: f64);
+
+    // `blood/puppet_cholesky.blood`, for the tests, and `blood/puppet_arap.blood`. A status past 2 is a
+    // refusal (`puppet_arap::solve_counted`).
+    fn cholesky_order = drb_cholesky_order(slice lower: Entry, edit rows: Row, out total: usize);
+    fn cholesky_factor = drb_cholesky_factor(
+        slice rows: Row, slice lower: Entry, edit values: f64, val job: u64);
+    fn cholesky_solve = drb_cholesky_solve(slice rows: Row, slice values: f64, edit b: f64);
+    fn puppet_prepare = drb_puppet_prepare(
+        slice origin: f64, val spacing: f64, slice cells: [u32; 2], slice rest: [f64; 2],
+        slice triangles: [u32; 3], slice pins: Pin, edit positions: [f64; 2],
+        edit snapped: PosePin, edit free: u64, edit elements: Element, edit lower: Entry,
+        edit constant: [f64; 2], edit rows: Row, val job: u64, out size: SystemSize,
+        edit blame: u64);
+    fn puppet_solve = drb_puppet_solve(
+        slice triangles: [u32; 3], val mode: u32, slice free: u64, slice elements: Element,
+        slice lower: Entry, slice constant: [f64; 2], slice rows: Row, edit values: f64,
+        edit positions: [f64; 2], val job: u64, out steps: u64);
+
+    // `blood/puppet_render.blood`. A map is its triangles, a slice of one grid, its offsets and its entries;
+    // `rects` are the source's and the destination's; a `context` is a `blood_host::Walk<f64>`.
+    fn pose_triangles = drb_pose_triangles(
+        slice rest: [f64; 2], slice triangles: [u32; 3], slice positions: [f64; 2],
+        slice pins: PosePin, edit out: MapTriangle);
+    fn map_buckets = drb_map_buckets(
+        slice triangles: MapTriangle, val cell: f64, edit boxes: [f64; 4], out grid: Buckets);
+    fn map_offsets = drb_map_offsets(
+        slice grid: Buckets, slice boxes: [f64; 4], edit offsets: usize);
+    fn map_entries = drb_map_entries(
+        slice grid: Buckets, slice boxes: [f64; 4], slice offsets: usize, edit entries: u32);
+    fn map_locate = drb_map_locate(
+        slice triangles: MapTriangle, slice grid: Buckets, slice offsets: usize,
+        slice entries: u32, slice p: f64, out tag: u32, edit out: f64, out found: bool);
+    fn render_pose = drb_render_pose(
+        slice triangles: MapTriangle, slice grid: Buckets, slice offsets: usize,
+        slice entries: u32, slice rects: Place, val planes: usize, val context: u64, val job: u64);
+    fn render_projection = drb_render_projection(
+        slice projection: LayerProjection, slice rects: Place, val planes: usize,
+        val context: u64, val job: u64);
+    fn preview_over = drb_preview_over(slice proxy: u32, slice rects: Place, out out: Preview);
+    fn render_preview = drb_render_preview(
+        slice triangles: MapTriangle, slice grid: Buckets, slice offsets: usize,
+        slice entries: u32, slice preview: Preview, slice proxy: u32, slice source: Place,
+        val context: u64);
+
+    // `blood/perspective_plane.blood`, `blood/perspective_mesh.blood` and `blood/perspective_warp.blood`. A layout is its
+    // vertices, quads, shared edges and maps; a status past 2 is a refusal, with the quads to blame.
+    fn plane_resolve = drb_plane_resolve(
+        slice request: PlaneQuad, slice wanted: Straighten, slice anchor: f64,
+        edit vertices: [[f64; 2]; 2], edit quads: [u32; 4], edit shared_edges: [u32; 2],
+        edit straighten: Straighten, edit forward: [f64; 9], edit inverse: [f64; 9],
+        out size: LayoutSize, edit blame: usize);
+    fn plane_subdivisions = drb_plane_subdivisions(
+        slice vertices: [[f64; 2]; 2], slice quads: [u32; 4], slice shared_edges: [u32; 2],
+        slice forward: [f64; 9], edit out: u32);
+    fn plane_build = drb_plane_build(
+        slice vertices: [[f64; 2]; 2], slice quads: [u32; 4], slice shared_edges: [u32; 2],
+        slice forward: [f64; 9], slice subdivisions: u32, edit rest: [f64; 2],
+        edit warped: [f64; 2], edit triangles: PlaneTriangle, edit ranges: [usize; 2],
+        out count: usize, out blame: usize);
+    fn extension_pins = drb_extension_pins(
+        slice vertices: [[f64; 2]; 2], slice quads: [u32; 4], slice shared_edges: [u32; 2],
+        slice forward: [f64; 9], slice inverse: [f64; 9], slice plane_rest: [f64; 2],
+        slice plane_warped: [f64; 2], slice plane_triangles: PlaneTriangle,
+        slice subdivisions: u32, slice ranges: [usize; 2], slice rest: [f64; 2],
+        slice triangles: [u32; 3], edit pins: Pin, edit by_plane: u64, val job: u64,
+        out count: usize);
+    fn extension_map = drb_extension_map(
+        slice vertices: [[f64; 2]; 2], slice quads: [u32; 4], slice shared_edges: [u32; 2],
+        slice forward: [f64; 9], slice inverse: [f64; 9], slice plane_rest: [f64; 2],
+        slice plane_warped: [f64; 2], slice plane_triangles: PlaneTriangle,
+        slice subdivisions: u32, slice ranges: [usize; 2], slice rest: [f64; 2],
+        slice triangles: [u32; 3], slice positions: [f64; 2], slice by_plane: u64,
+        edit out: MapTriangle);
+
+    // `blood/perspective_crop.blood`, `blood/crop_background.blood` and `blood/trim_bounds.blood`. A `context` is a
+    // `blood_host::Inks`.
+    fn crop_source_map = drb_crop_source_map(
+        slice quad: f64, val width: u32, val height: u32, val most: u64, edit out: f64);
+    fn crop_destination_point = drb_crop_destination_point(
+        slice g: f64, val x: f64, val y: f64, edit out: f64);
+    fn crop_style_factor = drb_crop_style_factor(
+        slice quad: f64, val width: u32, val height: u32, out out: f64);
+    fn pad_rect = drb_pad_rect(
+        slice extent: Place, slice matrix: f64, slice window: Place, val most: u64,
+        out out: Place, out found: bool);
+    fn pad_fits = drb_pad_fits(val len: usize, slice rects: Place, out out: bool);
+    fn pad_u8 = drb_pad_u8(slice src: [u8; 4], slice rects: Place, edit out: [u8; 4]);
+    fn pad_u16 = drb_pad_u16(slice src: [u16; 4], slice rects: Place, edit out: [u16; 4]);
+    fn pad_f32 = drb_pad_f32(slice src: [f32; 4], slice rects: Place, edit out: [f32; 4]);
+    fn pad_cmyk = drb_pad_cmyk(slice src: [u16; 5], slice rects: Place, edit out: [u16; 5]);
+    fn trim_u8 = drb_trim_u8(
+        slice pixels: [u8; 4], slice size: u32, val basis: u32, val edges: u32, edit out: u32,
+        out found: bool);
+    fn trim_u16 = drb_trim_u16(
+        slice pixels: [u16; 4], slice size: u32, val basis: u32, val edges: u32, edit out: u32,
+        out found: bool);
+    fn trim_f32 = drb_trim_f32(
+        slice pixels: [f32; 4], slice size: u32, val basis: u32, val edges: u32, edit out: u32,
+        out found: bool);
+    fn trim_cmyk = drb_trim_cmyk(
+        val context: u64, slice size: u32, val basis: u32, val edges: u32, edit out: u32,
+        out found: bool);
 
     // `blood/feature_points.blood` and `blood/feature_register.blood`.
     fn feature_detect = drb_feature_detect(
@@ -1497,6 +1613,10 @@ pub mod probe_select;
 #[doc(hidden)]
 #[path = "blood_probe_sky.rs"]
 pub mod probe_sky;
+
+#[doc(hidden)]
+#[path = "blood_probe_warp.rs"]
+pub mod probe_warp;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.

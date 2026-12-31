@@ -1,0 +1,170 @@
+// The perspective transform's one homography solve, ported from `core/src/doc_perspective.rs`, whose module doc
+// says why its currency is a quad; and `style.rs`' mean scale of a quad. A homography is a row-major 3×3
+// matrix in canvas space: row 0 is the x numerator, row 1 the y numerator, row 2 the denominator.
+namespace doctored.doc_perspective
+
+/// Smallest homogeneous w the forward map may give a source corner, with the
+/// solve normalized so w = 1 at the rect's top-left. The four corner w's are
+/// `1`, `1 + g`, `1 + h` and `1 + g + h` in the unit-square frame; one at or
+/// below zero means the quad is concave or self-intersecting — the map folds
+/// through the horizon inside the layer — which is refused rather than
+/// rendered as a fold. The threshold is scale-invariant because the
+/// normalization pins w's unit, and 1e-6 (rather than 0) keeps a corner from
+/// sitting so close to the horizon that its pixels stretch without bound.
+const MIN_CORNER_W: f64 = 1e-6
+
+/// The inverse of `m`, up to scale (its adjugate, which skips the division by the determinant and
+/// the precision it would cost), oriented to the visible side of the projective horizon.
+pub fn visible_inverse(m: [f64; 9]) -> Option<[f64; 9]> {
+    let inverse = doctored.align_vignette.adjugate(m)
+    if !doctored.align_vignette.finite(inverse) { return .None }
+    if determinant(m) < 0.0 {
+        for k in 0..9 { inverse[k] = -inverse[k] }
+    }
+    .Some(inverse)
+}
+
+pub fn determinant(m: [f64; 9]) -> f64 {
+    m[0] * (m[4] * m[8] - m[5] * m[7])
+        - m[1] * (m[3] * m[8] - m[5] * m[6])
+        + m[2] * (m[3] * m[7] - m[4] * m[6])
+}
+
+/// Solves the homography mapping the axis-aligned rect `(x0, y0, w, h)` onto
+/// `quad` (TL, TR, BR, BL canvas points), normalized so the rect's top-left
+/// has homogeneous w = 1.
+///
+/// The classic 4-point closed form (Heckbert) maps the UNIT square to the
+/// quad; the rect is first taken to the unit square by an exact affine, and
+/// the two compose. `None` when the quad's corner w's fall below
+/// `MIN_CORNER_W` (concave or self-intersecting), when the quad collapses
+/// (determinant below `MIN_DETERMINANT` in the unit-square frame, where
+/// with w pinned to 1 the determinant is area-LIKE — exactly the area when
+/// `g = h = 0` — so the floor refuses quads whose area is under a
+/// billionth of a square pixel, a few hundred-thousandths of a pixel
+/// across), or when any intermediate is not finite.
+pub fn solve_rect_to_quad(rect: [f64; 4], quad: [f64; 8]) -> Option<[f64; 9]> {
+    let rx = rect[0]
+    let ry = rect[1]
+    let rw = rect[2]
+    let rh = rect[3]
+    if rw <= 0.0 { return .None }
+    if rh <= 0.0 { return .None }
+    let x0 = quad[0]
+    let y0 = quad[1]
+    let x1 = quad[2]
+    let y1 = quad[3]
+    let x2 = quad[4]
+    let y2 = quad[5]
+    let x3 = quad[6]
+    let y3 = quad[7]
+    // Second differences: zero exactly when the quad is a parallelogram.
+    let dx3 = x0 - x1 + x2 - x3
+    let dy3 = y0 - y1 + y2 - y3
+
+    // Unit square -> quad, corners (0,0)->TL, (1,0)->TR, (1,1)->BR,
+    // (0,1)->BL, in the form [a b c; d e f; g h 1].
+    let g = 0.0
+    let h = 0.0
+    let exact = doctored.doc_transform.EXACT_EPSILON
+    if !(dx3.abs() <= exact && dy3.abs() <= exact) {
+        let dx1 = x1 - x2
+        let dy1 = y1 - y2
+        let dx2 = x3 - x2
+        let dy2 = y3 - y2
+        let den = dx1 * dy2 - dx2 * dy1
+        if den.abs() < doctored.doc_transform.MIN_DETERMINANT { return .None }
+        g = (dx3 * dy2 - dx2 * dy3) / den
+        h = (dx1 * dy3 - dx3 * dy1) / den
+    }
+    // Corner w's in the normalized frame; at or below zero the quad is
+    // concave/self-intersecting and the map folds inside the rect.
+    let ws: [f64; 4] = [1.0, 1.0 + g, 1.0 + h, 1.0 + g + h]
+    for w in ws {
+        if w.is_nan() || w < MIN_CORNER_W { return .None }
+    }
+    let m: [f64; 9] = [
+        x1 - x0 + g * x1,
+        x3 - x0 + h * x3,
+        x0,
+        y1 - y0 + g * y1,
+        y3 - y0 + h * y3,
+        y0,
+        g,
+        h,
+        1.0,
+    ]
+    if !doctored.align_vignette.finite(m) { return .None }
+    if determinant(m).abs() < doctored.doc_transform.MIN_DETERMINANT { return .None }
+    // Compose with rect -> unit square: (x, y) -> ((x-rx)/rw, (y-ry)/rh).
+    // Multiplying columns directly keeps it exact where the inputs are.
+    let full: [f64; 9] = [
+        m[0] / rw,
+        m[1] / rh,
+        m[2] - m[0] * rx / rw - m[1] * ry / rh,
+        m[3] / rw,
+        m[4] / rh,
+        m[5] - m[3] * rx / rw - m[4] * ry / rh,
+        m[6] / rw,
+        m[7] / rh,
+        m[8] - m[6] * rx / rw - m[7] * ry / rh,
+    ]
+    if doctored.align_vignette.finite(full) { .Some(full) } else { .None }
+}
+
+/// The mean scale a perspective warp applies to a `lw` x `lh` layer whose
+/// corners land on `quad` (x, y pairs in corner order): the square root of
+/// the area ratio, with the quad's area from the shoelace formula. The area
+/// — never the bounding box — is what stays 1 for a pure rotation, and it
+/// equals `sqrt(|det|)` when the quad is a parallelogram, so the affine and
+/// perspective commit paths agree.
+pub fn quad_mean_scale(quad: [f64; 8], lw: u32, lh: u32) -> f64 {
+    let twice_area: f64 = 0.0
+    for i in 0..4 {
+        let j = (i + 1) % 4
+        twice_area += quad[2 * i] * quad[2 * j + 1] - quad[2 * j] * quad[2 * i + 1]
+    }
+    let source = lw.to_f64() * lh.to_f64()
+    if source <= 0.0 { return 1.0 }
+    (twice_area.abs() / 2.0 / source).sqrt()
+}
+
+/// The eight coordinates `v`.
+pub fn eight(v: [f64]) -> [f64; 8] { [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]] }
+
+/// Writes a matrix when there is one; answers whether there was.
+pub fn put(m: Option<[f64; 9]>, mut out: [f64]) -> bool {
+    if m is .Some(v) {
+        for k in 0..9 { out[k] = v[k] }
+    }
+    m.is_some()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/doc_perspective.rs` and `core/src/style.rs`. Each answers 1; a trap answers 0. `found`
+// says whether `out` was written.
+
+@export("drb_homography_solve")
+pub fn export_solve(rect: [f64], quad: [f64], mut out: [f64], mut found: bool) -> i32 {
+    let solved = solve_rect_to_quad([rect[0], rect[1], rect[2], rect[3]], eight(quad))
+    found = put(solved, mut out)
+    1
+}
+
+@export("drb_homography_determinant")
+pub fn export_determinant(m: [f64], mut out: f64) -> i32 {
+    out = determinant(doctored.align_distortion.nine(m))
+    1
+}
+
+@export("drb_homography_inverse")
+pub fn export_inverse(m: [f64], mut out: [f64], mut found: bool) -> i32 {
+    found = put(visible_inverse(doctored.align_distortion.nine(m)), mut out)
+    1
+}
+
+@export("drb_quad_mean_scale")
+pub fn export_mean_scale(quad: [f64], lw: u32, lh: u32, mut out: f64) -> i32 {
+    out = quad_mean_scale(eight(quad), lw, lh)
+    1
+}

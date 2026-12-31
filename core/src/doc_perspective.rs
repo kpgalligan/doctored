@@ -14,25 +14,22 @@
 //! epsilon) IS an affine transform, and is delegated to
 //! [`DrDocument::transform_layer`] — inheriting its lossless exact paths, so
 //! an integer translation expressed as corners still costs no resample.
+//!
+//! The solve and the homography's inverse and determinant are `blood/doc_perspective.blood`'s.
 
 use image::imageops::FilterType;
 
+use crate::blood;
 use crate::doc::{DrDocument, LayerRaster};
 use crate::doc_lock::EditKind;
 use crate::doc_transform::{
     bounds_of_corners, resample_mask_outside, resample_rgba, Affine, Sampler, SourceMap,
-    EXACT_EPSILON, MIN_DETERMINANT,
+    EXACT_EPSILON,
 };
 use crate::style::{quad_mean_scale, scaled_style};
 
-/// Smallest homogeneous w the forward map may give a source corner, with the
-/// solve normalized so w = 1 at the rect's top-left. The four corner w's are
-/// `1`, `1 + g`, `1 + h` and `1 + g + h` in the unit-square frame; one at or
-/// below zero means the quad is concave or self-intersecting — the map folds
-/// through the horizon inside the layer — which is refused rather than
-/// rendered as a fold. The threshold is scale-invariant because the
-/// normalization pins w's unit, and 1e-6 (rather than 0) keeps a corner from
-/// sitting so close to the horizon that its pixels stretch without bound.
+/// Smallest homogeneous w a forward map may give a corner; `blood/doc_perspective.blood` has the
+/// reasons, and solves with the same.
 const MIN_CORNER_W: f64 = 1e-6;
 
 /// A row-major 3x3 projective matrix in canvas space: row 0 is the x
@@ -45,44 +42,14 @@ pub(crate) struct Homography(pub(crate) [f64; 9]);
 impl Homography {
     /// Inverse oriented to the visible side of the projective horizon.
     pub(crate) fn visible_inverse(&self) -> Option<[f64; 9]> {
-        let mut inverse = self.adjugate();
-        if !inverse.is_finite() {
-            return None;
-        }
-        if self.determinant() < 0.0 {
-            for v in &mut inverse.0 {
-                *v = -*v;
-            }
-        }
-        Some(inverse.0)
+        let (mut out, mut found) = ([0.0; 9], false);
+        blood::homography_inverse(&self.0, &mut out, &mut found);
+        found.then_some(out)
     }
     pub(crate) fn determinant(&self) -> f64 {
-        let m = &self.0;
-        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
-            + m[2] * (m[3] * m[7] - m[4] * m[6])
-    }
-
-    /// The adjugate — a scale of the inverse, which is all a projective map
-    /// needs (numerator and denominator share the scale, so it cancels in
-    /// the divide). Using it directly skips the division by the determinant
-    /// and the precision it would cost.
-    fn adjugate(&self) -> Homography {
-        let m = &self.0;
-        Homography([
-            m[4] * m[8] - m[5] * m[7],
-            m[2] * m[7] - m[1] * m[8],
-            m[1] * m[5] - m[2] * m[4],
-            m[5] * m[6] - m[3] * m[8],
-            m[0] * m[8] - m[2] * m[6],
-            m[2] * m[3] - m[0] * m[5],
-            m[3] * m[7] - m[4] * m[6],
-            m[1] * m[6] - m[0] * m[7],
-            m[0] * m[4] - m[1] * m[3],
-        ])
-    }
-
-    fn is_finite(&self) -> bool {
-        self.0.iter().all(|v| v.is_finite())
+        let mut out = 0.0;
+        blood::homography_determinant(&self.0, &mut out);
+        out
     }
 }
 
@@ -94,7 +61,7 @@ impl Homography {
 /// quad; the rect is first taken to the unit square by an exact affine, and
 /// the two compose. `None` when the quad's corner w's fall below
 /// [`MIN_CORNER_W`] (concave or self-intersecting), when the quad collapses
-/// (determinant below [`MIN_DETERMINANT`] in the unit-square frame, where
+/// (determinant below `doc_transform::MIN_DETERMINANT` in the unit-square frame, where
 /// with w pinned to 1 the determinant is area-LIKE — exactly the area when
 /// `g = h = 0` — so the floor refuses quads whose area is under a
 /// billionth of a square pixel, a few hundred-thousandths of a pixel
@@ -103,69 +70,14 @@ pub(crate) fn solve_rect_to_quad(
     rect: (f64, f64, f64, f64),
     quad: &[f64; 8],
 ) -> Option<Homography> {
-    let (rx, ry, rw, rh) = rect;
-    if rw <= 0.0 || rh <= 0.0 {
-        return None;
-    }
-    let [x0, y0, x1, y1, x2, y2, x3, y3] = *quad;
-    // Second differences: zero exactly when the quad is a parallelogram.
-    let dx3 = x0 - x1 + x2 - x3;
-    let dy3 = y0 - y1 + y2 - y3;
-
-    // Unit square -> quad, corners (0,0)->TL, (1,0)->TR, (1,1)->BR,
-    // (0,1)->BL, in the form [a b c; d e f; g h 1].
-    let (g, h);
-    if dx3.abs() <= EXACT_EPSILON && dy3.abs() <= EXACT_EPSILON {
-        g = 0.0;
-        h = 0.0;
-    } else {
-        let dx1 = x1 - x2;
-        let dy1 = y1 - y2;
-        let dx2 = x3 - x2;
-        let dy2 = y3 - y2;
-        let den = dx1 * dy2 - dx2 * dy1;
-        if den.abs() < MIN_DETERMINANT {
-            return None;
-        }
-        g = (dx3 * dy2 - dx2 * dy3) / den;
-        h = (dx1 * dy3 - dx3 * dy1) / den;
-    }
-    // Corner w's in the normalized frame; at or below zero the quad is
-    // concave/self-intersecting and the map folds inside the rect.
-    for w in [1.0, 1.0 + g, 1.0 + h, 1.0 + g + h] {
-        if w < MIN_CORNER_W || w.is_nan() {
-            return None;
-        }
-    }
-    let unit = Homography([
-        x1 - x0 + g * x1,
-        x3 - x0 + h * x3,
-        x0,
-        y1 - y0 + g * y1,
-        y3 - y0 + h * y3,
-        y0,
-        g,
-        h,
-        1.0,
-    ]);
-    if !unit.is_finite() || unit.determinant().abs() < MIN_DETERMINANT {
-        return None;
-    }
-    // Compose with rect -> unit square: (x, y) -> ((x-rx)/rw, (y-ry)/rh).
-    // Multiplying columns directly keeps it exact where the inputs are.
-    let m = &unit.0;
-    let full = Homography([
-        m[0] / rw,
-        m[1] / rh,
-        m[2] - m[0] * rx / rw - m[1] * ry / rh,
-        m[3] / rw,
-        m[4] / rh,
-        m[5] - m[3] * rx / rw - m[4] * ry / rh,
-        m[6] / rw,
-        m[7] / rh,
-        m[8] - m[6] * rx / rw - m[7] * ry / rh,
-    ]);
-    full.is_finite().then_some(full)
+    let (mut out, mut found) = ([0.0; 9], false);
+    blood::homography_solve(
+        &[rect.0, rect.1, rect.2, rect.3],
+        quad,
+        &mut out,
+        &mut found,
+    );
+    found.then_some(Homography(out))
 }
 
 /// The affine a parallelogram quad denotes: the rect's TL, TR and BL corners

@@ -108,6 +108,9 @@ pub(crate) fn streamed<I: Iterator<Item = [f32; 4]>>(
 /// Canvas row `y` of frame `frame` of a stack: straight RGBA, zeros where the frame has no pixel.
 pub(crate) type Frames<'a> = dyn Fn(usize, u32, &mut [[f32; 4]]) + 'a;
 
+/// Row `y` of a CMYK image: four inks and alpha a pixel.
+pub type Inks<'a> = dyn Fn(u32, &mut [[u16; 5]]) + 'a;
+
 enum Failure {
     Refused(String),
     Panicked(Box<dyn Any + Send>),
@@ -368,6 +371,15 @@ extern "C" fn drb_host_frame_row(
     let (host, out) = unsafe { (hosted::<Frames>(context), lent_mut(out, len)) };
     host.call(|read| {
         read(frame as usize, y, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_inks(context: u64, y: u32, out: *mut [u16; 5], len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<Inks>(context), lent_mut(out, len)) };
+    host.call(|row| {
+        row(y, out);
         Ok(())
     })
 }
