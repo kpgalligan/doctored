@@ -77,6 +77,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A step that compares bits can turn a NaN's payload into a number** (`DisplayEncoding::decode_changed`): of two
   NaNs in one pixel, which an operation answers is the compiler's choice, and Rust's own builds differ, so
   such a test gives every NaN of its input one payload, and says so.
+- **An oracle can be folded where the core was not.** A test's loop over a constant list lets rustc see an exponent the
+  core learns as it runs, and `powf(0.5)` becomes a square root, one ulp from `pow` (Dot Gain 25 %). Read the core's own
+  machine code (`cargo rustc --release --lib -- --emit=asm`) before deciding which side is wrong, and `black_box` the number.
+- **A curve of the document's inside a kernel's formula** is a closure over a batch (`display_encoding`: `source.encoded`,
+  `source.decoded`); a Rust closure run once in the middle of one cuts the kernel into the halves before and after it.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2) and `suite_blood_2.rs` (3l on).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

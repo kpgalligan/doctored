@@ -1,0 +1,658 @@
+// Indexed Color's palette math, ported from `core/src/indexed_palette.rs`, whose module doc has each palette, the
+// median cut's rule, Transparency and Matte, the nearest entry and the diffusion. The palettes' names, the refusals'
+// sentences and the memory are there.
+//
+// A prepared pixel crosses as four bytes: its colour and `OPAQUE`, or `CLEAR` last. A palette comes with its
+// transparent index, −1 for none. No struct holds a slice to write, so the memo and the error rows come beside them.
+namespace doctored.indexed_palette
+
+/// The fewest entries an Indexed Color palette holds.
+const MIN_COLORS: u64 = 2
+
+/// A prepared pixel's last byte.
+const CLEAR: u8 = 0
+const OPAQUE: u8 = 1
+
+/// The memo's "not yet computed" value; a palette holds at most 256 entries.
+const UNKNOWN: u16 = 65535
+
+/// A palette being made, in a buffer of its most entries.
+fn contains(colors: [[u8; 3]], rgb: [u8; 3]) -> bool {
+    for c in colors { if c == rgb { return true } }
+    false
+}
+
+/// Black and White; the Primaries order (red, green, blue, cyan,
+/// magenta, yellow, black, white).
+const BLACK_WHITE: [[u8; 3]; 2] = [[0, 0, 0], [255, 255, 255]]
+const PRIMARIES: [[u8; 3]; 8] = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [0, 255, 255],
+    [255, 0, 255],
+    [255, 255, 0],
+    [0, 0, 0],
+    [255, 255, 255],
+]
+
+/// `table`'s entries in order, a repeated colour dropped (the first kept). Answers how many.
+fn distinct(table: [[u8; 3]], mut out: [[u8; 3]]) -> u64 {
+    let n: u64 = 0
+    for c in table {
+        if !contains(out[0..n], c) {
+            out[n] = c
+            n += 1
+        }
+    }
+    n
+}
+
+/// Level `i` of a `k`-level cube.
+// Integer round-half-up of 255i/(k−1): exact, no float involved.
+fn level(k: u64, i: u64) -> u8 { ((255 * i * 2 + (k - 1)) / (2 * (k - 1))).to_u8() }
+
+/// The `k`-level colour cube, `k` in 2..=6: levels `round(255i/(k−1))`,
+/// entry `(r·k + g)·k + b` (r slowest). `cube(6)` is the Web palette. Answers its count, `k³`.
+fn cube(given: u64, mut out: [[u8; 3]]) -> u64 {
+    let k = std.num.min(std.num.max(given, 2), 6)
+    for r in 0..k {
+        for g in 0..k {
+            for b in 0..k { out[(r * k + g) * k + b] = [level(k, r), level(k, g), level(k, b)] }
+        }
+    }
+    k * k * k
+}
+
+/// The forced colours followed by `colors` minus them, in their order. Answers how many.
+fn joined(forced: [[u8; 3]], colors: [[u8; 3]], mut out: [[u8; 3]]) -> u64 {
+    let n = forced.len()
+    for i in 0..n { out[i] = forced[i] }
+    for c in colors {
+        if !contains(forced, c) {
+            out[n] = c
+            n += 1
+        }
+    }
+    n
+}
+
+/// The Uniform palette (module doc): the largest `k` in 2..=6 with
+/// `|forced ∪ cube_k| + t ≤ colors`, `t` 1 when a transparent entry will be
+/// appended. No such `k` refuses, naming `N = |forced ∪ cube_2| + t`.
+fn uniform(colors: u64, forced: [[u8; 3]], transparent: bool, mut out: [[u8; 3]]) -> Result<u64, u64> {
+    let t: u64 = if transparent { 1 } else { 0 }
+    let levels: [[u8; 3]; 216] = [[0u8, 0u8, 0u8]; 216]
+    let needed: u64 = 0
+    let k: u64 = 6
+    while k >= 2 {
+        let entries = cube(k, mut levels)
+        let palette = joined(forced, levels[0..entries], mut out)
+        if palette + t <= colors { return .Ok(palette) }
+        needed = palette + t
+        k -= 1
+    }
+    .Err(needed)
+}
+
+const MAC_LEVELS: [u8; 6] = [0xFF, 0xCC, 0x99, 0x66, 0x33, 0x00]
+const MAC_RAMP: [u8; 10] = [0xEE, 0xDD, 0xBB, 0xAA, 0x88, 0x77, 0x55, 0x44, 0x22, 0x11]
+
+/// System (Mac OS): the 6-level cube FF→00, r slowest, without 000000
+/// (entries 0–214); the EE, DD, BB, AA, 88, 77, 55, 44, 22 and 11 ramps of
+/// red, green, blue and gray (215–254); 000000 (255).
+fn system_mac(mut out: [[u8; 3]]) {
+    let n: u64 = 0
+    for r in MAC_LEVELS {
+        for g in MAC_LEVELS {
+            for b in MAC_LEVELS {
+                if r != 0 || g != 0 || b != 0 {
+                    out[n] = [r, g, b]
+                    n += 1
+                }
+            }
+        }
+    }
+    for i in 0..10 {
+        let v = MAC_RAMP[i]
+        out[n + i] = [v, 0, 0]
+        out[n + 10 + i] = [0, v, 0]
+        out[n + 20 + i] = [0, 0, v]
+        out[n + 30 + i] = [v, v, v]
+    }
+    out[n + 40] = [0, 0, 0]
+}
+
+const WINDOWS_LOW: [[u8; 3]; 10] = [
+    [0x00, 0x00, 0x00],
+    [0x80, 0x00, 0x00],
+    [0x00, 0x80, 0x00],
+    [0x80, 0x80, 0x00],
+    [0x00, 0x00, 0x80],
+    [0x80, 0x00, 0x80],
+    [0x00, 0x80, 0x80],
+    [0xC0, 0xC0, 0xC0],
+    [0xC0, 0xDC, 0xC0],
+    [0xA6, 0xCA, 0xF0],
+]
+const WINDOWS_HIGH: [[u8; 3]; 10] = [
+    [0xFF, 0xFB, 0xF0],
+    [0xA0, 0xA0, 0xA4],
+    [0x80, 0x80, 0x80],
+    [0xFF, 0x00, 0x00],
+    [0x00, 0xFF, 0x00],
+    [0xFF, 0xFF, 0x00],
+    [0x00, 0x00, 0xFF],
+    [0xFF, 0x00, 0xFF],
+    [0x00, 0xFF, 0xFF],
+    [0xFF, 0xFF, 0xFF],
+]
+
+/// System (Windows): the ten low Win32 static colours (0–9), the 6-level
+/// cube ascending, r slowest (10–225), black (226–245), the ten high static
+/// colours (246–255).
+fn system_windows(mut out: [[u8; 3]]) {
+    let levels: [[u8; 3]; 216] = [[0u8, 0u8, 0u8]; 216]
+    let _ = cube(6, mut levels)
+    for i in 0..10 { out[i] = WINDOWS_LOW[i] }
+    for i in 0..216 { out[10 + i] = levels[i] }
+    for i in 226..246 { out[i] = [0, 0, 0] }
+    for i in 0..10 { out[246 + i] = WINDOWS_HIGH[i] }
+}
+
+/// The Exact palette's collector: distinct colours in first-occurrence order
+/// over one bit set, `seen`, of 2²⁴ bits. `colors` holds the budget's entries, `count` of them made.
+///
+/// Records a row's opaque colours; false once the budget is exceeded, after which it records none.
+fn exact_row(row: [[u8; 4]], mut seen: [u64], mut colors: [[u8; 3]], mut count: u64) -> bool {
+    for pixel in row {
+        if pixel[3] == CLEAR { continue }
+        let rgb: [u8; 3] = [pixel[0], pixel[1], pixel[2]]
+        let at = key(rgb)
+        let word = at / 64
+        let bit = 1u64 << (at % 64)
+        if seen[word] & bit == 0 {
+            seen[word] = seen[word] | bit
+            if count == colors.len() { return false }
+            colors[count] = rgb
+            count += 1
+        }
+    }
+    true
+}
+
+/// Pads the `n` `colors` to `MIN_COLORS` (black, or white once black is in it)
+/// but never past `budget`: the Exact and Adaptive palettes' padding. Answers how many there are.
+fn pad_to_min(mut colors: [[u8; 3]], n: u64, budget: u64) -> u64 {
+    let count = n
+    while count < std.num.min(MIN_COLORS, budget) {
+        let pad: [u8; 3] = if contains(colors[0..count], [0, 0, 0]) { [255, 255, 255] } else { [0, 0, 0] }
+        colors[count] = pad
+        count += 1
+    }
+    count
+}
+
+/// Counts a row's opaque colours, one `u32` a 24-bit colour.
+fn count_row(row: [[u8; 4]], mut counts: [u32]) {
+    for pixel in row {
+        if pixel[3] == CLEAR { continue }
+        let at = key([pixel[0], pixel[1], pixel[2]])
+        counts[at] = counts[at].saturating_add(1)
+    }
+}
+
+/// One median-cut box: a run of the distinct colours, its total count and
+/// its widest channel's range (0 for one colour).
+@derive(Copy)
+struct CutBox {
+    start: u64
+    end: u64
+    total: u64
+    range: u8
+}
+
+/// A box's score: its count × its widest range. A histogram holds 2²⁴ counts of 32 bits at most, so its
+/// total is below 2⁵⁶ and the product fits 64.
+fn CutBox.score(b: CutBox) -> u64 {
+    assert b.total < 1u64 << 56
+    b.total * b.range.to_u64()
+}
+
+/// One channel (0 r, 1 g, 2 b) of a packed colour key.
+fn channel(k: u32, c: u32) -> u8 { ((k >> (16 - 8 * c)) & 0xFF).to_u8() }
+
+/// The axis of a run's widest channel range (max − min, ties r, g, b) and
+/// that range; 0 for one colour.
+fn widest(run: [[u32; 2]]) -> (u32, u8) {
+    let axis: u32 = 0
+    let most: u8 = 0
+    for c in 0..3 {
+        let lo: u8 = 255
+        let hi: u8 = 0
+        for color in run {
+            let v = channel(color[0], c.to_u32())
+            lo = std.num.min(lo, v)
+            hi = std.num.max(hi, v)
+        }
+        if run.is_empty() { lo = 0 }
+        if c == 0 || hi - lo > most {
+            axis = c.to_u32()
+            most = hi - lo
+        }
+    }
+    (axis, most)
+}
+
+fn total(run: [[u32; 2]]) -> u64 {
+    let sum: u64 = 0
+    for color in run { sum += color[1].to_u64() }
+    sum
+}
+
+/// Median cut after Heckbert (1982), deterministically (module doc): at
+/// most `entries` colours, one a box, into `out`. `colors` has a place for each distinct colour of the
+/// histogram's `counts`, its key and its count. An empty histogram answers none.
+fn median_cut(counts: [u32], mut colors: [[u32; 2]], entries: u64, mut out: [[u8; 3]]) -> u64 {
+    let distinct = colors.len()
+    let made: u64 = 0
+    for k in 0..counts.len() {
+        if counts[k] > 0 {
+            colors[made] = [k.to_u32(), counts[k]]
+            made += 1
+        }
+    }
+    if distinct == 0 || entries == 0 { return 0 }
+    let boxes: Vec<CutBox> = []
+    boxes.push(CutBox { start: 0, end: distinct, total: total(colors), range: widest(colors).1 })
+    while boxes.len() < entries {
+        // The box of the largest score, ties to the lowest index; a score of
+        // 0 (one colour) never splits, and none above 0 ends the cut.
+        let chosen: Option<u64> = .None
+        let best: u64 = 0
+        for i in 0..boxes.len() {
+            if boxes[i].score() > best {
+                chosen = .Some(i)
+                best = boxes[i].score()
+            }
+        }
+        let .Some(i) = chosen else { break }
+        let whole = boxes[i]
+        let axis = widest(colors[whole.start..whole.end]).0
+        sort_on(mut colors, whole.start, whole.end, axis)
+        let run = colors[whole.start..whole.end]
+        let cut = cut_of(run, whole.total)
+        let lower = total(run[0..cut])
+        boxes[i] = CutBox {
+            start: whole.start,
+            end: whole.start + cut,
+            total: lower,
+            range: widest(run[0..cut]).1,
+        }
+        boxes.push(
+            CutBox {
+                start: whole.start + cut,
+                end: whole.end,
+                total: whole.total - lower,
+                range: widest(run[cut..run.len()]).1,
+            },
+        )
+    }
+    for i in 0..boxes.len() { out[i] = mean(colors[boxes[i].start..boxes[i].end], boxes[i].total) }
+    boxes.len()
+}
+
+/// Sorts the run on channel `axis`, then by the packed key, which no two colours share.
+fn sort_on(mut colors: [[u32; 2]], start: u64, end: u64, axis: u32) {
+    std.slice.sort_unstable_by(mut colors[start..end]) { a, b =>
+        let of_a = (channel(a[0], axis).to_u64() << 32) | a[0].to_u64()
+        let of_b = (channel(b[0], axis).to_u64() << 32) | b[0].to_u64()
+        of_a.cmp(of_b)
+    }
+}
+
+/// The smallest k in 1..n with 2·Σ_{i<k} count ≥ total, else n − 1.
+fn cut_of(run: [[u32; 2]], whole: u64) -> u64 {
+    let n = run.len()
+    let below: u64 = 0
+    for i in 0..n - 1 {
+        below += run[i][1].to_u64()
+        if 2 * below >= whole { return i + 1 }
+    }
+    n - 1
+}
+
+/// A box's count-weighted mean, rounded half up.
+fn mean(run: [[u32; 2]], count: u64) -> [u8; 3] {
+    let weight = std.num.max(count, 1)
+    let sums: [u64; 3] = [0, 0, 0]
+    for color in run {
+        for c in 0..3 { sums[c] += color[1].to_u64() * channel(color[0], c.to_u32()).to_u64() }
+    }
+    let out: [u8; 3] = [0, 0, 0]
+    for c in 0..3 { out[c] = ((sums[c] + weight / 2) / weight).to_u8() }
+    out
+}
+
+/// One straight-alpha 8-bit pixel under Transparency and Matte: `None` is a
+/// transparent pixel, else the opaque colour to index. With Transparency and
+/// no matte, alpha below 128 is transparent and the rest keeps its colour
+/// unmatted; with a matte, alpha 0 is transparent and the rest is composited
+/// over the matte. Without Transparency every pixel is composited over the
+/// matte (white when none).
+pub fn prepare(rgba: [u8; 4], transparency: bool, matte: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    let alpha = rgba[3]
+    if transparency {
+        let .Some(m) = matte else {
+            return if alpha < 128 { .None } else { .Some([rgba[0], rgba[1], rgba[2]]) }
+        }
+        return if alpha == 0 { .None } else { .Some(over(rgba, m)) }
+    }
+    .Some(over(rgba, matte ?? [255, 255, 255]))
+}
+
+/// `rgba` composited over the matte `m`.
+fn over(rgba: [u8; 4], m: [u8; 3]) -> [u8; 3] {
+    let a = rgba[3].to_u32()
+    let out: [u8; 3] = [0, 0, 0]
+    for c in 0..3 { out[c] = ((rgba[c].to_u32() * a + m[c].to_u32() * (255 - a) + 127) / 255).to_u8() }
+    out
+}
+
+/// A pixel's stored 16-bit codes as its 8-bit ones.
+fn codes8(p: [u16; 4]) -> [u8; 4] {
+    let out: [u8; 4] = [0, 0, 0, 0]
+    for c in 0..4 { out[c] = doctored.precision_quantize.nearest(p[c]) }
+    out
+}
+
+fn key(rgb: [u8; 3]) -> u64 { (rgb[0].to_u64() << 16) | (rgb[1].to_u64() << 8) | rgb[2].to_u64() }
+
+/// The nearest opaque entry: least squared RGB distance, ties to the
+/// lowest index, `memo` holding every answer already made, one `u16` a 24-bit colour.
+pub fn index(palette: [[u8; 3]], transparent: i64, mut memo: [u16], rgb: [u8; 3]) -> u8 {
+    let at = key(rgb)
+    let known = memo[at]
+    if known != UNKNOWN { return known.to_u8() }
+    let best = nearest_entry(palette, transparent, rgb)
+    memo[at] = best.to_u16()
+    best
+}
+
+/// The nearest opaque entry of `palette` to `rgb` with no memo: least
+/// squared RGB distance, ties to the lowest index, never `transparent`. The
+/// one search `index` memoizes; a single lookup (the clear
+/// pixel's background entry, `indexed_edge.clear_index`) calls it direct,
+/// so it builds no memo.
+pub fn nearest_entry(palette: [[u8; 3]], transparent: i64, rgb: [u8; 3]) -> u8 {
+    let least: u32 = std.u32.MAX
+    let best: u64 = 0
+    for i in 0..palette.len() {
+        if i.to_i64() == transparent { continue }
+        let d: u32 = 0
+        for c in 0..3 {
+            let delta = palette[i][c].to_i32() - rgb[c].to_i32()
+            d += (delta * delta).to_u32()
+        }
+        if d < least {
+            least = d
+            best = i
+        }
+    }
+    best.to_u8()
+}
+
+/// Dither None: each opaque pixel's nearest entry, each transparent pixel
+/// `fill`.
+fn plain_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    source: [[u8; 4]],
+    fill: u8,
+    mut out: [u8],
+) {
+    for i in 0..std.num.min(source.len(), out.len()) {
+        let p = source[i]
+        out[i] = if p[3] == CLEAR { fill } else { index(palette, transparent, mut memo, [p[0], p[1], p[2]]) }
+    }
+}
+
+/// Floyd–Steinberg diffusion over one image, fed row by row (module doc): `amount` in 1..=100 percent, and
+/// Preserve Exact Colors.
+@repr(C) @derive(Copy)
+struct Diffusion {
+    amount: f64
+    preserve_exact: u64
+}
+
+/// Adds `err` at `weight` sixteenths to the error at `at`.
+fn spread(mut row: [[f64; 3]], at: u64, err: [f64; 3], weight: f64) {
+    if at < row.len() { for c in 0..3 { row[at][c] += err[c] * weight / 16.0 } }
+}
+
+/// One row, left to right: `w = clamp(src + e, 0, 255)`, the entry
+/// nearest `round(w)`, and `(w − entry)·amount/100` spread 7/16 right,
+/// 3/16 below-left, 5/16 below, 1/16 below-right, dropped past the
+/// edges. A transparent pixel takes and emits none; under Preserve Exact
+/// a source colour equal to an entry takes that entry and emits none.
+/// `current` is this row's carried error and `next` the row's below; `current` is left at zero, to be the
+/// next one's `next`.
+fn Diffusion.row(
+    d: Diffusion,
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    source: [[u8; 4]],
+    fill: u8,
+    mut current: [[f64; 3]],
+    mut next: [[f64; 3]],
+    mut out: [u8],
+) {
+    let width = std.num.min(std.num.min(source.len(), current.len()), out.len())
+    for x in 0..width {
+        if source[x][3] == CLEAR {
+            out[x] = fill
+            continue
+        }
+        let src: [u8; 3] = [source[x][0], source[x][1], source[x][2]]
+        if d.preserve_exact != 0 {
+            let exact = index(palette, transparent, mut memo, src)
+            if palette[exact.to_u64()] == src {
+                out[x] = exact
+                continue
+            }
+        }
+        let w: [f64; 3] = [0.0, 0.0, 0.0]
+        let rounded: [u8; 3] = [0, 0, 0]
+        for c in 0..3 {
+            w[c] = std.f64.clamp(src[c].to_f64() + current[x][c], 0.0, 255.0)
+            rounded[c] = w[c].round().to_u8()
+        }
+        let entry = index(palette, transparent, mut memo, rounded)
+        out[x] = entry
+        let chosen = palette[entry.to_u64()]
+        let err: [f64; 3] = [0.0, 0.0, 0.0]
+        for c in 0..3 { err[c] = (w[c] - chosen[c].to_f64()) * d.amount / 100.0 }
+        if x + 1 < width { spread(mut current, x + 1, err, 7.0) }
+        if x > 0 { spread(mut next, x - 1, err, 3.0) }
+        spread(mut next, x, err, 5.0)
+        if x + 1 < width { spread(mut next, x + 1, err, 1.0) }
+    }
+    for x in 0..current.len() { current[x] = [0.0, 0.0, 0.0] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_palette.rs`. Each answers 1; a trap answers 0. A palette goes out into a buffer of its most
+// entries, `count` saying how many it holds.
+
+/// The named forced colours: 1 Black and White, 2 the Primaries, 3 the Web cube; 4 is `table`, Custom's.
+@export("drb_indexed_forced")
+pub fn export_forced(set: u32, table: [[u8; 3]], mut out: [[u8; 3]], mut count: u64) -> i32 {
+    count = match set {
+        1 => distinct(BLACK_WHITE, mut out),
+        2 => distinct(PRIMARIES, mut out),
+        3 => cube(6, mut out),
+        4 => distinct(table, mut out),
+        _ => 0,
+    }
+    1
+}
+
+@export("drb_indexed_cube")
+pub fn export_cube(k: u64, mut out: [[u8; 3]], mut count: u64) -> i32 {
+    count = cube(k, mut out)
+    1
+}
+
+/// 3 is no cube that fits, `count` then the colours the least one needs.
+@export("drb_indexed_uniform")
+pub fn export_uniform(
+    colors: u64,
+    forced: [[u8; 3]],
+    transparent: bool,
+    mut out: [[u8; 3]],
+    mut count: u64,
+) -> i32 {
+    match uniform(colors, forced, transparent, mut out) {
+        .Ok(n) => {
+            count = n
+            1
+        }
+        .Err(needed) => {
+            count = needed
+            3
+        }
+    }
+}
+
+/// System (Windows), or with `mac` System (Mac OS), 256 entries.
+@export("drb_indexed_system")
+pub fn export_system(mac: bool, mut out: [[u8; 3]]) -> i32 {
+    if mac { system_mac(mut out) } else { system_windows(mut out) }
+    1
+}
+
+/// `within` turns false once the budget is exceeded; the caller then hands on no more rows.
+@export("drb_indexed_exact_row")
+pub fn export_exact_row(
+    row: [[u8; 4]],
+    mut seen: [u64],
+    mut colors: [[u8; 3]],
+    mut count: u64,
+    mut within: bool,
+) -> i32 {
+    within = exact_row(row, mut seen, mut colors, mut count)
+    1
+}
+
+@export("drb_indexed_pad_to_min")
+pub fn export_pad_to_min(mut colors: [[u8; 3]], n: u64, budget: u64, mut count: u64) -> i32 {
+    count = pad_to_min(mut colors, n, budget)
+    1
+}
+
+@export("drb_indexed_count_row")
+pub fn export_count_row(row: [[u8; 4]], mut counts: [u32]) -> i32 {
+    count_row(row, mut counts)
+    1
+}
+
+/// How many colours a histogram holds, `median_cut`'s memory.
+@export("drb_indexed_distinct")
+pub fn export_distinct(counts: [u32], mut distinct: u64) -> i32 {
+    distinct = 0
+    for n in counts { if n > 0 { distinct += 1 } }
+    1
+}
+
+@export("drb_indexed_median_cut")
+pub fn export_median_cut(
+    counts: [u32],
+    mut colors: [[u32; 2]],
+    entries: u64,
+    mut out: [[u8; 3]],
+    mut count: u64,
+) -> i32 {
+    count = median_cut(counts, mut colors, entries, mut out)
+    1
+}
+
+/// The Adaptive palette (module doc): the forced colours, then the median
+/// `cut` without those equal to a forced colour, padded by `pad_to_min`.
+@export("drb_indexed_adaptive")
+pub fn export_adaptive(
+    forced: [[u8; 3]],
+    cut: [[u8; 3]],
+    budget: u64,
+    mut out: [[u8; 3]],
+    mut count: u64,
+) -> i32 {
+    let made = joined(forced, cut, mut out)
+    count = pad_to_min(mut out, made, budget)
+    1
+}
+
+/// `run`'s stored codes as 8-bit ones.
+@export("drb_indexed_codes8")
+pub fn export_codes8(run: [[u16; 4]], mut out: [[u8; 4]]) -> i32 {
+    for i in 0..run.len() { out[i] = codes8(run[i]) }
+    1
+}
+
+/// `prepare` of `run`'s pixels at 8 bits; `matte` is three codes, or empty for none.
+@export("drb_indexed_prepare")
+pub fn export_prepare(run: [[u16; 4]], transparency: bool, matte: [u8], mut out: [[u8; 4]]) -> i32 {
+    let over: Option<[u8; 3]> = if matte.is_empty() { .None } else { .Some([matte[0], matte[1], matte[2]]) }
+    for i in 0..run.len() {
+        out[i] = if prepare(codes8(run[i]), transparency, over) is .Some(rgb) {
+            [rgb[0], rgb[1], rgb[2], OPAQUE]
+        } else {
+            [0, 0, 0, CLEAR]
+        }
+    }
+    1
+}
+
+@export("drb_indexed_nearest_entry")
+pub fn export_nearest_entry(palette: [[u8; 3]], transparent: i64, rgb: [u8], mut out: u8) -> i32 {
+    out = nearest_entry(palette, transparent, [rgb[0], rgb[1], rgb[2]])
+    1
+}
+
+@export("drb_indexed_index")
+pub fn export_index(palette: [[u8; 3]], transparent: i64, mut memo: [u16], rgb: [u8], mut out: u8) -> i32 {
+    out = index(palette, transparent, mut memo, [rgb[0], rgb[1], rgb[2]])
+    1
+}
+
+@export("drb_indexed_plain_row")
+pub fn export_plain_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    source: [[u8; 4]],
+    fill: u8,
+    mut out: [u8],
+) -> i32 {
+    plain_row(palette, transparent, mut memo, source, fill, mut out)
+    1
+}
+
+@export("drb_indexed_diffuse_row")
+pub fn export_diffuse_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    amount: f64,
+    preserve_exact: bool,
+    source: [[u8; 4]],
+    fill: u8,
+    mut current: [[f64; 3]],
+    mut next: [[f64; 3]],
+    mut out: [u8],
+) -> i32 {
+    let d = Diffusion { amount, preserve_exact: if preserve_exact { 1 } else { 0 } }
+    d.row(palette, transparent, mut memo, source, fill, mut current, mut next, mut out)
+    1
+}

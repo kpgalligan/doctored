@@ -34,16 +34,9 @@ use crate::doc_paint::overlay_rect;
 /// stay in [0, 1] by construction, so no clamp is needed before
 /// quantization.
 pub(crate) fn shaped(v: f32, e: f32, range: u8, burn: bool) -> f32 {
-    let k = e / 3.0;
-    match (range, burn) {
-        (0, false) => k + v * (1.0 - k),
-        (0, true) => ((v - k) / (1.0 - k)).max(0.0),
-        (1, false) => v.powf(1.0 / (1.0 + e)),
-        (1, true) => v.powf(1.0 + e),
-        (2, false) => (v / (1.0 - k)).min(1.0),
-        (2, true) => v * (1.0 - k),
-        _ => unreachable!("range is validated by dodge_burn_layer"),
-    }
+    let mut out = 0.0;
+    crate::blood::dodge_burn_shaped(v, e, u32::from(range), burn, &mut out);
+    out
 }
 
 /// Protect Tones (#1): the fully exposed values of one channel GROUP — an
@@ -57,14 +50,7 @@ pub(crate) fn shaped(v: f32, e: f32, range: u8, burn: bool) -> f32 {
 /// and the CMYK K pass `[L_k; 3]` are unchanged by it. `values` are
 /// overwritten with their targets; the caller's coverage lerp follows.
 pub(crate) fn protected(values: &mut [f32], e: f32, range: u8, burn: bool) {
-    let v = values.iter().copied().fold(0.0f32, f32::max);
-    if v <= 0.0 {
-        let floor = shaped(0.0, e, range, burn);
-        values.iter_mut().for_each(|value| *value = floor);
-        return;
-    }
-    let scale = shaped(v, e, range, burn) / v;
-    values.iter_mut().for_each(|value| *value *= scale);
+    crate::blood::dodge_burn_protected(values, e, u32::from(range), burn);
 }
 
 impl DrDocument {

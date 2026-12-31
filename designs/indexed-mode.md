@@ -60,7 +60,7 @@ phase.
 - **Mapping and dither.** Nearest entry by least squared RGB distance, ties to the lowest index, never t,
   memoized in one 2²⁴ `u16` table (32 MiB, charged exactly). Diffusion is Floyd–Steinberg in raster order with
   Amount and Preserve Exact. Pattern and Noise (`indexed_dither`) move each opaque pixel by `(t − ½)·DITHER_SPREAD`
-  (51) before mapping: Pattern's `t` from Bitmap's 8 × 8 Bayer matrix at the origin (`bitmap_method::bayer`),
+  (51) before mapping: Pattern's `t` from Bitmap's 8 × 8 Bayer matrix at the origin (`bayer`, `blood/bitmap_method.blood`),
   Noise's from Dissolve's canvas hash; with Exact both run the None arm.
 - **Back out.** Indexed → RGB is the storage (exact), narrowed to 8 bits by the host; → Grayscale is the Gray
   conversion; → CMYK and → Lab expand the palette exactly (`CmykModeConversion.indexedExpanded`) and run the RGB

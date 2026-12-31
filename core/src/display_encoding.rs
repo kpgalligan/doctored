@@ -143,11 +143,13 @@
 //! Negatives stay (an extended-range space shows them as out-of-gamut
 //! colour). E, D and R1–R5 are untouched by X: it is a view form, read by
 //! `float_view::display_extended` only.
+//!
+//! What is stated on the curves is Blood's (`blood/display_encoding.blood`), a run of pixels at a time; the curves on
+//! 0…1 are the profile's and the encoder's, which it asks for a batch at a time, and A's master runs between two calls.
 
-use crate::doc_retouch::shaped;
-use crate::float_document::FLOAT_RANGE_MAX;
+use crate::blood;
+use crate::blood_host::{Hosted, Transfer};
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder};
-use crate::precision_image::unit_to_u16;
 
 /// E on 0…1: the profile's forward curve through `encoder`, each component
 /// clamped to 0…1 (the encoder's own clamp). The ONE in-range encode:
@@ -162,6 +164,40 @@ pub(crate) fn encode_unit(encoder: &PrecisionToneEncoder, linear: [f64; 3]) -> [
 /// and every display-defined rule (R4, A) call it.
 pub(crate) fn decode_unit(model: &MatrixTrc, code: [f32; 3]) -> [f64; 3] {
     model.decode_rgb(code)
+}
+
+/// The curves on 0…1 a kernel asks for: E's, D's or both.
+struct Curves<'a> {
+    encoder: Option<&'a PrecisionToneEncoder>,
+    model: Option<&'a MatrixTrc>,
+}
+
+impl Transfer for Curves<'_> {
+    fn encoded(&self, linear: &[[f64; 3]], out: &mut [[f32; 3]]) {
+        if let Some(encoder) = self.encoder {
+            for (code, &rgb) in out.iter_mut().zip(linear) {
+                *code = encode_unit(encoder, rgb);
+            }
+        }
+    }
+
+    fn decoded(&self, code: &[[f32; 3]], out: &mut [[f64; 3]]) {
+        if let Some(model) = self.model {
+            for (linear, &rgb) in out.iter_mut().zip(code) {
+                *linear = decode_unit(model, rgb);
+            }
+        }
+    }
+}
+
+impl Curves<'_> {
+    /// `kernel`'s run over these curves, which never refuse; a panic in one goes on from here.
+    fn lend(&self, kernel: impl FnOnce(u64) -> i32) {
+        let host = Hosted::<dyn Transfer>::new(self);
+        let answer = kernel(host.context());
+        let settled = host.settle(answer);
+        debug_assert!(settled.is_ok());
+    }
 }
 
 /// The encode/decode pair of one document profile (module doc).
@@ -192,39 +228,31 @@ impl<'a> DisplayEncoding<'a> {
         })
     }
 
-    /// One straight linear sample with its RGB encoded; alpha kept.
-    pub(crate) fn encode(&self, linear: [f32; 4]) -> [f32; 4] {
-        let magnitude: [f64; 3] = std::array::from_fn(|c| f64::from(linear[c].abs()));
-        let curve = encode_unit(self.encoder, magnitude);
-        let mut out = linear;
-        for c in 0..3 {
-            let code = if magnitude[c] <= 1.0 {
-                f64::from(curve[c])
-            } else {
-                1.0 + self.slope[c] * magnitude[c].ln()
-            };
-            out[c] = code.copysign(f64::from(linear[c])) as f32;
+    fn curves(&self) -> Curves<'a> {
+        Curves {
+            encoder: Some(self.encoder),
+            model: Some(self.model),
         }
-        out
     }
 
-    /// One encoded sample as linear light, RGB inside `±FLOAT_RANGE_MAX`
+    /// Straight linear samples with their RGB encoded; alpha kept.
+    pub(crate) fn encode_run(&self, row: &mut [[f32; 4]]) {
+        self.curves()
+            .lend(|curves| blood::display_encode(&self.slope, row, curves));
+    }
+
+    /// [`Self::encode_run`] of one sample.
+    pub(crate) fn encode(&self, linear: [f32; 4]) -> [f32; 4] {
+        let mut row = [linear];
+        self.encode_run(&mut row);
+        row[0]
+    }
+
+    /// Encoded samples as linear light, RGB inside `±FLOAT_RANGE_MAX`
     /// whatever the code; alpha kept.
-    pub(crate) fn decode(&self, code: [f32; 4]) -> [f32; 4] {
-        let magnitude: [f64; 3] = std::array::from_fn(|c| f64::from(code[c].abs()));
-        let curve = decode_unit(self.model, magnitude.map(|f| f.min(1.0) as f32));
-        let mut out = code;
-        for c in 0..3 {
-            let linear = if magnitude[c] <= 1.0 {
-                curve[c]
-            } else {
-                ((magnitude[c] - 1.0) / self.slope[c]).exp()
-            };
-            out[c] = linear
-                .min(f64::from(FLOAT_RANGE_MAX))
-                .copysign(f64::from(code[c])) as f32;
-        }
-        out
+    pub(crate) fn decode_run(&self, row: &mut [[f32; 4]]) {
+        self.curves()
+            .lend(|curves| blood::display_decode(&self.slope, row, curves));
     }
 
     /// A linear triple through `master` under the Scaled form (module doc,
@@ -233,68 +261,93 @@ impl<'a> DisplayEncoding<'a> {
         through_display(DisplayRule::Scaled, rgb, self.encoder, self.model, master)
     }
 
-    /// The write of one pixel: `result` is the kernel's answer for `code`,
-    /// the encoding of `linear`. A component whose result is bitwise its
+    /// [`Self::decode_run`] of one sample.
+    pub(crate) fn decode(&self, code: [f32; 4]) -> [f32; 4] {
+        let mut row = [code];
+        self.decode_run(&mut row);
+        row[0]
+    }
+
+    /// The write of a run of pixels: `result` is the kernel's answer for `code`,
+    /// the encoding of `linear`, and is overwritten. A component whose result is bitwise its
     /// code keeps `linear`'s bits; any other is decoded. Alpha is the
     /// result's.
+    pub(crate) fn decode_changed_run(
+        &self,
+        linear: &[[f32; 4]],
+        code: &[[f32; 4]],
+        result: &mut [[f32; 4]],
+    ) {
+        self.curves().lend(|curves| {
+            blood::display_decode_changed(&self.slope, linear, code, result, curves)
+        });
+    }
+
+    /// [`Self::decode_changed_run`] of one pixel.
     pub(crate) fn decode_changed(
         &self,
         linear: [f32; 4],
         code: [f32; 4],
         result: [f32; 4],
     ) -> [f32; 4] {
-        let decoded = self.decode(result);
-        let mut out = decoded;
-        for c in 0..3 {
-            if result[c].to_bits() == code[c].to_bits() {
-                out[c] = linear[c];
-            }
-        }
-        out[3] = result[3];
-        out
+        let mut row = [result];
+        self.decode_changed_run(&[linear], &[code], &mut row);
+        row[0]
     }
 }
 
-/// R1: one straight float sample as its display code. RGB through E after a
+/// R1: straight float samples as their display codes, into `out`. RGB through E after a
 /// clamp to 0…1 (`ToneMap::Clip`'s rule, so a value above white compares as
 /// white), then the one `unit_to_u16`; alpha through `unit_to_u16`. Bit for
 /// bit what `FloatPolicy::display_sample` under Clip quantizes to.
-pub(crate) fn display_code(encoder: &PrecisionToneEncoder, pixel: [f32; 4]) -> [u16; 4] {
-    let rgb = encode_unit(
-        encoder,
-        [pixel[0], pixel[1], pixel[2]].map(|v| f64::from(v.clamp(0.0, 1.0))),
-    );
-    [
-        unit_to_u16(rgb[0]),
-        unit_to_u16(rgb[1]),
-        unit_to_u16(rgb[2]),
-        unit_to_u16(pixel[3]),
-    ]
+pub(crate) fn display_codes(
+    encoder: &PrecisionToneEncoder,
+    pixels: &[[f32; 4]],
+    out: &mut [[u16; 4]],
+) {
+    let curves = Curves {
+        encoder: Some(encoder),
+        model: None,
+    };
+    curves.lend(|curves| blood::display_codes(pixels, out, curves));
 }
 
-/// X: one straight float sample as its extended-range display sample
+/// [`display_codes`] of one sample.
+pub(crate) fn display_code(encoder: &PrecisionToneEncoder, pixel: [f32; 4]) -> [u16; 4] {
+    let mut out = [[0; 4]];
+    display_codes(encoder, &[pixel], &mut out);
+    out[0]
+}
+
+/// X: straight float samples as their extended-range display samples, into `out`
 /// (module doc, X): `clamp(rgb · gain, ±65504) · alpha` and alpha, each as
 /// binary16 bits rounded to nearest-even.
+pub(crate) fn extended_display_run(pixels: &[[f32; 4]], gain: f32, out: &mut [[u16; 4]]) {
+    blood::display_extended(pixels, gain, out);
+}
+
+/// [`extended_display_run`] of one sample.
 pub fn extended_display_sample(pixel: [f32; 4], gain: f32) -> [u16; 4] {
-    let alpha = pixel[3];
-    let rgb =
-        |v: f32| half::f16::from_f32((v * gain).clamp(-FLOAT_RANGE_MAX, FLOAT_RANGE_MAX) * alpha);
-    [
-        rgb(pixel[0]).to_bits(),
-        rgb(pixel[1]).to_bits(),
-        rgb(pixel[2]).to_bits(),
-        half::f16::from_f32(alpha).to_bits(),
-    ]
+    let mut out = [[0; 4]];
+    extended_display_run(&[pixel], gain, &mut out);
+    out[0]
 }
 
 /// R4: Dodge or Burn on a float layer's linear samples (module doc).
 pub(crate) struct DodgeBurnLinear {
-    exposure: f32,
-    range: u8,
-    burn: bool,
-    protect_tones: bool,
+    rule: DodgeBurnRecord,
     encoder: PrecisionToneEncoder,
     model: MatrixTrc,
+}
+
+/// The rule's numbers as Blood takes them.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct DodgeBurnRecord {
+    exposure: f32,
+    range: u32,
+    burn: u32,
+    protect_tones: u32,
     /// `D(shaped(1))` per channel: the factor above white.
     white: [f64; 3],
     /// `D(shaped(0))` per channel: the shift below zero.
@@ -314,59 +367,51 @@ impl DodgeBurnLinear {
         encoder: PrecisionToneEncoder,
         model: MatrixTrc,
     ) -> Self {
-        let white = decode_unit(&model, [shaped(1.0, exposure, range, burn); 3]);
-        let black = decode_unit(&model, [shaped(0.0, exposure, range, burn); 3]);
-        Self {
+        let mut rule = [DodgeBurnRecord {
             exposure,
-            range,
-            burn,
-            protect_tones,
+            range: range.into(),
+            burn: burn.into(),
+            protect_tones: protect_tones.into(),
+            white: [0.0; 3],
+            black: [0.0; 3],
+        }];
+        let curves = Curves {
+            encoder: None,
+            model: Some(&model),
+        };
+        curves.lend(|curves| blood::dodge_burn_ends(&mut rule, curves));
+        let [rule] = rule;
+        Self {
+            rule,
             encoder,
             model,
-            white,
-            black,
+        }
+    }
+
+    fn curves(&self) -> Curves<'_> {
+        Curves {
+            encoder: Some(&self.encoder),
+            model: Some(&self.model),
         }
     }
 
     /// The fully exposed target `t` of each RGB component (module doc, R4),
-    /// in f64 so the caller's lerp rounds once.
+    /// in f64: the number [`Self::mixed`] lerps to and rounds once, for its test.
     pub(crate) fn target(&self, rgb: [f32; 3]) -> [f64; 3] {
-        let shaped_triple = if self.protect_tones {
-            let mut group = encode_unit(&self.encoder, rgb.map(|v| f64::from(v).clamp(0.0, 1.0)));
-            crate::doc_retouch::protected(&mut group, self.exposure, self.range, self.burn);
-            group
-        } else {
-            let encoded = encode_unit(&self.encoder, rgb.map(f64::from));
-            encoded.map(|v| shaped(v, self.exposure, self.range, self.burn))
-        };
-        let toned = decode_unit(&self.model, shaped_triple);
-        std::array::from_fn(|c| {
-            let v = f64::from(rgb[c]);
-            if v > 1.0 {
-                v * self.white[c]
-            } else if v < 0.0 {
-                v + self.black[c]
-            } else {
-                toned[c]
-            }
-        })
+        let mut out = [0.0; 3];
+        self.curves()
+            .lend(|curves| blood::dodge_burn_target(&[self.rule], &rgb, &mut out, curves));
+        out
     }
 
     /// One straight pixel under stroke × selection `coverage` (0…1]:
     /// `v + c·(t − v)` per RGB component in f64, rounded once to f32 and
     /// held to ±65504; alpha kept. An alpha-0 pixel is returned as it is.
     pub(crate) fn mixed(&self, pixel: [f32; 4], coverage: f64) -> [f32; 4] {
-        if pixel[3] == 0.0 {
-            return pixel;
-        }
-        let target = self.target([pixel[0], pixel[1], pixel[2]]);
-        let mut out = pixel;
-        for c in 0..3 {
-            let v = f64::from(pixel[c]);
-            out[c] =
-                ((v + coverage * (target[c] - v)) as f32).clamp(-FLOAT_RANGE_MAX, FLOAT_RANGE_MAX);
-        }
-        out
+        let mut out = [pixel];
+        self.curves()
+            .lend(|curves| blood::dodge_burn_mixed(&[self.rule], &mut out, coverage, curves));
+        out[0]
     }
 }
 
@@ -390,17 +435,15 @@ pub(crate) fn through_display(
     model: &MatrixTrc,
     master: impl Fn([f32; 3]) -> [f32; 3],
 ) -> [f32; 3] {
-    match rule {
-        DisplayRule::Mapped => {
-            let encoded = encode_unit(encoder, rgb.map(|v| f64::from(v).clamp(0.0, 1.0)));
-            decode_unit(model, master(encoded)).map(|v| v as f32)
-        }
-        DisplayRule::Scaled => {
-            let m = rgb.iter().fold(1.0_f64, |m, &v| m.max(f64::from(v)));
-            let c = rgb.map(|v| f64::from(v) / m);
-            let encoded = encode_unit(encoder, c.map(|v| v.max(0.0)));
-            let decoded = decode_unit(model, master(encoded));
-            std::array::from_fn(|k| (m * (decoded[k] + c[k].min(0.0))) as f32)
-        }
-    }
+    let scaled = rule == DisplayRule::Scaled;
+    let curves = Curves {
+        encoder: Some(encoder),
+        model: Some(model),
+    };
+    let mut codes = [[0.0; 3]];
+    curves.lend(|curves| blood::display_before(scaled, &rgb, &mut codes, curves));
+    let codes = [master(codes[0])];
+    let mut out = [0.0; 3];
+    curves.lend(|curves| blood::display_after(scaled, &rgb, &codes, &mut out, curves));
+    out
 }

@@ -1,0 +1,13 @@
+namespace doctored.duotone_ink
+
+test "the combinations come by size, then in order" {
+    assert overprint_subsets(1).is_empty()
+    assert overprint_subsets(3) == [0b011, 0b101, 0b110, 0b111]
+    assert overprint_subsets(4).len() == 11
+}
+
+test "bare paper and full ink are their own primaries" {
+    let primaries: [[f64; 3]; 2] = [[0.9, 1.0, 0.8], [0.1, 0.2, 0.3]]
+    assert mix(primaries, [1.0]) == [0.9, 1.0, 0.8]
+    assert mix(primaries, [0.0]) == [0.1, 0.2, 0.3]
+}

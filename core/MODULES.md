@@ -257,11 +257,11 @@ Detail belongs in the source file's own header comment.
 - `float_retouch.rs` — the f32 arm of the typed retouch: staging, the linear clone walk, encode → shared kernel → decode for heal, spot heal and fill.
 - `float_retouch_brush.rs` — the f32 arm of the Blur, Sharpen, Sponge, Smudge and History brushes: plans, walks over the shared kernels, admission record.
 - `retouch_encoding.rs` — kernel: W, the sRGB-only encoding a float heal or fill solves in (log above white, ±65535); not `display_encoding`'s E.
-- `display_encoding.rs` — kernel: E/D (log above white) for display-referred float filters and the float spot overprint; R1–R5, E, M, A, `scaled`; X, the EDR sample.
+- `display_encoding.rs` — kernel: E/D (log above white) for display-referred float filters and the float spot overprint; R1–R5, A, `scaled`; X, the EDR sample; in `blood/`, a profile's curves here.
 - `retouch_brush.rs` — kernel of the Blur, Sharpen and Sponge brushes: per-pixel targets, Vibrance, the mix and `mix_over`.
 - `retouch_smudge.rs` — kernel of the Smudge brush: the sub-stepped drag over a premultiplied f32 field, and its work charge.
 - `doc_retouch_brush.rs` — byte adapters: `retouch_brush_layer` (Blur / Sharpen / Sponge, Vibrance, Sample All Layers) and `history_brush_layer`.
-- `doc_retouch.rs` — byte Dodge and Burn: the stroke overlay's alpha read as coverage, the tone math on the layer's straight colour.
+- `doc_retouch.rs` — byte Dodge and Burn: the stroke overlay's alpha read as coverage, the tone math (`blood/doc_retouch.blood`) on the layer's straight colour.
 - `retouch_brush_sampling.rs` — Sample All Layers: `SAMPLE_ALL_LAYERS` and the sampled picture at 8, 16, 32 bits and CMYK; the float sampled walk.
 - `doc_smudge.rs` — byte adapter `smudge_layer`: the smudge kernel over the stroke's footprint on a layer, dabs in canvas coordinates.
 - `art_history_stroke.rs` — KERNEL of the Art History Brush: request, style names, the paint loop, `Part`/`Pair`; table, strokes, painting: `blood/art_history_stroke.blood`.
@@ -395,9 +395,9 @@ Detail belongs in the source file's own header comment.
 - `style_pattern_fill.rs` — `PatternFill`: the overlay's, a Pattern stroke's and a bevel texture's (`BevelTexture`) shared fill, its JSON, origin, sampler, Scale Effects.
 - `style_presets.rs` — style PRESETS (Styles panel): `preset_style` (strict, no inks, no anchors) and the twelve original built-ins.
 - `pattern_tile.rs` — KERNEL: the tile, its PYRAMID levels (RGBA, mapped `tile_level_mapped`, CMYK ink `ink_sampler`), the sampler, the rotation sampler (TWO-PASS).
-- `pattern_presets.rs` — KERNEL: the four frozen pattern presets, `PRESETS` and `preset_tile`.
-- `pattern_samples.rs` — KERNEL: a tile's native samples (`rgb16`, `rgb32`, `cmyk16`): codec, RGB level texels, ink texels, turn permutation.
-- `pattern_define.rs` — KERNEL: Define Pattern's float raster and its native samples; exports `dr_pattern_tile_from_linear`, `dr_clipboard_payload_pattern_native` (`ffi_style.rs`).
+- `pattern_presets.rs` — KERNEL: the four frozen pattern presets, `PRESETS` and `preset_tile` (texels in `blood/`).
+- `pattern_samples.rs` — KERNEL: a tile's native samples (`rgb16`, `rgb32`, `cmyk16`): kinds, lengths; codec, RGB level texels, ink texels, turn permutation in `blood/`.
+- `pattern_define.rs` — KERNEL: Define Pattern's float raster and native samples (`blood/`), behind `dr_pattern_tile_from_linear`, `dr_clipboard_payload_pattern_native`.
 - `style_json.rs` / `style_json_write.rs` / `style_names.rs` — the ONE strict/lenient parser (clamp table, four-decimal quantization), the canonical writer, and the name tables both read.
 - `style_json_keys.rs` — the style JSON key table and `unknown_key`: both style setters refuse a key the schema does not name, by its path.
 - `style_render.rs` — the padded shape plane (with sub-planes) and the per-effect dispatch. Its parts: `style_plane_ops.rs` (in `blood/`), `style_gradient.rs`, `style_cache.rs`, `style_reuse.rs`.
@@ -459,7 +459,7 @@ Detail belongs in the source file's own header comment.
 - `precision_document_edit.rs` — typed structure edits that keep attached masks and document channels.
 - `precision_adjustment.rs` / `precision_color.rs` / `ffi_precision_color.rs` — typed live/destructive adjustment and captured-profile edits; `AdjustmentAdmission`: the ONE adjustment charge.
 - `gray16_import.rs` — the Phase 11D 16-bit GRAYSCALE interpretation: `GrayInterpretation` is either `SrgbCodes` or `GrayProfile(curve)`; the document profile is always sRGB.
-- `gray_working.rs` — KERNEL: `GrayWorkingSpace`, Color Settings' seven Gray spaces as `Y^e` (Dot Gain, Gray Gamma) and sGray, `linear`, the luminosity load measured against Photoshop.
+- `gray_working.rs` — KERNEL: `GrayWorkingSpace`, Color Settings' seven Gray spaces as `Y^e` and sGray, by name; both curves in `blood/gray_working.blood`, measured against Photoshop.
 - `gray_document.rs` — the Grayscale mode: `GrayPolicy` (Gray ICC, depth, RGB twin, luminance), the gate (every parser op admitted or refused for good), the permanent sentences, New Grayscale.
 - `gray_art_history.rs` — the 8-bit u16-record Art History walk (`U16Art`, its `kind`): Gray (`GRAY_ART`) and Lab (`LAB_ART`); plan and apply as `doc_art_history`.
 - `gray_artwork.rs` — a type, shape or fill layer's colours as their gray (Mode rule, custom tiles too) and the fold of its published pixels.
@@ -467,7 +467,7 @@ Detail belongs in the source file's own header comment.
 - `gray_filter.rs` — Gray filter gate (Clouds greyed, Liquify admitted), the one-channel fold, the Sponge's middle gray, retouch refusals.
 - `gray_style.rs` — a Gray document's style colours greyed (hex, wide, tiles), effect-mode and Blend If refusals, RGB → Gray's style pass, open check.
 - `gray_io.rs` — which gray PNG/TIFF/JPEG files open as Gray documents (header only) and `open_gray`; its plan.
-- `gray_encode.rs` — KERNEL: one-channel encoders: PNG L8/LA8/L16/LA16, TIFF gray (+ alpha) 8/16, JPEG L8, behind the export sidecar.
+- `gray_encode.rs` — KERNEL: one-channel encoders: PNG L8/LA8/L16/LA16 (16-bit bytes in `blood/`), TIFF gray (+ alpha) 8/16, JPEG L8, behind the export sidecar.
 - `gray_export.rs` — a Gray document's kept-gray export (profile document): R and alpha of the staged u16 composite, Gray ICC; refusals.
 - `gray_convert.rs` — Image ▸ Mode ▸ Grayscale from RGB or Lab (u16 and float, tree carried), RGB Color back through Convert to Profile; plans, blockers.
 - `gray_native.rs` — the Gray document in the native format: word 106 in the CMYK slot and the `GRAY` table before LIDS.
@@ -505,35 +505,35 @@ Detail belongs in the source file's own header comment.
 - `lab_gray.rs` — Lab → Grayscale's L* rule (L*⁻¹, the Gray curve; take-confirmed), its blocker, `EXTRA_BYTES_PER_PIXEL`.
 - `ffi_lab.rs` — every `dr_*lab*` export of the Lab Color mode: New, conversions and plans, the view, thumbnail, Lab TIFF save, `dr_lab_kernel_rgb`.
 - `indexed_document.rs` — `IndexedPolicy` (palette, t, plane), render, `with_table`, `with_indexed`, the gate (`IndexedRoute`), sentences (disabled, one layer, RGB only).
-- `indexed_edge.rs` — KERNEL: the edge rule (THRESH k = 131) by `EdgeInk` (`Blend` too); `clear_index` (t, else nearest the background colour, lazy); test seams.
+- `indexed_edge.rs` — KERNEL: the edge rule (THRESH k = 131) by `EdgeInk`, a row a call to `blood/`; `clear_index` (t, else nearest the background colour, lazy); checks; test seams.
 - `indexed_paint.rs` — paint (any mode), Fill, Stroke, Bucket, erasers, Cut, Clone Stamp, History Brush, then `republish`; `rebuild`; the background key.
 - `indexed_geometry.rs` — canvas geometry, layer transforms: exact via `carried` (new area `clear_index` of the background), else resample + re-index.
 - `indexed_transform.rs` — `move_selected`, `transform_selected` (layer, alpha channel) and Warp, exact via `carried`, else re-indexed; the background key.
 - `indexed_profile.rs` — Assign Profile (indices, table codes kept), Convert to Profile (table converted; own profile returns first), RGB only; `plan`.
 - `indexed_clipboard.rs` — Paste and Paste Special: RGB paste, optional `set_mask`, Merge Down, re-index; `paste_plan`, `PASTE_MERGE_BYTES_PER_PIXEL`.
-- `indexed_palette.rs` — KERNEL: Web, Uniform, System, Exact, Adaptive palettes, forced colours (Custom too), matte, `nearest_entry` and its memo, Floyd–Steinberg.
-- `indexed_dither.rs` — KERNEL: Pattern (Bitmap's 8×8 Bayer) and Noise (Dissolve's hash) ordered dithers, `DITHER_SPREAD`; declared, kept by their take (Pattern missed, Noise refused).
+- `indexed_palette.rs` — KERNEL: Web, Uniform, System, Exact, Adaptive palettes, forced colours, matte, `nearest_entry` and memo, Floyd–Steinberg (`blood/`); names, refusals, memory.
+- `indexed_dither.rs` — KERNEL: Pattern (Bitmap's 8×8 Bayer) and Noise (Dissolve's hash) ordered dithers (`blood/`); declared, kept by their take (Pattern missed, Noise refused).
 - `indexed_convert.rs` — Mode ▸ Indexed Color from 8-bit RGB/Gray (options, dithers, forced table, plan, one-layer rule), back to RGB; `TO_INDEXED_BYTES_PER_PIXEL`.
-- `indexed_act.rs` — KERNEL: `ColorTable`, Adobe `.act` parse/encode (768/772 B), the table JSON, the Custom palette (`custom`).
+- `indexed_act.rs` — KERNEL: `ColorTable`, Adobe `.act` parse/encode (768/772 B, bytes in `blood/`), the table JSON, the Custom palette (`custom`).
 - `indexed_table.rs` — Mode ▸ Color Table on a document (get, plan, set keeping the plane; `retabled`), `.act` read/write by path.
 - `indexed_io.rs` — which PNG/GIF/palette TIFF files open as Indexed (header only, `indexed_source_at`), `open_indexed`; `OPEN_BYTES_PER_PIXEL`.
 - `indexed_tiff.rs` — palette TIFF facts (Photometric 3), decode to indices and transparent index, `open_plan`, the export preview's decode.
 - `indexed_encode.rs` — palette PNG (type 3), GIF89a and TIFF (Photometric 3) encoders over a palette, transparent index and plane.
 - `indexed_export.rs` — the kept-Indexed export (PNG/GIF/TIFF), refusals (a hidden layer too), plan, stages; Export Layers of the Index layer; `EXPORT_BYTES_PER_PIXEL`.
 - `indexed_psd.rs` — colour-mode-2 PSD/PSB: import report, stored-composite open, export report and writer (Photoshop's form: no layer record), `indexed_psd_worst_case`.
-- `indexed_psd_records.rs` — KERNEL: the ONE reader and writer of the 768-byte planar colour table and resources 1046 (count) and 1047 (transparent index).
+- `indexed_psd_records.rs` — KERNEL: the ONE reader and writer (`blood/`) of the 768-byte planar colour table and resources 1046 (count) and 1047 (transparent index).
 - `indexed_native.rs` — the Indexed document in the native format: word 108 in the CMYK slot and the `INDX` table before LIDS.
 - `ffi_indexed.rs` — every export of the Indexed Color mode: source test, open, conversions and plan, index under a point, Color Table get/plan/set, `.act` read/write, paste plan/apply.
-- `duotone_ink.rs` — KERNEL: `DuotoneInks` (1–4 Lab inks, 13-slot curves, overprints), parse/JSON, coverage splines, the Neugebauer mix.
+- `duotone_ink.rs` — KERNEL: `DuotoneInks` (1–4 Lab inks, 13-slot curves, overprints), checks, parse/JSON; subsets, primaries, spline points, the Neugebauer mix in `blood/`.
 - `duotone_document.rs` — Duotone: a Gray document with a description: options, Mode ▸ Duotone plan/set, the view (one table), thumbnail, refusals; `TO_DUOTONE_BYTES_PER_PIXEL`.
 - `duotone_native.rs` — the Duotone document in the native format: word 109 in the CMYK slot and the `DUOT` table after `GRAY`.
-- `duotone_ado.rs` — KERNEL: Photoshop's duotone specification (PSD colour-mode data = `.ado`) read/written, `DuotoneFileBlock`.
+- `duotone_ado.rs` — KERNEL: Photoshop's duotone specification (PSD colour-mode data = `.ado`) read/written (fields in `blood/`, names, refusals here), `DuotoneFileBlock`.
 - `duotone_files.rs` — the PSD/PSB carry (`container_inks`, `into_duotone_file`) and `.ado` file I/O.
 - `duotone_convert.rs` — the render through the inks (RGB in the twin), the shared tree assembly, its blockers and plan, Duotone → RGB.
 - `duotone_gray.rs` — Duotone → Grayscale (the inks' luminance in its own Gray profile, one table) and Duotone → Bitmap (that, then Bitmap); their plans.
 - `ffi_duotone.rs` — every `dr_*duotone*` export of the Duotone mode: options, Mode ▸ Duotone plan/set, the view, render, → RGB, `.ado`, thumbnail, → Grayscale, → Bitmap.
 - `bitmap_document.rs` — `BitmapPolicy` (packed 1-bit plane), render, `with_bitmap`, the gate (`BitmapRoute`, `admit_selected`), three refusal tiers.
-- `bitmap_method.rs` — KERNEL: Threshold, the fitted Pattern table, `DIFFUSION` (Sierra Lite), Halftone, Custom tile; packing, Size Ratio, `white_over`.
+- `bitmap_method.rs` — KERNEL: the five methods' rows, packing, Size Ratio, `white_over` (`blood/`); the shipped rules `DIFFUSION` (Sierra Lite) and `HALFTONE`, sizes, memory.
 - `bitmap_edit.rs` — paint, Gradient, geometry, Perspective Crop, Clone, selected pixels and Cut on the Gray storage, ink snap, `republish` by `white_over`.
 - `bitmap_tools.rs` — Liquify (the selected edit) and the History Brush on the Gray storage, then `bitmap_edit::republish`.
 - `bitmap_convert.rs` — Mode ▸ Bitmap from 8-bit Gray (options, pattern tile, Output resolution, plan, one-layer rule), Gray back with a Size Ratio.
@@ -561,7 +561,7 @@ Detail belongs in the source file's own header comment.
 - `float_document.rs` / `float_io.rs` / `float_native.rs` / `float_stats.rs` / `ffi_float.rs` — the 11F 32-BIT FLOAT MODE; `build(.., float)` is the ONE storage gate; words 67/72 float masters.
 - `exr_float.rs` — the OpenEXR SEAM: inspect, decode and encode over the `exr` crate, pure and with no policy; `float_io.rs` owns alpha, primaries and the finite rule.
 - `radiance_hdr.rs` — the Radiance RGBE SEAM: inspect, decode and encode over `image::codecs::hdr`, with the `PRIMARIES=` line; no policy of its own.
-- `float_primaries.rs` — xy chromaticities: Rec.709, Display P3 and BT.2020 constants, the 0.002 match, `conversion` between primaries and `luminance_row`.
+- `float_primaries.rs` — xy chromaticities: Rec.709, Display P3 and BT.2020 constants, the 0.002 match, `conversion` between primaries and `luminance_row` (arithmetic in `blood/`).
 - `hdr_transfer.rs` — kernel: BT.2100 PQ and HLG signal↔linear and the one reference-white rule (1.0 = 203 cd/m², an SDR base's white for a gain map); in `blood/`.
 - `float_host_intake.rs` — a host-decoded HDR still (f32 linear, or PQ/HLG codes) into a float document through `float_io::document_of`.
 - `float_view.rs` — `FloatView`, `display_rgba8_view` (view exposure, candidate tone map) and `display_extended` (the EDR view's binary16 buffer, its plan).

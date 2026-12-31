@@ -16,7 +16,7 @@
 //!   is decided BEFORE the rule, because t's palette colour is the matte, not
 //!   a backdrop to project against;
 //! - every other changed pixel takes THRESH: E when the pixel's coverage
-//!   α ≥ [`THRESH_K`]/255, else its old index. α is the projection of the
+//!   α ≥ `THRESH_K`/255, else its old index. α is the projection of the
 //!   result c onto the ink from the backdrop s (the old index's colour):
 //!   α = clamp(Σ(c−s)(ink−s) / Σ(ink−s)², 0, 1), with α = 1 when the ink IS
 //!   the backdrop (Σ(ink−s)² = 0: no division, no NaN).
@@ -86,9 +86,13 @@
 //! [`BACKGROUND`]), and [`reindex`] looks it up only on the first pixel
 //! that ends clear, through `indexed_palette::nearest_entry`, so a no-t
 //! re-index with no clear pixel builds no second memo.
+//!
+//! A row's rule is Blood's (`blood/indexed_edge.blood`); the checks of a request, the memory and the reading of the
+//! result's rows are here.
 
-use crate::blend::{blend_kind, BlendKind, BlendMode};
-use crate::indexed_palette::{nearest_entry, NearestMap, Rgb};
+use crate::blend::BlendMode;
+use crate::blood;
+use crate::indexed_palette::{NearestMap, Rgb};
 
 /// The default background colour (D), white: the colour a clear
 /// pixel becomes on a document with no transparent index when the request
@@ -99,10 +103,9 @@ pub(crate) const BACKGROUND: Rgb = [255, 255, 255];
 /// transparent index t, else E of `background`, the nearest entry, ties
 /// to the lowest index. The one home of the background rule.
 pub(crate) fn clear_index(palette: &[Rgb], transparent: Option<u8>, background: Rgb) -> u8 {
-    match transparent {
-        Some(t) => t,
-        None => nearest_entry(palette, None, background),
-    }
+    let mut out = 0;
+    blood::indexed_clear_index(palette, entry_code(transparent), &background, &mut out);
+    out
 }
 
 /// The ink a changed pixel is projected against (module doc).
@@ -121,29 +124,22 @@ pub enum EdgeInk {
     Clear,
 }
 
-/// The full-strength colour of `ink` in `mode` over backdrop `s`, 8-bit
-/// codes (module doc): `blend::blend_kind`'s function at unit scale, each
-/// channel rounded back to a code; Dissolve's is the ink.
-fn blend_target(s: Rgb, ink: Rgb, mode: BlendMode) -> Rgb {
-    let unit = |v: [u8; 3]| v.map(|c| f32::from(c) / 255.0);
-    let code = |v: f32| (f64::from(v).clamp(0.0, 1.0) * 255.0).round() as u8;
-    match blend_kind(mode) {
-        BlendKind::Separable(b) => {
-            [0, 1, 2].map(|c| code(b.at(f32::from(s[c]) / 255.0, f32::from(ink[c]) / 255.0)))
+impl EdgeInk {
+    /// The ink as Blood takes it: its kind, its colour and its mode's code.
+    fn parts(self) -> (u32, [u8; 3], i32) {
+        match self {
+            EdgeInk::Fixed(ink) => (0, ink, 0),
+            EdgeInk::Blend(ink, mode) => (1, ink, mode as i32),
+            EdgeInk::Own => (2, [0; 3], 0),
+            EdgeInk::Clear => (3, [0; 3], 0),
         }
-        BlendKind::NonSeparable(b) => b.at(unit(s), unit(ink)).map(code),
-        BlendKind::Dissolve => ink,
     }
 }
 
-/// THRESH's k (module doc): a changed edge pixel takes E when its coverage
-/// α ≥ 131/255, take1's fitted best.
-pub(crate) const THRESH_K: i64 = 131;
-
-/// Below this alpha a changed pixel is transparent (the transparent index's
-/// side), as Mode ▸ Indexed Color's Transparency reads alpha
-/// (`indexed_palette::prepare`).
-const ALPHA_OPAQUE_FROM: u8 = 128;
+/// An optional index as Blood takes it: −1 for none.
+fn entry_code(index: Option<u8>) -> i64 {
+    index.map_or(-1, i64::from)
+}
 
 /// What one re-index reads (module doc).
 pub(crate) struct EdgeInput<'a> {
@@ -161,17 +157,6 @@ pub(crate) struct EdgeInput<'a> {
     pub(crate) background: Rgb,
 }
 
-/// Whether a changed pixel `c` over backdrop `s` takes E (THRESH, module doc).
-fn takes_ink(c: Rgb, s: Rgb, ink: Rgb) -> bool {
-    let (mut num, mut den) = (0i64, 0i64);
-    for k in 0..3 {
-        let d = i64::from(ink[k]) - i64::from(s[k]);
-        num += (i64::from(c[k]) - i64::from(s[k])) * d;
-        den += d * d;
-    }
-    den == 0 || 255 * num >= THRESH_K * den
-}
-
 /// The plane after an op (module doc). `row(y, buf)` fills row `y` of the
 /// op's result as straight RGBA8 (`indexed_palette::code8` of its samples).
 pub(crate) fn reindex(
@@ -187,7 +172,9 @@ pub(crate) fn reindex(
         if before.len() != count {
             return Err("the Indexed Color index plane does not match the canvas".into());
         }
-        if before.iter().any(|&i| usize::from(i) >= entries) {
+        let mut within = false;
+        blood::indexed_within(before, entries, &mut within);
+        if !within {
             return Err("an Indexed Color index is outside the palette".into());
         }
     } else if input.ink == EdgeInk::Clear {
@@ -197,13 +184,14 @@ pub(crate) fn reindex(
         return Err("an Indexed Color index is outside the palette".into());
     }
     // Looked up on the first pixel that ends clear (module doc).
-    let mut clear = None;
+    let mut clear = -1;
     let mut map = NearestMap::new(input.palette.to_vec(), input.transparent.map(usize::from))?;
     // E of a `Fixed` or `Blend` ink, looked up once.
     let fixed = match input.ink {
-        EdgeInk::Fixed(ink) | EdgeInk::Blend(ink, _) => Some(map.index(ink)),
-        EdgeInk::Own | EdgeInk::Clear => None,
+        EdgeInk::Fixed(ink) | EdgeInk::Blend(ink, _) => i32::from(map.index(ink)),
+        EdgeInk::Own | EdgeInk::Clear => -1,
     };
+    let (kind, color, mode) = input.ink.parts();
     let mut out = Vec::new();
     out.try_reserve_exact(count)
         .map_err(|_| "the Indexed Color plane could not be allocated")?;
@@ -211,51 +199,22 @@ pub(crate) fn reindex(
     for y in 0..input.height {
         row(y, &mut line)?;
         let start = y as usize * width;
-        for (x, px) in line.iter().enumerate() {
-            let old = input.before.map(|before| before[start + x]);
-            let backdrop = old.map(|old| {
-                let s = input.palette[usize::from(old)];
-                let clear = Some(old) == input.transparent;
-                (old, s, clear)
-            });
-            if let Some((old, s, clear)) = backdrop {
-                if *px == [s[0], s[1], s[2], if clear { 0 } else { 255 }] {
-                    out.push(old);
-                    continue;
-                }
-            }
-            let own = [px[0], px[1], px[2]];
-            let index = if px[3] < ALPHA_OPAQUE_FROM {
-                *clear.get_or_insert_with(|| {
-                    clear_index(input.palette, input.transparent, input.background)
-                })
-            } else {
-                match (backdrop, input.ink) {
-                    // An erase moves alpha only (`Clear` always has a
-                    // backdrop: checked above).
-                    (Some((old, ..)), EdgeInk::Clear) => old,
-                    (Some((old, s, false)), EdgeInk::Fixed(ink)) => {
-                        if takes_ink(own, s, ink) {
-                            fixed.unwrap_or(old)
-                        } else {
-                            old
-                        }
-                    }
-                    (Some((old, s, false)), EdgeInk::Blend(ink, mode)) => {
-                        let target = blend_target(s, ink, mode);
-                        if takes_ink(own, s, target) {
-                            map.index(target)
-                        } else {
-                            old
-                        }
-                    }
-                    (Some((_, _, false)), _) => map.index(own),
-                    // A t backdrop, or none: E, before the rule.
-                    _ => fixed.unwrap_or_else(|| map.index(own)),
-                }
-            };
-            out.push(index);
-        }
+        let before = input.before.map_or(&[][..], |b| &b[start..start + width]);
+        out.resize(start + width, 0);
+        blood::indexed_reindex_row(
+            input.palette,
+            entry_code(input.transparent),
+            &mut map.memo,
+            kind,
+            &color,
+            mode,
+            fixed,
+            &input.background,
+            &mut clear,
+            before,
+            &line,
+            &mut out[start..],
+        );
     }
     Ok(out)
 }

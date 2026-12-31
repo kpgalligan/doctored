@@ -604,16 +604,12 @@ impl DepthBlur {
         let pixels = Hosted::<dyn Pixels>::new(&read);
         let encode = |rgba: &mut [[f32; 4]]| {
             if let Some(e) = encoding {
-                for p in rgba {
-                    *p = e.encode(*p);
-                }
+                e.encode_run(rgba);
             }
         };
         let decode = |rgba: &mut [[f32; 4]]| {
             if let Some(e) = encoding {
-                for p in rgba {
-                    *p = e.decode(*p);
-                }
+                e.decode_run(rgba);
             }
         };
         let encode = Hosted::<Recolour>::new(&encode);
@@ -677,14 +673,12 @@ impl DepthBlur {
                     let w = dimensions.0 as usize;
                     let mut codes = zeros(w, [0.0; 4])?;
                     for (row, grain) in out.chunks_exact_mut(w).zip(grain.chunks_exact(w)) {
-                        for (code, p) in codes.iter_mut().zip(&*row) {
-                            *code = e.encode(*p);
-                        }
+                        codes.copy_from_slice(row);
+                        e.encode_run(&mut codes);
                         let mut grained = codes.clone();
                         kernel.combine_run(&mut grained, grain, range);
-                        for ((p, code), result) in row.iter_mut().zip(&codes).zip(grained) {
-                            *p = e.decode_changed(*p, *code, result);
-                        }
+                        e.decode_changed_run(row, &codes, &mut grained);
+                        row.copy_from_slice(&grained);
                     }
                 }
                 None => kernel.combine_run(&mut out, &grain, range),

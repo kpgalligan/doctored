@@ -1,0 +1,31 @@
+namespace doctored.indexed_palette
+
+test "the Web cube holds its levels, blue fastest" {
+    let out: [[u8; 3]; 216] = [[9u8, 9u8, 9u8]; 216]
+    assert cube(6, mut out) == 216
+    assert out[0] == [0, 0, 0]
+    assert out[1] == [0, 0, 51]
+    assert out[36] == [51, 0, 0]
+    assert out[215] == [255, 255, 255]
+}
+
+test "a cut splits where half the count is, the lower part in its place" {
+    // Four grays, the first as many as the others together.
+    let colors: [[u32; 2]; 4] = [[0x000000, 3], [0x101010, 1], [0x202020, 1], [0x303030, 1]]
+    assert cut_of(colors, 6) == 1
+    assert widest(colors) == (0, 0x30)
+    assert mean(colors[1..4], 3) == [0x20, 0x20, 0x20]
+}
+
+test "a tie goes to the lowest entry and never to the transparent one" {
+    let palette: [[u8; 3]; 3] = [[10, 0, 0], [20, 0, 0], [15, 5, 0]]
+    assert nearest_entry(palette, -1, [15, 0, 0]) == 0
+    assert nearest_entry(palette, 0, [15, 0, 0]) == 1
+}
+
+test "alpha is transparent below half without a matte and at zero with one" {
+    assert prepare([1, 2, 3, 127], true, .None).is_none()
+    assert prepare([1, 2, 3, 128], true, .None) == .Some([1, 2, 3])
+    assert prepare([1, 2, 3, 0], true, .Some([7, 7, 7])).is_none()
+    assert prepare([1, 2, 3, 0], false, .None) == .Some([255, 255, 255])
+}

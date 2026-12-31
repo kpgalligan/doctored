@@ -1,0 +1,467 @@
+// The display encoding of a 32-bit float document, ported from `core/src/display_encoding.rs`, whose module doc has E,
+// D, the rules stated on them (R1 to R5, A, X) and why the curve is continued above white as it is.
+//
+// The curves on 0…1 are the document profile's and stay in Rust (`encode_unit`, `decode_unit`), so each function here
+// takes a run of pixels and hands a batch of them at a time to a closure: `encode`, linear components to codes, or
+// `decode`, codes to linear components. A display-referred operation is Rust's too, so A is cut where it runs.
+namespace doctored.display_encoding
+
+/// The pixels a closure is handed at a time.
+const BATCH: u64 = 64
+
+/// `v` inside the stored range.
+fn held(v: f32) -> f32 {
+    std.f32.clamp(v, -doctored.float_document.FLOAT_RANGE_MAX, doctored.float_document.FLOAT_RANGE_MAX)
+}
+
+/// Rust's `copysign`.
+fn copysign(v: f64, sign: f64) -> f64 {
+    let magnitude = v.to_bits() & 0x7FFF_FFFF_FFFF_FFFF
+    std.f64.from_bits(magnitude | (sign.to_bits() & 0x8000_0000_0000_0000))
+}
+
+/// E of a component's magnitude, in binary64: `curve` is the encoder's code of it, read at or below white.
+fn code_of(magnitude: f64, curve: f32, slope: f64) -> f64 needs { doctored.libm.Libm } {
+    if magnitude <= 1.0 { return curve.to_f64() }
+    1.0 + slope * doctored.libm.Libm.log(magnitude)
+}
+
+/// D of a code's magnitude, held to the stored range: `curve` is the profile's light of it, read at or below white.
+fn light_of(magnitude: f64, curve: f64, slope: f64) -> f64 needs { doctored.libm.Libm } {
+    let linear = if magnitude <= 1.0 {
+        curve
+    } else {
+        doctored.libm.Libm.exp((magnitude - 1.0) / slope)
+    }
+    doctored.float.min64(linear, doctored.float_document.FLOAT_RANGE_MAX.to_f64())
+}
+
+/// Straight linear samples with their RGB encoded; alpha kept. `slope` is each channel's at white.
+fn encode_run(
+    mut row: [[f32; 4]],
+    slope: [f64; 3],
+    encode: ([[f64; 3]], mut [[f32; 3]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let magnitude: [[f64; 3]; 64] = [[0.0f64, 0.0f64, 0.0f64]; 64]
+    let curve: [[f32; 3]; 64] = [[0.0f32, 0.0f32, 0.0f32]; 64]
+    let count = row.len()
+    let from: u64 = 0
+    while from < count {
+        let n = std.num.min(BATCH, count - from)
+        for i in 0..n { for c in 0..3 { magnitude[i][c] = row[from + i][c].abs().to_f64() } }
+        encode(magnitude[0..n], mut curve[0..n])?
+        for i in 0..n {
+            for c in 0..3 {
+                let code = code_of(magnitude[i][c], curve[i][c], slope[c])
+                row[from + i][c] = copysign(code, row[from + i][c].to_f64()).to_f32()
+            }
+        }
+        from += n
+    }
+}
+
+/// Encoded samples as linear light, RGB inside `±FLOAT_RANGE_MAX`
+/// whatever the code; alpha kept.
+fn decode_run(
+    mut row: [[f32; 4]],
+    slope: [f64; 3],
+    decode: ([[f32; 3]], mut [[f64; 3]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let held: [[f32; 3]; 64] = [[0.0f32, 0.0f32, 0.0f32]; 64]
+    let curve: [[f64; 3]; 64] = [[0.0f64, 0.0f64, 0.0f64]; 64]
+    let count = row.len()
+    let from: u64 = 0
+    while from < count {
+        let n = std.num.min(BATCH, count - from)
+        for i in 0..n {
+            for c in 0..3 {
+                held[i][c] = doctored.float.min64(row[from + i][c].abs().to_f64(), 1.0).to_f32()
+            }
+        }
+        decode(held[0..n], mut curve[0..n])?
+        for i in 0..n {
+            for c in 0..3 {
+                let magnitude = row[from + i][c].abs().to_f64()
+                let linear = light_of(magnitude, curve[i][c], slope[c])
+                row[from + i][c] = copysign(linear, row[from + i][c].to_f64()).to_f32()
+            }
+        }
+        from += n
+    }
+}
+
+/// The write of a run of pixels: `result` is the kernel's answer for `code`,
+/// the encoding of `linear`, and is overwritten. A component whose result is bitwise its
+/// code keeps `linear`'s bits; any other is decoded. Alpha is the
+/// result's.
+fn decode_changed_run(
+    linear: [[f32; 4]],
+    code: [[f32; 4]],
+    mut result: [[f32; 4]],
+    slope: [f64; 3],
+    decode: ([[f32; 3]], mut [[f64; 3]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let given: [[f32; 4]; 64] = [[0.0f32, 0.0f32, 0.0f32, 0.0f32]; 64]
+    let count = result.len()
+    let from: u64 = 0
+    while from < count {
+        let n = std.num.min(BATCH, count - from)
+        for i in 0..n { given[i] = result[from + i] }
+        decode_run(mut result[from..from + n], slope, decode)?
+        for i in 0..n {
+            for c in 0..3 {
+                if given[i][c].to_bits() == code[from + i][c].to_bits() {
+                    result[from + i][c] = linear[from + i][c]
+                }
+            }
+            result[from + i][3] = given[i][3]
+        }
+        from += n
+    }
+}
+
+/// `precision_image_build::unit_to_u16`: a unit value as its stored code.
+fn unit_to_u16(v: f32) -> u16 { (std.f32.clamp(v, 0.0, 1.0) * 65535.0).round().to_u16() }
+
+/// R1: straight float samples as their display codes. RGB through E after a
+/// clamp to 0…1 (`ToneMap::Clip`'s rule, so a value above white compares as
+/// white), then the one `unit_to_u16`; alpha through `unit_to_u16`. Bit for
+/// bit what `FloatPolicy::display_sample` under Clip quantizes to.
+fn display_codes(
+    pixels: [[f32; 4]],
+    mut out: [[u16; 4]],
+    encode: ([[f64; 3]], mut [[f32; 3]]) -> () fails E,
+) fails E {
+    let held: [[f64; 3]; 64] = [[0.0f64, 0.0f64, 0.0f64]; 64]
+    let curve: [[f32; 3]; 64] = [[0.0f32, 0.0f32, 0.0f32]; 64]
+    let count = pixels.len()
+    let from: u64 = 0
+    while from < count {
+        let n = std.num.min(BATCH, count - from)
+        for i in 0..n {
+            for c in 0..3 { held[i][c] = std.f32.clamp(pixels[from + i][c], 0.0, 1.0).to_f64() }
+        }
+        encode(held[0..n], mut curve[0..n])?
+        for i in 0..n {
+            for c in 0..3 { out[from + i][c] = unit_to_u16(curve[i][c]) }
+            out[from + i][3] = unit_to_u16(pixels[from + i][3])
+        }
+        from += n
+    }
+}
+
+/// X: one straight float sample as its extended-range display sample
+/// (module doc, X): `clamp(rgb · gain, ±65504) · alpha` and alpha, each as
+/// binary16 bits rounded to nearest-even.
+fn extended_display_sample(pixel: [f32; 4], gain: f32) -> [u16; 4] {
+    let alpha = pixel[3]
+    let out: [u16; 4] = [0, 0, 0, 0]
+    for c in 0..3 {
+        let light = held(pixel[c] * gain) * alpha
+        out[c] = light.to_f16().to_bits()
+    }
+    out[3] = alpha.to_f16().to_bits()
+    out
+}
+
+/// R4: Dodge or Burn on a float layer's linear samples (module doc).
+@repr(C) @derive(Copy)
+pub struct DodgeBurnLinear {
+    pub exposure: f32
+    pub range: u32
+    pub burn: u32
+    pub protect_tones: u32
+    /// `D(shaped(1))` per channel: the factor above white.
+    pub white: [f64; 3]
+    /// `D(shaped(0))` per channel: the shift below zero.
+    pub black: [f64; 3]
+}
+
+fn DodgeBurnLinear.shaped(rule: DodgeBurnLinear, v: f32) -> f32 needs { doctored.libm.Libm } {
+    doctored.doc_retouch.shaped(v, rule.exposure, rule.range, rule.burn != 0)
+}
+
+/// What the rule does to white and to black, in linear light.
+fn DodgeBurnLinear.ends(
+    rule: DodgeBurnLinear,
+    decode: ([[f32; 3]], mut [[f64; 3]]) -> () fails E,
+) -> [[f64; 3]; 2] needs { doctored.libm.Libm } fails E {
+    let white = rule.shaped(1.0)
+    let black = rule.shaped(0.0)
+    let codes: [[f32; 3]; 2] = [[white, white, white], [black, black, black]]
+    let out: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    decode(codes[0..2], mut out[0..2])?
+    out
+}
+
+/// The fully exposed target `t` of each RGB component (module doc, R4),
+/// in f64 so the caller's lerp rounds once.
+fn DodgeBurnLinear.target(
+    rule: DodgeBurnLinear,
+    rgb: [f32; 3],
+    encode: ([[f64; 3]], mut [[f32; 3]]) -> () fails E,
+    decode: ([[f32; 3]], mut [[f64; 3]]) -> () fails E,
+) -> [f64; 3] needs { doctored.libm.Libm } fails E {
+    let linear: [[f64; 3]; 1] = [[rgb[0].to_f64(), rgb[1].to_f64(), rgb[2].to_f64()]]
+    let toned: [[f32; 3]; 1] = [[0.0, 0.0, 0.0]]
+    if rule.protect_tones != 0 {
+        for c in 0..3 { linear[0][c] = std.f64.clamp(linear[0][c], 0.0, 1.0) }
+        encode(linear[0..1], mut toned[0..1])?
+        let group = toned[0]
+        doctored.doc_retouch.protected(mut group[0..3], rule.exposure, rule.range, rule.burn != 0)
+        toned[0] = group
+    } else {
+        encode(linear[0..1], mut toned[0..1])?
+        for c in 0..3 { toned[0][c] = rule.shaped(toned[0][c]) }
+    }
+    let light: [[f64; 3]; 1] = [[0.0, 0.0, 0.0]]
+    decode(toned[0..1], mut light[0..1])?
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 {
+        let v = rgb[c].to_f64()
+        out[c] = if v > 1.0 {
+            v * rule.white[c]
+        } else if v < 0.0 {
+            v + rule.black[c]
+        } else {
+            light[0][c]
+        }
+    }
+    out
+}
+
+/// One straight pixel under stroke × selection `coverage` (0…1]:
+/// `v + c·(t − v)` per RGB component in f64, rounded once to f32 and
+/// held to ±65504; alpha kept. An alpha-0 pixel is returned as it is.
+fn DodgeBurnLinear.mixed(
+    rule: DodgeBurnLinear,
+    pixel: [f32; 4],
+    coverage: f64,
+    encode: ([[f64; 3]], mut [[f32; 3]]) -> () fails E,
+    decode: ([[f32; 3]], mut [[f64; 3]]) -> () fails E,
+) -> [f32; 4] needs { doctored.libm.Libm } fails E {
+    if pixel[3] == 0.0 { return pixel }
+    let target = rule.target([pixel[0], pixel[1], pixel[2]], encode, decode)?
+    let out = pixel
+    for c in 0..3 {
+        let v = pixel[c].to_f64()
+        out[c] = held((v + coverage * (target[c] - v)).to_f32())
+    }
+    out
+}
+
+/// Which display form an adjustment takes (module doc, A).
+@derive(Copy)
+enum DisplayRule {
+    /// `D(master(E(clamp(v,0,1))))`.
+    Mapped
+    /// `m·(D(master(E(max(c,0)))) + min(c,0))`, `m = max(1, max rgb)`,
+    /// `c = rgb/m`.
+    Scaled
+}
+
+/// The Scaled form's `m` and `c`.
+fn scale_of(rgb: [f32; 3]) -> (f64, [f64; 3]) {
+    let m: f64 = 1.0
+    for c in 0..3 { m = doctored.float.max64(m, rgb[c].to_f64()) }
+    (m, [rgb[0].to_f64() / m, rgb[1].to_f64() / m, rgb[2].to_f64() / m])
+}
+
+/// What E is asked of, for a linear triple under `rule`; its codes are what the master, a rule defined on
+/// encoded numbers in 0…1, runs on (module doc, A).
+fn DisplayRule.before(rule: DisplayRule, rgb: [f32; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    match rule {
+        .Mapped => { for c in 0..3 { out[c] = std.f64.clamp(rgb[c].to_f64(), 0.0, 1.0) } }
+        .Scaled => {
+            let (_, scaled) = scale_of(rgb)
+            for c in 0..3 { out[c] = doctored.float.max64(scaled[c], 0.0) }
+        }
+    }
+    out
+}
+
+/// The triple's answer from the master's, `decoded` through D.
+/// In f64, for its caller to round once to f32.
+fn DisplayRule.after(rule: DisplayRule, rgb: [f32; 3], decoded: [f64; 3]) -> [f64; 3] {
+    match rule {
+        .Mapped => decoded,
+        .Scaled => {
+            let (m, scaled) = scale_of(rgb)
+            let out: [f64; 3] = [0.0, 0.0, 0.0]
+            for c in 0..3 { out[c] = m * (decoded[c] + doctored.float.min64(scaled[c], 0.0)) }
+            out
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/display_encoding.rs`. `context` has the document's curves (`source.encoded`, `source.decoded`). Each
+// answers 1, or 2 when the host stopped it; a trap answers 0.
+
+fn three(v: [f64]) -> [f64; 3] { [v[0], v[1], v[2]] }
+
+@export("drb_display_encode")
+pub fn export_encode(slope: [f64], mut row: [[f32; 4]], context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        encode_run(
+            mut row,
+            three(slope),
+            { linear, mut out => doctored.source.encoded(context, linear, mut out)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_display_decode")
+pub fn export_decode(slope: [f64], mut row: [[f32; 4]], context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        decode_run(
+            mut row,
+            three(slope),
+            { code, mut out => doctored.source.decoded(context, code, mut out)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_display_decode_changed")
+pub fn export_decode_changed(
+    slope: [f64],
+    linear: [[f32; 4]],
+    code: [[f32; 4]],
+    mut result: [[f32; 4]],
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    try {
+        decode_changed_run(
+            linear,
+            code,
+            mut result,
+            three(slope),
+            { given, mut out => doctored.source.decoded(context, given, mut out)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_display_codes")
+pub fn export_codes(pixels: [[f32; 4]], mut out: [[u16; 4]], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        display_codes(
+            pixels,
+            mut out,
+            { linear, mut codes => doctored.source.encoded(context, linear, mut codes)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_display_extended")
+pub fn export_extended(pixels: [[f32; 4]], gain: f32, mut out: [[u16; 4]]) -> i32 {
+    for i in 0..pixels.len() { out[i] = extended_display_sample(pixels[i], gain) }
+    1
+}
+
+/// `rule` is one record; its `white` and `black` are filled.
+@export("drb_dodge_burn_ends")
+pub fn export_dodge_burn_ends(mut rule: [DodgeBurnLinear], context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        let ends = rule[0].ends({ code, mut out => doctored.source.decoded(context, code, mut out)? })?
+        rule[0].white = ends[0]
+        rule[0].black = ends[1]
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_dodge_burn_target")
+pub fn export_dodge_burn_target(rule: [DodgeBurnLinear], rgb: [f32], mut out: [f64], context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        let made = rule[0].target(
+            [rgb[0], rgb[1], rgb[2]],
+            { linear, mut codes => doctored.source.encoded(context, linear, mut codes)? },
+            { code, mut light => doctored.source.decoded(context, code, mut light)? },
+        )?
+        for c in 0..3 { out[c] = made[c] }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `pixel` is one pixel, mixed in place.
+@export("drb_dodge_burn_mixed")
+pub fn export_dodge_burn_mixed(
+    rule: [DodgeBurnLinear],
+    mut pixel: [[f32; 4]],
+    coverage: f64,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    try {
+        pixel[0] = rule[0].mixed(
+            pixel[0],
+            coverage,
+            { linear, mut codes => doctored.source.encoded(context, linear, mut codes)? },
+            { code, mut light => doctored.source.decoded(context, code, mut light)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+fn rule_of(scaled: bool) -> DisplayRule { if scaled { .Scaled } else { .Mapped } }
+
+/// A's first half: the codes the master runs on.
+@export("drb_display_before")
+pub fn export_before(scaled: bool, rgb: [f32], mut codes: [[f32; 3]], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let linear: [[f64; 3]; 1] = [rule_of(scaled).before([rgb[0], rgb[1], rgb[2]])]
+    try {
+        doctored.source.encoded(context, linear[0..1], mut codes)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Its second, from the master's answer `codes`.
+@export("drb_display_after")
+pub fn export_after(scaled: bool, rgb: [f32], codes: [[f32; 3]], mut out: [f32], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let decoded: [[f64; 3]; 1] = [[0.0, 0.0, 0.0]]
+    try {
+        doctored.source.decoded(context, codes, mut decoded[0..1])?
+        let made = rule_of(scaled).after([rgb[0], rgb[1], rgb[2]], decoded[0])
+        for c in 0..3 { out[c] = made[c].to_f32() }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The numbers an f32 hides, for the test: E of `magnitude` and D of it, `curve` what each reads at or below white;
+/// then what the Scaled form asks E of for `rgb`, and its answer from `decoded`.
+@export("drb_display_numbers")
+pub fn export_numbers(
+    magnitude: f64,
+    curve: f64,
+    slope: f64,
+    rgb: [f32],
+    decoded: [f64],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    out[0] = code_of(magnitude, curve.to_f32(), slope)
+    out[1] = light_of(magnitude, curve, slope)
+    let scaled = DisplayRule.Scaled.after([rgb[0], rgb[1], rgb[2]], three(decoded))
+    let before = DisplayRule.Scaled.before([rgb[0], rgb[1], rgb[2]])
+    for c in 0..3 {
+        out[2 + c] = before[c]
+        out[5 + c] = scaled[c]
+    }
+    1
+}

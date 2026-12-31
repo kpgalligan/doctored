@@ -26,6 +26,7 @@ use crate::art_history_stroke::ArtRecord;
 use crate::artwork_window::Window;
 use crate::bayesian_color;
 use crate::bayesian_matting;
+use crate::bitmap_method::{DiffusionRecord, ErrorTap, ScreenRecord};
 use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
@@ -34,6 +35,7 @@ use crate::closed_form_matting;
 use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
 use crate::depth_blur;
+use crate::display_encoding::DodgeBurnRecord;
 use crate::doc_transform::SourceMap;
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
 use crate::focus_stack::Radii;
@@ -1754,6 +1756,186 @@ exports! {
         val range_percent: f32, val width: u32, val height: u32, out out: f32);
     fn cluster_weight = drb_cluster_weight(val distance: f32, val radius: f32, out out: f32);
 
+    // `blood/bitmap_method.blood`. A rule and a screen are slices of one; `line` is a row's values or bytes.
+    fn bitmap_white_over = drb_bitmap_white_over(
+        slice pixels: [u16; 4], val background_white: bool, edit bits: u8);
+    fn bitmap_white_code = drb_bitmap_white_code(
+        val gray: u8, val alpha: u8, val background_white: bool, out out: u8);
+    fn bitmap_threshold_row = drb_bitmap_threshold_row(slice gray: u8, edit out: u8);
+    fn bitmap_pattern_row = drb_bitmap_pattern_row(val y: u32, slice gray: u8, edit out: u8);
+    fn bitmap_halftone_row = drb_bitmap_halftone_row(
+        slice screen: ScreenRecord, slice spots: f64, val y: u32, slice gray: u8, edit out: u8);
+    fn bitmap_halftone_numbers = drb_bitmap_halftone_numbers(
+        slice screen: ScreenRecord, slice spots: f64, val x: usize, val y: u32, edit out: f64);
+    fn bitmap_custom_row = drb_bitmap_custom_row(
+        slice tile: u8, slice size: u32, val y: u32, slice gray: u8, edit out: u8);
+    fn bitmap_diffuse_row = drb_bitmap_diffuse_row(
+        slice rule: DiffusionRecord, slice taps: ErrorTap, edit errors: f64, val line: usize, val y: u32,
+        slice gray: u8, edit out: u8);
+    fn bitmap_spot_order = drb_bitmap_spot_order(val shape: u32, val n: usize, edit spots: f64);
+    fn bitmap_pack_row = drb_bitmap_pack_row(slice bits: u8, edit out: u8);
+    fn bitmap_unpack_row = drb_bitmap_unpack_row(slice packed_row: u8, edit bits: u8);
+    fn bitmap_is_white = drb_bitmap_is_white(slice packed_row: u8, val x: usize, out out: bool);
+    fn bitmap_block_average_row = drb_bitmap_block_average_row(
+        slice packed: u8, val line: usize, slice size: u32, val ratio: u32, val out_y: u32,
+        edit out: u8);
+    fn bitmap_threshold_tile = drb_bitmap_threshold_tile(slice rgba: u8, edit gray: u8);
+
+    // `blood/gray_working.blood` and `blood/gray_encode.blood`. A space crosses as its place.
+    fn gray_working = drb_gray_working(val space: u32, val back: bool, val v: f64, out out: f64);
+    fn gray_exponent = drb_gray_exponent(val space: u32, out out: f64);
+    fn native_bytes16 = drb_native_bytes16(slice samples: u16, edit out: u8);
+
+    // `blood/indexed_palette.blood` and `blood/indexed_dither.blood`. A prepared pixel is four bytes, its last 0 where it is
+    // transparent; a transparent index is itself, −1 for none, and `fill` what a transparent pixel takes.
+    fn indexed_forced = drb_indexed_forced(
+        val set: u32, slice table: [u8; 3], edit out: [u8; 3], out count: usize);
+    fn indexed_cube = drb_indexed_cube(val k: usize, edit out: [u8; 3], out count: usize);
+    fn indexed_uniform = drb_indexed_uniform(
+        val colors: usize, slice forced: [u8; 3], val transparent: bool, edit out: [u8; 3],
+        out count: usize);
+    fn indexed_system = drb_indexed_system(val mac: bool, edit out: [u8; 3]);
+    fn indexed_exact_row = drb_indexed_exact_row(
+        slice row: [u8; 4], edit seen: u64, edit colors: [u8; 3], out count: usize,
+        out within: bool);
+    fn indexed_pad_to_min = drb_indexed_pad_to_min(
+        edit colors: [u8; 3], val n: usize, val budget: usize, out count: usize);
+    fn indexed_count_row = drb_indexed_count_row(slice row: [u8; 4], edit counts: u32);
+    fn indexed_distinct = drb_indexed_distinct(slice counts: u32, out distinct: usize);
+    fn indexed_median_cut = drb_indexed_median_cut(
+        slice counts: u32, edit colors: [u32; 2], val entries: usize, edit out: [u8; 3],
+        out count: usize);
+    fn indexed_adaptive = drb_indexed_adaptive(
+        slice forced: [u8; 3], slice cut: [u8; 3], val budget: usize, edit out: [u8; 3],
+        out count: usize);
+    fn indexed_codes8 = drb_indexed_codes8(slice run: [u16; 4], edit out: [u8; 4]);
+    fn indexed_prepare = drb_indexed_prepare(
+        slice run: [u16; 4], val transparency: bool, slice matte: u8, edit out: [u8; 4]);
+    fn indexed_nearest_entry = drb_indexed_nearest_entry(
+        slice palette: [u8; 3], val transparent: i64, slice rgb: u8, out out: u8);
+    fn indexed_index = drb_indexed_index(
+        slice palette: [u8; 3], val transparent: i64, edit memo: u16, slice rgb: u8, out out: u8);
+    fn indexed_plain_row = drb_indexed_plain_row(
+        slice palette: [u8; 3], val transparent: i64, edit memo: u16, slice source: [u8; 4],
+        val fill: u8, edit out: u8);
+    fn indexed_diffuse_row = drb_indexed_diffuse_row(
+        slice palette: [u8; 3], val transparent: i64, edit memo: u16, val amount: f64,
+        val preserve_exact: bool, slice source: [u8; 4], val fill: u8, edit current: [f64; 3],
+        edit next: [f64; 3], edit out: u8);
+    fn indexed_ordered_row = drb_indexed_ordered_row(
+        slice palette: [u8; 3], val transparent: i64, edit memo: u16, val noise: bool, val y: u32,
+        slice source: [u8; 4], val fill: u8, edit out: u8);
+    fn indexed_threshold = drb_indexed_threshold(val noise: bool, val x: u32, val y: u32, out out: f64);
+
+    // `blood/indexed_edge.blood`. An ink is its kind, its colour and its mode's code; `before` is empty for none.
+    fn indexed_clear_index = drb_indexed_clear_index(
+        slice palette: [u8; 3], val transparent: i64, slice background: u8, out out: u8);
+    fn indexed_within = drb_indexed_within(slice plane: u8, val entries: usize, out within: bool);
+    fn indexed_reindex_row = drb_indexed_reindex_row(
+        slice palette: [u8; 3], val transparent: i64, edit memo: u16, val kind: u32,
+        slice color: u8, val mode: i32, val fixed: i32, slice background: u8, out clear: i32,
+        slice before: u8, slice line: [u8; 4], edit out: u8);
+    fn indexed_blend_target = drb_indexed_blend_target(
+        slice s: u8, slice ink: u8, val mode: i32, edit out: u8);
+    fn indexed_takes_ink = drb_indexed_takes_ink(slice c: u8, slice s: u8, slice ink: u8, out out: bool);
+
+    // `blood/indexed_act.blood` and `blood/indexed_psd_records.blood`. A resource's body is empty for none.
+    fn act_parse = drb_act_parse(
+        slice bytes: u8, edit colors: [u8; 3], out count: u16, out transparent: i32);
+    fn act_encode = drb_act_encode(slice colors: [u8; 3], val transparent: i32, edit out: u8);
+    fn indexed_read_table = drb_indexed_read_table(
+        slice mode_data: u8, slice count: u8, slice transparent: u8, edit palette: [u8; 3],
+        out used: usize, out index: i32);
+    fn indexed_color_mode_data = drb_indexed_color_mode_data(slice palette: [u8; 3], edit out: u8);
+    fn indexed_count_body = drb_indexed_count_body(val len: usize, edit out: u8);
+    fn indexed_transparent_body = drb_indexed_transparent_body(val index: i32, edit out: u8);
+
+    // `blood/duotone_ink.blood` and `blood/duotone_ado.blood`. A blank slot or colour is NaN.
+    fn duotone_subsets = drb_duotone_subsets(val n: usize, edit out: u32);
+    fn duotone_points = drb_duotone_points(
+        slice inputs: f64, slice curve: f64, edit out: [f64; 2], out count: usize);
+    fn duotone_primaries = drb_duotone_primaries(
+        slice labs: [f64; 3], slice overprints: [f64; 3], edit out: [f64; 3]);
+    fn duotone_uncovered = drb_duotone_uncovered(
+        slice points: [f64; 2], slice m: f64, val k: f64, out out: f64);
+    fn duotone_mix = drb_duotone_mix(slice primaries: [f64; 3], slice decoded: f64, edit out: f64);
+    fn ado_head = drb_ado_head(slice bytes: u8, out version: u16, out count: u16);
+    fn ado_ink_colour = drb_ado_ink_colour(
+        slice bytes: u8, val i: usize, edit lab: f64, edit srgb: f32, out space: u16);
+    fn ado_ink_name = drb_ado_ink_name(
+        slice bytes: u8, val i: usize, out start: usize, out length: usize);
+    fn ado_ink_curve = drb_ado_ink_curve(
+        slice bytes: u8, val i: usize, edit curve: f64, out slot: usize, out raw: i16);
+    fn ado_overprint = drb_ado_overprint(
+        slice bytes: u8, val j: usize, slice default: f64, edit lab: f64, edit srgb: f32,
+        out space: u16);
+    fn ado_as_written = drb_ado_as_written(slice lab: f64, edit out: f64);
+    fn ado_write = drb_ado_write(
+        slice labs: [f64; 3], slice curves: [f64; 13], slice names: u8, slice ends: usize,
+        slice overprints: [f64; 3], edit out: u8);
+
+    // `blood/display_encoding.blood`, with `blood/doc_retouch.blood`'s two curves. A context answers a document's curves
+    // on 0…1 (`blood_host::Transfer`); a rule is a slice of one.
+    fn display_encode = drb_display_encode(slice slope: f64, edit row: [f32; 4], val context: u64);
+    fn display_decode = drb_display_decode(slice slope: f64, edit row: [f32; 4], val context: u64);
+    fn display_decode_changed = drb_display_decode_changed(
+        slice slope: f64, slice linear: [f32; 4], slice code: [f32; 4], edit result: [f32; 4],
+        val context: u64);
+    fn display_codes = drb_display_codes(
+        slice pixels: [f32; 4], edit out: [u16; 4], val context: u64);
+    fn display_extended = drb_display_extended(
+        slice pixels: [f32; 4], val gain: f32, edit out: [u16; 4]);
+    fn display_before = drb_display_before(
+        val scaled: bool, slice rgb: f32, edit codes: [f32; 3], val context: u64);
+    fn display_after = drb_display_after(
+        val scaled: bool, slice rgb: f32, slice codes: [f32; 3], edit out: f32, val context: u64);
+    fn display_numbers = drb_display_numbers(
+        val magnitude: f64, val curve: f64, val slope: f64, slice rgb: f32, slice decoded: f64,
+        edit out: f64);
+    fn dodge_burn_ends = drb_dodge_burn_ends(edit rule: DodgeBurnRecord, val context: u64);
+    fn dodge_burn_target = drb_dodge_burn_target(
+        slice rule: DodgeBurnRecord, slice rgb: f32, edit out: f64, val context: u64);
+    fn dodge_burn_mixed = drb_dodge_burn_mixed(
+        slice rule: DodgeBurnRecord, edit pixel: [f32; 4], val coverage: f64, val context: u64);
+    fn dodge_burn_shaped = drb_dodge_burn_shaped(
+        val v: f32, val e: f32, val range: u32, val burn: bool, out out: f32);
+    fn dodge_burn_protected = drb_dodge_burn_protected(
+        edit values: f32, val e: f32, val range: u32, val burn: bool);
+
+    // `blood/icc_transform.blood` and `blood/float_primaries.blood`. A profile's matrix crosses as its columns.
+    fn icc_invert = drb_icc_invert(slice m: [f64; 3], edit out: [f64; 3], out found: bool);
+    fn linear_to_pcs = drb_linear_to_pcs(slice to_pcs: [f64; 3], slice rgb: f64, edit out: f64);
+    fn primaries_match = drb_primaries_match(
+        slice a: [f32; 2], slice b: [f32; 2], val tolerance: f32, out out: bool);
+    fn primaries_of_model = drb_primaries_of_model(
+        slice to_pcs: [f64; 3], slice native_to_d50: [f64; 3], edit out: [f32; 2]);
+    fn primaries_to_xyz = drb_primaries_to_xyz(
+        slice c: [f32; 2], edit out: [f64; 3], edit white: f64, out found: bool);
+    fn primaries_conversion = drb_primaries_conversion(
+        slice from: [f32; 2], slice to: [f32; 2], edit out: [f64; 3], out found: bool);
+
+    // `blood/pattern_presets.blood`, `blood/pattern_define.blood` and `blood/pattern_samples.blood`.
+    fn pattern_preset = drb_pattern_preset(val id: u32, val width: usize, edit out: u8);
+    fn pattern_from_linear = drb_pattern_from_linear(slice linear: [f32; 4], edit out: u8);
+    fn pattern_needs_rgb16 = drb_pattern_needs_rgb16(slice pixels: [u16; 4], out out: bool);
+    fn pattern_hold_linear = drb_pattern_hold_linear(
+        slice linear: [f32; 4], edit out: f32, out needed: bool);
+    fn pattern_to_bytes16 = drb_pattern_to_bytes16(slice v: u16, edit out: u8);
+    fn pattern_to_bytes32 = drb_pattern_to_bytes32(slice v: f32, edit out: u8);
+    fn pattern_from_bytes16 = drb_pattern_from_bytes16(slice bytes: u8, edit out: u16);
+    fn pattern_from_bytes32 = drb_pattern_from_bytes32(slice bytes: u8, edit out: f32);
+    fn pattern_texels16 = drb_pattern_texels16(slice v: u16, edit out: [f32; 4]);
+    fn pattern_texels32 = drb_pattern_texels32(slice v: f32, edit out: [f32; 4]);
+    fn pattern_ink = drb_pattern_ink(slice texel: u16, edit out: f32);
+    fn pattern_coloured16 = drb_pattern_coloured16(slice v: u16, out out: bool);
+    fn pattern_coloured32 = drb_pattern_coloured32(slice v: f32, out out: bool);
+    fn pattern_permuted16 = drb_pattern_permuted16(
+        slice v: u16, slice order: usize, val n: usize, edit out: u16, out found: bool);
+    fn pattern_permuted32 = drb_pattern_permuted32(
+        slice v: f32, slice order: usize, val n: usize, edit out: f32, out found: bool);
+    fn pattern_ink_codes = drb_pattern_ink_codes(
+        slice inks: [f32; 4], slice texels: [u16; 5], edit out: u16);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -2217,6 +2399,11 @@ pub mod probe_sky;
 #[doc(hidden)]
 #[path = "blood_probe_styles.rs"]
 pub mod probe_styles;
+
+/// The colour modes, the display encoding and the pattern tiles, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_colour.rs"]
+pub mod probe_colour;
 
 #[doc(hidden)]
 #[path = "blood_probe_effects.rs"]

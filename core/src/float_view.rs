@@ -62,7 +62,7 @@
 
 use image::RgbaImage;
 
-use crate::display_encoding::extended_display_sample;
+use crate::display_encoding::extended_display_run;
 use crate::float_document::{display_scratch, encoded_u16_gained, ToneMap};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::PrecisionDocument;
@@ -79,6 +79,9 @@ pub struct FloatView {
     pub tone_map: Option<ToneMap>,
     pub exposure_stops: f64,
 }
+
+/// The pixels an extended-range display takes at a time.
+const EXTENDED_BATCH: usize = 256;
 
 impl FloatView {
     /// The document's own map at 0 stops: `display_rgba8` exactly.
@@ -165,15 +168,23 @@ impl PrecisionDocument {
             .ok_or("an extended-range display requires rgba32_float storage")?;
         let mut peak = f32::NEG_INFINITY;
         let mut at = 0;
-        for (i, pixel) in runs.flatten().enumerate() {
-            job.every(i)?;
-            let sample = extended_display_sample(*pixel, gain);
-            for (c, bits) in sample.iter().enumerate() {
-                if c < 3 {
-                    peak = peak.max(half::f16::from_bits(*bits).to_f32());
+        let mut samples = [[0; 4]; EXTENDED_BATCH];
+        let mut from = 0;
+        for run in runs.flat_map(|run| run.chunks(EXTENDED_BATCH)) {
+            for i in from..from + run.len() {
+                job.every(i)?;
+            }
+            from += run.len();
+            let samples = &mut samples[..run.len()];
+            extended_display_run(run, gain, samples);
+            for sample in samples {
+                for (c, bits) in sample.iter().enumerate() {
+                    if c < 3 {
+                        peak = peak.max(half::f16::from_bits(*bits).to_f32());
+                    }
+                    out[at..at + 2].copy_from_slice(&bits.to_le_bytes());
+                    at += 2;
                 }
-                out[at..at + 2].copy_from_slice(&bits.to_le_bytes());
-                at += 2;
             }
         }
         job.report(1.0, 5)?;

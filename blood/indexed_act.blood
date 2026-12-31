@@ -1,0 +1,91 @@
+// Adobe's `.act` colour table both ways, ported from `core/src/indexed_act.rs`, whose module doc has the layout. The
+// table's JSON, the refusals' sentences and the Custom palette's two are there.
+namespace doctored.indexed_act
+
+/// The bytes of the 256 triples.
+const ACT_TABLE_BYTES: u64 = 768
+
+/// The bytes of a table with its count and transparent index.
+const ACT_FILE_BYTES: u64 = 772
+
+/// The transparent-index word meaning "none".
+const ACT_NO_TRANSPARENT: u16 = 0xFFFF
+
+/// The fewest and most entries a table holds.
+const MIN_COLORS: u16 = 2
+const MAX_COLORS: u16 = 256
+
+fn be16(bytes: [u8], at: u64) -> u16 { (bytes[at].to_u16() << 8) | bytes[at + 1].to_u16() }
+
+/// Why a file is no table: its length; the count it states; the transparent index it states, outside its count.
+@derive(Copy)
+enum Refused {
+    Length
+    Count(u16)
+    Transparent { index: u16, count: u16 }
+}
+
+/// The table an `.act` file holds (module doc), its entries into `colors`: their count and the transparent index.
+fn parse_act(bytes: [u8], mut colors: [[u8; 3]]) -> Result<(u16, Option<u8>), Refused> {
+    let count = MAX_COLORS
+    let transparent: Option<u8> = .None
+    if bytes.len() == ACT_FILE_BYTES {
+        count = be16(bytes, ACT_TABLE_BYTES)
+        if count < MIN_COLORS || count > MAX_COLORS { return .Err(.Count(count)) }
+        let t = be16(bytes, ACT_TABLE_BYTES + 2)
+        if t != ACT_NO_TRANSPARENT {
+            if t >= count { return .Err(.Transparent { index: t, count }) }
+            transparent = .Some(t.to_u8())
+        }
+    } else if bytes.len() != ACT_TABLE_BYTES {
+        return .Err(.Length)
+    }
+    for i in 0..count.to_u64() { colors[i] = [bytes[3 * i], bytes[3 * i + 1], bytes[3 * i + 2]] }
+    .Ok((count, transparent))
+}
+
+/// The 772-byte `.act` of a table (module doc) into `out`, zeros before.
+fn encode_act(colors: [[u8; 3]], transparent: Option<u8>, mut out: [u8]) {
+    for i in 0..std.num.min(colors.len(), ACT_TABLE_BYTES / 3) {
+        for c in 0..3 { out[3 * i + c] = colors[i][c] }
+    }
+    put16(mut out, ACT_TABLE_BYTES, colors.len().to_u16())
+    let index = if transparent is .Some(t) { t.to_u16() } else { ACT_NO_TRANSPARENT }
+    put16(mut out, ACT_TABLE_BYTES + 2, index)
+}
+
+fn put16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v >> 8).to_u8()
+    out[at + 1] = (v & 0xFF).to_u8()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_act.rs`. Each answers 1; a trap answers 0. A transparent index crosses as itself, −1 for none.
+
+/// 3 is a length no table has; 4 a count outside 2..=256, in `count`; 5 a transparent index outside the count, both told.
+@export("drb_act_parse")
+pub fn export_parse(bytes: [u8], mut colors: [[u8; 3]], mut count: u16, mut transparent: i32) -> i32 {
+    match parse_act(bytes, mut colors) {
+        .Ok(table) => {
+            count = table.0
+            transparent = if table.1 is .Some(t) { t.to_i32() } else { -1 }
+            1
+        }
+        .Err(.Length) => 3,
+        .Err(.Count(n)) => {
+            count = n
+            4
+        }
+        .Err(.Transparent { index, count: n }) => {
+            count = n
+            transparent = index.to_i32()
+            5
+        }
+    }
+}
+
+@export("drb_act_encode")
+pub fn export_encode(colors: [[u8; 3]], transparent: i32, mut out: [u8]) -> i32 {
+    encode_act(colors, if transparent < 0 { .None } else { .Some(transparent.to_u8()) }, mut out)
+    1
+}

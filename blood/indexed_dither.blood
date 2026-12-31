@@ -1,0 +1,65 @@
+// Indexed Color's ordered dithers, ported from `core/src/indexed_dither.rs`, whose module doc has both rules and
+// what their take found.
+namespace doctored.indexed_dither
+
+/// The threshold's reach in 8-bit codes: the Web cube's step, 255/5 = 51.
+/// Declared, and kept by phase 3d's take (module doc): no fitted spread
+/// passed on both of Photoshop's Pattern ramps, and Noise was refused.
+const DITHER_SPREAD: f64 = 51.0
+
+/// The Bayer order Pattern reads (`bitmap_method::PATTERN_ORDER`).
+const PATTERN_ORDER: u32 = 8
+
+/// The threshold in [0, 1) at canvas pixel (x, y) (module doc): Pattern's, or `noise`.
+fn threshold(noise: bool, x: u32, y: u32) -> f64 {
+    if noise { return doctored.blend.dissolve_threshold(x.to_i64(), y.to_i64()).to_f64() }
+    let cells = PATTERN_ORDER * PATTERN_ORDER
+    (2 * doctored.bitmap_method.bayer(PATTERN_ORDER, x, y) + 1).to_f64() / (2 * cells).to_f64()
+}
+
+/// One row `y` of prepared pixels (`indexed_palette`) dithered onto the
+/// palette (module doc).
+fn ordered_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    noise: bool,
+    y: u32,
+    source: [[u8; 4]],
+    fill: u8,
+    mut out: [u8],
+) {
+    for x in 0..std.num.min(source.len(), out.len()) {
+        if source[x][3] == 0 {
+            out[x] = fill
+            continue
+        }
+        let offset = (threshold(noise, x.to_u32(), y) - 0.5) * DITHER_SPREAD
+        let w: [u8; 3] = [0, 0, 0]
+        for c in 0..3 { w[c] = std.f64.clamp(source[x][c].to_f64() + offset, 0.0, 255.0).round().to_u8() }
+        out[x] = doctored.indexed_palette.index(palette, transparent, mut memo, w)
+    }
+}
+
+/// For `core/src/indexed_dither.rs`. Answers 1; a trap answers 0.
+@export("drb_indexed_ordered_row")
+pub fn export_ordered_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    noise: bool,
+    y: u32,
+    source: [[u8; 4]],
+    fill: u8,
+    mut out: [u8],
+) -> i32 {
+    ordered_row(palette, transparent, mut memo, noise, y, source, fill, mut out)
+    1
+}
+
+/// The threshold an entry hides, for its test. Answers 1.
+@export("drb_indexed_threshold")
+pub fn export_threshold(noise: bool, x: u32, y: u32, mut out: f64) -> i32 {
+    out = threshold(noise, x, y)
+    1
+}

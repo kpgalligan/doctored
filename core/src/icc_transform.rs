@@ -79,11 +79,6 @@ const MATRIX_TOL: f64 = 5e-4;
 /// a quarter of an 8-bit code at the steepest point of the sRGB curve.
 const TRC_TOL: f64 = 1e-4;
 
-/// A determinant this small means the three primaries are collinear (or the
-/// tags are zero): the profile describes no invertible colour space, so it
-/// is refused as unmodellable rather than producing infinities.
-const MIN_DET: f64 = 1e-9;
-
 /// One tone reproduction curve, in the four shapes ICC `curv` and `para`
 /// tags express. Every variant maps [0, 1] → [0, 1] through
 /// [`Curve::eval`], which is the ONE evaluator: nothing in this crate
@@ -452,13 +447,9 @@ impl MatrixTrc {
     /// already linear (a 32-bit float document's samples, any sign or
     /// magnitude).
     pub(crate) fn linear_to_pcs(&self, rgb: [f64; 3]) -> [f64; 3] {
-        let mut xyz = [0.0f64; 3];
-        for (c, column) in self.to_pcs.iter().enumerate() {
-            for (slot, entry) in xyz.iter_mut().zip(column) {
-                *slot += entry * rgb[c];
-            }
-        }
-        xyz
+        let mut out = [0.0; 3];
+        crate::blood::linear_to_pcs(&self.to_pcs, &rgb, &mut out);
+        out
     }
 
     /// The PCS→profile matrix applied to `xyz`, under the name `icc_intent`
@@ -491,6 +482,11 @@ impl MatrixTrc {
     /// The rows [`Self::pcs_to_linear`] applies, for a kernel that applies them itself.
     pub(crate) fn pcs_rows(&self) -> &[[f64; 3]; 3] {
         &self.from_pcs
+    }
+
+    /// The columns [`Self::linear_to_pcs`] applies, for a kernel that applies them itself.
+    pub(crate) fn pcs_columns(&self) -> &[[f64; 3]; 3] {
+        &self.to_pcs
     }
 
     /// The three channels' rule-Γ exponents ([`Curve::effective_gamma`]),
@@ -546,30 +542,11 @@ impl MatrixTrc {
 }
 
 /// Inverts a matrix given by its COLUMNS, returning ROWS of the inverse.
-/// `None` for a determinant too small to trust (see [`MIN_DET`]).
+/// `None` for a determinant too small to trust (`MIN_DET`, `blood/icc_transform.blood`).
 pub(crate) fn invert(cols: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-    // m[row][col]; cols[c] is column c.
-    let m = |r: usize, c: usize| cols[c][r];
-    let det = m(0, 0) * (m(1, 1) * m(2, 2) - m(1, 2) * m(2, 1))
-        - m(0, 1) * (m(1, 0) * m(2, 2) - m(1, 2) * m(2, 0))
-        + m(0, 2) * (m(1, 0) * m(2, 1) - m(1, 1) * m(2, 0));
-    if !det.is_finite() || det.abs() < MIN_DET {
-        return None;
-    }
-    let cof = |r: usize, c: usize| {
-        let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
-        let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
-        m(r0, c0) * m(r1, c1) - m(r0, c1) * m(r1, c0)
-    };
-    let mut inv = [[0.0f64; 3]; 3];
-    for (r, row) in inv.iter_mut().enumerate() {
-        for (c, entry) in row.iter_mut().enumerate() {
-            // inv[r][c] = cofactor(c, r) / det (adjugate = transposed
-            // cofactor matrix).
-            *entry = cof(c, r) / det;
-        }
-    }
-    Some(inv)
+    let (mut out, mut found) = ([[0.0; 3]; 3], false);
+    crate::blood::icc_invert(&cols, &mut out, &mut found);
+    found.then_some(out)
 }
 
 /// A prepared source→destination conversion. See the module doc for the

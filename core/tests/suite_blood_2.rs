@@ -30,6 +30,9 @@ mod adjust_mix_oracle;
 #[path = "common/adjust_replace_color_oracle.rs"]
 mod adjust_replace_color_oracle;
 #[allow(dead_code)]
+#[path = "common/adjust_white_balance_oracle.rs"]
+mod adjust_white_balance_oracle;
+#[allow(dead_code)]
 #[path = "common/artwork_coverage_oracle.rs"]
 mod artwork_coverage_oracle;
 #[allow(dead_code)]
@@ -41,6 +44,9 @@ mod artwork_pair_sweep_oracle;
 #[allow(dead_code)]
 #[path = "common/artwork_window_oracle.rs"]
 mod artwork_window_oracle;
+#[allow(dead_code)]
+#[path = "common/bitmap_method_oracle.rs"]
+mod bitmap_method_oracle;
 #[allow(dead_code)]
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
@@ -63,14 +69,29 @@ mod cmyk_composite_oracle;
 #[path = "common/cmyk_style_row_oracle.rs"]
 mod cmyk_style_row_oracle;
 #[allow(dead_code)]
+#[path = "common/display_encoding_oracle.rs"]
+mod display_encoding_oracle;
+#[allow(dead_code)]
+#[path = "common/doc_retouch_oracle.rs"]
+mod doc_retouch_oracle;
+#[allow(dead_code)]
 #[path = "common/doc_select_oracle.rs"]
 mod doc_select_oracle;
+#[allow(dead_code)]
+#[path = "common/duotone_ado_oracle.rs"]
+mod duotone_ado_oracle;
+#[allow(dead_code)]
+#[path = "common/duotone_ink_oracle.rs"]
+mod duotone_ink_oracle;
 #[allow(dead_code)]
 #[path = "common/effect_inputs.rs"]
 mod effect_inputs;
 #[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
+#[allow(dead_code)]
+#[path = "common/float_primaries_oracle.rs"]
+mod float_primaries_oracle;
 #[allow(dead_code)]
 #[path = "common/gaussian_blur_filter_oracle.rs"]
 mod gaussian_blur_filter_oracle;
@@ -80,6 +101,30 @@ mod gaussian_plane_oracle;
 #[allow(dead_code)]
 #[path = "common/gradient_field_oracle.rs"]
 mod gradient_field_oracle;
+#[allow(dead_code)]
+#[path = "common/gray_working_oracle.rs"]
+mod gray_working_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_lut_oracle.rs"]
+mod icc_lut_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_transform_oracle.rs"]
+mod icc_transform_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_act_oracle.rs"]
+mod indexed_act_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_dither_oracle.rs"]
+mod indexed_dither_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_edge_oracle.rs"]
+mod indexed_edge_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_palette_oracle.rs"]
+mod indexed_palette_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_psd_records_oracle.rs"]
+mod indexed_psd_records_oracle;
 #[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
@@ -119,6 +164,15 @@ mod path_inputs;
 #[allow(dead_code)]
 #[path = "common/path_trace_oracle.rs"]
 mod path_trace_oracle;
+#[allow(dead_code)]
+#[path = "common/pattern_define_oracle.rs"]
+mod pattern_define_oracle;
+#[allow(dead_code)]
+#[path = "common/pattern_presets_oracle.rs"]
+mod pattern_presets_oracle;
+#[allow(dead_code)]
+#[path = "common/pattern_samples_oracle.rs"]
+mod pattern_samples_oracle;
 #[allow(dead_code)]
 #[path = "common/pattern_tile_oracle.rs"]
 mod pattern_tile_oracle;
@@ -234,12 +288,22 @@ mod style_texture_oracle;
 #[path = "common/vector_mask_combine_oracle.rs"]
 mod vector_mask_combine_oracle;
 
+#[path = "blood_bitmap.rs"]
+mod blood_bitmap;
 #[path = "blood_cmyk_ops.rs"]
 mod blood_cmyk_ops;
 #[path = "blood_cmyk_rows.rs"]
 mod blood_cmyk_rows;
 #[path = "blood_coverage.rs"]
 mod blood_coverage;
+#[path = "blood_display.rs"]
+mod blood_display;
+#[path = "blood_duotone.rs"]
+mod blood_duotone;
+#[path = "blood_indexed.rs"]
+mod blood_indexed;
+#[path = "blood_indexed_edge.rs"]
+mod blood_indexed_edge;
 #[path = "blood_outlines.rs"]
 mod blood_outlines;
 #[path = "blood_path_trace.rs"]
@@ -254,3 +318,5 @@ mod blood_style_effects;
 mod blood_style_gradient;
 #[path = "blood_style_planes.rs"]
 mod blood_style_planes;
+#[path = "blood_tiles.rs"]
+mod blood_tiles;

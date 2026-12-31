@@ -1,0 +1,51 @@
+// Define Pattern's raster and samples from a composite, ported from `core/src/pattern_define.rs`, whose module doc has
+// what a tile keeps and when.
+namespace doctored.pattern_define
+
+/// One component's code: `round(255 · clamp(v, 0, 1))`, NaN as 0.
+fn code(v: f32) -> u8 {
+    if v.is_nan() { return 0 }
+    (std.f64.clamp(v.to_f64(), 0.0, 1.0) * 255.0).round().to_u8()
+}
+
+/// `v` held to the stored range, a colour component's or alpha's, NaN as 0.
+fn held(v: f32, alpha: bool) -> f32 {
+    if v.is_nan() { return 0.0 }
+    let most = if alpha { 1.0f32 } else { doctored.float_document.FLOAT_RANGE_MAX }
+    std.f32.clamp(v, if alpha { 0.0f32 } else { -most }, most)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/pattern_define.rs`. Each answers 1; a trap answers 0.
+
+/// `linear` (straight RGBA, linear light, one pixel per entry) as tile bytes
+/// (module doc): four codes per pixel, a NaN component read as 0.
+@export("drb_pattern_from_linear")
+pub fn export_from_linear(linear: [[f32; 4]], mut out: [u8]) -> i32 {
+    for i in 0..linear.len() { for c in 0..4 { out[4 * i + c] = code(linear[i][c]) } }
+    1
+}
+
+/// A 16-bit RGB or Gray composite's question (module doc): whether some code is no multiple of 257.
+@export("drb_pattern_needs_rgb16")
+pub fn export_needs_rgb16(pixels: [[u16; 4]], mut out: bool) -> i32 {
+    out = false
+    for p in pixels { for c in 0..4 { if p[c] % 257 != 0 { out = true } } }
+    1
+}
+
+/// A float composite's samples (module doc), each component held to the
+/// stored range first; `needed` says whether some one does not read back from its raster
+/// code exactly.
+@export("drb_pattern_hold_linear")
+pub fn export_hold_linear(linear: [[f32; 4]], mut out: [f32], mut needed: bool) -> i32 {
+    needed = false
+    for i in 0..linear.len() {
+        for c in 0..4 {
+            let v = held(linear[i][c], c == 3)
+            out[4 * i + c] = v
+            if code(v).to_f32() / 255.0 != v { needed = true }
+        }
+    }
+    1
+}

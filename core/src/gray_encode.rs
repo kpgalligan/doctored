@@ -13,6 +13,9 @@
 //! Every encoder writes through `cancel_io::Polled`, so `job` is polled as
 //! the encoded bytes move (`cancel_io`'s module doc says what that buys per
 //! format) and a cancel answers exactly `operation cancelled`.
+//!
+//! A 16-bit PNG's samples become the encoder's bytes in Blood (`blood/gray_encode.blood`); the rest is calls to
+//! the encoders, so it stays here.
 
 use std::io::Cursor;
 
@@ -148,9 +151,8 @@ pub(crate) fn encode_gray16(
     match format {
         Format::Png => {
             let mut bytes = crate::precision_image::reserved_vec(samples.len() * 2)?;
-            for value in samples {
-                bytes.extend_from_slice(&value.to_ne_bytes());
-            }
+            bytes.resize(samples.len() * 2, 0);
+            crate::blood::native_bytes16(samples, &mut bytes);
             let color = if alpha {
                 ExtendedColorType::La16
             } else {

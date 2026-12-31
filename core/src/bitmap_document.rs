@@ -71,7 +71,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::bitmap_method::{is_white, stride};
+use crate::bitmap_method::{stride, unpack_row};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument};
@@ -365,13 +365,14 @@ impl BitmapPolicy {
         job: JobContext<'_>,
     ) -> Result<PrecisionImage, String> {
         let width = self.width as usize;
+        let mut white = vec![0; width];
         let plane = TilePlane::<[u16; 4]>::from_rows_with_job(
             self.width,
             self.height,
             |y, row| {
-                let packed = self.packed_row(y);
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    *pixel = sample(is_white(packed, x));
+                unpack_row(self.packed_row(y), &mut white);
+                for (pixel, &bit) in row.iter_mut().zip(&white) {
+                    *pixel = sample(bit != 0);
                 }
                 job.every(y as usize * width)
             },
@@ -391,15 +392,16 @@ impl BitmapPolicy {
             return Ok(false);
         }
         let width = self.width as usize;
+        let mut white = vec![0; width];
         for y in 0..self.height {
-            let packed = self.packed_row(y);
+            unpack_row(self.packed_row(y), &mut white);
             let mut x = 0usize;
             for (_, run) in image.row_segments(y, 0, self.width) {
                 let PrecisionRun::Rgba16(run) = run else {
                     return Ok(false);
                 };
                 for pixel in run {
-                    if *pixel != sample(is_white(packed, x)) {
+                    if *pixel != sample(white[x] != 0) {
                         return Ok(false);
                     }
                     x += 1;

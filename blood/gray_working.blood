@@ -1,0 +1,92 @@
+// The Gray working spaces' two curves, ported from `core/src/gray_working.rs`, whose module doc has the take that
+// measured them. The spaces' names are there.
+namespace doctored.gray_working
+
+/// The eight Gray working spaces (Color Settings' seven and sGray).
+@derive(Copy)
+enum GrayWorkingSpace {
+    DotGain10
+    DotGain15
+    DotGain20
+    DotGain25
+    DotGain30
+    GrayGamma18
+    GrayGamma22
+    SGray
+}
+
+/// The space at `code`'s place in the enum.
+fn GrayWorkingSpace.from_code(code: u32) -> GrayWorkingSpace {
+    match code {
+        0 => .DotGain10,
+        1 => .DotGain15,
+        2 => .DotGain20,
+        3 => .DotGain25,
+        4 => .DotGain30,
+        5 => .GrayGamma18,
+        6 => .GrayGamma22,
+        _ => .SGray,
+    }
+}
+
+fn dot_gain(d: f64) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.log(0.5) / doctored.libm.Libm.log(0.5 - d / 100.0)
+}
+
+/// Dot Gain d %: ln 0.5 / ln(0.5 − d/100), the power that sends a 50 %
+/// grey to the reflectance `0.5 − d/100` prints it at. Gray Gamma γ: 1/γ.
+/// sGray is not a power curve: `gray` and `linear` take
+/// the IEC formula for it, and this answers its nominal 1/2.2.
+fn GrayWorkingSpace.exponent(space: GrayWorkingSpace) -> f64 needs { doctored.libm.Libm } {
+    match space {
+        .DotGain10 => dot_gain(10.0),
+        .DotGain15 => dot_gain(15.0),
+        .DotGain20 => dot_gain(20.0),
+        .DotGain25 => dot_gain(25.0),
+        .DotGain30 => dot_gain(30.0),
+        .GrayGamma18 => 1.0 / 1.8,
+        .GrayGamma22 | .SGray => 1.0 / 2.2,
+    }
+}
+
+/// clamp(y, 0, 1)^exponent: the gray of relative luminance `y`; for
+/// sGray the IEC 61966-2-1 encode.
+fn GrayWorkingSpace.gray(space: GrayWorkingSpace, given: f64) -> f64 needs { doctored.libm.Libm } {
+    let y = std.f64.clamp(given, 0.0, 1.0)
+    match space {
+        .SGray if y <= 0.0031308 => 12.92 * y,
+        .SGray => 1.055 * doctored.libm.Libm.pow(y, 1.0 / 2.4) - 0.055,
+        _ => doctored.libm.Libm.pow(y, space.exponent()),
+    }
+}
+
+/// The forward curve, `gray`'s inverse: the relative luminance a
+/// gray code `v` in [0, 1] carries (`v^(1/exponent)`; for sGray the IEC
+/// decode).
+fn GrayWorkingSpace.linear(space: GrayWorkingSpace, given: f64) -> f64
+    needs { doctored.libm.Libm }
+{
+    let v = std.f64.clamp(given, 0.0, 1.0)
+    match space {
+        .SGray if v <= 0.04045 => v / 12.92,
+        .SGray => doctored.libm.Libm.pow((v + 0.055) / 1.055, 2.4),
+        _ => doctored.libm.Libm.pow(v, 1.0 / space.exponent()),
+    }
+}
+
+/// For `core/src/gray_working.rs`: `gray`, or with `back` `linear`. Answers 1; a trap answers 0.
+@export("drb_gray_working")
+pub fn export_curve(space: u32, back: bool, v: f64, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let of = GrayWorkingSpace.from_code(space)
+    out = if back { of.linear(v) } else { of.gray(v) }
+    1
+}
+
+/// The space's exponent, for its test. Answers 1.
+@export("drb_gray_exponent")
+pub fn export_exponent(space: u32, mut out: f64) -> i32 needs { doctored.libm.Libm } {
+    out = GrayWorkingSpace.from_code(space).exponent()
+    1
+}

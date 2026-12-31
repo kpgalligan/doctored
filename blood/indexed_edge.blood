@@ -1,0 +1,200 @@
+// The Indexed Color painting edge rule, ported from `core/src/indexed_edge.rs`, whose module doc has the rule, its
+// takes and each phase's inks. The plane's checks, their sentences and the reading of the result's rows are there.
+namespace doctored.indexed_edge
+
+/// The index a pixel left clear (alpha below 128) takes (module doc): the
+/// transparent index t, else E of `background`, the nearest entry, ties
+/// to the lowest index. The one home of the background rule.
+fn clear_index(palette: [[u8; 3]], transparent: i64, background: [u8; 3]) -> u8 {
+    if transparent >= 0 { return transparent.to_u8() }
+    doctored.indexed_palette.nearest_entry(palette, -1, background)
+}
+
+/// The ink a changed pixel is projected against (module doc).
+@derive(Copy)
+enum EdgeInk {
+    /// One paint colour, document 8-bit codes: THRESH against the backdrop.
+    Fixed([u8; 3])
+    /// One paint colour in a blend mode other than Normal (phase 3b, module
+    /// doc): THRESH against the mode's full-strength colour over the
+    /// backdrop.
+    Blend { ink: [u8; 3], mode: doctored.blend.BlendMode }
+    /// Each pixel's own colour: the nearest entry (a resample).
+    Own
+    /// An erase: alpha only, the old index kept.
+    Clear
+}
+
+fn unit(c: u8) -> f32 { c.to_f32() / 255.0 }
+
+fn code(v: f32) -> u8 { (std.f64.clamp(v.to_f64(), 0.0, 1.0) * 255.0).round().to_u8() }
+
+/// The full-strength colour of `ink` in `mode` over backdrop `s`, 8-bit
+/// codes (module doc): `blend.blend_kind`'s function at unit scale, each
+/// channel rounded back to a code; Dissolve's is the ink.
+fn blend_target(s: [u8; 3], ink: [u8; 3], mode: doctored.blend.BlendMode) -> [u8; 3] {
+    match doctored.blend.blend_kind(mode) {
+        .Separable(b) => [
+            code(b(unit(s[0]), unit(ink[0]))),
+            code(b(unit(s[1]), unit(ink[1]))),
+            code(b(unit(s[2]), unit(ink[2]))),
+        ],
+        .NonSeparable(b) => {
+            let made = b(
+                [unit(s[0]), unit(s[1]), unit(s[2])],
+                [unit(ink[0]), unit(ink[1]), unit(ink[2])],
+            )
+            [code(made[0]), code(made[1]), code(made[2])]
+        }
+        .Dissolve => ink,
+    }
+}
+
+/// THRESH's k (module doc): a changed edge pixel takes E when its coverage
+/// α ≥ 131/255, take1's fitted best.
+const THRESH_K: i64 = 131
+
+/// Below this alpha a changed pixel is transparent (the transparent index's
+/// side), as Mode ▸ Indexed Color's Transparency reads alpha
+/// (`indexed_palette.prepare`).
+const ALPHA_OPAQUE_FROM: u8 = 128
+
+/// Whether a changed pixel `c` over backdrop `s` takes E (THRESH, module doc).
+fn takes_ink(c: [u8; 3], s: [u8; 3], ink: [u8; 3]) -> bool {
+    let num: i64 = 0
+    let den: i64 = 0
+    for k in 0..3 {
+        let d = ink[k].to_i64() - s[k].to_i64()
+        num += (c[k].to_i64() - s[k].to_i64()) * d
+        den += d * d
+    }
+    den == 0 || 255 * num >= THRESH_K * den
+}
+
+/// A row of the plane after an op (module doc), `line` its result as straight RGBA8 and `before` the plane's
+/// row before it, empty when the result has no backdrop. `fixed` is E of a `Fixed` or `Blend` ink, −1 for the
+/// others, and `clear` the clear pixel's index, looked up on the first pixel that ends clear (module doc), −1 until then.
+fn reindex_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    ink: EdgeInk,
+    fixed: i32,
+    background: [u8; 3],
+    mut clear: i32,
+    before: [u8],
+    line: [[u8; 4]],
+    mut out: [u8],
+) {
+    let has_backdrop = !before.is_empty()
+    for x in 0..line.len() {
+        let px = line[x]
+        let old: u8 = if has_backdrop { before[x] } else { 0 }
+        let s: [u8; 3] = if has_backdrop { palette[old.to_u64()] } else { [0, 0, 0] }
+        let was_clear = has_backdrop && old.to_i64() == transparent
+        if has_backdrop {
+            let rendered: [u8; 4] = [s[0], s[1], s[2], if was_clear { 0 } else { 255 }]
+            if px == rendered {
+                out[x] = old
+                continue
+            }
+        }
+        let own: [u8; 3] = [px[0], px[1], px[2]]
+        if px[3] < ALPHA_OPAQUE_FROM {
+            if clear < 0 { clear = clear_index(palette, transparent, background).to_i32() }
+            out[x] = clear.to_u8()
+            continue
+        }
+        let opaque = has_backdrop && !was_clear
+        out[x] = match ink {
+            // An erase moves alpha only (`Clear` always has a
+            // backdrop: checked by the caller).
+            .Clear if has_backdrop => old,
+            .Fixed(color) if opaque => if takes_ink(own, s, color) { fixed.to_u8() } else { old },
+            .Blend { ink: color, mode } if opaque => {
+                let target = blend_target(s, color, mode)
+                if takes_ink(own, s, target) {
+                    doctored.indexed_palette.index(palette, transparent, mut memo, target)
+                } else {
+                    old
+                }
+            }
+            // A t backdrop, or none: E, before the rule.
+            _ => if fixed >= 0 {
+                fixed.to_u8()
+            } else {
+                doctored.indexed_palette.index(palette, transparent, mut memo, own)
+            },
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_edge.rs`. Each answers 1; a trap answers 0.
+
+/// An ink crosses as its kind (0 `Fixed`, 1 `Blend`, 2 `Own`, 3 `Clear`), its colour and its mode's code.
+fn ink_from(kind: u32, color: [u8], mode: i32) -> EdgeInk {
+    match kind {
+        0 => .Fixed([color[0], color[1], color[2]]),
+        1 => .Blend { ink: [color[0], color[1], color[2]], mode: doctored.blend.mode_from(mode) },
+        2 => .Own,
+        _ => .Clear,
+    }
+}
+
+@export("drb_indexed_clear_index")
+pub fn export_clear_index(palette: [[u8; 3]], transparent: i64, background: [u8], mut out: u8) -> i32 {
+    out = clear_index(palette, transparent, [background[0], background[1], background[2]])
+    1
+}
+
+/// Whether every index of `plane` names one of `entries`.
+@export("drb_indexed_within")
+pub fn export_within(plane: [u8], entries: u64, mut within: bool) -> i32 {
+    within = for i in plane { if i.to_u64() >= entries { break false } } else { true }
+    1
+}
+
+@export("drb_indexed_reindex_row")
+pub fn export_reindex_row(
+    palette: [[u8; 3]],
+    transparent: i64,
+    mut memo: [u16],
+    kind: u32,
+    color: [u8],
+    mode: i32,
+    fixed: i32,
+    background: [u8],
+    mut clear: i32,
+    before: [u8],
+    line: [[u8; 4]],
+    mut out: [u8],
+) -> i32 {
+    reindex_row(
+        palette,
+        transparent,
+        mut memo,
+        ink_from(kind, color, mode),
+        fixed,
+        [background[0], background[1], background[2]],
+        mut clear,
+        before,
+        line,
+        mut out,
+    )
+    1
+}
+
+/// What an entry hides, for the test: a mode's full-strength colour, and whether `c` over `s` takes `ink`.
+@export("drb_indexed_blend_target")
+pub fn export_blend_target(s: [u8], ink: [u8], mode: i32, mut out: [u8]) -> i32 {
+    let made = blend_target([s[0], s[1], s[2]], [ink[0], ink[1], ink[2]], doctored.blend.mode_from(mode))
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_indexed_takes_ink")
+pub fn export_takes_ink(c: [u8], s: [u8], ink: [u8], mut out: bool) -> i32 {
+    out = takes_ink([c[0], c[1], c[2]], [s[0], s[1], s[2]], [ink[0], ink[1], ink[2]])
+    1
+}

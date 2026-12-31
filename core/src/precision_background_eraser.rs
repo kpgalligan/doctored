@@ -19,7 +19,7 @@ use crate::background_eraser::{
     field, placed, plan, BackgroundEraserRequest, LikeRule, Reference, ReferenceCodes,
 };
 use crate::brush_coverage::BrushRequest;
-use crate::display_encoding::display_code;
+use crate::display_encoding::{display_code, display_codes};
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, pixel_count, reserved_vec, unit_to_u16, PrecisionRun};
@@ -147,7 +147,9 @@ impl PrecisionDocument {
                         match (run, float) {
                             (PrecisionRun::Rgba16(run), _) => out.extend_from_slice(run),
                             (PrecisionRun::Rgba32(run), Some(policy)) => {
-                                out.extend(run.iter().map(|p| display_code(policy.encoder(), *p)))
+                                let from = out.len();
+                                out.resize(from + run.len(), [0; 4]);
+                                display_codes(policy.encoder(), run, &mut out[from..]);
                             }
                             (PrecisionRun::Rgba32(run), None) => {
                                 out.extend(run.iter().map(|p| p.map(unit_to_u16)))

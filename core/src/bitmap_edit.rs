@@ -67,9 +67,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::bitmap_document::{refused_sentence, BitmapPolicy};
-use crate::bitmap_method::{pack_row, stride, white_over};
+use crate::bitmap_method::{pack_row, stride, white_over, white_over_row};
 use crate::indexed_paint::{background_codes, canvas_row, split_background};
-use crate::indexed_palette::code8;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::perspective_crop::PerspectiveCropRequest;
 use crate::precision_clipboard::ClipboardPayload;
@@ -413,13 +412,7 @@ pub(crate) fn republish(
     let rows = job.range(0.0, 0.5);
     for y in 0..height {
         canvas_row(image, *offset, y, &mut wide)?;
-        for (bit, pixel) in bits.iter_mut().zip(&wide) {
-            *bit = u8::from(white_over(
-                code8(pixel[0]),
-                code8(pixel[3]),
-                background_white,
-            ));
-        }
+        white_over_row(&wide, background_white, &mut bits);
         pack_row(&bits, &mut row);
         packed.extend_from_slice(&row);
         rows.report(f64::from(y + 1) / f64::from(height), 5)?;

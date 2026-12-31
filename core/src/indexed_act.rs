@@ -13,9 +13,12 @@
 //! full 256-entry table with no transparent index. Every other length is
 //! refused. The writer always writes 772 bytes, the unused entries zero, so
 //! the count and the transparent index survive the round trip.
+//!
+//! The file's bytes are Blood's both ways (`blood/indexed_act.blood`); the JSON, the checks and the sentences are here.
 
 use serde_json::{json, Map, Value};
 
+use crate::blood;
 use crate::indexed_palette::{Rgb, MAX_COLORS, MIN_COLORS};
 
 /// The bytes of the 256 triples.
@@ -23,9 +26,6 @@ pub(crate) const ACT_TABLE_BYTES: usize = 768;
 
 /// The bytes of a table with its count and transparent index.
 pub(crate) const ACT_FILE_BYTES: usize = 772;
-
-/// The transparent-index word meaning "none".
-pub(crate) const ACT_NO_TRANSPARENT: u16 = 0xFFFF;
 
 /// The table-size sentence (`ColorTable::new`, [`custom`], the `table`
 /// option and `set_color_table` share it).
@@ -60,58 +60,42 @@ impl ColorTable {
     }
 }
 
-fn be16(bytes: &[u8], at: usize) -> u16 {
-    u16::from_be_bytes([bytes[at], bytes[at + 1]])
-}
-
 /// The table an `.act` file holds (module doc).
 pub(crate) fn parse_act(bytes: &[u8]) -> Result<ColorTable, String> {
-    let (count, transparent) = match bytes.len() {
-        ACT_TABLE_BYTES => (MAX_COLORS, None),
-        ACT_FILE_BYTES => {
-            let count = usize::from(be16(bytes, ACT_TABLE_BYTES));
-            if !(MIN_COLORS..=MAX_COLORS).contains(&count) {
-                return Err(format!(
-                    "the colour table file holds {count} colours; a colour table holds 2 to 256"
-                ));
-            }
-            let transparent = match be16(bytes, ACT_TABLE_BYTES + 2) {
-                ACT_NO_TRANSPARENT => None,
-                t if usize::from(t) < count => Some(t as u8),
-                t => {
-                    return Err(format!(
-                        "the colour table file's transparent index {t} is outside its {count} \
-                         colours"
-                    ))
-                }
-            };
-            (count, transparent)
-        }
-        n => {
+    let mut colors = vec![[0; 3]; MAX_COLORS];
+    let (mut count, mut transparent) = (0, 0);
+    match blood::act_parse(bytes, &mut colors, &mut count, &mut transparent) {
+        blood::DONE => {}
+        4 => {
             return Err(format!(
-                "a colour table file is {ACT_TABLE_BYTES} or {ACT_FILE_BYTES} bytes, not {n}"
+                "the colour table file holds {count} colours; a colour table holds 2 to 256"
             ))
         }
-    };
-    let colors = bytes[..count * 3]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|c| [c[0], c[1], c[2]])
-        .collect();
-    ColorTable::new(colors, transparent)
+        5 => {
+            return Err(format!(
+                "the colour table file's transparent index {transparent} is outside its {count} \
+                 colours"
+            ))
+        }
+        _ => {
+            return Err(format!(
+                "a colour table file is {ACT_TABLE_BYTES} or {ACT_FILE_BYTES} bytes, not {}",
+                bytes.len()
+            ))
+        }
+    }
+    colors.truncate(usize::from(count));
+    ColorTable::new(colors, u8::try_from(transparent).ok())
 }
 
 /// The 772-byte `.act` of `table` (module doc).
 pub(crate) fn encode_act(table: &ColorTable) -> Vec<u8> {
-    let mut out = Vec::with_capacity(ACT_FILE_BYTES);
-    for rgb in &table.colors {
-        out.extend_from_slice(rgb);
-    }
-    out.resize(ACT_TABLE_BYTES, 0);
-    out.extend_from_slice(&(table.colors.len() as u16).to_be_bytes());
-    let transparent = table.transparent.map_or(ACT_NO_TRANSPARENT, u16::from);
-    out.extend_from_slice(&transparent.to_be_bytes());
+    let mut out = vec![0; ACT_FILE_BYTES];
+    blood::act_encode(
+        &table.colors,
+        table.transparent.map_or(-1, i32::from),
+        &mut out,
+    );
     out
 }
 

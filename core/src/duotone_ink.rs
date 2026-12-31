@@ -30,14 +30,18 @@
 //! `W ⊙ Πᵢ∈S (Pᵢ ⊘ W)` per component (`W` the paper), so the default sum is
 //! the subtractive product `W ⊙ Πᵢ (1 − c′ᵢ + c′ᵢ·Pᵢ/W)`. Lab⇄XYZ is
 //! `icc_lut`'s one pair.
+//!
+//! The combinations, the splines' points, the primaries and the mix are Blood's (`blood/duotone_ink.blood`); the JSON,
+//! the checks and their sentences are here. The mix is two calls, with the caller's `decode` between them.
 
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
 use crate::adjust_curves::Spline;
+use crate::blood;
 use crate::duotone_ado::DuotoneFileBlock;
-use crate::icc_lut::{lab_to_xyz, xyz_to_lab};
+use crate::icc_lut::xyz_to_lab;
 
 /// The Duotone Curve dialog's 13 inputs, in percent.
 pub(crate) const CURVE_INPUTS: [f64; 13] = [
@@ -84,22 +88,22 @@ impl PartialEq for DuotoneInks {
 /// Every combination of two or more of `n` inks (0-based indices), by size
 /// and then lexicographic: `1+2`; `1+2, 1+3, 2+3, 1+2+3`; …
 pub(crate) fn overprint_subsets(n: usize) -> Vec<Vec<usize>> {
-    let mut out = Vec::new();
-    for size in 2..=n {
-        let mut pick: Vec<usize> = (0..size).collect();
-        loop {
-            out.push(pick.clone());
-            // The next combination in lexicographic order, if any.
-            let Some(at) = (0..size).rev().find(|&i| pick[i] < n - size + i) else {
-                break;
-            };
-            pick[at] += 1;
-            for i in at + 1..size {
-                pick[i] = pick[i - 1] + 1;
-            }
-        }
-    }
+    subset_masks(n)
+        .into_iter()
+        .map(|mask| (0..n).filter(|i| mask & (1 << i) != 0).collect())
+        .collect()
+}
+
+/// [`overprint_subsets`] as masks, bit `i` ink `i`.
+fn subset_masks(n: usize) -> Vec<u32> {
+    let mut out = vec![0; (1usize << n) - n - 1];
+    blood::duotone_subsets(n, &mut out);
     out
+}
+
+/// Optional colours as Blood takes them: a blank one NaN.
+fn colour_codes(colours: &[Option<[f64; 3]>]) -> Vec<[f64; 3]> {
+    colours.iter().map(|c| c.unwrap_or([f64::NAN; 3])).collect()
 }
 
 /// A combination's key, its 1-based ink numbers joined by `+`.
@@ -201,13 +205,16 @@ impl DuotoneInk {
         json!({"name": self.name, "lab": self.lab, "curve": self.curve})
     }
 
+    /// The curve as Blood takes it: a blank slot NaN.
+    pub(crate) fn curve_codes(&self) -> [f64; 13] {
+        self.curve.map(|slot| slot.unwrap_or(f64::NAN))
+    }
+
     /// The coverage spline through the set slots (module doc).
     fn spline(&self) -> Spline {
-        let points: Vec<(f64, f64)> = CURVE_INPUTS
-            .iter()
-            .zip(&self.curve)
-            .filter_map(|(&x, y)| y.map(|y| (2.55 * x, 2.55 * y)))
-            .collect();
+        let (mut points, mut count) = ([[0.0; 2]; 13], 0);
+        blood::duotone_points(&CURVE_INPUTS, &self.curve_codes(), &mut points, &mut count);
+        let points: Vec<(f64, f64)> = points[..count].iter().map(|p| (p[0], p[1])).collect();
         Spline::new(&points)
     }
 }
@@ -382,6 +389,11 @@ impl DuotoneInks {
         })
     }
 
+    /// `P_S` in PCS XYZ per subset mask, for its test.
+    pub(crate) fn primaries_xyz(&self) -> &[[f64; 3]] {
+        &self.primaries
+    }
+
     /// Each ink's coverage spline, in ink order.
     pub fn coverages(&self) -> Vec<Spline> {
         self.inks.iter().map(DuotoneInk::spline).collect()
@@ -391,24 +403,9 @@ impl DuotoneInks {
     /// paper, the inks, the authored overprints or their default product
     /// (module doc).
     fn primaries(&self) -> Vec<[f64; 3]> {
-        let n = self.inks.len();
-        let paper = lab_to_xyz([100.0, 0.0, 0.0]);
-        let inks: Vec<[f64; 3]> = self.inks.iter().map(|ink| lab_to_xyz(ink.lab)).collect();
-        let mut out = vec![paper; 1 << n];
-        for (mask, slot) in out.iter_mut().enumerate().skip(1) {
-            // The default: W ⊙ Πᵢ (Pᵢ ⊘ W), a single ink's colour itself.
-            *slot = std::array::from_fn(|c| {
-                (0..n)
-                    .filter(|i| mask & (1 << i) != 0)
-                    .fold(paper[c], |acc, i| acc * inks[i][c] / paper[c])
-            });
-        }
-        for (subset, lab) in overprint_subsets(n).iter().zip(&self.overprints) {
-            if let Some(lab) = lab {
-                let mask: usize = subset.iter().map(|i| 1 << i).sum();
-                out[mask] = lab_to_xyz(*lab);
-            }
-        }
+        let labs: Vec<[f64; 3]> = self.inks.iter().map(|ink| ink.lab).collect();
+        let mut out = vec![[0.0; 3]; 1 << labs.len()];
+        blood::duotone_primaries(&labs, &colour_codes(&self.overprints), &mut out);
         out
     }
 
@@ -416,24 +413,16 @@ impl DuotoneInks {
     /// Neugebauer sum, `splines` [`Self::coverages`], `decode` the Gray tone
     /// curve (a unit code to its relative luminance).
     pub fn mix_xyz(&self, splines: &[Spline], k: f64, decode: &dyn Fn(f64) -> f64) -> [f64; 3] {
-        let coverage: Vec<f64> = splines
+        let decoded: Vec<f64> = splines
             .iter()
             .map(|spline| {
-                let c = (spline.value(255.0 * k.clamp(0.0, 1.0)) / 255.0).clamp(0.0, 1.0);
-                (1.0 - decode(1.0 - c)).clamp(0.0, 1.0)
+                let mut code = 0.0;
+                blood::duotone_uncovered(&spline.points, &spline.m, k, &mut code);
+                decode(code)
             })
             .collect();
         let mut xyz = [0.0; 3];
-        for (mask, primary) in self.primaries.iter().enumerate() {
-            let weight: f64 = coverage
-                .iter()
-                .enumerate()
-                .map(|(i, &c)| if mask & (1 << i) != 0 { c } else { 1.0 - c })
-                .product();
-            for (slot, p) in xyz.iter_mut().zip(primary) {
-                *slot += weight * p;
-            }
-        }
+        blood::duotone_mix(&self.primaries, &decoded, &mut xyz);
         xyz
     }
 }

@@ -36,7 +36,7 @@ is admitted or refused for good by name; no refusal names a phase.
   "The document is already in Bitmap mode."; another mode "Bitmap converts an 8-bit Grayscale document; convert
   to Grayscale first."; 16/32-bit Gray "…; convert to 8 Bits/Channel first."; more than one
   plain layer `flatten_required` ("Bitmap holds one layer: flatten the image.", the host asks "Flatten layers?").
-  Each pixel is read as 8-bit codes over white (`indexed_palette::prepare`) and its gray goes through the method.
+  Each pixel is read as 8-bit codes over white (`indexed_palette::prepare_run`) and its gray goes through the method.
 - **The Output resolution decides each axis on its own.** Omitted or equal to the axis's ppi (as `f32`), the axis
   keeps its pixels; otherwise it becomes `max(1, round(n·r/ppi))` pixels at `r` (1…30000), resampled first by
   Image Size's Bicubic. The sheet sends no `resolution` while its field holds the document's value.

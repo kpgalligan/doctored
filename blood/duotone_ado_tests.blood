@@ -1,0 +1,21 @@
+namespace doctored.duotone_ado
+
+test "a colour on the file's grid comes back as it was" {
+    assert dequantized(quantized([54.29, -128.0, 127.0])) == [54.29, -128.0, 127.0]
+    assert quantized([100.0, 0.0, -0.01]) == [10000, 0, 65535, 0]
+}
+
+test "a name is cut before a character it would split" {
+    // An e with its accent, two bytes, after one.
+    let name: [u8; 3] = [0x61, 0xC3, 0xA9]
+    assert cut(name, 63) == 3
+    assert cut(name, 2) == 1
+    assert cut(name, 1) == 1
+    assert cut(name, 0) == 0
+}
+
+test "HSB turns through the six sectors" {
+    assert hsb_to_rgb(0.0, 1.0, 1.0) == [1.0, 0.0, 0.0]
+    assert hsb_to_rgb(120.0, 1.0, 1.0) == [0.0, 1.0, 0.0]
+    assert hsb_to_rgb(240.0, 1.0, 0.5) == [0.0, 0.0, 0.5]
+}

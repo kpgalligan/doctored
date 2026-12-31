@@ -27,7 +27,7 @@
 //!   changed canvas is resampled by Image Size's own Bicubic
 //!   (`precision_geometry`'s `Resize`, which moves the guides, samplers and
 //!   paths). Each pixel is then read as 8-bit codes
-//!   (`indexed_palette::code8`), put over white (`indexed_palette::prepare`
+//!   (`indexed_palette::code8`), put over white (`indexed_palette::prepare_run`
 //!   without Transparency), and the gray goes through the method
 //!   (`bitmap_method::Binarizer`) into the packed plane. The result is one
 //!   "Bitmap" layer in the source's Gray profile and twin, no alpha
@@ -48,7 +48,7 @@ use crate::bitmap_method::{
     ThresholdTile, MAX_FREQUENCY, MAX_SIZE_RATIO, MIN_FREQUENCY,
 };
 use crate::indexed_convert::plain_image;
-use crate::indexed_palette::{code8, prepare};
+use crate::indexed_palette::prepare_run;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{Resolution, MAX_PPI, MIN_PPI};
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
@@ -167,25 +167,14 @@ fn screen(object: &Map<String, Value>) -> Result<Screen, String> {
 }
 
 /// Custom Pattern's threshold map (`bitmap_method`): each texel over white
-/// (`indexed_palette::prepare` without Transparency), its Rec. 709 luma
+/// (`indexed_palette::prepare_run` without Transparency), its Rec. 709 luma
 /// (`blend::luma_code`) as an 8-bit code (`indexed_palette::code8`).
 fn threshold_tile(pattern: &Pattern) -> ThresholdTile {
     let tile = &pattern.tile;
-    let gray: Vec<u8> = tile
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|t| {
-            let [r, g, b] = prepare([t[0], t[1], t[2], t[3]], false, None).unwrap_or([255; 3]);
-            let wide = |c: u8| u16::from(c) * 257;
-            code8(crate::blend::luma_code([wide(r), wide(g), wide(b), 65535]))
-        })
-        .collect();
     ThresholdTile {
         width: tile.width,
         height: tile.height,
-        gray: gray.into(),
+        gray: crate::bitmap_method::threshold_tile(&tile.rgba).into(),
     }
 }
 
@@ -302,10 +291,9 @@ fn gray_row(image: &PrecisionImage, y: u32, out: &mut Vec<u8>) -> Result<(), Str
         let PrecisionRun::Rgba16(run) = run else {
             return Err("Bitmap converts an 8-bit Grayscale document".into());
         };
-        out.extend(run.iter().map(|p| {
-            let rgba = p.map(crate::indexed_palette::code8);
-            crate::indexed_palette::prepare(rgba, false, None).map_or(255, |rgb| rgb[0])
-        }));
+        let mut over = vec![[0; 4]; run.len()];
+        prepare_run(run, false, None, &mut over);
+        out.extend(over.iter().map(|p| p[0]));
     }
     Ok(())
 }

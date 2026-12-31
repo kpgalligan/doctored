@@ -67,6 +67,8 @@ pub extern service Source {
     /// through its encoder.
     fn pcs(context: u64, at: [u64], mut out: [[f64; 3]]) -> i32 = "drb_host_pcs";
     fn encoded(context: u64, linear: [[f64; 3]], mut out: [[f32; 3]]) -> i32 = "drb_host_encoded";
+    /// Encoded components through the document's own curves, as linear light.
+    fn decoded(context: u64, code: [[f32; 3]], mut out: [[f64; 3]]) -> i32 = "drb_host_decoded";
     /// Lists of a kernel's result whose lengths the caller could not know (`blood_host::Lists`), what each holds
     /// being the export's to say.
     fn lists(context: u64, bytes: [u8], counts: [u64], numbers: [f64], points: [[f64; 2]]) -> i32
@@ -151,6 +153,18 @@ pub fn plate_row(context: u64, r: u64, mut out: [[f32; 4]]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.plate_row(context, r, mut out))?
+}
+
+pub fn encoded(context: u64, linear: [[f64; 3]], mut out: [[f32; 3]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.encoded(context, linear, mut out))?
+}
+
+pub fn decoded(context: u64, code: [[f32; 3]], mut out: [[f64; 3]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.decoded(context, code, mut out))?
 }
 
 pub fn component(context: u64, pixels: [u32], bounds: [u32; 4]) needs { Source }

@@ -15,14 +15,14 @@
 //! * **The plane** is packed: `ceil(width / 8)` bytes a row ([`stride`]),
 //!   the leftmost pixel in the most significant bit, 1 white and 0 black,
 //!   the pad bits past the width 0 ([`pack_row`], [`is_white`]).
-//! * **50% Threshold** makes a pixel white iff `g ≥` [`THRESHOLD_WHITE`]
+//! * **50% Threshold** makes a pixel white iff `g ≥ THRESHOLD_WHITE`
 //!   (128, the middle gray level); take1 agreed on every pixel.
 //! * **Pattern Dither** reads the 8 × 8 threshold table
-//!   [`PATTERN_THRESHOLDS`] at `T[y mod 8][x mod 8]` from the canvas origin:
+//!   `PATTERN_THRESHOLDS` at `T[y mod 8][x mod 8]` from the canvas origin:
 //!   white iff `g ≥ T`. The table is the take's PT8-MID: at each position the
 //!   midpoint, rounded down, of the gray interval phase 1b's smoke left
 //!   between its darkest white and its lightest black. It is not Bayer's
-//!   order; [`bayer`] and [`PATTERN_ORDER`] stay for `indexed_dither`.
+//!   order; `bayer` stays for `indexed_dither`.
 //! * **Diffusion Dither** is the error diffusion [`DIFFUSION`] declares
 //!   ([`DiffusionRule`]: Sierra Lite's three taps `2/4` ahead, `1/4` below
 //!   behind and `1/4` below, serpentine, unclamped, white iff `w ≥ 128`),
@@ -39,7 +39,7 @@
 //!   of a [`SPOT_SAMPLES`]² grid of cell points whose spot value is below
 //!   the pixel's (the spot function read as an order, as PostScript
 //!   halftones read it); under VALUE, the spot value scaled from its
-//!   [`SpotShape::range`] to 0…1. A high spot value is a high threshold, so
+//!   range to 0…1. A high spot value is a high threshold, so
 //!   a light gray leaves a small black dot where the spot peaks.
 //! * **Custom Pattern** tiles a pattern's gray ([`ThresholdTile`]) from the
 //!   canvas origin as the threshold: white iff `g > gray[y mod h][x mod w]`
@@ -48,27 +48,39 @@
 //!   block, the partial blocks at the right and bottom edges over their
 //!   pixels inside the canvas only: `(510·W + n) / (2n)`, which is `255·W/n`
 //!   rounded half up in integers (W whites, n pixels).
+//!
+//! The methods' rows, the packing, the average and `white_over` are Blood's (`blood/bitmap_method.blood`), as are
+//! Threshold's level and Pattern's table; the names, the shipped rules, the sizes and the memory are here.
 
 use std::sync::Arc;
 
-/// The least 8-bit gray 50% Threshold makes white (module doc).
-pub(crate) const THRESHOLD_WHITE: u8 = 128;
+use crate::blood;
 
-/// Pattern Dither's threshold table (module doc), rows `y mod 8`, columns
-/// `x mod 8`: white iff `g ≥ T[y mod 8][x mod 8]` (256 would be never
-/// white). Phase 2b's PT8-MID (`bitmap_take.py`'s fit1, PASS on take1 at
-/// 16253 of 16384 pixels): each entry is `⌊(lo + hi)/2⌋` of the interval
-/// phase 1b's smoke left at that position, its widths at most 7 grays.
-pub(crate) const PATTERN_THRESHOLDS: [[u16; 8]; 8] = [
-    [252, 124, 222, 95, 240, 121, 210, 83],
-    [124, 221, 94, 247, 120, 209, 90, 59],
-    [220, 93, 246, 119, 208, 89, 66, 187],
-    [92, 245, 118, 215, 88, 65, 186, 35],
-    [244, 117, 214, 87, 64, 185, 34, 155],
-    [116, 213, 86, 63, 192, 33, 154, 51],
-    [212, 85, 62, 191, 32, 153, 58, 179],
-    [84, 61, 190, 31, 160, 57, 178, 27],
-];
+/// One place an error diffusion sends a pixel's error to ([`DiffusionRule`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub(crate) struct ErrorTap {
+    dx: i32,
+    dy: u32,
+    weight: u32,
+}
+
+impl ErrorTap {
+    pub(crate) const fn to(dx: i32, dy: u32, weight: u32) -> Self {
+        Self { dx, dy, weight }
+    }
+}
+
+/// [`DiffusionRule`] without its taps.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct DiffusionRecord {
+    white_at: f64,
+    divisor: u32,
+    serpentine: u32,
+    clamp: u32,
+    rows: u32,
+}
 
 /// An error diffusion's declared rule (module doc): each pixel's `w = g +`
 /// its carried error (clamped to 0…255 when `clamp`) is white iff `w ≥
@@ -81,7 +93,7 @@ pub(crate) const PATTERN_THRESHOLDS: [[u16; 8]; 8] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DiffusionRule {
     pub(crate) divisor: u32,
-    pub(crate) taps: &'static [(i32, u32, u32)],
+    pub(crate) taps: &'static [ErrorTap],
     pub(crate) serpentine: bool,
     pub(crate) clamp: bool,
     pub(crate) white_at: f64,
@@ -93,10 +105,21 @@ impl DiffusionRule {
     fn rows(&self) -> usize {
         self.taps
             .iter()
-            .map(|tap| tap.1 as usize)
+            .map(|tap| tap.dy as usize)
             .max()
             .unwrap_or(0)
             + 1
+    }
+
+    /// The rule as Blood takes it, its taps beside it.
+    fn record(&self) -> DiffusionRecord {
+        DiffusionRecord {
+            white_at: self.white_at,
+            divisor: self.divisor,
+            serpentine: self.serpentine.into(),
+            clamp: self.clamp.into(),
+            rows: self.rows() as u32,
+        }
     }
 
     /// The error rows' bytes for rows `width` wide (one f64 a pixel a row).
@@ -113,32 +136,29 @@ impl DiffusionRule {
 /// not matching it.
 pub(crate) const DIFFUSION: DiffusionRule = DiffusionRule {
     divisor: 4,
-    taps: &[(1, 0, 2), (-1, 1, 1), (0, 1, 1)],
+    taps: &[
+        ErrorTap::to(1, 0, 2),
+        ErrorTap::to(-1, 1, 1),
+        ErrorTap::to(0, 1, 1),
+    ],
     serpentine: true,
     clamp: false,
     white_at: 128.0,
 };
 
-/// The one rule that puts an edited pixel back on the plane (#1 Bitmap
-/// phase 2a-i, `bitmap_edit`): white iff `gray·alpha + bg·(255 − alpha) ≥
-/// 128·255`, `bg` 255 when `background_white`, else 0. The pixel's gray is
-/// laid over the background colour at its own alpha, then read by
-/// 50% Threshold's boundary ([`THRESHOLD_WHITE`], the middle gray),
-/// compared in integers so no rounding moves the boundary. An opaque pixel
-/// is 50% Threshold itself; a clear one is the background. A paint kernel's
-/// antialiasing is thresholded, not turned off: an edge pixel painted at
-/// coverage c holds `c·ink + (1 − c)·backdrop`, so it turns where its
-/// coverage reaches about 50 % and a soft brush lands hard-edged.
+/// The one rule that puts an edited pixel back on the plane (#1 Bitmap phase 2a-i, `bitmap_edit`;
+/// `blood/bitmap_method.blood` says why it is this one): `gray` at `alpha` over white when
+/// `background_white`, else over black, read by 50% Threshold's boundary.
 pub(crate) fn white_over(gray: u8, alpha: u8, background_white: bool) -> bool {
-    let bg = if background_white { 255u32 } else { 0 };
-    let alpha = u32::from(alpha);
-    u32::from(gray) * alpha + bg * (255 - alpha) >= u32::from(THRESHOLD_WHITE) * 255
+    let mut out = 0;
+    blood::bitmap_white_code(gray, alpha, background_white, &mut out);
+    out != 0
 }
 
-/// The Bayer order `indexed_dither`'s Pattern reads (phase 1b's declared
-/// Pattern Dither, which phase 2b's take replaced with
-/// [`PATTERN_THRESHOLDS`] in Bitmap mode).
-pub(crate) const PATTERN_ORDER: u32 = 8;
+/// [`white_over`] of a row of stored gray pixels at their 8-bit codes: one byte each into `bits`.
+pub(crate) fn white_over_row(pixels: &[[u16; 4]], background_white: bool, bits: &mut [u8]) {
+    blood::bitmap_white_over(pixels, background_white, bits);
+}
 
 /// Halftone Screen's shipped rule (module doc): AREA order, the screen
 /// turned counterclockwise on screen by the angle, cells at the corner.
@@ -194,54 +214,6 @@ impl SpotShape {
             _ => return None,
         })
     }
-
-    /// The spot value at cell point (s, t), each in −1…1: Adobe's predefined
-    /// spot functions (ISO 32000-1:2008 §10.5.3, Table 128: SimpleDot for
-    /// Round, EllipseC's 0.75 aspect for Ellipse, Line, Square, Cross and
-    /// Diamond), with `a = |s|`, `b = |t|`.
-    pub(crate) fn spot(self, s: f64, t: f64) -> f64 {
-        let (a, b) = (s.abs(), t.abs());
-        let outer = (a - 1.0).powi(2) + (b - 1.0).powi(2) - 1.0;
-        match self {
-            SpotShape::Round => {
-                if a + b <= 1.0 {
-                    1.0 - (s * s + t * t)
-                } else {
-                    outer
-                }
-            }
-            SpotShape::Ellipse => {
-                let w = 3.0 * a + 4.0 * b - 3.0;
-                if w < 0.0 {
-                    1.0 - (s * s + (b / 0.75).powi(2)) / 4.0
-                } else if w > 1.0 {
-                    ((1.0 - a).powi(2) + ((1.0 - b) / 0.75).powi(2)) / 4.0 - 1.0
-                } else {
-                    0.5 - w
-                }
-            }
-            SpotShape::Line => -b,
-            SpotShape::Square => -a.max(b),
-            SpotShape::Cross => -a.min(b),
-            SpotShape::Diamond => {
-                if a + b <= 0.75 {
-                    1.0 - (s * s + t * t)
-                } else if a + b <= 1.23 {
-                    1.0 - (0.85 * a + b)
-                } else {
-                    outer
-                }
-            }
-        }
-    }
-
-    /// The spot values' range over the cell, VALUE's scale.
-    pub(crate) fn range(self) -> (f64, f64) {
-        match self {
-            SpotShape::Round | SpotShape::Ellipse | SpotShape::Diamond => (-1.0, 1.0),
-            SpotShape::Line | SpotShape::Square | SpotShape::Cross => (-1.0, 0.0),
-        }
-    }
 }
 
 /// One Halftone Screen: `frequency` lines per inch, `angle` degrees, the
@@ -252,6 +224,36 @@ pub(crate) struct Screen {
     pub(crate) angle: f64,
     pub(crate) shape: SpotShape,
     pub(crate) ppi: (f64, f64),
+}
+
+impl Screen {
+    /// The screen under `rule`, as Blood takes it.
+    pub(crate) fn record(&self, rule: &HalftoneRule) -> ScreenRecord {
+        ScreenRecord {
+            frequency: self.frequency,
+            angle: self.angle,
+            ppi: [self.ppi.0, self.ppi.1],
+            turn: rule.turn,
+            shape: self.shape as u32,
+            area: rule.area.into(),
+            centred: rule.centred.into(),
+            unused: 0,
+        }
+    }
+}
+
+/// [`Screen`] and [`HalftoneRule`] in one record.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct ScreenRecord {
+    frequency: f64,
+    angle: f64,
+    ppi: [f64; 2],
+    turn: f64,
+    shape: u32,
+    area: u32,
+    centred: u32,
+    unused: u32,
 }
 
 /// Custom Pattern's threshold map: one 8-bit gray a texel, row-major.
@@ -286,29 +288,14 @@ impl Method {
     }
 }
 
-/// The Bayer matrix of `order` (a power of two) at (x, y), each taken mod
-/// `order` (module doc's recursion).
-pub(crate) fn bayer(order: u32, x: u32, y: u32) -> u32 {
-    if order <= 1 {
-        return 0;
-    }
-    let half = order / 2;
-    let (x, y) = (x % order, y % order);
-    let quadrant = match (x >= half, y >= half) {
-        (false, false) => 0,
-        (true, false) => 2,
-        (false, true) => 3,
-        (true, true) => 1,
-    };
-    4 * bayer(half, x % half, y % half) + quadrant
-}
-
 /// One method over an image fed row by row, top to bottom.
 pub(crate) struct Binarizer {
     method: Method,
     /// Diffusion's error rows ([`DiffusionRule::rows`] of them, the current
-    /// row first).
-    errors: Vec<Vec<f64>>,
+    /// row first), one after another.
+    errors: Vec<f64>,
+    /// Values an error row holds.
+    line: usize,
     /// Halftone's AREA order: every grid point's spot value, ascending.
     spots: Vec<f64>,
 }
@@ -328,6 +315,7 @@ impl Binarizer {
         Ok(Self {
             method,
             errors,
+            line: width as usize,
             spots,
         })
     }
@@ -335,128 +323,70 @@ impl Binarizer {
     /// Row `y` of 8-bit grays into `out`, one byte a pixel: 1 white, 0
     /// black.
     pub(crate) fn row(&mut self, y: u32, gray: &[u8], out: &mut [u8]) {
-        let Self {
-            method,
-            errors,
-            spots,
-        } = self;
-        let pixels = out.iter_mut().zip(gray).enumerate();
-        match &*method {
-            Method::Diffusion => diffuse_row(&DIFFUSION, errors, y, gray, out),
+        match &self.method {
+            Method::Diffusion => {
+                diffuse_row(&DIFFUSION, &mut self.errors, self.line, y, gray, out);
+            }
             Method::Pattern => {
-                for (x, (slot, &g)) in pixels {
-                    let t = PATTERN_THRESHOLDS[y as usize % 8][x % 8];
-                    *slot = u8::from(u16::from(g) >= t);
-                }
+                blood::bitmap_pattern_row(y, gray, out);
             }
             Method::Halftone(screen) => {
-                let phi = HALFTONE.turn * screen.angle.to_radians();
-                // `sin` and `cos` apart, not `sin_cos`: the take's runner and
-                // the drive reproduce the rule with the platform's own `sin`
-                // and `cos`, bit for bit.
-                let (sin, cos) = (phi.sin(), phi.cos());
-                let offset = if HALFTONE.centred { 0.5 } else { 0.0 };
-                let yy = (f64::from(y) + 0.5) / screen.ppi.1;
-                for (x, (slot, &g)) in pixels {
-                    let xx = (x as f64 + 0.5) / screen.ppi.0;
-                    let u = screen.frequency * (xx * cos + yy * sin) + offset;
-                    let v = screen.frequency * (-xx * sin + yy * cos) + offset;
-                    let s = 2.0 * (u - u.floor()) - 1.0;
-                    let t = 2.0 * (v - v.floor()) - 1.0;
-                    let spot = screen.shape.spot(s, t);
-                    let fraction = if HALFTONE.area {
-                        spots.partition_point(|&p| p < spot) as f64 / spots.len().max(1) as f64
-                    } else {
-                        let (lo, hi) = screen.shape.range();
-                        ((spot - lo) / (hi - lo)).clamp(0.0, 1.0)
-                    };
-                    *slot = u8::from(f64::from(g) > 0.5 + 254.0 * fraction);
-                }
+                blood::bitmap_halftone_row(&[screen.record(&HALFTONE)], &self.spots, y, gray, out);
             }
             Method::Custom(tile) => {
-                let (w, h) = (tile.width.max(1), tile.height.max(1));
-                let line = (y % h) as usize * w as usize;
-                for (x, (slot, &g)) in pixels {
-                    let threshold = tile.gray.get(line + (x as u32 % w) as usize);
-                    *slot = u8::from(threshold.is_some_and(|&t| g > t));
-                }
+                blood::bitmap_custom_row(&tile.gray, &[tile.width, tile.height], y, gray, out);
             }
             Method::Threshold => {
-                for (slot, &g) in out.iter_mut().zip(gray) {
-                    *slot = u8::from(g >= THRESHOLD_WHITE);
-                }
+                blood::bitmap_threshold_row(gray, out);
             }
         }
     }
 }
 
 /// `rows` zeroed error rows `width` wide, allocated without aborting.
-fn error_rows(rows: usize, width: usize) -> Result<Vec<Vec<f64>>, String> {
+pub(crate) fn error_rows(rows: usize, width: usize) -> Result<Vec<f64>, String> {
     let refused = || "could not allocate the diffusion error rows".to_string();
+    let count = rows.checked_mul(width).ok_or_else(refused)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(rows).map_err(|_| refused())?;
-    for _ in 0..rows {
-        let mut row = Vec::new();
-        row.try_reserve_exact(width).map_err(|_| refused())?;
-        row.resize(width, 0.0);
-        out.push(row);
-    }
+    out.try_reserve_exact(count).map_err(|_| refused())?;
+    out.resize(count, 0.0);
     Ok(out)
 }
 
-/// Row `y` of `rule` (module doc, [`DiffusionRule`]) into `out`: `errors[0]`
-/// is this row's carried error and `errors[dy]` the row `dy` below; after
+/// Row `y` of `rule` (module doc, [`DiffusionRule`]) into `out`: `errors` holds the rule's rows of
+/// `line` values, the first this row's carried error; after
 /// the row they move up one and the last starts at zero. Rows are fed from
 /// `y` 0, so a serpentine rule walks odd `y` right to left.
-fn diffuse_row(rule: &DiffusionRule, errors: &mut [Vec<f64>], y: u32, gray: &[u8], out: &mut [u8]) {
-    let width = gray.len().min(out.len());
-    let back = rule.serpentine && y % 2 == 1;
-    let ahead: i64 = if back { -1 } else { 1 };
-    for step in 0..width {
-        let x = if back { width - 1 - step } else { step };
-        let carried = errors.first().and_then(|row| row.get(x)).copied();
-        let mut w = f64::from(gray[x]) + carried.unwrap_or(0.0);
-        if rule.clamp {
-            w = w.clamp(0.0, 255.0);
-        }
-        let white = w >= rule.white_at;
-        out[x] = u8::from(white);
-        let e = w - if white { 255.0 } else { 0.0 };
-        for &(dx, dy, weight) in rule.taps {
-            let px = x as i64 + ahead * i64::from(dx);
-            if px < 0 || px as usize >= width {
-                continue;
-            }
-            if let Some(slot) = errors
-                .get_mut(dy as usize)
-                .and_then(|row| row.get_mut(px as usize))
-            {
-                *slot += e * f64::from(weight) / f64::from(rule.divisor);
-            }
-        }
-    }
-    errors.rotate_left(1);
-    if let Some(last) = errors.last_mut() {
-        last.iter_mut().for_each(|v| *v = 0.0);
-    }
+pub(crate) fn diffuse_row(
+    rule: &DiffusionRule,
+    errors: &mut [f64],
+    line: usize,
+    y: u32,
+    gray: &[u8],
+    out: &mut [u8],
+) {
+    blood::bitmap_diffuse_row(&[rule.record()], rule.taps, errors, line, y, gray, out);
 }
 
 /// The AREA order of `shape`: its spot value at every point
 /// `S_k = (k + ½)/128 − 1` of the [`SPOT_SAMPLES`]² grid, ascending.
-fn spot_order(shape: SpotShape) -> Result<Vec<f64>, String> {
+pub(crate) fn spot_order(shape: SpotShape) -> Result<Vec<f64>, String> {
     let n = SPOT_SAMPLES as usize;
     let mut spots = Vec::new();
     spots
         .try_reserve_exact(n * n)
         .map_err(|_| "could not allocate the halftone spot order".to_string())?;
-    let sample = |k: usize| (k as f64 + 0.5) / (f64::from(SPOT_SAMPLES) / 2.0) - 1.0;
-    for i in 0..n {
-        for j in 0..n {
-            spots.push(shape.spot(sample(i), sample(j)));
-        }
-    }
-    spots.sort_by(f64::total_cmp);
+    spots.resize(n * n, 0.0);
+    blood::bitmap_spot_order(shape as u32, n, &mut spots);
     Ok(spots)
+}
+
+/// Custom Pattern's threshold map of a straight RGBA8 tile (`bitmap_convert`): each texel over white, its
+/// Rec. 709 luma as an 8-bit code.
+pub(crate) fn threshold_tile(rgba: &[u8]) -> Vec<u8> {
+    let mut gray = vec![0; rgba.len() / 4];
+    blood::bitmap_threshold_tile(rgba, &mut gray);
+    gray
 }
 
 /// The packed plane's bytes a row: `ceil(width / 8)`.
@@ -467,19 +397,19 @@ pub(crate) fn stride(width: u32) -> usize {
 /// Packs `bits` (one byte a pixel, nonzero white) into `out`, MSB first,
 /// the pad bits 0.
 pub(crate) fn pack_row(bits: &[u8], out: &mut [u8]) {
-    for (byte, chunk) in out.iter_mut().zip(bits.chunks(8)) {
-        *byte = chunk
-            .iter()
-            .enumerate()
-            .fold(0u8, |acc, (i, &bit)| acc | (u8::from(bit != 0) << (7 - i)));
-    }
+    blood::bitmap_pack_row(bits, out);
 }
 
 /// Whether pixel `x` of a packed row is white.
 pub(crate) fn is_white(packed_row: &[u8], x: usize) -> bool {
-    packed_row
-        .get(x / 8)
-        .is_some_and(|byte| byte & (0x80 >> (x % 8)) != 0)
+    let mut out = false;
+    blood::bitmap_is_white(packed_row, x, &mut out);
+    out
+}
+
+/// [`is_white`] of a packed row's pixels from its first, one byte each into `bits`: 1 white.
+pub(crate) fn unpack_row(packed_row: &[u8], bits: &mut [u8]) {
+    blood::bitmap_unpack_row(packed_row, bits);
 }
 
 /// The Grayscale canvas of a `width × height` plane at `ratio`:
@@ -499,25 +429,6 @@ pub(crate) fn block_average_row(
     out_y: u32,
     out: &mut [u8],
 ) {
-    let ratio = ratio.max(1);
     let line = stride(width);
-    let y0 = out_y.saturating_mul(ratio).min(height);
-    let y1 = y0.saturating_add(ratio).min(height);
-    for (ox, slot) in out.iter_mut().enumerate() {
-        let x0 = (ox as u32).saturating_mul(ratio).min(width);
-        let x1 = x0.saturating_add(ratio).min(width);
-        let n = u64::from(x1 - x0) * u64::from(y1 - y0);
-        if n == 0 {
-            *slot = 0;
-            continue;
-        }
-        let mut whites = 0u64;
-        for y in y0..y1 {
-            let row = &packed[y as usize * line..(y as usize + 1) * line];
-            for x in x0..x1 {
-                whites += u64::from(is_white(row, x as usize));
-            }
-        }
-        *slot = ((510 * whites + n) / (2 * n)) as u8;
-    }
+    blood::bitmap_block_average_row(packed, line, &[width, height], ratio, out_y, out);
 }

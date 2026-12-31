@@ -1,0 +1,71 @@
+// The matrix arithmetic of a matrix/TRC profile's columns, ported from `core/src/icc_transform.rs`. The profiles, their
+// curves and the conversions are there; the way back from the PCS is `icc_lut.pcs_to_linear`.
+namespace doctored.icc_transform
+
+/// A determinant this small means the three primaries are collinear (or the
+/// tags are zero): the profile describes no invertible colour space, so it
+/// is refused as unmodellable rather than producing infinities.
+const MIN_DET: f64 = 1e-9
+
+/// m[row][col]; cols[c] is column c.
+fn at(cols: [[f64; 3]; 3], r: u64, c: u64) -> f64 { cols[c][r] }
+
+fn cofactor(cols: [[f64; 3]; 3], r: u64, c: u64) -> f64 {
+    let r0 = (r + 1) % 3
+    let r1 = (r + 2) % 3
+    let c0 = (c + 1) % 3
+    let c1 = (c + 2) % 3
+    at(cols, r0, c0) * at(cols, r1, c1) - at(cols, r0, c1) * at(cols, r1, c0)
+}
+
+/// Inverts a matrix given by its COLUMNS, returning ROWS of the inverse.
+/// `None` for a determinant too small to trust (see `MIN_DET`).
+pub fn invert(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = at(m, 0, 0) * (at(m, 1, 1) * at(m, 2, 2) - at(m, 1, 2) * at(m, 2, 1))
+        - at(m, 0, 1) * (at(m, 1, 0) * at(m, 2, 2) - at(m, 1, 2) * at(m, 2, 0))
+        + at(m, 0, 2) * (at(m, 1, 0) * at(m, 2, 1) - at(m, 1, 1) * at(m, 2, 0))
+    if !det.is_finite() || det.abs() < MIN_DET { return .None }
+    let inv: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for r in 0..3 {
+        for c in 0..3 {
+            // inv[r][c] = cofactor(c, r) / det (adjugate = transposed
+            // cofactor matrix).
+            inv[r][c] = cofactor(m, c, r) / det
+        }
+    }
+    .Some(inv)
+}
+
+/// LINEAR components through a profile's own matrix columns to PCS
+/// XYZ, with no curve, for values that are
+/// already linear (a 32-bit float document's samples, any sign or
+/// magnitude).
+pub fn linear_to_pcs(to_pcs: [[f64; 3]; 3], rgb: [f64; 3]) -> [f64; 3] {
+    let xyz: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 { for i in 0..3 { xyz[i] += to_pcs[c][i] * rgb[c] } }
+    xyz
+}
+
+/// Three rows or columns lent as a slice.
+pub fn three(m: [[f64; 3]]) -> [[f64; 3]; 3] { [m[0], m[1], m[2]] }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_transform.rs`. Each answers 1; a trap answers 0.
+
+/// `found` says whether `out` was written.
+@export("drb_icc_invert")
+pub fn export_invert(m: [[f64; 3]], mut out: [[f64; 3]], mut found: bool) -> i32 {
+    found = false
+    if invert(three(m)) is .Some(inverse) {
+        found = true
+        for r in 0..3 { out[r] = inverse[r] }
+    }
+    1
+}
+
+@export("drb_linear_to_pcs")
+pub fn export_linear_to_pcs(to_pcs: [[f64; 3]], rgb: [f64], mut out: [f64]) -> i32 {
+    let made = linear_to_pcs(three(to_pcs), [rgb[0], rgb[1], rgb[2]])
+    for c in 0..3 { out[c] = made[c] }
+    1
+}

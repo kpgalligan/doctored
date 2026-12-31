@@ -38,9 +38,32 @@
 //! Floyd–Steinberg (1976) in raster order with its error scaled by Amount
 //! (`Diffusion`); no Photoshop take measured it (phase 3's). Pattern and
 //! Noise are `indexed_dither`'s.
+//!
+//! All of it is Blood's (`blood/indexed_palette.blood`): the palettes, the collectors' rows, the cut, `prepare`, the
+//! search and its memo, and the diffusion. The palettes' names, the refusals' sentences and the memory are here.
+
+use crate::blood;
+use crate::precision_image::reserved_vec;
 
 /// One 8-bit RGB colour.
 pub(crate) type Rgb = [u8; 3];
+
+/// A pixel as Transparency and Matte leave it ([`prepare_run`]): the opaque colour to index and a nonzero byte, or a
+/// transparent pixel, whose last byte is 0.
+pub(crate) type Prepared = [u8; 4];
+
+/// Whether a prepared pixel is transparent.
+pub(crate) fn is_clear(pixel: &Prepared) -> bool {
+    pixel[3] == 0
+}
+
+/// A palette of at most `most` entries that `fill` writes, answering through its second argument how many it holds.
+fn made(most: usize, fill: impl FnOnce(&mut [Rgb], &mut usize)) -> Vec<Rgb> {
+    let (mut out, mut count) = (vec![[0; 3]; most], 0);
+    fill(&mut out, &mut count);
+    out.truncate(count);
+    out
+}
 
 /// The fewest and most entries an Indexed Color palette holds.
 pub(crate) const MIN_COLORS: usize = 2;
@@ -120,32 +143,21 @@ impl Forced {
     /// magenta, yellow, black, white); the Web cube; Custom's entries in
     /// order, a repeated colour dropped (the first kept).
     pub(crate) fn colors(&self) -> Vec<Rgb> {
-        match self {
-            Forced::Custom(table) => {
-                let mut out: Vec<Rgb> = Vec::with_capacity(table.len());
-                for c in table {
-                    if !out.contains(c) {
-                        out.push(*c);
-                    }
-                }
-                out
-            }
-            Forced::None => Vec::new(),
-            Forced::BlackWhite => vec![[0, 0, 0], [255, 255, 255]],
-            Forced::Primaries => vec![
-                [255, 0, 0],
-                [0, 255, 0],
-                [0, 0, 255],
-                [0, 255, 255],
-                [255, 0, 255],
-                [255, 255, 0],
-                [0, 0, 0],
-                [255, 255, 255],
-            ],
-            Forced::Web => web(),
-        }
+        let (set, table): (u32, &[Rgb]) = match self {
+            Forced::None => (0, &[]),
+            Forced::BlackWhite => (1, &[]),
+            Forced::Primaries => (2, &[]),
+            Forced::Web => (3, &[]),
+            Forced::Custom(table) => (4, table),
+        };
+        made(table.len().max(WEB_COLORS), |out, count| {
+            blood::indexed_forced(set, table, out, count);
+        })
     }
 }
+
+/// The Web palette's entries.
+const WEB_COLORS: usize = 216;
 
 /// The 216-colour Web palette: entry `36r + 6g + b`, each level `51i`.
 pub(crate) fn web() -> Vec<Rgb> {
@@ -155,25 +167,9 @@ pub(crate) fn web() -> Vec<Rgb> {
 /// The `k`-level colour cube, `k` in 2..=6: levels `round(255i/(k−1))`,
 /// entry `(r·k + g)·k + b` (r slowest). `cube(6)` is the Web palette.
 pub(crate) fn cube(k: usize) -> Vec<Rgb> {
-    let k = k.clamp(2, 6);
-    // Integer round-half-up of 255i/(k−1): exact, no float involved.
-    let level = |i: usize| ((255 * i * 2 + (k - 1)) / (2 * (k - 1))) as u8;
-    let mut out = Vec::with_capacity(k * k * k);
-    for r in 0..k {
-        for g in 0..k {
-            for b in 0..k {
-                out.push([level(r), level(g), level(b)]);
-            }
-        }
-    }
-    out
-}
-
-/// The forced colours followed by `cube` minus them, in cube order.
-fn joined(forced: &[Rgb], cube: Vec<Rgb>) -> Vec<Rgb> {
-    let mut out = forced.to_vec();
-    out.extend(cube.into_iter().filter(|c| !forced.contains(c)));
-    out
+    made(WEB_COLORS, |out, count| {
+        blood::indexed_cube(k, out, count);
+    })
 }
 
 /// The Uniform palette (module doc): the largest `k` in 2..=6 with
@@ -185,40 +181,27 @@ pub(crate) fn uniform(
     transparent: bool,
 ) -> Result<Vec<Rgb>, String> {
     let forced = forced.colors();
-    let t = usize::from(transparent);
-    for k in (2..=6).rev() {
-        let palette = joined(&forced, cube(k));
-        if palette.len() + t <= colors {
-            return Ok(palette);
+    let (mut refused, mut needed) = (false, 0);
+    let palette = made(forced.len() + WEB_COLORS, |out, count| {
+        refused = blood::indexed_uniform(colors, &forced, transparent, out, count) != blood::DONE;
+        if refused {
+            needed = std::mem::take(count);
         }
+    });
+    if refused {
+        return Err(format!(
+            "The Uniform palette needs at least {needed} colours with these options."
+        ));
     }
-    let needed = joined(&forced, cube(2)).len() + t;
-    Err(format!(
-        "The Uniform palette needs at least {needed} colours with these options."
-    ))
+    Ok(palette)
 }
 
 /// System (Mac OS): the 6-level cube FF→00, r slowest, without 000000
 /// (entries 0–214); the EE, DD, BB, AA, 88, 77, 55, 44, 22 and 11 ramps of
 /// red, green, blue and gray (215–254); 000000 (255).
 pub(crate) fn system_mac() -> Vec<Rgb> {
-    const LEVELS: [u8; 6] = [0xFF, 0xCC, 0x99, 0x66, 0x33, 0x00];
-    const RAMP: [u8; 10] = [0xEE, 0xDD, 0xBB, 0xAA, 0x88, 0x77, 0x55, 0x44, 0x22, 0x11];
-    let mut out = Vec::with_capacity(MAX_COLORS);
-    for r in LEVELS {
-        for g in LEVELS {
-            for b in LEVELS {
-                if [r, g, b] != [0, 0, 0] {
-                    out.push([r, g, b]);
-                }
-            }
-        }
-    }
-    out.extend(RAMP.iter().map(|&v| [v, 0, 0]));
-    out.extend(RAMP.iter().map(|&v| [0, v, 0]));
-    out.extend(RAMP.iter().map(|&v| [0, 0, v]));
-    out.extend(RAMP.iter().map(|&v| [v, v, v]));
-    out.push([0, 0, 0]);
+    let mut out = vec![[0; 3]; MAX_COLORS];
+    blood::indexed_system(true, &mut out);
     out
 }
 
@@ -226,35 +209,8 @@ pub(crate) fn system_mac() -> Vec<Rgb> {
 /// cube ascending, r slowest (10–225), black (226–245), the ten high static
 /// colours (246–255).
 pub(crate) fn system_windows() -> Vec<Rgb> {
-    const LOW: [Rgb; 10] = [
-        [0x00, 0x00, 0x00],
-        [0x80, 0x00, 0x00],
-        [0x00, 0x80, 0x00],
-        [0x80, 0x80, 0x00],
-        [0x00, 0x00, 0x80],
-        [0x80, 0x00, 0x80],
-        [0x00, 0x80, 0x80],
-        [0xC0, 0xC0, 0xC0],
-        [0xC0, 0xDC, 0xC0],
-        [0xA6, 0xCA, 0xF0],
-    ];
-    const HIGH: [Rgb; 10] = [
-        [0xFF, 0xFB, 0xF0],
-        [0xA0, 0xA0, 0xA4],
-        [0x80, 0x80, 0x80],
-        [0xFF, 0x00, 0x00],
-        [0x00, 0xFF, 0x00],
-        [0xFF, 0xFF, 0x00],
-        [0x00, 0x00, 0xFF],
-        [0xFF, 0x00, 0xFF],
-        [0x00, 0xFF, 0xFF],
-        [0xFF, 0xFF, 0xFF],
-    ];
-    let mut out = Vec::with_capacity(MAX_COLORS);
-    out.extend_from_slice(&LOW);
-    out.extend(cube(6));
-    out.extend(std::iter::repeat_n([0, 0, 0], 20));
-    out.extend_from_slice(&HIGH);
+    let mut out = vec![[0; 3]; MAX_COLORS];
+    blood::indexed_system(false, &mut out);
     out
 }
 
@@ -267,68 +223,55 @@ pub(crate) fn exact_refusal(budget: usize) -> String {
 /// over one bit set of [`EXACT_BYTES`].
 pub(crate) struct ExactColors {
     seen: Vec<u64>,
+    /// A place for each colour of the budget, the first `count` taken.
     colors: Vec<Rgb>,
-    budget: usize,
+    count: usize,
     over: bool,
 }
 
 impl ExactColors {
     pub(crate) fn new(budget: usize) -> Result<Self, String> {
         let words = (1usize << 24) / 64;
-        let mut seen = crate::precision_image::reserved_vec(words)?;
+        let mut seen = reserved_vec(words)?;
         seen.resize(words, 0u64);
         Ok(Self {
             seen,
-            colors: Vec::new(),
-            budget,
+            colors: vec![[0; 3]; budget],
+            count: 0,
             over: false,
         })
     }
 
-    /// Records one opaque colour; false once the budget is exceeded.
-    pub(crate) fn push(&mut self, rgb: Rgb) -> bool {
-        if self.over {
-            return false;
+    /// Records a row's opaque colours; false once the budget is exceeded.
+    pub(crate) fn push_row(&mut self, row: &[Prepared]) -> bool {
+        if !self.over {
+            let mut within = true;
+            blood::indexed_exact_row(
+                row,
+                &mut self.seen,
+                &mut self.colors,
+                &mut self.count,
+                &mut within,
+            );
+            self.over = !within;
         }
-        let key = key(rgb);
-        let (word, bit) = (key / 64, key % 64);
-        if self.seen[word] & (1 << bit) == 0 {
-            self.seen[word] |= 1 << bit;
-            if self.colors.len() == self.budget {
-                self.over = true;
-                return false;
-            }
-            self.colors.push(rgb);
-        }
-        true
+        !self.over
     }
 
-    /// The palette, padded by [`pad_to_min`], or the refusal past `budget`
+    /// The palette, padded by `pad_to_min`, or the refusal past `budget`
     /// (at most the budget the collector was made with). A caller that
     /// appends a transparent entry passes a budget one smaller, so the
     /// padded palette plus that entry still fits the colour count (2 colours,
     /// one opaque and one transparent, is the opaque colour and the
     /// transparent entry).
     pub(crate) fn finish(self, budget: usize) -> Result<Vec<Rgb>, String> {
-        if self.over || self.colors.len() > budget {
+        if self.over || self.count > budget {
             return Err(exact_refusal(budget));
         }
-        let mut colors = self.colors;
-        pad_to_min(&mut colors, budget);
-        Ok(colors)
-    }
-}
-
-/// Pads `colors` to [`MIN_COLORS`] (black, or white once black is in it)
-/// but never past `budget`: the Exact and Adaptive palettes' padding.
-fn pad_to_min(colors: &mut Vec<Rgb>, budget: usize) {
-    while colors.len() < MIN_COLORS.min(budget) {
-        let pad = if colors.contains(&[0, 0, 0]) {
-            [255, 255, 255]
-        } else {
-            [0, 0, 0]
-        };
-        colors.push(pad);
+        Ok(made(self.count.max(MIN_COLORS), |out, count| {
+            out[..self.count].copy_from_slice(&self.colors[..self.count]);
+            blood::indexed_pad_to_min(out, self.count, budget, count);
+        }))
     }
 }
 
@@ -346,129 +289,27 @@ pub(crate) struct ColorHistogram {
 
 impl ColorHistogram {
     pub(crate) fn new() -> Result<Self, String> {
-        let mut counts = crate::precision_image::reserved_vec(1 << 24)?;
+        let mut counts = reserved_vec(1 << 24)?;
         counts.resize(1 << 24, 0u32);
         Ok(Self { counts })
     }
 
-    /// Counts one opaque colour.
-    pub(crate) fn push(&mut self, rgb: Rgb) {
-        let slot = &mut self.counts[key(rgb)];
-        *slot = slot.saturating_add(1);
+    /// Counts a row's opaque colours.
+    pub(crate) fn push_row(&mut self, row: &[Prepared]) {
+        blood::indexed_count_row(row, &mut self.counts);
     }
-}
-
-/// One median-cut box: a run of the distinct colours, its total count and
-/// its widest channel's range (0 for one colour).
-struct CutBox {
-    start: usize,
-    end: usize,
-    total: u64,
-    range: u8,
-}
-
-/// One channel (0 r, 1 g, 2 b) of a packed colour key.
-fn channel(k: u32, c: usize) -> u8 {
-    ((k >> (16 - 8 * c)) & 0xFF) as u8
-}
-
-/// The axis of a run's widest channel range (max − min, ties r, g, b) and
-/// that range; 0 for one colour.
-fn widest(run: &[(u32, u32)]) -> (usize, u8) {
-    let mut axis = 0;
-    let mut widest = 0u8;
-    for c in 0..3 {
-        let lo = run.iter().map(|&(k, _)| channel(k, c)).min().unwrap_or(0);
-        let hi = run.iter().map(|&(k, _)| channel(k, c)).max().unwrap_or(0);
-        if c == 0 || hi - lo > widest {
-            axis = c;
-            widest = hi - lo;
-        }
-    }
-    (axis, widest)
 }
 
 /// Median cut after Heckbert (1982), deterministically (module doc): at
 /// most `entries` colours, one a box. An empty histogram answers none.
 pub(crate) fn median_cut(histogram: &ColorHistogram, entries: usize) -> Result<Vec<Rgb>, String> {
-    let distinct = histogram.counts.iter().filter(|&&c| c > 0).count();
-    let mut colors: Vec<(u32, u32)> = crate::precision_image::reserved_vec(distinct)?;
-    colors.extend(
-        histogram
-            .counts
-            .iter()
-            .enumerate()
-            .filter(|(_, &c)| c > 0)
-            .map(|(k, &c)| (k as u32, c)),
-    );
-    if colors.is_empty() || entries == 0 {
-        return Ok(Vec::new());
-    }
-    let total = |run: &[(u32, u32)]| run.iter().map(|&(_, c)| u64::from(c)).sum::<u64>();
-    let mut boxes = vec![CutBox {
-        start: 0,
-        end: colors.len(),
-        total: total(&colors),
-        range: widest(&colors).1,
-    }];
-    // A box's score: its count × its widest range, in u128 so no product of
-    // a u64 count and a u8 range can overflow.
-    let score = |b: &CutBox| u128::from(b.total) * u128::from(b.range);
-    while boxes.len() < entries {
-        // The box of the largest score, ties to the lowest index; a score of
-        // 0 (one colour) never splits, and none above 0 ends the cut.
-        let mut chosen: Option<usize> = None;
-        for (i, b) in boxes.iter().enumerate() {
-            if score(b) > 0 && chosen.is_none_or(|j| score(b) > score(&boxes[j])) {
-                chosen = Some(i);
-            }
-        }
-        let Some(i) = chosen else {
-            break;
-        };
-        let (start, end) = (boxes[i].start, boxes[i].end);
-        let run = &mut colors[start..end];
-        let axis = widest(run).0;
-        run.sort_unstable_by_key(|&(k, _)| (channel(k, axis), k));
-        let whole = boxes[i].total;
-        // The smallest k in 1..n with 2·Σ_{i<k} count ≥ total, else n − 1.
-        let n = run.len();
-        let mut below = 0u64;
-        let cut = run[..n - 1]
-            .iter()
-            .position(|&(_, count)| {
-                below += u64::from(count);
-                2 * below >= whole
-            })
-            .map_or(n - 1, |i| i + 1);
-        let lower = total(&run[..cut]);
-        let (lower_range, upper_range) = (widest(&run[..cut]).1, widest(&run[cut..]).1);
-        boxes[i] = CutBox {
-            start,
-            end: start + cut,
-            total: lower,
-            range: lower_range,
-        };
-        boxes.push(CutBox {
-            start: start + cut,
-            end,
-            total: whole - lower,
-            range: upper_range,
-        });
-    }
-    Ok(boxes
-        .iter()
-        .map(|b| {
-            let weight = b.total.max(1);
-            let mut sums = [0u64; 3];
-            for &(k, count) in &colors[b.start..b.end] {
-                for (c, sum) in sums.iter_mut().enumerate() {
-                    *sum += u64::from(count) * u64::from(channel(k, c));
-                }
-            }
-            sums.map(|s| ((s + weight / 2) / weight) as u8)
-        })
-        .collect())
+    let mut distinct = 0;
+    blood::indexed_distinct(&histogram.counts, &mut distinct);
+    let mut colors: Vec<[u32; 2]> = reserved_vec(distinct)?;
+    colors.resize(distinct, [0; 2]);
+    Ok(made(entries.min(distinct), |out, count| {
+        blood::indexed_median_cut(&histogram.counts, &mut colors, entries, out, count);
+    }))
 }
 
 /// The colours the median cut may make under these options, or the
@@ -492,7 +333,7 @@ pub(crate) fn adaptive_budget(
 
 /// The Adaptive palette (module doc): the forced colours, then the median
 /// cut of `colors − |forced| − t` entries without those equal to a forced
-/// colour, padded by [`pad_to_min`].
+/// colour, padded by `pad_to_min`.
 pub(crate) fn adaptive(
     histogram: &ColorHistogram,
     colors: usize,
@@ -501,53 +342,47 @@ pub(crate) fn adaptive(
 ) -> Result<Vec<Rgb>, String> {
     let budget = adaptive_budget(colors, forced, transparent)?;
     let forced = forced.colors();
-    let mut out = forced.clone();
-    out.extend(
-        median_cut(histogram, budget)?
-            .into_iter()
-            .filter(|c| !forced.contains(c)),
-    );
-    pad_to_min(&mut out, colors - usize::from(transparent));
-    Ok(out)
+    let cut = median_cut(histogram, budget)?;
+    let most = colors - usize::from(transparent);
+    Ok(made(
+        forced.len() + cut.len().max(MIN_COLORS),
+        |out, count| {
+            blood::indexed_adaptive(&forced, &cut, most, out, count);
+        },
+    ))
 }
 
 /// A u16 sample's 8-bit code, `(v + 128) / 257`.
 pub(crate) fn code8(v: u16) -> u8 {
-    ((u32::from(v) + 128) / 257) as u8
+    crate::precision_quantize::nearest(v)
 }
 
-/// One straight-alpha 8-bit pixel under Transparency and Matte: `None` is a
-/// transparent pixel, else the opaque colour to index. With Transparency and
+/// [`code8`] of each of a run's samples.
+pub(crate) fn codes8(run: &[[u16; 4]], out: &mut [[u8; 4]]) {
+    blood::indexed_codes8(run, out);
+}
+
+/// A run of straight-alpha pixels at their 8-bit codes under Transparency and Matte. With Transparency and
 /// no matte, alpha below 128 is transparent and the rest keeps its colour
 /// unmatted; with a matte, alpha 0 is transparent and the rest is composited
 /// over the matte. Without Transparency every pixel is composited over the
 /// matte (white when none).
-pub(crate) fn prepare(rgba: [u8; 4], transparency: bool, matte: Option<Rgb>) -> Option<Rgb> {
-    let alpha = rgba[3];
-    let over = |m: Rgb| -> Rgb {
-        let a = u32::from(alpha);
-        [0, 1, 2]
-            .map(|c| ((u32::from(rgba[c]) * a + u32::from(m[c]) * (255 - a) + 127) / 255) as u8)
-    };
-    match (transparency, matte) {
-        (true, None) if alpha < 128 => None,
-        (true, None) => Some([rgba[0], rgba[1], rgba[2]]),
-        (true, Some(_)) if alpha == 0 => None,
-        (true, Some(m)) => Some(over(m)),
-        (false, m) => Some(over(m.unwrap_or([255, 255, 255]))),
-    }
-}
-
-fn key(rgb: Rgb) -> usize {
-    (usize::from(rgb[0]) << 16) | (usize::from(rgb[1]) << 8) | usize::from(rgb[2])
+pub(crate) fn prepare_run(
+    run: &[[u16; 4]],
+    transparency: bool,
+    matte: Option<Rgb>,
+    out: &mut [Prepared],
+) {
+    let matte = matte.as_ref().map_or(&[][..], |rgb| rgb);
+    blood::indexed_prepare(run, transparency, matte, out);
 }
 
 /// The nearest-entry map of one palette (module doc), memoized over
 /// [`MEMO_BYTES`].
 pub(crate) struct NearestMap {
-    palette: Vec<Rgb>,
+    pub(crate) palette: Vec<Rgb>,
     transparent: Option<usize>,
-    memo: Vec<u16>,
+    pub(crate) memo: Vec<u16>,
 }
 
 impl NearestMap {
@@ -557,7 +392,7 @@ impl NearestMap {
         if !(MIN_COLORS..=MAX_COLORS).contains(&palette.len()) {
             return Err("an Indexed Color palette holds 2 to 256 colours".into());
         }
-        let mut memo = crate::precision_image::reserved_vec(1 << 24)?;
+        let mut memo = reserved_vec(1 << 24)?;
         memo.resize(1 << 24, UNKNOWN);
         Ok(Self {
             palette,
@@ -566,22 +401,24 @@ impl NearestMap {
         })
     }
 
-    pub(crate) fn entry(&self, index: u8) -> Rgb {
-        self.palette[usize::from(index)]
+    /// The transparent index as Blood takes it.
+    pub(crate) fn transparent(&self) -> i64 {
+        entry_code(self.transparent)
     }
 
     /// The nearest opaque entry: least squared RGB distance, ties to the
     /// lowest index.
     pub(crate) fn index(&mut self, rgb: Rgb) -> u8 {
-        let key = key(rgb);
-        let known = self.memo[key];
-        if known != UNKNOWN {
-            return known as u8;
-        }
-        let best = nearest_entry(&self.palette, self.transparent, rgb);
-        self.memo[key] = u16::from(best);
-        best
+        let mut out = 0;
+        let transparent = self.transparent();
+        blood::indexed_index(&self.palette, transparent, &mut self.memo, &rgb, &mut out);
+        out
     }
+}
+
+/// An optional entry as Blood takes it: −1 for none.
+fn entry_code(index: Option<usize>) -> i64 {
+    index.map_or(-1, |i| i as i64)
 }
 
 /// The nearest opaque entry of `palette` to `rgb` with no memo: least
@@ -590,38 +427,21 @@ impl NearestMap {
 /// pixel's background entry, `indexed_edge::clear_index`) calls it direct,
 /// so it builds no [`MEMO_BYTES`] table.
 pub(crate) fn nearest_entry(palette: &[Rgb], transparent: Option<usize>, rgb: Rgb) -> u8 {
-    let mut best = (u32::MAX, 0usize);
-    for (i, entry) in palette.iter().enumerate() {
-        if Some(i) == transparent {
-            continue;
-        }
-        let d: u32 = (0..3)
-            .map(|c| {
-                let delta = i32::from(entry[c]) - i32::from(rgb[c]);
-                (delta * delta) as u32
-            })
-            .sum();
-        if d < best.0 {
-            best = (d, i);
-        }
-    }
-    best.1 as u8
+    let mut out = 0;
+    blood::indexed_nearest_entry(palette, entry_code(transparent), &rgb, &mut out);
+    out
 }
 
 /// Dither None: each opaque pixel's nearest entry, each transparent pixel
 /// `transparent`.
 pub(crate) fn plain_row(
     map: &mut NearestMap,
-    source: &[Option<Rgb>],
+    source: &[Prepared],
     transparent: u8,
     out: &mut [u8],
 ) {
-    for (pixel, slot) in source.iter().zip(out.iter_mut()) {
-        *slot = match pixel {
-            Some(rgb) => map.index(*rgb),
-            None => transparent,
-        };
-    }
+    let index = map.transparent();
+    blood::indexed_plain_row(&map.palette, index, &mut map.memo, source, transparent, out);
 }
 
 /// Floyd–Steinberg diffusion over one image, fed row by row (module doc).
@@ -641,9 +461,9 @@ impl Diffusion {
     /// `amount` in 1..=100 percent.
     pub(crate) fn new(width: u32, amount: u32, preserve_exact: bool) -> Result<Self, String> {
         let width = width as usize;
-        let mut current = crate::precision_image::reserved_vec(width)?;
+        let mut current = reserved_vec(width)?;
         current.resize(width, [0.0; 3]);
-        let mut next = crate::precision_image::reserved_vec(width)?;
+        let mut next = reserved_vec(width)?;
         next.resize(width, [0.0; 3]);
         Ok(Self {
             amount: f64::from(amount.clamp(1, 100)),
@@ -651,6 +471,11 @@ impl Diffusion {
             current,
             next,
         })
+    }
+
+    /// The error the next row starts from, for its test.
+    pub(crate) fn carried(&self) -> &[[f64; 3]] {
+        &self.current
     }
 
     /// One row, left to right: `w = clamp(src + e, 0, 255)`, the entry
@@ -661,43 +486,24 @@ impl Diffusion {
     pub(crate) fn row(
         &mut self,
         map: &mut NearestMap,
-        source: &[Option<Rgb>],
+        source: &[Prepared],
         transparent: u8,
         out: &mut [u8],
     ) {
-        let width = source.len().min(self.current.len()).min(out.len());
-        for x in 0..width {
-            let Some(src) = source[x] else {
-                out[x] = transparent;
-                continue;
-            };
-            if self.preserve_exact {
-                let exact = map.index(src);
-                if map.entry(exact) == src {
-                    out[x] = exact;
-                    continue;
-                }
-            }
-            let e = self.current[x];
-            let w = [0, 1, 2].map(|c| (f64::from(src[c]) + e[c]).clamp(0.0, 255.0));
-            let index = map.index(w.map(|v| v.round() as u8));
-            out[x] = index;
-            let chosen = map.entry(index);
-            let err = [0, 1, 2].map(|c| (w[c] - f64::from(chosen[c])) * self.amount / 100.0);
-            let spread = |row: &mut Vec<[f64; 3]>, at: Option<usize>, weight: f64| {
-                if let Some(slot) = at.and_then(|i| row.get_mut(i)) {
-                    for c in 0..3 {
-                        slot[c] += err[c] * weight / 16.0;
-                    }
-                }
-            };
-            let right = (x + 1 < width).then_some(x + 1);
-            spread(&mut self.current, right, 7.0);
-            spread(&mut self.next, x.checked_sub(1), 3.0);
-            spread(&mut self.next, Some(x), 5.0);
-            spread(&mut self.next, right, 1.0);
-        }
+        let index = map.transparent();
+        blood::indexed_diffuse_row(
+            &map.palette,
+            index,
+            &mut map.memo,
+            self.amount,
+            self.preserve_exact,
+            source,
+            transparent,
+            &mut self.current,
+            &mut self.next,
+            out,
+        );
+        // The row leaves `current` at zero, the new row below's start.
         std::mem::swap(&mut self.current, &mut self.next);
-        self.next.iter_mut().for_each(|e| *e = [0.0; 3]);
     }
 }

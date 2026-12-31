@@ -1,0 +1,481 @@
+// Bitmap mode's 1-bit math, ported from `core/src/bitmap_method.rs`, whose module doc has each method, the plane's
+// layout and what the takes measured. The methods' names, the shipped rules, the sizes and the memory are there.
+namespace doctored.bitmap_method
+
+/// The least 8-bit gray 50% Threshold makes white (module doc).
+const THRESHOLD_WHITE: u8 = 128
+
+/// Pattern Dither's threshold table (module doc), rows `y mod 8`, columns
+/// `x mod 8`: white iff `g ≥ T[y mod 8][x mod 8]` (256 would be never
+/// white). Phase 2b's PT8-MID (`bitmap_take.py`'s fit1, PASS on take1 at
+/// 16253 of 16384 pixels): each entry is `⌊(lo + hi)/2⌋` of the interval
+/// phase 1b's smoke left at that position, its widths at most 7 grays.
+const PATTERN_THRESHOLDS: [[u16; 8]; 8] = [
+    [252, 124, 222, 95, 240, 121, 210, 83],
+    [124, 221, 94, 247, 120, 209, 90, 59],
+    [220, 93, 246, 119, 208, 89, 66, 187],
+    [92, 245, 118, 215, 88, 65, 186, 35],
+    [244, 117, 214, 87, 64, 185, 34, 155],
+    [116, 213, 86, 63, 192, 33, 154, 51],
+    [212, 85, 62, 191, 32, 153, 58, 179],
+    [84, 61, 190, 31, 160, 57, 178, 27],
+]
+
+/// One place an error diffusion sends a pixel's error to (`DiffusionRule`).
+@repr(C) @derive(Copy)
+pub struct ErrorTap {
+    pub dx: i32
+    pub dy: u32
+    pub weight: u32
+}
+
+/// An error diffusion's declared rule (module doc), its taps beside it: each pixel's `w = g +`
+/// its carried error (clamped to 0…255 when `clamp`) is white iff `w ≥
+/// white_at`; its error `w − {0, 255}` goes to each tap `(dx, dy, weight)`
+/// as `e·weight/divisor`, `dx` pixels ahead along the scan and `dy` rows
+/// below, dropped past the edges. `serpentine` walks odd rows right to left
+/// with the taps mirrored. Every product and sum is f64 in that order, so
+/// `bitmap_take.py`'s `diffuse` reproduces it bit for bit. Floyd–Steinberg
+/// is `indexed_palette.blood`'s (the master copy, Indexed Color's).
+@repr(C) @derive(Copy)
+pub struct DiffusionRule {
+    pub white_at: f64
+    pub divisor: u32
+    pub serpentine: u32
+    pub clamp: u32
+    /// The error rows the rule keeps: the current row and every row a tap
+    /// reaches below it.
+    pub rows: u32
+}
+
+/// The one rule that puts an edited pixel back on the plane (#1 Bitmap
+/// phase 2a-i, `bitmap_edit`): white iff `gray·alpha + bg·(255 − alpha) ≥
+/// 128·255`, `bg` 255 when `background_white`, else 0. The pixel's gray is
+/// laid over the background colour at its own alpha, then read by
+/// 50% Threshold's boundary (`THRESHOLD_WHITE`, the middle gray),
+/// compared in integers so no rounding moves the boundary. An opaque pixel
+/// is 50% Threshold itself; a clear one is the background. A paint kernel's
+/// antialiasing is thresholded, not turned off: an edge pixel painted at
+/// coverage c holds `c·ink + (1 − c)·backdrop`, so it turns where its
+/// coverage reaches about 50 % and a soft brush lands hard-edged.
+fn white_over(gray: u8, given_alpha: u8, background_white: bool) -> bool {
+    let bg: u32 = if background_white { 255 } else { 0 }
+    let alpha = given_alpha.to_u32()
+    gray.to_u32() * alpha + bg * (255 - alpha) >= THRESHOLD_WHITE.to_u32() * 255
+}
+
+/// Halftone Screen's six shapes.
+@derive(Copy)
+pub enum SpotShape {
+    Round
+    Ellipse
+    Line
+    Square
+    Cross
+    Diamond
+}
+
+/// The shape at `code`'s place in the enum.
+fn SpotShape.from_code(code: u32) -> SpotShape {
+    match code {
+        0 => .Round,
+        1 => .Ellipse,
+        2 => .Line,
+        3 => .Square,
+        4 => .Cross,
+        _ => .Diamond,
+    }
+}
+
+fn squared(v: f64) -> f64 { v * v }
+
+/// The spot value at cell point (s, t), each in −1…1: Adobe's predefined
+/// spot functions (ISO 32000-1:2008 §10.5.3, Table 128: SimpleDot for
+/// Round, EllipseC's 0.75 aspect for Ellipse, Line, Square, Cross and
+/// Diamond), with `a = |s|`, `b = |t|`.
+fn SpotShape.spot(shape: SpotShape, s: f64, t: f64) -> f64 {
+    let a = s.abs()
+    let b = t.abs()
+    let outer = squared(a - 1.0) + squared(b - 1.0) - 1.0
+    match shape {
+        .Round => if a + b <= 1.0 { 1.0 - (s * s + t * t) } else { outer },
+        .Ellipse => {
+            let w = 3.0 * a + 4.0 * b - 3.0
+            if w < 0.0 {
+                1.0 - (s * s + squared(b / 0.75)) / 4.0
+            } else if w > 1.0 {
+                (squared(1.0 - a) + squared((1.0 - b) / 0.75)) / 4.0 - 1.0
+            } else {
+                0.5 - w
+            }
+        }
+        .Line => -b,
+        .Square => -doctored.float.max64(a, b),
+        .Cross => -doctored.float.min64(a, b),
+        .Diamond => {
+            if a + b <= 0.75 {
+                1.0 - (s * s + t * t)
+            } else if a + b <= 1.23 {
+                1.0 - (0.85 * a + b)
+            } else {
+                outer
+            }
+        }
+    }
+}
+
+/// The spot values' range over the cell, VALUE's scale.
+fn SpotShape.range(shape: SpotShape) -> (f64, f64) {
+    match shape {
+        .Round | .Ellipse | .Diamond => (-1.0, 1.0),
+        .Line | .Square | .Cross => (-1.0, 0.0),
+    }
+}
+
+/// One Halftone Screen: `frequency` lines per inch, `angle` degrees, the
+/// spot `shape` and the output resolution `ppi` (x, y) it is sampled at; and how a
+/// halftone cell's spot becomes a threshold (module doc): `area`
+/// (AREA order, else VALUE), `turn` (−1 counterclockwise on screen, +1
+/// clockwise) and `centred` (cells offset by half a cell).
+@repr(C) @derive(Copy)
+pub struct Screen {
+    pub frequency: f64
+    pub angle: f64
+    pub ppi: [f64; 2]
+    pub turn: f64
+    pub shape: u32
+    pub area: u32
+    pub centred: u32
+    pub unused: u32
+}
+
+/// The Bayer matrix of `order` (a power of two) at (x, y), each taken mod
+/// `order` (module doc's recursion).
+pub fn bayer(order: u32, given_x: u32, given_y: u32) -> u32 {
+    if order <= 1 { return 0 }
+    let half = order / 2
+    let x = given_x % order
+    let y = given_y % order
+    let quadrant: u32 = if x >= half {
+        if y >= half { 1 } else { 2 }
+    } else {
+        if y >= half { 3 } else { 0 }
+    }
+    4 * bayer(half, x % half, y % half) + quadrant
+}
+
+fn bit(white: bool) -> u8 { if white { 1 } else { 0 } }
+
+/// Row `y` under Pattern Dither.
+fn pattern_row(y: u32, gray: [u8], mut out: [u8]) {
+    let row = PATTERN_THRESHOLDS[y.to_u64() % 8]
+    for x in 0..std.num.min(gray.len(), out.len()) { out[x] = bit(gray[x].to_u16() >= row[x % 8]) }
+}
+
+/// Row `y` under 50% Threshold.
+fn threshold_row(gray: [u8], mut out: [u8]) {
+    for x in 0..std.num.min(gray.len(), out.len()) { out[x] = bit(gray[x] >= THRESHOLD_WHITE) }
+}
+
+/// The screen's sine and cosine. The take's runner and
+/// the drive reproduce the rule with the platform's own `sin`
+/// and `cos`; Rust wrote the two apart, and rustc joined them into this call.
+fn Screen.turned(screen: Screen) -> doctored.libm.SinCos needs { doctored.libm.Libm } {
+    let phi = screen.turn * doctored.float.radians64(screen.angle)
+    doctored.libm.Libm.sin_cos(phi)
+}
+
+/// The threshold's place in 0…1 at pixel (x, y): `F` of the module doc, `spots` the AREA order.
+fn Screen.fraction(
+    screen: Screen,
+    spots: [f64],
+    turned: doctored.libm.SinCos,
+    x: u64,
+    yy: f64,
+) -> f64 {
+    let offset = if screen.centred != 0 { 0.5 } else { 0.0 }
+    let xx = (x.to_f64() + 0.5) / screen.ppi[0]
+    let u = screen.frequency * (xx * turned.cos + yy * turned.sin) + offset
+    let v = screen.frequency * (-xx * turned.sin + yy * turned.cos) + offset
+    let s = 2.0 * (u - u.floor()) - 1.0
+    let t = 2.0 * (v - v.floor()) - 1.0
+    let shape = SpotShape.from_code(screen.shape)
+    let spot = shape.spot(s, t)
+    if screen.area != 0 {
+        below(spots, spot).to_f64() / std.num.max(spots.len(), 1).to_f64()
+    } else {
+        let (lo, hi) = shape.range()
+        std.f64.clamp((spot - lo) / (hi - lo), 0.0, 1.0)
+    }
+}
+
+/// How many of the ascending `spots` lie below `spot`.
+fn below(spots: [f64], spot: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = spots.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if spots[mid] < spot { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Row `y` under Halftone Screen.
+fn halftone_row(screen: Screen, spots: [f64], y: u32, gray: [u8], mut out: [u8])
+    needs { doctored.libm.Libm }
+{
+    let turned = screen.turned()
+    let yy = (y.to_f64() + 0.5) / screen.ppi[1]
+    for x in 0..std.num.min(gray.len(), out.len()) {
+        let fraction = screen.fraction(spots, turned, x, yy)
+        out[x] = bit(gray[x].to_f64() > 0.5 + 254.0 * fraction)
+    }
+}
+
+/// Row `y` under Custom Pattern: `tile` is one 8-bit gray a texel, row-major, `size` its sides.
+fn custom_row(tile: [u8], size: [u32; 2], y: u32, gray: [u8], mut out: [u8]) {
+    let w = std.num.max(size[0], 1).to_u64()
+    let h = std.num.max(size[1], 1)
+    let line = (y % h).to_u64() * w
+    for x in 0..std.num.min(gray.len(), out.len()) {
+        let at = line + x % w
+        out[x] = bit(at < tile.len() && gray[x] > tile[at])
+    }
+}
+
+/// Row `y` of `rule` (module doc, `DiffusionRule`) into `out`: `errors` holds `rule.rows` rows of `line`
+/// values, the first this row's carried error and row `dy` that of the row `dy` below; after
+/// the row they move up one and the last starts at zero. Rows are fed from
+/// `y` 0, so a serpentine rule walks odd `y` right to left.
+fn diffuse_row(
+    rule: DiffusionRule,
+    taps: [ErrorTap],
+    mut errors: [f64],
+    line: u64,
+    y: u32,
+    gray: [u8],
+    mut out: [u8],
+) {
+    let width = std.num.min(gray.len(), out.len())
+    let back = rule.serpentine != 0 && y % 2 == 1
+    let ahead: i64 = if back { -1 } else { 1 }
+    for step in 0..width {
+        let x = if back { width - 1 - step } else { step }
+        let carried = if x < line { errors[x] } else { 0.0 }
+        let w = gray[x].to_f64() + carried
+        if rule.clamp != 0 { w = std.f64.clamp(w, 0.0, 255.0) }
+        let white = w >= rule.white_at
+        out[x] = bit(white)
+        let e = w - (if white { 255.0 } else { 0.0 })
+        for tap in taps {
+            let px = x.to_i64() + ahead * tap.dx.to_i64()
+            if px < 0 || px.to_u64() >= width { continue }
+            if tap.dy < rule.rows && px.to_u64() < line {
+                errors[tap.dy.to_u64() * line + px.to_u64()]
+                    += e * tap.weight.to_f64() / rule.divisor.to_f64()
+            }
+        }
+    }
+    let kept = errors.len() - line
+    for i in 0..kept { errors[i] = errors[i + line] }
+    for i in kept..kept + line { errors[i] = 0.0 }
+}
+
+/// The AREA order of `shape` into `spots`: its spot value at every point
+/// `S_k = (k + ½)/128 − 1` of the `n`² grid (`SPOT_SAMPLES`), ascending.
+fn spot_order(shape: SpotShape, n: u64, mut spots: [f64]) {
+    for i in 0..n {
+        for j in 0..n { spots[i * n + j] = shape.spot(sample(i, n), sample(j, n)) }
+    }
+    std.slice.sort_unstable_by(mut spots) { a, b =>
+        doctored.float.total_order64(a).cmp(doctored.float.total_order64(b))
+    }
+}
+
+fn sample(k: u64, n: u64) -> f64 { (k.to_f64() + 0.5) / (n.to_f64() / 2.0) - 1.0 }
+
+/// Packs `bits` (one byte a pixel, nonzero white) into `out`, MSB first,
+/// the pad bits 0.
+fn pack_row(bits: [u8], mut out: [u8]) {
+    for at in 0..std.num.min(out.len(), (bits.len() + 7) / 8) {
+        let byte: u8 = 0
+        for i in 0..std.num.min(8, bits.len() - 8 * at) {
+            if bits[8 * at + i] != 0 { byte = byte | (0x80u8 >> i.to_u8()) }
+        }
+        out[at] = byte
+    }
+}
+
+/// Whether pixel `x` of a packed row is white.
+fn is_white(packed_row: [u8], x: u64) -> bool {
+    x / 8 < packed_row.len() && packed_row[x / 8] & (0x80u8 >> (x % 8).to_u8()) != 0
+}
+
+/// Output row `out_y` of the Size Ratio average (module doc) of a packed
+/// `width × height` plane, `line` bytes a row: one 8-bit gray an output pixel into `out`.
+fn block_average_row(
+    packed: [u8],
+    line: u64,
+    size: [u32; 2],
+    given_ratio: u32,
+    out_y: u32,
+    mut out: [u8],
+) {
+    // In u64 no product or sum passes the range that Rust's u32s saturate at, and each is held to a side.
+    let ratio = std.num.max(given_ratio, 1).to_u64()
+    let width = size[0].to_u64()
+    let height = size[1].to_u64()
+    let y0 = std.num.min(out_y.to_u64() * ratio, height)
+    let y1 = std.num.min(y0 + ratio, height)
+    for ox in 0..out.len() {
+        let x0 = std.num.min(ox * ratio, width)
+        let x1 = std.num.min(x0 + ratio, width)
+        let n = (x1 - x0) * (y1 - y0)
+        if n == 0 {
+            out[ox] = 0
+            continue
+        }
+        let whites: u64 = 0
+        for y in y0..y1 {
+            let row = packed[y * line..(y + 1) * line]
+            for x in x0..x1 { if is_white(row, x) { whites += 1 } }
+        }
+        out[ox] = ((510 * whites + n) / (2 * n)).to_u8()
+    }
+}
+
+/// Custom Pattern's threshold map (`bitmap_convert`): each straight RGBA8 texel over white
+/// (`indexed_palette.prepare` without Transparency), its Rec. 709 luma
+/// (`blend.luma_code`) as an 8-bit code.
+fn threshold_tile(rgba: [u8], mut gray: [u8]) {
+    for i in 0..gray.len() {
+        let texel: [u8; 4] = [rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2], rgba[4 * i + 3]]
+        let rgb = doctored.indexed_palette.prepare(texel, false, .None) ?? [255, 255, 255]
+        let wide: [u16; 4] = [wider(rgb[0]), wider(rgb[1]), wider(rgb[2]), 65535]
+        gray[i] = doctored.precision_quantize.nearest(doctored.blend.luma_code(wide))
+    }
+}
+
+fn wider(c: u8) -> u16 { c.to_u16() * 257 }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bitmap_method.rs`. Each answers 1; a trap answers 0.
+
+/// The bits of `pixels`, stored 16-bit codes of a gray and its alpha (the first and the last), by `white_over`.
+@export("drb_bitmap_white_over")
+pub fn export_white_over(pixels: [[u16; 4]], background_white: bool, mut bits: [u8]) -> i32 {
+    for i in 0..pixels.len() {
+        bits[i] = bit(
+            white_over(
+                doctored.precision_quantize.nearest(pixels[i][0]),
+                doctored.precision_quantize.nearest(pixels[i][3]),
+                background_white,
+            ),
+        )
+    }
+    1
+}
+
+@export("drb_bitmap_white_code")
+pub fn export_white_code(gray: u8, alpha: u8, background_white: bool, mut out: u8) -> i32 {
+    out = bit(white_over(gray, alpha, background_white))
+    1
+}
+
+@export("drb_bitmap_threshold_row")
+pub fn export_threshold_row(gray: [u8], mut out: [u8]) -> i32 {
+    threshold_row(gray, mut out)
+    1
+}
+
+@export("drb_bitmap_pattern_row")
+pub fn export_pattern_row(y: u32, gray: [u8], mut out: [u8]) -> i32 {
+    pattern_row(y, gray, mut out)
+    1
+}
+
+/// `screen` is one record.
+@export("drb_bitmap_halftone_row")
+pub fn export_halftone_row(screen: [Screen], spots: [f64], y: u32, gray: [u8], mut out: [u8]) -> i32
+    needs { doctored.libm.Libm }
+{
+    halftone_row(screen[0], spots, y, gray, mut out)
+    1
+}
+
+/// What a halftone's bit hides: the screen's sine and cosine, and `F` at pixel (x, y).
+@export("drb_bitmap_halftone_numbers")
+pub fn export_halftone_numbers(screen: [Screen], spots: [f64], x: u64, y: u32, mut out: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let turned = screen[0].turned()
+    out[0] = turned.sin
+    out[1] = turned.cos
+    out[2] = screen[0].fraction(spots, turned, x, (y.to_f64() + 0.5) / screen[0].ppi[1])
+    1
+}
+
+@export("drb_bitmap_custom_row")
+pub fn export_custom_row(tile: [u8], size: [u32], y: u32, gray: [u8], mut out: [u8]) -> i32 {
+    custom_row(tile, [size[0], size[1]], y, gray, mut out)
+    1
+}
+
+/// `rule` is one record.
+@export("drb_bitmap_diffuse_row")
+pub fn export_diffuse_row(
+    rule: [DiffusionRule],
+    taps: [ErrorTap],
+    mut errors: [f64],
+    line: u64,
+    y: u32,
+    gray: [u8],
+    mut out: [u8],
+) -> i32 {
+    diffuse_row(rule[0], taps, mut errors, line, y, gray, mut out)
+    1
+}
+
+@export("drb_bitmap_spot_order")
+pub fn export_spot_order(shape: u32, n: u64, mut spots: [f64]) -> i32 {
+    spot_order(SpotShape.from_code(shape), n, mut spots)
+    1
+}
+
+@export("drb_bitmap_pack_row")
+pub fn export_pack_row(bits: [u8], mut out: [u8]) -> i32 {
+    pack_row(bits, mut out)
+    1
+}
+
+/// `is_white` of the pixels from the row's first, one byte each into `bits`.
+@export("drb_bitmap_unpack_row")
+pub fn export_unpack_row(packed_row: [u8], mut bits: [u8]) -> i32 {
+    for x in 0..bits.len() { bits[x] = bit(is_white(packed_row, x)) }
+    1
+}
+
+@export("drb_bitmap_is_white")
+pub fn export_is_white(packed_row: [u8], x: u64, mut out: bool) -> i32 {
+    out = is_white(packed_row, x)
+    1
+}
+
+@export("drb_bitmap_block_average_row")
+pub fn export_block_average_row(
+    packed: [u8],
+    line: u64,
+    size: [u32],
+    ratio: u32,
+    out_y: u32,
+    mut out: [u8],
+) -> i32 {
+    block_average_row(packed, line, [size[0], size[1]], ratio, out_y, mut out)
+    1
+}
+
+@export("drb_bitmap_threshold_tile")
+pub fn export_threshold_tile(rgba: [u8], mut gray: [u8]) -> i32 {
+    threshold_tile(rgba, mut gray)
+    1
+}

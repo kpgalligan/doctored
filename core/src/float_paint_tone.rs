@@ -46,7 +46,7 @@
 //! are pinned by `selected_color_planes_24mp.rs` (`FLOOR_BK32`,
 //! `FLOOR_DB32`, `FLOOR_MD32`).
 
-use crate::display_encoding::{display_code, DodgeBurnLinear};
+use crate::display_encoding::{display_codes, DodgeBurnLinear};
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage, PrecisionRun};
@@ -90,7 +90,9 @@ pub(crate) fn bucket_region(
                         "native paint in a 32-bit float document requires f32 storage".into(),
                     );
                 };
-                codes.extend(run.iter().map(|p| display_code(encoder, *p)));
+                let from = codes.len();
+                codes.resize(from + run.len(), [0; 4]);
+                display_codes(encoder, run, &mut codes[from..]);
             }
         }
         codes.resize(start + width as usize, [0; 4]);

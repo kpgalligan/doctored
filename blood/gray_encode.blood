@@ -1,0 +1,13 @@
+// The one step of `core/src/gray_encode.rs` that is arithmetic: 16-bit samples as the bytes its PNG encoder takes.
+// The encoders, the sidecar and the files are there.
+namespace doctored.gray_encode
+
+/// `samples` as native-endian (little-endian) bytes. Answers 1; a trap answers 0.
+@export("drb_native_bytes16")
+pub fn export_native_bytes16(samples: [u16], mut out: [u8]) -> i32 {
+    for i in 0..samples.len() {
+        out[2 * i] = (samples[i] & 0xFF).to_u8()
+        out[2 * i + 1] = (samples[i] >> 8).to_u8()
+    }
+    1
+}

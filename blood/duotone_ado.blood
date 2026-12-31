@@ -1,0 +1,277 @@
+// The binary duotone specification's fields, ported from `core/src/duotone_ado.rs`, whose module doc has the layout and
+// how each field reads and is written. The names' text, the refusals' sentences and the way from sRGB to Lab (the
+// built-in profile's) are there.
+namespace doctored.duotone_ado
+
+const NAMES: u64 = 44
+const CURVES: u64 = 300
+const DOT_GAIN: u64 = 412
+const OVERPRINTS: u64 = 414
+const NAME_BYTES: u64 = 64
+const CURVE_BYTES: u64 = 28
+const RECORD: u64 = 10
+const OVERPRINT_SLOTS: u64 = 11
+const MAX_INKS: u64 = 4
+/// A blank colour record's space.
+const BLANK: u16 = 0xFFFF
+/// The dot gain Photoshop writes.
+const PHOTOSHOP_DOT_GAIN: u16 = 20
+
+fn u16_at(bytes: [u8], at: u64) -> u16 { (bytes[at].to_u16() << 8) | bytes[at + 1].to_u16() }
+
+/// One colour record: the space and four components.
+fn record(bytes: [u8], at: u64) -> (u16, [u16; 4]) {
+    (
+        u16_at(bytes, at),
+        [
+            u16_at(bytes, at + 2),
+            u16_at(bytes, at + 4),
+            u16_at(bytes, at + 6),
+            u16_at(bytes, at + 8),
+        ],
+    )
+}
+
+/// What a colour record says (module doc).
+@derive(Copy)
+enum Colour {
+    /// D50 Lab.
+    Lab([f64; 3])
+    /// sRGB in 0…1, for the caller to take to Lab.
+    Srgb([f32; 3])
+    /// A colour space that is not read.
+    Unread(u16)
+    /// A blank overprint, or one at the inks' own default.
+    Blank
+}
+
+fn unit(v: u16) -> f64 { v.to_f64() / 65535.0 }
+
+fn narrow(rgb: [f64; 3]) -> [f32; 3] { [rgb[0].to_f32(), rgb[1].to_f32(), rgb[2].to_f32()] }
+
+/// A colour record as D50 Lab (module doc), or as the sRGB it holds.
+fn record_lab(space: u16, c: [u16; 4]) -> Colour {
+    match space {
+        7 => .Lab(dequantized(c)),
+        0 => .Srgb(narrow([unit(c[0]), unit(c[1]), unit(c[2])])),
+        1 => .Srgb(narrow(hsb_to_rgb(c[0].to_f64() / 65536.0 * 360.0, unit(c[1]), unit(c[2])))),
+        8 => .Lab([100.0 - std.num.min(c[0], 10000).to_f64() / 100.0, 0.0, 0.0]),
+        _ => .Unread(space),
+    }
+}
+
+/// HSB (hue in degrees, saturation and brightness in 0…1) to RGB in 0…1.
+fn hsb_to_rgb(hue: f64, saturation: f64, brightness: f64) -> [f64; 3] {
+    let h = doctored.float.rem_euclid64(hue, 360.0) / 60.0
+    let c = brightness * saturation
+    let x = c * (1.0 - (doctored.float.rem_euclid64(h, 2.0) - 1.0).abs())
+    let rgb: [f64; 3] = match h.to_u32() {
+        0 => [c, x, 0.0],
+        1 => [x, c, 0.0],
+        2 => [0.0, c, x],
+        3 => [0.0, x, c],
+        4 => [x, 0.0, c],
+        _ => [c, 0.0, x],
+    }
+    let m = brightness - c
+    [rgb[0] + m, rgb[1] + m, rgb[2] + m]
+}
+
+fn signed(v: f64) -> u16 { std.f64.clamp((v * 100.0).round(), -12800.0, 12700.0).to_i16().to_u16() }
+
+/// A Lab colour at the file's precision: the Lab record's components.
+fn quantized(lab: [f64; 3]) -> [u16; 4] {
+    [
+        std.f64.clamp((lab[0] * 100.0).round(), 0.0, 10000.0).to_u16(),
+        signed(lab[1]),
+        signed(lab[2]),
+        0,
+    ]
+}
+
+/// A Lab record's components back as Lab.
+fn dequantized(c: [u16; 4]) -> [f64; 3] {
+    [c[0].to_f64() / 100.0, c[1].to_i16().to_f64() / 100.0, c[2].to_i16().to_f64() / 100.0]
+}
+
+/// The first slot of ink `i`'s curve that is neither blank nor in 0…1000, and what it holds; the slots before
+/// it are in `curve`, a blank one NaN.
+fn read_curve(bytes: [u8], i: u64, mut curve: [f64]) -> Option<(u64, i16)> {
+    for at in 0..13 {
+        let raw = u16_at(bytes, CURVES + CURVE_BYTES * i + 2 * at).to_i16()
+        if raw < -1 || raw > 1000 { return .Some((at, raw)) }
+        curve[at] = if raw >= 0 { raw.to_f64() / 10.0 } else { std.f64.NAN }
+    }
+    .None
+}
+
+/// Overprint `j` beside the `default` `write_spec` would write for the inks: a record equal to it, at the file's
+/// precision, reads back blank.
+fn read_overprint(bytes: [u8], j: u64, default: [f64; 3]) -> Colour {
+    let (space, components) = record(bytes, OVERPRINTS + RECORD * j)
+    if space == BLANK { return .Blank }
+    if space == 7 && components == quantized(default) { return .Blank }
+    record_lab(space, components)
+}
+
+fn put_u16(mut out: [u8], at: u64, value: u16) {
+    out[at] = (value >> 8).to_u8()
+    out[at + 1] = (value & 0xFF).to_u8()
+}
+
+fn put_record(mut out: [u8], at: u64, space: u16, components: [u16; 4]) {
+    put_u16(mut out, at, space)
+    for i in 0..4 { put_u16(mut out, at + 2 + 2 * i, components[i]) }
+}
+
+/// The bytes of `name` when cut to `max` at a character boundary.
+fn cut(name: [u8], max: u64) -> u64 {
+    let end = std.num.min(name.len(), max)
+    // A character's later bytes are 0b10xxxxxx.
+    while end < name.len() && end > 0 && name[end] & 0xC0 == 0x80 { end -= 1 }
+    end
+}
+
+fn tenths(v: f64) -> i16 { std.f64.clamp((v * 10.0).round(), 0.0, 1000.0).to_i16() }
+
+/// The duotone specification of the inks (module doc) into `out`, zeros before: `labs` and `curves` one an ink, the
+/// inks' names one after another in `names`, each up to its `ends`, and the colours of the `overprints` it writes.
+fn write_spec(
+    labs: [[f64; 3]],
+    curves: [[f64; 13]],
+    names: [u8],
+    ends: [u64],
+    overprints: [[f64; 3]],
+    mut out: [u8],
+) {
+    let count = labs.len()
+    put_u16(mut out, 0, 1)
+    put_u16(mut out, 2, count.to_u16())
+    for slot in 0..MAX_INKS {
+        let used = slot < count
+        if used {
+            put_record(mut out, 4 + RECORD * slot, 7, quantized(labs[slot]))
+            let start = if slot == 0 { 0 } else { ends[slot - 1] }
+            let name = names[start..ends[slot]]
+            let length = cut(name, NAME_BYTES - 1)
+            let at = NAMES + NAME_BYTES * slot
+            out[at] = length.to_u8()
+            for b in 0..length { out[at + 1 + b] = name[b] }
+        } else {
+            put_record(mut out, 4 + RECORD * slot, BLANK, [0, 0, 0, 0])
+        }
+        for i in 0..13 {
+            let value: i16 = if used {
+                if curves[slot][i].is_nan() { -1 } else { tenths(curves[slot][i]) }
+            } else {
+                // Photoshop's unused slot: 0 % and 100 % set, the rest blank.
+                match i {
+                    0 => 0,
+                    12 => 1000,
+                    _ => -1,
+                }
+            }
+            put_u16(mut out, CURVES + CURVE_BYTES * slot + 2 * i, value.to_u16())
+        }
+    }
+    put_u16(mut out, DOT_GAIN, PHOTOSHOP_DOT_GAIN)
+    for j in 0..OVERPRINT_SLOTS {
+        let at = OVERPRINTS + RECORD * j
+        if j < overprints.len() {
+            put_record(mut out, at, 7, quantized(overprints[j]))
+        } else {
+            put_record(mut out, at, BLANK, [0, 0, 0, 0])
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/duotone_ado.rs`. Each answers 1; a trap answers 0. A colour answers 1 with its Lab in `lab`, 3 with its
+// sRGB in `srgb`, 4 for a space that is not read, `space` naming it, and 5 for a blank overprint.
+
+fn answer(colour: Colour, mut lab: [f64], mut srgb: [f32], mut space: u16) -> i32 {
+    match colour {
+        .Lab(v) => {
+            for c in 0..3 { lab[c] = v[c] }
+            1
+        }
+        .Srgb(v) => {
+            for c in 0..3 { srgb[c] = v[c] }
+            3
+        }
+        .Unread(other) => {
+            space = other
+            4
+        }
+        .Blank => 5,
+    }
+}
+
+/// The version and the ink count a specification states.
+@export("drb_ado_head")
+pub fn export_head(bytes: [u8], mut version: u16, mut count: u16) -> i32 {
+    version = u16_at(bytes, 0)
+    count = u16_at(bytes, 2)
+    1
+}
+
+/// Ink `i`'s colour.
+@export("drb_ado_ink_colour")
+pub fn export_ink_colour(bytes: [u8], i: u64, mut lab: [f64], mut srgb: [f32], mut space: u16) -> i32 {
+    let (found, components) = record(bytes, 4 + RECORD * i)
+    answer(record_lab(found, components), mut lab, mut srgb, mut space)
+}
+
+/// Where ink `i`'s name starts, and its bytes; 3 is a length past its record.
+@export("drb_ado_ink_name")
+pub fn export_ink_name(bytes: [u8], i: u64, mut start: u64, mut length: u64) -> i32 {
+    let at = NAMES + NAME_BYTES * i
+    start = at + 1
+    length = bytes[at].to_u64()
+    if length >= NAME_BYTES { 3 } else { 1 }
+}
+
+/// Ink `i`'s curve; 3 is a slot that holds no output, `slot` and `raw` saying which and what.
+@export("drb_ado_ink_curve")
+pub fn export_ink_curve(bytes: [u8], i: u64, mut curve: [f64], mut slot: u64, mut raw: i16) -> i32 {
+    if read_curve(bytes, i, mut curve) is .Some(wrong) {
+        slot = wrong.0
+        raw = wrong.1
+        return 3
+    }
+    1
+}
+
+@export("drb_ado_overprint")
+pub fn export_overprint(
+    bytes: [u8],
+    j: u64,
+    default: [f64],
+    mut lab: [f64],
+    mut srgb: [f32],
+    mut space: u16,
+) -> i32 {
+    let colour = read_overprint(bytes, j, [default[0], default[1], default[2]])
+    answer(colour, mut lab, mut srgb, mut space)
+}
+
+/// `lab` as the file's record gives it back.
+@export("drb_ado_as_written")
+pub fn export_as_written(lab: [f64], mut out: [f64]) -> i32 {
+    let made = dequantized(quantized([lab[0], lab[1], lab[2]]))
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_ado_write")
+pub fn export_write(
+    labs: [[f64; 3]],
+    curves: [[f64; 13]],
+    names: [u8],
+    ends: [u64],
+    overprints: [[f64; 3]],
+    mut out: [u8],
+) -> i32 {
+    write_spec(labs, curves, names, ends, overprints, mut out)
+    1
+}

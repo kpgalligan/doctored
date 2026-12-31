@@ -1,0 +1,84 @@
+// An Indexed Color PSD's colour table both ways, ported from `core/src/indexed_psd_records.rs`, whose module doc has
+// the section, the two resources and how an odd count or index is read. The refusal's sentence is there.
+namespace doctored.indexed_psd_records
+
+/// The table entries a file holds, used or not.
+const ENTRIES: u64 = 256
+
+/// A resource body's leading u16, when it has one.
+fn word(body: [u8]) -> Option<u16> {
+    if body.len() < 2 { return .None }
+    .Some((body[0].to_u16() << 8) | body[1].to_u16())
+}
+
+/// The table of an Indexed Color file (module doc): `mode_data` is the
+/// Color Mode Data section, `count` resource 1046's body and `transparent`
+/// resource 1047's, each empty when the file has none. Its entries go into `palette`; answers how many are in use, and
+/// the transparent index.
+fn read_table(mode_data: [u8], count: [u8], transparent: [u8], mut palette: [[u8; 3]]) -> (u64, Option<u8>) {
+    let used = ENTRIES
+    if word(count) is .Some(n) { if n >= 1 && n.to_u64() <= ENTRIES { used = n.to_u64() } }
+    for i in 0..used { palette[i] = [mode_data[i], mode_data[ENTRIES + i], mode_data[2 * ENTRIES + i]] }
+    let index: Option<u8> = .None
+    if word(transparent) is .Some(t) { if t.to_u64() < used { index = .Some(t.to_u8()) } }
+    (used, index)
+}
+
+/// The 768-byte Color Mode Data section of `palette` (at most 256
+/// entries): planar R, G, B, each padded with zeros past the palette, which `out` holds before.
+fn color_mode_data(palette: [[u8; 3]], mut out: [u8]) {
+    for i in 0..std.num.min(palette.len(), ENTRIES) {
+        for plane in 0..3 { out[plane * ENTRIES + i] = palette[i][plane] }
+    }
+}
+
+/// Resource 1046's body for a palette of `len` entries.
+fn count_body(len: u64) -> [u8; 2] { bytes(std.num.min(len, ENTRIES).to_u16()) }
+
+/// Resource 1047's body: the transparent index, or with none 0xFFFF, which
+/// names no entry (Photoshop writes 1047 in every Indexed Color file, 0xFFFF
+/// when the image has no transparent index: the `indexed_547` fixtures).
+fn transparent_body(index: Option<u8>) -> [u8; 2] {
+    bytes(if index is .Some(t) { t.to_u16() } else { 0xFFFF })
+}
+
+fn bytes(v: u16) -> [u8; 2] { [(v >> 8).to_u8(), (v & 0xFF).to_u8()] }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_psd_records.rs`. Each answers 1; a trap answers 0. A transparent index crosses as itself, −1 for
+// none.
+
+@export("drb_indexed_read_table")
+pub fn export_read_table(
+    mode_data: [u8],
+    count: [u8],
+    transparent: [u8],
+    mut palette: [[u8; 3]],
+    mut used: u64,
+    mut index: i32,
+) -> i32 {
+    let made = read_table(mode_data, count, transparent, mut palette)
+    used = made.0
+    index = if made.1 is .Some(t) { t.to_i32() } else { -1 }
+    1
+}
+
+@export("drb_indexed_color_mode_data")
+pub fn export_color_mode_data(palette: [[u8; 3]], mut out: [u8]) -> i32 {
+    color_mode_data(palette, mut out)
+    1
+}
+
+@export("drb_indexed_count_body")
+pub fn export_count_body(len: u64, mut out: [u8]) -> i32 {
+    let made = count_body(len)
+    for i in 0..2 { out[i] = made[i] }
+    1
+}
+
+@export("drb_indexed_transparent_body")
+pub fn export_transparent_body(index: i32, mut out: [u8]) -> i32 {
+    let made = transparent_body(if index < 0 { .None } else { .Some(index.to_u8()) })
+    for i in 0..2 { out[i] = made[i] }
+    1
+}

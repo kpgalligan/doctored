@@ -42,10 +42,12 @@
 //! (`adjust_white_balance::bradford`, the crate's one copy). It is applied to
 //! linear samples as they are, so a negative component stays a negative
 //! component.
+//!
+//! The arithmetic is Blood's (`blood/float_primaries.blood`); the published constants are here.
 
-use crate::adjust_white_balance::{bradford, mat_mul, mat_vec};
+use crate::blood;
 use crate::exr_float::Chromaticities;
-use crate::icc_transform::{invert, MatrixTrc};
+use crate::icc_transform::MatrixTrc;
 
 /// ITU-R BT.709 / sRGB primaries with D65: red, green, blue, white.
 pub const REC709: Chromaticities = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127, 0.3290]];
@@ -73,19 +75,9 @@ pub const MATCH_TOLERANCE: f32 = 0.002;
 /// True when every coordinate of `a` is within [`MATCH_TOLERANCE`] of `b`'s.
 /// A non-finite coordinate matches nothing.
 pub fn matches(a: &Chromaticities, b: &Chromaticities) -> bool {
-    a.iter()
-        .flatten()
-        .zip(b.iter().flatten())
-        .all(|(x, y)| (x - y).abs() <= MATCH_TOLERANCE)
-}
-
-/// `XYZ` as its xy chromaticity; a black or non-finite triple is (0, 0).
-fn xy_of(xyz: [f64; 3]) -> [f32; 2] {
-    let sum = xyz[0] + xyz[1] + xyz[2];
-    if !sum.is_finite() || sum.abs() < 1e-12 {
-        return [0.0, 0.0];
-    }
-    [(xyz[0] / sum) as f32, (xyz[1] / sum) as f32]
+    let mut out = false;
+    blood::primaries_match(a, b, MATCH_TOLERANCE, &mut out);
+    out
 }
 
 /// The NATIVE primaries and white of a matrix profile: its D50-adapted
@@ -94,42 +86,18 @@ fn xy_of(xyz: [f64; 3]) -> [f32; 2] {
 /// media white). An adaptation that cannot be inverted is treated as the
 /// identity, which states the D50-adapted primaries.
 pub fn of_model(model: &MatrixTrc, native_to_d50: [[f64; 3]; 3]) -> Chromaticities {
-    let unit = |c: usize| std::array::from_fn::<f64, 3, _>(|k| f64::from(u8::from(k == c)));
-    // `invert` takes COLUMNS and returns ROWS of the inverse.
-    let columns: [[f64; 3]; 3] =
-        std::array::from_fn(|c| std::array::from_fn(|i| native_to_d50[i][c]));
-    let back = invert(columns).unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
-    let native = |rgb: [f64; 3]| xy_of(mat_vec(back, model.linear_to_pcs(rgb)));
-    [
-        native(unit(0)),
-        native(unit(1)),
-        native(unit(2)),
-        native([1.0; 3]),
-    ]
-}
-
-/// An xy pair at Y = 1; `None` for a non-finite pair or `y = 0`.
-fn xyz_of(xy: [f32; 2]) -> Option<[f64; 3]> {
-    let (x, y) = (f64::from(xy[0]), f64::from(xy[1]));
-    if !x.is_finite() || !y.is_finite() || y.abs() < 1e-9 {
-        return None;
-    }
-    Some([x / y, 1.0, (1.0 - x - y) / y])
+    let mut out = [[0.0; 2]; 4];
+    blood::primaries_of_model(model.pcs_columns(), &native_to_d50, &mut out);
+    out
 }
 
 /// The linear RGB → XYZ matrix of a set of primaries, row-major, and its
 /// white as XYZ. `None` when the primaries are not a basis. A PNG's `cHRM`
 /// reaches its profile through it too (`png_declared`).
 pub(crate) fn rgb_to_xyz(c: &Chromaticities) -> Option<([[f64; 3]; 3], [f64; 3])> {
-    let primaries = [xyz_of(c[0])?, xyz_of(c[1])?, xyz_of(c[2])?];
-    let white = xyz_of(c[3])?;
-    // `primaries[k]` is COLUMN k, which is what `invert` takes.
-    let scale = mat_vec(invert(primaries)?, white);
-    if scale.iter().any(|s| !s.is_finite()) {
-        return None;
-    }
-    let m = std::array::from_fn(|i| std::array::from_fn(|k| primaries[k][i] * scale[k]));
-    Some((m, white))
+    let (mut matrix, mut white, mut found) = ([[0.0; 3]; 3], [0.0; 3], false);
+    blood::primaries_to_xyz(c, &mut matrix, &mut white, &mut found);
+    found.then_some((matrix, white))
 }
 
 /// The matrix that takes linear RGB in `from`'s primaries to linear RGB in
@@ -137,13 +105,9 @@ pub(crate) fn rgb_to_xyz(c: &Chromaticities) -> Option<([[f64; 3]; 3], [f64; 3])
 /// place of sRGB). `None` for a singular basis on either side: a zero `y`,
 /// collinear primaries or a non-finite coordinate.
 pub fn conversion(from: &Chromaticities, to: &Chromaticities) -> Option<[[f64; 3]; 3]> {
-    let (source, from_white) = rgb_to_xyz(from)?;
-    let (target, to_white) = rgb_to_xyz(to)?;
-    let to_columns: [[f64; 3]; 3] = std::array::from_fn(|c| std::array::from_fn(|i| target[i][c]));
-    let back = invert(to_columns)?;
-    let adapted = mat_mul(bradford(from_white, to_white), source);
-    let out = mat_mul(back, adapted);
-    out.iter().flatten().all(|v| v.is_finite()).then_some(out)
+    let (mut out, mut found) = ([[0.0; 3]; 3], false);
+    blood::primaries_conversion(from, to, &mut out, &mut found);
+    found.then_some(out)
 }
 
 /// The luminance (Y) row of `primaries`' RGB → XYZ matrix: the weights that

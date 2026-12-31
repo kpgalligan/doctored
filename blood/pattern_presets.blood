@@ -1,0 +1,33 @@
+// The four frozen pattern presets' texels, ported from `core/src/pattern_presets.rs`, where their ids, names and
+// sizes are.
+namespace doctored.pattern_presets
+
+/// Texel (x, y) of preset `id`'s place in `PRESETS`, straight RGBA8. The definitions are
+/// frozen (a `.rz` stores only the id).
+fn texel(id: u32, x: u64, y: u64) -> [u8; 4] {
+    match id {
+        // 16 x 16: white where x/8 + y/8 is even, else #c0c0c0.
+        0 => if (x / 8 + y / 8) % 2 == 0 { [0xFF, 0xFF, 0xFF, 0xFF] } else { [0xC0, 0xC0, 0xC0, 0xFF] },
+        // 8 x 8: black for x < 4, else white.
+        1 => if x < 4 { [0, 0, 0, 0xFF] } else { [0xFF, 0xFF, 0xFF, 0xFF] },
+        // 12 x 12: an opaque black disc of radius 3 about (6, 6), sampled at
+        // texel centres; transparent elsewhere.
+        2 => {
+            let dx = x.to_f64() + 0.5 - 6.0
+            let dy = y.to_f64() + 0.5 - 6.0
+            if dx * dx + dy * dy <= 9.0 { [0, 0, 0, 0xFF] } else { [0, 0, 0, 0] }
+        }
+        // 10 x 10: opaque #808080 on row 0 and column 0; transparent elsewhere.
+        _ => if x == 0 || y == 0 { [0x80, 0x80, 0x80, 0xFF] } else { [0, 0, 0, 0] },
+    }
+}
+
+/// For `core/src/pattern_presets.rs`: the preset's tile, `width` texels a row. Answers 1; a trap answers 0.
+@export("drb_pattern_preset")
+pub fn export_preset(id: u32, width: u64, mut out: [u8]) -> i32 {
+    for i in 0..out.len() / 4 {
+        let made = texel(id, i % width, i / width)
+        for c in 0..4 { out[4 * i + c] = made[c] }
+    }
+    1
+}

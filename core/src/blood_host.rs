@@ -151,10 +151,16 @@ impl Lists {
 /// A layer's pixels through its document's own profile, a run at a time.
 pub(crate) trait Transfer {
     /// The pixels `at` as PCS XYZ.
-    fn pcs(&self, at: &[usize], out: &mut [[f64; 3]]);
+    fn pcs(&self, _at: &[usize], _out: &mut [[f64; 3]]) {
+        unreachable!("this kernel asks for curves alone")
+    }
     /// The profile's linear components, encoded.
     fn encoded(&self, _linear: &[[f64; 3]], _out: &mut [[f32; 3]]) {
         unreachable!("this kernel writes no pixels of the document")
+    }
+    /// Encoded components as the profile's linear ones.
+    fn decoded(&self, _code: &[[f32; 3]], _out: &mut [[f64; 3]]) {
+        unreachable!("this kernel reads no codes")
     }
 }
 
@@ -521,6 +527,22 @@ extern "C" fn drb_host_encoded(
     let (linear, out) = unsafe { (lent(linear, count), lent_mut(out, len)) };
     host.call(|transfer| {
         transfer.encoded(linear, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_decoded(
+    context: u64,
+    code: *const [f32; 3],
+    count: usize,
+    out: *mut [f64; 3],
+    len: usize,
+) -> i32 {
+    let host = unsafe { hosted::<dyn Transfer>(context) };
+    let (code, out) = unsafe { (lent(code, count), lent_mut(out, len)) };
+    host.call(|transfer| {
+        transfer.decoded(code, out);
         Ok(())
     })
 }

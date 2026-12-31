@@ -61,7 +61,7 @@ use serde_json::{json, Value};
 use crate::blend::BlendMode;
 use crate::indexed_document::{refused_sentence, IndexedPolicy};
 use crate::indexed_edge::{reindex, EdgeInk, EdgeInput, BACKGROUND};
-use crate::indexed_palette::{code8, Rgb, MEMO_BYTES};
+use crate::indexed_palette::{code8, codes8, Rgb, MEMO_BYTES};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::paint_mode::PaintBlend;
 use crate::precision_clipboard::ClipboardPayload;
@@ -419,9 +419,7 @@ pub(crate) fn republish(
     let mut wide = vec![[0u16; 4]; width as usize];
     let plane = reindex(&input, |y, buf| {
         canvas_row(image, *offset, y, &mut wide)?;
-        for (dst, pixel) in buf.iter_mut().zip(&wide) {
-            *dst = pixel.map(code8);
-        }
+        codes8(&wide, buf);
         // Once a row: `every` on a row start would poll only when `y·width`
         // is a multiple of its interval, rarely on an odd width.
         rows.report(f64::from(y + 1) / f64::from(height), 5)

@@ -8,7 +8,7 @@
 //!   Blend If, description or binding; any other answers `flatten_required`
 //!   and `flatten` runs Flatten Image first. Each
 //!   pixel is read as 8-bit codes (`indexed_palette::code8`), put through
-//!   Transparency and Matte (`indexed_palette::prepare`), and mapped onto
+//!   Transparency and Matte (`indexed_palette::prepare_run`), and mapped onto
 //!   the palette with no dither, Floyd–Steinberg diffusion, or phase 3c's
 //!   Pattern or Noise (`indexed_dither`, declared candidates, phase 3d's
 //!   verdict disclosed there; with the Exact palette both run the None arm).
@@ -35,8 +35,8 @@ use crate::blend::BlendMode;
 use crate::indexed_dither::Ordered;
 use crate::indexed_document::{IndexedPolicy, LAYER_NAME};
 use crate::indexed_palette::{
-    ColorHistogram, Diffusion, ExactColors, Forced, NearestMap, Palette, Rgb, ADAPTIVE_BYTES,
-    ADAPTIVE_COLOR_BYTES, EXACT_BYTES, MAX_COLORS, MEMO_BYTES, MIN_COLORS,
+    is_clear, ColorHistogram, Diffusion, ExactColors, Forced, NearestMap, Palette, Prepared, Rgb,
+    ADAPTIVE_BYTES, ADAPTIVE_COLOR_BYTES, EXACT_BYTES, MAX_COLORS, MEMO_BYTES, MIN_COLORS,
 };
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
@@ -270,28 +270,28 @@ pub(crate) fn plain_image(document: &PrecisionDocument) -> Option<&PrecisionImag
     plain.then_some(image)
 }
 
-/// One row of `image`, prepared (`indexed_palette::prepare`).
+/// One row of `image`, prepared (`indexed_palette::prepare_run`).
 fn prepared_row(
     image: &PrecisionImage,
     y: u32,
     options: &IndexedOptions,
-    out: &mut Vec<Option<Rgb>>,
+    out: &mut Vec<Prepared>,
 ) -> Result<(), String> {
     out.clear();
     for (_, run) in image.row_segments(y, 0, image.dimensions().0) {
         let PrecisionRun::Rgba16(run) = run else {
             return Err("Indexed Color converts an 8-bit document".into());
         };
-        out.extend(run.iter().map(|p| {
-            let rgba = p.map(crate::indexed_palette::code8);
-            crate::indexed_palette::prepare(rgba, options.transparency, options.matte)
-        }));
+        let start = out.len();
+        out.resize(start + run.len(), [0; 4]);
+        let made = &mut out[start..];
+        crate::indexed_palette::prepare_run(run, options.transparency, options.matte, made);
     }
     Ok(())
 }
 
 /// Whether `image` holds a pixel that `options` make transparent; only
-/// Transparency makes one ([`crate::indexed_palette::prepare`]).
+/// Transparency makes one ([`crate::indexed_palette::prepare_run`]).
 fn has_transparent_pixel(image: &PrecisionImage, options: &IndexedOptions) -> Result<bool, String> {
     if !options.transparency {
         return Ok(false);
@@ -299,7 +299,7 @@ fn has_transparent_pixel(image: &PrecisionImage, options: &IndexedOptions) -> Re
     let mut row = Vec::new();
     for y in 0..image.dimensions().1 {
         prepared_row(image, y, options, &mut row)?;
-        if row.iter().any(Option::is_none) {
+        if row.iter().any(is_clear) {
             return Ok(true);
         }
     }
@@ -332,18 +332,12 @@ fn palette_of(
         let (w, h) = image.dimensions();
         for y in 0..h {
             prepared_row(image, y, options, &mut row)?;
-            for pixel in &row {
-                match pixel {
-                    None => transparent_pixel = true,
-                    Some(rgb) => {
-                        if let Some(exact) = exact.as_mut() {
-                            exact.push(*rgb);
-                        }
-                        if let Some(histogram) = histogram.as_mut() {
-                            histogram.push(*rgb);
-                        }
-                    }
-                }
+            transparent_pixel |= row.iter().any(is_clear);
+            if let Some(exact) = exact.as_mut() {
+                exact.push_row(&row);
+            }
+            if let Some(histogram) = histogram.as_mut() {
+                histogram.push_row(&row);
             }
             job.every(y as usize * w as usize)?;
         }

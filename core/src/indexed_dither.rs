@@ -15,7 +15,7 @@
 //!
 //! * **Pattern** reads the 8 × 8 Bayer matrix from the canvas origin,
 //!   `t = (2·M[y mod 8][x mod 8] + 1)/128`. The matrix is Bitmap's Pattern
-//!   Dither's (`bitmap_method::bayer` at `bitmap_method::PATTERN_ORDER`, the
+//!   Dither's (`blood/bitmap_method.blood`'s `bayer` at 8, the
 //!   master copy); this module is its Indexed sibling, not a second matrix.
 //! * **Noise** reads Dissolve's canvas-absolute hash
 //!   (`blend::dissolve_threshold`, the master copy), so it is deterministic
@@ -24,14 +24,10 @@
 //! The nearest entry is `indexed_palette::NearestMap`'s (the master copy).
 //! With the Exact palette `indexed_convert` runs Dither None instead: every
 //! pixel already has its own entry, as Diffusion's zero error leaves it.
+//!
+//! The rows are Blood's (`blood/indexed_dither.blood`).
 
-use crate::bitmap_method::{bayer, PATTERN_ORDER};
-use crate::indexed_palette::{NearestMap, Rgb};
-
-/// The threshold's reach in 8-bit codes: the Web cube's step, 255/5 = 51.
-/// Declared, and kept by phase 3d's take (module doc): no fitted spread
-/// passed on both of Photoshop's Pattern ramps, and Noise was refused.
-pub(crate) const DITHER_SPREAD: f64 = 51.0;
+use crate::indexed_palette::{NearestMap, Prepared};
 
 /// The two ordered dithers (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,35 +36,26 @@ pub(crate) enum Ordered {
     Noise,
 }
 
-/// The threshold in [0, 1) at canvas pixel (x, y) (module doc).
-pub(crate) fn threshold(kind: Ordered, x: u32, y: u32) -> f64 {
-    match kind {
-        Ordered::Pattern => {
-            let cells = PATTERN_ORDER * PATTERN_ORDER;
-            f64::from(2 * bayer(PATTERN_ORDER, x, y) + 1) / f64::from(2 * cells)
-        }
-        Ordered::Noise => f64::from(crate::blend::dissolve_threshold(i64::from(x), i64::from(y))),
-    }
-}
-
-/// One row `y` of prepared pixels (`None` transparent) dithered onto the
-/// map's palette (module doc).
+/// One row `y` of prepared pixels dithered onto the
+/// map's palette (module doc), a transparent one taking `transparent`.
 pub(crate) fn ordered_row(
     map: &mut NearestMap,
     kind: Ordered,
     y: u32,
-    source: &[Option<Rgb>],
+    source: &[Prepared],
     transparent: u8,
     out: &mut [u8],
 ) {
-    for (x, (pixel, slot)) in source.iter().zip(out.iter_mut()).enumerate() {
-        *slot = match pixel {
-            Some(src) => {
-                let offset = (threshold(kind, x as u32, y) - 0.5) * DITHER_SPREAD;
-                let w = src.map(|c| (f64::from(c) + offset).clamp(0.0, 255.0).round() as u8);
-                map.index(w)
-            }
-            None => transparent,
-        };
-    }
+    let index = map.transparent();
+    let noise = kind == Ordered::Noise;
+    crate::blood::indexed_ordered_row(
+        &map.palette,
+        index,
+        &mut map.memo,
+        noise,
+        y,
+        source,
+        transparent,
+        out,
+    );
 }

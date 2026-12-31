@@ -1,0 +1,129 @@
+// The Duotone description's arithmetic, ported from `core/src/duotone_ink.rs`, whose module doc has the description, the
+// mix and what is declared in it. The inks' names, their JSON, the checks and their sentences are there, and the Gray
+// tone curve is the document's, asked for between the mix's two halves.
+//
+// A blank slot and a blank overprint cross as NaN. A combination of inks is its mask, bit `i` ink `i`.
+namespace doctored.duotone_ink
+
+/// Every combination of two or more of `n` inks (0-based indices), by size
+/// and then lexicographic: `1+2`; `1+2, 1+3, 2+3, 1+2+3`; …
+fn overprint_subsets(n: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for size in 2..n + 1 {
+        let pick: Vec<u64> = []
+        for i in 0..size { pick.push(i) }
+        loop {
+            let mask: u32 = 0
+            for i in pick { mask = mask | (1u32 << i.to_u32()) }
+            out.push(mask)
+            // The next combination in lexicographic order, if any.
+            let at: Option<u64> = .None
+            for i in 0..size { if pick[i] < n - size + i { at = .Some(i) } }
+            let .Some(from) = at else { break }
+            pick[from] += 1
+            for i in from + 1..size { pick[i] = pick[i - 1] + 1 }
+        }
+    }
+    out
+}
+
+/// The points of the coverage spline, the set slots (module doc), into `out`. Answers how many.
+fn spline_points(inputs: [f64], curve: [f64], mut out: [[f64; 2]]) -> u64 {
+    let n: u64 = 0
+    for j in 0..curve.len() {
+        if curve[j].is_nan() { continue }
+        out[n] = [2.55 * inputs[j], 2.55 * curve[j]]
+        n += 1
+    }
+    n
+}
+
+/// `P_S` in PCS XYZ for every subset mask (bit `i` = ink `i`), into `out`: the
+/// paper, the inks, the authored overprints or their default product
+/// (module doc). `labs` are the inks' colours and `overprints` a colour for each of `overprint_subsets`.
+fn primaries(labs: [[f64; 3]], overprints: [[f64; 3]], mut out: [[f64; 3]]) {
+    let n = labs.len()
+    let paper = doctored.icc_lut.lab_to_xyz([100.0, 0.0, 0.0])
+    let inks: Vec<[f64; 3]> = []
+    for lab in labs { inks.push(doctored.icc_lut.lab_to_xyz(lab)) }
+    for mask in 0..out.len() {
+        // The default: W ⊙ Πᵢ (Pᵢ ⊘ W), a single ink's colour itself.
+        let product = paper
+        for i in 0..n {
+            if (mask >> i) & 1 == 0 { continue }
+            for c in 0..3 { product[c] = product[c] * inks[i][c] / paper[c] }
+        }
+        out[mask] = product
+    }
+    let subsets = overprint_subsets(n)
+    for j in 0..std.num.min(subsets.len(), overprints.len()) {
+        if !overprints[j][0].is_nan() {
+            out[subsets[j].to_u64()] = doctored.icc_lut.lab_to_xyz(overprints[j])
+        }
+    }
+}
+
+/// The spline a slice of points and its second derivatives are.
+fn spline(points: [[f64; 2]], m: [f64]) -> doctored.adjust_curves.Spline from { points, m } {
+    doctored.adjust_curves.Spline { points, m }
+}
+
+/// The Gray code whose light stands for the ink's coverage of `k` (0…1): `1 − cᵢ` of the module doc.
+fn uncovered(points: [[f64; 2]], m: [f64], k: f64) -> f64 {
+    let s = spline(points, m)
+    let c = std.f64.clamp(s.value(255.0 * std.f64.clamp(k, 0.0, 1.0)) / 255.0, 0.0, 1.0)
+    1.0 - c
+}
+
+/// The colour of the inks in PCS XYZ (D50): the module doc's
+/// Neugebauer sum over `primaries`, `decoded` each ink's `uncovered` code through the Gray tone
+/// curve (its relative luminance).
+fn mix(primaries: [[f64; 3]], decoded: [f64]) -> [f64; 3] {
+    let coverage: Vec<f64> = []
+    for d in decoded { coverage.push(std.f64.clamp(1.0 - d, 0.0, 1.0)) }
+    let xyz: [f64; 3] = [0.0, 0.0, 0.0]
+    for mask in 0..primaries.len() {
+        let weight = 1.0
+        for i in 0..coverage.len() {
+            weight *= if (mask >> i) & 1 != 0 { coverage[i] } else { 1.0 - coverage[i] }
+        }
+        for c in 0..3 { xyz[c] += weight * primaries[mask][c] }
+    }
+    xyz
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/duotone_ink.rs`. Each answers 1; a trap answers 0.
+
+/// `out` has a place for each combination.
+@export("drb_duotone_subsets")
+pub fn export_subsets(n: u64, mut out: [u32]) -> i32 {
+    let made = overprint_subsets(n)
+    for i in 0..made.len() { out[i] = made[i] }
+    1
+}
+
+@export("drb_duotone_points")
+pub fn export_points(inputs: [f64], curve: [f64], mut out: [[f64; 2]], mut count: u64) -> i32 {
+    count = spline_points(inputs, curve, mut out)
+    1
+}
+
+@export("drb_duotone_primaries")
+pub fn export_primaries(labs: [[f64; 3]], overprints: [[f64; 3]], mut out: [[f64; 3]]) -> i32 {
+    primaries(labs, overprints, mut out)
+    1
+}
+
+@export("drb_duotone_uncovered")
+pub fn export_uncovered(points: [[f64; 2]], m: [f64], k: f64, mut out: f64) -> i32 {
+    out = uncovered(points, m, k)
+    1
+}
+
+@export("drb_duotone_mix")
+pub fn export_mix(primaries: [[f64; 3]], decoded: [f64], mut out: [f64]) -> i32 {
+    let made = mix(primaries, decoded)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
