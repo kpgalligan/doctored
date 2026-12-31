@@ -151,13 +151,21 @@ phases take, and the times. Since:
   guided pass's rings beside its result, 61.5 MB more at 24 MP; the pass is now two exports and frees them first. Gaussian Blur
   and Smart Sharpen hold what Rust holds.
 
+- Blood 0.0.28 (from 0.0.26): only the pin in `blood/package.blood` and `mcp-proxy/package.blood` changed; no source did. All
+  496 parity tests agree, and every canary in `blood_boundary.rs` answers as it did, so every workaround stays. 75 timed kernels
+  keep their times (0.92 to 1.07 of 0.0.26's), but for the byte search, which takes a sixth.
+
 ## Open, upstream
+
+Each checked again with Blood 0.0.28, and still there.
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
   Phase 5 needs an answer, since Blood would then own document pixels.
-- Blood 0.0.26 refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
+- Blood refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
 - A release build's `max` or `min` against a constant answers NaN for a signaling NaN; the port calls
   `blood/float.blood`, and `blood_boundary.rs` has the canary.
 - Two compiler faults with workarounds:
   [#535](https://github.com/anomalyco/blood/issues/535) and
   [#1770](https://github.com/anomalyco/blood/issues/1770).
+- A static archive is refused for a package whose manifest names a library in `libs`
+  ([#4051](https://github.com/anomalyco/blood/issues/4051)); `blood/package.blood` names none.
