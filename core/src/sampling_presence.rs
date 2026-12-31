@@ -72,8 +72,7 @@ const WORK_PER_PIXEL: u64 = 16;
 /// - 16-bit: E 771,719,720 / 771,670,568 / 771,654,160 (baseline 0 / 0 /
 ///   16,384) against `selected_edit_plan` 1,083,222,912 (1.404×), which this
 ///   plan sets. The peak was 32n, the four kept planes beside one n×16 plane:
-///   a pass's rings were freed before its delta was built. In Blood a pass
-///   holds both at once, as the plan charges.
+///   a pass's rings were freed before its delta was built, as [`kept`] does.
 /// - 8-bit: E 866,779,736 / 865,960,536 / 866,845,296 (baseline 0 ×3): the
 ///   peak is the commit's, the figure Lens Correction's record has for the
 ///   same document, and the host charges it. `filter_op_scratch_bytes` is
@@ -173,6 +172,17 @@ fn working(
     Ok((zeros(rings, 0.0)?, zeros(w * h, [0.0; 4])?))
 }
 
+/// The plane kept of a guided pass's `correction`, which is freed here.
+fn kept(correction: Vec<[f32; 4]>, job: &JobContext<'_>) -> Result<Vec<f32>, String> {
+    let mut out = zeros(correction.len(), 0.0)?;
+    blood::finished(blood::presence_base_delta(
+        &correction,
+        &mut out,
+        blood::host(job),
+    ))?;
+    Ok(out)
+}
+
 /// [`base_delta_in`] of `read`'s picture with `haze` taken off it.
 #[allow(clippy::too_many_arguments)]
 fn base_of(
@@ -186,7 +196,6 @@ fn base_of(
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
     let (mut rings, mut correction) = working(dimensions, radius, cap)?;
-    let mut out = zeros(correction.len(), 0.0)?;
     let host = Hosted::new(read);
     let answer = blood::presence_base(
         dimensions.0 as usize,
@@ -199,12 +208,12 @@ fn base_of(
         haze.amount,
         &mut rings,
         &mut correction,
-        &mut out,
         host.context(),
         blood::host(&job),
     );
     host.settle(answer)?;
-    Ok(out)
+    drop(rings);
+    kept(correction, &job)
 }
 
 /// The airlight of the picture, or `None` where no pixel has alpha above 0.
@@ -231,15 +240,25 @@ pub(crate) fn veil(
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
     let (mut rings, mut correction) = working(dimensions, radius, cap)?;
-    let mut out = zeros(correction.len(), 0.0)?;
     let host = Hosted::new(read);
-    let answer = blood::dehaze_veil(
+    let answer = blood::dehaze_veil_base(
         dimensions.0 as usize,
         dimensions.1 as usize,
         &light,
         radius,
         &mut rings,
         &mut correction,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    drop(rings);
+    let mut out = kept(correction, &job)?;
+    let host = Hosted::new(read);
+    let answer = blood::dehaze_veil(
+        dimensions.0 as usize,
+        dimensions.1 as usize,
+        &light,
         &mut out,
         host.context(),
         blood::host(&job),

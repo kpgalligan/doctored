@@ -478,3 +478,10 @@ pub fn rank(lenses: &[Ranked], focal: Option<f64>, crop: Option<f64>) -> Vec<usi
 pub fn off_frame(plane: (f64, f64), frame: (f64, f64)) -> bool {
     lens_db::off_frame(plane, frame)
 }
+
+/// The numbers a guided pass's rings hold at `radius`.
+pub fn rings_len((w, h): (u32, u32), radius: u32) -> usize {
+    let mut out = 0;
+    blood::presence_rings_len(w as usize, h as usize, radius, &mut out);
+    out
+}

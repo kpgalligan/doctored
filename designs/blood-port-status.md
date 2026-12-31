@@ -147,6 +147,10 @@ phases take, and the times. Since:
     a path's records written 1.0, read 3.1 (0.13 ms for 30,000 anchors); a byte search 0.4, 250 keywords 2.2 (25 µs); a 512² pattern's level 1.4, halved 2.5
     (1.5 ms), turned 1.7.
 
+- After 3q, memory measured with the admission drives against the all-Rust app: Presence, and the Develop filter through it, held a
+  guided pass's rings beside its result, 61.5 MB more at 24 MP; the pass is now two exports and frees them first. Gaussian Blur
+  and Smart Sharpen hold what Rust holds.
+
 ## Open, upstream
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).

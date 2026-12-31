@@ -132,6 +132,8 @@ name = "layered_save_plan_memory" # isolate: own #[global_allocator], measures p
 name = "style_ring_backdrop_memory" # isolate: own #[global_allocator], measures process-wide allocation
 [[test]]
 name = "projection_estimate_memory" # isolate: own #[global_allocator], measures process-wide allocation
+[[test]]
+name = "guided_pass_memory" # isolate: own #[global_allocator], measures process-wide allocation
 
 [[test]]
 name = "blood_boundary" # isolate: measures process-wide allocation across Blood traps

@@ -175,30 +175,15 @@ pub fn airlight(
 /// `clamp(min(B, W), 0, 1)`. Takes the unfloored airlight and floors only its
 /// own divisor. `W` is recomputed from `read` rather than held, so the pass
 /// holds one guided transient and the plane it returns. It reads the samples through `unit_rgb`.
-/// `rings` and `correction` are `base_delta`'s.
+/// `plane` arrives holding the `base_delta` of what `veil_base` left.
 pub fn veil(
     w: u64,
     h: u64,
     light: [f64; 3],
-    radius: u32,
-    mut rings: [f64],
-    mut correction: [[f32; 4]],
     mut plane: [f32],
     job: doctored.job.JobContext,
     read: (u64, mut [[f32; 4]]) -> () fails E,
 ) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
-    doctored.sampling_presence.base_delta(
-        w,
-        h,
-        radius,
-        VEIL_EPSILON_LEVEL,
-        doctored.filter_kernels.UNIT,
-        mut rings,
-        mut correction,
-        mut plane,
-        job,
-        { start, mut row => grey_run(start, mut row, light, read)? },
-    )?
     let given: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
     for y in 0..h {
         read(y * w, mut given)?
@@ -210,6 +195,30 @@ pub fn veil(
             plane[i] = std.f64.clamp(own + below, 0.0, 1.0).to_f32()
         }
     }
+}
+
+/// `veil`'s guided pass over the grey plane; `rings` and `correction` are `guided_base`'s.
+fn veil_base(
+    w: u64,
+    h: u64,
+    light: [f64; 3],
+    radius: u32,
+    mut rings: [f64],
+    mut correction: [[f32; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    doctored.sampling_presence.guided_base(
+        w,
+        h,
+        radius,
+        VEIL_EPSILON_LEVEL,
+        doctored.filter_kernels.UNIT,
+        mut rings,
+        mut correction,
+        job,
+        { start, mut row => grey_run(start, mut row, light, read)? },
+    )?
 }
 
 /// `read`'s samples as the grey plane `[W, W, W, alpha]`.
@@ -298,14 +307,32 @@ pub fn export_airlight(n: u64, mut light: [f64], mut found: bool, context: u64, 
     } catch { doctored.job.Cancelled { .. } => 2 }
 }
 
-@export("drb_dehaze_veil")
-pub fn export_veil(
+@export("drb_dehaze_veil_base")
+pub fn export_veil_base(
     w: u64,
     h: u64,
     light: [f64],
     radius: u32,
     mut rings: [f64],
     mut correction: [[f32; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let a: [f64; 3] = [light[0], light[1], light[2]]
+    try {
+        veil_base(w, h, a, radius, mut rings, mut correction, host, { start, mut row =>
+            doctored.source.pixels(context, start, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_dehaze_veil")
+pub fn export_veil(
+    w: u64,
+    h: u64,
+    light: [f64],
     mut plane: [f32],
     context: u64,
     job: u64,
@@ -313,7 +340,7 @@ pub fn export_veil(
     let host = doctored.job.JobContext { host: job }
     let a: [f64; 3] = [light[0], light[1], light[2]]
     try {
-        veil(w, h, a, radius, mut rings, mut correction, mut plane, host, { start, mut row =>
+        veil(w, h, a, mut plane, host, { start, mut row =>
             doctored.source.pixels(context, start, mut row)?
         })?
         1

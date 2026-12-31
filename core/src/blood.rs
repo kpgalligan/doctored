@@ -1405,16 +1405,21 @@ exports! {
     fn presence_base = drb_presence_base(
         val w: usize, val h: usize, val radius: u32, val epsilon_level: f64,
         slice range: RangeRecord, slice light: f64, slice veiled: f32, val amount: f64,
-        edit rings: f64, edit correction: [f32; 4], edit out: f32, val context: u64, val job: u64);
+        edit rings: f64, edit correction: [f32; 4], val context: u64, val job: u64);
+    fn presence_base_delta = drb_presence_base_delta(
+        slice correction: [f32; 4], edit out: f32, val job: u64);
     fn presence_finish = drb_presence_finish(
         slice p: Presence, val w: usize, val h: usize, slice range: RangeRecord, slice light: f64,
         slice veiled: f32, slice fine: f32, slice mid: f32, slice coarse: f32, edit out: [f32; 4],
         val context: u64, val job: u64);
     fn dehaze_airlight = drb_dehaze_airlight(
         val n: usize, edit light: f64, out found: bool, val context: u64, val job: u64);
-    fn dehaze_veil = drb_dehaze_veil(
+    fn dehaze_veil_base = drb_dehaze_veil_base(
         val w: usize, val h: usize, slice light: f64, val radius: u32, edit rings: f64,
-        edit correction: [f32; 4], edit plane: f32, val context: u64, val job: u64);
+        edit correction: [f32; 4], val context: u64, val job: u64);
+    fn dehaze_veil = drb_dehaze_veil(
+        val w: usize, val h: usize, slice light: f64, edit plane: f32, val context: u64,
+        val job: u64);
     fn dehaze_pixel = drb_dehaze_pixel(
         slice p: f32, slice light: f64, val veiled: f32, val amount: f64, val extended: bool,
         edit out: f32);

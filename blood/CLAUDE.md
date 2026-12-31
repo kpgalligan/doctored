@@ -25,7 +25,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   the app never calls one.
 - **A kernel borrows its large buffers from the caller.** A trap never frees what the Blood call
   owned (anomalyco/blood issue 950). Working memory the Rust kernel allocated (`poisson`'s grids) is
-  allocated in Blood the same way. Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
+  allocated in Blood the same way. What Rust freed part-way is freed at the same point: such a kernel is
+  two exports, so its adapter drops the first's buffers before it makes the second's (`sampling_presence`;
+  `core/tests/guided_pass_memory.rs`). Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
   owned `Image`); a struct both sides hold is `@repr(C)` here and `#[repr(C)]` there.
 - **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run
   from an index, or for scattered samples `([u64], mut …)`, a pixel's worth at once; never one sample.

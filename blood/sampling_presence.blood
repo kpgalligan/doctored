@@ -86,12 +86,12 @@ const LUMA_ONLY: doctored.sampling_denoise.Halves = doctored.sampling_denoise.Ha
     chroma: false,
 }
 
-/// `B_r(Y) − Y` per pixel, in `out`: the edge-aware luminance base at `radius`, less the
-/// luminance; 0 for a pixel with no visible neighbour. One call of
-/// `sampling_denoise.guided` with the chroma half off, of whose n×16
-/// plane, `correction`, only the luminance slot is kept. It is unclamped in an `extended` `range`.
-/// `rings` is the filter's, `rings_len` numbers.
-pub fn base_delta(
+/// `B_r(Y) − Y` per pixel, in the luminance slot of `correction`: the edge-aware luminance base at
+/// `radius`, less the luminance; 0 for a pixel with no visible neighbour. One call of
+/// `sampling_denoise.guided` with the chroma half off. It is unclamped in an `extended` `range`.
+/// `rings` is the filter's, `rings_len` numbers, and its caller frees it before `base_delta`'s plane is
+/// made.
+pub fn guided_base(
     w: u64,
     h: u64,
     radius: u32,
@@ -99,7 +99,6 @@ pub fn base_delta(
     range: doctored.filter_kernels.SampleRange,
     mut rings: [f64],
     mut correction: [[f32; 4]],
-    mut out: [f32],
     job: doctored.job.JobContext,
     read: (u64, mut [[f32; 4]]) -> () fails E,
 ) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
@@ -115,7 +114,12 @@ pub fn base_delta(
         job,
         read,
     )?
-    for i in 0..w * h {
+}
+
+/// The one plane kept of `guided_base`'s n×16: the luminance slot.
+fn base_delta(correction: [[f32; 4]], mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..out.len() {
         job.every(i)?
         out[i] = correction[i][0]
     }
@@ -258,7 +262,7 @@ fn haze_of(light: [f64], amount: f64, range: doctored.filter_kernels.SampleRange
     Haze { light: given, amount, extended: range.is_extended() }
 }
 
-/// A base of the picture dehazed by `amount` with `light` and `veiled`, both empty for a picture as it
+/// `guided_base` of the picture dehazed by `amount` with `light` and `veiled`, both empty for a picture as it
 /// is.
 @export("drb_presence_base")
 pub fn export_base(
@@ -272,14 +276,13 @@ pub fn export_base(
     amount: f64,
     mut rings: [f64],
     mut correction: [[f32; 4]],
-    mut out: [f32],
     context: u64,
     job: u64,
 ) -> i32 needs { doctored.job.Host, doctored.source.Source } {
     let host = doctored.job.JobContext { host: job }
     let haze = haze_of(light, amount, range[0])
     try {
-        base_delta(
+        guided_base(
             w,
             h,
             radius,
@@ -287,12 +290,20 @@ pub fn export_base(
             range[0],
             mut rings,
             mut correction,
-            mut out,
             host,
             { start, mut row => hazed_run(start, mut row, haze, veiled, { at, mut run =>
                 doctored.source.pixels(context, at, mut run)?
             })? },
         )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_presence_base_delta")
+pub fn export_base_delta(correction: [[f32; 4]], mut out: [f32], job: u64) -> i32
+    needs { doctored.job.Host } {
+    try {
+        base_delta(correction, mut out, doctored.job.JobContext { host: job })?
         1
     } catch { doctored.job.Cancelled { .. } => 2 }
 }
