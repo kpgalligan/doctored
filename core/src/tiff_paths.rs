@@ -69,11 +69,18 @@ use crate::psd_paths::{
 };
 use crate::tiff_directory::{bytes_reader, Directory};
 
-/// Whether image resource `id` is a path's or the clipping path's.
+/// The image resources that are a path's or the clipping path's, as ranges of ids.
+const PATH_RESOURCES: [[u16; 2]; 3] = [
+    [WORK_PATH_RESOURCE; 2],
+    [CLIPPING_PATH_RESOURCE; 2],
+    [FIRST_SAVED, LAST_SAVED],
+];
+
+/// Whether image resource `id` is one of [`PATH_RESOURCES`].
 fn is_path_resource(id: u16) -> bool {
-    id == WORK_PATH_RESOURCE
-        || id == CLIPPING_PATH_RESOURCE
-        || (FIRST_SAVED..=LAST_SAVED).contains(&id)
+    PATH_RESOURCES
+        .iter()
+        .any(|&[first, last]| (first..=last).contains(&id))
 }
 
 /// Whether the 8BIM `run` holds a path resource.
@@ -89,7 +96,7 @@ fn without_paths(run: Option<Arc<[u8]>>) -> Option<Arc<[u8]>> {
     if !holds_paths(Some(&run[..])) {
         return Some(run);
     }
-    match filtered_run(&run, |id| !is_path_resource(id)) {
+    match filtered_run(&run, &PATH_RESOURCES) {
         Some(rest) if rest.is_empty() => None,
         Some(rest) => Some(Arc::from(rest)),
         None => Some(run),
@@ -213,7 +220,7 @@ pub(crate) fn attach(side: &mut EncodeSidecar<'_>, paths: Vec<u8>) {
         side.iptc = side
             .iptc
             .take()
-            .and_then(|run| filtered_run(&run, |id| !is_path_resource(id)))
+            .and_then(|run| filtered_run(&run, &PATH_RESOURCES))
             .filter(|run| !run.is_empty());
     }
     side.paths = paths;

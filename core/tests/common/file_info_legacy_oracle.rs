@@ -11,7 +11,7 @@ const JPEG_EXIF_PREFIX: usize = 6;
 const JPEG_MAX_PAYLOAD: usize = 65533;
 
 impl Tiff<'_> {
-    fn u16_bytes(&self, value: u16) -> [u8; 2] {
+    pub fn u16_bytes(&self, value: u16) -> [u8; 2] {
         if self.big_endian {
             value.to_be_bytes()
         } else {
@@ -19,7 +19,7 @@ impl Tiff<'_> {
         }
     }
 
-    fn u32_bytes(&self, value: u32) -> [u8; 4] {
+    pub fn u32_bytes(&self, value: u32) -> [u8; 4] {
         if self.big_endian {
             value.to_be_bytes()
         } else {

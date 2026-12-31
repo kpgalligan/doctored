@@ -11,15 +11,15 @@ namespace doctored.tiff_view
 pub const TYPE_SHORT: u16 = 3
 pub const TYPE_LONG: u16 = 4
 const TYPE_ASCII: u16 = 2
-const TYPE_RATIONAL: u16 = 5
+pub const TYPE_RATIONAL: u16 = 5
 
 /// The tags read below.
-const TAG_X_RESOLUTION: u16 = 0x011A
-const TAG_Y_RESOLUTION: u16 = 0x011B
-const TAG_RESOLUTION_UNIT: u16 = 0x0128
-const TAG_EXIF_IFD: u16 = 0x8769
-const TAG_PIXEL_X_DIMENSION: u16 = 0xA002
-const TAG_PIXEL_Y_DIMENSION: u16 = 0xA003
+pub const TAG_X_RESOLUTION: u16 = 0x011A
+pub const TAG_Y_RESOLUTION: u16 = 0x011B
+pub const TAG_RESOLUTION_UNIT: u16 = 0x0128
+pub const TAG_EXIF_IFD: u16 = 0x8769
+pub const TAG_PIXEL_X_DIMENSION: u16 = 0xA002
+pub const TAG_PIXEL_Y_DIMENSION: u16 = 0xA003
 const TAG_MAKE: u16 = 0x010F
 const TAG_MODEL: u16 = 0x0110
 const TAG_F_NUMBER: u16 = 0x829D
@@ -112,6 +112,20 @@ pub fn Tiff.u32_at(t: Tiff, bytes: [u8], at: u64) -> Option<u32> {
 pub fn Tiff.u64_at(t: Tiff, bytes: [u8], at: u64) -> Option<u64> {
     if !holds(bytes, at, 8) { return .None }
     .Some(doctored.tiff_directory.u64_of(t.big_endian, bytes[at..at + 8]))
+}
+
+/// `v` encoded in this stream's byte order.
+pub fn Tiff.u16_bytes(t: Tiff, v: u16) -> [u8; 2] {
+    let high = (v >> 8).to_u8()
+    let low = (v & 0xFF).to_u8()
+    if t.big_endian { [high, low] } else { [low, high] }
+}
+
+/// `v` encoded in this stream's byte order.
+pub fn Tiff.u32_bytes(t: Tiff, v: u32) -> [u8; 4] {
+    let first = t.u16_bytes((v >> 16).to_u16())
+    let second = t.u16_bytes((v & 0xFFFF).to_u16())
+    if t.big_endian { [first[0], first[1], second[0], second[1]] } else { [second[0], second[1], first[0], first[1]] }
 }
 
 /// The offset stored at `at`: a u32 in a classic stream, a u64 in a

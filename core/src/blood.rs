@@ -92,6 +92,8 @@ use crate::style_fx_gradient_overlay::Visited;
 use crate::style_gradient::{Numbers as SamplerNumbers, Placement, Stop};
 use crate::style_matte::Soft;
 use crate::tiff_directory::Entry as DirectoryEntry;
+use crate::tiff_encode::SpotLayout;
+use crate::tiff_float::PlanRecord as FloatPlanRecord;
 use crate::tiff_layers::Located;
 use crate::tiff_spot_samples::LayoutRecord as SpotLayoutRecord;
 use crate::tiff_view::Entry as IfdEntry;
@@ -2558,7 +2560,7 @@ exports! {
     fn xmp_skip_space = drb_xmp_skip_space(slice blob: u8, val at: usize, out out: usize);
     fn xmp_find = drb_xmp_find(
         slice haystack: u8, slice needle: u8, val from: usize, out out: usize, out found: bool);
-    // An XMP edit crosses as `file_info::Laid`: its texts, where each ends, how many each field has, and which it replaces.
+    // An edit crosses as `file_info::Laid`: its texts, where each ends, how many each field has, and which it replaces.
     fn xmp_normalized = drb_xmp_normalized(slice blob: u8, val x: f32, val y: f32, val context: u64);
     fn xmp_stamped = drb_xmp_stamped(
         slice blob: u8, slice text: u8, slice ends: usize, slice counts: usize, val replaced: u32,
@@ -2572,16 +2574,31 @@ exports! {
     fn info_fields = drb_info_fields(slice packet: u8, val which: u32, val context: u64);
     fn info_list_items = drb_info_list_items(slice body: u8, val start: usize, val context: u64);
     fn info_unescaped = drb_info_unescaped(slice raw: u8, edit out: u8, out count: usize);
-    fn info_iim_dropped = drb_info_iim_dropped(
-        slice run: u8, edit out: u8, out length: usize, out found: bool);
+    fn info_checked = drb_info_checked(
+        slice text: u8, slice ends: usize, slice counts: usize, val context: u64, val refusal: u64);
+    fn info_write = drb_info_write(
+        slice xmp: u8, slice iptc: u8, slice exif: u8, val held: u32, slice text: u8, slice ends: usize,
+        slice counts: usize, slice contexts: u64, out made: u32, val refusal: u64);
+    fn info_iim_dropped = drb_info_iim_dropped(slice run: u8, out found: bool, val context: u64);
     fn info_exif_written = drb_info_exif_written(
-        slice blob: u8, slice wanted: u8, slice ends: usize, out found: bool, val context: u64);
+        slice blob: u8, slice text: u8, slice ends: usize, slice counts: usize, out found: bool,
+        val context: u64);
 
     // `blood/xmp_rdf.blood`, `blood/metadata_xmp_split.blood`, `blood/metadata_write.blood` and `blood/md5.blood`.
     fn xmp_scan = drb_xmp_scan(slice packet: u8, out found: bool, val context: u64);
     fn jpeg_xmp_segments = drb_jpeg_xmp_segments(slice packet: u8, out found: bool, val context: u64);
     fn jpeg_segment = drb_jpeg_segment(
         val marker: u8, slice id: u8, slice payload: u8, out found: bool, val context: u64);
+    fn exif_normalized = drb_exif_normalized(
+        slice blob: u8, val w: u32, val h: u32, slice dpi: f32, val srgb: bool, edit out: u8, out told: u32);
+    fn iptc_filtered = drb_iptc_filtered(slice blob: u8, edit out: u8, out length: usize, out found: bool);
+    fn filtered_run = drb_filtered_run(
+        slice blob: u8, slice dropped: [u16; 2], edit out: u8, out length: usize, out found: bool);
+    fn jpeg_app13_iptc = drb_jpeg_app13_iptc(slice run: u8, val context: u64);
+    fn png_phys = drb_png_phys(slice dpi: f32, val context: u64);
+    fn png_itxt_xmp = drb_png_itxt_xmp(slice xmp: u8, val context: u64);
+    fn splice_step = drb_splice_step(
+        slice pending: u8, val form: u32, out step: u32, out count: usize, val refusal: u64);
     fn md5 = drb_md5(slice bytes: u8, edit out: u8);
 
     // `blood/metadata.blood` and `blood/metadata_tiff.blood`. A packet in the file crosses as where it lies
@@ -2602,6 +2619,30 @@ exports! {
     fn tiff_associated_alpha = drb_tiff_associated_alpha(slice bytes: u8, out out: bool);
     fn tiff_exif_resolution = drb_tiff_exif_resolution(slice blob: u8, edit out: f32, out found: bool);
     fn tiff_lens_identity = drb_tiff_lens_identity(slice blob: u8, edit numbers: f64, val context: u64);
+
+    // `blood/tiff_encode.blood` and `blood/tiff_float.blood`.
+    fn tiff_spot_layout = drb_tiff_spot_layout(
+        val held: usize, slice size: u32, val colour: usize, val sample_bytes: usize, val extras: usize,
+        slice planes: usize, val strip_bytes: u64, edit out: SpotLayout, val refusal: u64);
+    fn tiff_spot_samples8 = drb_tiff_spot_samples8(
+        slice samples: u8, val colour: usize, val alpha: bool, val count: usize, edit out: u8);
+    fn tiff_spot_samples16 = drb_tiff_spot_samples16(
+        slice samples: u16, val colour: usize, val alpha: bool, val count: usize, edit out: u16);
+    fn tiff_spot_plane8 = drb_tiff_spot_plane8(slice plane: u16, val at: usize, val count: usize, edit out: u8);
+    fn tiff_spot_plane16 = drb_tiff_spot_plane16(slice plane: u16, val at: usize, val count: usize, edit out: u16);
+    fn tiff_bilevel_strip = drb_tiff_bilevel_strip(
+        val held: usize, val width: u32, val height: u32, out count: u32, val refusal: u64);
+    fn tiff_rationals = drb_tiff_rationals(slice dpi: f32, edit out: [u32; 2]);
+    fn float_tiff_admitted = drb_float_tiff_admitted(slice bytes: u8, slice label: u8, val refusal: u64);
+    fn float_tiff_plan = drb_float_tiff_plan(
+        val count: u64, slice label: u8, edit out: FloatPlanRecord, val context: u64, val refusal: u64);
+    fn float_tiff_fits = drb_float_tiff_fits(
+        val scratch_bytes: u64, val limit: u64, slice label: u8, val refusal: u64);
+    fn float_tiff_decoded = drb_float_tiff_decoded(
+        slice size: u32, val held: usize, slice label: u8, val refusal: u64);
+    fn float_tiff_encodes = drb_float_tiff_encodes(slice size: u32, val held: usize, val refusal: u64);
+    fn halves_widened = drb_halves_widened(slice halves: u16, edit out: f32);
+    fn halves_of = drb_halves_of(slice samples: f32, edit out: u16);
 
     // `blood/sha256.blood`, `blood/tile_pool_codec.blood` and `blood/tile_pool.blood`.
     fn sha256_new = drb_sha256_new(out hasher: Sha256);
@@ -2801,6 +2842,11 @@ pub mod probe_records;
 #[doc(hidden)]
 #[path = "blood_probe_metadata.rs"]
 pub mod probe_metadata;
+
+/// What writes the metadata packets and the TIFF files, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_writing.rs"]
+pub mod probe_writing;
 
 /// The ICC profiles, for their tests.
 #[doc(hidden)]

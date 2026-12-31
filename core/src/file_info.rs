@@ -10,7 +10,7 @@
 //! `dc:description` (an `rdf:Alt`, its `x-default` entry) and `dc:subject`
 //! (an `rdf:Bag`). An XMP packet has no internal offsets, so it can hold any
 //! text and is rewritten freely (`metadata_xmp`'s module doc). The same
-//! fields exist twice more in older forms, which `file_info_legacy` handles:
+//! fields exist twice more in older forms, which `blood/file_info_legacy.blood` handles:
 //! IIM datasets inside the 8BIM run (read as a fallback, DROPPED on write
 //! together with the digest that says they are current, so no reader prefers
 //! a stale copy) and three IFD0 ASCII tags of the EXIF packet (kept in step
@@ -46,8 +46,8 @@
 //! characters refuse, except a line feed in the description. Every refusal
 //! is an `Err` starting "file info".
 //!
-//! The reading of all three packets and the XMP packet's edit are Blood's (`blood/file_info.blood`, over
-//! `blood/xmp_rdf.blood`). The value's JSON, its limits and which packet is written are here.
+//! The reading of all three packets, the limits and the writing, the older forms' included, are Blood's
+//! (`blood/file_info.blood`, over `blood/xmp_rdf.blood` and `blood/file_info_legacy.blood`). The value's JSON is here.
 
 use std::sync::Arc;
 
@@ -55,19 +55,7 @@ use serde_json::{json, Value};
 
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
-use crate::doc_color::check_metadata_packet;
-use crate::file_info_legacy as legacy;
 use crate::metadata::Metadata;
-use crate::metadata_xmp::xmp_minimal_holding;
-
-/// The longest creator or keyword entry, in characters.
-pub const MAX_ENTRY_CHARS: usize = 256;
-/// The most creators, and the most keywords.
-pub const MAX_ENTRIES: usize = 256;
-/// The longest copyright notice, in characters.
-pub const MAX_COPYRIGHT_CHARS: usize = 2000;
-/// The longest description, in characters.
-pub const MAX_DESCRIPTION_CHARS: usize = 8000;
 
 /// The four JSON keys, which are also the four fields.
 const KEYS: [&str; 4] = ["creator", "copyright", "description", "keywords"];
@@ -142,70 +130,30 @@ impl FileInfo {
     }
 
     /// The value as it is stored: every entry and both strings trimmed,
-    /// blank entries dropped, then the limits. `Err` for a control character
-    /// (a line feed is allowed in the description), an entry past
-    /// [`MAX_ENTRY_CHARS`], a list past [`MAX_ENTRIES`], a copyright notice
-    /// past [`MAX_COPYRIGHT_CHARS`] or a description past
-    /// [`MAX_DESCRIPTION_CHARS`].
+    /// blank entries dropped, then the limits of the module doc. `Err` for a control character
+    /// (a line feed is allowed in the description), an entry, a list, a copyright notice or a description past its limit.
     pub fn checked(self) -> Result<Self, String> {
-        let list = |name: &str, entries: Vec<String>| -> Result<Vec<String>, String> {
-            let entries: Vec<String> = entries
-                .iter()
-                .map(|entry| entry.trim().to_string())
-                .filter(|entry| !entry.is_empty())
-                .collect();
-            if entries.len() > MAX_ENTRIES {
-                return Err(format!(
-                    "file info {name} must hold at most {MAX_ENTRIES} entries"
-                ));
-            }
-            for entry in &entries {
-                if entry.chars().count() > MAX_ENTRY_CHARS {
-                    return Err(format!(
-                        "file info {name} entries must be at most {MAX_ENTRY_CHARS} characters"
-                    ));
-                }
-                if entry.chars().any(char::is_control) {
-                    return Err(format!(
-                        "file info {name} must not contain control characters"
-                    ));
-                }
-            }
-            Ok(entries)
-        };
-        let text = |name: &str, value: &str, most: usize, line_feed: bool| {
-            let value = value.trim().to_string();
-            if value.chars().count() > most {
-                return Err(format!(
-                    "file info {name} must be at most {most} characters"
-                ));
-            }
-            if value
-                .chars()
-                .any(|c| c.is_control() && !(line_feed && c == '\n'))
-            {
-                return Err(format!(
-                    "file info {name} must not contain control characters{}",
-                    if line_feed {
-                        " other than a line feed"
-                    } else {
-                        ""
-                    }
-                ));
-            }
-            Ok(value)
-        };
-        Ok(FileInfo {
-            creator: list("creator", self.creator)?,
-            copyright: text("copyright", &self.copyright, MAX_COPYRIGHT_CHARS, false)?,
-            description: text(
-                "description",
-                &self.description,
-                MAX_DESCRIPTION_CHARS,
-                true,
-            )?,
-            keywords: list("keywords", self.keywords)?,
-        })
+        let laid = self.edit().laid();
+        let mut lists = Lists::default();
+        refusable(|refusal| {
+            let check = |context| {
+                blood::info_checked(&laid.text, &laid.ends, &laid.counts, context, refusal)
+            };
+            let (answer, handed) = Lists::taken(check).unwrap_or_default();
+            lists = handed;
+            answer
+        })?;
+        Ok(Stated::read(&lists).into())
+    }
+
+    /// The edit that replaces all four fields with these.
+    pub(crate) fn edit(&self) -> DcEdit<'_> {
+        DcEdit {
+            creator: Some(&self.creator),
+            rights: Some(&self.copyright),
+            description: Some(&self.description),
+            subject: Some(&self.keywords),
+        }
     }
 }
 
@@ -219,13 +167,7 @@ pub fn read(metadata: &Metadata) -> FileInfo {
     // Taking a list refuses nothing.
     let lists = Lists::taken(|context| blood::info_read(xmp, iptc, exif, context));
     let (_, lists) = lists.unwrap_or_default();
-    let Stated(creator, copyright, description, keywords) = Stated::read(&lists);
-    FileInfo {
-        creator: creator.unwrap_or_default(),
-        copyright: copyright.unwrap_or_default(),
-        description: description.unwrap_or_default(),
-        keywords: keywords.unwrap_or_default(),
-    }
+    Stated::read(&lists).into()
 }
 
 /// Creator, copyright, description and keywords, each `None` when it is not stated.
@@ -236,6 +178,17 @@ pub(crate) struct Stated(
     pub(crate) Option<String>,
     pub(crate) Option<Vec<String>>,
 );
+
+impl From<Stated> for FileInfo {
+    fn from(Stated(creator, copyright, description, keywords): Stated) -> FileInfo {
+        FileInfo {
+            creator: creator.unwrap_or_default(),
+            copyright: copyright.unwrap_or_default(),
+            description: description.unwrap_or_default(),
+            keywords: keywords.unwrap_or_default(),
+        }
+    }
+}
 
 impl Stated {
     /// The four fields as Blood hands them over (`handed` in `blood/file_info.blood`).
@@ -263,49 +216,38 @@ impl Stated {
 }
 
 /// `metadata` with `info` written into its packets (see the module doc and
-/// `file_info_legacy`). `Err` for a value past the limits, an XMP packet
+/// `blood/file_info_legacy.blood`). `Err` for a value past the limits, an XMP packet
 /// with no `</rdf:RDF>` this crate can find, or a result past the packet
 /// cap. The EXIF and IPTC packets are only ever edited when present; an XMP
-/// packet is created when the document has none and a field is not empty.
+/// packet is created when the document has none and a field is not empty. A packet that does not change keeps its allocation.
 pub fn write(metadata: &Metadata, info: &FileInfo) -> Result<Metadata, String> {
-    let info = info.clone().checked()?;
-    let edit = DcEdit {
-        creator: Some(&info.creator),
-        rights: Some(&info.copyright),
-        description: Some(&info.description),
-        subject: Some(&info.keywords),
-    };
+    let laid = info.edit().laid();
     let mut out = metadata.clone();
-    match metadata.xmp.as_deref() {
-        Some(packet) => store(&mut out.xmp, xmp_replaced(packet, &edit)?)?,
-        None if !info.is_empty() => store(&mut out.xmp, xmp_minimal_holding(&edit))?,
-        None => {}
-    }
-    if let Some(run) = metadata.iptc.as_deref() {
-        match legacy::iim_dropped(run) {
-            // Nothing is left of the run, so there is no packet to keep.
-            Some(next) if next.is_empty() => out.iptc = None,
-            Some(next) => store(&mut out.iptc, next)?,
-            None => {}
-        }
-    }
-    if let Some(blob) = metadata.exif.as_deref() {
-        if let Some(next) = legacy::exif_written(blob, &info) {
-            store(&mut out.exif, next)?;
+    let packets = [&metadata.xmp, &metadata.iptc, &metadata.exif];
+    let bit = |i: usize, there: bool| u32::from(there) << i;
+    let held = (0..3).fold(0, |held, i| held | bit(i, packets[i].is_some()));
+    let [xmp, iptc, exif] = packets.map(|packet| packet.as_deref().unwrap_or_default());
+    let (mut made, mut written) = (0, Default::default());
+    refusable(|refusal| {
+        let (text, ends, counts) = (&laid.text, &laid.ends, &laid.counts);
+        let write = |contexts: [u64; 3]| {
+            blood::info_write(
+                xmp, iptc, exif, held, text, ends, counts, &contexts, &mut made, refusal,
+            )
+        };
+        let (answer, lists): (i32, [Lists; 3]) = Lists::taken_by(write).unwrap_or_default();
+        written = lists;
+        answer
+    })?;
+    let slots = [&mut out.xmp, &mut out.iptc, &mut out.exif];
+    for (i, (slot, lists)) in slots.into_iter().zip(written).enumerate() {
+        if made & bit(i, true) != 0 {
+            *slot = Some(Arc::from(lists.bytes));
+        } else if made & bit(i + 3, true) != 0 {
+            *slot = None;
         }
     }
     Ok(out)
-}
-
-/// Puts a rewritten packet in its slot, keeping the stored allocation when
-/// the bytes did not change and refusing one past the packet cap.
-fn store(slot: &mut Option<Arc<[u8]>>, bytes: Vec<u8>) -> Result<(), String> {
-    if slot.as_deref() == Some(&bytes[..]) {
-        return Ok(());
-    }
-    check_metadata_packet(Some(&bytes)).map_err(|e| format!("file info cannot be written: {e}"))?;
-    *slot = Some(Arc::from(bytes));
-    Ok(())
 }
 
 // ------------------------------------------------------------------ XMP --
@@ -356,30 +298,4 @@ impl DcEdit<'_> {
         }
         out
     }
-}
-
-/// `packet` with the properties `edit` replaces removed wherever they are
-/// and written once, in a new `rdf:Description` before `</rdf:RDF>` (see the
-/// module doc). `Err` when the packet is not one the RDF scanner can describe.
-pub(crate) fn xmp_replaced(packet: &[u8], edit: &DcEdit<'_>) -> Result<Vec<u8>, String> {
-    let edit = edit.laid();
-    let mut out = Vec::new();
-    refusable(|refusal| {
-        let mut answer = 0;
-        out = Lists::bytes(|context| {
-            let (text, ends) = (&edit.text, &edit.ends);
-            answer = blood::xmp_replaced(
-                packet,
-                text,
-                ends,
-                &edit.counts,
-                edit.replaced,
-                context,
-                refusal,
-            );
-            answer
-        });
-        answer
-    })?;
-    Ok(out)
 }

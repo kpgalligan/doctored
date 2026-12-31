@@ -1,0 +1,21 @@
+namespace doctored.metadata_write
+
+test "a run whose size takes in the next signature is malformed from there" {
+    let run: [u8; 24] = b"8BIM\x04\x04\0\0\0\0\0\x018BIM\x04\x05\0\0\0\0\0\0"
+    let ids: Vec<u16> = []
+    assert !resources(run, { r => ids.push(r.id) })
+    assert ids == [0x0404]
+}
+
+test "an export's filter keeps what does not contradict it" {
+    let run: [u8; 24] = b"8BIM\x03\xED\0\0\0\0\0\x008BIM\x04\x05\0\0\0\0\0\0"
+    let out: [u8; 24] = [0; 24]
+    assert iptc_filtered(run, mut out) == .Some(12)
+    assert out[5] == 0x05
+}
+
+test "a segment holds 65533 bytes and no more" {
+    let payload: Vec<u8> = Vec.filled(65_533, 7)
+    assert jpeg_segment(0xED, [], payload).is_some()
+    assert jpeg_segment(0xED, [1], payload).is_none()
+}

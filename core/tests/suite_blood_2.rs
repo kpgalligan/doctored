@@ -54,6 +54,9 @@ mod bitmap_method_oracle;
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
 #[allow(dead_code)]
+#[path = "common/capture_inputs.rs"]
+mod capture_inputs;
+#[allow(dead_code)]
 #[path = "common/clip_unit_oracle.rs"]
 mod clip_unit_oracle;
 #[allow(dead_code)]
@@ -434,8 +437,6 @@ mod blood_coverage;
 mod blood_display;
 #[path = "blood_duotone.rs"]
 mod blood_duotone;
-#[path = "blood_file_info.rs"]
-mod blood_file_info;
 #[path = "blood_icc_colours.rs"]
 mod blood_icc_colours;
 #[path = "blood_icc_files.rs"]

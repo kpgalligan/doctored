@@ -70,11 +70,11 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 Finished with 3q. By family, each batch gated, committed and pushed on its own: all 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start) are ported, 204 of them still a Rust adapter and eighteen
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start) are ported, 203 of them still a Rust adapter and nineteen
 (`adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
 `patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep`, `path_fit`, `style_aa_band`,
-`style_noise` and `style_texture`) Blood alone.
+`style_noise`, `style_texture` and, since 4.4, `file_info_legacy`) Blood alone.
 
 What the adapters still compute in Rust is what [blood-port.md](blood-port.md), "Decisions in force", leaves there: plans and
 buffer sizes, a request's sliders in the kernel's units, the walk of a document's own pixels up to the kernel's reads, and
@@ -86,9 +86,7 @@ what goes on around a third-party call.
 them:
 
 - **Phase 4, what waits for a format's own port.** `psd_comp_records`' chain and its lists, over `psd_descriptor`; the resource
-  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records; File Info's JSON, its limits and which packets an edit
-  writes. `metadata_write::iptc_filtered` is still the master copy of the 8BIM walk that
-  `file_info_legacy.blood` has.
+  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records.
 - **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
   (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
   `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
@@ -109,7 +107,7 @@ phases take, and the times. Since:
   - Still Rust in them: the codecs and what is asked of them (all of `exr_float` but its count of non-finite samples; all of
     `jxl_encode` but its alpha test and its three channels), the row loops around the PNG compressors, streams, sinks, tiles
     and files, the sentences, the ICC tags and names of a declared profile, a Radiance line's eight numbers as text, and a
-    Gray profile's check, made after Blood has read the rest of a header. `ByteOrder`'s and `Tiff`'s reads of one number stay in
+    Gray profile's check, made after Blood has read the rest of a header. `ByteOrder`'s reads of one number stay in
     both languages, as `from_be_bytes` is.
   - None ran on more than one thread. No difference from Rust is excused.
   - For later batches: a parser takes `read(offset, length)`, over a file (`source.find_span`, `blood_host::reading`) or bytes in memory
@@ -206,7 +204,7 @@ phases take, and the times. Since:
   module among them, so the count stays 222, 204 of them an adapter.
   - Still Rust in them: the types and the packets' memory; the inflating of a deflated PNG packet (`psd_zip`); the `tiff` crate's
     encoder, which lays a relocated EXIF packet out, and the tree it writes; the `image` crate's `Orientation`; File Info's JSON, limits
-    and choice of packets. `Tiff`'s reads of a u16, a u32 and a scalar stay in both languages until `metadata_write` moves.
+    and choice of packets.
   - No difference from Rust is excused, and no input was left out.
   - For later batches: `metadata.crc32`, `metadata_write.jpeg_segment` and `md5.md5` are there for the writers; a scan's warnings are
     `String`s now. Two walks are quadratic in Rust and stay so: an element that is never closed, searched for once an occurrence
@@ -223,6 +221,34 @@ phases take, and the times. Since:
   - Time against Rust, best of 9: a small JPEG's walk 0.8, a small TIFF's 1.9 (1.6 µs), a 4 MB merge 0.4, an RDF scan 0.2 to 0.3, an
     export's packet 0.03, a 1 MB split 0.9, MD5 1.2, CRC-32 3.4 (5 ms a MB), and so a PNG with a large packet 3.2.
   - Peak memory at 16 MB packets: as Rust's or below, but for a split, 80 MB where Rust's was 74.
+
+- 4.4, metadata and TIFF writing: `metadata_write`, `tiff_encode`, `tiff_float`, and the rest of `file_info` and `file_info_legacy`: the
+  limits, which packets an edit writes, and the older forms' writing and removal. `file_info_legacy` is Blood alone. The walk of an 8BIM
+  run is one now, `metadata_write.resources`, for the export's filter, the TIFF paths' (`filtered_run`, which takes the ranges of ids to
+  drop) and File Info's. `tiff_view` keeps no reads in Rust.
+  - Still Rust in them: in `metadata_write` the sidecar with the order of its blocks and the injector's stream, its writes and what it
+    says at its end; in `tiff_encode` the colour types, every tag and every write, which are the `tiff` crate's; in `tiff_float` what is
+    asked of the crate's decoder and encoder, the refusals of its answers and the pixel limit's; File Info's JSON.
+  - No difference from Rust is excused, and no input was left out.
+  - For later batches: `metadata_write.png_chunk` makes a PNG's chunk, `tiff_float`'s `drb_halves_widened` and `drb_halves_of` turn halves
+    to floats and back (`to_f16` gives the bits of Rust's `half` for every f32, a NaN's too), and `common/writing_sink.rs` is a file in
+    memory that keeps every call made on it and fails at any of them.
+  - Tested: `core/tests/blood_{metadata_write,tiff_write,tiff_float,file_info_write}.rs` in the new `suite_blood_3`, which took
+    `blood_file_info.rs` over: 560,000 EXIF packets, 450,000 spoilt 8BIM runs, 60,000 streams spliced in pieces of any size, 18,000 JPEG,
+    PNG and WebP files, 12,000 TIFFs of the ten colour types and 12,000 float ones, 300,000 float headers, 180,000 File Info edits, and
+    files cut at every length; each limit from both sides (a segment, 16 MiB of each packet, a strip, 1,000 entries, a u32 of strip); what
+    is written before a sink fails at each of its calls; and each file read back. `make gate`; whole saves of 1,500 documents to four formats,
+    the same bytes as a build of the commit before; and on the Release app the 11A export,
+    production, export depth, CMYK export, TIFF pages, layered TIFF note, spot channel, save interruption, mode loss, untagged CMYK,
+    duplicate, batch, action files, HDR merge, lens, LUT document colours, 16-bit, float gaps, 11E, 12H, paths, Indexed, Bitmap, Grayscale
+    and Lab drives (Lab without its fixture checks), and the metadata probe with its RAW and HEIC opens. 11F (F36; its other gates but F46
+    pass), 11D (D6), v1 formats and Duotone (the Bitmap sentence) fail at the checks the all-Rust app is known to fail. The Lensfun and
+    CMYK files drives did not run: their fixtures are absent.
+  - Time against Rust, best of 9: an EXIF packet rewritten 0.8 (0.3 µs), an 8BIM run filtered 2.1 (76 µs for 4 MB) and split 2.7, a
+    `pHYs` chunk 4.3 (0.09 µs), an XMP chunk 3.3 (its CRC-32), a stream's start spliced 1.9 (0.14 µs), a file with two spot channels 0.8 to
+    0.9, a small TIFF 1.1, halves written 0.2 and read 0.5 at 1.5 megapixels, a float header 1.5 (1.4 µs), a File Info edit 1.4 to 1.6
+    (7 µs), its limits 2.7.
+  - Peak memory at packets of 15 MB each: as Rust's for a File Info edit and for each of the four formats.
 
 ## Open, upstream
 

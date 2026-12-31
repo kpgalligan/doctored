@@ -13,7 +13,6 @@ use crate::tiff_layer_block;
 use crate::tiff_layers::{self, ByteOrder};
 use crate::tiff_pages;
 use crate::tiff_spot_samples::{self as spot, TiffSpotLayout};
-use crate::tiff_view::Tiff;
 
 pub const MAX_LAYER_PIXELS: u64 = crate::drdc::MAX_DRDC_TOTAL_LAYER_PIXELS;
 pub const MAX_BLOB_LEN: u64 = crate::drdc::MAX_DRDC_BLOB_LEN as u64;
@@ -228,19 +227,33 @@ pub type Ifd = (Vec<(u16, u16, u64, usize, Option<[usize; 2]>)>, usize);
 
 /// A stream's header (its order, its form and its first directory), and the directory at `at`.
 pub fn view(bytes: &[u8], whole: bool, at: usize) -> Option<((bool, bool, usize), Option<Ifd>)> {
-    let t = if whole {
-        Tiff::file(bytes)
-    } else {
-        Tiff::new(bytes)
-    }?;
-    let ifd = t.ifd(at).map(|(entries, link)| {
-        let entry = |e: &crate::tiff_view::Entry| {
-            let data = t.data_range(e).map(|r| [r.start, r.end]);
-            (e.tag, e.kind, e.count, e.field, data)
-        };
-        (entries.iter().map(entry).collect(), link)
-    });
-    Some(((t.big_endian, t.big, t.ifd0), ifd))
+    let (mut form, mut ifd0, mut found) = (0, 0, false);
+    blood::tiff_header(bytes, whole.into(), &mut form, &mut ifd0, &mut found);
+    if !found {
+        return None;
+    }
+    // As many as a directory may have.
+    let mut entries = vec![crate::tiff_view::Entry::default(); 1000];
+    let (mut count, mut link) = (0, 0);
+    blood::tiff_ifd(
+        bytes,
+        form,
+        at,
+        &mut entries,
+        &mut count,
+        &mut link,
+        &mut found,
+    );
+    entries.truncate(count);
+    let entry = |e: &crate::tiff_view::Entry| {
+        let (mut start, mut end, mut found) = (0, 0, false);
+        let one = std::slice::from_ref(e);
+        blood::tiff_data_range(bytes, form, one, &mut start, &mut end, &mut found);
+        let data = found.then_some([start, end]);
+        (e.tag, e.kind, e.count, e.field, data)
+    };
+    let ifd = found.then(|| (entries.iter().map(entry).collect(), link));
+    Some(((form & 1 != 0, form & 2 != 0, ifd0), ifd))
 }
 
 /// What a TIFF's pages say: how many, which open, whether the first image is page 1, each page's size, and the notes.

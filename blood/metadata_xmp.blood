@@ -130,7 +130,7 @@ fn opening_tag(blob: [u8]) -> Option<u64> {
 /// nothing about the picture, so it cannot contradict the EXIF block or the
 /// container density the same save writes —
 /// and by File Info (`file_info::write`).
-fn minimal(edit: doctored.file_info.DcEdit) -> Vec<u8> {
+pub fn minimal(edit: doctored.file_info.DcEdit) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(512)
     out.push_bytes(b"<?xpacket begin=\"\xEF\xBB\xBF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>")
     out.push_bytes(b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">")

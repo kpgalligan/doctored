@@ -1,5 +1,56 @@
-// File Info's two legacy carriers, ported from `core/src/file_info_legacy.rs`, whose module doc has why the IIM datasets
-// are dropped and how the EXIF packet's three tags are written without moving anything. The wanted strings are made there.
+// File Info's two legacy carriers: the IIM datasets inside the 8BIM
+// image-resource run and three ASCII tags of the EXIF packet's IFD0. XMP is
+// the authority (`file_info`); this module reads these as fallbacks and
+// keeps them from contradicting it. Free functions over packet bytes.
+//
+// # IIM: read, then dropped
+//
+// Resource 0x0404 of the run holds IIM datasets (`1C`, record, dataset, a
+// two-byte length, the value). Record 2 carries the four fields: 2:80
+// By-line, 2:116 Copyright Notice, 2:120 Caption/Abstract and 2:25
+// Keywords. A File Info edit DROPS those four datasets and resource 0x0425
+// (the digest of the IIM block, which is how a reader decides the IIM copy
+// is current) instead of rewriting them: IIM text has no declared encoding
+// most readers honour and a 2000-byte caption limit, so a rewritten copy
+// could only say less than the XMP beside it. A run that does not walk
+// cleanly is left exactly as it is.
+//
+// # EXIF: appended, never moved
+//
+// IFD0's ImageDescription (270), Artist (315, creators joined with "; ")
+// and Copyright (33432) are set as ASCII, or removed when the field is
+// empty. An EXIF block is full of offsets measured from its own header
+// (`metadata_write`'s module doc), and adding an entry to IFD0 in place
+// would shift every datum after it. So nothing moves: the new strings and a
+// REWRITTEN IFD0 (its other entries copied as they stand, its next-IFD link
+// copied) are appended at the end of the packet and the header's IFD0
+// offset is repointed. The old IFD0 becomes unreferenced bytes.
+//
+// Three rules keep that from costing anything on a repeat edit or an
+// export:
+//
+// * a packet whose three tags already hold the wanted values is returned
+//   untouched;
+// * **tail reuse** — when IFD0's link field ends the packet and the bytes
+//   just before IFD0 are exactly the out-of-line values of those three tags
+//   (which is the tail this module writes), the packet is cut there before
+//   the new tail is written, so a second edit replaces the first instead of
+//   stacking on it. The cut is taken only when no other datum reachable from
+//   IFD0 (its own values, the Exif, GPS and Interop IFDs, IFD1 and its
+//   thumbnail) reaches into the part that goes;
+// * **the JPEG bound** — a JPEG APP1 holds `JPEG_MAX_PAYLOAD` bytes and the
+//   export drops an EXIF packet that does not fit
+//   (`doc_color::image_sidecar_with_policy`). When the appended result would
+//   pass that bound and the stored packet does not, no string is written:
+//   the three tags are removed from the stored IFD0 IN PLACE (the kept
+//   entries closed up, the count lowered, the link rewritten after the last
+//   kept entry, the length unchanged) and XMP alone carries the fields. An
+//   edit therefore never makes a JPEG export drop an EXIF packet it carried
+//   before.
+//
+// A packet that does not parse is left as it is.
+//
+// Ported from `core/src/file_info_legacy.rs`, which is no more: File Info (`file_info.blood`) is all that calls this.
 namespace doctored.file_info_legacy
 
 /// The 8BIM resource holding the IIM datasets, and the one holding their
@@ -26,54 +77,7 @@ const TAG_THUMBNAIL_OFFSET: u16 = 513
 const TAG_THUMBNAIL_LENGTH: u16 = 514
 const TYPE_ASCII: u16 = 2
 
-/// `metadata_write::JPEG_EXIF_PREFIX` and `JPEG_MAX_PAYLOAD`, their homes.
-const JPEG_EXIF_PREFIX: u64 = 6
-const JPEG_MAX_PAYLOAD: u64 = 65_533
-
-/// Bytes `start..end`.
-@derive(Copy)
-struct Span {
-    start: u64
-    end: u64
-}
-
-fn Span.is_empty(s: Span) -> bool { s.start >= s.end }
-
 // ------------------------------------------------------------------ IIM --
-
-/// One 8BIM image resource: its id, where it starts, its size field and
-/// its data without the pad byte; the next one starts at `end`.
-@derive(Copy)
-struct Resource {
-    id: u16
-    start: u64
-    size_at: u64
-    data: Span
-    end: u64
-}
-
-/// The resources of an 8BIM run, or `None` when the run is malformed. The
-/// same walk as `metadata_write::iptc_filtered`, which is the master copy:
-/// `'8BIM'`, a u16 id, a Pascal name whose whole field is padded to an even
-/// length, a u32 size, data padded to an even length.
-fn resources(run: [u8]) -> Option<Vec<Resource>> {
-    let out: Vec<Resource> = []
-    let i: u64 = 0
-    while i < run.len() {
-        if run.len() - i < 12 || !doctored.tiff_layers.same(run[i..i + 4], b"8BIM") { return .None }
-        let id = doctored.tiff_directory.u16_of(true, run[i + 4..i + 6])
-        let name_field = (1 + run[i + 6].to_u64() + 1) / 2 * 2
-        let size_at = i + 6 + name_field
-        if size_at + 4 > run.len() { return .None }
-        let size = doctored.tiff_directory.u32_of(true, run[size_at..size_at + 4]).to_u64()
-        let data_at = size_at + 4
-        let end = data_at + size + size % 2
-        if end > run.len() { return .None }
-        out.push(Resource { id, start: i, size_at, data: Span { start: data_at, end: data_at + size }, end })
-        i = end
-    }
-    .Some(out)
-}
 
 /// One IIM dataset: its record and dataset numbers, its whole extent and
 /// its value, both as ranges of the resource's data.
@@ -81,8 +85,8 @@ fn resources(run: [u8]) -> Option<Vec<Resource>> {
 struct Dataset {
     record: u8
     number: u8
-    whole: Span
-    value: Span
+    whole: doctored.xmp_rdf.Span
+    value: doctored.xmp_rdf.Span
 }
 
 /// The datasets of an IIM block, or `None` when it is malformed. A dataset
@@ -113,8 +117,8 @@ fn datasets(data: [u8]) -> Option<Vec<Dataset>> {
         out.push(Dataset {
             record: data[i + 1],
             number: data[i + 2],
-            whole: Span { start: i, end },
-            value: Span { start, end },
+            whole: doctored.xmp_rdf.Span { start: i, end },
+            value: doctored.xmp_rdf.Span { start, end },
         })
         i = end
     }
@@ -146,10 +150,11 @@ pub fn iim_fields(run: [u8]) -> doctored.file_info.Found {
     let found = doctored.file_info.Found.nothing()
     let creator: Vec<str> = []
     let keywords: Vec<str> = []
-    if resources(run) is .Some(held) {
-        for resource in held {
-            if resource.id != IIM_RESOURCE { continue }
-            let data = run[resource.data.start..resource.data.end]
+    let held: Vec<doctored.xmp_rdf.Span> = []
+    let walked = doctored.metadata_write.resources(run, { r => if r.id == IIM_RESOURCE { held.push(r.data) } })
+    if walked {
+        for at in held {
+            let data = run[at.start..at.end]
             let .Some(sets) = datasets(data) else { continue }
             for dataset in sets {
                 if !is_field_dataset(dataset) { continue }
@@ -170,20 +175,21 @@ pub fn iim_fields(run: [u8]) -> doctored.file_info.Found {
 }
 
 /// The run without its four File Info datasets and without the IIM digest
-/// resource; an IIM resource left with no dataset goes too. False when the
+/// resource; an IIM resource left with no dataset goes too. `None` when the
 /// run or its IIM block is malformed, which leaves the run as it is. A run
 /// holding none of them comes back byte for byte.
-fn iim_dropped(run: [u8], mut out: Vec<u8>) -> bool {
-    let .Some(found) = resources(run) else { return false }
-    for r in 0..found.len() {
-        let resource = found[r]
+pub fn iim_dropped(run: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(run.len())
+    let found: Vec<doctored.metadata_write.Resource> = []
+    if !doctored.metadata_write.resources(run, { r => found.push(r) }) { return .None }
+    for resource in found {
         if resource.id == IIM_DIGEST_RESOURCE { continue }
         if resource.id != IIM_RESOURCE {
             out.push_bytes(run[resource.start..resource.end])
             continue
         }
         let held = run[resource.data.start..resource.data.end]
-        let .Some(sets) = datasets(held) else { return false }
+        let .Some(sets) = datasets(held) else { return .None }
         if !std.slice.any(sets, { d => is_field_dataset(d) }) {
             out.push_bytes(run[resource.start..resource.end])
             continue
@@ -204,7 +210,7 @@ fn iim_dropped(run: [u8], mut out: Vec<u8>) -> bool {
         out.push_bytes(data)
         if data.len() % 2 != 0 { out.push(0) }
     }
-    true
+    .Some(out)
 }
 
 // ----------------------------------------------------------------- EXIF --
@@ -212,13 +218,13 @@ fn iim_dropped(run: [u8], mut out: Vec<u8>) -> bool {
 fn is_field_tag(tag: u16) -> bool { tag is TAG_DESCRIPTION | TAG_ARTIST | TAG_COPYRIGHT }
 
 /// Where the bytes of an ASCII entry are, its terminating NUL included.
-fn ascii_bytes(t: doctored.tiff_view.Tiff, bytes: [u8], e: doctored.tiff_view.Entry) -> Option<Span> {
+fn ascii_bytes(t: doctored.tiff_view.Tiff, bytes: [u8], e: doctored.tiff_view.Entry) -> Option<doctored.xmp_rdf.Span> {
     if e.kind != TYPE_ASCII { return .None }
     let .Some(range) = t.data_range(bytes, e) else { return .None }
     // A classic entry's count is a u32.
     let end = range.0 + e.count
     if end > bytes.len() { return .None }
-    .Some(Span { start: range.0, end })
+    .Some(doctored.xmp_rdf.Span { start: range.0, end })
 }
 
 /// How long an ASCII value is without its trailing NULs.
@@ -256,29 +262,44 @@ fn ascii(
     .Some(text(blob[span.start..span.end]))
 }
 
-/// What the three tags are to hold, in tag order.
-@derive(Copy)
+/// What separates creators in the one Artist string.
+const ARTIST_SEPARATOR: str = "; "
+
+/// What the three tags are to hold, in tag order: each one's bytes one after another, and where each ends.
 struct Wanted {
-    bytes: view [u8]
-    ends: view [u64]
+    bytes: Vec<u8>
+    ends: Vec<u64>
 }
 
-fn wanted_of(bytes: view [u8], ends: view [u64]) -> Wanted from { bytes, ends } { Wanted { bytes, ends } }
+fn Wanted.of(info: doctored.file_info.Info) -> Wanted {
+    let wanted = Wanted { bytes: [], ends: [] }
+    wanted.bytes.push_bytes(std.bytes.of_str(info.description))
+    wanted.ends.push(wanted.bytes.len())
+    for i in 0..info.creator.len() {
+        if i > 0 { wanted.bytes.push_bytes(std.bytes.of_str(ARTIST_SEPARATOR)) }
+        wanted.bytes.push_bytes(std.bytes.of_str(info.creator[i]))
+    }
+    wanted.ends.push(wanted.bytes.len())
+    wanted.bytes.push_bytes(std.bytes.of_str(info.copyright))
+    wanted.ends.push(wanted.bytes.len())
+    wanted
+}
 
 fn Wanted.start(w: Wanted, i: u64) -> u64 { if i == 0 { 0 } else { w.ends[i - 1] } }
 fn Wanted.len(w: Wanted, i: u64) -> u64 { w.ends[i] - w.start(i) }
 
-/// The EXIF packet with IFD0's three text tags brought to `wanted` (see the
+/// The EXIF packet with IFD0's three text tags brought to `info` (see the
 /// module doc), or `None` when the packet is to be left as it is: it does
 /// not parse, it already says exactly this, or the JPEG bound rules out the
 /// strings and there is no tag to remove.
-fn exif_written(blob: [u8], wanted: Wanted) -> Option<Vec<u8>> {
+pub fn exif_written(blob: [u8], info: doctored.file_info.Info) -> Option<Vec<u8>> {
     let .Some(t) = doctored.tiff_view.classic(blob) else { return .None }
     let .Some(ifd0) = t.directory(blob, t.ifd0) else { return .None }
+    let wanted = Wanted.of(info)
     if holds(t, blob, ifd0.entries, wanted) { return .None }
     let .Some(appended) = exif_appended(t, blob, ifd0, wanted) else { return .None }
-    if appended.len() + JPEG_EXIF_PREFIX > JPEG_MAX_PAYLOAD
-        && blob.len() + JPEG_EXIF_PREFIX <= JPEG_MAX_PAYLOAD
+    if appended.len() + doctored.metadata_write.JPEG_EXIF_PREFIX > doctored.metadata_write.JPEG_MAX_PAYLOAD
+        && blob.len() + doctored.metadata_write.JPEG_EXIF_PREFIX <= doctored.metadata_write.JPEG_MAX_PAYLOAD
     {
         return exif_without(t, blob, ifd0)
     }
@@ -325,26 +346,13 @@ fn record(blob: [u8], e: doctored.tiff_view.Entry) -> Record {
 }
 
 fn Record.put16(mut r: Record, t: doctored.tiff_view.Tiff, at: u64, v: u16) {
-    let b = u16_bytes(t, v)
+    let b = t.u16_bytes(v)
     for i in 0..2 { r.bytes[at + i] = b[i] }
 }
 
 fn Record.put32(mut r: Record, t: doctored.tiff_view.Tiff, at: u64, v: u32) {
-    let b = u32_bytes(t, v)
+    let b = t.u32_bytes(v)
     for i in 0..4 { r.bytes[at + i] = b[i] }
-}
-
-/// `v` in the stream's byte order.
-fn u16_bytes(t: doctored.tiff_view.Tiff, v: u16) -> [u8; 2] {
-    let high = (v >> 8).to_u8()
-    let low = (v & 0xFF).to_u8()
-    if t.big_endian { [high, low] } else { [low, high] }
-}
-
-fn u32_bytes(t: doctored.tiff_view.Tiff, v: u32) -> [u8; 4] {
-    let first = u16_bytes(t, (v >> 16).to_u16())
-    let second = u16_bytes(t, (v & 0xFFFF).to_u16())
-    if t.big_endian { [first[0], first[1], second[0], second[1]] } else { [second[0], second[1], first[0], first[1]] }
 }
 
 /// TIFF offsets are word-aligned.
@@ -387,8 +395,8 @@ fn exif_appended(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_vie
     records.sort_by { a, b => a.tag.cmp(b.tag) }
     if records.len() > doctored.tiff_view.MAX_IFD_ENTRIES { return .None }
     if out.len() > std.u32.MAX.to_u64() { return .None }
-    let at = u32_bytes(t, out.len().to_u32())
-    out.push_bytes(u16_bytes(t, records.len().to_u16()))
+    let at = t.u32_bytes(out.len().to_u32())
+    out.push_bytes(t.u16_bytes(records.len().to_u16()))
     for i in 0..records.len() { out.push_bytes(records[i].bytes) }
     // The directory's walk has read its link.
     out.push_bytes(blob[ifd0.link..ifd0.link + 4])
@@ -404,7 +412,7 @@ fn exif_appended(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_vie
 /// lives there.
 fn reusable_tail(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd) -> Option<u64> {
     if ifd0.link + 4 != blob.len() { return .None }
-    let own: Vec<Span> = []
+    let own: Vec<doctored.xmp_rdf.Span> = []
     for i in 0..ifd0.entries.len() {
         if !is_field_tag(ifd0.entries[i].tag) { continue }
         if out_of_line(t, blob, ifd0.entries[i]) is .Some(range) { own.push(range) }
@@ -416,14 +424,14 @@ fn reusable_tail(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_vie
         own[index] = own[own.len() - 1]
         own.truncate(own.len() - 1)
     }
-    let foreign: Vec<Span> = []
+    let foreign: Vec<doctored.xmp_rdf.Span> = []
     if !foreign_ranges(t, blob, ifd0, mut foreign) { return .None }
     if cut < 8 || std.slice.any(foreign, { r => r.end > cut }) { return .None }
     .Some(cut)
 }
 
 /// The first of `own` that ends at `cut`, or a zero byte before it.
-fn before(own: [Span], blob: [u8], cut: u64) -> Option<u64> {
+fn before(own: [doctored.xmp_rdf.Span], blob: [u8], cut: u64) -> Option<u64> {
     for i in 0..own.len() {
         let end = own[i].end
         if end == cut { return .Some(i) }
@@ -433,9 +441,9 @@ fn before(own: [Span], blob: [u8], cut: u64) -> Option<u64> {
 }
 
 /// An entry's data range when it is stored out of line.
-fn out_of_line(t: doctored.tiff_view.Tiff, blob: [u8], e: doctored.tiff_view.Entry) -> Option<Span> {
+fn out_of_line(t: doctored.tiff_view.Tiff, blob: [u8], e: doctored.tiff_view.Entry) -> Option<doctored.xmp_rdf.Span> {
     let .Some(range) = t.data_range(blob, e) else { return .None }
-    let span = Span { start: range.0, end: range.1 }
+    let span = doctored.xmp_rdf.Span { start: range.0, end: range.1 }
     if span.start == e.field || span.is_empty() { return .None }
     .Some(span)
 }
@@ -445,7 +453,7 @@ fn out_of_line(t: doctored.tiff_view.Tiff, blob: [u8], e: doctored.tiff_view.Ent
 /// the Exif, GPS and Interop IFDs with their values; IFD1 with its values
 /// and its thumbnail. False when one of those directories does not parse,
 /// so nothing can be said about what it reaches.
-fn foreign_ranges(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd, mut out: Vec<Span>) -> bool {
+fn foreign_ranges(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd, mut out: Vec<doctored.xmp_rdf.Span>) -> bool {
     for i in 0..ifd0.entries.len() {
         if is_field_tag(ifd0.entries[i].tag) { continue }
         if out_of_line(t, blob, ifd0.entries[i]) is .Some(range) { out.push(range) }
@@ -464,7 +472,7 @@ fn foreign_ranges(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_vi
     let .Some(ifd1) = directory(t, blob, next.to_u64(), mut out) else { return false }
     let .Some(at) = scalar(t, blob, ifd1, TAG_THUMBNAIL_OFFSET) else { return true }
     let .Some(length) = scalar(t, blob, ifd1, TAG_THUMBNAIL_LENGTH) else { return true }
-    out.push(Span { start: at, end: at + length })
+    out.push(doctored.xmp_rdf.Span { start: at, end: at + length })
     true
 }
 
@@ -473,10 +481,10 @@ fn directory(
     t: doctored.tiff_view.Tiff,
     blob: [u8],
     at: u64,
-    mut out: Vec<Span>,
+    mut out: Vec<doctored.xmp_rdf.Span>,
 ) -> Option<Vec<doctored.tiff_view.Entry>> {
     let .Some(found) = t.directory(blob, at) else { return .None }
-    out.push(Span { start: at, end: found.link + 4 })
+    out.push(doctored.xmp_rdf.Span { start: at, end: found.link + 4 })
     for i in 0..found.entries.len() {
         if out_of_line(t, blob, found.entries[i]) is .Some(range) { out.push(range) }
     }
@@ -488,7 +496,7 @@ fn pointed(
     t: doctored.tiff_view.Tiff,
     blob: [u8],
     e: doctored.tiff_view.Entry,
-    mut out: Vec<Span>,
+    mut out: Vec<doctored.xmp_rdf.Span>,
 ) -> Option<Vec<doctored.tiff_view.Entry>> {
     let .Some(at) = t.scalar(blob, e) else { return .None }
     directory(t, blob, at.to_u64(), mut out)
@@ -515,7 +523,7 @@ fn exif_without(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view
     if kept == ifd0.entries.len() { return .None }
     let end = ifd0.link + 4
     let table: Vec<u8> = Vec.with_capacity(end - t.ifd0)
-    table.push_bytes(u16_bytes(t, kept.to_u16()))
+    table.push_bytes(t.u16_bytes(kept.to_u16()))
     for i in 0..ifd0.entries.len() {
         if !is_field_tag(ifd0.entries[i].tag) { table.push_bytes(record(blob, ifd0.entries[i]).bytes) }
     }
@@ -526,38 +534,29 @@ fn exif_without(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/file_info_legacy.rs`. A trap answers 0; `context` is a `Lists`, and 2 is its refusal.
+// For the tests: their callers are `file_info`'s. Each hands its packet to `context` as bytes, and `found` says whether there is
+// one. A trap answers 0.
 
-/// `out` is as long as `run`, which what is left never passes; `length` is how much of it is the run.
 @export("drb_info_iim_dropped")
-pub fn export_iim_dropped(run: [u8], mut out: [u8], mut length: u64, mut found: bool) -> i32 {
-    let left: Vec<u8> = Vec.with_capacity(run.len())
-    found = iim_dropped(run, mut left)
-    length = std.slice.copy_bytes(mut out[0..left.len()], left)
-    1
+pub fn export_iim_dropped(run: [u8], mut found: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    let made = iim_dropped(run)
+    found = made.is_some()
+    let .Some(left) = made else { return 1 }
+    doctored.refusal.bytes_handed(context, left)
 }
 
-/// `wanted` is the three values, one after another, and `ends` where each ends. The packet goes to `context` as bytes;
-/// `found` says whether there is one.
+/// The fields are `file_info.info_of`'s.
 @export("drb_info_exif_written")
 pub fn export_exif_written(
     blob: [u8],
-    wanted: [u8],
+    text: [u8],
     ends: [u64],
+    counts: [u64],
     mut found: bool,
     context: u64,
 ) -> i32 needs { doctored.source.Source } {
-    let made = exif_written(blob, wanted_of(wanted, ends))
+    let made = exif_written(blob, doctored.file_info.info_of(text, ends, counts))
     found = made.is_some()
     let .Some(packet) = made else { return 1 }
-    given(context, packet, [])
-}
-
-fn given(context: u64, bytes: [u8], counts: [u64]) -> i32 needs { doctored.source.Source } {
-    try {
-        doctored.source.lists(context, bytes, counts, [], [])?
-        1
-    } catch {
-        doctored.job.Cancelled {} => 2,
-    }
+    doctored.refusal.bytes_handed(context, packet)
 }

@@ -3,7 +3,7 @@
 //! bytes as an EXIF packet would retain stale strip offsets and broken
 //! pointers. We relocate a bounded graph of standard IFD0/EXIF/GPS/Interop
 //! values into a classic EXIF packet; a BigTIFF file is read through
-//! `tiff_view::Tiff::file`, while EXIF blobs (and so export) stay classic.
+//! `file` of `blood/tiff_view.blood`, while EXIF blobs (and so export) stay classic.
 //! A MakerNote (37500, as BYTE or UNDEFINED) relocates as ONE OPAQUE VALUE,
 //! byte for byte: its maker's own structure is never read, so a note
 //! that addresses itself from its own start survives a TIFF open and a TIFF

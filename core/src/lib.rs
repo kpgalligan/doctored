@@ -365,7 +365,6 @@ pub mod ffi_vector_mask;
 pub mod ffi_warp;
 pub mod ffi_zip;
 pub mod file_info;
-mod file_info_legacy;
 mod fill_align_box;
 mod fill_align_native;
 mod flat_png;

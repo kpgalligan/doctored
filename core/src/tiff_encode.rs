@@ -19,12 +19,17 @@
 //! An RGB or CMYK file whose sidecar carries spot channels (#1 1c-2a,
 //! `tiff_spot`) writes them as trailing extra samples ([`encode_with_spots`]),
 //! with their resources after the 8BIM run in tag 34377.
+//!
+//! The layout and the strips of a file with spot channels, a Bitmap's strip and the resolution's numbers are Blood's
+//! (`blood/tiff_encode.blood`); the colour types, the tags and every write are the `tiff` crate's, so they are here.
 
 use image::RgbaImage;
 use std::io::{Seek, Write};
 use tiff::encoder::{colortype, DirectoryEncoder, Rational, TiffEncoder, TiffKindStandard};
 use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::metadata_tiff::{export_exif, write_children, write_values, Node};
 use crate::metadata_write::EncodeSidecar;
 
@@ -43,11 +48,24 @@ pub(crate) struct TiffSpotPlanes {
 /// interleaved copy is bounded rather than a second image.
 pub(crate) const SPOT_STRIP_BYTES: u64 = 8 << 20;
 
+/// Where a strip's rows start in the input's samples and in a spot plane, and end.
+type Rows = std::ops::Range<usize>;
+
 /// Interleaved input samples for [`encode_with_spots`]: four a pixel (RGBA
 /// or CMYK) at 8 or 16 bits.
 enum Samples<'a> {
     Eight(&'a [u8]),
     Sixteen(&'a [u16]),
+}
+
+/// How [`encode_with_spots`] lays a file (`blood/tiff_encode.blood`): its samples a pixel, the rows of a strip, and whether
+/// the input's fourth sample is kept as alpha.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SpotLayout {
+    count: usize,
+    rows: u32,
+    alpha: u32,
 }
 
 impl Samples<'_> {
@@ -58,11 +76,46 @@ impl Samples<'_> {
         }
     }
 
-    fn at(&self, i: usize) -> u16 {
+    fn bytes(&self) -> usize {
         match self {
-            Samples::Eight(s) => u16::from(s[i]),
-            Samples::Sixteen(s) => s[i],
+            Samples::Eight(_) => 1,
+            Samples::Sixteen(_) => 2,
         }
+    }
+
+    /// The strip of the pixels `rows`, written; its offset and how many samples it has.
+    fn write_strip<W: Write + Seek>(
+        &self,
+        tags: &mut DirectoryEncoder<'_, W, TiffKindStandard>,
+        rows: Rows,
+        colour: usize,
+        layout: &SpotLayout,
+        planes: &[Vec<u16>],
+    ) -> tiff::TiffResult<(u64, usize)> {
+        let (count, alpha) = (layout.count, layout.alpha != 0);
+        let input = rows.start * 4..rows.end * 4;
+        let length = rows.len() * count;
+        let first = count - planes.len();
+        let planes = planes.iter().map(|plane| &plane[rows.clone()]);
+        let offset = match self {
+            Samples::Eight(samples) => {
+                let mut strip = vec![0; length];
+                blood::tiff_spot_samples8(&samples[input], colour, alpha, count, &mut strip);
+                for (i, plane) in planes.enumerate() {
+                    blood::tiff_spot_plane8(plane, first + i, count, &mut strip);
+                }
+                tags.write_data(strip.as_slice())?
+            }
+            Samples::Sixteen(samples) => {
+                let mut strip = vec![0; length];
+                blood::tiff_spot_samples16(&samples[input], colour, alpha, count, &mut strip);
+                for (i, plane) in planes.enumerate() {
+                    blood::tiff_spot_plane16(plane, first + i, count, &mut strip);
+                }
+                tags.write_data(strip.as_slice())?
+            }
+        };
+        Ok((offset, length))
     }
 }
 
@@ -143,41 +196,24 @@ fn encode_with_spots<W: Write + Seek>(
     side: &EncodeSidecar<'_>,
     spots: &TiffSpotPlanes,
 ) -> Result<(), String> {
-    let fail = |what: &str| format!("encoding TIFF failed: {what}");
     let (width, height) = dimensions;
-    let pixels = width as usize * height as usize;
-    let alpha = colour == 3 && spots.extra_samples.len() == spots.planes.len() + 1;
-    let count = colour + usize::from(alpha) + spots.planes.len();
-    if samples.len() != pixels * 4 {
-        return Err(fail("the samples do not match the dimensions"));
-    }
-    if spots.extra_samples.len() != count - colour {
-        return Err(fail("the extra samples do not match the spot channels"));
-    }
-    if spots.planes.iter().any(|plane| plane.len() != pixels) {
-        return Err(fail("a spot channel plane does not match the dimensions"));
-    }
-    let sixteen = matches!(samples, Samples::Sixteen(_));
-    let sample_bytes = if sixteen { 2 } else { 1 };
-    let row_bytes = (u64::from(width) * (count * sample_bytes) as u64).max(1);
-    let rows = u32::try_from((SPOT_STRIP_BYTES / row_bytes).max(1))
-        .unwrap_or(u32::MAX)
-        .min(height.max(1));
-    let interleaved = |y0: u32, y1: u32| -> Vec<u16> {
-        let mut out = Vec::with_capacity((y1 - y0) as usize * width as usize * count);
-        for p in y0 as usize * width as usize..y1 as usize * width as usize {
-            for c in 0..colour {
-                out.push(samples.at(p * 4 + c));
-            }
-            if alpha {
-                out.push(samples.at(p * 4 + 3));
-            }
-            for plane in &spots.planes {
-                out.push(plane[p]);
-            }
-        }
-        out
-    };
+    let sample_bytes = samples.bytes();
+    let held: Vec<usize> = spots.planes.iter().map(Vec::len).collect();
+    let mut layout = SpotLayout::default();
+    refusable(|refusal| {
+        blood::tiff_spot_layout(
+            samples.len(),
+            &[width, height],
+            colour,
+            sample_bytes,
+            spots.extra_samples.len(),
+            &held,
+            SPOT_STRIP_BYTES,
+            std::slice::from_mut(&mut layout),
+            refusal,
+        )
+    })?;
+    let SpotLayout { count, rows, .. } = layout;
     let run = || -> tiff::TiffResult<()> {
         let mut encoder = TiffEncoder::new(writer)?;
         let root = side.exif.as_deref().and_then(export_exif);
@@ -192,15 +228,11 @@ fn encode_with_spots<W: Write + Seek>(
         let mut y = 0;
         while y < height {
             let end = y.saturating_add(rows).min(height);
-            let strip = interleaved(y, end);
-            let offset = if sixteen {
-                tags.write_data(strip.as_slice())?
-            } else {
-                let bytes: Vec<u8> = strip.iter().map(|&v| v as u8).collect();
-                tags.write_data(bytes.as_slice())?
-            };
+            let row = |y: u32| y as usize * width as usize;
+            let (offset, length) =
+                samples.write_strip(&mut tags, row(y)..row(end), colour, &layout, &spots.planes)?;
             offsets.push(u32::try_from(offset)?);
-            counts.push(u32::try_from(strip.len() * sample_bytes)?);
+            counts.push(u32::try_from(length * sample_bytes)?);
             y = end;
         }
         tags.write_tag(Tag::ImageWidth, width)?;
@@ -457,13 +489,12 @@ fn side_tags<W: Write + Seek>(
     }
     // Use the fallible tag setters: ImageEncoder's resolution helpers
     // internally unwrap I/O errors, which would lose the path diagnostic.
-    let dpi = side.dpi.unwrap_or_default().sane();
-    let rational = |ppi: f32| Rational {
-        n: (f64::from(ppi) * 10_000.0).round() as u32,
-        d: 10_000,
-    };
-    tags.write_tag(Tag::XResolution, rational(dpi.x))?;
-    tags.write_tag(Tag::YResolution, rational(dpi.y))?;
+    let dpi = side.dpi.unwrap_or_default();
+    let mut ratios = [[0; 2]; 2];
+    blood::tiff_rationals(&[dpi.x, dpi.y], &mut ratios);
+    let [x, y] = ratios.map(|[n, d]| Rational { n, d });
+    tags.write_tag(Tag::XResolution, x)?;
+    tags.write_tag(Tag::YResolution, y)?;
     tags.write_tag(Tag::ResolutionUnit, 2u16)?;
     tags.write_tag(Tag::Orientation, 1u16)
 }
@@ -481,12 +512,10 @@ pub(crate) fn encode_bilevel<W: Write + Seek>(
     side: &EncodeSidecar<'_>,
 ) -> Result<(), String> {
     let (width, height) = dimensions;
-    let size = (width as usize).div_ceil(8) as u64 * u64::from(height);
-    if packed.len() as u64 != size {
-        return Err("encoding TIFF failed: the Bitmap plane does not match the dimensions".into());
-    }
-    let count = u32::try_from(size)
-        .map_err(|_| "encoding TIFF failed: the strip is too large".to_string())?;
+    let mut count = 0;
+    refusable(|refusal| {
+        blood::tiff_bilevel_strip(packed.len(), width, height, &mut count, refusal)
+    })?;
     let run = || -> tiff::TiffResult<()> {
         let mut encoder = TiffEncoder::new(writer)?;
         let root = side.exif.as_deref().and_then(export_exif);

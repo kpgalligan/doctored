@@ -41,7 +41,7 @@ pub(crate) fn carrier_packets(bytes: &[u8]) -> Result<(Metadata, Vec<String>), S
     if !metadata::walks(bytes) {
         return Err("metadata carrier must be JPEG, PNG or TIFF".into());
     }
-    if crate::metadata_tiff::is_tiff(bytes) && crate::tiff_view::Tiff::file(bytes).is_none() {
+    if crate::metadata_tiff::is_tiff(bytes) && !crate::tiff_view::is_whole_file(bytes) {
         return Err("metadata carrier TIFF header is malformed".into());
     }
     let (scan, warnings) = metadata::scan_report(bytes);

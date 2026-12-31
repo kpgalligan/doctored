@@ -1,0 +1,21 @@
+namespace doctored.tiff_float
+
+fn header(tag: u16) -> Vec<u16> {
+    match tag {
+        SAMPLE_FORMAT => [3, 3],
+        BITS_PER_SAMPLE => [16, 16],
+        SAMPLES_PER_PIXEL => [2],
+        EXTRA_SAMPLES => [1],
+        _ => [],
+    }
+}
+
+test "a plan has the header's numbers, and what an absent tag means" {
+    let plan = plan_of(10, "a", { tag, _ => header(tag) })?
+    assert plan.channels == 2
+    assert plan.bits == 16
+    assert plan.alpha == 1
+    assert plan.compression == 1
+    assert plan.predictor == 1
+    assert plan.scratch_bytes == 10 * 2 * 6 + 1_048_576
+}

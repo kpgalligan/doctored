@@ -1,10 +1,507 @@
-// The JPEG segment every metadata writer frames its packet with, ported from `core/src/metadata_write.rs`, whose module doc
-// has the write half's rules. The rest of that module is there.
+// The write half of the metadata packets, ported from `core/src/metadata_write.rs`, whose module doc has why the orientation
+// is reset, why nothing in an EXIF block moves and why an 8BIM run may be filtered: the EXIF packet rewritten on its way out,
+// the 8BIM filter, the JPEG segments and PNG chunks the `image` crate's encoders cannot write, and where in an encoded stream
+// they go. The stream itself, and what an encoder is asked to attach, are there.
 namespace doctored.metadata_write
 
 /// Largest payload a JPEG marker segment can carry: the 16-bit length field
 /// includes its own two bytes.
 pub const JPEG_MAX_PAYLOAD: u64 = 65_533
+
+/// The `Exif\0\0` prefix `image`'s JPEG encoder adds back around the packet
+/// this crate stores without it, which is why an EXIF block has six fewer
+/// bytes than a segment to live in. The export's EXIF filter
+/// (`doc_color::image_sidecar_with_policy`) and File Info's EXIF edit
+/// (`file_info_legacy`) both measure against it.
+pub const JPEG_EXIF_PREFIX: u64 = 6
+
+/// Run bytes per APP13: JPEG_MAX_PAYLOAD (65533) minus IPTC_ID (14) = 65519.
+const IPTC_SEGMENT_DATA: u64 = 65_519
+
+/// The 8BIM image resources dropped on export because they would contradict
+/// the density, the profile, the normalized EXIF and the XMP this save
+/// writes for itself, and the saved-channel resources (1006, 1007, 1045,
+/// 1053, 1077: #1 1c-2a), which describe the WRITTEN file's channels, so a
+/// TIFF that keeps spot channels writes its own (`tiff_spot`) and every
+/// other file states none.
+const DROPPED_8BIM: [u16; 9] = [0x03ED, 0x040F, 0x0422, 0x0424, 0x03EE, 0x03EF, 0x0415, 0x041D, 0x0435]
+
+/// The tags patched below; the resolution's three and the Exif pointer are `tiff_view`'s.
+const TAG_IMAGE_WIDTH: u16 = 0x0100
+const TAG_IMAGE_LENGTH: u16 = 0x0101
+const TAG_ORIENTATION: u16 = 0x0112
+const TAG_COLOR_SPACE: u16 = 0xA001
+
+// ------------------------------------------------------- EXIF normalizer --
+
+/// The EXIF packet as it should be written: IFD0's Orientation set to 1, its
+/// resolution and dimension tags brought into line with the document, and
+/// its next-IFD link zeroed so the stale thumbnail is unreferenced. `None`
+/// when the packet is malformed in any way — the caller then drops it and
+/// reports the EXIF as not carried. Otherwise whether it STATES the document's print
+/// resolution (`NormalizedExif` of `core/src/metadata_write.rs`).
+///
+/// Every patch is in place, in `out`, which is `blob` as it is stored and is
+/// nothing when the answer is `None`. Tags that are absent are never inserted, and a
+/// tag whose shape is not one this crate can patch (a non-inline dimension,
+/// a colour-space tag that is not an inline scalar) is left exactly as it
+/// was — those are advisory. The ORIENTATION is not advisory: a packet whose
+/// orientation entry cannot be patched in place is refused whole, because
+/// writing a stale rotation back out is the one failure this function exists
+/// to prevent. Neither is the RESOLUTION, which outranks the container's own
+/// density: a trio that states something this document does not and cannot
+/// be corrected refuses the packet too (`patch_resolution`). So does one whose queued edits would
+/// collide with each other, with an IFD's entry table or with another tag's
+/// out-of-line datum, which is a crafted block rather than a shape to
+/// decline — `patches_are_safe` is the check, run before a byte is
+/// written.
+///
+/// **The walk stops at IFD0**, and that is the point rather than a
+/// shortcut. IFD1 and anything after it is UNLINKED two lines below, so
+/// nothing further down the chain is ever written; reading it could only
+/// cost the packet, never save it. Walking on used to mean that a
+/// thumbnail-stripping tool's leftover next-IFD offset — a link into
+/// nowhere, which is common in the wild — dropped every IFD0 tag the file
+/// had: the camera make, the date, the copyright. Now a broken link costs
+/// the thumbnail it points at, which was being discarded anyway.
+fn exif_normalized(blob: [u8], w: u32, h: u32, dpi: [f32], srgb: bool, mut out: [u8]) -> Option<bool> {
+    let .Some(t) = doctored.tiff_view.classic(blob) else { return .None }
+    let .Some(ifd0) = t.directory(blob, t.ifd0) else { return .None }
+    // The IFD STRUCTURES, gathered before anything is queued: the 8-byte
+    // TIFF header every offset in the packet is measured from, and the entry
+    // count, the `count * 12` entries and the four-byte next-IFD link of
+    // IFD0 and, when there is one, of the Exif sub-IFD. An out-of-line datum
+    // that reaches into one of these is a crafted packet rather than a file
+    // to patch — see `patches_are_safe`. A directory's walk has read its link, so neither sum passes the packet.
+    let structures: Vec<doctored.xmp_rdf.Span> = Vec.with_capacity(3)
+    structures.push(doctored.xmp_rdf.Span { start: 0, end: 8 })
+    structures.push(doctored.xmp_rdf.Span { start: t.ifd0, end: ifd0.link + 4 })
+    let sub: Vec<doctored.tiff_view.Entry> = []
+    if doctored.tiff_view.entry(ifd0.entries, doctored.tiff_view.TAG_EXIF_IFD) is .Some(e) {
+        if t.scalar(blob, e) is .Some(pointer) {
+            let at = pointer.to_u64()
+            let .Some(found) = t.directory(blob, at) else { return .None }
+            // A sub-IFD that lands ANYWHERE inside the header or IFD0 is a
+            // malformed packet, not a second helping of the same entries:
+            // its "entries" would be those bytes read at a shifted offset,
+            // and patching one of them would corrupt a tag outright.
+            let extent = doctored.xmp_rdf.Span { start: at, end: found.link + 4 }
+            if !clear(structures, extent) { return .None }
+            structures.push(extent)
+            sub = found.entries
+        }
+    }
+    let patches: Vec<Patch> = []
+    let .Some(states_resolution) = patch_ifd0(t, blob, ifd0.entries, w, h, dpi, mut patches) else { return .None }
+    // Drop IFD1: its thumbnail is the pre-edit picture. Its four bytes sit
+    // right after IFD0's entries, so this is an in-structure edit like the
+    // inline ones.
+    patches.push(patch(ifd0.link, t.u32_bytes(0), true))
+    for e in sub {
+        match e.tag {
+            // Exif 2.32 §4.6.5: 1 is sRGB and 0xFFFF ("Uncalibrated") means
+            // the space is the one the embedded ICC profile names, which is
+            // what Photoshop and Lightroom write for a non-sRGB export.
+            // Leaving a camera's 1 beside a Display P3 profile tells every
+            // reader that honours the tag to read P3 numbers as sRGB, and
+            // the picture comes out visibly oversaturated.
+            TAG_COLOR_SPACE => { let _ = push_inline(t, e, if srgb { 1 } else { 0xFFFF }, mut patches) }
+            doctored.tiff_view.TAG_PIXEL_X_DIMENSION => { let _ = push_inline(t, e, w, mut patches) }
+            doctored.tiff_view.TAG_PIXEL_Y_DIMENSION => { let _ = push_inline(t, e, h, mut patches) }
+            _ => {}
+        }
+    }
+    if !patches_are_safe(patches, structures, foreign_datums(t, blob, ifd0.entries, sub)) { return .None }
+    for p in patches {
+        let to = p.range()
+        if to.end > out.len() { return .None }
+        for i in 0..p.count { out[to.start + i] = p.bytes[i] }
+    }
+    .Some(states_resolution)
+}
+
+/// One queued in-place edit: the first `count` of `bytes`, at `at`.
+@derive(Copy)
+struct Patch {
+    at: u64
+    bytes: [u8; 8]
+    count: u64
+    /// True when the target is an entry's own four-byte value field (or the
+    /// next-IFD link beside it), which lives INSIDE an IFD's structure;
+    /// false for an out-of-line datum, which must lie clear of every one.
+    within: bool
+}
+
+fn patch(at: u64, bytes: [u8], within: bool) -> Patch {
+    let made = Patch { at, bytes: [0; 8], count: bytes.len(), within }
+    for i in 0..bytes.len() { made.bytes[i] = bytes[i] }
+    made
+}
+
+/// Each `at` is inside the packet.
+fn Patch.range(p: Patch) -> doctored.xmp_rdf.Span { doctored.xmp_rdf.Span { start: p.at, end: p.at + p.count } }
+
+/// True when two byte ranges share a byte.
+fn overlaps(a: doctored.xmp_rdf.Span, b: doctored.xmp_rdf.Span) -> bool { a.start < b.end && b.start < a.end }
+
+/// True when `range` shares a byte with none of `others`.
+fn clear(others: [doctored.xmp_rdf.Span], range: doctored.xmp_rdf.Span) -> bool {
+    !std.slice.any(others, { o => overlaps(o, range) })
+}
+
+/// True when the queued edits can all be applied and each still says what it
+/// was queued to say. Three rules, and a packet that breaks any of them is
+/// refused WHOLE, exactly as an unpatchable orientation is:
+///
+/// * **an out-of-line datum lies clear of every IFD structure.** A value
+///   offset is not obliged to point at data. A crafted XResolution can aim
+///   its eight bytes at the Orientation entry's own value field — passing
+///   `rational_slot`'s bounds check — and overwrite the reset this whole
+///   function exists to make, along with the tag and type of the entry after
+///   it, while the save still reports the EXIF as carried. The packet's own
+///   8-byte TIFF header is one of those structures: a value offset of 0 is
+///   inside the block and passes every bounds check, and writing eight bytes
+///   there destroys the byte order mark and the magic 42, so no reader can
+///   parse the block at all.
+/// * **an out-of-line datum lies clear of every OTHER tag's datum**
+///   (`foreign_datums`). An offset that lands inside a MakerNote's or a
+///   date string's storage corrupts that tag just as silently.
+/// * **no two edits touch the same byte.** They are applied in order, so an
+///   overlap means a later one silently undoes an earlier one. Two
+///   RATIONALs four bytes apart do exactly that, which the equal-offset
+///   check in `patch_resolution` never sees.
+///
+/// Pairwise because the lists have a handful of entries each; the ranges are
+/// not sorted anywhere else, and sorting them here would only hide which
+/// edit collided with which.
+fn patches_are_safe(
+    patches: [Patch],
+    structures: [doctored.xmp_rdf.Span],
+    foreign: [doctored.xmp_rdf.Span],
+) -> bool {
+    for i in 0..patches.len() {
+        let range = patches[i].range()
+        if !patches[i].within && !(clear(structures, range) && clear(foreign, range)) { return false }
+        for k in i + 1..patches.len() { if overlaps(range, patches[k].range()) { return false } }
+    }
+    true
+}
+
+/// Where every tag this function does NOT patch out of line keeps its data —
+/// the ranges an edit of ours must not reach into.
+///
+/// The two resolution tags are excluded because they are the only out-of-line
+/// patches this module makes, and because they may legally SHARE one eight-
+/// byte datum: a writer that de-duplicates equal values points both entries
+/// at it, and treating each as the other's foreign datum would refuse a
+/// perfectly ordinary packet. Their own extents are validated by
+/// `rational_slot`, which takes them from `Tiff.data_range` rather than
+/// from the raw offset.
+///
+/// An INLINE entry's "data" is its own four-byte field, which lives inside an
+/// IFD structure and is therefore already covered; listing it again is free
+/// and keeps the rule one line.
+fn foreign_datums(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    ifd0: [doctored.tiff_view.Entry],
+    sub: [doctored.tiff_view.Entry],
+) -> Vec<doctored.xmp_rdf.Span> {
+    let out: Vec<doctored.xmp_rdf.Span> = Vec.with_capacity(ifd0.len() + sub.len())
+    datums(t, blob, ifd0, mut out)
+    datums(t, blob, sub, mut out)
+    out
+}
+
+fn datums(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    entries: [doctored.tiff_view.Entry],
+    mut out: Vec<doctored.xmp_rdf.Span>,
+) {
+    for e in entries {
+        if e.tag is doctored.tiff_view.TAG_X_RESOLUTION | doctored.tiff_view.TAG_Y_RESOLUTION { continue }
+        if t.data_range(blob, e) is .Some(range) { out.push(doctored.xmp_rdf.Span { start: range.0, end: range.1 }) }
+    }
+}
+
+/// `None` when the orientation entry is present but cannot be patched in
+/// place, or when the resolution trio states something this document does
+/// not and cannot be corrected — either makes the whole packet unwritable;
+/// otherwise whether the packet now STATES the document's resolution.
+fn patch_ifd0(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    entries: [doctored.tiff_view.Entry],
+    w: u32,
+    h: u32,
+    dpi: [f32],
+    mut patches: Vec<Patch>,
+) -> Option<bool> {
+    for e in entries {
+        match e.tag {
+            // The reset is MANDATORY — the rotation is already in the
+            // pixels — so a shape that cannot be patched refuses the packet
+            // rather than letting a stale rotation through.
+            TAG_ORIENTATION => if !push_inline(t, e, 1, mut patches) { return .None },
+            TAG_IMAGE_WIDTH => { let _ = push_inline(t, e, w, mut patches) }
+            TAG_IMAGE_LENGTH => { let _ = push_inline(t, e, h, mut patches) }
+            _ => {}
+        }
+    }
+    match patch_resolution(t, blob, entries, dpi, mut patches) {
+        .States => .Some(true),
+        .Silent => .Some(false),
+        .Contradicts => .None,
+    }
+}
+
+/// What the exported packet ends up saying about the print resolution.
+@derive(Copy)
+enum ResolutionSay {
+    /// It states THIS document's ppi — because the trio was brought to it,
+    /// or because it already said exactly that.
+    States
+    /// It carries no resolution tag at all, so the container's own density
+    /// is the file's only statement about one.
+    Silent
+    /// It states a resolution that is not this document's and cannot be
+    /// corrected. The packet is refused whole.
+    Contradicts
+}
+
+/// Brings XResolution, YResolution and ResolutionUnit to the document's ppi
+/// in inches — ALL THREE OR NONE — and answers what the packet ends up
+/// saying.
+///
+/// The trio is one statement, so it is patched as one. Two shapes make that
+/// matter, and both were live defects:
+///
+/// * The rationals are meaningless without the unit they are counted in. A
+///   ResolutionUnit this crate cannot overwrite in place (anything but an
+///   inline SHORT or LONG of count 1) left at 3 while the rationals become
+///   300/1 states 300 pixels per CENTIMETRE — 762 ppi — in a file we meant
+///   to say 300 ppi. The mirror is as bad: flipping the unit to 2 while the
+///   old centimetre numbers stay understates the resolution by 2.54x.
+/// * A count-1 RATIONAL is always out of line, and a writer that
+///   de-duplicates equal values points BOTH entries at the same eight
+///   bytes. Patching them separately would write the vertical ppi over the
+///   horizontal one and state one wrong number for both axes. Giving them
+///   their own storage would grow the packet and move every offset after
+///   it, which this module never does — so an anisotropic document cannot
+///   be spelled through one shared datum at all.
+///
+/// **Leaving the trio alone is NOT the fallback**, and believing it was is
+/// what made this the file's worst statement rather than its most cautious
+/// one: Exif/DCF makes IFD0's XResolution/YResolution the authority over a
+/// JFIF APP0 or a PNG `pHYs`, so a stale pair does not sit quietly beside
+/// the density this save wrote — it outranks it, in ImageIO, ImageMagick
+/// and Photoshop alike, and the file then reads back at the SOURCE's ppi.
+///
+/// So a trio that cannot be corrected costs the PACKET: it is refused
+/// whole, the same treatment a malformed one gets, and the save reports the
+/// EXIF as dropped while the container's density carries the ppi.
+///
+/// Setting ResolutionUnit to 1 ("none") instead — making the rationals a
+/// bare aspect ratio, which is what this crate's own reader then sees — was
+/// tried first and does not work, and that is a measurement rather than a
+/// judgement: with a unit of 1 and a stale `999/1`, `sips -g dpiWidth` and
+/// `magick identify -format %x` both still answer **999** and ignore the
+/// JFIF density beside it. A packet is in authority for as long as it
+/// exists, so the only way to hand the density back its authority is to not
+/// write the packet.
+///
+/// A packet that already states exactly the document's ppi (a centimetre
+/// trio whose numbers happen to be right, say) is left untouched and
+/// reported as stating it. An ABSENT unit needs no patch when the rationals
+/// ARE patchable — TIFF's default is already 2 — but an absent rational
+/// cannot be inserted, so a packet carrying only one of them cannot be
+/// corrected either, and a packet carrying neither says nothing to correct.
+fn patch_resolution(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    entries: [doctored.tiff_view.Entry],
+    dpi: [f32],
+    mut patches: Vec<Patch>,
+) -> ResolutionSay {
+    let x = doctored.tiff_view.entry(entries, doctored.tiff_view.TAG_X_RESOLUTION)
+    let y = doctored.tiff_view.entry(entries, doctored.tiff_view.TAG_Y_RESOLUTION)
+    let unit = doctored.tiff_view.entry(entries, doctored.tiff_view.TAG_RESOLUTION_UNIT)
+    if trio_in_place(t, blob, x, y, unit, dpi, mut patches) { return .States }
+    // The trio could not be corrected, so the only question left is whether
+    // the packet makes a resolution claim at all. What it CLAIMS is asked
+    // through the crate's ONE reader, so "which ppi does this state" has the
+    // same answer here as on the next open; whether it claims anything is
+    // asked of the ENTRIES, because a claim this reader cannot make sense of
+    // is still one another reader may act on.
+    if doctored.tiff_view.resolution_from_exif(blob) is .Some(stated) {
+        let across = doctored.metadata.sane_ppi(stated[0]) == dpi[0]
+        let down = doctored.metadata.sane_ppi(stated[1]) == dpi[1]
+        if across && down { return .States }
+    }
+    if x.is_some() || y.is_some() { .Contradicts } else { .Silent }
+}
+
+/// Queues the three edits that bring the trio to `dpi` in inches, or answers
+/// false having queued nothing (see `patch_resolution` for each shape).
+fn trio_in_place(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    x: Option<doctored.tiff_view.Entry>,
+    y: Option<doctored.tiff_view.Entry>,
+    unit: Option<doctored.tiff_view.Entry>,
+    dpi: [f32],
+    mut patches: Vec<Patch>,
+) -> bool {
+    let .Some(across) = x else { return false }
+    let .Some(down) = y else { return false }
+    let .Some(at_x) = rational_slot(t, blob, across) else { return false }
+    let .Some(at_y) = rational_slot(t, blob, down) else { return false }
+    let bytes_x = rational_bytes(t, dpi[0])
+    let bytes_y = rational_bytes(t, dpi[1])
+    if at_x == at_y && !doctored.tiff_layers.same(bytes_x, bytes_y) { return false }
+    // 2 = inch, which is what the rationals below state.
+    if unit is .Some(e) { if !push_inline(t, e, 2, mut patches) { return false } }
+    patches.push(patch(at_x, bytes_x, false))
+    if at_y != at_x { patches.push(patch(at_y, bytes_y, false)) }
+    true
+}
+
+/// Where a RATIONAL count-1 tag's two LONGs live. Count 1 is 8 bytes, so the
+/// field is ALWAYS an offset and overwriting what it points at moves
+/// nothing. `None` for any other shape — those are shapes to leave alone.
+///
+/// The extent comes from `Tiff.data_range`, the same reader that validated
+/// every entry when the IFD was walked, rather than from the raw offset: one
+/// bounds check, in one place. An offset that is inside the packet but
+/// points somewhere it should not is NOT filtered here — it is queued and
+/// caught by `patches_are_safe`, which refuses the packet, because a
+/// resolution datum aimed at the TIFF header or into another tag's storage
+/// is a malformed block rather than a shape this module declines to patch.
+fn rational_slot(t: doctored.tiff_view.Tiff, blob: [u8], e: doctored.tiff_view.Entry) -> Option<u64> {
+    if e.kind != doctored.tiff_view.TYPE_RATIONAL || e.count != 1 { return .None }
+    let .Some(range) = t.data_range(blob, e) else { return .None }
+    if range.1 - range.0 == 8 { .Some(range.0) } else { .None }
+}
+
+/// A ppi as the eight bytes of a RATIONAL, in the packet's byte order.
+fn rational_bytes(t: doctored.tiff_view.Tiff, ppi: f32) -> [u8; 8] {
+    let v = ppi.to_f64()
+    // An integral ppi is written as n/1 so a reader shows "300", not
+    // "3000000/10000"; anything else keeps four decimals, which is the
+    // precision `Resolution::sane` stores.
+    let whole = (v - v.round()).abs() < 1.0e-4
+    let num = if whole {
+        doctored.float.max64(v.round(), 1.0).to_u32()
+    } else {
+        doctored.float.max64((v * 10_000.0).round(), 1.0).to_u32()
+    }
+    let a = t.u32_bytes(num)
+    let b = t.u32_bytes(if whole { 1 } else { 10_000 })
+    [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]
+}
+
+/// Overwrites an INLINE scalar tag (SHORT or LONG, count 1) — the shape the
+/// orientation, the dimension and the resolution-unit tags all have. False
+/// when the entry is some other shape, or a SHORT that cannot hold the
+/// value: the caller decides whether that is fatal (orientation, and the
+/// resolution trio it would leave self-contradictory) or something to leave
+/// alone (dimensions, which are advisory, and where a wrong small number
+/// would be worse than a stale one).
+fn push_inline(t: doctored.tiff_view.Tiff, e: doctored.tiff_view.Entry, value: u32, mut patches: Vec<Patch>) -> bool {
+    if e.count != 1 { return false }
+    match e.kind {
+        doctored.tiff_view.TYPE_SHORT => {
+            if value > 0xFFFF { return false }
+            // The two value bytes are the whole edit; the remaining two
+            // bytes of the field are already zero padding.
+            patches.push(patch(e.field, t.u16_bytes(value.to_u16()), true))
+            true
+        }
+        doctored.tiff_view.TYPE_LONG => {
+            patches.push(patch(e.field, t.u32_bytes(value), true))
+            true
+        }
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------- 8BIM filter --
+
+/// One 8BIM image resource: its id, where it starts, its size field and
+/// its data without the pad byte; the next one starts at `end`.
+@derive(Copy)
+pub struct Resource {
+    pub id: u16
+    pub start: u64
+    pub size_at: u64
+    pub data: doctored.xmp_rdf.Span
+    pub end: u64
+}
+
+/// The resources of an 8BIM run, handed to `take` in their order; false when the run is malformed, and those handed over
+/// before that are then nothing. The ONE walk of such a run: the export's filter, the paths' (`tiff_paths::attach`) and File
+/// Info's (`file_info_legacy`) all take it.
+pub fn resources(run: [u8], take: Resource -> ()) -> bool {
+    let i: u64 = 0
+    while i < run.len() {
+        // Signature (4) + id (2) + an empty Pascal name (2) + size (4).
+        if run.len() - i < 12 || !doctored.tiff_layers.same(run[i..i + 4], b"8BIM") { return false }
+        let id = doctored.tiff_directory.u16_of(true, run[i + 4..i + 6])
+        // The WHOLE name field — its length byte included — is padded to an
+        // even size.
+        let name_field = (1 + run[i + 6].to_u64() + 1) / 2 * 2
+        // `i` is inside the run and a size is a u32, so no sum here wraps.
+        let size_at = i + 6 + name_field
+        if size_at + 4 > run.len() { return false }
+        let size = doctored.tiff_directory.u32_of(true, run[size_at..size_at + 4]).to_u64()
+        let data_at = size_at + 4
+        // The data is padded to an even length; the pad byte is not counted.
+        let end = data_at + size + size % 2
+        if end > run.len() { return false }
+        take(Resource { id, start: i, size_at, data: doctored.xmp_rdf.Span { start: data_at, end: data_at + size }, end })
+        i = end
+    }
+    true
+}
+
+/// The 8BIM run minus the resources that would contradict what this save
+/// wrote. `None` when the run is malformed; an EMPTY result means "write no
+/// APP13", which the caller reports by leaving the IPTC bit clear.
+fn iptc_filtered(blob: [u8], mut out: [u8]) -> Option<u64> {
+    filtered_run(blob, { id => !std.slice.any(DROPPED_8BIM, { dropped => dropped == id }) }, mut out)
+}
+
+/// The 8BIM run `blob` holding only the resources whose id `keep` accepts,
+/// each verbatim: `iptc_filtered`'s walk, and `tiff_paths::attach`'s.
+/// `None` when the run is malformed. `out` is as long as `blob`; what is answered is how much of it is the run.
+fn filtered_run(blob: [u8], keep: u16 -> bool, mut out: [u8]) -> Option<u64> {
+    let length: u64 = 0
+    let walked = resources(blob, { r =>
+        if keep(r.id) {
+            let end = length + r.end - r.start
+            let _ = std.slice.copy_bytes(mut out[length..end], blob[r.start..r.end])
+            length = end
+        }
+    })
+    if walked { .Some(length) } else { .None }
+}
+
+// ------------------------------------------------------------- builders --
+
+/// Consecutive APP13 segments, each `FF ED` + length + `Photoshop 3.0\0` + the next
+/// <= IPTC_SEGMENT_DATA bytes of `run`, in order, handed to `take` one at a time; every segment but the last is full.
+/// None for an empty run. The (already filtered) 8BIM run is split at fixed
+/// byte boundaries, Photoshop's own multi-segment form: a reader joins
+/// consecutive `Photoshop 3.0\0` payloads back into one run.
+fn jpeg_app13_iptc(run: [u8], take: Vec<u8> -> () fails E) fails E {
+    let at: u64 = 0
+    while at < run.len() {
+        let end = std.num.min(at + IPTC_SEGMENT_DATA, run.len())
+        if jpeg_segment(0xED, doctored.metadata.IPTC_ID, run[at..end]) is .Some(segment) { take(segment)? }
+        at = end
+    }
+}
 
 /// A JPEG APP1 segment carrying the XMP packet. `None` when it would not fit
 /// one segment — `metadata_xmp_split.jpeg_xmp_segments` then splits the
@@ -25,8 +522,200 @@ pub fn jpeg_segment(marker: u8, id: [u8], payload: [u8]) -> Option<Vec<u8>> {
     .Some(seg)
 }
 
-/// For `core/src/metadata_write.rs`: the segment as the lists' bytes. Answers 1; a trap answers 0, and `found` is false for
-/// what does not fit.
+/// The PNG `pHYs` chunk for a resolution: pixels per metre on both axes,
+/// unit 1 (the metre).
+fn png_phys(dpi: [f32]) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity(9)
+    data.push_u32_be(per_metre(dpi[0]))
+    data.push_u32_be(per_metre(dpi[1]))
+    data.push(1)
+    png_chunk(b"pHYs", data)
+}
+
+fn per_metre(ppi: f32) -> u32 {
+    std.f64.clamp((ppi.to_f64() / doctored.metadata.METRES_PER_INCH).round(), 1.0, std.u32.MAX.to_f64()).to_u32()
+}
+
+/// The PNG `iTXt` chunk Adobe's XMP convention uses: keyword
+/// `XML:com.adobe.xmp`, uncompressed, no language and no translated
+/// keyword.
+fn png_itxt_xmp(xmp: [u8]) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity(doctored.metadata.PNG_XMP_KEYWORD.len() + 5 + xmp.len())
+    data.push_bytes(doctored.metadata.PNG_XMP_KEYWORD)
+    data.push(0) // keyword terminator
+    data.push(0) // compression flag: uncompressed
+    data.push(0) // compression method
+    data.push(0) // empty language tag
+    data.push(0) // empty translated keyword
+    data.push_bytes(xmp)
+    png_chunk(b"iTXt", data)
+}
+
+/// One complete PNG chunk: length, type, data, CRC-32 over type + data.
+fn png_chunk(kind: [u8; 4], data: [u8]) -> Vec<u8> {
+    let chunk: Vec<u8> = Vec.with_capacity(data.len() + 12)
+    chunk.push_u32_be(data.len().to_u32())
+    chunk.push_bytes(kind)
+    chunk.push_bytes(data)
+    let crc = doctored.metadata.crc32(chunk[4..])
+    chunk.push_u32_be(crc)
+    chunk
+}
+
+// ------------------------------------------------------------- injector --
+
+/// What `MetadataInjector` does next with the bytes it holds back.
+@derive(Copy)
+enum Step {
+    /// It needs more of them.
+    Wait
+    /// The first `count` go to the file, and the rest are looked at again.
+    Emit { count: u64 }
+    /// The segments or chunks go to the file, then everything held.
+    Inject
+    /// The first `count` go to the file, then as `Inject`.
+    Last { count: u64 }
+}
+
+/// In a JPEG: the whole leading APPn/COM run passes, and the segments go after it. `saw_signature` is whether the SOI has gone
+/// to the file.
+fn jpeg_step(pending: [u8], saw_signature: bool) -> Step fails { doctored.refusal.Refused } {
+    if !saw_signature {
+        if pending.len() < 2 { return .Wait }
+        if pending[0] != 0xFF || pending[1] != 0xD8 {
+            fail doctored.refusal.Refused {
+                why: "MetadataInjector: the encoded stream does not start with a JPEG SOI",
+            }
+        }
+        return .Emit { count: 2 }
+    }
+    if pending.len() < 4 { return .Wait }
+    // APPn (0xE0..=0xEF) and COM (0xFE) are the leading run. The
+    // injection goes AFTER all of them, so our XMP APP1 and IPTC
+    // APP13 land behind the encoder's Exif APP1 and ICC APP2 — Exif
+    // stays the first APP1, which is what strict readers look for.
+    let m1 = pending[1]
+    let leading = pending[0] == 0xFF && ((m1 >= 0xE0 && m1 <= 0xEF) || m1 == 0xFE)
+    if !leading { return .Inject }
+    let length = doctored.tiff_directory.u16_of(true, pending[2..4]).to_u64()
+    if length < 2 { return .Inject }
+    let total = 2 + length
+    if pending.len() < total { .Wait } else { .Emit { count: total } }
+}
+
+/// In a PNG: the signature and `IHDR` pass, and the chunks go after them.
+fn png_step(pending: [u8]) -> Step fails { doctored.refusal.Refused } {
+    // Signature (8) + chunk length (4) + type (4).
+    if pending.len() < 16 { return .Wait }
+    if !doctored.tiff_layers.same(pending[12..16], b"IHDR") {
+        fail doctored.refusal.Refused {
+            why: "MetadataInjector: the encoded stream does not start with a PNG IHDR",
+        }
+    }
+    let total = 8 + 8 + doctored.tiff_directory.u32_of(true, pending[8..12]).to_u64() + 4
+    if pending.len() < total { .Wait } else { .Last { count: total } }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/metadata_write.rs`. Each answers 1; a trap answers 0. `found` says whether there is a result.
+
+/// `out` is a copy of `blob`. `told` is 1 when the packet may be written, and 3 when it also states the resolution.
+@export("drb_exif_normalized")
+pub fn export_exif_normalized(
+    blob: [u8],
+    w: u32,
+    h: u32,
+    dpi: [f32],
+    srgb: bool,
+    mut out: [u8],
+    mut told: u32,
+) -> i32 {
+    told = match exif_normalized(blob, w, h, dpi, srgb, mut out) {
+        .None => 0,
+        .Some(states) => if states { 3 } else { 1 },
+    }
+    1
+}
+
+/// `out` is as long as `blob`, and `length` is how much of it is the run.
+@export("drb_iptc_filtered")
+pub fn export_iptc_filtered(blob: [u8], mut out: [u8], mut length: u64, mut found: bool) -> i32 {
+    let made = iptc_filtered(blob, mut out)
+    found = made.is_some()
+    length = made ?? 0
+    1
+}
+
+/// The same without the resources whose id is in one of the ranges `dropped`, each its first id and its last.
+@export("drb_filtered_run")
+pub fn export_filtered_run(
+    blob: [u8],
+    dropped: [[u16; 2]],
+    mut out: [u8],
+    mut length: u64,
+    mut found: bool,
+) -> i32 {
+    let made = filtered_run(blob, { id => !std.slice.any(dropped, { r => id >= r[0] && id <= r[1] }) }, mut out)
+    found = made.is_some()
+    length = made ?? 0
+    1
+}
+
+/// Each segment goes to `context` as the lists' bytes, one at a time.
+@export("drb_jpeg_app13_iptc")
+pub fn export_jpeg_app13_iptc(run: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        jpeg_app13_iptc(run, { segment =>
+            doctored.source.answered(doctored.refusal.bytes_handed(context, segment))?
+        })?
+        1
+    } catch {
+        doctored.job.Cancelled {} => 2,
+    }
+}
+
+/// The chunk as the lists' bytes, as the one after it.
+@export("drb_png_phys")
+pub fn export_png_phys(dpi: [f32], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, png_phys(dpi))
+}
+
+@export("drb_png_itxt_xmp")
+pub fn export_png_itxt_xmp(xmp: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, png_itxt_xmp(xmp))
+}
+
+/// `form`'s bits: 1 for a PNG's stream, else a JPEG's; 2 when the SOI has gone to the file. `step` is `Step`'s place: 0 to wait, 1 to emit `count`, 2 to inject, 3 for both.
+@export("drb_splice_step")
+pub fn export_splice_step(
+    pending: [u8],
+    form: u32,
+    mut step: u32,
+    mut count: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let next = if form & 1 != 0 { png_step(pending)? } else { jpeg_step(pending, form & 2 != 0)? }
+        count = 0
+        step = match next {
+            .Wait => 0,
+            .Emit { count: n } => {
+                count = n
+                1
+            }
+            .Inject => 2,
+            .Last { count: n } => {
+                count = n
+                3
+            }
+        }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// For the tests: the segment as the lists' bytes, and `found` is false for what does not fit.
 @export("drb_jpeg_segment")
 pub fn export_jpeg_segment(marker: u8, id: [u8], payload: [u8], mut found: bool, context: u64) -> i32
     needs { doctored.source.Source }

@@ -32,7 +32,7 @@
 //! directory is `tiff_directory::Directory::first`'s. The BigTIFF header and
 //! directory are read here (version 43, offset size 8, reserved 0, a u64
 //! directory offset; a u64 count of 20-byte entries, each a u16 tag and type,
-//! a u64 count and an 8-byte value field), the layout `tiff_view::Tiff::ifd`
+//! a u64 count and an 8-byte value field), the layout `Tiff.ifd` of `blood/tiff_view.blood`
 //! reads over a whole file in memory. The entry walk is `tiff_layers::scan`'s
 //! (12-byte heads, bodies padded to 4, fewer than 12 bytes left is the end).
 //!

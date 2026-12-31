@@ -21,7 +21,7 @@ versioned the colour evaluation so old documents keep their look, and surfaced P
   value, so it survives a TIFF open and a TIFF export; offsets inside it are the maker's own and are not
   rewritten.
 - **File Info.** Creator, copyright notice, description and keywords are authored per document
-  (`core/src/file_info.rs`, `file_info_legacy.rs`, `doc_file_info.rs`): written to the XMP packet's
+  (`core/src/file_info.rs`, `doc_file_info.rs`, `blood/file_info_legacy.blood`): written to the XMP packet's
   `dc:creator`/`dc:rights`/`dc:description`/`dc:subject` (one description element; another program's are
   replaced), mirrored into EXIF IFD0 Artist/Copyright/ImageDescription when the document has an EXIF
   packet, and the four IIM datasets plus the IPTC digest dropped so they cannot contradict. Read order per
@@ -66,7 +66,7 @@ versioned the colour evaluation so old documents keep their look, and surfaced P
 
 ## Open items (verified 2026-09-26)
 - `DONE` — BigTIFF opens at 8-bit, 16-bit and float with ICC, XMP, IPTC,
-  EXIF and ppi read as for classic TIFF (`core/src/tiff_view.rs`'s `Tiff::file`); it saves back as classic TIFF.
+  EXIF and ppi read as for classic TIFF (`blood/tiff_view.blood`'s `file`); it saves back as classic TIFF.
 - `DONE` — Multipage TIFF opens each page that matches page 1 as a hidden layer "Page n" at 8, 16 and 32
   bits (`core/src/tiff_pages.rs`, `core/src/doc_tiff_pages.rs`) and names every page it leaves out. The
   Grayscale, Lab Color and CMYK opens stack pages the same way (`stack_tiff_pages` takes the mode's

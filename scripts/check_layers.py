@@ -74,7 +74,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "fade.rs",
     "feature_register.rs",
     "file_info.rs",
-    "file_info_legacy.rs",
     "fill_align_box.rs",
     "flat_png.rs",
     "filter_kernels.rs",

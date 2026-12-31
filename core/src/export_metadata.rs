@@ -95,7 +95,7 @@ impl PacketRule {
 /// `dc:rights`. EXIF `Artist` / `Copyright` are deliberately not written by
 /// a stamp — an IFD has internal offsets and inserting a tag means
 /// rebuilding it, which only File Info's authored edit does
-/// (`file_info_legacy`).
+/// (`blood/file_info_legacy.blood`).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Stamp {
     pub author: Option<String>,

@@ -74,7 +74,7 @@ status doc's decisions.
 ## Verification
 
 Each kernel is held to the Rust it replaced, kept as `core/tests/common/<module>_oracle.rs`, in `suite_blood` (3e to 3k-2),
-`suite_blood_2` (3l on), `suite_style_adjust` and `suite_regional` (before): values bit for bit, refusals, checkpoints,
+`suite_blood_2` (3l to 4.3), `suite_blood_3` (4.4 on), `suite_style_adjust` and `suite_regional` (before): values bit for bit, refusals, checkpoints,
 reports and cancels, with the binary64 numbers an answer hides. Each batch passed `make gate` and its drives on the
 Release app; a drive that failed did so at a check the all-Rust app fails too. Never driven, their fixtures being absent, so
 covered by the parity tests and the Rust suite alone: the Develop Filter, Depth Blur, Lensfun, RAW local tone and RAW Presence,

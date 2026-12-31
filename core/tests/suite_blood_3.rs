@@ -1,0 +1,81 @@
+//! The Blood port's own tests from Phase 4.4 on, as `suite_blood_2` (near its size limit) holds those before: ported code
+//! against the Rust it replaced (`blood_*`), as one binary.
+#![allow(clippy::duplicate_mod)]
+
+#[allow(dead_code)]
+#[path = "common/capture_inputs.rs"]
+mod capture_inputs;
+#[allow(dead_code)]
+#[path = "common/file_info_legacy_oracle.rs"]
+mod file_info_legacy_oracle;
+#[allow(dead_code)]
+#[path = "common/file_info_oracle.rs"]
+mod file_info_oracle;
+#[allow(dead_code)]
+#[path = "common/file_info_replaced_oracle.rs"]
+mod file_info_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/file_info_write_oracle.rs"]
+mod file_info_write_oracle;
+#[allow(dead_code)]
+#[path = "common/md5_oracle.rs"]
+mod md5_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_oracle.rs"]
+mod metadata_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_tiff_oracle.rs"]
+mod metadata_tiff_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_write_oracle.rs"]
+mod metadata_write_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_extended_oracle.rs"]
+mod metadata_xmp_extended_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_oracle.rs"]
+mod metadata_xmp_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_replaced_oracle.rs"]
+mod metadata_xmp_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_split_oracle.rs"]
+mod metadata_xmp_split_oracle;
+#[allow(dead_code)]
+#[path = "common/random_bits.rs"]
+mod random_bits;
+#[allow(dead_code)]
+#[path = "common/tiff_encode_oracle.rs"]
+mod tiff_encode_oracle;
+#[allow(dead_code)]
+#[path = "common/tiff_float_oracle.rs"]
+mod tiff_float_oracle;
+#[allow(dead_code)]
+#[path = "common/tiff_inputs.rs"]
+mod tiff_inputs;
+#[allow(dead_code)]
+#[path = "common/tiff_view_oracle.rs"]
+mod tiff_view_oracle;
+#[allow(dead_code)]
+#[path = "common/tiff_view_replaced_oracle.rs"]
+mod tiff_view_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/writing_sink.rs"]
+mod writing_sink;
+#[allow(dead_code)]
+#[path = "common/xmp_inputs.rs"]
+mod xmp_inputs;
+#[allow(dead_code)]
+#[path = "common/xmp_rdf_oracle.rs"]
+mod xmp_rdf_oracle;
+
+#[path = "blood_file_info.rs"]
+mod blood_file_info;
+#[path = "blood_file_info_write.rs"]
+mod blood_file_info_write;
+#[path = "blood_metadata_write.rs"]
+mod blood_metadata_write;
+#[path = "blood_tiff_float.rs"]
+mod blood_tiff_float;
+#[path = "blood_tiff_write.rs"]
+mod blood_tiff_write;

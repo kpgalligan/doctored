@@ -4,7 +4,6 @@
 use crate::blood;
 use crate::blood_host::Lists;
 use crate::file_info::{self, FileInfo};
-use crate::file_info_legacy as legacy;
 use crate::path_geometry::{PathShape, SubpathOp};
 use crate::psd_comp_records as comps;
 use crate::psd_framing as framing;
@@ -185,7 +184,9 @@ pub fn iim_fields(run: &[u8]) -> Stated {
 }
 
 pub fn iim_dropped(run: &[u8]) -> Option<Vec<u8>> {
-    legacy::iim_dropped(run)
+    let mut found = false;
+    let left = Lists::bytes(|context| blood::info_iim_dropped(run, &mut found, context));
+    found.then_some(left)
 }
 
 pub fn exif_fields(blob: &[u8]) -> Stated {
@@ -193,7 +194,13 @@ pub fn exif_fields(blob: &[u8]) -> Stated {
 }
 
 pub fn exif_written(blob: &[u8], info: &FileInfo) -> Option<Vec<u8>> {
-    legacy::exif_written(blob, info)
+    let laid = info.edit().laid();
+    let mut found = false;
+    let packet = Lists::bytes(|context| {
+        let (text, ends, counts) = (&laid.text, &laid.ends, &laid.counts);
+        blood::info_exif_written(blob, text, ends, counts, &mut found, context)
+    });
+    found.then_some(packet)
 }
 
 // ----------------------------------------------------------- the tile pool --

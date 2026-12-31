@@ -17,13 +17,13 @@ pub const XMP_ID: [u8; 29] = b"http://ns.adobe.com/xap/1.0/\0"
 pub const XMP_EXT_ID: [u8; 35] = b"http://ns.adobe.com/xmp/extension/\0"
 
 /// The JPEG APP13 identifier that introduces the 8BIM image-resource run.
-const IPTC_ID: [u8; 14] = b"Photoshop 3.0\0"
+pub const IPTC_ID: [u8; 14] = b"Photoshop 3.0\0"
 
 /// The PNG `iTXt` keyword Adobe writes an XMP packet under.
-const PNG_XMP_KEYWORD: [u8; 17] = b"XML:com.adobe.xmp"
+pub const PNG_XMP_KEYWORD: [u8; 17] = b"XML:com.adobe.xmp"
 
 /// Inches per metre's reciprocal — the PNG `pHYs` unit is pixels per metre.
-const METRES_PER_INCH: f64 = 0.0254
+pub const METRES_PER_INCH: f64 = 0.0254
 
 /// The print resolution a document with no stated one takes: 72 ppi, the
 /// PostScript point, which is what every format assumes when it carries no
@@ -36,7 +36,7 @@ const MIN_PPI: f64 = 1.0
 const MAX_PPI: f64 = 30_000.0
 
 /// One axis of `Resolution::sane`.
-fn sane_ppi(v: f32) -> f32 {
+pub fn sane_ppi(v: f32) -> f32 {
     if !v.is_finite() || !(v > 0.0f32) { return DEFAULT_PPI }
     doctored.style_json.q4(v.to_f64().clamp(MIN_PPI, MAX_PPI)).to_f32()
 }

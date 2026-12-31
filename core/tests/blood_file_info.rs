@@ -221,7 +221,7 @@ fn dataset(random: &mut Random) -> Vec<u8> {
 }
 
 /// An 8BIM run of a few resources.
-fn run(random: &mut Random) -> Vec<u8> {
+pub fn run(random: &mut Random) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..random.below(4) {
         out.extend(b"8BIM");
@@ -348,7 +348,7 @@ fn some_fields(random: &mut Random, tags: &[u16]) -> Vec<Field> {
 }
 
 /// An EXIF packet: `pad` bytes, then the directories, IFD0 first or last, its text in its tail or not.
-fn packet(random: &mut Random, pad: usize) -> Vec<u8> {
+pub fn packet(random: &mut Random, pad: usize) -> Vec<u8> {
     let form = Form {
         little: random.below(2) == 0,
         big: false,

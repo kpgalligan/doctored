@@ -49,16 +49,23 @@
 //! finite-value policy is 11F's. Every refusal names its element: SampleFormat ≠ 3, bits ∉ {16,
 //! 32}, planar, > 4 samples, mixed widths, multipage, a bad `ExtraSamples`. The file open never
 //! meets the multipage refusal: it hands this seam one page at a time (`tiff_pages::with_page`).
+//!
+//! What a header must say, the plan, the halves and the sizes checked around the codec are Blood's (`blood/tiff_float.blood`). The
+//! `tiff` crate reads the header's tags and both reads and writes the samples, so what is asked of it is here, with the refusals of
+//! its own answers.
 
 use std::io::{Seek, Write};
 
+use half::slice::HalfFloatSliceExt;
 use tiff::decoder::{Decoder, DecodingResult};
 use tiff::encoder::{colortype, Compression, TiffEncoder};
 use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};
 
+use crate::blood;
+use crate::blood_host::{reading, refusable};
 use crate::metadata::{Metadata, Resolution};
 use crate::metadata_write::EncodeSidecar;
-use crate::precision_image::{pixel_count, reserved_vec};
+use crate::precision_image::{filled, pixel_count, reserved_vec};
 
 /// The two float widths this seam admits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,20 +119,22 @@ pub struct FloatTiff {
     pub non_finite: u64,
 }
 
-fn problem(category: &str, label: &str, error: impl std::fmt::Display) -> String {
-    format!("float TIFF {category} for {label}: {error}")
+/// A plan as Blood answers it (`Plan` in `blood/tiff_float.blood`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PlanRecord {
+    scratch_bytes: u64,
+    channels: u32,
+    bits: u32,
+    /// 0 for no alpha sample, 1 for an associated one, 2 for a straight one.
+    alpha: u32,
+    compression: u32,
+    predictor: u32,
+    unused: u32,
 }
 
-/// IFD0's PlanarConfiguration through the shared reader, `None` when the
-/// tag is absent or the structure is unreadable (the `tiff` decoder then
-/// reports whatever is actually wrong).
-fn planar_configuration(bytes: &[u8]) -> Option<u32> {
-    let tiff = crate::tiff_view::Tiff::file(bytes)?;
-    let (entries, _) = tiff.ifd(tiff.ifd0)?;
-    entries
-        .iter()
-        .find(|entry| entry.tag == 284)
-        .and_then(|entry| tiff.scalar(entry))
+fn problem(category: &str, label: &str, error: impl std::fmt::Display) -> String {
+    format!("float TIFF {category} for {label}: {error}")
 }
 
 /// Header-only inspection. Allocates no pixels.
@@ -138,15 +147,7 @@ pub fn inspect(bytes: &[u8], label: &str) -> Result<FloatTiffPlan, String> {
 type Planned<'a> = (FloatTiffPlan, Decoder<std::io::Cursor<&'a [u8]>>);
 
 fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
-    if !crate::metadata_tiff::is_tiff(bytes) {
-        return Err(problem("format", label, "input is not a TIFF"));
-    }
-    // PlanarConfiguration is read through the crate's OWN shared TIFF reader,
-    // before the `tiff` decoder is built: a planar file fails that
-    // construction with a size complaint that names nothing.
-    if planar_configuration(bytes) == Some(2) {
-        return Err(problem("format", label, "planar TIFF is unavailable"));
-    }
+    refusable(|refusal| blood::float_tiff_admitted(bytes, label.as_bytes(), refusal))?;
     let mut decoder =
         Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| problem("decode", label, e))?;
     let (width, height) = decoder
@@ -154,110 +155,81 @@ fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
         .map_err(|e| problem("decode", label, e))?;
     let count = pixel_count(width, height).map_err(|e| problem("capacity", label, e))? as u64;
 
-    let formats = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::SampleFormat)
-        .map_err(|e| problem("depth", label, e))?
-        .unwrap_or_default();
-    if formats.is_empty() || formats.iter().any(|&f| f != 3) {
-        return Err(problem(
-            "depth",
-            label,
-            "SampleFormat must be 3 (IEEE floating point) for every sample",
-        ));
-    }
-    let bits = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::BitsPerSample)
-        .map_err(|e| problem("depth", label, e))?
-        .unwrap_or_default();
-    if bits.is_empty() || bits.iter().any(|&b| b != bits[0]) {
-        return Err(problem(
-            "depth",
-            label,
-            "BitsPerSample must state one width for every sample",
-        ));
-    }
-    let sample_type = match bits[0] {
-        16 => FloatSampleType::F16,
-        32 => FloatSampleType::F32,
-        other => {
-            return Err(problem(
-                "depth",
-                label,
-                format!("{other}-bit float samples are unavailable; 16 and 32 are supported"),
-            ))
-        }
+    let (mut kept, mut failed) = (Vec::new(), None);
+    let mut read = |offset: u64, _: usize| match offset {
+        KEPT => Some(std::mem::take(&mut kept)),
+        _ => match numbers(&mut decoder, offset as u16, offset & ALL != 0) {
+            Ok(values) => {
+                kept = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+                Some((values.len() as u64).to_le_bytes().to_vec())
+            }
+            Err((category, e)) => {
+                failed = Some(problem(category, label, e));
+                None
+            }
+        },
     };
-    let samples = decoder
-        .find_tag_unsigned::<u16>(Tag::SamplesPerPixel)
-        .map_err(|e| problem("format", label, e))?
-        .unwrap_or(1);
-    if samples == 0 || samples > 4 {
-        return Err(problem(
-            "format",
-            label,
-            "SamplesPerPixel must be 1, 2, 3 or 4",
-        ));
-    }
-    if formats.len() != 1 && formats.len() != usize::from(samples) {
-        return Err(problem(
-            "depth",
-            label,
-            "SampleFormat must state one value per sample",
-        ));
-    }
-    if decoder.more_images() {
-        return Err(problem("format", label, "multipage TIFF is unavailable"));
-    }
-    let extras = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
-        .map_err(|e| problem("alpha", label, e))?
-        .unwrap_or_default();
-    let alpha = match extras.as_slice() {
-        [] => None,
-        [1] => Some(true),
-        [2] => Some(false),
-        _ => {
-            return Err(problem(
-                "alpha",
-                label,
-                "ExtraSamples must be absent or declare one associated (1) or unassociated (2) alpha sample",
-            ))
-        }
-    };
-    let compression = decoder
-        .find_tag_unsigned::<u16>(Tag::Compression)
-        .map_err(|e| problem("format", label, e))?
-        .unwrap_or(1);
-    let predictor = decoder
-        .find_tag_unsigned::<u16>(Tag::Predictor)
-        .map_err(|e| problem("format", label, e))?
-        .unwrap_or(1);
+    let mut made = PlanRecord::default();
+    refusable(|refusal| {
+        reading(&mut read, |context| {
+            let out = std::slice::from_mut(&mut made);
+            blood::float_tiff_plan(count, label.as_bytes(), out, context, refusal)
+        })
+    })
+    // The kernel stopped where the decoder could not read a tag.
+    .map_err(|why| failed.unwrap_or(why))?;
     let plan = FloatTiffPlan {
         width,
         height,
-        channels: samples as u8,
-        sample_type,
-        alpha,
-        compression,
-        predictor,
-        // The decoder's own buffer at the stored width plus the f32 plane
-        // this returns.
-        scratch_bytes: count * u64::from(samples) * (u64::from(sample_type.bits()) / 8 + 4)
-            + 1024 * 1024,
+        channels: made.channels as u8,
+        sample_type: if made.bits == 16 {
+            FloatSampleType::F16
+        } else {
+            FloatSampleType::F32
+        },
+        alpha: (made.alpha != 0).then_some(made.alpha == 1),
+        compression: made.compression as u16,
+        predictor: made.predictor as u16,
+        scratch_bytes: made.scratch_bytes,
     };
     Ok((plan, decoder))
+}
+
+/// The questions of `asked` in `blood/tiff_float.blood` that are no tag's: every value of the tag, and the values last counted.
+const ALL: u64 = 1 << 16;
+const KEPT: u64 = 1 << 17;
+
+/// What the decoder reads of `tag`, `all` its values or its one value, and nothing for one that is absent; for tag 0, one number
+/// when another image follows. A failure comes with the sentence's category.
+fn numbers(
+    decoder: &mut Decoder<std::io::Cursor<&[u8]>>,
+    tag: u16,
+    all: bool,
+) -> Result<Vec<u16>, (&'static str, tiff::TiffError)> {
+    let tag = match tag {
+        0 => return Ok(vec![1; usize::from(decoder.more_images())]),
+        tag => Tag::from_u16_exhaustive(tag),
+    };
+    let category = match tag {
+        Tag::SampleFormat | Tag::BitsPerSample => "depth",
+        Tag::ExtraSamples => "alpha",
+        _ => "format",
+    };
+    let read = if all {
+        decoder.find_tag_unsigned_vec(tag)
+    } else {
+        let one = decoder.find_tag_unsigned(tag);
+        one.map(|v| v.map(|v| vec![v]))
+    };
+    read.map(Option::unwrap_or_default)
+        .map_err(|e| (category, e))
 }
 
 /// Decodes a float TIFF whose plan costs at most `limit` scratch bytes.
 pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<FloatTiff, String> {
     let (plan, mut decoder) = plan_of(bytes, label)?;
-    if plan.scratch_bytes > limit {
-        return Err(problem(
-            "capacity",
-            label,
-            "decoding this float TIFF needs more working memory than the caller allowed",
-        ));
-    }
+    let name = label.as_bytes();
+    refusable(|refusal| blood::float_tiff_fits(plan.scratch_bytes, limit, name, refusal))?;
     let mut limits = tiff::decoder::Limits::default();
     limits.decoding_buffer_size = plan.scratch_bytes as usize;
     limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
@@ -270,10 +242,8 @@ pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<FloatTiff, String
         // Widening a half to a float is exact, so this is the ONE
         // representation change the seam makes and it loses nothing.
         DecodingResult::F16(values) => {
-            let mut out = reserved_vec(values.len())?;
-            for value in &values {
-                out.push(value.to_f32());
-            }
+            let mut out = filled(values.len(), 0.0)?;
+            blood::halves_widened(values.reinterpret_cast(), &mut out);
             out
         }
         _ => {
@@ -284,15 +254,10 @@ pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<FloatTiff, String
             ))
         }
     };
-    let expected = u64::from(plan.width) * u64::from(plan.height) * u64::from(plan.channels);
-    if samples.len() as u64 != expected {
-        return Err(problem(
-            "decode",
-            label,
-            "sample count differs from the declared dimensions",
-        ));
-    }
-    let non_finite = samples.iter().filter(|v| !v.is_finite()).count() as u64;
+    let size = [plan.width, plan.height, plan.channels.into()];
+    refusable(|refusal| blood::float_tiff_decoded(&size, samples.len(), name, refusal))?;
+    let mut non_finite = 0;
+    blood::non_finite(&samples, &mut non_finite);
 
     let mut ifd = decoder.image_ifd();
     let icc = if let Some(entry) = ifd.find_entry(Tag::IccProfile) {
@@ -412,17 +377,13 @@ pub(crate) fn encode<W: Write + Seek>(
     samples: FloatSampleType,
     side: &EncodeSidecar<'_>,
 ) -> Result<(), String> {
-    let expected = u64::from(image.width) * u64::from(image.height) * u64::from(image.channels);
-    if image.width == 0 || image.height == 0 || image.samples.len() as u64 != expected {
-        return Err("float TIFF encode: sample count differs from the declared dimensions".into());
-    }
+    let size = [image.width, image.height, image.channels.into()];
+    refusable(|refusal| blood::float_tiff_encodes(&size, image.samples.len(), refusal))?;
     let halves = match samples {
         FloatSampleType::F32 => None,
         FloatSampleType::F16 => {
-            let mut words: Vec<u16> = reserved_vec(image.samples.len())?;
-            for value in &image.samples {
-                words.push(half::f16::from_f32(*value).to_bits());
-            }
+            let mut words = filled(image.samples.len(), 0)?;
+            blood::halves_of(&image.samples, &mut words);
             Some(words)
         }
     };

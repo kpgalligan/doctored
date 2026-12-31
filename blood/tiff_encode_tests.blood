@@ -1,0 +1,18 @@
+namespace doctored.tiff_encode
+
+test "a strip holds at least a row and at most the image" {
+    assert spot_layout(400, 10, 10, 3, 1, 2, [100], 8)?.rows == 1
+    assert spot_layout(400, 10, 10, 3, 1, 2, [100], 100)?.rows == 2
+    assert spot_layout(400, 10, 10, 3, 1, 2, [100], 8_388_608)?.rows == 10
+}
+
+test "the fourth sample is alpha only when the spots declare it" {
+    assert spot_layout(400, 10, 10, 3, 1, 2, [100], 8)?.count == 5
+    assert spot_layout(400, 10, 10, 3, 1, 1, [100], 8)?.count == 4
+    assert spot_layout(400, 10, 10, 4, 1, 1, [100], 8)?.count == 5
+}
+
+test "a ppi is ten-thousandths, and one that is no number is 72" {
+    assert numerator(300.0f32) == 3_000_000
+    assert numerator(0.0f32) == 720_000
+}

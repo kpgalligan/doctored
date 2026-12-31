@@ -64,12 +64,6 @@ use crate::drdc::MAX_DRDC_BLOB_LEN;
 /// PNG container); every reader and writer in the core routes through it.
 pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The JPEG APP13 identifier that introduces the 8BIM image-resource run.
-pub(crate) const IPTC_ID: &[u8] = b"Photoshop 3.0\0";
-
-/// The PNG `iTXt` keyword Adobe writes an XMP packet under.
-pub(crate) const PNG_XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
-
 /// The print resolution a document with no stated one takes: 72 ppi, the
 /// PostScript point, which is what every format assumes when it carries no
 /// resolution at all.

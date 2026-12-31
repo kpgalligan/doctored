@@ -289,10 +289,10 @@ Detail belongs in the source file's own header comment.
 - `adjustment_preset_file.rs` / `ffi_adjustment_preset.rs` — Photoshop adjustment PRESET files (`dr_adjustment_preset_file_decode`): `.alv`/`.ahu`/`.eap`/`.blw`/`.cha`/`.acv` to params.
 - `doc_color_policy.rs` / `precision_color_policy.rs` — Phase 11C conversion POLICY, both depths: `ConversionOptions`, the preflight and its `ConversionReport`, and the two explicit Assign workflows.
 - `ffi_output_color.rs` — output colour exports: `dr_icc_describe`, the conversion preflight and Convert with options, the Assign workflows, soft proof and gamut mask at both depths.
-- `metadata.rs` / `metadata_write.rs` / `metadata_xmp.rs` / `tiff_view.rs` — the ONE JPEG/PNG container walk (EXIF/XMP/IPTC/ppi in), its write half, and the shared TIFF-stream reader.
+- `metadata.rs` / `metadata_write.rs` / `metadata_xmp.rs` / `tiff_view.rs` — the ONE JPEG/PNG container walk (EXIF/XMP/IPTC/ppi in), its write half, the TIFF-stream reader; all over `blood/`.
 - `metadata_xmp_split.rs` / `md5.rs` — JPEG ExtendedXMP: the split on export and the GUID's MD5; `blood/` has them, the `rdf:RDF` scanner and the merge on open.
 - `metadata_tiff.rs` / `tiff_encode.rs` — bounded TIFF (classic or BigTIFF) capture-IFD relocation, ICC/PPI/XMP/IPTC extraction and typed TIFF encoding (1-bit bilevel too).
-- `file_info.rs` / `file_info_legacy.rs` / `doc_file_info.rs` / `ffi_file_info.rs` — File Info: creator, copyright, description, keywords in XMP, IIM, EXIF IFD0; packets read in `blood/`.
+- `file_info.rs` / `doc_file_info.rs` / `ffi_file_info.rs` — File Info: creator, copyright, description, keywords in XMP, IIM, EXIF IFD0; packets read and written in `blood/`.
 - `doc_metadata_import.rs` / `ffi_metadata_import.rs` — attach packets a platform metadata reader serialized, through the shared container scanner; pixels, ICC and PPI untouched.
 - `ffi_metadata_report.rs` — read-only metadata import diagnostics from the opener's bounded TIFF walk; `dr_platform_conversion_sentence`, `dr_set_working_cmyk_profile`.
 - `doc_color.rs` — assign vs convert, the working-space adoption, the resolution, the metadata packets, the per-format capability table, and the document-level image save.

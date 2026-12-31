@@ -1,5 +1,5 @@
 // File Info's four fields as a document's packets state them, and the XMP packet's edit, ported from `core/src/file_info.rs`,
-// whose module doc has where each field lives and what an edit does. The value's JSON and its limits are there.
+// whose module doc has where each field lives, what an edit does and the limits. The value's JSON is there.
 namespace doctored.file_info
 
 /// The Dublin Core namespace URI (`metadata_xmp`'s declaration holds it too).
@@ -63,6 +63,190 @@ fn tidy(text: str, line_feeds: bool) -> str {
 /// `c`, or a space for a control character that is not a line feed to keep.
 fn shown(c: u32, line_feeds: bool) -> u32 {
     if doctored.icc.is_control(c) && !(line_feeds && c == 0x0A) { 0x20 } else { c }
+}
+
+// ---------------------------------------------------------------- write --
+
+/// The longest creator or keyword entry, in characters.
+const MAX_ENTRY_CHARS: u64 = 256
+/// The most creators, and the most keywords.
+const MAX_ENTRIES: u64 = 256
+/// The longest copyright notice, in characters.
+const MAX_COPYRIGHT_CHARS: u64 = 2000
+/// The longest description, in characters.
+const MAX_DESCRIPTION_CHARS: u64 = 8000
+
+/// The authored fields. An empty list or string means the field is absent.
+pub struct Info {
+    pub creator: Vec<str>
+    pub copyright: str
+    pub description: str
+    pub keywords: Vec<str>
+}
+
+/// The fields as they cross (`file_info::Laid` of the core): an edit that replaces all four.
+pub fn info_of(text: [u8], ends: [u64], counts: [u64]) -> Info {
+    let from: u64 = 0
+    let texts: Vec<str> = Vec.with_capacity(ends.len())
+    for end in ends {
+        texts.push(std.text.from_utf8_lossy(text[from..end]))
+        from = end
+    }
+    let notice = counts[0]
+    Info {
+        creator: texts[0..notice].to_vec(),
+        copyright: texts[notice].clone(),
+        description: texts[notice + 1].clone(),
+        keywords: texts[notice + 2..notice + 2 + counts[3]].to_vec(),
+    }
+}
+
+fn Info.is_empty(info: Info) -> bool {
+    info.creator.is_empty() && info.copyright.is_empty() && info.description.is_empty() && info.keywords.is_empty()
+}
+
+/// The value as it is stored: every entry and both strings trimmed,
+/// blank entries dropped, then the limits. Refuses a control character
+/// (a line feed is allowed in the description), an entry past
+/// `MAX_ENTRY_CHARS`, a list past `MAX_ENTRIES`, a copyright notice
+/// past `MAX_COPYRIGHT_CHARS` or a description past
+/// `MAX_DESCRIPTION_CHARS`.
+fn checked(info: Info) -> Info fails { doctored.refusal.Refused } {
+    Info {
+        creator: checked_list("creator", info.creator)?,
+        copyright: checked_text("copyright", info.copyright, MAX_COPYRIGHT_CHARS, false)?,
+        description: checked_text("description", info.description, MAX_DESCRIPTION_CHARS, true)?,
+        keywords: checked_list("keywords", info.keywords)?,
+    }
+}
+
+fn checked_list(name: str, stored: [str]) -> Vec<str> fails { doctored.refusal.Refused } {
+    let entries: Vec<str> = []
+    for entry in stored {
+        let text = doctored.refusal.trimmed(entry)
+        if !text.is_empty() { entries.push(text) }
+    }
+    if entries.len() > MAX_ENTRIES {
+        fail doctored.refusal.Refused { why: "file info $name must hold at most $MAX_ENTRIES entries" }
+    }
+    for entry in entries {
+        if characters(entry) > MAX_ENTRY_CHARS {
+            fail doctored.refusal.Refused { why: "file info $name entries must be at most $MAX_ENTRY_CHARS characters" }
+        }
+        if holds_control(entry, false) {
+            fail doctored.refusal.Refused { why: "file info $name must not contain control characters" }
+        }
+    }
+    entries
+}
+
+fn checked_text(name: str, stored: str, most: u64, line_feed: bool) -> str fails { doctored.refusal.Refused } {
+    let text = doctored.refusal.trimmed(stored)
+    if characters(text) > most {
+        fail doctored.refusal.Refused { why: "file info $name must be at most $most characters" }
+    }
+    if holds_control(text, line_feed) {
+        let but = if line_feed { " other than a line feed" } else { "" }
+        fail doctored.refusal.Refused { why: "file info $name must not contain control characters$but" }
+    }
+    text
+}
+
+fn characters(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
+/// Whether `text` holds a control character that is not a line feed to keep.
+fn holds_control(text: str, line_feed: bool) -> bool {
+    for c in text.chars() { if doctored.icc.is_control(c) && !(line_feed && c == 0x0A) { return true } }
+    false
+}
+
+/// What becomes of a packet in an edit.
+@derive(Copy)
+enum Fate {
+    /// It stays as it was, or still absent.
+    Kept
+    /// Nothing is left of it.
+    Gone
+    /// It was handed over.
+    Made
+}
+
+/// The fates of the XMP packet, the 8BIM run and the EXIF packet.
+@derive(Copy)
+struct Written {
+    xmp: Fate
+    iptc: Fate
+    exif: Fate
+}
+
+/// The packets with `value` written into them (see the module doc and
+/// `file_info_legacy`). Refuses a value past the limits, an XMP packet
+/// with no `</rdf:RDF>` this crate can find, or a result past the packet
+/// cap. The EXIF and IPTC packets are only ever edited when present; an XMP
+/// packet is created when the document has none and a field is not empty. A packet that changed goes to `take` with its place,
+/// 0 to 2, as it is made, so no two are held here; after a refusal those are nothing.
+fn write(
+    xmp: Option<[u8]>,
+    iptc: Option<[u8]>,
+    exif: Option<[u8]>,
+    value: Info,
+    take: (u64, [u8]) -> (),
+) -> Written fails { doctored.refusal.Refused } {
+    let info = checked(value)?
+    let laid = Laid.of(info)
+    // It replaces all four.
+    let edit = edit_of(laid.text[0..], laid.ends[0..], laid.counts[0..], 15)
+    let out = Written { xmp: .Kept, iptc: .Kept, exif: .Kept }
+    if xmp is .Some(packet) {
+        out.xmp = store(packet, xmp_replaced(packet, edit)?, { made => take(0, made) })?
+    } else if !info.is_empty() {
+        out.xmp = store([], doctored.metadata_xmp.minimal(edit), { made => take(0, made) })?
+    }
+    if iptc is .Some(run) {
+        if doctored.file_info_legacy.iim_dropped(run) is .Some(next) {
+            // Nothing is left of the run, so there is no packet to keep.
+            out.iptc = if next.is_empty() { .Gone } else { store(run, next, { made => take(1, made) })? }
+        }
+    }
+    if exif is .Some(blob) {
+        if doctored.file_info_legacy.exif_written(blob, info) is .Some(next) {
+            out.exif = store(blob, next, { made => take(2, made) })?
+        }
+    }
+    out
+}
+
+/// Hands over a rewritten packet for its slot, which keeps the stored allocation when
+/// the bytes did not change; refuses one past the packet cap, as `doc_color::check_metadata_packet` does.
+fn store(old: [u8], bytes: [u8], take: [u8] -> ()) -> Fate fails { doctored.refusal.Refused } {
+    if doctored.tiff_layers.same(old, bytes) { return .Kept }
+    if bytes.len() > doctored.metadata.MAX_BLOB {
+        fail doctored.refusal.Refused {
+            why: "file info cannot be written: metadata packet exceeds the 16 MiB limit",
+        }
+    }
+    take(bytes)
+    .Made
+}
+
+/// The fields as an edit takes them.
+struct Laid {
+    text: Vec<u8>
+    ends: Vec<u64>
+    counts: Vec<u64>
+}
+
+fn Laid.of(info: Info) -> Laid {
+    let laid = Laid { text: [], ends: [], counts: [info.creator.len(), 1, 1, info.keywords.len()] }
+    for name in info.creator { lay(name, mut laid.text, mut laid.ends) }
+    lay(info.copyright, mut laid.text, mut laid.ends)
+    lay(info.description, mut laid.text, mut laid.ends)
+    for word in info.keywords { lay(word, mut laid.text, mut laid.ends) }
+    laid
 }
 
 // ------------------------------------------------------------------ XMP --
@@ -485,7 +669,64 @@ pub fn export_read(xmp: [u8], iptc: [u8], exif: [u8], context: u64) -> i32 needs
     handed(context, read(xmp, iptc, exif))
 }
 
-/// The packet with an edit made, as the lists' bytes, or a refusal.
+/// The value as it is stored, as `handed` lays it out, or a refusal. `text`, `ends` and `counts` are `info_of`'s.
+@export("drb_info_checked")
+pub fn export_checked(text: [u8], ends: [u64], counts: [u64], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let info = checked(info_of(text, ends, counts))?
+        handed(context, Found {
+            creator: .Some(info.creator),
+            copyright: .Some(info.copyright),
+            description: .Some(info.description),
+            keywords: .Some(info.keywords),
+        })
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `held` has a bit for each packet the document has: 1 for the XMP, 2 for the 8BIM run, 4 for the EXIF. A packet that changed goes
+/// to its own of the three `contexts` as bytes, and has the same bit in `made`; one that is to go has that bit times 8.
+@export("drb_info_write")
+pub fn export_write(
+    xmp: [u8],
+    iptc: [u8],
+    exif: [u8],
+    held: u32,
+    text: [u8],
+    ends: [u64],
+    counts: [u64],
+    contexts: [u64],
+    mut made: u32,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let written = write(
+            if held & 1 != 0 { .Some(xmp) } else { .None },
+            if held & 2 != 0 { .Some(iptc) } else { .None },
+            if held & 4 != 0 { .Some(exif) } else { .None },
+            info_of(text, ends, counts),
+            // The host keeps a copy and cannot fail but by a panic, which it keeps too.
+            { i, packet => let _ = doctored.refusal.bytes_handed(contexts[i], packet) },
+        )?
+        made = written.xmp.bits() | written.iptc.bits() << 1 | written.exif.bits() << 2
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+fn Fate.bits(fate: Fate) -> u32 {
+    match fate {
+        .Kept => 0,
+        .Made => 1,
+        .Gone => 8,
+    }
+}
+
+/// For the tests: the packet with an edit made, as the lists' bytes, or a refusal.
 @export("drb_xmp_replaced")
 pub fn export_replaced(
     packet: [u8],

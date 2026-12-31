@@ -2,13 +2,13 @@
 //! plain types.
 
 use crate::blood;
-use crate::blood_host::Lists;
+use crate::blood_host::{refusable, Lists};
 use crate::export_metadata::Stamp;
-use crate::file_info::{self, DcEdit};
+use crate::file_info::DcEdit;
 use crate::lens_db::LensIdentity;
 use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_tiff as tiff;
-use crate::{metadata_write, metadata_xmp, metadata_xmp_split, tiff_view};
+use crate::{metadata_xmp, metadata_xmp_split, tiff_view};
 
 pub fn inflate_zlib_bounded(encoded: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     crate::psd_zip::inflate_zlib_bounded(encoded, limit)
@@ -55,7 +55,19 @@ fn edit(edit: Edit<'_>) -> DcEdit<'_> {
 }
 
 pub fn xmp_replaced(packet: &[u8], with: Edit<'_>) -> Result<Vec<u8>, String> {
-    file_info::xmp_replaced(packet, &edit(with))
+    let edit = edit(with).laid();
+    let mut out = Vec::new();
+    refusable(|refusal| {
+        let mut answer = 0;
+        out = Lists::bytes(|context| {
+            let (text, ends) = (&edit.text, &edit.ends);
+            let (counts, replaced) = (&edit.counts, edit.replaced);
+            answer = blood::xmp_replaced(packet, text, ends, counts, replaced, context, refusal);
+            answer
+        });
+        answer
+    })?;
+    Ok(out)
 }
 
 pub fn xmp_minimal_holding(with: Edit<'_>) -> Vec<u8> {
@@ -67,7 +79,10 @@ pub fn jpeg_xmp_segments(packet: &[u8]) -> Option<Vec<Vec<u8>>> {
 }
 
 pub fn jpeg_segment(marker: u8, id: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
-    metadata_write::jpeg_segment(marker, id, payload)
+    let mut found = false;
+    let segment =
+        Lists::bytes(|context| blood::jpeg_segment(marker, id, payload, &mut found, context));
+    found.then_some(segment)
 }
 
 pub fn crc32(bytes: &[u8]) -> u32 {
