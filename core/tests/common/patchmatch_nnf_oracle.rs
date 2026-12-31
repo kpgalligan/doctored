@@ -1,51 +1,22 @@
-//! The nearest-neighbour field itself: the sparse target list, the
-//! propagation-and-random-search sweep, the patch distance, and the
-//! similarity-weighted vote that turns a field into pixels.
-//!
-//! Byte SSD remains exactly integral in its f64 container (at most 9.6e6).
-//! Native f32 RGB uses f64 SSD and a one-native-code-squared variance floor:
-//! sub-byte texture remains relevant to matching instead of being treated as
-//! flat. This deliberately does not impose an inherited 257-code noise floor.
-//!
-//! The algorithm, its parameters and the reasons for them are documented once,
-//! in `patchmatch`'s module doc; this module is the half of it that moves per
-//! target rather than per level, split out because the two halves are the
-//! natural banner sections of one 900-line file. [`Nnf`] is what a caller
-//! holds: build it over a level's [`Plane`], [`Nnf::search`] it, and
-//! [`Nnf::vote`] the result into the pixels it decides.
+//! The Rust kernel `blood/patchmatch_nnf.blood` replaced, kept as its oracle: the core's own code as it stood, with a
+//! log of what each sweep left.
 
-use crate::inpaint_sample::Sample;
-use crate::job_control::JobContext;
-use crate::patchmatch::{Plane, Sources, PATCH, PATCH_AREA};
-use crate::rng::SplitMix64;
+use crate::inpaint_sample_oracle::Sample;
+use crate::job_oracle::JobContext;
+use crate::patchmatch_oracle::{Plane, Sources, PATCH, PATCH_AREA};
+use crate::rng_oracle::SplitMix64;
 
-/// PatchMatch iterations the first time a level is searched, and after
-/// [`Nnf::cool`].
 const FIRST_ITERATIONS: u32 = 5;
-/// PatchMatch iterations for every later search at the same level, where the
-/// field is already warm.
 const WARM_ITERATIONS: u32 = 2;
-/// The random search's radius ratio: `w, w/2, w/4, …, 1`.
 const SEARCH_ALPHA: f32 = 0.5;
 
-/// Target patch origins, sorted by `(y, x)`.
-///
-/// A target is any patch position whose window overlaps the hole. Its origin
-/// may be as far as `PATCH − 1` above and left of the window, because a hole
-/// against the canvas edge must still be covered: only the overlapping part
-/// of such a patch is compared and its distance is scaled by
-/// `P² / overlap`, while a SOURCE patch is always a complete window.
-struct Targets {
-    origins: Vec<(i32, i32)>,
-    /// `[start, end)` in `origins` for extended row `y + PATCH − 1`.
+pub struct Targets {
+    pub origins: Vec<(i32, i32)>,
     rows: Vec<(u32, u32)>,
     h_ext: usize,
 }
 
 impl Targets {
-    /// Every patch origin whose window meets `hole`, found with two separable
-    /// running counts (one horizontal, one vertical) rather than a `P × P`
-    /// test per position.
     fn new(hole: &[bool], w: usize, h: usize, control: JobContext<'_>) -> Result<Targets, String> {
         control.check()?;
         let (w_ext, h_ext) = (w + PATCH - 1, h + PATCH - 1);
@@ -102,7 +73,6 @@ impl Targets {
         self.origins.len()
     }
 
-    /// The id of the target at `(x, y)`, if there is one.
     fn find(&self, x: i32, y: i32) -> Option<usize> {
         let ey = y + PATCH as i32 - 1;
         if ey < 0 || ey as usize >= self.h_ext {
@@ -117,38 +87,30 @@ impl Targets {
     }
 }
 
-/// The nearest-neighbour field of one pyramid level: one offset and its
-/// distance per target patch, stored SPARSELY by target id.
-///
-/// Sparse and not a window-sized plane on purpose: a three-pixel scratch
-/// running corner to corner has a bounding box of the whole photograph and a
-/// few thousand targets, and this is what keeps the field's memory
-/// proportional to the work rather than to the box.
-pub(crate) struct Nnf<S = u8, const C: usize = 3> {
+/// Every target's offset and distance.
+pub type Field = (Vec<(i32, i32)>, Vec<f64>);
+
+pub struct Nnf<S = u8, const C: usize = 3> {
     sample: std::marker::PhantomData<[S; C]>,
     w: usize,
     h: usize,
     sources: Sources,
-    targets: Targets,
-    /// Offset from the target's origin to its matched source origin.
-    off: Vec<(i32, i32)>,
-    /// The offset's patch distance, scaled to a full patch.
-    dist: Vec<f64>,
+    pub targets: Targets,
+    pub off: Vec<(i32, i32)>,
+    pub dist: Vec<f64>,
     seed: u64,
     level: u32,
     searches: u32,
-    /// Whether the next search runs [`FIRST_ITERATIONS`] sweeps: the field is
-    /// new to the colours it is about to be searched in.
     cold: bool,
+    /// Whether `search` logs the field after its refresh and after each sweep.
+    pub logging: bool,
+    pub log: Vec<Field>,
+    /// Where each sweep left the targets' streams, folded.
+    pub left: Vec<u64>,
 }
 
 impl<S: Sample, const C: usize> Nnf<S, C> {
-    /// A field over `plane`'s hole, initialized either by upscaling `coarse`
-    /// (`f_fine(2a) = 2·f_coarse(a)`, validated, random where it does not
-    /// survive the finer scale) or, with no coarser level, entirely at
-    /// random. `None` when the hole has no target patches or the level has no
-    /// admissible source at all.
-    pub(crate) fn new(
+    pub fn new(
         plane: &Plane<S, C>,
         sources: Sources,
         seed: u64,
@@ -195,6 +157,9 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
             level,
             searches: 0,
             cold: true,
+            logging: false,
+            log: Vec::new(),
+            left: Vec::new(),
         };
         let dist = (0..nnf.targets.len())
             .map(|id| {
@@ -208,30 +173,17 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
         Ok(Some(nnf))
     }
 
-    /// This field's offset for the coarse target covering fine `(x, y)`,
-    /// doubled — `None` when there is no such coarse target.
     fn upscaled(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         let id = self.targets.find(x.div_euclid(2), y.div_euclid(2))?;
         let (dx, dy) = self.off[id];
         Some((dx * 2, dy * 2))
     }
 
-    /// Makes the next [`Nnf::search`] run as many sweeps as a first one does,
-    /// for a field that is about to be searched in other colours. The sweep
-    /// count goes on, so no draw's address is used twice.
-    pub(crate) fn cool(&mut self) {
+    pub fn cool(&mut self) {
         self.cold = true;
     }
 
-    /// One E-step: refresh the distances against the image the last vote
-    /// left, then propagate and random-search. Five iterations the first
-    /// time this level is searched and after [`Nnf::cool`], two on every
-    /// other call.
-    pub(crate) fn search(
-        &mut self,
-        plane: &Plane<S, C>,
-        control: JobContext<'_>,
-    ) -> Result<(), String> {
+    pub fn search(&mut self, plane: &Plane<S, C>, control: JobContext<'_>) -> Result<(), String> {
         control.check()?;
         // Owned for the refresh so the measurement can borrow the field it is
         // about to overwrite.
@@ -243,6 +195,7 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
             *d = self.measure(plane, id, self.off[id]);
         }
         self.dist = dist;
+        self.note();
         let iterations = if std::mem::take(&mut self.cold) {
             FIRST_ITERATIONS
         } else {
@@ -261,30 +214,29 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
         let sweep = u64::from(self.searches) * u64::from(FIRST_ITERATIONS);
         self.searches += 1;
         for it in 0..iterations {
-            self.iterate(plane, it, sweep + u64::from(it) + 1, control)?;
+            let left = self.iterate(plane, it, sweep + u64::from(it) + 1, control)?;
+            self.left.push(left);
+            self.note();
         }
         Ok(())
     }
 
-    /// One PatchMatch sweep. Even iterations run in raster order and take
-    /// candidates from the left and upper neighbours, odd ones run in reverse
-    /// and take them from the right and lower — alternating, or information
-    /// only ever flows down and right. Because the field stores OFFSETS, a
-    /// neighbour's candidate is used verbatim: if the patch to my left
-    /// matched somewhere good, the same offset here lands one pixel to the
-    /// right of it, which is where a coherent region continues.
-    /// `it` is the sweep's index WITHIN this search, which sets the scan
-    /// direction; `draw` is its index within the level, which addresses the
-    /// random search's stream (see [`Nnf::search`]).
+    pub fn note(&mut self) {
+        if self.logging {
+            self.log.push((self.off.clone(), self.dist.clone()));
+        }
+    }
+
     fn iterate(
         &mut self,
         plane: &Plane<S, C>,
         it: u32,
         draw: u64,
         control: JobContext<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let n = self.targets.len();
         let forward = it.is_multiple_of(2);
+        let mut left = 0u64;
         for k in 0..n {
             if k & 63 == 0 {
                 control.check()?;
@@ -311,14 +263,11 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
                 self.consider(plane, id, (ox.floor() as i32 - tx, oy.floor() as i32 - ty));
                 radius *= SEARCH_ALPHA;
             }
+            left = left.wrapping_mul(31).wrapping_add(rng.next_u64());
         }
-        Ok(())
+        Ok(left)
     }
 
-    /// Takes `off` for target `id` when it is admissible and strictly closer,
-    /// or equally close with the lower `(dy, dx)` — a fixed tie-break, so the
-    /// result cannot depend on the order candidates arrived in. An
-    /// inadmissible candidate is skipped, never clamped (see the module doc).
     fn consider(&mut self, plane: &Plane<S, C>, id: usize, off: (i32, i32)) {
         if off == self.off[id] {
             return;
@@ -349,11 +298,7 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
         distance(plane, (tx, ty), (sx as usize, sy as usize), f64::INFINITY)
     }
 
-    /// One M-step: the similarity-weighted mean of what every covering patch
-    /// says about each pixel of `write` (a raster-ordered index list), into
-    /// `out` — one RGB triple per entry, so the caller decides when the
-    /// estimate replaces the image it was computed from.
-    pub(crate) fn vote(
+    pub fn vote(
         &self,
         plane: &Plane<S, C>,
         write: &[u32],
@@ -374,10 +319,6 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
         Ok(())
     }
 
-    /// One row of the vote. The `PATCH` contributing target rows are walked
-    /// with a cursor pair each: origins are sorted by `x` within a row and
-    /// the write list increases in `x`, so both ends only ever move forward
-    /// and each pixel costs its own contributors and nothing more.
     fn vote_row(
         &self,
         plane: &Plane<S, C>,
@@ -454,12 +395,6 @@ impl<S: Sample, const C: usize> Nnf<S, C> {
     }
 }
 
-/// SSD over RGB between the target patch at `t` (which may hang off the
-/// window; only the overlap is compared and the sum is scaled by
-/// `P² / overlap` so distances stay comparable) and the complete source patch
-/// at `s`, returning `f64::INFINITY` as soon as the running sum can no longer beat
-/// `limit`. That early termination is the single biggest constant-factor win
-/// in the whole search.
 fn distance<S: Sample, const C: usize>(
     plane: &Plane<S, C>,
     t: (i32, i32),

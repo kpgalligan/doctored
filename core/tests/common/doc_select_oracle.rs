@@ -109,3 +109,22 @@ fn edt_1d(f: &[f32], d: &mut [f32], v: &mut [usize], z: &mut [f64]) {
         *dq = (q as f32 - p as f32).powi(2) + f[p];
     }
 }
+
+pub fn coverage_byte(x: f32) -> u8 {
+    ((x + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+pub fn offset_contour(
+    mask: &mut [u8],
+    w: usize,
+    h: usize,
+    offset: f32,
+    control: JobContext<'_>,
+) -> Result<(), String> {
+    let sdf = signed_distance_from_membership(w, h, |i| mask[i] >= 128, control)?;
+    for (i, (v, s)) in mask.iter_mut().zip(sdf).enumerate() {
+        control.every(i)?;
+        *v = coverage_byte(s + offset);
+    }
+    Ok(())
+}

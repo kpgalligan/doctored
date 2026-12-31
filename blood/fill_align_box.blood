@@ -1,0 +1,51 @@
+// A Gradient Fill layer's Align with Layer box, ported from `core/src/fill_align_box.rs`, whose module doc has the
+// rule and the reason it reads coverage and not a stored rectangle.
+namespace doctored.fill_align_box
+
+/// The bounds of a mask's samples above zero, moved by its offset and clipped to
+/// `canvas`; the canvas `[0, 0, canvas[0], canvas[1]]` when that leaves nothing. `covered` answers a run of
+/// the mask's samples from a row-major index.
+fn align_box(
+    canvas: [u32; 2],
+    dimensions: [u32; 2],
+    offset: [i32; 2],
+    covered: (u64, mut [f64]) -> () fails E,
+) -> [i32; 4] fails E {
+    let whole: [i32; 4] = [0, 0, held(canvas[0].to_i64()), held(canvas[1].to_i64())]
+    let bounds = doctored.layer_rect.nonzero_rect(dimensions, covered)?
+    let .Some(b) = bounds else { return whole }
+    // In i64: a mask offset near the i32 range plus a plane side cannot wrap.
+    let left = offset[0].to_i64() + b[0].to_i64()
+    let top = offset[1].to_i64() + b[1].to_i64()
+    let x0 = std.num.max(left, 0)
+    let y0 = std.num.max(top, 0)
+    let x1 = std.num.min(left + b[2].to_i64(), canvas[0].to_i64())
+    let y1 = std.num.min(top + b[3].to_i64(), canvas[1].to_i64())
+    if x1 <= x0 || y1 <= y0 { return whole }
+    // Every value now lies within the canvas, which is at most `u32`; the
+    // core's canvases are far inside `i32`.
+    [held(x0), held(y0), held(x1 - x0), held(y1 - y0)]
+}
+
+/// A length or a place of 0 and over, in `i32`.
+fn held(v: i64) -> i32 { std.num.min(v, std.i32.MAX.to_i64()).to_i32() }
+
+/// For `core/src/fill_align_box.rs`. `context` answers whether samples are above zero, as values not 0. Answers 1, or
+/// 2 when it stopped.
+@export("drb_align_box")
+pub fn export_align_box(
+    canvas: [u32],
+    dimensions: [u32],
+    offset: [i32],
+    context: u64,
+    mut out: [i32],
+) -> i32 needs { doctored.source.Source } {
+    let size: [u32; 2] = [canvas[0], canvas[1]]
+    let plane: [u32; 2] = [dimensions[0], dimensions[1]]
+    let at: [i32; 2] = [offset[0], offset[1]]
+    try {
+        let b = align_box(size, plane, at, { start, mut row => doctored.source.values(context, start, mut row)? })?
+        for i in 0..4 { out[i] = b[i] }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

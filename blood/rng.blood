@@ -36,7 +36,7 @@ pub fn SplitMix64.next_u64(mut rng: SplitMix64) -> u64 {
 }
 
 /// Uniform in [0, 1), built from the top 24 bits.
-fn SplitMix64.next_unit_f32(mut rng: SplitMix64) -> f32 {
+pub fn SplitMix64.next_unit_f32(mut rng: SplitMix64) -> f32 {
     (rng.next_u64() >> 40).to_f32() / 16_777_216.0
 }
 
@@ -53,7 +53,7 @@ pub fn SplitMix64.next_unit_f64(mut rng: SplitMix64) -> f64 {
 /// million entries) the bias is under one part in 10^13 and no caller
 /// cares — a rejection loop would buy nothing but a branch that could
 /// spin.
-fn SplitMix64.below(mut rng: SplitMix64, n: u64) -> u64 {
+pub fn SplitMix64.below(mut rng: SplitMix64, n: u64) -> u64 {
     if n == 0 { return 0 }
     rng.next_u64() % n
 }

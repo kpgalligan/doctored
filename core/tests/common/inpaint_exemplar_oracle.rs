@@ -1,132 +1,25 @@
-//! The coarsest level's start in a pyramid deeper than one level: a
-//! priority-ordered exemplar fill (Criminisi, Pérez & Toyama, *Region
-//! Filling and Object Removal by Exemplar-Based Image Inpainting*, IEEE TIP
-//! 2004) with a repeat guard, under a work bound. `inpaint_em::inpaint_plane`
-//! calls [`exemplar_start`] where a single-level fill calls
-//! `patchmatch::onion_peel`.
-//!
-//! # Why the coarsest level does not start from the onion peel
-//!
-//! The coarsest level decides the structure of the whole fill, and the EM
-//! iterations after it refine what its start gives them. The onion peel gives
-//! each hole pixel the mean of its known neighbours, rim inward, and so no
-//! line at all: a line that crosses the hole (a plank seam, an edge, a
-//! horizon) came back placed within one coarse pixel at best, 4 to 16 px at
-//! full resolution, and a horizon or a coping edge not even that, and the
-//! finer levels locked that in. Started from the hidden picture reduced, the
-//! same pyramid carried every line to the finest level, so the start was the
-//! defect.
-//!
-//! Here the front (the unfilled hole pixels beside a filled one) is filled in
-//! order of `P = C·(D + ε)`. `C`, the confidence, is the patch's filled share,
-//! a copied pixel counting at the confidence of the step that copied it. `D`,
-//! the data term, is how squarely the patch's strongest isophote (its largest
-//! known gradient, turned a quarter) meets the front, over the full scale. A
-//! line that meets the hole is extended first, and each step copies the
-//! unfilled pixels of the chosen pixel's 7 × 7 patch from the admissible
-//! source patch closest over its filled pixels, searched exhaustively within a
-//! box around it. Thinning those candidates to a strided list lost the seams:
-//! the exhaustive match is what finds the patch that continues a faint coarse
-//! line. What the copies leave (a component no front touches, or the rest of
-//! the hole after a step that finds no admissible source) is left to
-//! `patchmatch::onion_peel_from`.
-//!
-//! # The repeat guard
-//!
-//! Unguarded, the start carries whatever edge meets the front, and repeats an
-//! exemplar to do it: a fence's top corner at a sign's rim was copied twice
-//! down the sign's hole, a stair-step, at every seed, and a knot in a desk's
-//! grain was copied into the hole beside the real one. A straight line is
-//! continued the same way, by stamping a short exemplar again shifted along
-//! itself, so barring every origin near one already used starved the start
-//! and lost every line. [`Copies::refuses`] bars a reuse only where it would
-//! show: the pixels two copies share land twice, a displacement apart, which
-//! is invisible exactly where the picture repeats itself over that
-//! displacement, as a straight line or a regular texture does and a corner
-//! does not.
-//!
-//! # The work bound
-//!
-//! Each step scans every admissible origin in its box, so the start costs up
-//! to hole × candidates distances. A fill whose box is its window (a
-//! transparent border, a corner-to-corner scratch: `inpaint_em`'s
-//! `framing_level`) stops at depth 2 with a coarsest level half the canvas
-//! wide and a box that holds every origin, and there the start ran far more
-//! distances than the fill's whole search (the figures are at
-//! [`START_EVALUATIONS_PER_TARGET`]). So before anything is allocated
-//! that bound is held to [`START_EVALUATIONS_PER_TARGET`] times the targets
-//! the fill's searched levels are scheduled to search, and past it the level
-//! starts from the onion peel as a single-level fill does. Single-level fills
-//! never take the start: there it cost up to 85 % more work and gained
-//! nothing measured.
-//!
-//! # Cost
-//!
-//! Counted, not timed: candidate distance terms, guard terms and the front's
-//! priority terms against the same fill's search terms. Over the content-aware
-//! test files, 154 of whose 1,405 fills took the start, it came to 0.29 % in
-//! aggregate and 5.4 % at worst (an 82 × 72 window at depth 2), and 7.6 % on a
-//! spot heal across a horizon at 1820 px. Those fills are all under the bound;
-//! a fill over it costs what it did before the start.
-//!
-//! # Determinism
-//!
-//! Nothing here is random. The front is a heap ordered by `P` under
-//! `f32::total_cmp` and then the lowest window index, the scan visits the box
-//! in raster order and keeps the first of equal distances, so the same plane
-//! gives the same start.
+//! The Rust kernel `blood/inpaint_exemplar.blood` replaced, kept as its oracle: the core's own code as it stood.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::inpaint_sample::Sample;
-use crate::job_control::JobContext;
-use crate::patchmatch::{self, Plane, Sources, PATCH};
+use crate::inpaint_sample_oracle::Sample;
+use crate::job_oracle::JobContext;
+use crate::patchmatch_oracle::{self as patchmatch, Plane, Sources, PATCH};
 
-/// The candidate box's half side, in short sides of the coarsest hole's box.
-/// A line that crosses the hole is continued from the band it enters by, and
-/// three short sides reach across a compact hole and its ring from any front
-/// pixel. On a 3000 × 120 band the box cut the start from 10.3 % to 2.4 % of
-/// the fill's search with every line oracle unchanged.
 const REACH_SHORT_SIDES: usize = 3;
 
-/// The box's least half side: four patches, so a thin hole whose short side
-/// is a few coarse pixels still sees more than the band along its rim.
 const REACH_MIN: usize = 4 * PATCH;
 
-/// `ε` in `P = C·(D + ε)`, in the data term's units (a fraction of the full
-/// scale). Where no isophote meets the front (`D = 0`) the fill still goes by
-/// confidence, rim inward, instead of every pixel tying at 0. Measured, a
-/// line's steps had `D` of 0.04 to 0.31 and texture's 0.001 to 0.018, so `ε`
-/// sits far under every line and reorders only texture and flat front. It is
-/// the value every figure here was measured with.
 const DATA_EPSILON: f32 = 1e-3;
 
-/// The work bound: the start runs only while its hole × candidates is at most
-/// this many times the target-iterations the fill's searched levels are
-/// scheduled for. Every start measured on the content-aware tests and the
-/// photographs came to 54.3 or less (a spot heal across a horizon at 1820 px),
-/// and a 10 px transparent border around a 4000 × 3000 picture to 29,709: let
-/// through, that start ran 1.88 billion candidate distances, 2,447 for each
-/// target-iteration of the fill's search. 200 is far from both.
 const START_EVALUATIONS_PER_TARGET: u64 = 200;
 
-/// The plane's `C` channels at `i`, averaged: the luminance the isophote is
-/// taken on.
 fn luminance<S: Sample, const C: usize>(rgb: &[S], i: usize) -> f32 {
     (0..C).map(|c| rgb[i * C + c].number()).sum::<f32>() / C as f32
 }
 
-/// The start of the coarsest level of a pyramid deeper than one level: every
-/// `plane.hole` pixel is given a first colour, from exemplar copies where the
-/// work bound admits the start and the onion peel elsewhere (module doc).
-///
-/// `sources` is the level's admissible origins, `sdf` and `fallback` what the
-/// onion peel takes, `search_targets` the hole pixels × EM iterations the
-/// fill's searched levels are scheduled for (`inpaint_em`'s
-/// `scheduled_search_targets`). Every buffer is sized to this level and
-/// dropped on return.
-pub(crate) fn exemplar_start<S: Sample, const C: usize>(
+pub fn exemplar_start<S: Sample, const C: usize>(
     plane: &mut Plane<S, C>,
     sources: &Sources,
     sdf: &[f32],
@@ -159,6 +52,7 @@ pub(crate) fn exemplar_start<S: Sample, const C: usize>(
     let mut copies = Copies {
         uses: Vec::new(),
         near: vec![Vec::new(); n],
+        compared: std::cell::Cell::new(None),
     };
     while remaining > 0 {
         let Some(entry) = front.pop() else {
@@ -225,14 +119,6 @@ pub(crate) fn exemplar_start<S: Sample, const C: usize>(
     Ok(())
 }
 
-/// The work bound (module doc): the candidate box's half side when the start
-/// may run, `None` when the level has no hole, no source patch, or more
-/// candidate evaluations than [`START_EVALUATIONS_PER_TARGET`] ×
-/// `search_targets`. `hole × candidates` bounds the start's evaluations from
-/// above while the origin list is unstrided: each step fills at least one
-/// pixel and scans at most `candidates` origins. Past `MAX_ORIGINS` the list
-/// is thinned while the box scan is not, so the product can undercount, but
-/// only on a coarsest level so large that its product is far past the bound.
 fn admitted_reach<S: Sample, const C: usize>(
     plane: &Plane<S, C>,
     sources: &Sources,
@@ -250,9 +136,7 @@ fn admitted_reach<S: Sample, const C: usize>(
     admitted.then_some(reach)
 }
 
-/// The confidence-weighted priority of hole pixel `i` and its confidence term,
-/// or `None` when it is filled or not on the front (no filled 4-neighbour).
-fn priority<S: Sample, const C: usize>(
+pub fn priority<S: Sample, const C: usize>(
     plane: &Plane<S, C>,
     filled: &[bool],
     conf: &[f32],
@@ -305,10 +189,6 @@ fn priority<S: Sample, const C: usize>(
     Some((confidence * (data + DATA_EPSILON), confidence))
 }
 
-/// The admissible origin within `reach` of the target patch's corner
-/// `(px, py)` whose patch is closest over the target's filled pixels and that
-/// the repeat guard admits, the first of equals in raster order; `None` when
-/// none is.
 fn best_source<S: Sample, const C: usize>(
     plane: &Plane<S, C>,
     sources: &Sources,
@@ -336,13 +216,7 @@ fn best_source<S: Sample, const C: usize>(
     Ok(best.map(|b| b.1))
 }
 
-/// The SSD between the target patch at `(px, py)` and the complete source
-/// patch at `(sx, sy)` over the target's filled pixels inside the window,
-/// stopped after the first patch row at which it reaches `limit`. The
-/// per-pixel term is `Sample::squared_distance`, the one SSD kernel;
-/// `patchmatch_nnf`'s distance compares EVERY pixel of a target, estimate
-/// included, which is the search's measure and not a start's.
-fn known_distance<S: Sample, const C: usize>(
+pub fn known_distance<S: Sample, const C: usize>(
     plane: &Plane<S, C>,
     filled: &[bool],
     (px, py): (i64, i64),
@@ -375,17 +249,14 @@ fn known_distance<S: Sample, const C: usize>(
     d
 }
 
-/// Every copy the start has made, for the repeat guard.
-struct Copies {
-    /// Each copy's source origin and offset (source − target).
-    uses: Vec<((i64, i64), (i64, i64))>,
-    /// Per window position, the ids of the copies whose source patch a patch
-    /// with its origin there would overlap (`|Δ|∞ < PATCH`).
-    near: Vec<Vec<u32>>,
+pub struct Copies {
+    pub uses: Vec<((i64, i64), (i64, i64))>,
+    pub near: Vec<Vec<u32>>,
+    /// The variance and the mean squared difference `refuses` last compared.
+    pub compared: std::cell::Cell<Option<(f64, f64)>>,
 }
 
 impl Copies {
-    /// Logs a copy from `origin` at `offset` in a `w × h` window.
     fn record(&mut self, origin: (i64, i64), offset: (i64, i64), (w, h): (i64, i64)) {
         let id = self.uses.len() as u32;
         self.uses.push((origin, offset));
@@ -397,20 +268,7 @@ impl Copies {
         }
     }
 
-    /// Whether a candidate at `origin`, copying at `offset`, repeats what the
-    /// picture does not: for each earlier copy at another offset whose source
-    /// patch it overlaps, the pixels both would copy land a displacement
-    /// `shift` apart, and each is compared with the pixel `shift` from it in
-    /// the picture.
-    ///
-    /// Only a pixel the fill may sample is compared (real colour, not hole,
-    /// permitted by the source mask), so an excluded pixel cannot steer the
-    /// guard any more than the search. Where fewer than half of the shared
-    /// pixels have one (the displacement lands in the hole, or off the
-    /// window), the repeat cannot be judged and the copy is admitted:
-    /// refusing there lost the edge (46 %) and the seam (59 %), which are
-    /// continued along their own length into the hole.
-    fn refuses<S: Sample, const C: usize>(
+    pub fn refuses<S: Sample, const C: usize>(
         &self,
         plane: &Plane<S, C>,
         origin: (i64, i64),
@@ -467,6 +325,7 @@ impl Copies {
             let n = f64::from(2 * count * C as u32);
             let variance = squares / n - (sum / n).powi(2);
             let mean_square = differences / f64::from(count * C as u32);
+            self.compared.set(Some((variance, mean_square)));
             if mean_square > variance + floor {
                 return true;
             }
@@ -475,10 +334,6 @@ impl Copies {
     }
 }
 
-/// A front pixel's place in the heap: the highest priority first, the lowest
-/// window index among equals, which is the order a full scan of the front
-/// would choose in. `stamp` names the state it was computed in; a later one
-/// at the same index makes it stale.
 struct Entry {
     priority: f32,
     index: usize,

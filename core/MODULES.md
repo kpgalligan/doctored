@@ -181,7 +181,7 @@ Detail belongs in the source file's own header comment.
 - `doc_fill_stroke.rs` / `ffi_fill_stroke.rs` — Edit ▸ Fill… and Stroke… at 8 bits: `fill_selection`, Pattern twin `fill_selection_pattern`, `stroke_mask`, `stroke_layer_edge`; the byte master.
 - `doc_paint.rs` — the byte paint walk: brush, eraser, Clone Stamp and Fill… / Stroke… composite through ONE per-pixel walk, `paint_walk`, over an ink closure.
 - `paint_mode.rs` — KERNEL: `PaintBlend`, a layer mode or the paint-only Behind (28) and Clear (29); their rule, codes and refusal sentences.
-- `fill_align_box.rs` — KERNEL: a Gradient Fill's Align with Layer box, the mask's raw coverage bounds clipped to the canvas, else the canvas.
+- `fill_align_box.rs` — KERNEL: a Gradient Fill's Align with Layer box, the mask's raw coverage bounds clipped to the canvas, else the canvas (`blood/fill_align_box.blood`).
 - `doc_fill_align.rs` / `ffi_fill_align.rs` — the align box on a byte and a typed document (CMYK too): `fill_align_box`, `dr_doc_fill_align_box`, `dr_precision_doc_fill_align_box`.
 - `precision_fill_stroke.rs` — Edit ▸ Fill… / Stroke… at 16 bits and, through `float_paint`, at 32-bit float.
 - `float_paint.rs` — the f32 arm of native paint: Fill/Stroke, a colour plane, Brush, Eraser, Gradient, Bucket, Dodge/Burn; `admit_ink`.
@@ -238,15 +238,14 @@ Detail belongs in the source file's own header comment.
 - `doc_scope.rs` / `ffi_scope.rs` — full-storage destructive result writeback through canvas selection coverage for pixels, masks, RGBA planes and saved channels.
 - `poisson.rs` — the ONE membrane (Poisson) solver every healing op shares: `Region`, the one classification rule, and the calls into the solver, `blood/poisson.blood`.
 - `doc_heal.rs` — healing on the document: `heal_layer`, the shared write-back `heal_window_into_pixels_with_context`, two measured caps. The component items live in `heal_components.rs`.
-- `heal_components.rs` — a `#[path]` submodule of `doc_heal`: `Component`, the one 4-connected `components_with_context` walk the healing family shares, and `component_count_bound`.
+- `heal_components.rs` — a `#[path]` submodule of `doc_heal`: `Component`, the one 4-connected walk the healing family shares, its bound and window planes (`blood/heal_components.blood`).
 - `heal_writeback.rs` — the healing family's ONE membrane source/destination writeback at byte and u16 depth; alpha and off-canvas storage stay exact.
 - `doc_inpaint.rs` — inpainting on the document: spot healing (any Type) and Content-Aware Fill, one pipeline per connected component; owns the inpaint caps and their refusal sentences.
-- `inpaint_em.rs` — KERNEL: the pyramid and EM loop one component's fill runs: levels, the coarse-to-fine solve, the inpainted window and the membrane solve's region.
-- `inpaint_exemplar.rs` — KERNEL: the coarsest level's start in a pyramid deeper than one level: a priority-ordered exemplar fill, its repeat guard and its work bound.
+- `inpaint_em.rs` — KERNEL: one component's whole fill in one call to `blood/inpaint_em.blood` (pyramid, EM loop, exemplar start, solve region), and its refusals' sentences.
 - `inpaint_plan.rs` — a content-aware call's cost decided before it runs: each component's window and sampling ring, the `MAX_INPAINT_TARGET_PIXELS` fit, the lift.
-- `spot_heal_type.rs` — KERNEL of the Spot Healing Brush's Type: Content-Aware dispatch, Proximity Match's patch search, Create Texture's tiling that leaves the blemish out, refusals.
+- `spot_heal_type.rs` — KERNEL of the Spot Healing Brush's Type: the dispatch, parameters and refusals; Proximity Match and Create Texture are `blood/spot_heal_type.blood`.
 - `doc_content_aware.rs` / `ffi_content_aware.rs` / `inpaint_source_mask.rs` — exact Content-Aware Fill requests (byte/native), source permission, layer output, opt-in `fill_transparent` pad.
-- `patchmatch.rs` / `patchmatch_nnf.rs` — the ONE PatchMatch (Barnes et al.) search, masked pyramid and Wexler vote, and the sparse nearest-neighbour field with its propagation/random-search sweep.
+- `patchmatch.rs` — the ONE PatchMatch's method, parameters and reasons, and the window `Plane`; the pyramid, field, search and vote are `blood/patchmatch.blood` and `blood/patchmatch_nnf.blood`.
 - `cancel_io.rs` — `Polled`, a codec's sink/source, one job poll per 64 KiB moved; `read_file`/`write_file` for whole files; `settle` keeps a cancel's sentence.
 - `job_control.rs` / `ffi_jobs.rs` — single-use atomic worker tokens: progress, cooperative cancellation, scratch admission; `dr_job_control_begin_compound` for host-composed child work.
 - `inpaint_source.rs` / `doc_regional_plate.rs` — THE sampling-plate builder, shared by every retouch gesture and the 16-bit promotion, over three arms chosen by `plate_arm`.
@@ -275,7 +274,7 @@ Detail belongs in the source file's own header comment.
 - `background_eraser.rs` — KERNEL of the Background Eraser: request, plan (256M work bound), the placed rows; reference, like/protect test, walk and field in `blood/`.
 - `doc_background_eraser.rs` / `precision_background_eraser.rs` — byte adapter (field erased by the walk's Clear) and typed coverage plane per mode (`erase_native` erases it).
 - `ffi_background_eraser.rs` — `dr_doc_background_eraser_layer` and the typed `dr_precision_doc_background_eraser_coverage` with its plan.
-- `precision_inpaint.rs` / `inpaint_sample.rs` — the shared PatchMatch pipeline's native f32 specialization, carrying u16-code source RGB through search, pyramid, vote and membrane solve.
+- `precision_inpaint.rs` / `inpaint_sample.rs` — the PatchMatch pipeline on native f32 codes; the byte and f32 sample types, each naming its Blood kernels.
 - `doc_retouch_output.rs` — retouching onto a NEW layer above the target, through the SHIPPED heal against a one-layer temporary document made from the sampling plate.
 - `doc_redeye.rs` — red-eye: red DOMINANCE inside a canvas rect, a component gate against the rect's shorter side, and the neutralize-then-darken correction.
 - `precision_redeye.rs` — red-eye on native source codes through byte red-eye's continuous classifier and pupil-component gate; alpha and unselected storage never quantized.
@@ -678,8 +677,8 @@ Detail belongs in the source file's own header comment.
 - `doc_sky_group.rs` — the adapters: byte and 16-bit `sky_replace_group` (Pass Through group: Foreground Edge if on, two Curves layers, masked Sky).
 - `sky_decontaminate.rs` — KERNEL of Sky Replacement's edge decontamination: holds the old-sky and foreground cell grids; their sums, the solve and its band in `blood/`.
 - `ffi_sky.rs` — the exports: `dr_sky_replace_scratch_bytes`, `dr_sky_clamp_offset`, `dr_doc_sky_replace`, `dr_precision_doc_sky_replace`.
-- `remove_model.rs` (KERNEL) / `doc_remove_model.rs` / `ffi_remove_model.rs` — Remove tool Model mode: crop, native mask/image, fill composite 8/16 bit (Gray fold, Lab view); plan, input, apply.
-- `gen_fill.rs` (KERNEL) / `doc_gen_fill.rs` / `ffi_gen_fill.rs` — Generative Fill: native size, crop, RGBA8 input, read-back onto a new masked tagged layer at 8/16 bits.
+- `remove_model.rs` (KERNEL, `blood/remove_model.blood`) / `doc_remove_model.rs` / `ffi_remove_model.rs` — Remove tool Model mode: crop, native mask/image, fill composite; plan, input, apply.
+- `gen_fill.rs` (KERNEL, `blood/gen_fill.blood`) / `doc_gen_fill.rs` / `ffi_gen_fill.rs` — Generative Fill: native size, crop, RGBA8 input, read-back onto a new masked tagged layer at 8/16 bits.
 - `doc_gen_expand.rs` / `ffi_gen_expand.rs` — Generative Expand: coverage 65535 − composite alpha at 8/16/32 bits and CMYK 8, fed to Fill's frame, input and apply.
 - `gen_variations.rs` — KERNEL: the variations model, caps (24, 80/256 MiB, 1 GiB) and one picture's PNG legs.
 - `doc_gen_variations.rs` / `ffi_gen_variations.rs` — Generative Layer bindings, live rule, info/select/more-input/add at 8/16 bits and CMYK 8.

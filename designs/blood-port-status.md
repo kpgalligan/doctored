@@ -70,9 +70,10 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 126 are ported (nine
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 137 are ported (eleven
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
-`stack_moments`, `matting_laplacian`, `matting_samples` and `puppet_cholesky`, are Blood alone).
+`stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar` and
+`patchmatch_nnf`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -274,9 +275,33 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   fail at a check the all-Rust app fails too, so the parity tests and the Rust suite cover the CMYK forms.
   Time against Rust, best of 5 on 1.5 megapixels: a render through a pose or a projection 1.1, the solve at 3,000
   vertices 1.15, a preview 0.85, a pad 1.05, a map's buckets 1.4 (0.1 ms), Trim 3.8 (1.3 ms).
+- 3k, fill and heal: `heal_components`, `inpaint_sample`, `inpaint_exemplar`, `inpaint_em`, `patchmatch`,
+  `patchmatch_nnf`, `spot_heal_type`, `remove_model`, `gen_fill`, `gen_variations`, `fill_align_box`. With them, what
+  they call: `doc_select`'s contour offset and a byte mask's distance, and `layer_rect`'s bounds of a plane.
+  A component's fill is one call (`inpaint_em.inpaint_plane`), so PatchMatch's draws no longer cross.
+  Still Rust in them: requests, refusals' sentences, plans, caps and sizes; the PNG codec of a stored picture
+  (`gen_variations` gives Blood its header alone); Generative Expand's `65535 − alpha`, one subtraction in a document's
+  loop; and the reading of a plate's rows, which may refuse.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  The component walk hands each component over as it ends, so the longest one's list is held twice for that moment: with
+  the two planes, the 10 bytes a canvas pixel the plans charge.
+  For later batches: a level's colours lie beside its masks (`patchmatch.masks`), `doc_select.offset_contour` takes its
+  working memory, `layer_rect.nonzero_rect` a row of flags, and `float.next_up64` is Rust's.
+  Tested: `core/tests/blood_{fill,heal,generate}.rs` in `suite_blood` (every target's offset and distance and where its
+  stream stands after each sweep, every vote, the starts, the front's priorities, and in binary64 the repeat guard, the
+  trend, an offset's score and the native mean), `make gate`, and on the Release app the spot-heal type, v1 retouch,
+  Content-Aware workflow and lifecycle, 9D, Crop fill, Generative Fill, retouch geometry, retouch options, coverage rect,
+  masks and fills, CMYK retouch, 16-bit editing, straighten, stroke refusal, argument, Indexed, Bitmap, Grayscale and Lab
+  drives (Lab without its fixture checks). Duotone, v1 cleanup, gradient fill PSD and 11F each fail at a check the all-Rust
+  app fails too; 11F's healing gate and the others after that one pass. The Remove tool's Model drive did not run (its
+  model was absent), so the parity tests and the Rust suite cover `remove_model`.
+  Time against Rust, best of 5: a byte fill 1.6, a native one 1.4, a lifted one 1.7, Proximity Match and Create Texture
+  1.05, the component walk 1.0, its bound 1.7, a component's window 2.8 (5 ms on 1.5 megapixels), the native mean 1.25,
+  a provider's picture 1.4 to 2, the covered rect 3.4 (1 ms). One crossing a pixel: a model's fill 21 ns against 5, its
+  composite 11 against 4.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: fills, paths, style and the rest.
+- Next: edges and the neural planes, paths, style and the rest.
 
 ## Open, upstream
 

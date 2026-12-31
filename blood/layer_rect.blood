@@ -56,6 +56,40 @@ pub fn coverage_bounds<T: Copy + std.Ord>(
     .Some([clip[0] + first.to_u32(), top, (last - first + 1).to_u32(), bottom - top + 1])
 }
 
+/// The bounding box of the row-major plane samples that are set. `None` when there is none. `values`
+/// answers a run of samples from an index, not 0 where one is set.
+pub fn nonzero_rect(size: [u32; 2], values: (u64, mut [f64]) -> () fails E) -> Option<[u32; 4]>
+    fails E
+{
+    let w = size[0].to_u64()
+    let row: Vec<f64> = Vec.filled(w, 0.0)
+    let found = false
+    let first: u64 = 0
+    let last: u64 = 0
+    let top: u32 = 0
+    let bottom: u32 = 0
+    for y in 0..size[1] {
+        values(y.to_u64() * w, mut row)?
+        let from: u64 = 0
+        while from < w && row[from] == 0.0 { from += 1 }
+        if from >= w { continue }
+        let to = w - 1
+        while row[to] == 0.0 { to -= 1 }
+        if !found {
+            found = true
+            first = from
+            last = to
+            top = y
+        } else {
+            first = std.num.min(first, from)
+            last = std.num.max(last, to)
+        }
+        bottom = y
+    }
+    if !found { return .None }
+    .Some([first.to_u32(), top, (last - first + 1).to_u32(), bottom - top + 1])
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/layer_rect.rs`. `sizes` are the canvas's and the plane's width and height. Each answers
 // 1; a trap answers 0. `found` says whether `out` was written.
@@ -99,4 +133,17 @@ pub fn export_coverage_bounds16(
     let rect = coverage_bounds<u16>(mask, 0, [sizes[0], sizes[1]], [sizes[2], sizes[3]], at)
     found = put(rect, mut out)
     1
+}
+
+/// `context` answers the samples. Answers 2 when it stopped.
+@export("drb_nonzero_rect")
+pub fn export_nonzero_rect(size: [u32], context: u64, mut out: [u32], mut found: bool) -> i32
+    needs { doctored.source.Source }
+{
+    let at: [u32; 2] = [size[0], size[1]]
+    try {
+        let rect = nonzero_rect(at, { start, mut row => doctored.source.values(context, start, mut row)? })?
+        found = put(rect, mut out)
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

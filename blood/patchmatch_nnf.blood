@@ -1,0 +1,683 @@
+// The nearest-neighbour field itself: the sparse target list, the
+// propagation-and-random-search sweep, the patch distance, and the
+// similarity-weighted vote that turns a field into pixels.
+//
+// Byte SSD remains exactly integral in its f64 container (at most 9.6e6).
+// Native f32 RGB uses f64 SSD and a one-native-code-squared variance floor:
+// sub-byte texture remains relevant to matching instead of being treated as
+// flat. This deliberately does not impose an inherited 257-code noise floor.
+//
+// The algorithm, its parameters and the reasons for them are documented once,
+// in `core/src/patchmatch.rs`'s module doc; this file is the half of it that moves per
+// target rather than per level. `Nnf` is what a caller
+// holds: build it over a level's `Plane`, `Nnf.search` it, and
+// `Nnf.vote` the result into the pixels it decides.
+namespace doctored.patchmatch_nnf
+
+/// PatchMatch iterations the first time a level is searched, and after
+/// `Nnf.cool`.
+pub const FIRST_ITERATIONS: u32 = 5
+/// PatchMatch iterations for every later search at the same level, where the
+/// field is already warm.
+const WARM_ITERATIONS: u32 = 2
+/// The random search's radius ratio: `w, w/2, w/4, …, 1`.
+const SEARCH_ALPHA: f32 = 0.5
+/// `PATCH − 1`: how far above and left of the window a target may start.
+const REACH: i32 = 6
+
+/// Target patch origins, sorted by `(y, x)`.
+///
+/// A target is any patch position whose window overlaps the hole. Its origin
+/// may be as far as `PATCH − 1` above and left of the window, because a hole
+/// against the canvas edge must still be covered: only the overlapping part
+/// of such a patch is compared and its distance is scaled by
+/// `P² / overlap`, while a SOURCE patch is always a complete window.
+struct Targets {
+    origins: Vec<[i32; 2]>
+    /// `[start, end)` in `origins` for extended row `y + PATCH − 1`.
+    rows: Vec<[u32; 2]>
+    h_ext: u64
+}
+
+/// Every patch origin whose window meets `hole`, found with two separable
+/// running counts (one horizontal, one vertical) rather than a `P × P`
+/// test per position.
+fn Targets.new(hole: [bool], w: u64, h: u64, control: doctored.job.JobContext) -> Targets
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    control.check()?
+    let patch = doctored.patchmatch.PATCH
+    let w_ext = w + patch - 1
+    let h_ext = h + patch - 1
+    let row_any: Vec<bool> = Vec.filled(w_ext * h, false)
+    for y in 0..h {
+        control.check()?
+        let count: u64 = 0
+        for ex in 0..w_ext {
+            if ex < w && hole[y * w + ex] { count += 1 }
+            if ex >= patch && hole[y * w + ex - patch] { count -= 1 }
+            row_any[y * w_ext + ex] = count > 0
+        }
+    }
+    let origins: Vec<[i32; 2]> = []
+    let rows: Vec<[u32; 2]> = Vec.filled(h_ext, [0, 0])
+    let column: Vec<u32> = Vec.filled(w_ext, 0)
+    for ey in 0..h_ext {
+        control.check()?
+        if ey < h {
+            for ex in 0..w_ext { if row_any[ey * w_ext + ex] { column[ex] += 1 } }
+        }
+        if ey >= patch {
+            let gone = (ey - patch) * w_ext
+            for ex in 0..w_ext { if row_any[gone + ex] { column[ex] -= 1 } }
+        }
+        let start = origins.len().to_u32()
+        for ex in 0..w_ext {
+            if column[ex] > 0 { origins.push([ex.to_i32() - REACH, ey.to_i32() - REACH]) }
+        }
+        rows[ey] = [start, origins.len().to_u32()]
+    }
+    Targets { origins, rows, h_ext }
+}
+
+/// The id of the target at `(x, y)`, if there is one.
+fn Targets.find(t: Targets, x: i32, y: i32) -> Option<u64> {
+    let ey = y + REACH
+    if ey < 0 || ey.to_u64() >= t.h_ext { return .None }
+    let row = t.rows[ey.to_u64()]
+    let from = row[0].to_u64()
+    let to = row[1].to_u64()
+    while from < to {
+        let middle = (from + to) / 2
+        let at = t.origins[middle][0]
+        if at == x { return .Some(middle) }
+        if at < x { from = middle + 1 } else { to = middle }
+    }
+    .None
+}
+
+/// The nearest-neighbour field of one pyramid level: one offset and its
+/// distance per target patch, stored SPARSELY by target id.
+///
+/// Sparse and not a window-sized plane on purpose: a three-pixel scratch
+/// running corner to corner has a bounding box of the whole photograph and a
+/// few thousand targets, and this is what keeps the field's memory
+/// proportional to the work rather than to the box.
+pub struct Nnf {
+    w: u64
+    h: u64
+    sources: doctored.patchmatch.Sources
+    targets: Targets
+    /// Offset from the target's origin to its matched source origin.
+    off: Vec<[i32; 2]>
+    /// The offset's patch distance, scaled to a full patch.
+    dist: Vec<f64>
+    seed: u64
+    level: u32
+    searches: u32
+    /// Whether the next search runs `FIRST_ITERATIONS` sweeps: the field is
+    /// new to the colours it is about to be searched in.
+    cold: bool
+}
+
+/// The offset target `id` at `t` starts from: the coarser field's where it survives, else one drawn.
+fn first_offset(
+    sources: doctored.patchmatch.Sources,
+    coarse: Option<Nnf>,
+    t: [i32; 2],
+    seed: u64,
+    level: u32,
+    id: u64,
+) -> [i32; 2] {
+    if coarse is .Some(field) {
+        if field.upscaled(t[0], t[1]) is .Some(off) {
+            if sources.contains(t[0] + off[0], t[1] + off[1]) { return off }
+        }
+    }
+    // Draw from the admissible list: O(1), never invalid, and
+    // no rejection loop that could spin.
+    let rng = doctored.rng.SplitMix64.at(seed, level.to_u64(), 0, id)
+    let o = sources.origins[rng.below(sources.len())]
+    [o[0].to_i32() - t[0], o[1].to_i32() - t[1]]
+}
+
+/// A field over `plane`'s hole, initialized either by upscaling `coarse`
+/// (`f_fine(2a) = 2·f_coarse(a)`, validated, random where it does not
+/// survive the finer scale) or, with no coarser level, entirely at
+/// random. `None` when the hole has no target patches or the level has no
+/// admissible source at all.
+pub fn Nnf.new<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    move sources: doctored.patchmatch.Sources,
+    seed: u64,
+    level: u32,
+    coarse: Option<Nnf>,
+    control: doctored.job.JobContext,
+) -> Option<Nnf> needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    control.check()?
+    if sources.len() == 0 { return .None }
+    let targets = Targets.new(plane.hole, plane.w, plane.h, control)?
+    let count = targets.origins.len()
+    if count == 0 { return .None }
+    let off: Vec<[i32; 2]> = Vec.with_capacity(count)
+    for id in 0..count {
+        control.every(id)?
+        off.push(first_offset(sources, coarse, targets.origins[id], seed, level, id))
+    }
+    let nnf = Nnf {
+        w: plane.w,
+        h: plane.h,
+        sources,
+        targets,
+        off,
+        dist: Vec.filled(count, 0.0),
+        seed,
+        level,
+        searches: 0,
+        cold: true,
+    }
+    nnf.refresh(plane, rgb, control)?
+    .Some(nnf)
+}
+
+/// This field's offset for the coarse target covering fine `(x, y)`,
+/// doubled — `None` when there is no such coarse target.
+fn Nnf.upscaled(nnf: Nnf, x: i32, y: i32) -> Option<[i32; 2]> {
+    let .Some(id) = nnf.targets.find(x >> 1, y >> 1) else { return .None }
+    let d = nnf.off[id]
+    .Some([d[0] * 2, d[1] * 2])
+}
+
+/// Makes the next `Nnf.search` run as many sweeps as a first one does,
+/// for a field that is about to be searched in other colours. The sweep
+/// count goes on, so no draw's address is used twice.
+pub fn Nnf.cool(mut nnf: Nnf) { nnf.cold = true }
+
+/// Every distance, measured against `rgb`.
+fn Nnf.refresh<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for id in 0..nnf.targets.origins.len() {
+        if id & 63 == 0 { control.check()? }
+        nnf.dist[id] = nnf.measure(plane, rgb, id, nnf.off[id])
+    }
+}
+
+/// One E-step: refresh the distances against the image the last vote
+/// left, then propagate and random-search. Five iterations the first
+/// time this level is searched and after `Nnf.cool`, two on every
+/// other call.
+pub fn Nnf.search<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let sweep = nnf.begin(plane, rgb, control)?
+    for it in 0..sweep.iterations {
+        let _ = nnf.iterate(plane, rgb, it, sweep.first + it.to_u64(), control)?
+    }
+}
+
+/// The sweeps of one search: how many, and the first one's place in the level's stream.
+@derive(Copy)
+struct Sweeps {
+    iterations: u32
+    first: u64
+}
+
+/// A search up to its first sweep: the distances refreshed, the sweeps counted.
+fn Nnf.begin<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    control: doctored.job.JobContext,
+) -> Sweeps needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    control.check()?
+    nnf.refresh(plane, rgb, control)?
+    let iterations = if nnf.cold { FIRST_ITERATIONS } else { WARM_ITERATIONS }
+    nnf.cold = false
+    // The sweep this search starts at, in the stream's own coordinate.
+    // Every EM iteration at a level calls `search`, and each of them must
+    // draw its OWN candidates: addressing the stream by `(level, it, id)`
+    // alone gave iterations 2..10 of the coarsest level byte-identical
+    // draws to iterations 0 and 1, so nine tenths of the schedule's random
+    // search re-tested offsets that had already lost — exactly where the
+    // module doc says the exploration matters most. Striding by
+    // FIRST_ITERATIONS keeps every search's block of the stream disjoint
+    // (no search runs more sweeps than that), and the address stays
+    // positional, so the seed still fixes every draw.
+    let sweep = nnf.searches.to_u64() * FIRST_ITERATIONS.to_u64()
+    nnf.searches += 1
+    Sweeps { iterations, first: sweep + 1 }
+}
+
+/// One PatchMatch sweep. Even iterations run in raster order and take
+/// candidates from the left and upper neighbours, odd ones run in reverse
+/// and take them from the right and lower — alternating, or information
+/// only ever flows down and right. Because the field stores OFFSETS, a
+/// neighbour's candidate is used verbatim: if the patch to my left
+/// matched somewhere good, the same offset here lands one pixel to the
+/// right of it, which is where a coherent region continues.
+/// `it` is the sweep's index WITHIN this search, which sets the scan
+/// direction; `draw` is its index within the level, which addresses the
+/// random search's stream (see `Nnf.search`).
+///
+/// Answers where the targets' streams were left, folded into one number for the parity test.
+@overflow(wrap)
+fn Nnf.iterate<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    it: u32,
+    draw: u64,
+    control: doctored.job.JobContext,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = nnf.targets.origins.len()
+    let forward = it % 2 == 0
+    let step: i32 = if forward { -1 } else { 1 }
+    let left: u64 = 0
+    for k in 0..n {
+        if k & 63 == 0 { control.check()? }
+        let id = if forward { k } else { n - 1 - k }
+        let t = nnf.targets.origins[id]
+        if nnf.targets.find(t[0] + step, t[1]) is .Some(beside) {
+            nnf.consider(plane, rgb, id, nnf.off[beside])
+        }
+        if nnf.targets.find(t[0], t[1] + step) is .Some(over) {
+            nnf.consider(plane, rgb, id, nnf.off[over])
+        }
+        // Random search: a geometric sequence of shrinking radii around
+        // the CURRENT match, `w, w/2, … 1`. The wide draws escape a local
+        // minimum; the narrow ones refine where propagation cannot.
+        let rng = doctored.rng.SplitMix64.at(nnf.seed, nnf.level.to_u64(), draw, id)
+        let v = nnf.off[id]
+        let cx = (t[0] + v[0]).to_f32()
+        let cy = (t[1] + v[1]).to_f32()
+        let radius = std.num.max(nnf.w, nnf.h).to_f32()
+        while radius >= 1.0 {
+            let ox = cx + (rng.next_unit_f32() * 2.0 - 1.0) * radius
+            let oy = cy + (rng.next_unit_f32() * 2.0 - 1.0) * radius
+            nnf.consider(plane, rgb, id, [ox.floor().to_i32() - t[0], oy.floor().to_i32() - t[1]])
+            radius *= SEARCH_ALPHA
+        }
+        left = left * 31 + rng.next_u64()
+    }
+    left
+}
+
+/// Takes `off` for target `id` when it is admissible and strictly closer,
+/// or equally close with the lower `(dy, dx)` — a fixed tie-break, so the
+/// result cannot depend on the order candidates arrived in. An
+/// inadmissible candidate is skipped, never clamped (see the module doc).
+@inline(always)
+fn Nnf.consider<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    id: u64,
+    off: [i32; 2],
+) {
+    let current = nnf.off[id]
+    if off[0] == current[0] && off[1] == current[1] { return }
+    let t = nnf.targets.origins[id]
+    let sx = t[0] + off[0]
+    let sy = t[1] + off[1]
+    if !nnf.sources.contains(sx, sy) { return }
+    // +1 so an EQUAL distance is returned rather than early-terminated,
+    // which is what makes the tie-break reachable.
+    let held = nnf.dist[id]
+    let limit = if doctored.inpaint_sample.Sample.integer<S>() {
+        held + 1.0
+    } else {
+        doctored.float.next_up64(held)
+    }
+    let d = distance(plane, rgb, t, sx.to_u64(), sy.to_u64(), limit)
+    let lower = off[1] < current[1] || (off[1] == current[1] && off[0] < current[0])
+    if d < held || (d == held && lower) {
+        nnf.off[id] = off
+        nnf.dist[id] = d
+    }
+}
+
+fn Nnf.measure<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    id: u64,
+    off: [i32; 2],
+) -> f64 {
+    let t = nnf.targets.origins[id]
+    distance(
+        plane,
+        rgb,
+        t,
+        (t[0] + off[0]).to_u64(),
+        (t[1] + off[1]).to_u64(),
+        std.f64.INFINITY,
+    )
+}
+
+/// One M-step: the similarity-weighted mean of what every covering patch
+/// says about each pixel of `write` (a raster-ordered index list), given to
+/// `put` with its place in the list, before the sample's own rounding — so the caller decides when the
+/// estimate replaces the image it was computed from.
+pub fn Nnf.vote<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    write: [u32],
+    control: doctored.job.JobContext,
+    put: (u64, [f32; 4]) -> (),
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let k: u64 = 0
+    while k < write.len() {
+        control.check()?
+        let y = write[k].to_u64() / plane.w
+        let end = k + 1
+        while end < write.len() && write[end].to_u64() / plane.w == y { end += 1 }
+        nnf.vote_row(plane, rgb, y, write[k..end], k, control, put)?
+        k = end
+    }
+}
+
+/// One contributing target row of a voted row: its first target, one past its last, and the row's end.
+@derive(Copy)
+struct Cursor {
+    lo: u32
+    hi: u32
+    end: u32
+}
+
+/// One row of the vote. The `PATCH` contributing target rows are walked
+/// with a cursor pair each: origins are sorted by `x` within a row and
+/// the write list increases in `x`, so both ends only ever move forward
+/// and each pixel costs its own contributors and nothing more. `first` is the row's place in the list.
+fn Nnf.vote_row<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    y: u64,
+    write: [u32],
+    first: u64,
+    control: doctored.job.JobContext,
+    put: (u64, [f32; 4]) -> (),
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let c = plane.c
+    let origins = nnf.targets.origins.view_of()
+    let cursor: [Cursor; 7] = [Cursor { lo: 0, hi: 0, end: 0 }; 7]
+    for j in 0..7 {
+        let row = nnf.targets.rows[y + j]
+        cursor[j] = Cursor { lo: row[0], hi: row[0], end: row[1] }
+    }
+    let dists: [f64; 49] = [0.0; 49]
+    let samples: [u32; 49] = [0; 49]
+    let sorted: [f64; 49] = [0.0; 49]
+    for slot in 0..write.len() {
+        if slot & 63 == 0 { control.check()? }
+        let p = write[slot].to_u64()
+        let x = (p % plane.w).to_i32()
+        let count: u64 = 0
+        let lowest = std.f64.INFINITY
+        for j in 0..7 {
+            let row = cursor[j]
+            while row.lo < row.end && origins[row.lo.to_u64()][0] < x - REACH { row.lo += 1 }
+            row.hi = std.num.max(row.hi, row.lo)
+            while row.hi < row.end && origins[row.hi.to_u64()][0] <= x { row.hi += 1 }
+            cursor[j] = row
+            for id in row.lo.to_u64()..row.hi.to_u64() {
+                let d = nnf.off[id]
+                // The pixel this patch votes with is the one its offset
+                // maps THIS pixel to; the patch's own origin cancels.
+                let sample = (y.to_i32() + d[1]).to_u64() * plane.w + (x + d[0]).to_u64()
+                dists[count] = nnf.dist[id]
+                samples[count] = sample.to_u32()
+                lowest = doctored.float.min64(lowest, nnf.dist[id])
+                count += 1
+            }
+        }
+        let acc: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        if count == 0 {
+            for k in 0..c { acc[k] = rgb[p * c + k].number() }
+            put(first + slot, acc)
+            continue
+        }
+        for n in 0..count { sorted[n] = dists[n] }
+        let spread = nth(mut sorted[0..count], count / 4)
+        let inv = 1.0 / (2.0 * doctored.float.max32(spread.to_f32(), 1.0))
+        let weight: f32 = 0.0
+        for n in 0..count {
+            // Relative to the closest patch at this pixel: the same
+            // weighted mean up to a common factor, and it cannot
+            // underflow to an all-zero denominator.
+            let t = (dists[n] - lowest).to_f32() * inv
+            if t > 30.0 { continue }
+            let w = if t <= 0.0 { 1.0f32 } else { doctored.libm.Libm.expf(-t) }
+            let at = samples[n].to_u64() * c
+            for k in 0..c { acc[k] += w * rgb[at + k].number() }
+            weight += w
+        }
+        for k in 0..c { acc[k] /= weight }
+        put(first + slot, acc)
+    }
+}
+
+/// The value at place `k` of `xs` in Rust's `total_cmp` order; their order is left changed. Two values at one
+/// place of that order are one value, so any selection answers the same.
+fn nth(mut xs: [f64], k: u64) -> f64 {
+    let lo: u64 = 0
+    let hi = xs.len() - 1
+    while lo < hi {
+        let pivot = doctored.float.total_order64(xs[(lo + hi) / 2])
+        let i = lo
+        let j = hi
+        loop {
+            while doctored.float.total_order64(xs[i]) < pivot { i += 1 }
+            while doctored.float.total_order64(xs[j]) > pivot { j -= 1 }
+            if i >= j { break }
+            let held = xs[i]
+            xs[i] = xs[j]
+            xs[j] = held
+            i += 1
+            j -= 1
+        }
+        if k <= j { hi = j } else { lo = j + 1 }
+    }
+    xs[k]
+}
+
+/// SSD over the colours between the target patch at `t` (which may hang off the
+/// window; only the overlap is compared and the sum is scaled by
+/// `P² / overlap` so distances stay comparable) and the complete source patch
+/// at `(sx, sy)`, returning infinity as soon as the running sum can no longer beat
+/// `limit`. That early termination is the single biggest constant-factor win
+/// in the whole search.
+fn distance<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    t: [i32; 2],
+    sx: u64,
+    sy: u64,
+    limit: f64,
+) -> f64 {
+    let patch = doctored.patchmatch.PATCH
+    // Defensive: every assignment to the field validates its source origin
+    // against the admissible plane first, so this can only fire on a future
+    // edit that forgets to — but an out-of-range origin would index past the
+    // buffer, and no input may panic.
+    if plane.w < patch || plane.h < patch || sx > plane.w - patch || sy > plane.h - patch {
+        return std.f64.INFINITY
+    }
+    let c = plane.c
+    let x0 = std.num.max(-t[0], 0)
+    let y0 = std.num.max(-t[1], 0)
+    let x1 = std.num.clamp(plane.w.to_i32() - t[0], 0, patch.to_i32())
+    let y1 = std.num.clamp(plane.h.to_i32() - t[1], 0, patch.to_i32())
+    if x1 <= x0 || y1 <= y0 { return std.f64.INFINITY }
+    let count = ((x1 - x0) * (y1 - y0)).to_u32()
+    let area = doctored.patchmatch.PATCH_AREA
+    let integer = doctored.inpaint_sample.Sample.integer<S>()
+    let raw_limit = if limit.is_infinite() || count == area {
+        limit
+    } else if integer {
+        (limit * count.to_f64() / area.to_f64()).ceil()
+    } else {
+        limit * count.to_f64() / area.to_f64()
+    }
+    let span = (x1 - x0).to_u64() * c
+    let acc: f64 = 0.0
+    for j in y0.to_u64()..y1.to_u64() {
+        let target = ((t[1] + j.to_i32()).to_u64() * plane.w + (t[0] + x0).to_u64()) * c
+        let source = ((sy + j) * plane.w + sx + x0.to_u64()) * c
+        let a = rgb[target..target + span]
+        let b = rgb[source..source + span]
+        acc += doctored.inpaint_sample.Sample.squared_distance<S>(a, b)
+        if acc >= raw_limit { return std.f64.INFINITY }
+    }
+    if count == area {
+        acc
+    } else if integer {
+        (acc * area.to_f64() / count.to_f64()).floor()
+    } else {
+        acc * area.to_f64() / count.to_f64()
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the parity tests, since the pixels a fill ends with hide most of what a sweep did.
+
+/// Where the log of a field stands: the next free place of each list.
+@derive(Copy)
+struct Logged {
+    field: u64
+    left: u64
+}
+
+fn log(nnf: Nnf, mut at: Logged, mut off: [[i32; 2]], mut dist: [f64]) {
+    for id in 0..nnf.off.len() {
+        off[at.field + id] = nnf.off[id]
+        dist[at.field + id] = nnf.dist[id]
+    }
+    at.field += nnf.off.len()
+}
+
+/// `Nnf.search`, its field logged after the distances are refreshed and after each sweep, and where each sweep
+/// left its streams.
+fn searched<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    mut nnf: Nnf,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    mut at: Logged,
+    mut off: [[i32; 2]],
+    mut dist: [f64],
+    mut left: [u64],
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let sweep = nnf.begin(plane, rgb, control)?
+    log(nnf, mut at, mut off, mut dist)
+    for it in 0..sweep.iterations {
+        left[at.left] = nnf.iterate(plane, rgb, it, sweep.first + it.to_u64(), control)?
+        at.left += 1
+        log(nnf, mut at, mut off, mut dist)
+    }
+}
+
+/// A field over the plane reduced once, searched once; then one over the plane itself from it (or at random,
+/// `alone`), searched `searches` times, cooled before the second, each vote replacing the hole in `rgb`.
+fn trace<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    seed: u64,
+    searches: u32,
+    alone: bool,
+    mut off: [[i32; 2]],
+    mut dist: [f64],
+    mut left: [u64],
+    mut votes: [[f32; 4]],
+    mut counts: [u64],
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let at = Logged { field: 0, left: 0 }
+    let above: Option<Nnf> = .None
+    if !alone {
+        let level = doctored.patchmatch.reduce(plane, rgb, control)?
+        let coarse = doctored.patchmatch.masks(level.w, level.h, plane.c, level.hole, level.data, level.eligibility)
+        let sources = doctored.patchmatch.sources(level.data, level.w, level.h, control)?
+        above = Nnf.new(coarse, level.rgb, move sources, seed, 1, .None, control)?
+        if above is .Some(field) { log(field, mut at, mut off, mut dist) }
+    }
+    let sources = doctored.patchmatch.sources(plane.data, plane.w, plane.h, control)?
+    let built = Nnf.new(plane, rgb, move sources, seed, 0, above, control)?
+    let .Some(nnf) = built else { return }
+    log(nnf, mut at, mut off, mut dist)
+    let hole = doctored.patchmatch.indices(plane.hole)
+    let voted: u64 = 0
+    for k in 0..searches {
+        if k == 1 { nnf.cool() }
+        searched(mut nnf, plane, rgb, mut at, mut off, mut dist, mut left, control)?
+        nnf.vote(plane, rgb, hole, control, { slot, value => votes[voted + slot] = value })?
+        for i in 0..hole.len() {
+            let p = hole[i].to_u64()
+            for c in 0..plane.c {
+                rgb[p * plane.c + c] = doctored.inpaint_sample.Sample.filtered<S>(votes[voted + i][c])
+            }
+        }
+        voted += hole.len()
+    }
+    counts[0] = at.field
+    counts[1] = at.left
+    counts[2] = voted
+}
+
+@export("drb_nnf_trace_u8")
+pub fn export_nnf_trace_u8(
+    sizes: [u64],
+    mut rgb: [u8],
+    hole: [bool],
+    data: [bool],
+    seed: u64,
+    searches: u32,
+    alone: bool,
+    mut off: [[i32; 2]],
+    mut dist: [f64],
+    mut left: [u64],
+    mut votes: [[f32; 4]],
+    mut counts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, [])
+    let control = doctored.job.JobContext { host: job }
+    try {
+        trace(plane, mut rgb, seed, searches, alone, mut off, mut dist, mut left, mut votes, mut counts, control)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_nnf_trace_f32")
+pub fn export_nnf_trace_f32(
+    sizes: [u64],
+    mut rgb: [f32],
+    hole: [bool],
+    data: [bool],
+    seed: u64,
+    searches: u32,
+    alone: bool,
+    mut off: [[i32; 2]],
+    mut dist: [f64],
+    mut left: [u64],
+    mut votes: [[f32; 4]],
+    mut counts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, [])
+    let control = doctored.job.JobContext { host: job }
+    try {
+        trace(plane, mut rgb, seed, searches, alone, mut off, mut dist, mut left, mut votes, mut counts, control)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

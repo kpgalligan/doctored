@@ -126,11 +126,9 @@ pub(crate) fn decode(v: &Variation) -> Result<Vec<u8>, String> {
 }
 
 /// A PNG's IHDR size, read from its first 24 bytes without inflating
-/// anything; `None` for bytes that do not start as a PNG.
+/// anything (`blood/gen_variations.blood`); `None` for bytes that do not start as a PNG.
 pub(crate) fn png_size(png: &[u8]) -> Option<(u32, u32)> {
-    if png.len() < 24 || png[..8] != crate::metadata::PNG_SIGNATURE || &png[12..16] != b"IHDR" {
-        return None;
-    }
-    let word = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);
-    (word(8) == 13).then(|| (word(16), word(20)))
+    let (mut size, mut found) = ([0; 2], false);
+    crate::blood::png_size(png, &mut size, &mut found);
+    found.then_some(size.into())
 }

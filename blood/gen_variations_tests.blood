@@ -1,0 +1,13 @@
+namespace doctored.gen_variations_tests
+
+test "a PNG's size is read from its first chunk" {
+    let png: [u8; 24] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+        0, 0, 4, 0, 0, 1, 0, 0,
+    ]
+    assert doctored.gen_variations.png_size(png) == .Some([1024, 65536])
+    assert doctored.gen_variations.png_size(png[0..23]) is .None
+    png[11] = 12
+    assert doctored.gen_variations.png_size(png) is .None
+}

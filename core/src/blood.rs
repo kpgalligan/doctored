@@ -1506,6 +1506,126 @@ exports! {
     fn sky_pixel = drb_sky_pixel(
         slice fg: f32, slice sky: f32, slice masks: f32, slice harmony: Harmony, slice p: SkySliders,
         edit out: f32);
+
+    // `blood/doc_select.blood`, a byte mask's; `field` is working memory of the mask's size.
+    fn offset_contour = drb_offset_contour(
+        edit mask: u8, val w: usize, val h: usize, val offset: f32, edit field: f32, val job: u64);
+    fn mask_distance = drb_mask_distance(
+        slice mask: u8, val w: usize, val h: usize, edit out: f32, val job: u64);
+
+    // `blood/layer_rect.blood` and `blood/fill_align_box.blood`: a `context` is a `Values`, not 0 where a sample is set.
+    fn nonzero_rect = drb_nonzero_rect(
+        slice size: u32, val context: u64, edit out: u32, out found: bool);
+    fn align_box = drb_align_box(
+        slice canvas: u32, slice dimensions: u32, slice offset: i32, val context: u64, edit out: i32);
+
+    // `blood/heal_components.blood`: `context` is a `Components`.
+    fn components = drb_components(
+        slice covered: bool, val w: usize, val h: usize, val context: u64, val job: u64);
+    fn component_bound = drb_component_bound(
+        slice covered: bool, val w: usize, val h: usize, out out: u64, val job: u64);
+    fn component_bound_u8 = drb_component_bound_u8(
+        slice coverage: u8, val threshold: u8, val w: usize, val h: usize, out out: u64,
+        val job: u64);
+    fn window_buffers = drb_window_buffers(
+        slice pixels: u32, slice overlay: u8, val canvas_w: usize, slice origin: usize,
+        val ww: usize, edit region: u8, edit write: u8, edit source: u8, val job: u64);
+
+    // `blood/inpaint_em.blood` and `blood/spot_heal_type.blood`. `sizes` are a window's width, height and channels, and
+    // an empty `eligibility` is no source mask. A fill answers 3 to 6, a type 3, when it refuses.
+    fn inpaint_u8 = drb_inpaint_u8(
+        slice sizes: usize, edit rgb: u8, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit region: u8, edit sdf: f32, val measured: bool, val ring: f32,
+        val seed: u64, val lift: usize, val most: u64, out searched: u64, val job: u64);
+    fn inpaint_f32 = drb_inpaint_f32(
+        slice sizes: usize, edit rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit region: u8, edit sdf: f32, val measured: bool, val ring: f32,
+        val seed: u64, val lift: usize, val most: u64, out searched: u64, val job: u64);
+    fn hole_distance = drb_hole_distance(
+        slice hole: bool, val w: usize, val h: usize, edit out: f32, val job: u64);
+    fn proximity_u8 = drb_proximity_u8(
+        slice sizes: usize, slice rgb: u8, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit source: u8, edit region: u8, edit sdf: f32,
+        val measured: bool, val band: f32, val ring: f32, val job: u64);
+    fn proximity_f32 = drb_proximity_f32(
+        slice sizes: usize, slice rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit source: f32, edit region: u8, edit sdf: f32,
+        val measured: bool, val band: f32, val ring: f32, val job: u64);
+    fn texture_u8 = drb_texture_u8(
+        slice sizes: usize, slice rgb: u8, slice hole: bool, slice data: bool,
+        slice eligibility: bool, slice solid: bool, edit source: u8, edit region: u8,
+        edit sdf: f32, val measured: bool, val band: f32, val tile: usize, val detrend: u32,
+        val seed: u64, val job: u64);
+    fn texture_f32 = drb_texture_f32(
+        slice sizes: usize, slice rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, slice solid: bool, edit source: f32, edit region: u8,
+        edit sdf: f32, val measured: bool, val band: f32, val tile: usize, val detrend: u32,
+        val seed: u64, val job: u64);
+
+    // For the tests of a fill: what its pixels hide.
+    fn fill_start_u8 = drb_fill_start_u8(
+        slice sizes: usize, edit rgb: u8, slice hole: bool, slice data: bool,
+        slice eligibility: bool, slice sdf: f32, val ring: f32, val targets: u64, val job: u64);
+    fn fill_start_f32 = drb_fill_start_f32(
+        slice sizes: usize, edit rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, slice sdf: f32, val ring: f32, val targets: u64, val job: u64);
+    fn pyramid_step_u8 = drb_pyramid_step_u8(
+        slice sizes: usize, edit rgb: u8, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit coarse: f32, edit masks: bool, edit band: f32, val job: u64);
+    fn pyramid_step_f32 = drb_pyramid_step_f32(
+        slice sizes: usize, edit rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, edit coarse: f32, edit masks: bool, edit band: f32, val job: u64);
+    fn pyramid_schedule = drb_pyramid_schedule(
+        val w: usize, val h: usize, slice hole: bool, val searched: usize, edit out: u32);
+    fn nnf_trace_u8 = drb_nnf_trace_u8(
+        slice sizes: usize, edit rgb: u8, slice hole: bool, slice data: bool, val seed: u64,
+        val searches: u32, val alone: bool, edit off: [i32; 2], edit dist: f64, edit left: u64,
+        edit votes: [f32; 4], edit counts: usize, val job: u64);
+    fn nnf_trace_f32 = drb_nnf_trace_f32(
+        slice sizes: usize, edit rgb: f32, slice hole: bool, slice data: bool, val seed: u64,
+        val searches: u32, val alone: bool, edit off: [i32; 2], edit dist: f64, edit left: u64,
+        edit votes: [f32; 4], edit counts: usize, val job: u64);
+    fn exemplar_front_u8 = drb_exemplar_front_u8(
+        slice sizes: usize, slice rgb: u8, slice hole: bool, slice filled: bool, slice conf: f32,
+        edit out: [f32; 2]);
+    fn exemplar_front_f32 = drb_exemplar_front_f32(
+        slice sizes: usize, slice rgb: f32, slice hole: bool, slice filled: bool, slice conf: f32,
+        edit out: [f32; 2]);
+    fn exemplar_numbers = drb_exemplar_numbers(
+        slice sizes: usize, slice rgb: f32, slice hole: bool, slice data: bool,
+        slice eligibility: bool, slice places: [i64; 2], edit out: f64, out judged: bool);
+    fn texture_trend = drb_texture_trend(
+        slice sizes: usize, slice rgb: f32, slice pool: [i64; 2], edit out: f64);
+    fn proximity_score = drb_proximity_score(
+        slice sizes: usize, slice rgb: f32, slice data: bool, slice targets: [i64; 2],
+        slice boundary: [i64; 2], val dx: i64, val dy: i64, out out: f64);
+
+    // `blood/remove_model.blood`, `blood/gen_fill.blood` and `blood/gen_variations.blood`. A rect is its corner and its size, a
+    // slice of one; `rows` is a `PlateRows`.
+    fn covered_rect = drb_covered_rect(
+        slice coverage: u16, val width: u32, edit out: [u32; 4], out found: bool, val job: u64);
+    fn model_crop = drb_model_crop(
+        slice covered: [u32; 4], slice canvas: u32, val side: u32, edit out: [u32; 4]);
+    fn native_mean = drb_native_mean(
+        slice coverage: u16, val width: u32, slice crop: [u32; 4], slice native: u32,
+        val rows: u64, edit image: f32, edit mask: f32, out unmasked: bool,
+        out context_alpha: f64, val job: u64);
+    fn plane_finite = drb_plane_finite(slice plane: f32, out out: bool, val job: u64);
+    fn model_fill_at = drb_model_fill_at(
+        slice plane: f32, val side: u32, slice crop: [u32; 4], val px: u32, val py: u32,
+        edit out: f64);
+    fn model_composite = drb_model_composite(
+        val c: f64, slice fill: f64, slice under: f64, edit out: f64);
+    fn pick_native = drb_pick_native(
+        slice covered: [u32; 4], slice sizes: [u32; 2], out out: usize);
+    fn gen_crop = drb_gen_crop(
+        slice covered: [u32; 4], slice canvas: u32, slice native: u32, edit out: [u32; 4]);
+    fn encode_native = drb_encode_native(
+        slice image: f32, slice mask: f32, edit image_out: u8, edit mask_out: u8, val job: u64);
+    fn gen_fill_row = drb_gen_fill_row(
+        slice result: u8, slice size: u32, slice crop: [u32; 4], val x: u32, val y: u32,
+        edit out: [f64; 3]);
+    fn png_size = drb_png_size(slice png: u8, edit out: u32, out found: bool);
 }
 
 /// `answer`, or a panic with the trap's message when it is 0 (module doc). Call it on the thread
@@ -1593,6 +1713,10 @@ pub mod probe_sampling;
 #[doc(hidden)]
 #[path = "blood_probe_detail.rs"]
 pub mod probe_detail;
+
+#[doc(hidden)]
+#[path = "blood_probe_fill.rs"]
+pub mod probe_fill;
 
 #[doc(hidden)]
 #[path = "blood_probe_ops.rs"]

@@ -3,7 +3,7 @@
 //! and the pre-walk bound on how many components the walk can find,
 //! which the heal and the byte inpaint reserve by; the byte Content-Aware
 //! Fill admission also re-admits by it, over the caller's coverage bytes
-//! through [`component_count_bound_where`].
+//! through [`component_count_bound_bytes`].
 //!
 //! # The component-count bound
 //!
@@ -33,12 +33,16 @@
 //! `window_buffers`, the one 4-connected `components_with_context` walk the healing family shares,
 //! and `component_count_bound`, whose module doc proves it never undercounts (the left test is `x >
 //! 0`, never `i > 0`). It has a second caller, the byte inpaint, through `doc_heal`'s
-//! re-export. The bound's master is `component_count_bound_where` (a predicate on the
-//! canvas index; `component_count_bound` delegates), whose third caller is the byte Content-Aware
-//! Fill's re-admission over its coverage bytes.
+//! re-export. A third caller is the byte Content-Aware Fill's re-admission, over its coverage bytes.
+//!
+//! The walk, the bound and the window planes run in `blood/heal_components.blood`. The walk hands each
+//! component over as it ends, so the longest component's indices are held twice for that moment.
 
+use std::cell::RefCell;
+
+use crate::blood;
+use crate::blood_host::{Components, Hosted};
 use crate::job_control::JobContext;
-use std::collections::VecDeque;
 
 /// One 4-connected run of covered canvas pixels. This is the MASTER copy for
 /// the whole healing family: `doc_inpaint` splits its hole into the same
@@ -84,35 +88,18 @@ impl Component {
         let (ww, wh) = size;
         let mut region = vec![0u8; ww * wh];
         let mut write = vec![0u8; ww * wh];
-        for (k, &p) in self.pixels.iter().enumerate() {
-            control.every(k)?;
-            let (cx, cy) = (p as usize % canvas_w, p as usize / canvas_w);
-            let i = (cy - origin.1 as usize) * ww + (cx - origin.0 as usize);
-            region[i] = overlay[p as usize * 4 + 3];
-            // The hard cut of `doc_heal`'s module doc: full weight inside the α = 128
-            // contour, nothing outside it.
-            write[i] = 255;
-        }
         let mut source = vec![0u8; ww * wh * 3];
-        for wyi in 0..wh {
-            for wxi in 0..ww {
-                let i = wyi * ww + wxi;
-                control.every(i)?;
-                let p = (origin.1 as usize + wyi) * canvas_w + (origin.0 as usize + wxi);
-                let alpha = overlay[p * 4 + 3];
-                if alpha == 0 {
-                    continue;
-                }
-                // Straight source colour: divide the premultiplied bytes by
-                // their own alpha, as `doc_paint::painting_layer_blend`
-                // (the master copy of this un-premultiply) does; the min
-                // guards a malformed colour byte above its alpha.
-                for c in 0..3 {
-                    let v = f32::from(overlay[p * 4 + c]) * 255.0 / f32::from(alpha);
-                    source[i * 3 + c] = v.min(255.0).round() as u8;
-                }
-            }
-        }
+        blood::finished(blood::window_buffers(
+            &self.pixels,
+            overlay,
+            canvas_w,
+            &[origin.0 as usize, origin.1 as usize],
+            ww,
+            &mut region,
+            &mut write,
+            &mut source,
+            blood::host(&control),
+        ))?;
         Ok((region, write, source))
     }
 }
@@ -129,49 +116,17 @@ pub(crate) fn components_with_context(
     h: usize,
     control: JobContext<'_>,
 ) -> Result<Vec<Component>, String> {
-    control.check()?;
-    let mut seen = vec![false; w * h];
-    let mut out = Vec::new();
-    let mut queue: VecDeque<u32> = VecDeque::new();
-    for start in 0..w * h {
-        control.every(start)?;
-        if seen[start] || !covered[start] {
-            continue;
-        }
-        seen[start] = true;
-        queue.push_back(start as u32);
-        let mut pixels = Vec::new();
-        let (mut x0, mut y0) = (u32::MAX, u32::MAX);
-        let (mut x1, mut y1) = (0u32, 0u32);
-        while let Some(p) = queue.pop_front() {
-            control.every(pixels.len())?;
-            pixels.push(p);
-            let (x, y) = (p as usize % w, p as usize / w);
-            x0 = x0.min(x as u32);
-            y0 = y0.min(y as u32);
-            x1 = x1.max(x as u32);
-            y1 = y1.max(y as u32);
-            let neighbors = [
-                (x > 0, p.wrapping_sub(1)),
-                (x + 1 < w, p + 1),
-                (y > 0, p.wrapping_sub(w as u32)),
-                (y + 1 < h, p + w as u32),
-            ];
-            for (inside, q) in neighbors {
-                let q = q as usize;
-                if !inside || seen[q] || !covered[q] {
-                    continue;
-                }
-                seen[q] = true;
-                queue.push_back(q as u32);
-            }
-        }
-        out.push(Component {
-            pixels,
-            bounds: (x0, y0, x1, y1),
+    let out = RefCell::new(Vec::new());
+    let found = |pixels: &[u32], bounds: [u32; 4]| {
+        out.borrow_mut().push(Component {
+            pixels: pixels.to_vec(),
+            bounds: bounds.into(),
         });
-    }
-    Ok(out)
+    };
+    let host = Hosted::<Components>::new(&found);
+    let answer = blood::components(covered, w, h, host.context(), blood::host(&control));
+    host.settle(answer)?;
+    Ok(out.into_inner())
 }
 
 /// An upper bound on the number of components [`components_with_context`]
@@ -181,40 +136,32 @@ pub(crate) fn components_with_context(
 /// `control` every `EVERY_INTERVAL` pixels. Its two callers reserve their
 /// pre-walk component records by it: `doc_heal`'s heal and
 /// `doc_inpaint`'s byte inpaint, through `doc_heal`'s re-export.
-/// It is [`component_count_bound_where`] over the plane; the content-aware
-/// fill reaches the same count through that predicate form directly.
 pub(crate) fn component_count_bound(
     covered: &[bool],
     w: usize,
     h: usize,
     control: JobContext<'_>,
 ) -> Result<u64, String> {
-    component_count_bound_where(w, h, |i| covered[i], control)
+    let mut starts = 0;
+    let answer = blood::component_bound(covered, w, h, &mut starts, blood::host(&control));
+    blood::finished(answer)?;
+    Ok(starts)
 }
 
-/// [`component_count_bound`]'s count over a predicate on the canvas index —
-/// the MASTER copy of the bound. `doc_content_aware`'s byte fill asks
-/// it over its coverage bytes at `Caller::Fill`'s hole threshold without
+/// [`component_count_bound`]'s count over coverage bytes, covered at `threshold` and over.
+/// `doc_content_aware`'s byte fill asks
+/// it over its coverage at `Caller::Fill`'s hole threshold without
 /// building the `bool` plane the kernel builds from the same bytes, so its
 /// count equals the kernel's pre-walk count.
-pub(crate) fn component_count_bound_where(
+pub(crate) fn component_count_bound_bytes(
+    coverage: &[u8],
+    threshold: u8,
     w: usize,
     h: usize,
-    covered: impl Fn(usize) -> bool,
     control: JobContext<'_>,
 ) -> Result<u64, String> {
-    let mut starts = 0u64;
-    for i in 0..w * h {
-        control.every(i)?;
-        if !covered(i) {
-            continue;
-        }
-        let (x, y) = (i % w, i / w);
-        let left = x > 0 && covered(i - 1);
-        let up = y > 0 && covered(i - w);
-        if !left && !up {
-            starts += 1;
-        }
-    }
+    let (mut starts, job) = (0, blood::host(&control));
+    let answer = blood::component_bound_u8(coverage, threshold, w, h, &mut starts, job);
+    blood::finished(answer)?;
     Ok(starts)
 }

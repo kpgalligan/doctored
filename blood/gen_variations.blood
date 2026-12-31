@@ -1,0 +1,35 @@
+// A stored picture's size, ported from `core/src/gen_variations.rs`: the table, its caps and the PNG codec are
+// there.
+namespace doctored.gen_variations
+
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+/// `IHDR`.
+const IHDR: u32 = 0x4948_4452
+
+/// A PNG's IHDR size, read from its first 24 bytes without inflating
+/// anything; `None` for bytes that do not start as a PNG.
+fn png_size(png: [u8]) -> Option<[u32; 2]> {
+    if png.len() < 24 { return .None }
+    for i in 0..8 { if png[i] != PNG_SIGNATURE[i] { return .None } }
+    if word(png, 12) != IHDR || word(png, 8) != 13 { return .None }
+    .Some([word(png, 16), word(png, 20)])
+}
+
+fn word(png: [u8], at: u64) -> u32 {
+    (png[at].to_u32() << 24)
+        | (png[at + 1].to_u32() << 16)
+        | (png[at + 2].to_u32() << 8)
+        | png[at + 3].to_u32()
+}
+
+/// For `core/src/gen_variations.rs`; `found` says whether `out` was written. Answers 1.
+@export("drb_png_size")
+pub fn export_png_size(png: [u8], mut out: [u32], mut found: bool) -> i32 {
+    found = false
+    if png_size(png) is .Some(size) {
+        found = true
+        out[0] = size[0]
+        out[1] = size[1]
+    }
+    1
+}

@@ -54,6 +54,33 @@ pub fn signed_distance(
     }
 }
 
+/// Moves `mask`'s 50 % contour `offset` px outward (inward below 0), anti-aliased over about a pixel.
+/// `field` is working memory of the mask's size, left holding the distances.
+pub fn offset_contour(
+    mut mask: [u8],
+    w: u64,
+    h: u64,
+    offset: f32,
+    mut field: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    mask_distance(mask, w, h, mut field, job)?
+    for i in 0..mask.len() {
+        job.every(i)?
+        mask[i] = coverage_byte(field[i] + offset)
+    }
+}
+
+/// `signed_distance` of a coverage mask, in at 128 and over.
+fn mask_distance(mask: [u8], w: u64, h: u64, mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    signed_distance(w, h, mut out, job, { start, mut member =>
+        for x in 0..member.len() { member[x] = mask[start + x] >= 128 }
+    })?
+}
+
 /// One line of the transform: its values, its distances, and the lower envelope's parabola vertices and
 /// the boundaries between them.
 struct Line {
@@ -158,4 +185,30 @@ pub fn export_signed_distance(w: u64, h: u64, mut out: [f32], context: u64, job:
 pub fn export_coverage_byte(x: f32, mut out: u8) -> i32 {
     out = coverage_byte(x)
     1
+}
+
+/// `offset_contour` with `field` lent by the caller.
+@export("drb_offset_contour")
+pub fn export_offset_contour(
+    mut mask: [u8],
+    w: u64,
+    h: u64,
+    offset: f32,
+    mut field: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        offset_contour(mut mask, w, h, offset, mut field, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_mask_distance")
+pub fn export_mask_distance(mask: [u8], w: u64, h: u64, mut out: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        mask_distance(mask, w, h, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

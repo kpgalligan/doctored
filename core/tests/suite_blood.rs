@@ -87,6 +87,9 @@ mod edge_refine_oracle;
 #[path = "common/equalize_oracle.rs"]
 mod equalize_oracle;
 #[allow(dead_code)]
+#[path = "common/fill_align_box_oracle.rs"]
+mod fill_align_box_oracle;
+#[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
 #[allow(dead_code)]
@@ -111,6 +114,12 @@ mod gaussian_blur_filter_oracle;
 #[path = "common/gaussian_plane_oracle.rs"]
 mod gaussian_plane_oracle;
 #[allow(dead_code)]
+#[path = "common/gen_fill_oracle.rs"]
+mod gen_fill_oracle;
+#[allow(dead_code)]
+#[path = "common/gen_variations_oracle.rs"]
+mod gen_variations_oracle;
+#[allow(dead_code)]
 #[path = "common/gradient_field_oracle.rs"]
 mod gradient_field_oracle;
 #[allow(dead_code)]
@@ -126,8 +135,20 @@ mod hdr_toning_oracle;
 #[path = "common/hdr_transfer_oracle.rs"]
 mod hdr_transfer_oracle;
 #[allow(dead_code)]
+#[path = "common/heal_components_oracle.rs"]
+mod heal_components_oracle;
+#[allow(dead_code)]
 #[path = "common/icc_lut_oracle.rs"]
 mod icc_lut_oracle;
+#[allow(dead_code)]
+#[path = "common/inpaint_em_oracle.rs"]
+mod inpaint_em_oracle;
+#[allow(dead_code)]
+#[path = "common/inpaint_exemplar_oracle.rs"]
+mod inpaint_exemplar_oracle;
+#[allow(dead_code)]
+#[path = "common/inpaint_sample_oracle.rs"]
+mod inpaint_sample_oracle;
 #[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
@@ -201,6 +222,12 @@ mod panorama_gain_oracle;
 #[path = "common/panorama_seam_oracle.rs"]
 mod panorama_seam_oracle;
 #[allow(dead_code)]
+#[path = "common/patchmatch_nnf_oracle.rs"]
+mod patchmatch_nnf_oracle;
+#[allow(dead_code)]
+#[path = "common/patchmatch_oracle.rs"]
+mod patchmatch_oracle;
+#[allow(dead_code)]
 #[path = "common/pattern_tile_oracle.rs"]
 mod pattern_tile_oracle;
 #[allow(dead_code)]
@@ -248,6 +275,9 @@ mod raw_local_tone_oracle;
 #[allow(dead_code)]
 #[path = "common/reference_point_oracle.rs"]
 mod reference_point_oracle;
+#[allow(dead_code)]
+#[path = "common/remove_model_oracle.rs"]
+mod remove_model_oracle;
 #[allow(dead_code)]
 #[path = "common/render_clouds_oracle.rs"]
 mod render_clouds_oracle;
@@ -333,6 +363,9 @@ mod sky_group_oracle;
 #[path = "common/sky_harmonize_oracle.rs"]
 mod sky_harmonize_oracle;
 #[allow(dead_code)]
+#[path = "common/spot_heal_type_oracle.rs"]
+mod spot_heal_type_oracle;
+#[allow(dead_code)]
 #[path = "common/stack_moments_oracle.rs"]
 mod stack_moments_oracle;
 #[allow(dead_code)]
@@ -369,8 +402,14 @@ mod blood_detail;
 mod blood_develop;
 #[path = "blood_field.rs"]
 mod blood_field;
+#[path = "blood_fill.rs"]
+mod blood_fill;
 #[path = "blood_gaussian.rs"]
 mod blood_gaussian;
+#[path = "blood_generate.rs"]
+mod blood_generate;
+#[path = "blood_heal.rs"]
+mod blood_heal;
 #[path = "blood_lab.rs"]
 mod blood_lab;
 #[path = "blood_liquify.rs"]

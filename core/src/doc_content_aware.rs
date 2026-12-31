@@ -41,7 +41,7 @@
 //! mask + `NEW_LAYER_CANVAS_BYTES·n` (9n) for a new layer. The
 //! metadata export prices `records = area` (Swift admits by it); the edit,
 //! once its coverage is in hand, re-admits at `records =
-//! doc_heal::component_count_bound_where` over that coverage at
+//! doc_heal::component_count_bound_bytes` over that coverage at
 //! `Caller::Fill`'s hole threshold — exactly the kernel's own pre-walk
 //! count, and the walk's count after it is no larger. Since that count is ≤
 //! covered ≤ `area`, the edit's figure never exceeds the export's. It is
@@ -152,7 +152,7 @@
 //! `NEW_LAYER_CANVAS_BYTES` is measured at 9 (was 16); the raw numbers are in `# Admission`.
 //! `FillAdmission` keeps the terms and prices them by `total(records)`: the in-place layer
 //! term is `min(layer bytes, 4·window)`, the metadata export charges the box's area in records, and
-//! the edit re-admits at the coverage's `component_count_bound_where` (the kernel's own pre-walk
+//! the edit re-admits at the coverage's `component_count_bound_bytes` (the kernel's own pre-walk
 //! count) after its bounds check; `heal_job`'s cancel-bench also times the fill's new-layer
 //! deposit.
 use crate::doc::DrDocument;
@@ -359,10 +359,11 @@ impl DrDocument {
         }
         // Re-admitted by the coverage's own component bound: the
         // kernel's pre-walk count over the same bytes at the same threshold.
-        let starts = crate::doc_heal::component_count_bound_where(
+        let starts = crate::doc_heal::component_count_bound_bytes(
+            coverage,
+            threshold,
             self.width as usize,
             self.height as usize,
-            |i| coverage[i] >= threshold,
             job,
         )?;
         let scratch = admission.total(starts);

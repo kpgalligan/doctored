@@ -13,7 +13,7 @@
 //!    the image is transparent on the hole, so an API that reads its edit
 //!    area from the image's alpha (OpenAI's GPT Image) generates there.
 //! 3. APPLY. The provider's picture read back at each pixel of the covered
-//!    rect ([`fill_at`]), opaque; the selection's own coverage becomes the
+//!    rect ([`fill_row`]), opaque; the selection's own coverage becomes the
 //!    new layer's mask, so nothing outside it changes.
 //!
 //! Generative Expand reuses all three steps: its coverage is
@@ -23,12 +23,14 @@
 //! Every value stays in the document's encoding: the provider sees and
 //! answers display-encoded pictures, so there is no colour conversion either
 //! way.
+//!
+//! The pixel math is `blood/gen_fill.blood`'s; here are the sizes, the refusals and the plan.
 
 use std::ops::RangeInclusive;
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::remove_model::Rect;
-use crate::sampling_radial::sample_exact;
 
 /// The native sides a provider may declare: 64 is the smallest picture an
 /// image model still has context in, 2048 the largest side any provider the
@@ -60,16 +62,13 @@ pub(crate) fn pick_native(covered: Rect, sizes: &[(u32, u32)]) -> Result<(u32, u
     if sizes.is_empty() {
         return Err("generative fill needs at least one native size".into());
     }
-    let aspect = f64::from(covered.2.max(1)) / f64::from(covered.3.max(1));
-    let mut best: Option<((u32, u32), f64)> = None;
     for &size in sizes {
         check_native(size)?;
-        let score = (f64::from(size.0) / f64::from(size.1) / aspect).ln().abs();
-        if best.is_none_or(|(_, b)| score < b) {
-            best = Some((size, score));
-        }
     }
-    Ok(best.map(|(size, _)| size).unwrap_or(sizes[0]))
+    let pairs: Vec<[u32; 2]> = sizes.iter().map(|&size| size.into()).collect();
+    let mut best = 0;
+    blood::pick_native(&[covered.into()], &pairs, &mut best);
+    Ok(sizes[best])
 }
 
 /// The crop sent at `native` around `covered` on a `canvas`: `k = max(1,
@@ -88,26 +87,10 @@ pub(crate) fn pick_native(covered: Rect, sizes: &[(u32, u32)]) -> Result<(u32, u
 /// the canvas (the GVAR reader requires `inside(crop, raster)`). A crop
 /// smaller than the native size (`k = 1` on a small hole) is resampled UP.
 pub(crate) fn crop(covered: Rect, canvas: (u32, u32), native: (u32, u32)) -> Rect {
-    let (x0, y0, w, h) = covered;
-    let (nw, nh) = (f64::from(native.0), f64::from(native.1));
-    let (cw_max, ch_max) = (f64::from(canvas.0), f64::from(canvas.1));
-    let k = 1f64
-        .max(2.0 * f64::from(w) / nw)
-        .max(2.0 * f64::from(h) / nh);
-    let fits = k.min(cw_max / nw).min(ch_max / nh);
-    let k = (f64::from(w) / nw).max(f64::from(h) / nh).max(fits);
-    let cw = ((k * nw).ceil() as i64).min(i64::from(canvas.0));
-    let ch = ((k * nh).ceil() as i64).min(i64::from(canvas.1));
-    let place = |start: u32, extent: u32, size: i64, total: u32| -> u32 {
-        let centred = i64::from(start) + i64::from(extent) / 2 - size / 2;
-        centred.clamp(0, i64::from(total) - size) as u32
-    };
-    (
-        place(x0, w, cw, canvas.0),
-        place(y0, h, ch, canvas.1),
-        cw as u32,
-        ch as u32,
-    )
+    let mut out = [[0; 4]];
+    let (canvas, native) = ([canvas.0, canvas.1], [native.0, native.1]);
+    blood::gen_crop(&[covered.into()], &canvas, &native, &mut out);
+    out[0].into()
 }
 
 /// Generative Expand's coverage of a pixel whose composite alpha is `alpha`
@@ -117,11 +100,6 @@ pub(crate) fn crop(covered: Rect, canvas: (u32, u32), native: (u32, u32)) -> Rec
 /// the composite over an opaque pixel is the picture unchanged.
 pub(crate) fn transparency_coverage(alpha: u16) -> u16 {
     u16::MAX - alpha
-}
-
-/// A unit sample as a byte, rounded.
-fn byte(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// The two pictures the provider takes, from `native_mean`'s planes over
@@ -149,47 +127,22 @@ pub(crate) fn encode_native(
     {
         return Err("invalid generative fill input buffers".into());
     }
-    for i in 0..cells {
-        job.every(i)?;
-        let at = 4 * i;
-        image_out[at] = byte(image[i]);
-        image_out[at + 1] = byte(image[cells + i]);
-        image_out[at + 2] = byte(image[2 * cells + i]);
-        let hole = mask[i] > 0.0;
-        image_out[at + 3] = if hole { 0 } else { 255 };
-        mask_out[at..at + 4].copy_from_slice(if hole {
-            &[255, 255, 255, 0]
-        } else {
-            &[0, 0, 0, 255]
-        });
-    }
-    Ok(())
+    let job = blood::host(&job);
+    blood::finished(blood::encode_native(image, mask, image_out, mask_out, job))
 }
 
-/// The provider's fill at canvas pixel `(px, py)`: its straight RGBA8
-/// `result` of `size` read as opaque `[r, g, b, 1]` with
-/// `sampling_radial::sample_exact` (bilinear, the pixel centre mapped into
-/// the crop's frame at the result's size), in 0…1. The master copy of this
-/// read is `remove_model::fill_at`, which reads the model's f32 plane; this
-/// twin reads bytes and maps through the result's own size, since a provider
-/// may answer a size other than the one asked for. Bilinear for the same
-/// reason as the master: a nearest read would print the cells as blocks
-/// across the hole when the crop was resampled down.
-pub(crate) fn fill_at(result: &[u8], size: (u32, u32), crop: Rect, px: u32, py: u32) -> [f64; 3] {
-    let read = |i: usize| {
-        let at = 4 * i;
-        [
-            f32::from(result[at]) / 255.0,
-            f32::from(result[at + 1]) / 255.0,
-            f32::from(result[at + 2]) / 255.0,
-            1.0,
-        ]
-    };
-    let (cx, cy, cw, ch) = crop;
-    let qx = (f64::from(px) + 0.5 - f64::from(cx)) * f64::from(size.0) / f64::from(cw);
-    let qy = (f64::from(py) + 0.5 - f64::from(cy)) * f64::from(size.1) / f64::from(ch);
-    let v = sample_exact(&read, (size.0 as usize, size.1 as usize), (qx, qy), true);
-    [v[0], v[1], v[2]].map(|c| c.clamp(0.0, 1.0))
+/// The provider's fill at the canvas pixels from `(x, y)` along its row, one for each of `out`: its
+/// straight RGBA8 `result` of `size` read as opaque with `sampling_radial`'s exact read (bilinear,
+/// each pixel centre mapped into the crop's frame at the result's size), in 0…1. A provider may answer
+/// a size other than the one asked for, so the frame is the result's own.
+pub(crate) fn fill_row(
+    result: &[u8],
+    size: (u32, u32),
+    crop: Rect,
+    (x, y): (u32, u32),
+    out: &mut [[f64; 3]],
+) {
+    blood::gen_fill_row(result, &[size.0, size.1], &[crop.into()], x, y, out);
 }
 
 /// The kernel's own working set on a `width` × `height` canvas at `native`,

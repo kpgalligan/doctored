@@ -25,3 +25,11 @@ test "a value comes back from its place in the total order" {
         assert from_total_order32(total_order32(v)).to_bits() == b
     }
 }
+
+test "next_up64 steps to the next value and stays at infinity and NaN" {
+    assert doctored.float.next_up64(1.0) == 1.0000000000000002
+    assert doctored.float.next_up64(-1.0) == -0.9999999999999999
+    assert doctored.float.next_up64(-0.0).to_bits() == 1
+    assert doctored.float.next_up64(std.f64.INFINITY) == std.f64.INFINITY
+    assert doctored.float.next_up64(std.f64.NAN).is_nan()
+}

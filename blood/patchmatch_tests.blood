@@ -1,0 +1,29 @@
+namespace doctored.patchmatch_tests
+
+/// A `w` × `h` hole mask, the box from `(x, y)` to `(to_x, to_y)` in it.
+fn boxed(w: u64, h: u64, x: u64, y: u64, to_x: u64, to_y: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(w * h, false)
+    for row in y..to_y + 1 { for col in x..to_x + 1 { out[row * w + col] = true } }
+    out
+}
+
+test "a hole with room on both axes is coarsened, one that would lose an axis is not" {
+    let room = boxed(100, 100, 30, 30, 69, 69)
+    assert doctored.patchmatch.should_coarsen(doctored.patchmatch.masks(100, 100, 3, room, room, []))
+    // 12 px above and below: half of it holds no patch.
+    let narrow = boxed(100, 64, 30, 12, 69, 51)
+    let plane = doctored.patchmatch.masks(100, 64, 3, narrow, narrow, [])
+    assert doctored.patchmatch.coarsenable(plane)
+    assert !doctored.patchmatch.should_coarsen(plane)
+}
+
+test "the coarsest level runs ten iterations, more for a wide hole it can afford" {
+    let small = boxed(60, 60, 20, 20, 33, 33)
+    let wide = boxed(90, 90, 15, 15, 75, 75)
+    let few = doctored.patchmatch.masks(60, 60, 3, small, small, [])
+    let many = doctored.patchmatch.masks(90, 90, 3, wide, wide, [])
+    assert doctored.patchmatch.coarsest_iterations(few, 5) == 10
+    assert doctored.patchmatch.coarsest_iterations(many, 5) == 78
+    assert doctored.patchmatch.coarsest_iterations(many, 4) == 64
+    assert doctored.patchmatch.coarsest_iterations(many, 1) == 10
+}

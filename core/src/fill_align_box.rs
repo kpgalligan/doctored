@@ -21,8 +21,11 @@
 //! selection's bounds; the coverage bounds are the same box for both, so an
 //! imported mask and an in-app one align alike. A mask edit does not move an
 //! already rendered fill: the box is read at the fill's next render.
+//!
+//! The bounds and the clip are `blood/fill_align_box.blood`'s, which asks for the samples a row at a time.
 
-use crate::layer_rect::nonzero_rect;
+use crate::blood;
+use crate::blood_host::{Hosted, Values};
 
 /// A mask's raw coverage as the rule reads it, in place: `covered(i)` is
 /// whether sample `i` (row-major over `dimensions`) is above zero, `samples`
@@ -54,24 +57,22 @@ pub(crate) fn align_box(canvas: (u32, u32), mask: Option<MaskCoverage<'_>>) -> [
     if !mask.enabled || mask.outside != 0 || mask.samples != count {
         return whole;
     }
-    let Some((x, y, bw, bh)) = nonzero_rect((w, h), mask.covered) else {
-        return whole;
+    let covered = |start: usize, row: &mut [f64]| {
+        for (i, value) in (start..).zip(row) {
+            *value = f64::from(u8::from((mask.covered)(i)));
+        }
     };
-    // In i64: a mask offset near the i32 range plus a plane side cannot wrap.
-    let left = i64::from(mask.offset.0) + i64::from(x);
-    let top = i64::from(mask.offset.1) + i64::from(y);
-    let (right, bottom) = (left + i64::from(bw), top + i64::from(bh));
-    let (x0, y0) = (left.max(0), top.max(0));
-    let (x1, y1) = (
-        right.min(i64::from(canvas.0)),
-        bottom.min(i64::from(canvas.1)),
+    let host = Hosted::<Values>::new(&covered);
+    let mut out = whole;
+    let answer = blood::align_box(
+        &[canvas.0, canvas.1],
+        &[w, h],
+        &[mask.offset.0, mask.offset.1],
+        host.context(),
+        &mut out,
     );
-    if x1 <= x0 || y1 <= y0 {
-        return whole;
-    }
-    // Every value now lies within the canvas, which is at most `u32`; the
-    // core's canvases are far inside `i32`.
-    [x0, y0, x1 - x0, y1 - y0].map(|v| i32::try_from(v).unwrap_or(i32::MAX))
+    // The reader refuses nothing and there is no job, so only its panic ends the call early.
+    host.settle(answer).map_or(whole, |_| out)
 }
 
 fn clamp_i32(v: u32) -> i32 {

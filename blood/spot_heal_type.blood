@@ -1,0 +1,650 @@
+// The Spot Healing Brush's Proximity Match and Create Texture, ported from `core/src/spot_heal_type.rs`, whose
+// module doc has what each is and the contract they share with `inpaint_em`'s fill. The Type itself, its
+// parameters and the refusals' sentences are there.
+namespace doctored.spot_heal_type
+
+/// The most per-pixel comparisons Proximity Match's coarse offset search may
+/// make: 2^27, about a tenth of a second of byte arithmetic. The search
+/// stride is the smallest that keeps the offset grid times the pixels each
+/// offset compares under it, so a huge stroke costs a coarser search, never
+/// a longer one; the halving refinement adds at most `9·N` per halving.
+const PROXIMITY_COMPARE_BUDGET: u64 = 134_217_728
+
+/// How far past the band's own residual range, as a share of that range, a
+/// pixel under the stroke may lie and still be texture rather than blemish.
+/// An eighth keeps a texture's tail that the band's few hundred samples did
+/// not happen to reach, while a spot darker or brighter than everything
+/// around it is left out of the pool (take1's dark disc sits 20 codes below
+/// stripes 130 codes apart, past their 16-code allowance).
+const TEXTURE_ADMIT_SHARE: f64 = 0.125
+
+/// The admission allowance on a band with no spread at all (a flat field),
+/// relative to the band's largest magnitude: f64 round-off of the fitted
+/// plane, not a tolerance, so a flat field admits only itself at any depth.
+const TEXTURE_ROUNDOFF: f64 = 1e-9
+
+/// No offset carries the stroke onto clean picture, or the stroke covers no pixel with colour.
+@derive(Copy)
+struct Nothing { stage: u32 = 0 }
+
+/// The hole grown by one pixel — `inpaint_em`'s solve region, from the
+/// same contour offset, so every type hands the write-back the same shape — in `grown`, and the distance to
+/// the hole's contour in `sdf`, which holds it already where `measured`.
+fn region_and_distance(
+    plane: doctored.patchmatch.Plane,
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..grown.len() { grown[i] = if plane.hole[i] { 255 } else { 0 } }
+    if measured {
+        let field: Vec<f32> = Vec.filled(grown.len(), 0.0)
+        doctored.doc_select.offset_contour(mut grown, plane.w, plane.h, 1.0, mut field, control)?
+        return
+    }
+    doctored.doc_select.offset_contour(mut grown, plane.w, plane.h, 1.0, mut sdf, control)?
+    doctored.inpaint_em.hole_distance(plane.hole, plane.w, plane.h, mut sdf, control)?
+}
+
+/// The window coordinates of every pixel in `region`'s coverage.
+fn covered(grown: [u8], w: u64) -> Vec<[i64; 2]> {
+    let out: Vec<[i64; 2]> = []
+    for i in 0..grown.len() {
+        if grown[i] >= doctored.inpaint_em.COVERED_THRESHOLD {
+            out.push([(i % w).to_i64(), (i / w).to_i64()])
+        }
+    }
+    out
+}
+
+/// A pixel that may be copied from: real colour, not any hole, eligible.
+@inline(always)
+fn usable(plane: doctored.patchmatch.Plane, i: u64) -> bool { plane.data[i] && plane.permits(i) }
+
+/// Every usable pixel outside the hole within `band` px of it.
+/// Outside pixels have a negative distance; the nearest are about -0.5.
+fn surrounds(plane: doctored.patchmatch.Plane, sdf: [f32], band: f32) -> Vec<[i64; 2]> {
+    let out: Vec<[i64; 2]> = []
+    for i in 0..plane.hole.len {
+        if !plane.hole[i] && sdf[i] < 0.0 && -sdf[i] <= band && usable(plane, i) {
+            out.push([(i % plane.w).to_i64(), (i / plane.w).to_i64()])
+        }
+    }
+    out
+}
+
+/// One scored offset, compared by score, then `dx² + dy²`, then `dy`, then `dx` —
+/// the lowest score, then the nearer offset, then the higher, then the
+/// further left, so a tie between equally good patches always lands on the
+/// same one whatever order the search visited them in.
+@derive(Copy)
+struct Scored {
+    score: f64
+    reach: i64
+    dy: i64
+    dx: i64
+}
+
+fn better(a: Scored, best: Option<Scored>) -> bool {
+    let .Some(b) = best else { return true }
+    if a.score < b.score { return true }
+    if !(a.score == b.score) { return false }
+    if a.reach != b.reach { return a.reach < b.reach }
+    if a.dy != b.dy { return a.dy < b.dy }
+    a.dx < b.dx
+}
+
+/// The usable pixel at `(x, y)`, if that is one.
+@inline(always)
+fn landing(plane: doctored.patchmatch.Plane, x: i64, y: i64) -> Option<u64> {
+    if x < 0 || y < 0 || x >= plane.w.to_i64() || y >= plane.h.to_i64() { return .None }
+    let q = y.to_u64() * plane.w + x.to_u64()
+    if usable(plane, q) { .Some(q) } else { .None }
+}
+
+/// The offset's score, `None` where it is not a candidate (`proximity_match`).
+fn evaluate<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    targets: [[i64; 2]],
+    boundary: [[i64; 2]],
+    dx: i64,
+    dy: i64,
+) -> Option<Scored> {
+    let c = plane.c
+    for p in targets { if landing(plane, p[0] + dx, p[1] + dy) is .None { return .None } }
+    let sum: f64 = 0.0
+    let landed: u64 = 0
+    for p in boundary {
+        if landing(plane, p[0] + dx, p[1] + dy) is .Some(q) {
+            let from = p[1].to_u64() * plane.w + p[0].to_u64()
+            let a = rgb[from * c..from * c + c]
+            let b = rgb[q * c..q * c + c]
+            sum += doctored.inpaint_sample.Sample.squared_distance<S>(a, b)
+            landed += 1
+        }
+    }
+    if landed * 2 < boundary.len() { return .None }
+    let score = if landed == 0 { 0.0 } else { sum / landed.to_f64() }
+    .Some(Scored { score, reach: dx * dx + dy * dy, dy, dx })
+}
+
+/// Proximity Match: the region copied whole from the offset `d` whose band
+/// matches best, into `source`, which holds the plane's colours.
+///
+/// The band `B` is every usable pixel outside the hole within `reach`
+/// px of it. An offset is a candidate when it carries EVERY region pixel onto
+/// a usable pixel of the window (real colour, not any hole, eligible) — a
+/// patch that lands partly on another blemish or off the window is not a
+/// patch — and carries at least half of `B` onto usable pixels too, so the
+/// score compares a real share of the surroundings. The score is the mean
+/// squared colour distance over the band pixels that land; the lowest wins.
+///
+/// The search covers `[-R, R]²` with `R = ⌈ring⌉`, coarse at the stride
+/// `PROXIMITY_COMPARE_BUDGET` allows, then refined by halving the stride
+/// around the best offset (a 3 × 3 neighbourhood at each), which recovers the
+/// exact offset of a smooth score basin without paying for every offset.
+fn proximity_match<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    mut source: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    ring: f32,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Nothing } {
+    control.check()?
+    region_and_distance(plane, mut grown, mut sdf, measured, control)?
+    let targets = covered(grown, plane.w)
+    let boundary = surrounds(plane, sdf, band)
+
+    let radius = doctored.float.max32(ring, 0.0).ceil().to_i64()
+    let compares = std.num.max(targets.len() + boundary.len(), 1)
+    let stride = coarse_stride(radius, compares)
+    let side = 2 * radius / stride + 1
+    let found: Option<Scored> = .None
+    let index: u64 = 0
+    for ky in 0..side {
+        for kx in 0..side {
+            control.every(index)?
+            index += 1
+            let dx = -radius + kx * stride
+            let dy = -radius + ky * stride
+            if evaluate(plane, rgb, targets, boundary, dx, dy) is .Some(scored) {
+                if better(scored, found) { found = .Some(scored) }
+            }
+        }
+    }
+    let .Some(best) = found else { fail Nothing {} }
+    let step = stride
+    while step > 1 {
+        step = (step + 1) / 2
+        let bx = best.dx
+        let by = best.dy
+        for oy in -1i64..2 {
+            for ox in -1i64..2 {
+                control.every(index)?
+                index += 1
+                if evaluate(plane, rgb, targets, boundary, bx + ox * step, by + oy * step) is .Some(scored) {
+                    if better(scored, .Some(best)) { best = scored }
+                }
+            }
+        }
+    }
+
+    let c = plane.c
+    for k in 0..targets.len() {
+        control.every(k)?
+        let t = targets[k]
+        let p = t[1].to_u64() * plane.w + t[0].to_u64()
+        let q = (t[1] + best.dy).to_u64() * plane.w + (t[0] + best.dx).to_u64()
+        for n in 0..c { source[p * c + n] = rgb[q * c + n] }
+    }
+}
+
+/// The smallest stride whose grid fits the budget; at `2R + 1` the grid is
+/// one offset, so the search always ends.
+fn coarse_stride(radius: i64, compares: u64) -> i64 {
+    for s in 1..2 * radius + 2 {
+        let side = (2 * radius / s + 1).to_u64()
+        let work = std.u64.saturating_mul(std.u64.saturating_mul(side, side), compares)
+        if work <= PROXIMITY_COMPARE_BUDGET { return s }
+    }
+    2 * radius + 1
+}
+
+/// A per-channel least-squares plane `mean + b·(x − mx) + c·(y − my)` over
+/// the reference (the band, else the stroke's solid pixels), or all zeros
+/// when the texture is tiled raw.
+///
+/// Centred coordinates keep the normal equations well conditioned on a
+/// window thousands of pixels wide; a pool on one row or one column (or
+/// along one diagonal) has no second direction to fit, and takes its mean.
+struct Trend {
+    mean: [f64; 4]
+    slope_x: [f64; 4]
+    slope_y: [f64; 4]
+    centre: [f64; 2]
+}
+
+fn Trend.zero() -> Trend {
+    let none: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    Trend { mean: none, slope_x: none, slope_y: none, centre: [0.0, 0.0] }
+}
+
+fn Trend.fit<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    pool: [[i64; 2]],
+) -> Trend {
+    let c = plane.c
+    let count = std.num.max(pool.len(), 1).to_f64()
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    let trend = Trend.zero()
+    for p in pool {
+        mx += p[0].to_f64()
+        my += p[1].to_f64()
+        for k in 0..c { trend.mean[k] += value(plane, rgb, p, k) }
+    }
+    mx /= count
+    my /= count
+    for k in 0..c { trend.mean[k] /= count }
+    let sxx: f64 = 0.0
+    let syy: f64 = 0.0
+    let sxy: f64 = 0.0
+    let sxv: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let syv: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for p in pool {
+        let u = p[0].to_f64() - mx
+        let v = p[1].to_f64() - my
+        sxx += u * u
+        syy += v * v
+        sxy += u * v
+        for k in 0..c {
+            let d = value(plane, rgb, p, k) - trend.mean[k]
+            sxv[k] += u * d
+            syv[k] += v * d
+        }
+    }
+    let det = sxx * syy - sxy * sxy
+    trend.centre = [mx, my]
+    // Relative to the two variances, so the test does not depend on how
+    // large the pool is; a collinear pool's determinant is round-off.
+    if det > 1e-9 * sxx * syy && det > 0.0 {
+        for k in 0..c {
+            trend.slope_x[k] = (syy * sxv[k] - sxy * syv[k]) / det
+            trend.slope_y[k] = (sxx * syv[k] - sxy * sxv[k]) / det
+        }
+    }
+    trend
+}
+
+/// Channel `k` of the window pixel at `p`.
+@inline(always)
+fn value<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    p: [i64; 2],
+    k: u64,
+) -> f64 {
+    rgb[(p[1].to_u64() * plane.w + p[0].to_u64()) * plane.c + k].number().to_f64()
+}
+
+fn Trend.at(t: Trend, k: u64, x: u64, y: u64) -> f64 {
+    t.mean[k] + t.slope_x[k] * (x.to_f64() - t.centre[0]) + t.slope_y[k] * (y.to_f64() - t.centre[1])
+}
+
+/// Channel `k` of pixel `i` against `base`.
+fn residual<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    base: Trend,
+    i: u64,
+    k: u64,
+) -> f64 {
+    rgb[i * plane.c + k].number().to_f64() - base.at(k, i % plane.w, i / plane.w)
+}
+
+/// Create Texture: the region tiled with blocks of the pool's own residual, into `source`, which holds the
+/// plane's colours. `solid` marks the pixels whose colour is real; an empty one says every hole pixel's is.
+///
+/// The REFERENCE is the band of usable pixels outside the hole within
+/// `band` px of it (Proximity Match's band); with none, the solid
+/// hole pixels stand in for it. The plane trend is fitted on the reference
+/// (`Trend`) — the surroundings say what the healed area's low frequencies
+/// should be, where the hole's own trend would carry the blemish's darkness.
+/// With `detrend` the residual is taken against that trend, so a block cut
+/// from the bright end of a gradient does not paint a bright patch at the
+/// dark end; without it the raw values are tiled.
+///
+/// The POOL is the hole's solid pixels whose residual lies, on every
+/// channel, inside the reference's own residual range widened by
+/// `TEXTURE_ADMIT_SHARE` of it: texture like the surroundings' is kept,
+/// and a blemish that departs from everything around it is not, so the
+/// stroke never tiles back the spot it is removing. The block side is the
+/// largest of `tile`, 5 and 3 (none above `tile`) that fits at
+/// least two whole blocks in the pool — one block would tile a single
+/// repeated picture — and 1 when none does. A window-anchored grid of that
+/// side covers the region, and each grid tile draws its block from the
+/// positional generator, so the texture is reproducible from the seed and
+/// independent of the order tiles are written in. A pool with no pixel at
+/// all leaves the region the fitted trend alone: there is nothing under the
+/// stroke that is texture rather than blemish.
+fn create_texture<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    solid: [bool],
+    mut source: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    weave: Weave,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Nothing } {
+    control.check()?
+    let c = plane.c
+    let w = plane.w
+    let h = plane.h
+    let n = w * h
+    let under: Vec<[i64; 2]> = []
+    for i in 0..n {
+        if plane.hole[i] && (solid.len() == 0 || solid[i]) {
+            under.push([(i % w).to_i64(), (i / w).to_i64()])
+        }
+    }
+    if under.len() == 0 { fail Nothing {} }
+    region_and_distance(plane, mut grown, mut sdf, measured, control)?
+    let surround = surrounds(plane, sdf, weave.band)
+    let fit = Trend.fit(plane, rgb, if surround.len() == 0 { under } else { surround })
+    let base = if weave.detrend { fit.clone() } else { Trend.zero() }
+    let admitted: Vec<bool> = Vec.filled(n, false)
+    admit(plane, rgb, base, if surround.len() == 0 { under } else { surround }, under, mut admitted)
+    // A summed-area table of the pool, so whether a block lies wholly in it
+    // is four reads whatever its side.
+    let summed: Vec<u32> = Vec.filled((w + 1) * (h + 1), 0)
+    for y in 0..h {
+        control.check()?
+        let row: u32 = 0
+        for x in 0..w {
+            if admitted[y * w + x] { row += 1 }
+            summed[(y + 1) * (w + 1) + x + 1] = summed[y * (w + 1) + x + 1] + row
+        }
+    }
+    let t: u64 = 1
+    let blocks: Vec<[u64; 2]> = []
+    let widest = std.num.max(weave.tile, 1)
+    let ladder: [u64; 3] = [widest, 5, 3]
+    for k in 0..3 {
+        // Descending, none above the first and none twice.
+        if k > 0 && ladder[k] >= widest { continue }
+        whole_blocks(summed, w, h, ladder[k], mut blocks, control)?
+        if blocks.len() >= 2 {
+            t = ladder[k]
+            break
+        }
+    } else {
+        blocks.clear()
+        for i in 0..n { if admitted[i] { blocks.push([i % w, i / w]) } }
+    }
+
+    for i in 0..n {
+        control.every(i)?
+        if grown[i] < doctored.inpaint_em.COVERED_THRESHOLD { continue }
+        let x = i % w
+        let y = i / w
+        if blocks.len() == 0 {
+            for k in 0..c {
+                source[i * c + k] = doctored.inpaint_sample.Sample.filtered<S>(fit.at(k, x, y).to_f32())
+            }
+            continue
+        }
+        let tx = x / t
+        let ty = y / t
+        let rng = doctored.rng.SplitMix64.at(weave.seed, tx, ty, t)
+        let b = blocks[rng.below(blocks.len())]
+        let q = (b[1] + y - ty * t) * w + b[0] + x - tx * t
+        for k in 0..c {
+            let v = base.at(k, x, y) + residual(plane, rgb, base, q, k)
+            source[i * c + k] = doctored.inpaint_sample.Sample.filtered<S>(v.to_f32())
+        }
+    }
+}
+
+/// Create Texture's parameters (`SpotHealParams`) and seed.
+@derive(Copy)
+struct Weave {
+    band: f32
+    tile: u64
+    detrend: bool
+    seed: u64
+}
+
+/// The pool, in `admitted`: the pixels `under` the stroke whose residual lies inside `reference`'s range, widened.
+fn admit<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    base: Trend,
+    reference: [[i64; 2]],
+    under: [[i64; 2]],
+    mut admitted: [bool],
+) {
+    let c = plane.c
+    let up = std.f64.INFINITY
+    let low: [f64; 4] = [up, up, up, up]
+    let high: [f64; 4] = [-up, -up, -up, -up]
+    let magnitude: f64 = 0.0
+    for p in reference {
+        let i = p[1].to_u64() * plane.w + p[0].to_u64()
+        for k in 0..c {
+            let r = residual(plane, rgb, base, i, k)
+            low[k] = doctored.float.min64(low[k], r)
+            high[k] = doctored.float.max64(high[k], r)
+            magnitude = doctored.float.max64(magnitude, rgb[i * c + k].number().to_f64().abs())
+        }
+    }
+    let allowance: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..c {
+        allowance[k] = (high[k] - low[k]) * TEXTURE_ADMIT_SHARE + magnitude * TEXTURE_ROUNDOFF
+    }
+    for p in under {
+        let i = p[1].to_u64() * plane.w + p[0].to_u64()
+        let inside = true
+        for k in 0..c {
+            let r = residual(plane, rgb, base, i, k)
+            if !(r >= low[k] - allowance[k] && r <= high[k] + allowance[k]) { inside = false }
+        }
+        admitted[i] = inside
+    }
+}
+
+/// The corners of the `t × t` blocks that lie wholly in the pool, in raster order.
+fn whole_blocks(
+    summed: [u32],
+    w: u64,
+    h: u64,
+    t: u64,
+    mut blocks: Vec<[u64; 2]>,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    blocks.clear()
+    if t > w || t > h { return }
+    let stride = w + 1
+    for y in 0..h - t + 1 {
+        control.check()?
+        for x in 0..w - t + 1 {
+            let sum = summed[(y + t) * stride + x + t] + summed[y * stride + x]
+                - summed[y * stride + x + t]
+                - summed[(y + t) * stride + x]
+            if sum == (t * t).to_u32() { blocks.push([x, y]) }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/spot_heal_type.rs`. `sizes` are the window's width and height and the channel count, an empty
+// `eligibility` is no source mask, and `sdf` is the distance to the hole's contour where `measured`, else working memory. Each
+// answers 1, 2 when cancelled, or 3 when there is nothing to copy from.
+
+fn proximity<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    mut source: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    ring: f32,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    try {
+        proximity_match(plane, rgb, mut source, mut grown, mut sdf, measured, band, ring, control)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2
+        Nothing { .. } => 3
+    }
+}
+
+@export("drb_proximity_u8")
+pub fn export_proximity_u8(
+    sizes: [u64],
+    rgb: [u8],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    mut source: [u8],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    ring: f32,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    proximity(plane, rgb, mut source, mut grown, mut sdf, measured, band, ring, job)
+}
+
+@export("drb_proximity_f32")
+pub fn export_proximity_f32(
+    sizes: [u64],
+    rgb: [f32],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    mut source: [f32],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    ring: f32,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    proximity(plane, rgb, mut source, mut grown, mut sdf, measured, band, ring, job)
+}
+
+fn texture<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    solid: [bool],
+    mut source: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    weave: Weave,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    try {
+        create_texture(plane, rgb, solid, mut source, mut grown, mut sdf, measured, weave, control)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2
+        Nothing { .. } => 3
+    }
+}
+
+@export("drb_texture_u8")
+pub fn export_texture_u8(
+    sizes: [u64],
+    rgb: [u8],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    solid: [bool],
+    mut source: [u8],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    tile: u64,
+    detrend: u32,
+    seed: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    let weave = Weave { band, tile, detrend: detrend != 0, seed }
+    texture(plane, rgb, solid, mut source, mut grown, mut sdf, measured, weave, job)
+}
+
+@export("drb_texture_f32")
+pub fn export_texture_f32(
+    sizes: [u64],
+    rgb: [f32],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    solid: [bool],
+    mut source: [f32],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    band: f32,
+    tile: u64,
+    detrend: u32,
+    seed: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    let weave = Weave { band, tile, detrend: detrend != 0, seed }
+    texture(plane, rgb, solid, mut source, mut grown, mut sdf, measured, weave, job)
+}
+
+/// For the parity test: the trend fitted over `pool` (the means, both slopes, the centre) in `out`'s first 14.
+@export("drb_texture_trend")
+pub fn export_texture_trend(sizes: [u64], rgb: [f32], pool: [[i64; 2]], mut out: [f64]) -> i32 {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], [], [], [])
+    let trend = Trend.fit(plane, rgb, pool)
+    for k in 0..4 {
+        out[k] = trend.mean[k]
+        out[4 + k] = trend.slope_x[k]
+        out[8 + k] = trend.slope_y[k]
+    }
+    out[12] = trend.centre[0]
+    out[13] = trend.centre[1]
+    1
+}
+
+/// For the parity test: the offset's score, NaN where it is not a candidate.
+@export("drb_proximity_score")
+pub fn export_proximity_score(
+    sizes: [u64],
+    rgb: [f32],
+    data: [bool],
+    targets: [[i64; 2]],
+    boundary: [[i64; 2]],
+    dx: i64,
+    dy: i64,
+    mut out: f64,
+) -> i32 {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], [], data, [])
+    let scored = evaluate(plane, rgb, targets, boundary, dx, dy)
+    out = std.f64.NAN
+    if scored is .Some(s) { out = s.score }
+    1
+}

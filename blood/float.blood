@@ -71,6 +71,14 @@ pub fn total_order64(v: f64) -> i64 {
     bits ^ ((bits >> 63).to_u64() >> 1).to_i64()
 }
 
+/// Rust's `next_up`: the least f64 above `v`; infinity and NaN stay.
+pub fn next_up64(v: f64) -> f64 {
+    let bits = v.to_bits()
+    if nan64(v) || bits == 0x7ff0_0000_0000_0000 { return v }
+    if bits & 0x7fff_ffff_ffff_ffff == 0 { return std.f64.from_bits(1) }
+    std.f64.from_bits(if bits >> 63 == 0 { bits + 1 } else { bits - 1 })
+}
+
 /// Rust's `to_radians`.
 @inline(always)
 pub fn radians64(degrees: f64) -> f64 { degrees * (std.f64.PI / 180.0) }

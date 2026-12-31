@@ -1,0 +1,57 @@
+// The numeric policy of the one PatchMatch, ported from `core/src/inpaint_sample.rs`, whose module doc has the
+// rule: bytes keep their shipped rounding and integer distance, native samples are carried as f32 throughout.
+namespace doctored.inpaint_sample
+
+pub trait Sample {
+    /// Whether distances are integers.
+    fn integer() -> bool;
+    /// One code's full scale: 255 for a byte, 65535 for an f32 code (the typed
+    /// path carries u16 codes, CMYK ink codes and float W codes on that
+    /// scale). A threshold stated in byte codes is `full / 255` of them here,
+    /// so it means the same visible step at every depth.
+    fn full() -> f32;
+    fn zero() -> Self;
+    fn number(v: Self) -> f32;
+    fn mean(sum: f64, count: u64) -> Self;
+    fn filtered(value: f32) -> Self;
+    fn squared_distance(a: [Self], b: [Self]) -> f64;
+}
+
+impl Sample for u8 {
+    fn integer() -> bool { true }
+    fn full() -> f32 { 255.0 }
+    fn zero() -> u8 { 0 }
+    fn number(v: u8) -> f32 { v.to_f32() }
+    fn mean(sum: f64, count: u64) -> u8 {
+        // Integer division and count/2 are the established byte box/onion rule.
+        std.num.min((sum.to_u64() + count / 2) / count, 255).to_u8()
+    }
+    fn filtered(value: f32) -> u8 { std.f32.clamp((value + 0.5).floor(), 0.0, 255.0).to_u8() }
+    fn squared_distance(a: [u8], b: [u8]) -> f64 {
+        // Preserve the vectorizable integer row kernel. Converting each byte
+        // to f64 made the full legacy fill 46% slower in the parity corpus.
+        let sum: u32 = 0
+        for i in 0..std.num.min(a.len(), b.len()) {
+            let d = a[i].to_i32() - b[i].to_i32()
+            sum += (d * d).to_u32()
+        }
+        sum.to_f64()
+    }
+}
+
+impl Sample for f32 {
+    fn integer() -> bool { false }
+    fn full() -> f32 { 65535.0 }
+    fn zero() -> f32 { 0.0 }
+    fn number(v: f32) -> f32 { v }
+    fn mean(sum: f64, count: u64) -> f32 { (sum / count.to_f64()).to_f32() }
+    fn filtered(value: f32) -> f32 { value }
+    fn squared_distance(a: [f32], b: [f32]) -> f64 {
+        let sum: f64 = 0.0
+        for i in 0..std.num.min(a.len(), b.len()) {
+            let d = a[i].to_f64() - b[i].to_f64()
+            sum += d * d
+        }
+        sum
+    }
+}

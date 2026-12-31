@@ -24,6 +24,7 @@
 use image::RgbaImage;
 
 use crate::blood;
+use crate::blood_host::{Hosted, Values};
 use crate::doc::Layer;
 use crate::job_control::JobContext;
 use crate::layer_raster::LayerRaster;
@@ -134,31 +135,22 @@ pub fn coverage_rect16(
 }
 
 /// The bounding box of the row-major `w × h` plane samples `set(i)` answers
-/// true for. `None` when there is none.
+/// true for (`blood/layer_rect.blood`, a row at a time). `None` when there is none.
 pub(crate) fn nonzero_rect(
     (w, h): (u32, u32),
     set: impl Fn(usize) -> bool,
 ) -> Option<(u32, u32, u32, u32)> {
-    let (w, h) = (w as usize, h as usize);
-    let mut bounds: Option<(usize, usize, usize, usize)> = None;
-    for y in 0..h {
-        let at = y * w;
-        let Some(first) = (0..w).find(|x| set(at + x)) else {
-            continue;
-        };
-        let last = (first..w).rev().find(|x| set(at + x)).unwrap_or(first);
-        bounds = Some(match bounds {
-            None => (first, last, y, y),
-            Some((a, b, top, _)) => (a.min(first), b.max(last), top, y),
-        });
-    }
-    let (first, last, top, bottom) = bounds?;
-    Some((
-        first as u32,
-        top as u32,
-        (last - first + 1) as u32,
-        (bottom - top + 1) as u32,
-    ))
+    let values = |start: usize, row: &mut [f64]| {
+        for (i, value) in (start..).zip(row) {
+            *value = f64::from(u8::from(set(i)));
+        }
+    };
+    let host = Hosted::<Values>::new(&values);
+    let (mut rect, mut found) = ([0; 4], false);
+    let answer = blood::nonzero_rect(&[w, h], host.context(), &mut rect, &mut found);
+    // The reader refuses nothing and there is no job, so only its panic ends the call early.
+    host.settle(answer).ok()?;
+    found.then_some(rect.into())
 }
 
 /// The rect's samples as an image (`read_rect`'s buffer, flattened in place:

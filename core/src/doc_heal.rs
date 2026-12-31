@@ -200,7 +200,7 @@ use crate::poisson::COVERED_THRESHOLD;
 #[path = "heal_components.rs"]
 mod heal_components;
 pub(crate) use heal_components::{
-    component_count_bound, component_count_bound_where, components_with_context, Component,
+    component_count_bound, component_count_bound_bytes, components_with_context, Component,
 };
 
 /// Memory bound on ONE component's solve window. The window carries dense

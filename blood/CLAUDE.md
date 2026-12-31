@@ -59,6 +59,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   bytes and u16 codes has its reader answer what it compares, in one type (`selection_similar.keyed8`, `keyed16`).
 - **A walk that jumps asks for its places together**, a pixel's neighbours or a run's: what is asked of one place must
   not depend on another's answer (`selection_region.flood`, `selection_quick.grow`).
+- **A struct of slices over an owner's `Vec`s** comes from a function that takes the slices
+  (`patchmatch.masks(…) -> Plane from { hole, data, eligibility }`), never from the owner itself. What changes while the rest of a
+  list of owners is read is taken out of its place first (`std.mem.take`, whose `T` needs `Storable`) and put back.
+- **Two generic slices, one read and one written, count as one borrowing the other** ("live_view"), since `T` could be a
+  view: hand values out through a closure in a concrete type, and store what a `T`-making function answers (`inpaint_em`'s
+  `vote_into`).
 - **A map a walk reads through is an export for each kind** (`puppet_render`'s `render_pose`, `render_projection`): the walk
   runs whole in Blood, and Rust's trait gives the call, not a point.
 - **Memory whose size a kernel finds midway** is Rust's to allocate where that may fail: the kernel is two exports, and what

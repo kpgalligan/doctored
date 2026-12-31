@@ -10,7 +10,7 @@
 //!   goes through `cmyk_color::CmykToRgb` into the built-in sRGB with
 //!   `ConversionOptions::default()` (relative colorimetric with black point
 //!   compensation), memoized by `ink_key`, so the provider sees sRGB.
-//! - APPLY and SELECT. The provider's sRGB read-back (`gen_fill::fill_at`)
+//! - APPLY and SELECT. The provider's sRGB read-back (`gen_fill::fill_row`)
 //!   goes through `cmyk_color::RgbToCmyk` with the same options, memoized by
 //!   its sRGB codes (the `cmyk_artwork` glyph leg), into a `raster_cmyk`
 //!   record: paper at α 0 outside the covered rect, the ink opaque inside,
@@ -27,7 +27,7 @@
 use crate::cmyk_color::{ink_key, CmykToRgb, ConversionOptions, RgbToCmyk};
 use crate::cmyk_image::{CmykImage, PAPER};
 use crate::doc_gen_fill::rect;
-use crate::gen_fill::{fill_at, scratch_bytes};
+use crate::gen_fill::{fill_row, scratch_bytes};
 use crate::gen_variations::GeneratedVariations;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
@@ -143,14 +143,15 @@ impl PrecisionDocument {
         )?;
         let (x0, y0, w, h) = rect(table.rect);
         let crop = rect(table.crop);
+        let mut fill = vec![[0.0; 3]; w as usize];
         CmykImage::from_rows_with_job(
             table.raster.0,
             table.raster.1,
             |y, row| {
                 row.fill(PAPER);
                 if (y0..y0 + h).contains(&y) {
-                    for x in x0..x0 + w {
-                        let rgb = fill_at(result, size, crop, x, y);
+                    fill_row(result, size, crop, (x0, y), &mut fill);
+                    for (x, &rgb) in (x0..).zip(&fill) {
                         let key = ink_key([code(rgb[0]), code(rgb[1]), code(rgb[2]), 0]);
                         let ink = leg.ink(key, rgb);
                         row[x as usize] = [

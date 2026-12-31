@@ -1,0 +1,682 @@
+// The pyramid and EM loop one component's fill runs through: build the levels, solve coarse to fine, and leave the
+// inpainted window and the region the membrane solve is to run over. Ported from `core/src/inpaint_em.rs`, whose
+// refusals it answers by number: the sentences are there.
+namespace doctored.inpaint_em
+
+/// `patchmatch.PATCH` three times: `inpaint_plan::RING_MIN`, the narrowest band that holds sources.
+const RING_MIN: f32 = 21.0
+
+/// Coverage at and over this is in (`poisson::COVERED_THRESHOLD`).
+pub const COVERED_THRESHOLD: u8 = 128
+
+/// Why a fill cannot run: the export's answer, and for `SEARCH_CAP` the pixels a level would search.
+@derive(Copy)
+pub struct Refused {
+    pub answer: i32
+    pub searched: u64 = 0
+}
+
+const SEARCH_CAP: i32 = 3
+const SOURCE_MASK: i32 = 4
+const NARROW_BAND: i32 = 5
+const NOTHING_TO_SAMPLE: i32 = 6
+
+/// What the caller asks: the sampling ring in px, the seed, the lift and the most hole pixels a level may search.
+@derive(Copy)
+struct Asked {
+    ring: f32
+    seed: u64
+    lift: u64
+    most: u64
+}
+
+/// What the levels of one fill share: how many there are, the finest that searches, the share of the
+/// progress the searched ones report over, what the exemplar start is held to, and the caller's seed and ring.
+@derive(Copy)
+struct Schedule {
+    depth: u64
+    first: u64
+    searched_share: f64
+    search_targets: u64
+    seed: u64
+    ring: f32
+}
+
+/// The EM driver: a pyramid over `plane`, solved coarse to fine, leaving
+/// the inpainted colour in `rgb` (`plane.c` channels a pixel: RGB, or a CMYK document's four
+/// ink codes) and the solve region (the hole grown by one pixel) in `grown`.
+///
+/// The colour carries the hole AND that one-pixel outer ring, both
+/// written by the vote. The ring is what makes the colour adaptation
+/// possible: the membrane's boundary condition is `destination − source` on
+/// the region's contour, so the source has to carry the inpaint's own
+/// extension there, or the mismatch would be zero and the solve would have
+/// nothing to correct.
+///
+/// The pyramid is as deep as `patchmatch.should_coarsen` says, and a level it
+/// refuses is offered to `framing_level`, which looks for the sources of a
+/// hole whose box is the window. A searched level with a coarser field makes
+/// its first match in that level's blur (`enter_level`) and votes it before
+/// its EM iterations begin.
+///
+/// The coarsest level of a pyramid deeper than one level starts from
+/// `inpaint_exemplar.exemplar_start`: patches copied into the hole in
+/// priority order, so a line that crosses the hole is placed in the start
+/// instead of left to a blur, under a work bound measured against the
+/// target-iterations the searched levels are scheduled for
+/// (`scheduled_search_targets`). A single-level fill, and a start over that
+/// bound, begins from `patchmatch.onion_peel`.
+///
+/// `lift` is the call's `doc_inpaint::inpaint_lift`; 0 is the schedule above
+/// and nothing else. With `lift > 0` (the call covers over a megapixel):
+///
+/// - **Forced depth.** The pyramid is built `lift + 1` levels deep on
+///   `patchmatch.coarsenable` alone, past `should_coarsen`'s margin test, so
+///   a hole whose box touches all four edges of its window still gets the
+///   levels its lift needs. Past those, `should_coarsen` and then
+///   `framing_level` decide as before.
+/// - **Lifted levels.** With `first = min(lift, depth − 1)`, the levels finer
+///   than `first` do no search: each prolongates the coarser estimate, takes
+///   the coarser field doubled (`Nnf.new`, which measures every target once)
+///   and votes once. Only when the coarser level left no field — it was
+///   starved and skipped — does a lifted level run one `search` from a random
+///   field before that vote, because a vote needs a field. Level `first` and
+///   everything coarser run their ordinary schedule.
+/// - **The search guard.** A plane that cannot be reduced `lift` times
+///   (`depth − 1 < lift`: its window is under four patches wide at the level
+///   it stopped at) and still holds more than `most` hole
+///   pixels at that level is refused before any
+///   search, so no level searches more than that many.
+///
+/// `sdf` holds the distance to the hole's contour where `measured`, else it is filled when the finest level needs
+/// it; it is the last contour's working memory too.
+fn inpaint_plane<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    asked: Asked,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, Refused } {
+    let lift = asked.lift
+    control.check()?
+    // The levels past the finest, which is `plane` over `rgb`.
+    let levels: Vec<doctored.patchmatch.Level<S>> = []
+    while levels.len() + 1 < doctored.patchmatch.MAX_LEVELS {
+        control.check()?
+        let forced = levels.len() + 1 <= lift
+        let next = if levels.len() == 0 {
+            next_level(plane, rgb, forced, control)?
+        } else {
+            let last = levels[levels.len() - 1]
+            let at = doctored.patchmatch.masks(last.w, last.h, plane.c, last.hole, last.data, last.eligibility)
+            next_level(at, last.rgb, forced, control)?
+        }
+        let .Some(coarse) = next else { break }
+        levels.push(coarse)
+    }
+    let depth = levels.len() + 1
+    // The finest level that searches. Everything finer is lifted.
+    let first = std.num.min(lift, depth - 1)
+    if depth - 1 < lift {
+        let searched = if first == 0 {
+            plane.hole_area()
+        } else {
+            doctored.patchmatch.marked(levels[first - 1].hole)
+        }
+        if searched > asked.most { fail Refused { answer: SEARCH_CAP, searched } }
+    }
+    let schedule = Schedule {
+        depth,
+        first,
+        // The share of this call's progress the searched levels report over. All
+        // of it at lift 0, so those reports are what they always were. A lifted
+        // call keeps a fifth for its lifted levels: each costs one distance and
+        // one vote per target against the searched level's dozen sweeps over a
+        // quarter as many, which is the same order, not a multiple of it.
+        searched_share: if first == 0 { 1.0 } else { 0.8 },
+        // What the exemplar start's work bound is measured against, before any
+        // level's colours move (the holes, and so the counts, never do).
+        search_targets: if depth > 1 {
+            scheduled_search_targets(plane, levels, first)
+        } else {
+            0
+        },
+        seed: asked.seed,
+        ring: asked.ring,
+    }
+    let coarser: Option<doctored.patchmatch_nnf.Nnf> = .None
+    let voted: Vec<S> = []
+    let level = depth
+    while level > 1 {
+        level -= 1
+        control.check()?
+        // The level's colours are taken out while they change, so the rest of the pyramid can be read.
+        let own = std.mem.take(mut levels[level - 1].rgb)
+        let here = levels[level - 1]
+        let at = doctored.patchmatch.masks(here.w, here.h, plane.c, here.hole, here.data, here.eligibility)
+        let given: Vec<f32> = Vec.filled(at.w * at.h, 0.0)
+        hole_distance(at.hole, at.w, at.h, mut given, control)?
+        coarser = if level + 1 == depth {
+            solve_level(at, mut own, at, [], given, level, schedule, move coarser, mut voted, control)?
+        } else {
+            let above = levels[level]
+            let from = doctored.patchmatch.masks(above.w, above.h, plane.c, above.hole, above.data, above.eligibility)
+            solve_level(at, mut own, from, above.rgb, given, level, schedule, move coarser, mut voted, control)?
+        }
+        levels[level - 1].rgb = own
+    }
+    control.check()?
+    if !measured { hole_distance(plane.hole, plane.w, plane.h, mut sdf, control)? }
+    coarser = if depth == 1 {
+        solve_level(plane, mut rgb, plane, [], sdf, 0, schedule, move coarser, mut voted, control)?
+    } else {
+        let above = levels[0]
+        let from = doctored.patchmatch.masks(above.w, above.h, plane.c, above.hole, above.data, above.eligibility)
+        solve_level(plane, mut rgb, from, above.rgb, sdf, 0, schedule, move coarser, mut voted, control)?
+    }
+
+    let n = plane.w * plane.h
+    for i in 0..n { grown[i] = if plane.hole[i] { 255 } else { 0 } }
+    doctored.doc_select.offset_contour(mut grown, plane.w, plane.h, 1.0, mut sdf, control)?
+    if coarser is .Some(nnf) {
+        let write: Vec<u32> = []
+        for i in 0..n { if grown[i] >= COVERED_THRESHOLD { write.push(i.to_u32()) } }
+        vote_into(nnf, plane, mut rgb, write, mut voted, control)?
+    }
+}
+
+/// The level after `fine`, or `None` where the pyramid ends.
+fn next_level<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    fine: doctored.patchmatch.Plane,
+    rgb: [S],
+    forced: bool,
+    control: doctored.job.JobContext,
+) -> Option<doctored.patchmatch.Level<S>>
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    if doctored.patchmatch.should_coarsen(fine) || (forced && doctored.patchmatch.coarsenable(fine)) {
+        return .Some(doctored.patchmatch.reduce(fine, rgb, control)?)
+    }
+    framing_level(fine, rgb, control)?
+}
+
+/// One level of the pyramid, its colours `rgb` left as its last vote has them: the level above it is `coarse`
+/// over `coarse_rgb` (an empty one at the coarsest level) and that level's field `coarser`. Answers this
+/// level's field, `None` where it had nothing to search.
+fn solve_level<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    coarse: doctored.patchmatch.Plane,
+    coarse_rgb: [S],
+    sdf: [f32],
+    level: u64,
+    schedule: Schedule,
+    move coarser: Option<doctored.patchmatch_nnf.Nnf>,
+    mut voted: Vec<S>,
+    control: doctored.job.JobContext,
+) -> Option<doctored.patchmatch_nnf.Nnf>
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled, Refused }
+{
+    let depth = schedule.depth
+    let first = schedule.first
+    // The ring is measured in THIS level's pixels and never narrower than
+    // three patches: a band thinner than a patch has no admissible origin
+    // at all, so the coarse levels of a deep pyramid would starve.
+    let level_ring = doctored.float.max32(schedule.ring / (1u64 << level).to_f32(), RING_MIN)
+    let valid: Vec<bool> = Vec.filled(plane.w * plane.h, false)
+    let sources = build_sources(plane, sdf, level_ring, mut valid, control)?
+    if level + 1 == depth {
+        let fallback = mean_colour(plane, rgb, valid)
+        if depth > 1 {
+            let targets = schedule.search_targets
+            doctored.inpaint_exemplar.exemplar_start(plane, mut rgb, sources, sdf, fallback, targets, control)?
+        } else {
+            doctored.patchmatch.onion_peel(plane, mut rgb, sdf, fallback, control)?
+        }
+    } else {
+        doctored.patchmatch.prolongate(coarse, coarse_rgb, plane, mut rgb, control)?
+    }
+    if sources.len() == 0 && level == 0 {
+        // Two different nothings, and the caller can act on the
+        // difference: no pixel to copy from at all, or pixels whose band
+        // is thinner than one patch. `valid` is the plane the ring
+        // widening ended on — by here it has already grown to the whole
+        // window — so a non-empty one means the second.
+        fail Refused {
+            answer: if plane.eligibility.len > 0 {
+                SOURCE_MASK
+            } else if doctored.patchmatch.marked(valid) > 0 {
+                NARROW_BAND
+            } else {
+                NOTHING_TO_SAMPLE
+            },
+        }
+    }
+    let seeded = coarser.is_some()
+    let entered = seeded && level >= first
+    let at = level.to_u32()
+    let built = if entered {
+        enter_level(coarse, coarse_rgb, coarser, plane, rgb, move sources, schedule.seed, at, control)?
+    } else {
+        doctored.patchmatch_nnf.Nnf.new(plane, rgb, move sources, schedule.seed, at, coarser, control)?
+    }
+    // Nothing to do at a level with no field: either the reduction erased the
+    // hole, or the hole leaves no room for a complete source patch at
+    // this scale. Either way its estimate — the masked mean, or the
+    // coarsest level's start — is what the next finer level starts
+    // from, and a COARSE level is an accelerator, never a requirement.
+    let .Some(nnf) = built else { return .None }
+    let hole = doctored.patchmatch.indices(plane.hole)
+    if entered {
+        // `enter_level`'s match, voted from the level's own pixels.
+        vote_into(nnf, plane, mut rgb, hole, mut voted, control)?
+    }
+    if level < first {
+        // A lifted level: the coarser field, doubled and measured by
+        // `Nnf.new`, voted once. No search unless there is no coarser
+        // field to stand on.
+        let done = schedule.searched_share
+            + (1.0 - schedule.searched_share) * (first - 1 - level).to_f64() / first.to_f64()
+        control.report(done, 3)?
+        if !seeded { nnf.search(plane, rgb, control)? }
+        vote_into(nnf, plane, mut rgb, hole, mut voted, control)?
+        return .Some(nnf)
+    }
+    let iterations = level_iterations(plane, level, depth, first)
+    for iteration in 0..iterations {
+        // Geometric pixel work: finer levels receive proportionally more progress.
+        let share: f64 = 1.0
+        for _ in first..level { share /= 4.0 }
+        let done = schedule.searched_share
+            * (share / 4.0)
+            * (1.0 + 3.0 * iteration.to_f64() / iterations.to_f64())
+        control.report(done, 3)?
+        nnf.search(plane, rgb, control)?
+        vote_into(nnf, plane, mut rgb, hole, mut voted, control)?
+    }
+    .Some(nnf)
+}
+
+/// The EM iterations searched level `level` of a pyramid `depth` deep runs,
+/// `first` being the finest level that searches. The coarsest level's count
+/// follows the hole it was left with: a pyramid stopped by its margins leaves
+/// one wider than 10 iterations settle (`patchmatch.coarsest_iterations`).
+/// `depth − first` levels search, which is what bounds that count.
+fn level_iterations(plane: doctored.patchmatch.Plane, level: u64, depth: u64, first: u64) -> u32 {
+    if level + 1 == depth {
+        doctored.patchmatch.coarsest_iterations(plane, depth - first)
+    } else {
+        doctored.patchmatch.em_iterations(depth - 1 - level, depth)
+    }
+}
+
+/// The target-iterations a pyramid's searched levels (`first` and coarser)
+/// are scheduled for: each level's hole pixels × `level_iterations`. The
+/// exemplar start's work bound is a multiple of it. `levels` are the ones past `finest`.
+fn scheduled_search_targets<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    finest: doctored.patchmatch.Plane,
+    levels: Vec<doctored.patchmatch.Level<S>>,
+    first: u64,
+) -> u64 {
+    let depth = levels.len() + 1
+    let total: u64 = 0
+    for level in first..depth {
+        total += if level == 0 {
+            finest.hole_area() * level_iterations(finest, 0, depth, first).to_u64()
+        } else {
+            let at = levels[level - 1]
+            let plane = doctored.patchmatch.masks(at.w, at.h, finest.c, at.hole, at.data, at.eligibility)
+            plane.hole_area() * level_iterations(plane, level, depth, first).to_u64()
+        }
+    }
+    total
+}
+
+/// The field a searched level starts from when it has a coarser one: `field`
+/// doubled, measured and searched once in `patchmatch.coarse_band`, the
+/// level's colours at the resolution of the level above it. The caller votes
+/// it into the hole from the level's own pixels before the first EM
+/// iteration. `None` is `Nnf.new`'s.
+///
+/// The level's first estimate is the coarser fill upsampled, and that is a
+/// blur. Measured against the level's own pixels, the closest match to a blur
+/// is the smoothest source there is, not the right one: sand for a hole in a
+/// bush. The vote copies it, and every later search is measured against that
+/// copy and keeps it, so the whole fill came back smooth. In the blurred
+/// colours the sources are as smooth as the estimate, and what decides is
+/// content; the first estimate the EM loop sees is then made of real pixels.
+///
+/// On stems 2 px wide under a sign-shaped hole (`content_aware_quality`) the
+/// hole's mean 5 × 5 variance is 0.99 of the hidden picture's at 8 bits and
+/// 0.95 at 16. Measured when the coarsest level started from the onion peel
+/// (before `inpaint_exemplar`), it was 0.84 and 0.86, against 0.26 and 0.21
+/// without this step.
+///
+/// The search is not optional, at the finest level or above it. A doubled
+/// offset is even, so voting the doubled field as it stands places every
+/// source to two pixels. On a smooth, structured field (a 200 px hole,
+/// `content_aware_tests`) the mean reconstruction error is 4.82 codes against
+/// a bound of 6. Measured on the onion-peel start, it was 6.17 codes voting the
+/// doubled field, and 6.16 with the search at the finest level only, against
+/// 5.18 with it at every level and 4.99 without this step.
+///
+/// The step is taken once per level and not per iteration: after the vote the
+/// estimate is as sharp as the sources, and the full-resolution distance is
+/// the better judge. A lifted level does not take it. It runs no search, and
+/// the one measurement of its doubled field only weighs the vote.
+fn enter_level<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    coarse: doctored.patchmatch.Plane,
+    coarse_rgb: [S],
+    field: Option<doctored.patchmatch_nnf.Nnf>,
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    move sources: doctored.patchmatch.Sources,
+    seed: u64,
+    level: u32,
+    control: doctored.job.JobContext,
+) -> Option<doctored.patchmatch_nnf.Nnf>
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let band = doctored.patchmatch.coarse_band(coarse, coarse_rgb, plane, rgb, control)?
+    let entry = doctored.patchmatch_nnf.Nnf.new(plane, band, move sources, seed, level, field, control)?
+    let .Some(nnf) = entry else { return .None }
+    nnf.search(plane, band, control)?
+    // The next search is the first one in the level's own colours.
+    nnf.cool()
+    .Some(nnf)
+}
+
+/// One M-step written back: votes the colours of the pixels `write` (a raster-ordered index list) from the level's own
+/// pixels through `nnf`, then replaces the estimate with them. `voted` is a buffer the caller keeps
+/// between calls.
+fn vote_into<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    nnf: doctored.patchmatch_nnf.Nnf,
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    write: [u32],
+    mut voted: Vec<S>,
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let c = plane.c
+    let need = write.len() * c
+    while voted.len() < need { voted.push(doctored.inpaint_sample.Sample.zero<S>()) }
+    nnf.vote(plane, rgb, write, control, { slot, value =>
+        for k in 0..c { voted[slot * c + k] = doctored.inpaint_sample.Sample.filtered<S>(value[k]) }
+    })?
+    for k in 0..write.len() {
+        let p = write[k].to_u64()
+        // A sample is its own number's sample, and the checker takes a plain copy of an `S` for a borrow.
+        for n in 0..c {
+            rgb[p * c + n] = doctored.inpaint_sample.Sample.filtered<S>(voted[k * c + n].number())
+        }
+    }
+}
+
+/// The next coarser level of a plane whose hole frames the window, when the
+/// picture has the sources for one; `None` leaves the pyramid where it is.
+///
+/// `patchmatch.should_coarsen` reads the sources off the margins between the
+/// hole's BOX and the window's edges. A hole that runs along the window's
+/// edges has no margins whatever it leaves inside its box: a transparent
+/// border around a picture, the corner wedges of a rotated canvas, or the two
+/// strips an alignment leaves in opposite corners, joined along the canvas
+/// edge by the resampled frame's 1 px anti-aliased line. Each was filled at
+/// full resolution only, where a target in the middle of a 40 px strip sees
+/// nothing but the onion peel's straight extension of the strip's rim, and
+/// the single-level schedule's ten iterations do not leave it: the fill was
+/// that extension, streaks across the strip (`content_aware_quality`). So
+/// this asks for the sources themselves. Four conditions, each for a reason
+/// of its own:
+///
+/// 1. `patchmatch.coarsenable`: the plane can be halved and still hold a
+///    hole and a patch, as for every other level.
+/// 2. All four margins are under `PATCH`. No side of the box holds a source
+///    patch, so the margins say nothing about the sources. A margin of a
+///    patch or more is `should_coarsen`'s to judge, its refusal included: the
+///    per-axis rule stops a pyramid on purpose, and a hole within two patches
+///    of every border has only that thin frame to copy from.
+/// 3. Some complete patch lies wholly in the hole: a target that sees no
+///    known pixel, which is the one thing a coarser level is for. A 3 px
+///    scratch from corner to corner has none. Every one of its targets is
+///    matched on real pixels at full resolution, and a pyramid would only
+///    start it from a blur.
+/// 4. The reduced plane still holds `patchmatch.min_origins` complete source
+///    patches, over the pixels that carry colour and are permitted as
+///    sources. That is the count `build_sources` widens its ring for, so a
+///    level that meets it searches a real set and one that does not would be
+///    filled from a handful of patches, or skipped.
+///
+/// The reduced plane and not the plane itself, in 4, because halving is what
+/// takes sources away. And not the reduced hole's own margins, which looks
+/// like the simpler test: `patchmatch.reduce` makes the last coarse pixel of
+/// an odd side from that edge line alone, so on a canvas of odd size the 1 px
+/// line is still there at every level, and two strips in opposite corners
+/// span the canvas without it.
+fn framing_level<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    fine: doctored.patchmatch.Plane,
+    rgb: [S],
+    control: doctored.job.JobContext,
+) -> Option<doctored.patchmatch.Level<S>>
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    if !doctored.patchmatch.coarsenable(fine) { return .None }
+    let .Some(b) = fine.hole_box() else { return .None }
+    let across = std.num.max(b.x0, fine.w - 1 - b.x1)
+    let widest = std.num.max(across, std.num.max(b.y0, fine.h - 1 - b.y1))
+    if widest >= doctored.patchmatch.PATCH { return .None }
+    let inside = doctored.patchmatch.sources(fine.hole, fine.w, fine.h, control)?
+    if inside.len() == 0 { return .None }
+    let coarse = doctored.patchmatch.reduce(fine, rgb, control)?
+    let valid: Vec<bool> = coarse.data.clone()
+    if coarse.eligibility.len() > 0 {
+        for i in 0..valid.len() { valid[i] = valid[i] && coarse.eligibility[i] }
+    }
+    let origins = doctored.patchmatch.sources(valid, coarse.w, coarse.h, control)?
+    let floor = doctored.patchmatch.min_origins(doctored.patchmatch.marked(coarse.hole))
+    if origins.len() >= floor { .Some(coarse) } else { .None }
+}
+
+/// The signed distance to the hole's contour over a window: positive inside,
+/// negative outside, from `doc_select.signed_distance` — the crate's
+/// ONE exact Euclidean transform, and the reason neither the ring nor the
+/// onion peel needs a second one.
+pub fn hole_distance(hole: [bool], w: u64, h: u64, mut out: [f32], control: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    control.check()?
+    doctored.doc_select.signed_distance(w, h, mut out, control, { start, mut member =>
+        for x in 0..member.len() { member[x] = hole[start + x] }
+    })?
+}
+
+/// The admissible sources of one level, widening the ring while the origins
+/// are starved (rule 3 of `doc_inpaint`'s ring rules), with the `valid` plane it came
+/// from. The set can come back EMPTY — a coarse level whose hole leaves no
+/// room for a complete patch — which only the finest level may refuse on.
+fn build_sources(
+    plane: doctored.patchmatch.Plane,
+    sdf: [f32],
+    first_ring: f32,
+    mut valid: [bool],
+    control: doctored.job.JobContext,
+) -> doctored.patchmatch.Sources needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let floor = doctored.patchmatch.min_origins(plane.hole_area())
+    let span = (plane.w + plane.h).to_f32()
+    let ring = first_ring
+    loop {
+        control.check()?
+        for i in 0..valid.len() {
+            valid[i] = plane.data[i] && sdf[i] >= -ring && plane.permits(i)
+        }
+        let sources = doctored.patchmatch.sources(valid, plane.w, plane.h, control)?
+        if sources.len() >= floor || ring >= span { return sources }
+        ring *= 2.0
+    }
+}
+
+/// The mean colour of the pixels a mask marks — the onion peel's last resort
+/// for a hole that reaches no known pixel at all.
+fn mean_colour<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    rgb: [S],
+    mask: [bool],
+) -> [S; 4] {
+    let c = plane.c
+    let zero = doctored.inpaint_sample.Sample.zero<S>()
+    let out: [S; 4] = [zero, zero, zero, zero]
+    let sum: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let count: u64 = 0
+    for i in 0..mask.len() {
+        if !mask[i] { continue }
+        count += 1
+        for k in 0..c { sum[k] += rgb[i * c + k].number().to_f64() }
+    }
+    if count == 0 { return out }
+    for k in 0..c { out[k] = doctored.inpaint_sample.Sample.mean<S>(sum[k], count) }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/inpaint_em.rs`. `sizes` are the window's width and height and the channel count, an empty
+// `eligibility` is no source mask. Each answers 1, 2 when cancelled, or why it refuses (`Refused`), and then
+// `searched` holds the pixels of a level over `most`.
+
+fn fill<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    asked: Asked,
+    mut searched: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let control = doctored.job.JobContext { host: job }
+    try {
+        inpaint_plane(plane, mut rgb, mut grown, mut sdf, measured, asked, control)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2
+        Refused { answer, searched: count } => {
+            searched = count
+            answer
+        }
+    }
+}
+
+@export("drb_inpaint_u8")
+pub fn export_inpaint_u8(
+    sizes: [u64],
+    mut rgb: [u8],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    ring: f32,
+    seed: u64,
+    lift: u64,
+    most: u64,
+    mut searched: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    let asked = Asked { ring, seed, lift, most }
+    fill(plane, mut rgb, mut grown, mut sdf, measured, asked, mut searched, job)
+}
+
+@export("drb_inpaint_f32")
+pub fn export_inpaint_f32(
+    sizes: [u64],
+    mut rgb: [f32],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    mut grown: [u8],
+    mut sdf: [f32],
+    measured: bool,
+    ring: f32,
+    seed: u64,
+    lift: u64,
+    most: u64,
+    mut searched: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    let asked = Asked { ring, seed, lift, most }
+    fill(plane, mut rgb, mut grown, mut sdf, measured, asked, mut searched, job)
+}
+
+@export("drb_hole_distance")
+pub fn export_hole_distance(hole: [bool], w: u64, h: u64, mut out: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        hole_distance(hole, w, h, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// For the parity test: the coarsest level's start alone, `targets` what the exemplar start is held to (0
+/// for the onion peel).
+fn start<S: doctored.inpaint_sample.Sample + Copy + Storable>(
+    plane: doctored.patchmatch.Plane,
+    mut rgb: [S],
+    sdf: [f32],
+    ring: f32,
+    targets: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    let valid: Vec<bool> = Vec.filled(plane.w * plane.h, false)
+    try {
+        let sources = build_sources(plane, sdf, ring, mut valid, control)?
+        let fallback = mean_colour(plane, rgb, valid)
+        if targets > 0 {
+            doctored.inpaint_exemplar.exemplar_start(plane, mut rgb, sources, sdf, fallback, targets, control)?
+        } else {
+            doctored.patchmatch.onion_peel(plane, mut rgb, sdf, fallback, control)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fill_start_u8")
+pub fn export_fill_start_u8(
+    sizes: [u64],
+    mut rgb: [u8],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    sdf: [f32],
+    ring: f32,
+    targets: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    start(plane, mut rgb, sdf, ring, targets, job)
+}
+
+@export("drb_fill_start_f32")
+pub fn export_fill_start_f32(
+    sizes: [u64],
+    mut rgb: [f32],
+    hole: [bool],
+    data: [bool],
+    eligibility: [bool],
+    sdf: [f32],
+    ring: f32,
+    targets: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let plane = doctored.patchmatch.masks(sizes[0], sizes[1], sizes[2], hole, data, eligibility)
+    start(plane, mut rgb, sdf, ring, targets, job)
+}

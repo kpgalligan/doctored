@@ -618,12 +618,9 @@ pub(crate) fn offset_contour_with_context(
     offset: f32,
     control: crate::job_control::JobContext<'_>,
 ) -> Result<(), String> {
-    let sdf = signed_distance_field_with_context(mask, w, h, control)?;
-    for (i, (v, s)) in mask.iter_mut().zip(sdf).enumerate() {
-        control.every(i)?;
-        *v = coverage_byte(s + offset);
-    }
-    Ok(())
+    let mut field = vec![0f32; w * h];
+    let job = blood::host(&control);
+    blood::finished(blood::offset_contour(mask, w, h, offset, &mut field, job))
 }
 
 /// `clamp(x + 0.5, 0, 1) * 255`: a signed pixel distance inside the target
@@ -650,7 +647,15 @@ pub(crate) fn signed_distance_field_with_context(
     h: usize,
     control: crate::job_control::JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    signed_distance_from_membership(w, h, |i| mask[i] >= 128, control)
+    let mut out = vec![0f32; w * h];
+    blood::finished(blood::mask_distance(
+        mask,
+        w,
+        h,
+        &mut out,
+        blood::host(&control),
+    ))?;
+    Ok(out)
 }
 
 // The scalar depth only chooses membership; both byte and native coverage

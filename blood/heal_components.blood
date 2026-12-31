@@ -1,0 +1,199 @@
+// The healing family's covered-set components, ported from `core/src/heal_components.rs`, whose module doc has the
+// proof of the component-count bound: the one 4-connected walk, a component's window planes, and the bound.
+namespace doctored.heal_components
+
+/// Splits the covered canvas plane into 4-connected components, each given to `found` with its canvas pixel
+/// indices in discovery order — the ONE
+/// component walk the healing brush, spot healing and content-aware fill all
+/// use, so they cannot disagree about what a region is. The BFS mirrors
+/// `doc_select::grow_region` (`core/src/doc_select.rs`), the master copy of this walk;
+/// it differs only in its predicate (a coverage flag instead of colour
+/// similarity) and in collecting the run rather than painting a mask.
+fn components(
+    covered: [bool],
+    w: u64,
+    h: u64,
+    control: doctored.job.JobContext,
+    found: ([u32], [u32; 4]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    control.check()?
+    let seen: Vec<bool> = Vec.filled(w * h, false)
+    let queue: std.VecDeque<u32> = std.VecDeque.new()
+    let pixels: Vec<u32> = []
+    for start in 0..w * h {
+        control.every(start)?
+        if seen[start] || !covered[start] { continue }
+        seen[start] = true
+        queue.push_back(start.to_u32())
+        pixels.clear()
+        let x0 = std.u32.MAX
+        let y0 = std.u32.MAX
+        let x1: u32 = 0
+        let y1: u32 = 0
+        while queue.pop_front() is .Some(p) {
+            control.every(pixels.len())?
+            pixels.push(p)
+            let at = p.to_u64()
+            let x = at % w
+            let y = at / w
+            x0 = std.num.min(x0, x.to_u32())
+            y0 = std.num.min(y0, y.to_u32())
+            x1 = std.num.max(x1, x.to_u32())
+            y1 = std.num.max(y1, y.to_u32())
+            let next: [u64; 4] = [0, 0, 0, 0]
+            let count = unvisited(covered, seen, at, w, h, mut next)
+            for k in 0..count {
+                seen[next[k]] = true
+                queue.push_back(next[k].to_u32())
+            }
+        }
+        found(pixels, [x0, y0, x1, y1])?
+    }
+}
+
+/// The covered neighbours of `at` not yet seen, into `next`: left, right, up, down. Answers how many.
+@inline(always)
+fn unvisited(covered: [bool], seen: [bool], at: u64, w: u64, h: u64, mut next: [u64; 4]) -> u64 {
+    let x = at % w
+    let y = at / w
+    let count: u64 = 0
+    if x > 0 && !seen[at - 1] && covered[at - 1] {
+        next[count] = at - 1
+        count += 1
+    }
+    if x + 1 < w && !seen[at + 1] && covered[at + 1] {
+        next[count] = at + 1
+        count += 1
+    }
+    if y > 0 && !seen[at - w] && covered[at - w] {
+        next[count] = at - w
+        count += 1
+    }
+    if y + 1 < h && !seen[at + w] && covered[at + w] {
+        next[count] = at + w
+        count += 1
+    }
+    count
+}
+
+/// An upper bound on the number of components `components`
+/// finds in `covered` (`w × h`), counted without walking them: the covered
+/// pixels whose left neighbour (when `x > 0`) and upper neighbour (when
+/// `y > 0`) are both uncovered — the module doc's `S`, with its proof.
+fn count_bound(w: u64, h: u64, control: doctored.job.JobContext, covered: u64 -> bool) -> u64
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let starts: u64 = 0
+    for i in 0..w * h {
+        control.every(i)?
+        if !covered(i) { continue }
+        let left = i % w > 0 && covered(i - 1)
+        let up = i / w > 0 && covered(i - w)
+        if !left && !up { starts += 1 }
+    }
+    starts
+}
+
+/// The three window planes the solve takes: the coverage `inside` (this
+/// component's overlay alpha only, so a neighbouring blob that happens
+/// to fall inside the same window cannot leak into this solve), the
+/// hard-cut `write` weight, and the un-premultiplied straight-RGB
+/// `source`, zeros before. The window is `ww` wide with its corner at `origin` on a canvas `canvas_w` wide.
+fn window_buffers(
+    pixels: [u32],
+    overlay: [u8],
+    canvas_w: u64,
+    origin: [u64; 2],
+    ww: u64,
+    mut inside: [u8],
+    mut write: [u8],
+    mut source: [u8],
+    control: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for k in 0..pixels.len() {
+        control.every(k)?
+        let p = pixels[k].to_u64()
+        let i = (p / canvas_w - origin[1]) * ww + (p % canvas_w - origin[0])
+        inside[i] = overlay[p * 4 + 3]
+        // The hard cut of `doc_heal`'s module doc: full weight inside the α = 128
+        // contour, nothing outside it.
+        write[i] = 255
+    }
+    for i in 0..inside.len() {
+        control.every(i)?
+        let p = (origin[1] + i / ww) * canvas_w + (origin[0] + i % ww)
+        let alpha = overlay[p * 4 + 3]
+        if alpha == 0 { continue }
+        // Straight source colour: divide the premultiplied bytes by
+        // their own alpha, as `doc_paint::painting_layer_blend`
+        // (the master copy of this un-premultiply) does; the min
+        // guards a malformed colour byte above its alpha.
+        for c in 0..3 {
+            let v = overlay[p * 4 + c].to_f32() * 255.0 / alpha.to_f32()
+            source[i * 3 + c] = doctored.float.min32(v, 255.0).round().to_u8()
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/heal_components.rs`. Each answers 1, or 2 when cancelled.
+
+/// `context` takes each component.
+@export("drb_components")
+pub fn export_components(covered: [bool], w: u64, h: u64, context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        components(covered, w, h, doctored.job.JobContext { host: job }, { pixels, bounds =>
+            doctored.source.component(context, pixels, bounds)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_component_bound")
+pub fn export_component_bound(covered: [bool], w: u64, h: u64, mut out: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        out = count_bound(w, h, doctored.job.JobContext { host: job }, { i => covered[i] })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `drb_component_bound` of coverage bytes, covered at `threshold` and over.
+@export("drb_component_bound_u8")
+pub fn export_component_bound_u8(
+    coverage: [u8],
+    threshold: u8,
+    w: u64,
+    h: u64,
+    mut out: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        out = count_bound(w, h, doctored.job.JobContext { host: job }, { i => coverage[i] >= threshold })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_window_buffers")
+pub fn export_window_buffers(
+    pixels: [u32],
+    overlay: [u8],
+    canvas_w: u64,
+    origin: [u64],
+    ww: u64,
+    mut inside: [u8],
+    mut write: [u8],
+    mut source: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let control = doctored.job.JobContext { host: job }
+    let at: [u64; 2] = [origin[0], origin[1]]
+    try {
+        window_buffers(pixels, overlay, canvas_w, at, ww, mut inside, mut write, mut source, control)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

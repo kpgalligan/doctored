@@ -1,0 +1,354 @@
+// The Remove tool's model engine, ported from `core/src/remove_model.rs`, whose module doc has the steps around
+// the model and the encoding: the crop, the native image and mask, and the fill laid over the layer.
+namespace doctored.remove_model
+
+/// A canvas rect: its corner, its width and its height.
+@repr(C) @derive(Copy)
+pub struct Rect {
+    pub x: u32
+    pub y: u32
+    pub w: u32
+    pub h: u32
+}
+
+/// The bounding box of the samples of `coverage` (a `width`-wide canvas)
+/// above 0; `None` when there is none.
+fn covered_rect(coverage: [u16], width: u32, job: doctored.job.JobContext) -> Option<Rect>
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let w = width.to_u64()
+    if w == 0 { return .None }
+    let x0 = std.u64.MAX
+    let y0 = std.u64.MAX
+    let x1: u64 = 0
+    let y1: u64 = 0
+    for i in 0..coverage.len() {
+        job.every(i)?
+        if coverage[i] == 0 { continue }
+        let x = i % w
+        let y = i / w
+        x0 = std.num.min(x0, x)
+        y0 = std.num.min(y0, y)
+        x1 = std.num.max(x1, x + 1)
+        y1 = std.num.max(y1, y + 1)
+    }
+    if x0 >= x1 { return .None }
+    .Some(Rect { x: x0.to_u32(), y: y0.to_u32(), w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32() })
+}
+
+/// The square crop the model runs on, around the covered rect `covered` on a
+/// `canvas`: `s = max(side, ⌈2·L⌉)` with `L` the rect's longer side, so the
+/// hole fills at most half the crop's width and the model sees at least as
+/// much context as hole; clipped to the canvas and centred on the rect,
+/// slid inside the canvas. Because `s ≥ L` and the slide is clamped, the
+/// crop always contains the covered rect. A canvas smaller than `side` is
+/// the whole canvas, resampled UP to the native size.
+fn crop(covered: Rect, canvas: [u32; 2], side: u32) -> Rect {
+    let longer = std.num.max(covered.w, covered.h).to_u64()
+    let s = std.num.max(side.to_u64(), 2 * longer)
+    let cw = std.num.min(s, canvas[0].to_u64()).to_i64()
+    let ch = std.num.min(s, canvas[1].to_u64()).to_i64()
+    centred(covered, cw, ch, canvas)
+}
+
+/// The `w` × `h` rect centred on `covered`, slid inside the canvas.
+pub fn centred(covered: Rect, w: i64, h: i64, canvas: [u32; 2]) -> Rect {
+    Rect {
+        x: place(covered.x, covered.w, w, canvas[0]),
+        y: place(covered.y, covered.h, h, canvas[1]),
+        w: w.to_u32(),
+        h: h.to_u32(),
+    }
+}
+
+fn place(start: u32, extent: u32, size: i64, total: u32) -> u32 {
+    let at = start.to_i64() + extent.to_i64() / 2 - size / 2
+    std.num.clamp(at, 0, total.to_i64() - size).to_u32()
+}
+
+/// The canvas pixels `[floor(i·extent/side), ceil((i+1)·extent/side))` of
+/// cell `i` along one axis (crop-relative), the footprint the mask reads.
+fn footprint(i: u64, extent: u64, side: u64) -> (u64, u64) {
+    (i * extent / side, ((i + 1) * extent + side - 1) / side)
+}
+
+/// Per crop-relative row or column `p` along an axis of `extent` pixels: the
+/// first and one-past-last cell whose footprint holds it (a contiguous run).
+fn cells_of(extent: u64, side: u64) -> Vec<(u64, u64)> {
+    let runs: Vec<(u64, u64)> = Vec.filled(extent, (std.u64.MAX, 0))
+    for cell in 0..side {
+        let reach = footprint(cell, extent, side)
+        for p in reach.0..std.num.min(reach.1, extent) {
+            let run = runs[p]
+            runs[p] = (std.num.min(run.0, cell), std.num.max(run.1, cell + 1))
+        }
+    }
+    runs
+}
+
+/// The length of pixel `p`'s unit interval `[p, p+1)` inside cell `cell`'s
+/// exact interval `[cell·extent/side, (cell+1)·extent/side)`: the area weight
+/// of the native image along one axis. 0 for a pixel the footprint only
+/// grazes.
+fn weight(p: u64, cell: u64, extent: u64, side: u64) -> f64 {
+    let scale = extent.to_f64() / side.to_f64()
+    let a = cell.to_f64() * scale
+    let b = (cell + 1).to_f64() * scale
+    let from = doctored.float.max64(a, p.to_f64())
+    doctored.float.max64(doctored.float.min64(b, p.to_f64() + 1.0) - from, 0.0)
+}
+
+/// What `native_mean` found around the hole: `unmasked` when some cell is
+/// left at 0 in the mask, and `context_alpha`, the plate's summed alpha
+/// weight over those cells.
+@derive(Copy)
+struct NativeContext {
+    unmasked: bool
+    context_alpha: f64
+}
+
+/// A crop column a cell reads, and its area weight.
+@derive(Copy)
+struct Tap {
+    at: u64
+    weight: f64
+}
+
+/// The native mean of the plate over `crop` on a canvas `width` wide, at an
+/// `nw` × `nh` frame: `mask` (`nw·nh`, row-major, 1.0 where any
+/// canvas pixel the cell's footprint touches has coverage above 0) and
+/// `image` (`3·nw·nh`, channel-major R, G, B, row-major each: the exact
+/// area-weighted mean of the plate over the cell's fractional footprint,
+/// premultiplied and divided by the mean alpha, 0 where the alpha sums to 0).
+///
+/// `row(r, …)` answers the plate's straight unit samples of crop row `r` (canvas
+/// row `crop.y + r`), `crop.w` of them, so the plate is read one row at a
+/// time whatever its depth.
+///
+/// Separable: each row is reduced across into one value per cell column,
+/// then added down into the cells whose footprint holds the row with the
+/// row's vertical weight. The caller decides what a hole with no context
+/// means from the answered `NativeContext`.
+fn native_mean(
+    coverage: [u16],
+    width: u64,
+    crop: Rect,
+    nw: u64,
+    nh: u64,
+    mut image: [f32],
+    mut mask: [f32],
+    job: doctored.job.JobContext,
+    row: (u64, mut [[f32; 4]]) -> () fails E,
+) -> NativeContext needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let cw = crop.w.to_u64()
+    let ch = crop.h.to_u64()
+    let cells = nw * nh
+    let none: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let rows = cells_of(ch, nh)
+    // Per cell column: the crop columns it reads, with their area weights.
+    let across: Vec<Vec<Tap>> = Vec.with_capacity(nw)
+    for cell in 0..nw {
+        let reach = footprint(cell, cw, nw)
+        let taps: Vec<Tap> = []
+        for p in reach.0..std.num.min(reach.1, cw) {
+            taps.push(Tap { at: p, weight: weight(p, cell, cw, nw) })
+        }
+        across.push(taps)
+    }
+    let acc: Vec<[f64; 4]> = Vec.filled(cells, none)
+    let covered: Vec<bool> = Vec.filled(cells, false)
+    let line: Vec<[f64; 4]> = Vec.filled(nw, none)
+    let line_covered: Vec<bool> = Vec.filled(nw, false)
+    let samples: Vec<[f32; 4]> = Vec.filled(cw, [0.0, 0.0, 0.0, 0.0])
+    for r in 0..ch {
+        job.check()?
+        row(r, mut samples)?
+        let canvas_row = (crop.y.to_u64() + r) * width + crop.x.to_u64()
+        let hits = coverage[canvas_row..canvas_row + cw]
+        for cell in 0..nw {
+            let sum = none
+            let any = false
+            for tap in across[cell] {
+                let p = doctored.sampling_gaussian.widen(samples[tap.at])
+                let wa = tap.weight * p[3]
+                sum[0] += wa * p[0]
+                sum[1] += wa * p[1]
+                sum[2] += wa * p[2]
+                sum[3] += wa
+                if hits[tap.at] > 0 { any = true }
+            }
+            line[cell] = sum
+            line_covered[cell] = any
+        }
+        for cell_row in rows[r].0..rows[r].1 {
+            let wy = weight(r, cell_row, ch, nh)
+            let base = cell_row * nw
+            for cell in 0..nw {
+                for k in 0..4 { acc[base + cell][k] += wy * line[cell][k] }
+                if line_covered[cell] { covered[base + cell] = true }
+            }
+        }
+    }
+    let context = NativeContext { unmasked: false, context_alpha: 0.0 }
+    for i in 0..cells {
+        job.every(i)?
+        let p = acc[i]
+        let a = p[3]
+        mask[i] = if covered[i] { 1.0 } else { 0.0 }
+        if !covered[i] {
+            context.unmasked = true
+            context.context_alpha += a
+        }
+        for c in 0..3 {
+            let v = if a > 0.0 { p[c] / a } else { 0.0 }
+            image[c * cells + i] = std.f64.clamp(v, 0.0, 1.0).to_f32()
+        }
+    }
+    context
+}
+
+/// Whether every sample of `plane` is a number and finite.
+fn finite(plane: [f32], job: doctored.job.JobContext) -> bool
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    for i in 0..plane.len() {
+        job.every(i)?
+        if !plane[i].is_finite() { return false }
+    }
+    true
+}
+
+/// Where canvas pixel `(px, py)`'s centre falls in a `w` × `h` picture of the crop.
+pub fn crop_corners(w: u64, h: u64, crop: Rect, px: u32, py: u32) -> doctored.sampling_radial.ExactCorners {
+    let qx = (px.to_f64() + 0.5 - crop.x.to_f64()) * w.to_f64() / crop.w.to_f64()
+    let qy = (py.to_f64() + 0.5 - crop.y.to_f64()) * h.to_f64() / crop.h.to_f64()
+    doctored.sampling_radial.corners_exact(w, h, qx, qy)
+}
+
+/// The colour of a read's four opaque samples, in 0…1.
+pub fn crop_colour(p: [[f32; 4]; 4], weight: [f64; 4]) -> [f64; 3] {
+    let v = doctored.sampling_radial.mixed_exact(p, weight)
+    [std.f64.clamp(v[0], 0.0, 1.0), std.f64.clamp(v[1], 0.0, 1.0), std.f64.clamp(v[2], 0.0, 1.0)]
+}
+
+/// The model's fill at canvas pixel `(px, py)`: its `side`² channel-major
+/// `plane` read as opaque `[r, g, b, 1]` with `sampling_radial.corners_exact`
+/// (bilinear, the pixel centre mapped into the crop's native frame),
+/// clamped to 0…1. Bilinear, not the cell the pixel falls in: when the crop
+/// is resampled down to the native size a nearest read would print the
+/// cells as blocks across the hole.
+fn fill_at(plane: [f32], side: u32, crop: Rect, px: u32, py: u32) -> [f64; 3] {
+    let s = side.to_u64()
+    let cells = s * s
+    let c = crop_corners(s, s, crop, px, py)
+    let p: [[f32; 4]; 4] = [[0.0, 0.0, 0.0, 0.0]; 4]
+    for k in 0..4 {
+        let i = c.at[k]
+        p[k] = [plane[i], plane[cells + i], plane[2 * cells + i], 1.0]
+    }
+    crop_colour(p, c.weight)
+}
+
+/// The fill `fill` laid over the straight unit pixel `under` at coverage
+/// `c` (0 < c ≤ 1): `A = c + (1 − c)·a0`, `RGB = (c·f + (1 − c)·a0·rgb0)/A` —
+/// source-over of the fill at alpha `c`, so a fully covered pixel becomes the
+/// opaque fill and a soft edge mixes into what was there. On a new layer
+/// (`under` transparent) it is the fill at alpha `c`.
+fn composite(c: f64, fill: [f64], under: [f64], mut out: [f64]) {
+    let a0 = under[3]
+    let alpha = c + (1.0 - c) * a0
+    if alpha <= 0.0 {
+        for k in 0..4 { out[k] = 0.0 }
+        return
+    }
+    for k in 0..3 {
+        let v = (c * fill[k] + (1.0 - c) * a0 * under[k]) / alpha
+        out[k] = std.f64.clamp(v, 0.0, 1.0)
+    }
+    out[3] = std.f64.clamp(alpha, 0.0, 1.0)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/remove_model.rs` (and `gen_fill.rs`, which shares the native mean). A rect is a slice of one. Each
+// answers 1, or 2 when cancelled.
+
+@export("drb_covered_rect")
+pub fn export_covered_rect(
+    coverage: [u16],
+    width: u32,
+    mut out: [Rect],
+    mut found: bool,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        found = false
+        if covered_rect(coverage, width, doctored.job.JobContext { host: job })? is .Some(r) {
+            found = true
+            out[0] = r
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_model_crop")
+pub fn export_model_crop(covered: [Rect], canvas: [u32], side: u32, mut out: [Rect]) -> i32 {
+    out[0] = crop(covered[0], [canvas[0], canvas[1]], side)
+    1
+}
+
+/// `rows` answers the plate's rows; `native` is the frame's width and height.
+@export("drb_native_mean")
+pub fn export_native_mean(
+    coverage: [u16],
+    width: u32,
+    crop: [Rect],
+    native: [u32],
+    rows: u64,
+    mut image: [f32],
+    mut mask: [f32],
+    mut unmasked: bool,
+    mut context_alpha: f64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let nw = native[0].to_u64()
+    let nh = native[1].to_u64()
+    try {
+        let context = native_mean(coverage, width.to_u64(), crop[0], nw, nh, mut image, mut mask, host, {
+            r, mut out => doctored.source.plate_row(rows, r, mut out)?
+        })?
+        unmasked = context.unmasked
+        context_alpha = context.context_alpha
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_plane_finite")
+pub fn export_plane_finite(plane: [f32], mut out: bool, job: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        out = finite(plane, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_model_fill_at")
+pub fn export_model_fill_at(
+    plane: [f32],
+    side: u32,
+    crop: [Rect],
+    px: u32,
+    py: u32,
+    mut out: [f64],
+) -> i32 {
+    let v = fill_at(plane, side, crop[0], px, py)
+    for k in 0..3 { out[k] = v[k] }
+    1
+}
+
+@export("drb_model_composite")
+pub fn export_model_composite(c: f64, fill: [f64], under: [f64], mut out: [f64]) -> i32 {
+    composite(c, fill, under, mut out)
+    1
+}

@@ -111,6 +111,12 @@ pub(crate) type Frames<'a> = dyn Fn(usize, u32, &mut [[f32; 4]]) + 'a;
 /// Row `y` of a CMYK image: four inks and alpha a pixel.
 pub type Inks<'a> = dyn Fn(u32, &mut [[u16; 5]]) + 'a;
 
+/// Row `r` of a plate's crop, straight and unit.
+pub(crate) type PlateRows<'a> = dyn Fn(u32, &mut [[f32; 4]]) -> Result<(), String> + 'a;
+
+/// Takes a component: its canvas pixels in discovery order and its inclusive bounds.
+pub(crate) type Components<'a> = dyn Fn(&[u32], [u32; 4]) + 'a;
+
 enum Failure {
     Refused(String),
     Panicked(Box<dyn Any + Send>),
@@ -371,6 +377,28 @@ extern "C" fn drb_host_frame_row(
     let (host, out) = unsafe { (hosted::<Frames>(context), lent_mut(out, len)) };
     host.call(|read| {
         read(frame as usize, y, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_plate_row(context: u64, r: u64, out: *mut [f32; 4], len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<PlateRows>(context), lent_mut(out, len)) };
+    host.call(|row| row(r as u32, out))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_component(
+    context: u64,
+    pixels: *const u32,
+    count: usize,
+    bounds: *const u32,
+    four: usize,
+) -> i32 {
+    let host = unsafe { hosted::<Components>(context) };
+    let (pixels, bounds) = unsafe { (lent(pixels, count), lent(bounds, four)) };
+    host.call(|found| {
+        found(pixels, [bounds[0], bounds[1], bounds[2], bounds[3]]);
         Ok(())
     })
 }

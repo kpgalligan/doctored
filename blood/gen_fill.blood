@@ -1,0 +1,174 @@
+// Generative Fill's compositing kernel, ported from `core/src/gen_fill.rs`, whose module doc has the frame, the two
+// pictures a provider takes and the read-back.
+namespace doctored.gen_fill
+
+/// The native size among `sizes` whose aspect ratio is nearest `covered`'s:
+/// least `|ln(aspect(size) / aspect(covered))|`, the first winning a tie, so
+/// a wide rect is sent wide and a tall one tall. Answers its place; the caller has checked each size.
+fn pick_native(covered: doctored.remove_model.Rect, sizes: [[u32; 2]]) -> u64
+    needs { doctored.libm.Libm }
+{
+    let aspect = std.num.max(covered.w, 1).to_f64() / std.num.max(covered.h, 1).to_f64()
+    let best: u64 = 0
+    let least: f64 = 0.0
+    for i in 0..sizes.len() {
+        let ratio = sizes[i][0].to_f64() / sizes[i][1].to_f64() / aspect
+        let score = doctored.libm.Libm.log(ratio).abs()
+        if i == 0 || score < least {
+            best = i
+            least = score
+        }
+    }
+    best
+}
+
+/// The crop sent at `native` around `covered` on a `canvas`: `k = max(1,
+/// 2w/nw, 2h/nh)`, the scale that makes the crop at least twice the rect on
+/// each axis (so the provider sees at least as much context as hole); then
+/// `k' = max(w/nw, h/nh, min(k, W/nw, H/nh))`, the largest scale at or under
+/// `k` that the canvas holds on both axes, but never one that no longer
+/// covers the rect; `cw = min(W, ⌈k'·nw⌉)`, `ch = min(H, ⌈k'·nh⌉)`, centred
+/// on the rect and slid inside the canvas (`remove_model.crop`'s rule).
+/// Shrinking the scale rather than clipping one axis keeps the crop at the
+/// native aspect, so the provider's picture is not stretched back onto it
+/// (a tall rect against a short canvas, Generative Expand's frame); only a
+/// rect wider (or taller) than the canvas allows at that aspect forces a
+/// clip. `k' ≥ w/nw` and `k' ≥ h/nh` give `cw ≥ w` and `ch ≥ h`, and the
+/// slide is clamped, so the crop always contains the rect and never leaves
+/// the canvas (the GVAR reader requires `inside(crop, raster)`). A crop
+/// smaller than the native size (`k = 1` on a small hole) is resampled UP.
+fn crop(covered: doctored.remove_model.Rect, canvas: [u32; 2], native: [u32; 2]) -> doctored.remove_model.Rect {
+    let w = covered.w.to_f64()
+    let h = covered.h.to_f64()
+    let nw = native[0].to_f64()
+    let nh = native[1].to_f64()
+    let twice = doctored.float.max64(
+        doctored.float.max64(1.0, 2.0 * w / nw),
+        2.0 * h / nh,
+    )
+    let fits = doctored.float.min64(
+        doctored.float.min64(twice, canvas[0].to_f64() / nw),
+        canvas[1].to_f64() / nh,
+    )
+    let k = doctored.float.max64(doctored.float.max64(w / nw, h / nh), fits)
+    let cw = std.num.min((k * nw).ceil().to_i64(), canvas[0].to_i64())
+    let ch = std.num.min((k * nh).ceil().to_i64(), canvas[1].to_i64())
+    doctored.remove_model.centred(covered, cw, ch, canvas)
+}
+
+/// A unit sample as a byte, rounded.
+fn byte(v: f32) -> u8 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8() }
+
+/// The two pictures the provider takes, from `remove_model.native_mean`'s planes over
+/// the mask's cells (`image` channel-major, three planes of them):
+/// `image_out` RGBA8 (the mean RGB rounded to bytes, alpha 0 on a hole cell
+/// and 255 on a kept cell) and `mask_out` RGBA8, where a hole cell is
+/// (255, 255, 255, 0) — the transparent pixels an image-edit API fills — and
+/// a kept cell (0, 0, 0, 255). The image's alpha follows the hole because
+/// GPT Image masking is prompt-based and reads transparent image pixels as
+/// the edit area too: an opaque black Expand border came back black. The RGB
+/// stays the mean, for a provider that is sent the image opaque.
+fn encode_native(
+    image: [f32],
+    mask: [f32],
+    mut image_out: [u8],
+    mut mask_out: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let cells = mask.len()
+    for i in 0..cells {
+        job.every(i)?
+        let hole = mask[i] > 0.0
+        for c in 0..3 {
+            image_out[4 * i + c] = byte(image[c * cells + i])
+            mask_out[4 * i + c] = if hole { 255 } else { 0 }
+        }
+        image_out[4 * i + 3] = if hole { 0 } else { 255 }
+        mask_out[4 * i + 3] = if hole { 0 } else { 255 }
+    }
+}
+
+/// The provider's fill at canvas pixel `(px, py)`: its straight RGBA8
+/// `result` of `w` × `h` read as opaque `[r, g, b, 1]` with
+/// `sampling_radial.corners_exact` (bilinear, the pixel centre mapped into
+/// the crop's frame at the result's size), in 0…1. The master copy of this
+/// read is `remove_model.fill_at`, which reads the model's f32 plane; this
+/// twin reads bytes and maps through the result's own size, since a provider
+/// may answer a size other than the one asked for. Bilinear for the same
+/// reason as the master: a nearest read would print the cells as blocks
+/// across the hole when the crop was resampled down.
+fn fill_at(
+    result: [u8],
+    w: u64,
+    h: u64,
+    crop: doctored.remove_model.Rect,
+    px: u32,
+    py: u32,
+) -> [f64; 3] {
+    let c = doctored.remove_model.crop_corners(w, h, crop, px, py)
+    let p: [[f32; 4]; 4] = [[0.0, 0.0, 0.0, 0.0]; 4]
+    for k in 0..4 {
+        let at = 4 * c.at[k]
+        p[k] = [
+            result[at].to_f32() / 255.0,
+            result[at + 1].to_f32() / 255.0,
+            result[at + 2].to_f32() / 255.0,
+            1.0,
+        ]
+    }
+    doctored.remove_model.crop_colour(p, c.weight)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gen_fill.rs`. A rect is a slice of one. Each answers 1, or 2 when cancelled.
+
+@export("drb_pick_native")
+pub fn export_pick_native(
+    covered: [doctored.remove_model.Rect],
+    sizes: [[u32; 2]],
+    mut out: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    out = pick_native(covered[0], sizes)
+    1
+}
+
+@export("drb_gen_crop")
+pub fn export_gen_crop(
+    covered: [doctored.remove_model.Rect],
+    canvas: [u32],
+    native: [u32],
+    mut out: [doctored.remove_model.Rect],
+) -> i32 {
+    out[0] = crop(covered[0], [canvas[0], canvas[1]], [native[0], native[1]])
+    1
+}
+
+@export("drb_encode_native")
+pub fn export_encode_native(
+    image: [f32],
+    mask: [f32],
+    mut image_out: [u8],
+    mut mask_out: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        encode_native(image, mask, mut image_out, mut mask_out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The fill at the canvas pixels `x..x + out.len()` of row `y`.
+@export("drb_gen_fill_row")
+pub fn export_gen_fill_row(
+    result: [u8],
+    size: [u32],
+    crop: [doctored.remove_model.Rect],
+    x: u32,
+    y: u32,
+    mut out: [[f64; 3]],
+) -> i32 {
+    for i in 0..out.len() {
+        out[i] = fill_at(result, size[0].to_u64(), size[1].to_u64(), crop[0], x + i.to_u32(), y)
+    }
+    1
+}

@@ -20,7 +20,7 @@
 //! (`precision_conversion_structure`, `precision_conversion_narrow`).
 //!
 //! Select re-renders the whole raster from one picture (transparent outside
-//! the covered rect, `gen_fill::fill_at` inside, the mask kept) under the
+//! the covered rect, `gen_fill::fill_row` inside, the mask kept) under the
 //! layer's Pixels lock, swaps the tag for that picture's and moves
 //! `selected`; selecting the current one changes nothing (`None`). Add
 //! appends pictures under the caps and selects the first new one. Each op

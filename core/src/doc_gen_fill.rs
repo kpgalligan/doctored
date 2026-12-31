@@ -55,7 +55,7 @@ use crate::doc::{DrDocument, Layer, LayerRaster};
 use crate::doc_gen_variations::{GeneratedBinding16, GeneratedBinding8, GeneratedPlane16};
 use crate::doc_mask::MaskProperties;
 use crate::gen_fill::{
-    check_native, crop, encode_native, fill_at, pick_native, scratch_bytes, RESULT_SIDES,
+    check_native, crop, encode_native, fill_row, pick_native, scratch_bytes, RESULT_SIDES,
 };
 use crate::gen_variations::{check_caps, GeneratedVariations, Variation};
 use crate::inpaint_source::{plate_scratch_bound, sampling_source};
@@ -231,10 +231,12 @@ pub(crate) fn fill_rect(
     mut put: impl FnMut(u32, u32, [f64; 3]),
 ) -> Result<(), String> {
     let (x0, y0, w, h) = rect;
+    let mut row = vec![[0.0; 3]; w as usize];
     for y in y0..y0 + h {
         job.check()?;
-        for x in x0..x0 + w {
-            put(x, y, fill_at(result, size, crop, x, y));
+        fill_row(result, size, crop, (x0, y), &mut row);
+        for (x, &rgb) in (x0..).zip(&row) {
+            put(x, y, rgb);
         }
     }
     Ok(())

@@ -1,0 +1,11 @@
+namespace doctored.patchmatch_nnf_tests
+
+test "nth finds each place of a list with repeats" {
+    let want: [f64; 7] = [-1.0, 0.0, 2.0, 2.0, 2.0, 5.0, std.f64.INFINITY]
+    for k in 0..7 {
+        let xs: [f64; 7] = [2.0, std.f64.INFINITY, 0.0, 2.0, 5.0, -1.0, 2.0]
+        assert doctored.patchmatch_nnf.nth(mut xs[0..7], k) == want[k]
+    }
+    let one: [f64; 1] = [3.0]
+    assert doctored.patchmatch_nnf.nth(mut one[0..1], 0) == 3.0
+}
