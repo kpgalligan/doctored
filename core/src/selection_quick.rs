@@ -33,14 +33,15 @@
 //! With `radius` 0 and `smooth` 0 only stage 3 runs from the seed pixels, and
 //! the output and the checkpoint sequence are the earlier seed-only growth's.
 //!
-//! MEMORY. The caller reserves the larger of the two stages' peaks, plus
-//! 1 MiB: `max(n·(20 + size_of::<T>()), 12·n + 12·w·min(s + 1, h))`. The first
-//! is growth: this Lab plane (12n), the exact-capacity queue (8n) and the
-//! output. The second is pre-smoothing: the Lab plane and the ring of
-//! `min(s + 1, h)` saved rows, which is freed before the queue and the output
-//! are allocated (with `s` 0 there is no ring and the term is 12n). The Lab
-//! plane is dropped before stage 4, whose visited bitset (n/8) lives in that
-//! freed budget and whose component list reuses the queue.
+//! MEMORY. The caller reserves the larger of the two stages' peaks, plus 1 MiB: `max(n·(20 +
+//! size_of::<T>()), 12·n + 12·w·min(s + 1, h))`. The first is growth: this Lab plane (12n), the
+//! exact-capacity queue (8n) and the output. The second is pre-smoothing: the Lab plane and the
+//! ring of `min(s + 1, h)` saved rows, which is freed before the queue and the output are allocated
+//! (with `s` 0 there is no ring and the term is 12n). The Lab plane is dropped before stage 4,
+//! whose alphas (n·size_of::<T>()), visited bitset (n/8) and component list (4n) live in that freed
+//! budget.
+//!
+//! Stage 4 is Blood's (`blood/selection_quick.blood`).
 use crate::job_control::JobContext;
 use crate::selection_tools::SelectionSample;
 
@@ -148,70 +149,18 @@ fn smooth<T: SelectionSample>(
     Ok(())
 }
 
-/// Stage 4 (module doc): a hole of at most `cap` pixels is filled with the
-/// source alpha. `list` is the growth's queue, reused as the component list;
-/// it is left empty. Select ▸ Focus Area fills with no cap (`focus_area`).
+/// Stage 4 (module doc): a hole of at most `cap` pixels is filled with the source alpha. The fill
+/// is Blood's (`blood/selection_quick.blood`), which Select ▸ Focus Area shares; it takes the
+/// alphas as a plane, in the memory the Lab plane freed.
 pub(crate) fn fill_holes<T: SelectionSample>(
     out: &mut [T],
     (w, h): (usize, usize),
     alpha_at: &impl Fn(usize) -> T,
     cap: usize,
-    list: &mut Vec<(u32, u32)>,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let n = w * h;
-    let mut visited = vec![0_u8; n.div_ceil(8)];
-    let open = |out: &[T], i: usize| out[i].code() == 0. && alpha_at(i).code() > 0.;
-    for start in 0..n {
-        job.every(start)?;
-        if visited[start / 8] & (1 << (start % 8)) != 0 || !open(out, start) {
-            continue;
-        }
-        list.clear();
-        list.push((start as u32, 0));
-        visited[start / 8] |= 1 << (start % 8);
-        let mut hole = true;
-        let mut head = 0;
-        while head < list.len() {
-            job.every(head)?;
-            let index = list[head].0 as usize;
-            head += 1;
-            let (x, y) = (index % w, index / w);
-            if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
-                hole = false;
-            }
-            for (nx, ny) in [
-                (x.wrapping_sub(1), y),
-                (x + 1, y),
-                (x, y.wrapping_sub(1)),
-                (x, y + 1),
-            ] {
-                if nx >= w || ny >= h {
-                    continue;
-                }
-                let next = ny * w + nx;
-                if out[next].code() != 0. {
-                    continue;
-                }
-                if alpha_at(next).code() == 0. {
-                    // A transparent neighbour: an island, not a hole.
-                    hole = false;
-                    continue;
-                }
-                if visited[next / 8] & (1 << (next % 8)) == 0 {
-                    visited[next / 8] |= 1 << (next % 8);
-                    list.push((next as u32, 0));
-                }
-            }
-        }
-        if hole && list.len() <= cap {
-            for &(index, _) in list.iter() {
-                out[index as usize] = alpha_at(index as usize);
-            }
-        }
-    }
-    list.clear();
-    Ok(())
+    let alpha: Vec<T> = (0..w * h).map(alpha_at).collect();
+    crate::blood::finished(T::fill_holes(out, (w, h), &alpha, cap, job))
 }
 
 /// Quick Selection over the Lab plane `colors` (one sample per canvas pixel,
@@ -302,7 +251,7 @@ pub(crate) fn grow<T: SelectionSample>(
     drop(colors);
     if radius > 0.0 {
         let cap = (std::f64::consts::PI * f64::from(radius) * f64::from(radius)).ceil() as usize;
-        fill_holes(&mut out, size, &alpha_at, cap, &mut queue, job)?;
+        fill_holes(&mut out, size, &alpha_at, cap, job)?;
     }
     job.report(1.0, 5)?;
     Ok(out)

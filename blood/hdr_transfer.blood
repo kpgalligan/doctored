@@ -1,0 +1,109 @@
+// The BT.2100 transfer functions, ported from `core/src/hdr_transfer.rs`, whose module doc has the
+// formulas and the one reference-white rule.
+namespace doctored.hdr_transfer
+
+/// The light, in cd/m², that 1.0 means in a float document (module doc).
+const REFERENCE_WHITE_NITS: f64 = 203.0
+
+/// HLG's nominal display peak Lw (BT.2100's reference display), with black
+/// Lb = 0 and the system gamma 1.2 that peak implies.
+const HLG_PEAK_NITS: f64 = 1000.0
+
+/// PQ's absolute ceiling, cd/m².
+const PQ_PEAK_NITS: f64 = 10000.0
+
+const M1: f64 = 2610.0 / 16384.0
+const M2: f64 = 2523.0 / 4096.0 * 128.0
+const C1: f64 = 3424.0 / 4096.0
+const C2: f64 = 2413.0 / 4096.0 * 32.0
+const C3: f64 = 2392.0 / 4096.0 * 32.0
+
+const HLG_A: f64 = 0.17883277
+const HLG_GAMMA: f64 = 1.2
+
+/// The PQ EOTF: a signal in 0…1 (clamped) as absolute light in cd/m².
+fn pq_eotf_nits(signal: f64) -> f64 needs { doctored.libm.Libm } {
+    let e = doctored.libm.Libm.pow(std.f64.clamp(signal, 0.0, 1.0), 1.0 / M2)
+    let numerator = doctored.float.max64(e - C1, 0.0)
+    let denominator = C2 - C3 * e
+    PQ_PEAK_NITS * doctored.libm.Libm.pow(numerator / denominator, 1.0 / M1)
+}
+
+/// The inverse PQ EOTF: light in cd/m², clamped to 0…10000, as a signal in
+/// 0…1.
+fn pq_signal(nits: f64) -> f64 needs { doctored.libm.Libm } {
+    let y = std.f64.clamp(nits / PQ_PEAK_NITS, 0.0, 1.0)
+    let p = doctored.libm.Libm.pow(y, M1)
+    doctored.libm.Libm.pow((C1 + C2 * p) / (1.0 + C3 * p), M2)
+}
+
+/// HLG's inverse OETF: a signal in 0…1 (clamped) as scene light in 0…1.
+fn hlg_scene(signal: f64) -> f64 needs { doctored.libm.Libm } {
+    let e = std.f64.clamp(signal, 0.0, 1.0)
+    let b = 1.0 - 4.0 * HLG_A
+    let c = 0.5 - HLG_A * doctored.libm.Libm.log(4.0 * HLG_A)
+    if e <= 0.5 {
+        e * e / 3.0
+    } else {
+        (doctored.libm.Libm.exp((e - c) / HLG_A) + b) / 12.0
+    }
+}
+
+/// One PQ-coded component as float-document linear light.
+fn pq_to_linear(signal: f64) -> f64 needs { doctored.libm.Libm } {
+    pq_eotf_nits(signal) / REFERENCE_WHITE_NITS
+}
+
+/// One HLG-coded RGB triple as float-document linear light (module doc): through the OOTF with `luma`
+/// the scene-luminance row of the stated primaries, divided by `REFERENCE_WHITE_NITS`.
+fn hlg_to_linear(signal: [f64; 3], luma: [f64; 3]) -> [f64; 3] needs { doctored.libm.Libm } {
+    let scene = signal
+    for c in 0..3 { scene[c] = hlg_scene(signal[c]) }
+    let ys = luma[0] * scene[0] + luma[1] * scene[1] + luma[2] * scene[2]
+    // At Ys = 0 every channel is 0 too (Ys is a positive mix of
+    // non-negative scene light), so the factor is never needed.
+    let factor: f64 = if ys > 0.0 {
+        HLG_PEAK_NITS * doctored.libm.Libm.pow(ys, HLG_GAMMA - 1.0)
+    } else {
+        0.0
+    }
+    let out = scene
+    for c in 0..3 { out[c] = factor * scene[c] / REFERENCE_WHITE_NITS }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/hdr_transfer.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_pq_eotf_nits")
+pub fn export_pq_eotf_nits(signal: f64, mut out: f64) -> i32 needs { doctored.libm.Libm } {
+    out = pq_eotf_nits(signal)
+    1
+}
+
+@export("drb_pq_signal")
+pub fn export_pq_signal(nits: f64, mut out: f64) -> i32 needs { doctored.libm.Libm } {
+    out = pq_signal(nits)
+    1
+}
+
+/// `rgb` is the coded triple, then its light.
+@export("drb_signal_to_linear")
+pub fn export_signal_to_linear(hlg: bool, mut rgb: [f64], luma: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    if hlg {
+        let out = hlg_to_linear([rgb[0], rgb[1], rgb[2]], [luma[0], luma[1], luma[2]])
+        for c in 0..3 { rgb[c] = out[c] }
+    } else {
+        for c in 0..3 { rgb[c] = pq_to_linear(rgb[c]) }
+    }
+    1
+}
+
+/// `rgb` is linear light, held to 0…10000 cd/m² (a negative component writes black), then its PQ signal.
+@export("drb_linear_to_pq")
+pub fn export_linear_to_pq(mut rgb: [f64]) -> i32 needs { doctored.libm.Libm } {
+    for c in 0..3 { rgb[c] = pq_signal(rgb[c] * REFERENCE_WHITE_NITS) }
+    1
+}

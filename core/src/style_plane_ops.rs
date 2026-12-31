@@ -229,11 +229,9 @@ pub(crate) fn shift_plane(plane: &[u8], w: u32, h: u32, dx: i32, dy: i32, fill: 
 }
 
 /// `a = round(a * b / 255)` per pixel (integer form; 255 is odd, so no
-/// product of two bytes lands on a .5 tie).
+/// product of two bytes lands on a .5 tie; `blood/style_plane_ops.blood`).
 pub(crate) fn multiply_planes(a: &mut [u8], b: &[u8]) {
-    for (x, &y) in a.iter_mut().zip(b) {
-        *x = ((u32::from(*x) * u32::from(y) + 127) / 255) as u8;
-    }
+    crate::blood::multiply_planes(a, b);
 }
 
 /// `a = a.saturating_sub(b)` per pixel.

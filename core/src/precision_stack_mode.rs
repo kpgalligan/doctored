@@ -112,17 +112,17 @@ fn stacked_plane<P: Stored>(
     let width = w as usize;
     let mut plane: Vec<P> = reserved_vec(pixel_count(w, h)?)?;
     plane.resize(width * h as usize, P::TRANSPARENT);
-    let mut rows: Vec<Vec<P>> = Vec::new();
-    for _ in sources {
-        let mut row = reserved_vec(width)?;
-        row.resize(width, P::TRANSPARENT);
-        rows.push(row);
-    }
+    // One extent-wide row per member, one after another.
+    let held = width
+        .checked_mul(sources.len())
+        .ok_or("stack mode byte calculation overflow")?;
+    let mut rows: Vec<P> = reserved_vec(held)?;
+    rows.resize(held, P::TRANSPARENT);
     let mut scratch = StackScratch::new(sources.len())?;
     let mut any = false;
     for y in 0..h {
         job.check()?;
-        for (row, (image, offset)) in rows.iter_mut().zip(sources) {
+        for (row, (image, offset)) in rows.chunks_exact_mut(width).zip(sources) {
             let (lw, lh) = image.dimensions();
             let ly = i64::from(ey) + i64::from(y) - i64::from(offset.1);
             let at = usize::try_from(i64::from(offset.0) - i64::from(ex));
@@ -137,9 +137,8 @@ fn stacked_plane<P: Stored>(
                 _ => row.fill(P::TRANSPARENT),
             }
         }
-        let views: Vec<&[P]> = rows.iter().map(Vec::as_slice).collect();
         let out = &mut plane[y as usize * width..(y as usize + 1) * width];
-        any |= stack_row(mode, &views, out, &mut scratch);
+        any |= stack_row(mode, &rows, out, &mut scratch);
         for pixel in out.iter_mut() {
             *pixel = pixel.bounded();
         }

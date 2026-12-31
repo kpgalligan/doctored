@@ -1,0 +1,22 @@
+// The one curve of a float document's display that a kernel shares, ported from
+// `core/src/float_document.rs`: the policy, its profile and its encoder are Rust.
+namespace doctored.float_document
+
+/// The largest magnitude a stored float sample may have (`FLOAT_RANGE_MAX` there, which says why).
+pub const FLOAT_RANGE_MAX: f32 = 65504.0
+
+/// `u = max(v, 0); y = min(u·(1 + u/W²)/(1 + u), 1)`: the extended
+/// Reinhard curve, which maps `W` exactly to 1.0 and compresses
+/// everything below it monotonically.
+pub fn reinhard(v: f32, white: f32) -> f32 {
+    let u = doctored.float.max32(v, 0.0)
+    let y = u * (1.0 + u / (white * white)) / (1.0 + u)
+    doctored.float.min32(y, 1.0)
+}
+
+/// For `core/src/float_document.rs`: `rgb` through the curve. Answers 1; a trap answers 0.
+@export("drb_reinhard")
+pub fn export_reinhard(mut rgb: [f32], white: f32) -> i32 {
+    for c in 0..rgb.len() { rgb[c] = reinhard(rgb[c], white) }
+    1
+}

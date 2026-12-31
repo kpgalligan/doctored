@@ -499,6 +499,13 @@ pub(crate) fn reserved_vec<T>(count: usize) -> Result<Vec<T>, String> {
     Ok(out)
 }
 
+/// `count` of `value`, or [`reserved_vec`]'s refusal.
+pub(crate) fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, String> {
+    let mut out = reserved_vec(count)?;
+    out.resize(count, value);
+    Ok(out)
+}
+
 impl PrecisionImage {
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)

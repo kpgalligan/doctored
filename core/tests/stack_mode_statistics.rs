@@ -5,7 +5,7 @@
 //! Every case is one opaque pixel per member, so each member is fully
 //! covered and reads unweighted. F is the full value (255, 65535, 1.0). The
 //! expected numbers are derived in the comments from the rule
-//! (`stack_moments`' module doc): Variance m₂ / F; Skewness
+//! (`blood/stack_moments.blood`'s head): Variance m₂ / F; Skewness
 //! F/2·(1 + s/s_max), s_max = (n − 2)/√(n − 1); Kurtosis
 //! F·(k − 1)/(k_max − 1), k_max = (n² − 3n + 3)/(n − 1); Entropy H₂ over 256
 //! equal bins / log₂ min(n, 256) × F; Majority the most frequent value, a tie

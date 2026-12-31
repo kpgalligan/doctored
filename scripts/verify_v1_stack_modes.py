@@ -32,8 +32,8 @@ BOUNDS, fixed before measuring and never widened:
 - DENOISE: mean |result - A| over `centre_grid` is under half of
   mean |b-translation - A| before.
 - SIX MODES (phase 1): every sampled channel equals this file's own
-  statistic (`statistic`, written from the rule in `stack_moments`' module
-  doc) exactly at 8 and 16 bits for Summation, Variance and Majority and
+  statistic (`statistic`, written from the rule in
+  `blood/stack_moments.blood`'s head) exactly at 8 and 16 bits for Summation, Variance and Majority and
   within one code for Skewness, Kurtosis and Entropy (an f64 step), and within
   1e-5 relative (floor 1e-5) at float.
 - CMYK: Median and Maximum over three layers equal the L-domain oracle

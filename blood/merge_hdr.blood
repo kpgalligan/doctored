@@ -1,0 +1,501 @@
+// Merge to HDR's pixel math, ported from `core/src/merge_hdr.rs`, whose module doc has the merge, the
+// lattice and the ghost test. A frame is only a row reader here, `row(frame, y, mut out)`: canvas row `y` of
+// `frame`, alpha 0 where the frame has no pixel. The Rust side lends every plane and row.
+namespace doctored.merge_hdr
+
+/// At or below this level a sample has no weight. 2% of full scale is five
+/// codes of an 8-bit file: quantization and read noise are a large share of
+/// the value, and a longer frame, when there is one, holds the same radiance
+/// far above them.
+const LEVEL_DARK: f32 = 0.02f32
+
+/// The bottom of the fully trusted band; the weight rises linearly from
+/// `LEVEL_DARK` to here so no seam appears where a frame starts to count.
+/// At 10% of full scale an 8-bit sample is 25 codes, where one code is under
+/// 4% of the value.
+const LEVEL_LOW: f32 = 0.10f32
+
+/// The top of the fully trusted band; the weight falls linearly from here to
+/// `LEVEL_CLIP`. Above 90% a camera's response starts to shoulder and a
+/// compressed file's ringing can reach full scale, so the trust is withdrawn
+/// gradually rather than at the clip point.
+const LEVEL_HIGH: f32 = 0.90f32
+
+/// At or above this level a sample counts as clipped and has no weight. Not
+/// 1.0: a channel that clipped on the sensor is often stored a code or two
+/// under full scale after white balance and compression, so 2% of headroom is
+/// treated as clipped too.
+const LEVEL_CLIP: f32 = 0.98f32
+
+/// The lattice's target sample count per frame, 512². A median over a quarter
+/// of a million samples is steady to a few thousandths of the spread, the
+/// pre-pass reads at most this many pixels of each frame whatever the canvas
+/// size, and at 12 bytes a sample 16 frames keep about 50 MB.
+const LATTICE_SAMPLES: u64 = 262_144
+
+/// The fewest joint samples a pair of frames needs before a median over them
+/// is believed. The median of 64 samples is within about a sixth of their
+/// spread; with fewer, the two frames share almost no well-exposed region and
+/// a number would be a guess.
+const MIN_PAIR_SAMPLES: u64 = 64
+
+/// How many robust standard deviations a pixel's residual must exceed to be a
+/// ghost. At 4 sigma a static pixel under Gaussian noise is misjudged about
+/// 6 times in 100,000, and a misjudged pixel only falls back to the
+/// reference, while a subject that moved differs by many times the noise.
+const DEGHOST_SIGMAS: f64 = 4.0
+
+/// The smallest relative radiance difference that can be a ghost, whatever
+/// the measured noise. Noiseless frames (synthetic, or heavily denoised)
+/// measure a sigma of 0, and then quantization alone would read as movement:
+/// at the bottom of the trusted band an 8-bit code is about 4% of the value
+/// in linear light, so two frames can differ by nearly 9% with nothing
+/// moving. 10% is above that.
+const DEGHOST_FLOOR: f64 = 0.10
+
+/// The factor that turns a median absolute deviation into the standard
+/// deviation of a normal distribution (1 / Φ⁻¹(3/4)).
+const MAD_TO_SIGMA: f64 = 1.4826
+
+/// The natural logarithm of 2.
+pub const LN_2: f64 = 0.693147180559945309417232121458
+
+/// One frame's sample at one canvas pixel.
+@repr(C) @derive(Copy)
+pub struct FrameSample {
+    /// Linear-light RGB, straight (not multiplied by alpha).
+    linear: [f32; 3]
+    /// The largest stored channel over full scale, in [0, 1].
+    level: f32
+    /// Coverage in [0, 1]; 0 where the frame has no pixel.
+    alpha: f32
+}
+
+/// How far a sample at `level` is trusted, in [0, 1]: 0 at or below
+/// `LEVEL_DARK` and at or above `LEVEL_CLIP`, 1 between `LEVEL_LOW` and
+/// `LEVEL_HIGH`, linear between. A NaN level has no weight.
+fn weight(level: f32) -> f32 {
+    if level.is_nan() { return 0.0 }
+    if level <= LEVEL_DARK || level >= LEVEL_CLIP {
+        0.0
+    } else if level < LEVEL_LOW {
+        (level - LEVEL_DARK) / (LEVEL_LOW - LEVEL_DARK)
+    } else if level <= LEVEL_HIGH {
+        1.0
+    } else {
+        (LEVEL_CLIP - level) / (LEVEL_CLIP - LEVEL_HIGH)
+    }
+}
+
+/// Whether the frame has a usable pixel here: alpha above 0 and every
+/// component finite.
+fn covering(sample: FrameSample) -> bool {
+    if !sample.alpha.is_finite() || !sample.level.is_finite() { return false }
+    for v in sample.linear {
+        if !v.is_finite() { return false }
+    }
+    sample.alpha > 0.0
+}
+
+/// Whether the sample is WELL EXPOSED: covering, weight exactly 1, alpha
+/// exactly 1.
+fn well_exposed(sample: FrameSample) -> bool {
+    covering(sample) && sample.alpha == 1.0 && weight(sample.level) == 1.0
+}
+
+/// `Y`: the mean of the three linear channels.
+fn mean_linear(sample: FrameSample) -> f64 {
+    // Rust's float `sum` starts from −0.
+    let sum: f64 = -0.0
+    for v in sample.linear { sum += v.to_f64() }
+    sum / 3.0
+}
+
+/// The median of `values`, which it sorts: the middle element, or the mean of
+/// the two middle ones for an even count. `None` for no values.
+fn median(mut values: [f64]) -> Option<f64> {
+    std.slice.sort_unstable_by(mut values, { a, b =>
+        doctored.float.total_order64(a).cmp(doctored.float.total_order64(b))
+    })
+    let n = values.len()
+    if n == 0 { return .None }
+    if n % 2 == 1 { return .Some(values[n / 2]) }
+    .Some((values[n / 2 - 1] + values[n / 2]) / 2.0)
+}
+
+/// The lattice's step along both axes.
+fn lattice_stride(width: u32, height: u32) -> u32 {
+    let ratio = width.to_f64() * height.to_f64() / LATTICE_SAMPLES.to_f64()
+    std.num.max(ratio.sqrt().ceil().to_u32(), 1)
+}
+
+/// The lattice's sample count per frame: positions 0, stride, 2·stride, …
+/// along each axis.
+fn lattice_count(width: u32, height: u32) -> u64 {
+    let stride = lattice_stride(width, height).to_u64()
+    (width.to_u64() + stride - 1) / stride * ((height.to_u64() + stride - 1) / stride)
+}
+
+/// The frames of one merge: how many, and the canvas.
+@derive(Copy)
+struct Bracket {
+    frames: u64
+    width: u32
+    height: u32
+}
+
+/// The lattice statistics of every frame, frame after frame: per sample, `Y` where the frame is
+/// well exposed (NaN elsewhere) in `luma` and the level where it covers (NaN elsewhere) in `level`.
+/// `line` is one canvas row.
+fn read_lattice(
+    of: Bracket,
+    mut luma: [f64],
+    mut level: [f32],
+    mut line: [FrameSample],
+    job: doctored.job.JobContext,
+    row: (u64, u64, mut [FrameSample]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let stride = lattice_stride(of.width, of.height).to_u64()
+    let count = lattice_count(of.width, of.height)
+    let w = of.width.to_u64()
+    let h = of.height.to_u64()
+    let read: u64 = 0
+    let y: u64 = 0
+    while y < h {
+        job.report(y.to_f64() / std.num.max(h, 1).to_f64(), 1)?
+        let at = read
+        for frame in 0..of.frames {
+            row(frame, y, mut line[0..w])?
+            at = read
+            let x: u64 = 0
+            while x < w {
+                let sample = line[x]
+                let slot = frame * count + at
+                luma[slot] = if well_exposed(sample) { mean_linear(sample) } else { std.f64.NAN }
+                level[slot] = if covering(sample) { sample.level } else { std.f32.NAN }
+                at += 1
+                x += stride
+            }
+        }
+        read = at
+        y += stride
+    }
+}
+
+/// `f(Y_a, Y_b)` over the joint samples of frames `a` and `b`, into
+/// `out`; answers how many there are.
+fn joint(luma: [f64], count: u64, a: u64, b: u64, mut out: [f64], f: (f64, f64) -> f64) -> u64 {
+    let n: u64 = 0
+    for i in 0..count {
+        let ya = luma[a * count + i]
+        let yb = luma[b * count + i]
+        if !ya.is_nan() && !yb.is_nan() {
+            out[n] = f(ya, yb)
+            n += 1
+        }
+    }
+    n
+}
+
+/// What `estimate` found where there is no estimate: frames `a` and `b`, neighbours in median-level order,
+/// have fewer than `MIN_PAIR_SAMPLES` joint samples.
+@derive(Copy)
+struct Unpaired {
+    a: u64
+    b: u64
+}
+
+/// The frames' relative exposures from their own pixels (module doc, "The
+/// lattice"), one a frame in `evs`, relative to frame 0. `scratch` holds a lattice's samples.
+fn estimate(
+    of: Bracket,
+    mut luma: [f64],
+    mut level: [f32],
+    mut line: [FrameSample],
+    mut scratch: [f64],
+    mut evs: [f64],
+    job: doctored.job.JobContext,
+    row: (u64, u64, mut [FrameSample]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, Unpaired, E } {
+    read_lattice(of, mut luma, mut level, mut line, job.range(0.0, 0.9), row)?
+    let count = lattice_count(of.width, of.height)
+    let medians: Vec<f64> = []
+    let order: Vec<u64> = []
+    for frame in 0..of.frames {
+        job.check()?
+        let n: u64 = 0
+        for i in 0..count {
+            let v = level[frame * count + i]
+            if !v.is_nan() {
+                scratch[n] = v.to_f64()
+                n += 1
+            }
+        }
+        medians.push(median(mut scratch[0..n]) ?? 0.0)
+        order.push(frame)
+    }
+    order.sort_by { a, b =>
+        let first = doctored.float.total_order64(medians[a])
+        let second = doctored.float.total_order64(medians[b])
+        if first == second { a.cmp(b) } else { first.cmp(second) }
+    }
+    for k in 1..of.frames {
+        job.check()?
+        let a = order[k - 1]
+        let b = order[k]
+        let n = joint(luma, count, a, b, mut scratch, { ya, yb => doctored.libm.Libm.log2(yb / ya) })
+        if n < MIN_PAIR_SAMPLES { fail Unpaired { a, b } }
+        let .Some(step) = median(mut scratch[0..n]) else { fail Unpaired { a, b } }
+        evs[b] = evs[a] + step
+    }
+    let base: f64 = if of.frames > 0 { evs[0] } else { 0.0 }
+    job.report(1.0, 1)?
+    for frame in 0..of.frames { evs[frame] -= base }
+}
+
+/// One judged frame's ghost test: the median residual, the threshold around
+/// it and the robust noise sigma the threshold came from. `judged` is 0 for the reference
+/// and for a frame with too few joint samples.
+@repr(C) @derive(Copy)
+pub struct Ghost {
+    median: f64
+    tau: f64
+    sigma: f64
+    judged: u64
+}
+
+/// Each frame's ghost test against the reference, over the lattice `luma`; `exposure` is one a frame.
+/// `residuals` and `deviations` hold a lattice's samples each.
+fn ghost_tests(
+    luma: [f64],
+    count: u64,
+    exposure: [f64],
+    reference: u64,
+    mut residuals: [f64],
+    mut deviations: [f64],
+    mut tests: [Ghost],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    for frame in 0..exposure.len() {
+        if frame == reference { continue }
+        job.check()?
+        let shift = exposure[frame] * LN_2
+        let n = joint(luma, count, frame, reference, mut residuals, { y, y_reference =>
+            doctored.libm.Libm.log(y) - doctored.libm.Libm.log(y_reference) - shift
+        })
+        if n < MIN_PAIR_SAMPLES { continue }
+        let .Some(middle) = median(mut residuals[0..n]) else { continue }
+        for i in 0..n { deviations[i] = (residuals[i] - middle).abs() }
+        let .Some(spread) = median(mut deviations[0..n]) else { continue }
+        let sigma = MAD_TO_SIGMA * spread
+        let least = doctored.libm.Libm.log(1.0 + DEGHOST_FLOOR)
+        let tau = doctored.float.max64(DEGHOST_SIGMAS * sigma, least)
+        tests[frame] = Ghost { median: middle, tau, sigma, judged: 1 }
+    }
+}
+
+/// How a merge ended at its pixels: how many every covering frame clipped at, how many no frame had weight
+/// at, and how many the ghost test gave to the reference.
+@repr(C) @derive(Copy)
+pub struct Counts {
+    all_clipped: u64
+    all_dark: u64
+    deghosted: u64
+}
+
+/// The merged pixels (module doc), straight linear RGBA. `exposure` and `tests` hold one a frame, and
+/// `buffer` one row of every frame.
+fn merge_rows(
+    of: Bracket,
+    exposure: [f64],
+    reference: u64,
+    deghost: bool,
+    tests: [Ghost],
+    mut buffer: [FrameSample],
+    mut pixels: [[f32; 4]],
+    job: doctored.job.JobContext,
+    row: (u64, u64, mut [FrameSample]) -> () fails E,
+) -> Counts needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let w = of.width.to_u64()
+    let gain: Vec<f64> = []
+    for e in exposure { gain.push(doctored.libm.Libm.exp2(e)) }
+    let counts = Counts { all_clipped: 0, all_dark: 0, deghosted: 0 }
+    for y in 0..of.height.to_u64() {
+        job.report(y.to_f64() / of.height.to_f64(), 6)?
+        for frame in 0..of.frames { row(frame, y, mut buffer[frame * w..(frame + 1) * w])? }
+        for x in 0..w {
+            let anchor = buffer[reference * w + x]
+            let judged = deghost && well_exposed(anchor)
+            let sum: [f64; 3] = [0.0, 0.0, 0.0]
+            let total: f64 = 0.0
+            let alpha: f32 = 0.0
+            let ghost = false
+            // The shortest covering exposure, and the longest one below the
+            // clip level; the first listed frame wins a tie.
+            let shortest: Option<u64> = .None
+            let longest: Option<u64> = .None
+            for frame in 0..of.frames {
+                let sample = buffer[frame * w + x]
+                if !covering(sample) { continue }
+                alpha = doctored.float.max32(alpha, sample.alpha)
+                let own = sample.alpha.to_f64() * weight(sample.level).to_f64() * gain[frame]
+                for c in 0..3 { sum[c] += own * (sample.linear[c].to_f64() / gain[frame]) }
+                total += own
+                shortest = if shortest is .Some(k) && !(exposure[frame] < exposure[k]) {
+                    shortest
+                } else {
+                    .Some(frame)
+                }
+                if sample.level < LEVEL_CLIP {
+                    longest = if longest is .Some(k) && !(exposure[frame] > exposure[k]) {
+                        longest
+                    } else {
+                        .Some(frame)
+                    }
+                }
+                if judged && frame != reference && tests[frame].judged != 0 && well_exposed(sample) {
+                    let residual = doctored.libm.Libm.log(mean_linear(sample))
+                        - doctored.libm.Libm.log(mean_linear(anchor))
+                        - exposure[frame] * LN_2
+                    if (residual - tests[frame].median).abs() > tests[frame].tau { ghost = true }
+                }
+            }
+            let .Some(least) = shortest else {
+                pixels[y * w + x] = [0.0, 0.0, 0.0, 0.0]
+                continue
+            }
+            let rgb = anchor.linear
+            if ghost {
+                counts.deghosted += 1
+            } else if total > 0.0 {
+                for c in 0..3 { rgb[c] = (sum[c] / total).to_f32() }
+            } else {
+                let alone = longest ?? least
+                if longest.is_some() { counts.all_dark += 1 } else { counts.all_clipped += 1 }
+                let sample = buffer[alone * w + x]
+                for c in 0..3 { rgb[c] = (sample.linear[c].to_f64() / gain[alone]).to_f32() }
+            }
+            pixels[y * w + x] = [rgb[0], rgb[1], rgb[2], alpha]
+        }
+    }
+    job.report(1.0, 6)?
+    counts
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/merge_hdr.rs`. Each answers 1, 2 when cancelled, or 3 for an estimate with a pair of
+// frames that share too few samples; a trap answers 0.
+
+@export("drb_merge_weight")
+pub fn export_weight(level: f32, mut out: f32) -> i32 {
+    out = weight(level)
+    1
+}
+
+@export("drb_merge_lattice_count")
+pub fn export_lattice_count(width: u32, height: u32, mut out: u64) -> i32 {
+    out = lattice_count(width, height)
+    1
+}
+
+/// `luma` and `level` hold `drb_merge_lattice_count` values a frame, `scratch` that many, and `line` a
+/// canvas row; `evs` one zero a frame. `pair` gets the two frames of an answer of 3.
+@export("drb_merge_estimate")
+pub fn export_estimate(
+    width: u32,
+    height: u32,
+    mut luma: [f64],
+    mut level: [f32],
+    mut line: [FrameSample],
+    mut scratch: [f64],
+    mut evs: [f64],
+    mut pair: [u64],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let of = Bracket { frames: evs.len(), width, height }
+    try {
+        estimate(of, mut luma, mut level, mut line, mut scratch, mut evs, host, {
+            frame, y, mut out => doctored.source.exposed_row(context, frame, y, mut out)?
+        })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Unpaired { a, b } => {
+            pair[0] = a
+            pair[1] = b
+            3
+        },
+    }
+}
+
+/// The lattice, over the first 0.08 of the job's range, then the tests, which report nothing; `residuals` and
+/// `deviations` hold a lattice's samples each.
+@export("drb_merge_ghost_tests")
+pub fn export_ghost_tests(
+    width: u32,
+    height: u32,
+    exposure: [f64],
+    reference: u64,
+    mut luma: [f64],
+    mut level: [f32],
+    mut line: [FrameSample],
+    mut residuals: [f64],
+    mut deviations: [f64],
+    mut tests: [Ghost],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let of = Bracket { frames: exposure.len(), width, height }
+    try {
+        read_lattice(of, mut luma, mut level, mut line, host.range(0.0, 0.08), {
+            frame, y, mut out => doctored.source.exposed_row(context, frame, y, mut out)?
+        })?
+        ghost_tests(
+            luma,
+            lattice_count(width, height),
+            exposure,
+            reference,
+            mut residuals,
+            mut deviations,
+            mut tests,
+            host,
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `tests` holds one a frame, `buffer` a canvas row a frame.
+@export("drb_merge_rows")
+pub fn export_merge_rows(
+    width: u32,
+    height: u32,
+    exposure: [f64],
+    reference: u64,
+    deghost: bool,
+    tests: [Ghost],
+    mut buffer: [FrameSample],
+    mut pixels: [[f32; 4]],
+    mut counts: Counts,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let of = Bracket { frames: exposure.len(), width, height }
+    try {
+        counts = merge_rows(
+            of,
+            exposure,
+            reference,
+            deghost,
+            tests,
+            mut buffer,
+            mut pixels,
+            host.range(0.1, 1.0),
+            { frame, y, mut out => doctored.source.exposed_row(context, frame, y, mut out)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -13,7 +13,7 @@
 //! render is decoded to linear light through the ONE typed transfer of its
 //! profile (`precision_clipboard_promote::promoted_image` under Preserve).
 //! The kernel's `analyse` then reads the linear plane (two fresh passes for
-//! Equalize Histogram) and `map_pixel` writes each encoded triple through
+//! Equalize Histogram) and `map_pixels` writes each encoded triple through
 //! `PrecisionImage::from_float_samples_unseeded` at RGBA16, alpha kept. Local
 //! Adaptation reads it through `hdr_local_adaptation::adapt` instead (the
 //! range passes, the `(t′, α)` plane and the guided pass, which drops the
@@ -246,7 +246,7 @@ impl PrecisionDocument {
         job.reserve(working)?;
         let job = job.with_reservation_floor(working);
         let linear = self.hdr_linear(limit, other, job)?;
-        let (bins, range) = hdr_local_adaptation::histogram(|| linear_pixels(&linear, job));
+        let (bins, range) = hdr_local_adaptation::histogram(|| linear_pixels(&linear, job))?;
         job.check()?;
         job.report(1.0, 5)?;
         Ok(HdrToningHistogram {
@@ -358,8 +358,7 @@ impl PrecisionDocument {
         let gray = self.gray_policy().is_some();
         // A Gray document's mapped triple folds back to one channel by the
         // filters' rule (module doc, "Grayscale"); it allocates nothing.
-        let folded = |rgb: [f32; 3], alpha: f32| {
-            let sample = [rgb[0], rgb[1], rgb[2], alpha];
+        let folded = |sample: [f32; 4]| {
             if gray {
                 crate::gray_filter::fold(sample, false)
             } else {
@@ -376,18 +375,11 @@ impl PrecisionDocument {
         let runs = || linear.runs_rgba32().into_iter().flatten().flatten();
         let image = match &request {
             HdrRequest::Global(method) => {
-                let stats = hdr_toning::analyse(method, || linear_pixels(&linear, job));
+                let stats = hdr_toning::analyse(method, || linear_pixels(&linear, job))?;
                 job.check()?;
                 job.range(0.0, 0.75).report(1.0, 5)?;
-                let samples = runs().map(|pixel| {
-                    let rgb = hdr_toning::map_pixel(
-                        method,
-                        &stats,
-                        &policy,
-                        [pixel[0], pixel[1], pixel[2]],
-                    );
-                    folded(rgb, pixel[3])
-                });
+                let samples =
+                    hdr_toning::map_pixels(method, &stats, &policy, runs().copied()).map(folded);
                 PrecisionImage::from_float_samples_unseeded(
                     width,
                     height,
@@ -406,16 +398,9 @@ impl PrecisionDocument {
                     job.range(0.7, 0.9),
                 )?;
                 job.check()?;
-                let samples = runs().enumerate().map(|(i, pixel)| {
-                    let rgb = hdr_local_adaptation::map_pixel(
-                        la,
-                        &adapted,
-                        i,
-                        &policy,
-                        [pixel[0], pixel[1], pixel[2]],
-                    );
-                    folded(rgb, pixel[3])
-                });
+                let samples =
+                    hdr_local_adaptation::map_pixels(la, &adapted, &policy, runs().copied())
+                        .map(folded);
                 PrecisionImage::from_float_samples_unseeded(
                     width,
                     height,

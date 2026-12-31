@@ -1,0 +1,364 @@
+// The gradients' shared field and stops ramp, ported from `core/src/gradient_field.rs`, whose module doc has the
+// Classic ramp, Smoothness, the midpoints and the bracket bound with their evidence. What a request may hold is
+// checked there, in words; so is which styles are Classic.
+namespace doctored.gradient_field
+
+/// The segment fraction `f` remapped through the midpoint `m` (module doc,
+/// "Midpoints"): `f` itself at exactly 0.5, so the default is today's
+/// arithmetic; else `f / (2m)` for `f <= m`, `0.5 + (f − m) / (2 (1 − m))`
+/// past it. Monotone, 0 at 0, 1/2 at `m`, 1 at 1. `m` is in
+/// `MIDPOINT_MIN`..`MIDPOINT_MAX` wherever a stop list is validated.
+/// The host's route to it is `ffi_gradient::dr_gradient_midpoint_fraction`
+/// (the gradient editor's strip), so no host copy of the formula exists.
+pub fn midpoint_fraction(f: f32, m: f32) -> f32 {
+    if m == 0.5 { return f }
+    if f <= m { f / (2.0 * m) } else { 0.5 + (f - m) / (2.0 * (1.0 - m)) }
+}
+
+/// A drag from one point to another: its length and its direction.
+@derive(Copy)
+struct Drag {
+    from: [f64; 2]
+    length: f64
+    unit: [f64; 2]
+}
+
+fn Drag.between(from: [f64; 2], to: [f64; 2]) -> Drag needs { doctored.libm.Libm } {
+    let dx = to[0] - from[0]
+    let dy = to[1] - from[1]
+    let length = doctored.libm.Libm.hypot(dx, dy)
+    // Normalized first to retain stable finite behavior for tiny segments.
+    Drag { from, length, unit: [dx / length, dy / length] }
+}
+
+/// The two-colour gradient's place in [0, 1] at `point`: the projection on the drag over its length, or, `radial`,
+/// the distance from its start over it.
+pub fn parameter(point: [f64; 2], from: [f64; 2], to: [f64; 2], radial: bool) -> f64
+    needs { doctored.libm.Libm }
+{
+    let drag = Drag.between(from, to)
+    let x = point[0] - from[0]
+    let y = point[1] - from[1]
+    let t = if radial {
+        doctored.libm.Libm.hypot(x, y) / drag.length
+    } else {
+        (x * drag.unit[0] + y * drag.unit[1]) / drag.length
+    }
+    std.f64.clamp(t, 0.0, 1.0)
+}
+
+/// The five shapes a stops gradient takes over the drag, in the order of `gradient_field::FieldStyle`.
+/// Linear and Radial are `parameter`'s two; the other three are
+/// `styled_parameter`'s.
+@derive(Copy)
+pub enum FieldStyle {
+    Linear
+    Radial
+    Angle
+    Reflected
+    Diamond
+}
+
+/// The ramp parameter in [0, 1] at `point` for a `style` gradient dragged
+/// `from → to`. With `L` the drag length, `u` the point's projection on the
+/// drag over `L` and `v` its projection on the drag's perpendicular over `L`
+/// (the perpendicular is the drag turned a quarter turn clockwise as the
+/// y-down canvas shows it):
+///
+/// - Linear and Radial are `parameter` exactly, so a two-stop request and a
+///   stops request with the same two colours share one field.
+/// - Angle is `frac(atan2(v, u) / 2π)`: 0 along the drag, growing clockwise
+///   on screen, just under 1 on the last degree before the drag again.
+/// - Reflected is `clamp(|u|)`: the linear ramp mirrored about the start.
+/// - Diamond is `clamp(|u| + |v|)`: the L1 distance, so the level sets are
+///   squares standing on a corner along the drag.
+pub fn styled_parameter(point: [f64; 2], from: [f64; 2], to: [f64; 2], style: FieldStyle) -> f64
+    needs { doctored.libm.Libm }
+{
+    if style is .Linear { return parameter(point, from, to, false) }
+    if style is .Radial { return parameter(point, from, to, true) }
+    let drag = Drag.between(from, to)
+    let x = point[0] - from[0]
+    let y = point[1] - from[1]
+    let u = (x * drag.unit[0] + y * drag.unit[1]) / drag.length
+    let v = (y * drag.unit[0] - x * drag.unit[1]) / drag.length
+    let t = if style is .Angle {
+        let turn = doctored.libm.Libm.atan2(v, u) / std.f64.TAU
+        turn - turn.floor()
+    } else if style is .Reflected {
+        u.abs()
+    } else {
+        u.abs() + v.abs()
+    }
+    if t.is_finite() { std.f64.clamp(t, 0.0, 1.0) } else { 0.0 }
+}
+
+/// One stop of a stops gradient: its position along the ramp, 0..1, its
+/// straight RGBA colour in the caller's unit (0..1 at 8 and 16 bits; a scalar
+/// plane passes `[g, g, g, alpha]`, a CMYK gradient its four inks), and its colour and opacity midpoints
+/// toward the next stop (module doc, "Midpoints"; 0.5 when absent). The Rust core holds these.
+@repr(C) @derive(Copy)
+pub struct FieldStop {
+    position: f32
+    color: [f32; 4]
+    midpoint: f32
+    opacity_midpoint: f32
+}
+
+/// The two stops a place on the ramp lies between, and how far along.
+@derive(Copy)
+pub struct Bracket {
+    pub i: u64
+    pub j: u64
+    pub f: f32
+}
+
+/// The ONE bracket search of a sorted stops list, shared by the layer-style
+/// gradient (`style_gradient::gradient_color_with`) and `stop_color`.
+/// `position_of(i)` is stop `i`'s position, asked only for `i < count`.
+/// `None` for `count` 0; `(i, i, 0.0)` when `t` is NaN or at or past an end
+/// stop (the colour is stop `i`'s, untouched); else `(i, i + 1, f)` with `f`
+/// the fraction of the way from stop `i` to stop `i + 1`. Of two stops at
+/// the same position the later one wins past it.
+pub fn segment(count: u64, t: f32, position_of: u64 -> f32) -> Option<Bracket> {
+    if count == 0 { return .None }
+    let last = count - 1
+    if t.is_nan() { return .Some(Bracket { i: 0, j: 0, f: 0.0 }) }
+    if t <= position_of(0) { return .Some(Bracket { i: 0, j: 0, f: 0.0 }) }
+    if t >= position_of(last) { return .Some(Bracket { i: last, j: last, f: 0.0 }) }
+    for i in 0..last {
+        let a = position_of(i)
+        let b = position_of(i + 1)
+        if t >= a && t < b {
+            let span = b - a
+            let f: f32 = if span > 0.0 { (t - a) / span } else { 1.0 }
+            return .Some(Bracket { i, j: i + 1, f })
+        }
+    }
+    .Some(Bracket { i: last, j: last, f: 0.0 })
+}
+
+/// The Classic ramp's colour (module doc) of a sorted stops list at `t`: the
+/// bracket is `segment`'s; between stops `i` and `j = i + 1` at the
+/// fraction `f`, remapped through stop `i`'s midpoint (`midpoint_fraction`),
+/// it is the cubic Hermite `h00 a + h10 m_i + h01 b + h11 m_j`,
+/// `m_k = (v[k + 1] − v[k − 1]) / 2` with the end stops repeated; an end stop
+/// or NaN reads the stop untouched, and an empty list zero. `at(i)` is stop `i`,
+/// asked only for `i < count`. Not clamped: a
+/// non-monotone run of stops may overshoot its stops a little, as the
+/// spline does, and every byte and 16-bit consumer clamps when it stores.
+/// Allocates nothing.
+pub fn classic_color(count: u64, t: f32, at: u64 -> FieldStop) -> [f32; 4] {
+    let .Some(place) = segment(count, t, { i => at(i).position }) else { return [0.0, 0.0, 0.0, 0.0] }
+    let a = at(place.i).color
+    if place.i == place.j { return a }
+    let f = midpoint_fraction(place.f, at(place.i).midpoint)
+    let b = at(place.j).color
+    let before = if place.i > 0 { at(place.i - 1).color } else { a }
+    let after = if place.j + 1 < count { at(place.j + 1).color } else { b }
+    let f2 = f * f
+    let f3 = f * f * f
+    let h00 = 2.0 * f3 - 3.0 * f2 + 1.0
+    let h10 = f3 - 2.0 * f2 + f
+    let h01 = -2.0 * f3 + 3.0 * f2
+    let h11 = f3 - f2
+    let out = a
+    for c in 0..4 {
+        let m_i = (b[c] - before[c]) / 2.0
+        let m_j = (after[c] - a[c]) / 2.0
+        out[c] = h00 * a[c] + h10 * m_i + h01 * b[c] + h11 * m_j
+    }
+    out
+}
+
+/// Where the Classic term of `smooth_color` may run (module doc, "The
+/// bracket bound").
+@derive(Copy)
+pub enum ClassicBound {
+    /// The spline as it is: the Gradient tool, the Gradient Overlay, the
+    /// Stroke's gradient, the glows and a Diamond fill (unmeasured).
+    Unbounded
+    /// Each channel of the Classic term clamped to its bracketing stops'
+    /// range before the blend: the Gradient Map's `method: classic` and
+    /// `perceptual`, and the Gradient Fill layer of a Classic style.
+    Bracket
+}
+
+/// Smoothness (module doc) over the Classic ramp: `k` at or
+/// above 1 (100 %, the default) is `classic_color` untouched, so a default
+/// gradient takes today's path exactly; below it the colour is
+/// `(1 − k)·L + k·C`, `L` the linear interpolation of `segment`'s bracket
+/// and `C` `classic_color`'s, both at the fraction remapped through
+/// stop `i`'s midpoint (`midpoint_fraction`). `k` 0 is the linear ramp.
+/// Under `ClassicBound.Bracket` each channel of `C` is first held to the
+/// range of the two bracketing stops, at every `k` (module doc, "The
+/// bracket bound"); `ClassicBound.Unbounded` is the arithmetic
+/// above statement for statement. Allocates nothing.
+pub fn smooth_color(
+    count: u64,
+    t: f32,
+    k: f32,
+    bound: ClassicBound,
+    at: u64 -> FieldStop,
+) -> [f32; 4] {
+    let bounded = bound is .Bracket
+    if k >= 1.0 && !bounded { return classic_color(count, t, at) }
+    let .Some(place) = segment(count, t, { i => at(i).position }) else { return [0.0, 0.0, 0.0, 0.0] }
+    let f = if place.i == place.j {
+        place.f
+    } else {
+        midpoint_fraction(place.f, at(place.i).midpoint)
+    }
+    let a = at(place.i).color
+    let b = at(place.j).color
+    let classic = classic_color(count, t, at)
+    if bounded {
+        // `max` and `min`, not `clamp`: never a trap, whatever the numbers.
+        for c in 0..4 {
+            let held = doctored.float.max32(classic[c], doctored.float.min32(a[c], b[c]))
+            classic[c] = doctored.float.min32(held, doctored.float.max32(a[c], b[c]))
+        }
+        if k >= 1.0 { return classic }
+    }
+    let out = classic
+    for c in 0..4 {
+        let linear = a[c] + (b[c] - a[c]) * f
+        out[c] = (1.0 - k) * linear + k * classic[c]
+    }
+    out
+}
+
+/// The straight RGBA of `stops` at `t` under a gradient whose style is Classic (`classic`,
+/// `gradient_field::FieldStyle::classic`) or is not, at the
+/// Smoothness `k` (a fraction, module doc): the colour is `smooth_color`
+/// (the Classic ramp blended with the linear one by `k`; at `k` 1 exactly
+/// `classic_color`) for a Classic style, else linear between the
+/// two bracketing stops (`segment`) at any `k`; alpha is linear in both.
+/// The colour reads the segment fraction remapped through stop `i`'s
+/// `midpoint`, alpha through its `opacity_midpoint` (`midpoint_fraction`,
+/// module doc). The end stop's colour at or past an end. Transparent zero for
+/// an empty list. Allocates nothing.
+pub fn stop_color(stops: [FieldStop], t: f32, classic: bool, k: f32) -> [f32; 4] {
+    let n = stops.len()
+    let .Some(place) = segment(n, t, { i => stops[i].position }) else { return [0.0, 0.0, 0.0, 0.0] }
+    let a = stops[place.i].color
+    if place.i == place.j { return a }
+    let b = stops[place.j].color
+    let fc = midpoint_fraction(place.f, stops[place.i].midpoint)
+    let fa = midpoint_fraction(place.f, stops[place.i].opacity_midpoint)
+    let out = a
+    for c in 0..4 { out[c] = a[c] + (b[c] - a[c]) * (if c == 3 { fa } else { fc }) }
+    if classic {
+        let rgb = smooth_color(n, t, k, .Unbounded, { i => stops[i] })
+        for c in 0..3 { out[c] = rgb[c] }
+    }
+    out
+}
+
+/// A scalar plane sample under a stops gradient whose stops are
+/// `[g, g, g, alpha]` with `g` the gray over 65535:
+/// `original · (1 − a) + g · 65535 · a`, `a = opacity · alpha`, rounded once;
+/// the colour is `stop_color`'s at the Smoothness `k`.
+pub fn scalar_over(
+    original: u16,
+    stops: [FieldStop],
+    t: f32,
+    opacity: f64,
+    classic: bool,
+    k: f32,
+) -> u16 {
+    let color = stop_color(stops, t, classic, k)
+    let a = opacity * color[3].to_f64()
+    let mixed = original.to_f64() * (1.0 - a) + color[0].to_f64() * 65535.0 * a
+    std.f64.clamp(mixed, 0.0, 65535.0).round().to_u16()
+}
+
+/// A parsed midpoint rounded to 0.01: Photoshop's whole percent, the `Mdpn`
+/// it writes, so a map renders the same before and after a file round trip.
+fn round_midpoint(m: f32) -> f32 { ((m.to_f64() * 100.0).round() / 100.0).to_f32() }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gradient_field.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_gradient_midpoint_fraction")
+pub fn export_midpoint_fraction(f: f32, m: f32, mut out: f32) -> i32 {
+    out = midpoint_fraction(f, m)
+    1
+}
+
+@export("drb_gradient_round_midpoint")
+pub fn export_round_midpoint(m: f32, mut out: f32) -> i32 {
+    out = round_midpoint(m)
+    1
+}
+
+/// `drag` is the drag's two ends; `style` is a `FieldStyle` by its place.
+@export("drb_gradient_parameter")
+pub fn export_parameter(point: [f64], drag: [[f64; 2]], style: i32, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    let styles: [FieldStyle; 5] = [.Linear, .Radial, .Angle, .Reflected, .Diamond]
+    out = styled_parameter([point[0], point[1]], drag[0], drag[1], styles[style.to_u64()])
+    1
+}
+
+/// `pair` gets the bracket's two stops, where `found`.
+@export("drb_gradient_segment")
+pub fn export_segment(
+    positions: [f32],
+    t: f32,
+    mut pair: [u64],
+    mut f: f32,
+    mut found: bool,
+) -> i32 {
+    let place = segment(positions.len(), t, { i => positions[i] })
+    found = place.is_some()
+    if place is .Some(at) {
+        pair[0] = at.i
+        pair[1] = at.j
+        f = at.f
+    }
+    1
+}
+
+/// `classic_color` where `bound` is −1, which reads no `k`; `smooth_color` with 0 for Unbounded and 1 for Bracket.
+@export("drb_gradient_smooth_color")
+pub fn export_smooth_color(stops: [FieldStop], t: f32, k: f32, bound: i32, mut out: [f32]) -> i32 {
+    let n = stops.len()
+    let color = if bound < 0 {
+        classic_color(n, t, { i => stops[i] })
+    } else if bound == 0 {
+        smooth_color(n, t, k, .Unbounded, { i => stops[i] })
+    } else {
+        smooth_color(n, t, k, .Bracket, { i => stops[i] })
+    }
+    for c in 0..4 { out[c] = color[c] }
+    1
+}
+
+@export("drb_gradient_stop_color")
+pub fn export_stop_color(
+    stops: [FieldStop],
+    t: f32,
+    classic: bool,
+    k: f32,
+    mut out: [f32],
+) -> i32 {
+    let color = stop_color(stops, t, classic, k)
+    for c in 0..4 { out[c] = color[c] }
+    1
+}
+
+@export("drb_gradient_scalar_over")
+pub fn export_scalar_over(
+    original: u16,
+    stops: [FieldStop],
+    t: f32,
+    opacity: f64,
+    classic: bool,
+    k: f32,
+    mut out: u16,
+) -> i32 {
+    out = scalar_over(original, stops, t, opacity, classic, k)
+    1
+}

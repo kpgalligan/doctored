@@ -617,6 +617,14 @@ pub(crate) trait SelectionSample: Copy {
     fn zero() -> Self;
     fn code(self) -> f32;
     fn quantize(value: f32) -> Self;
+    /// `selection_quick`'s stage 4 in Blood at this depth; the answer is the export's.
+    fn fill_holes(
+        out: &mut [Self],
+        size: (usize, usize),
+        alpha: &[Self],
+        cap: usize,
+        job: JobContext<'_>,
+    ) -> i32;
 }
 impl SelectionSample for u8 {
     const MAX: u64 = 255;
@@ -629,6 +637,15 @@ impl SelectionSample for u8 {
     fn quantize(value: f32) -> Self {
         value.round() as u8
     }
+    fn fill_holes(
+        out: &mut [Self],
+        (w, h): (usize, usize),
+        alpha: &[Self],
+        cap: usize,
+        job: JobContext<'_>,
+    ) -> i32 {
+        crate::blood::fill_holes_u8(out, w, h, alpha, cap, crate::blood::host(&job))
+    }
 }
 impl SelectionSample for u16 {
     const MAX: u64 = 65535;
@@ -640,5 +657,14 @@ impl SelectionSample for u16 {
     }
     fn quantize(value: f32) -> Self {
         value.round() as u16
+    }
+    fn fill_holes(
+        out: &mut [Self],
+        (w, h): (usize, usize),
+        alpha: &[Self],
+        cap: usize,
+        job: JobContext<'_>,
+    ) -> i32 {
+        crate::blood::fill_holes_u16(out, w, h, alpha, cap, crate::blood::host(&job))
     }
 }

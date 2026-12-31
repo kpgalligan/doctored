@@ -13,7 +13,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   `core/tests/common/<module>_oracle.rs` (`<module>_replaced_oracle.rs` where an independent oracle
   already has that name; never write over one) and a core test compares the two over every input it can
   enumerate. A difference stops the work until the owner decides; no tolerance is added. Decided:
-  any NaN equals any other NaN; every number, zeros' signs included, matches.
+  any NaN equals any other NaN; and where the input pixel already holds a NaN, a NaN may differ from a number
+  when only the NaN's bit pattern decided it. Nothing else is covered: every number, zeros' signs
+  included, matches, and a new case is reported to the owner.
 - **One live implementation.** The Rust module becomes a thin adapter over the Blood export.
 - **The boundary is `core/src/blood.rs`, with the readers a kernel calls back in `core/src/blood_host.rs`.** Exports are `drb_<name>`, take slices and numbers,
   and answer a nonzero status (1 done, 2 cancelled, more where a kernel has its own refusals); a
@@ -33,6 +35,14 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A document's transfer stays in Rust** and is asked for a row or a batch at a time: `source.recolour` (`blood_host`'s
   `Recolour`) takes straight samples through it in place, each alpha kept. What two closures of one call
   share is a `std.cell.Cell`; a `mut` capture in both is refused.
+- **A plane read more than once from its start** is a stream, `next: (bool, mut [[f32; 4]]) -> u64 fails E`
+  (`source.pass`, `blood_host::streamed`), and a stack's frames are rows, `read(frame, y, mut row)`
+  (`source.frame_row`, `blood_host::Frames`).
+- **No struct holds a slice to write**, so state kept for each cell is one `@repr(C)` struct a cell, lent as one
+  slice (`graph_cut.Node`).
+- **A local that one closure changes cannot be read by the function's next closure** ("LenderKilled"): copy it into a new
+  `let`, or give the second call a function of its own (`focus_stack.contend`). A closure's type can name no
+  failure but `fails E`.
 - **Buffers of a whole plane, a ring or a window are lent** where Rust had a message for a failed allocation;
   a kernel allocates its own rows, and what Rust took with `vec!`.
 - **A filter of several stages keeps its order in Rust**, with its plan: each stage is an export that borrows
@@ -68,7 +78,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   the same way), Blood goes on (`align_distortion_match`).
 - **A number an answer hides gets an export for its test.** A search settles before its objective's last
   bits do, and a distance that is only compared never shows them, so the test reads them directly
-  (`drb_vignette_objective`, `drb_feature_distance`).
+  (`drb_vignette_objective`, `drb_feature_distance`, `drb_focus_area_numbers`), as it reads a search's whole state where
+  the order of its visits decides a tie (`graph_cut`'s nodes).
 - **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
   the code move to Blood. A Rust module only Blood would call is removed, its doc moving too, with
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.

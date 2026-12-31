@@ -1,0 +1,501 @@
+// Auto-Blend Layers ▸ Panorama's seams, ported from `core/src/panorama_seam.rs`, whose module doc has the analysis
+// grid, the seams' order, the costs and what each stage holds. The plan and the order of the stages are there,
+// since each stage is lent its planes. A frame is only a row reader, as in `focus_stack.blood`.
+namespace doctored.panorama_seam
+
+/// The analysis grid's block cap (module doc): 4 Mi blocks, so a 24 MP
+/// frame is cut at full resolution and a 4 × 24 MP strip at 5 pixels.
+const ANALYSIS_PIXELS: u64 = 4_194_304
+
+/// The seam's preference where the links leave a choice (module doc).
+/// Centre was the default until a take's W said otherwise; Upper and Lower
+/// are the take's other build rows.
+@derive(Copy)
+pub enum SeamPreference {
+    Centre
+    Upper
+    Lower
+}
+
+/// ε (module doc): a seam is never free.
+const EPSILON: f32 = 1.0f32 / 255.0f32
+
+/// λ (module doc): four of ε.
+const LAMBDA: f32 = 4.0f32 / 255.0f32
+
+/// A cost's fixed-point scale.
+const COST_SCALE: f32 = 4096.0
+
+/// The least step `s ≥ 1` with `⌈w/s⌉ · ⌈h/s⌉ ≤ ANALYSIS_PIXELS`.
+pub fn analysis_step(width: u32, height: u32) -> u32 {
+    let w = std.num.max(width, 1).to_u64()
+    let h = std.num.max(height, 1).to_u64()
+    // Below `√(wh / cap)` the grid cannot fit, so the search starts there.
+    let least = ((w * h).to_f64() / ANALYSIS_PIXELS.to_f64()).sqrt().floor().to_u64()
+    let s = std.num.max(least, 1)
+    while (w + s - 1) / s * ((h + s - 1) / s) > ANALYSIS_PIXELS { s += 1 }
+    s.to_u32()
+}
+
+/// The analysis grid's geometry: a block's side, the canvas and the grid.
+@repr(C) @derive(Copy)
+pub struct Grid {
+    step: u64
+    w: u64
+    h: u64
+    gw: u64
+    gh: u64
+}
+
+fn Grid.over(w: u32, h: u32) -> Grid {
+    let step = analysis_step(w, h).to_u64()
+    Grid {
+        step,
+        w: w.to_u64(),
+        h: h.to_u64(),
+        gw: (w.to_u64() + step - 1) / step,
+        gh: (h.to_u64() + step - 1) / step,
+    }
+}
+
+/// One frame's blocks: covered (coverage ≥ ½) and the alpha-weighted mean
+/// colour, in one streamed pass. Both come as zeros.
+fn frame_blocks(
+    grid: Grid,
+    mut covered: [u8],
+    mut colour: [[f32; 3]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let row: Vec<[f32; 4]> = Vec.filled(grid.w, [0.0, 0.0, 0.0, 0.0])
+    let alpha: Vec<f64> = Vec.filled(grid.gw, 0.0)
+    let sums: Vec<[f64; 3]> = Vec.filled(grid.gw, [0.0, 0.0, 0.0])
+    for by in 0..grid.gh {
+        for bx in 0..grid.gw {
+            alpha[bx] = 0.0
+            sums[bx] = [0.0, 0.0, 0.0]
+        }
+        let top = by * grid.step
+        let bottom = std.num.min(top + grid.step, grid.h)
+        for y in top..bottom {
+            read(y, mut row)?
+            for x in 0..grid.w {
+                let p = row[x]
+                let bx = x / grid.step
+                let a = std.f32.clamp(p[3], 0.0, 1.0).to_f64()
+                alpha[bx] += a
+                for c in 0..3 { sums[bx][c] += a * p[c].to_f64() }
+            }
+        }
+        for bx in 0..grid.gw {
+            let width = std.num.min(grid.w - bx * grid.step, grid.step)
+            let count = (width * (bottom - top)).to_f64()
+            let i = by * grid.gw + bx
+            covered[i] = if alpha[bx] / count >= 0.5 { 1 } else { 0 }
+            if alpha[bx] > 0.0 {
+                for c in 0..3 { colour[i][c] = (sums[bx][c] / alpha[bx]).to_f32() }
+            }
+        }
+        job.report((by + 1).to_f64() / grid.gh.to_f64(), 6)?
+    }
+}
+
+fn block_luma(luma: [f32; 3], c: [f32; 3]) -> f32 {
+    luma[0] * c[0] + luma[1] * c[1] + luma[2] * c[2]
+}
+
+/// The luma of block `j` when the grid has it (`there`) and the image covers it.
+fn covered_luma(
+    luma: [f32; 3],
+    colour: [[f32; 3]],
+    covers: u64 -> bool,
+    there: bool,
+    j: u64,
+) -> Option<f32> {
+    if there && covers(j) { .Some(block_luma(luma, colour[j])) } else { .None }
+}
+
+/// One axis of the luma gradient at a block of luma `own`, from its neighbours' where they are covered.
+fn slope(before: Option<f32>, own: f32, after: Option<f32>) -> f32 {
+    if before is .Some(b) {
+        if after is .Some(a) { (a - b) / 2.0 } else { own - b }
+    } else {
+        if after is .Some(a) { a - own } else { 0.0 }
+    }
+}
+
+/// The luma gradient's magnitude at block `i` of an image covering
+/// `covers` (module doc): central differences over covered neighbours,
+/// one-sided at an edge, 0 along an axis with no covered neighbour.
+fn gradient(grid: Grid, luma: [f32; 3], colour: [[f32; 3]], covers: u64 -> bool, i: u64) -> f32
+    needs { doctored.libm.Libm }
+{
+    let x = i % grid.gw
+    let y = i / grid.gw
+    let own = block_luma(luma, colour[i])
+    let left = covered_luma(luma, colour, covers, x > 0, i.wrapping_sub(1))
+    let right = covered_luma(luma, colour, covers, x + 1 < grid.gw, i + 1)
+    let above = covered_luma(luma, colour, covers, y > 0, i.wrapping_sub(grid.gw))
+    let below = covered_luma(luma, colour, covers, y + 1 < grid.gh, i + grid.gw)
+    let gx = slope(left, own, right)
+    let gy = slope(above, own, below)
+    doctored.libm.Libm.hypotf(gx, gy)
+}
+
+fn cost(x: f32) -> u32 { (COST_SCALE * x).round().to_u32() }
+
+/// The composite so far and frame `k`: the composite's label at a block, `NO_WINNER` outside it, and its
+/// colour; whether the frame covers the block, and its colour.
+@derive(Copy)
+struct Pair {
+    label: view [u8]
+    composite: view [[f32; 3]]
+    covered: view [u8]
+    colour: view [[f32; 3]]
+}
+
+fn Pair.in_p(of: Pair, g: u64) -> bool { of.label[g] != doctored.focus_stack.NO_WINNER }
+
+fn Pair.in_k(of: Pair, g: u64) -> bool { of.covered[g] != 0 }
+
+/// The box of blocks a frame is cut in: its first column and row, and its size.
+@repr(C) @derive(Copy)
+pub struct Bounds {
+    x0: u64
+    y0: u64
+    w: u64
+    h: u64
+}
+
+/// Bounds block `q`'s place in the grid.
+fn Bounds.at(b: Bounds, grid: Grid, q: u64) -> u64 { (b.y0 + q / b.w) * grid.gw + b.x0 + q % b.w }
+
+/// The overlap's bounding box grown by one block; empty where the frame meets nothing.
+fn overlap(grid: Grid, label: [u8], covered: [u8], job: doctored.job.JobContext) -> Bounds
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let found = false
+    let x0 = grid.gw
+    let y0 = grid.gh
+    let x1: u64 = 0
+    let y1: u64 = 0
+    for i in 0..grid.gw * grid.gh {
+        job.every(i)?
+        if covered[i] != 0 && label[i] != doctored.focus_stack.NO_WINNER {
+            let x = i % grid.gw
+            let y = i / grid.gw
+            x0 = std.num.min(x0, x)
+            y0 = std.num.min(y0, y)
+            x1 = std.num.max(x1, x)
+            y1 = std.num.max(y1, y)
+            found = true
+        }
+    }
+    if !found { return Bounds { x0: 0, y0: 0, w: 0, h: 0 } }
+    let left = std.u64.saturating_sub(x0, 1)
+    let top = std.u64.saturating_sub(y0, 1)
+    Bounds {
+        x0: left,
+        y0: top,
+        w: std.num.min(x1 + 2, grid.gw) - left,
+        h: std.num.min(y1 + 2, grid.gh) - top,
+    }
+}
+
+/// The depth of each box block inside a set, which `outside` marks with 0 (255 outside it): the chamfer
+/// distance to the nearest box block outside it, `diagonal` when none is.
+fn depth(
+    outside: [u8],
+    b: Bounds,
+    diagonal: f32,
+    mut d: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    doctored.style_stroke_distance.chamfer_distance_to_inside(outside, b.w, b.h, mut d, job)?
+    for v in mut d {
+        if !v.is_finite() { v = diagonal }
+    }
+}
+
+/// The cut of a frame against the composite (module doc, "The seams"): each box block's side in `sides`, its
+/// two costs in `unary` and its links in `right` and `down`, both zeros at the start. The rest are planes of
+/// the box: the energy, the depths inside the composite and inside the frame, and what they are measured from.
+fn costs(
+    grid: Grid,
+    b: Bounds,
+    of: Pair,
+    luma: [f32; 3],
+    preference: SeamPreference,
+    mut energy: [f32],
+    mut outside: [u8],
+    mut d_p: [f32],
+    mut d_k: [f32],
+    mut sides: [u8],
+    mut unary: [[u32; 2]],
+    mut right: [u32],
+    mut down: [u32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let m = b.w * b.h
+    for q in 0..m {
+        job.every(q)?
+        let g = b.at(grid, q)
+        let p = of.in_p(g)
+        let k = of.in_k(g)
+        let gp: f32 = if p {
+            gradient(grid, luma, of.composite, { j => of.in_p(j) }, g)
+        } else {
+            0.0
+        }
+        let gk: f32 = if k { gradient(grid, luma, of.colour, { j => of.in_k(j) }, g) } else { 0.0 }
+        energy[q] = if p && k {
+            // Rust's float `sum` starts from −0.
+            let d: f32 = -0.0
+            for c in 0..3 { d += (of.composite[g][c] - of.colour[g][c]).abs() }
+            d / 3.0 + doctored.float.max32(gp, gk)
+        } else if p {
+            gp
+        } else {
+            gk
+        }
+    }
+    let diagonal = doctored.libm.Libm.hypotf(grid.gw.to_f32(), grid.gh.to_f32())
+    for q in 0..m { outside[q] = if of.in_p(b.at(grid, q)) { 0 } else { 255 } }
+    depth(outside, b, diagonal, mut d_p, job)?
+    for q in 0..m { outside[q] = if of.in_k(b.at(grid, q)) { 0 } else { 255 } }
+    depth(outside, b, diagonal, mut d_k, job)?
+    for q in 0..m {
+        job.every(q)?
+        let g = b.at(grid, q)
+        let p = of.in_p(g)
+        let k = of.in_k(g)
+        sides[q] = if p && k {
+            doctored.graph_cut.FREE
+        } else if k {
+            doctored.graph_cut.SINK
+        } else {
+            doctored.graph_cut.SOURCE
+        }
+        let both: [f32; 2] = if p && k {
+            match preference {
+                .Centre => {
+                    let total = d_p[q] + d_k[q]
+                    [LAMBDA * d_p[q] / total, LAMBDA * d_k[q] / total]
+                }
+                .Upper => [0.0, LAMBDA],
+                .Lower => [LAMBDA, 0.0],
+            }
+        } else {
+            [0.0, 0.0]
+        }
+        unary[q] = [cost(both[0]), cost(both[1])]
+        if !p && !k { continue }
+        if q % b.w + 1 < b.w {
+            let r = b.at(grid, q + 1)
+            if of.in_p(r) || of.in_k(r) { right[q] = cost(energy[q] + energy[q + 1] + EPSILON) }
+        }
+        if q / b.w + 1 < b.h {
+            let r = b.at(grid, q + b.w)
+            if of.in_p(r) || of.in_k(r) { down[q] = cost(energy[q] + energy[q + b.w] + EPSILON) }
+        }
+    }
+}
+
+/// Frame `frame` joins the composite: the blocks of the box `b` the cut gave it (`sides`), and then every
+/// block it covers that none before it does.
+fn join(
+    grid: Grid,
+    b: Bounds,
+    sides: [u8],
+    frame: u8,
+    covered: [u8],
+    colour: [[f32; 3]],
+    mut label: [u8],
+    mut composite: [[f32; 3]],
+) {
+    for q in 0..sides.len() {
+        let g = b.at(grid, q)
+        if sides[q] == doctored.graph_cut.SINK && covered[g] != 0 {
+            label[g] = frame
+            composite[g] = colour[g]
+        }
+    }
+    for i in 0..grid.gw * grid.gh {
+        if covered[i] != 0 && label[i] == doctored.focus_stack.NO_WINNER {
+            label[i] = frame
+            composite[i] = colour[i]
+        }
+    }
+}
+
+/// The frame each canvas pixel shows, from the blocks' `label` (module doc, "Full resolution").
+fn full_resolution(
+    grid: Grid,
+    frames: u64,
+    label: [u8],
+    mut out: [u8],
+    job: doctored.job.JobContext,
+    read: (u64, u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let w = grid.w
+    let row: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let kept: Vec<bool> = Vec.filled(w, false)
+    let most: Vec<f32> = Vec.filled(w, 0.0)
+    let best: Vec<u8> = Vec.filled(w, 0)
+    for y in 0..grid.h {
+        let blocks = y / grid.step * grid.gw
+        for x in 0..w {
+            kept[x] = false
+            most[x] = 0.0
+            best[x] = doctored.focus_stack.NO_WINNER
+        }
+        for frame in 0..frames {
+            read(frame, y, mut row)?
+            let k = frame.to_u8()
+            for x in 0..w {
+                let a = row[x][3]
+                if a > 0.0 {
+                    if label[blocks + x / grid.step] == k { kept[x] = true }
+                    if a > most[x] {
+                        most[x] = a
+                        best[x] = k
+                    }
+                }
+            }
+        }
+        for x in 0..w {
+            out[y * w + x] = if kept[x] { label[blocks + x / grid.step] } else { best[x] }
+        }
+        job.report((y + 1).to_f64() / grid.h.to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/panorama_seam.rs`. Each answers 1, or 2 when cancelled or when the host stopped it; a trap
+// answers 0.
+
+@export("drb_seam_analysis_step")
+pub fn export_analysis_step(w: u32, h: u32, mut out: u32) -> i32 {
+    out = analysis_step(w, h)
+    1
+}
+
+@export("drb_seam_grid")
+pub fn export_grid(w: u32, h: u32, mut out: Grid) -> i32 {
+    out = Grid.over(w, h)
+    1
+}
+
+@export("drb_seam_frame_blocks")
+pub fn export_frame_blocks(
+    grid: [Grid],
+    frame: u64,
+    mut covered: [u8],
+    mut colour: [[f32; 3]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        frame_blocks(grid[0], mut covered, mut colour, host, { y, mut row =>
+            doctored.source.frame_row(context, frame, y, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_seam_overlap")
+pub fn export_overlap(grid: [Grid], label: [u8], covered: [u8], mut out: Bounds, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        out = overlap(grid[0], label, covered, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `preference` is a `SeamPreference` by its place.
+@export("drb_seam_costs")
+pub fn export_costs(
+    grid: [Grid],
+    b: [Bounds],
+    label: [u8],
+    composite: [[f32; 3]],
+    covered: [u8],
+    colour: [[f32; 3]],
+    luma: [f32],
+    preference: i32,
+    mut energy: [f32],
+    mut outside: [u8],
+    mut d_p: [f32],
+    mut d_k: [f32],
+    mut sides: [u8],
+    mut unary: [[u32; 2]],
+    mut right: [u32],
+    mut down: [u32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let of = Pair { label, composite, covered, colour }
+    assert preference >= 0 && preference <= 2
+    let how: SeamPreference = if preference == 0 {
+        .Centre
+    } else if preference == 1 {
+        .Upper
+    } else {
+        .Lower
+    }
+    try {
+        costs(
+            grid[0],
+            b[0],
+            of,
+            [luma[0], luma[1], luma[2]],
+            how,
+            mut energy,
+            mut outside,
+            mut d_p,
+            mut d_k,
+            mut sides,
+            mut unary,
+            mut right,
+            mut down,
+            host,
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `sides` is empty where the frame met nothing.
+@export("drb_seam_join")
+pub fn export_join(
+    grid: [Grid],
+    b: [Bounds],
+    sides: [u8],
+    frame: u8,
+    covered: [u8],
+    colour: [[f32; 3]],
+    mut label: [u8],
+    mut composite: [[f32; 3]],
+) -> i32 {
+    join(grid[0], b[0], sides, frame, covered, colour, mut label, mut composite)
+    1
+}
+
+@export("drb_seam_full_resolution")
+pub fn export_full_resolution(
+    grid: [Grid],
+    frames: u64,
+    label: [u8],
+    mut out: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        full_resolution(grid[0], frames, label, mut out, host, { frame, y, mut row =>
+            doctored.source.frame_row(context, frame, y, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

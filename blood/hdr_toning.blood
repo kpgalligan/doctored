@@ -1,0 +1,187 @@
+// Image ▸ Adjustments ▸ HDR Toning: the three GLOBAL methods and the statistics they read, ported from
+// `core/src/hdr_toning.rs`, whose module doc has the maps. The request, its wording and the plan are there.
+// Local Adaptation is `hdr_local_adaptation.blood`.
+namespace doctored.hdr_toning
+
+/// The darkest linear value Equalize Histogram distinguishes, 2⁻²⁰: twenty
+/// stops below diffuse white, past the darkest step a 16-bit sRGB code
+/// decodes to (about 2⁻¹⁹·⁶), so every stored code keeps its own log level
+/// while zero and the negatives a float file may carry share the floor.
+/// Local Adaptation's log luminance shares it (`hdr_local_adaptation`).
+pub const LOG_FLOOR: f32 = 1.0f32 / 1_048_576.0f32
+
+/// The equalization's level count: the 16-bit output's own code count.
+const LEVELS: u64 = 65536
+
+/// A global method, whose code Rust sends.
+@derive(Copy, Eq)
+enum Method {
+    ExposureGamma
+    HighlightCompression
+    EqualizeHistogram
+}
+
+fn method_from(code: i32) -> Method {
+    assert code >= 0 && code <= 2
+    if code == 0 {
+        .ExposureGamma
+    } else if code == 1 {
+        .HighlightCompression
+    } else {
+        .EqualizeHistogram
+    }
+}
+
+/// What a method reads of the whole plane before it maps a pixel, beside Equalize Histogram's table.
+@repr(C) @derive(Copy)
+pub struct PlaneStats {
+    /// The largest RGB sample of a pixel with alpha above 0; 0 for none.
+    max: f32
+    /// Equalize Histogram's log range, where `equalized` is not 0; it is with fewer than two
+    /// occupied levels, and for the other methods.
+    low: f32
+    span: f32
+    equalized: u32
+}
+
+/// `log2` of a sample held to `LOG_FLOOR`.
+pub fn floored_log(value: f32) -> f32 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.log2f(doctored.float.max32(value, LOG_FLOOR))
+}
+
+fn PlaneStats.level(s: PlaneStats, value: f32) -> u64 needs { doctored.libm.Libm } {
+    let t = std.f32.clamp((floored_log(value) - s.low) / s.span, 0.0, 1.0)
+    (t * (LEVELS - 1).to_f32()).round().to_u64()
+}
+
+/// The statistics `method` reads (module doc), from fresh passes over the
+/// pixels: none for Exposure and Gamma, the largest RGB sample for Highlight
+/// Compression, the log range and then the weighted log histogram for
+/// Equalize Histogram. A sample with alpha 0 never counts. `table` is Equalize Histogram's.
+fn analyse(
+    method: Method,
+    mut table: [u16],
+    next: (bool, mut [[f32; 4]]) -> u64 fails E,
+) -> PlaneStats needs { doctored.libm.Libm } fails E {
+    let stats = PlaneStats { max: 0.0, low: 0.0, span: 0.0, equalized: 0 }
+    match method {
+        .ExposureGamma => {}
+        .HighlightCompression => {
+            doctored.source.pass(next, { batch => {
+                for pixel in batch {
+                    if pixel[3] > 0.0 {
+                        for c in 0..3 { stats.max = doctored.float.max32(stats.max, pixel[c]) }
+                    }
+                }
+            } })?
+        }
+        .EqualizeHistogram => {
+            let low = std.f32.INFINITY
+            let high = -std.f32.INFINITY
+            doctored.source.pass(next, { batch => {
+                for pixel in batch {
+                    if pixel[3] > 0.0 {
+                        for c in 0..3 {
+                            let log = floored_log(pixel[c])
+                            low = doctored.float.min32(low, log)
+                            high = doctored.float.max32(high, log)
+                        }
+                    }
+                }
+            } })?
+            if high > low {
+                stats.low = low
+                stats.span = high - low
+                let histogram: Vec<f64> = Vec.filled(LEVELS, 0.0)
+                doctored.source.pass(next, { batch => {
+                    for pixel in batch {
+                        if pixel[3] > 0.0 {
+                            for c in 0..3 {
+                                let level = stats.level(pixel[c])
+                                doctored.equalize.add(mut histogram, level, pixel[3].to_f64())
+                            }
+                        }
+                    }
+                } })?
+                if doctored.equalize.lut(histogram, mut table) { stats.equalized = 1 }
+            }
+        }
+    }
+    stats
+}
+
+/// A run of LINEAR triples through `method` as ENCODED triples in [0, 1]
+/// (module doc, "The maps"), each alpha kept. `encode` is the document profile's forward curve.
+fn map_run(
+    method: Method,
+    exposure: [doctored.adjust_tone.Exposure],
+    stats: PlaneStats,
+    table: [u16],
+    mut row: [[f32; 4]],
+    encode: (mut [[f32; 4]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let n = row.len()
+    match method {
+        .ExposureGamma => {
+            for i in 0..n {
+                for c in 0..3 {
+                    let mapped = exposure[0].apply_linear(row[i][c].to_f64())
+                    row[i][c] = std.f32.clamp(mapped.to_f32(), 0.0, 1.0)
+                }
+            }
+        }
+        .HighlightCompression => {
+            let white = std.f32.clamp(stats.max, 1.0, doctored.float_document.FLOAT_RANGE_MAX)
+            for i in 0..n {
+                for c in 0..3 { row[i][c] = doctored.float_document.reinhard(row[i][c], white) }
+            }
+        }
+        .EqualizeHistogram => {
+            if stats.equalized != 0 {
+                for i in 0..n {
+                    for c in 0..3 { row[i][c] = table[stats.level(row[i][c])].to_f32() / 65535.0 }
+                }
+                return
+            }
+            for i in 0..n {
+                for c in 0..3 { row[i][c] = std.f32.clamp(row[i][c], 0.0, 1.0) }
+            }
+        }
+    }
+    encode(mut row[0..n])?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/hdr_toning.rs`. `method` is a `Method` by its place. Each answers 1, or 2 when the host
+// stopped it; a trap answers 0.
+
+/// `table` holds 65536 entries for Equalize Histogram, and may be empty for the rest.
+@export("drb_tone_analyse")
+pub fn export_analyse(method: i32, mut table: [u16], mut out: PlaneStats, context: u64) -> i32
+    needs { doctored.source.Source, doctored.libm.Libm }
+{
+    try {
+        out = analyse(method_from(method), mut table, { again, mut batch =>
+            doctored.source.stream(context, again, mut batch)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `exposure` is Exposure and Gamma's one op, or empty.
+@export("drb_tone_map_run")
+pub fn export_map_run(
+    method: i32,
+    exposure: [doctored.adjust_tone.Exposure],
+    stats: [PlaneStats],
+    table: [u16],
+    mut row: [[f32; 4]],
+    context: u64,
+) -> i32 needs { doctored.source.Source, doctored.libm.Libm } {
+    try {
+        map_run(method_from(method), exposure, stats[0], table, mut row, { mut run =>
+            doctored.source.recolour(context, mut run)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

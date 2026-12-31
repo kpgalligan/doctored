@@ -1,0 +1,648 @@
+// Focus stacking's pixel math, ported from `core/src/focus_stack.rs`, whose module doc has the sharpness score,
+// the vote, the pyramid blend and what each holds. The plans and the refusals' words are there. A frame is only
+// a row reader, `read(frame, y, mut out)`: one canvas row of straight RGBA, zeros outside the frame's
+// rectangle. The Rust side lends every plane and ring.
+namespace doctored.focus_stack
+
+/// The label of a pixel no frame covers.
+pub const NO_WINNER: u8 = 255
+
+/// The fine band's radius is one pixel per this many pixels of the shorter
+/// canvas side, at least 1. Defocus removes the finest detail first, and the
+/// finest detail a sensor resolves is a pixel or two across whatever the
+/// frame size, so the radius grows slowly: 1 below a 4000-pixel side, 2 from
+/// a 24 MP frame's 4000, 3 from 6000.
+const FINE_SIDE_PER_PIXEL: u32 = 2000
+
+/// The fine radius stops growing here: past a 9-pixel window the "fine" band
+/// is no longer the detail defocus removes first.
+const MAX_FINE_RADIUS: u32 = 4
+
+/// The coarse band's radius over the fine one. Where a subject has no fine
+/// texture (skin, a petal, a painted wall) the fine band holds only noise,
+/// which is the same in every frame; the coarse band still separates a
+/// focused edge from a defocused one there. Two octaves apart, so the two
+/// bands measure different detail rather than the same detail twice.
+const COARSE_RATIO: u64 = 4
+
+/// The smoothing box's radius over its band's radius. A band's energy is
+/// zero at every zero crossing of the detail it measures, so it is averaged
+/// over a window a few periods wide before it is compared; twice the band
+/// radius is two periods of the coarsest detail the band passes.
+const SMOOTH_RATIO: u64 = 2
+
+/// The pyramid stops halving when the shorter side would drop under this.
+/// The coarsest level then still has at least 16 samples across, so it is a
+/// picture of the frame's large-scale tone and not one average.
+const MIN_LEVEL_SIDE: u32 = 32
+
+/// At most this many halvings. Seven is a 128-pixel sample: a tone
+/// difference between frames is spread over a few hundred pixels at the
+/// coarsest level, which is as wide as a mask boundary's neighbourhood
+/// needs; deeper levels would trade whole-frame exposure between regions.
+const MAX_HALVINGS: u64 = 7
+
+@repr(C) @derive(Copy)
+pub struct Radii {
+    pub fine: u64
+    pub coarse: u64
+    /// The vote's box is the coarse band's smoothing box: a region the score
+    /// could not resolve is no larger than the window it was averaged over.
+    pub vote: u64
+}
+
+pub fn radii(w: u32, h: u32) -> Radii {
+    let side = std.num.min(w, h) / FINE_SIDE_PER_PIXEL
+    let fine = std.num.clamp(side, 1, MAX_FINE_RADIUS).to_u64()
+    let coarse = fine * COARSE_RATIO
+    Radii { fine, coarse, vote: coarse * SMOOTH_RATIO }
+}
+
+/// How many rows the `[luma, alpha]` delay of a band at `radius` holds.
+fn delay_rows(h: u64, radius: u64) -> u64 {
+    std.num.min(radius + radius * SMOOTH_RATIO + 2, h)
+}
+
+/// The numbers the four box sums of a band at `radius` take together.
+fn rings_len(w: u64, h: u64, radius: u64) -> u64 {
+    let mean = doctored.sampling_box.ring_len(w, h, radius)
+    2 * mean + 2 * doctored.sampling_box.ring_len(w, h, radius * SMOOTH_RATIO)
+}
+
+/// One band of one frame, streamed: `sink(y, energy, samples)` once per row
+/// in order, `energy[x]` the smoothed band energy times the pixel's alpha and
+/// `samples[x]` its `[luma, alpha]`. `read(y, mut row)` is the frame's.
+///
+/// Stage A is the alpha-weighted box mean of luma at `radius`; a row leaves
+/// it up to `radius` rows after it was read. Stage B is the alpha-weighted
+/// box mean of the squared difference at `radius × SMOOTH_RATIO`, up to that
+/// many rows later again. The delay `ring` holds the `[luma, alpha]` rows both
+/// stages still read, and `rings` the four sums'.
+fn band(
+    w: u64,
+    h: u64,
+    radius: u64,
+    luma: [f32; 3],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+    sink: (u64, [f32], [[f32; 2]]) -> (),
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let smooth = radius * SMOOTH_RATIO
+    let rows = delay_rows(h, radius)
+    let row: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let energy: Vec<f64> = Vec.filled(w, 0.0)
+    let coverage: Vec<f64> = Vec.filled(w, 0.0)
+    let out: Vec<f32> = Vec.filled(w, 0.0)
+    let narrow = doctored.sampling_box.ring_len(w, h, radius)
+    let wide = doctored.sampling_box.ring_len(w, h, smooth)
+    let mean_luma = doctored.sampling_box.BoxStream.over(w, h, radius, 0)
+    let mean_alpha = doctored.sampling_box.BoxStream.over(w, h, radius, narrow)
+    let sum_energy = doctored.sampling_box.BoxStream.over(w, h, smooth, 2 * narrow)
+    let sum_alpha = doctored.sampling_box.BoxStream.over(w, h, smooth, 2 * narrow + wide)
+    let centred: u64 = 0
+    let written: u64 = 0
+    for y in 0..h {
+        read(y, mut row)?
+        let at = (y % rows) * w
+        for x in 0..w {
+            let p = row[x]
+            let value = luma[0] * p[0] + luma[1] * p[1] + luma[2] * p[2]
+            ring[at + x] = [value, p[3]]
+            energy[x] = value.to_f64() * p[3].to_f64()
+            coverage[x] = p[3].to_f64()
+        }
+        mean_luma.push(energy, mut rings, job)?
+        mean_alpha.push(coverage, mut rings, job)?
+        while mean_luma.ready() {
+            let from = (centred % rows) * w
+            mean_luma.emit(rings, job)?
+            mean_alpha.emit(rings, job)?
+            for x in 0..w {
+                let value = ring[from + x][0]
+                let covered = ring[from + x][1]
+                // A covered pixel is inside its own window, so `mean_alpha` is
+                // at least `covered` there and the mean is defined.
+                energy[x] = if covered > 0.0 && mean_alpha.column[x] > 0.0 {
+                    let d = value.to_f64() - mean_luma.column[x] / mean_alpha.column[x]
+                    covered.to_f64() * d * d
+                } else {
+                    0.0
+                }
+                coverage[x] = covered.to_f64()
+            }
+            sum_energy.push(energy, mut rings, job)?
+            sum_alpha.push(coverage, mut rings, job)?
+            centred += 1
+            while sum_energy.ready() {
+                let line = (written % rows) * w
+                sum_energy.emit(rings, job)?
+                sum_alpha.emit(rings, job)?
+                for x in 0..w {
+                    let covered = ring[line + x][1]
+                    out[x] = if covered > 0.0 && sum_alpha.column[x] > 0.0 {
+                        (sum_energy.column[x] / sum_alpha.column[x]).to_f32() * covered
+                    } else {
+                        0.0
+                    }
+                }
+                sink(written, out, ring[line..line + w])
+                written += 1
+            }
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 6)?
+    }
+}
+
+/// The frame each canvas pixel's detail is sharpest in, before the vote, in `labels`: a frame index, or
+/// `NO_WINNER` where no frame has alpha above 0. Equal scores keep the earlier frame.
+/// `luma` weights R, G and B into the scored luma (module doc). `best` and `score` are planes, and `ring`
+/// and `rings` a band's at the coarse radius.
+fn rank(
+    w: u64,
+    h: u64,
+    frames: u64,
+    of: Radii,
+    luma: [f32; 3],
+    mut labels: [u8],
+    mut best: [f32],
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+    read: (u64, u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    for i in 0..w * h {
+        labels[i] = NO_WINNER
+        best[i] = 0.0
+        score[i] = 0.0
+    }
+    // Two of the three passes a frame are the score.
+    let scoring = job.range(0.0, 2.0 / 3.0)
+    let total = (2 * frames).to_f64()
+    for frame in 0..frames {
+        let label = frame.to_u8()
+        let half = 2 * frame
+        let first = scoring.range(half.to_f64() / total, (half + 1).to_f64() / total)
+        band(w, h, of.fine, luma, mut ring, mut rings, first, { y, mut row =>
+            read(frame, y, mut row)?
+        }, { y, energy, _ => {
+            for x in 0..w { score[y * w + x] = energy[x] }
+        } })?
+        let second = scoring.range((half + 1).to_f64() / total, (half + 2).to_f64() / total)
+        contend(w, h, of.coarse, luma, label, score, mut labels, mut best, mut ring, mut rings, second, {
+            y, mut row => read(frame, y, mut row)?
+        })?
+    }
+}
+
+/// `rank`'s second band of the frame `label`, whose fine band is `score`: the pixels it wins.
+fn contend(
+    w: u64,
+    h: u64,
+    coarse: u64,
+    luma: [f32; 3],
+    label: u8,
+    score: [f32],
+    mut labels: [u8],
+    mut best: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    band(w, h, coarse, luma, mut ring, mut rings, job, read, { y, energy, samples => {
+        for x in 0..w {
+            // The fine band is inside the coarse one's pass band, so
+            // the sum counts the finest detail twice: the detail
+            // defocus removes first weighs the most.
+            let i = y * w + x
+            let total = score[i] + energy[x]
+            if samples[x][1] > 0.0 && (labels[i] == NO_WINNER || total > best[i]) {
+                best[i] = total
+                labels[i] = label
+            }
+        }
+    } })?
+}
+
+/// One picture's sharpness score, row-major: the fine and the coarse band
+/// summed exactly as `rank` ranks a frame by (module doc), 0 where the
+/// picture is transparent. Select ▸ Focus Area's measure
+/// (`focus_area`): one score, so the two features can never disagree on
+/// what is sharp. `read` is the picture's row reader; `ring` and `rings` are `rank`'s.
+pub fn sharpness(
+    w: u64,
+    h: u64,
+    of: Radii,
+    luma: [f32; 3],
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    band(w, h, of.fine, luma, mut ring, mut rings, job.range(0.0, 0.5), read, { y, energy, _ => {
+        for x in 0..w { score[y * w + x] = energy[x] }
+    } })?
+    band(w, h, of.coarse, luma, mut ring, mut rings, job.range(0.5, 1.0), read, { y, energy, _ => {
+        for x in 0..w { score[y * w + x] += energy[x] }
+    } })?
+}
+
+/// One majority vote over the labels: a pixel takes the label with the most
+/// pixels in its box among the frames that cover it, and keeps its own on a
+/// tie. A `NO_WINNER` pixel stays one (no frame covers it) and a covered
+/// pixel never becomes one (its own label always has a vote). `best` is the
+/// score plane, reused for the running count; `ring` is one box sum's, and `voted` the answer.
+fn vote(
+    w: u64,
+    h: u64,
+    frames: u64,
+    radius: u64,
+    labels: [u8],
+    mut best: [f32],
+    mut ring: [f64],
+    mut voted: [u8],
+    job: doctored.job.JobContext,
+    read: (u64, u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let present: Vec<bool> = Vec.filled(256, false)
+    for i in 0..labels.len() {
+        voted[i] = labels[i]
+        best[i] = 0.0
+        present[labels[i].to_u64()] = true
+    }
+    let row: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let line: Vec<f64> = Vec.filled(w, 0.0)
+    for frame in 0..frames {
+        job.report(frame.to_f64() / frames.to_f64(), 6)?
+        if !present[frame] { continue }
+        let label = frame.to_u8()
+        let count = doctored.sampling_box.BoxStream.over(w, h, radius, 0)
+        let emitted: u64 = 0
+        for y in 0..h {
+            for x in 0..w { line[x] = if labels[y * w + x] == label { 1.0 } else { 0.0 } }
+            count.push(line, mut ring, job)?
+            while count.ready() {
+                // Sums of 0 and 1 are exact in binary64, so equal counts
+                // compare equal.
+                count.emit(ring, job)?
+                read(frame, emitted, mut row)?
+                let at = emitted * w
+                for x in 0..w {
+                    let i = at + x
+                    let votes = count.column[x].to_f32()
+                    if row[x][3] > 0.0
+                        && labels[i] != NO_WINNER
+                        && (votes > best[i] || (votes == best[i] && labels[i] == label))
+                    {
+                        best[i] = votes
+                        voted[i] = label
+                    }
+                }
+                emitted += 1
+            }
+        }
+    }
+    job.report(1.0, 6)?
+}
+
+/// The pyramid's level sizes, level 0 first.
+fn level_sizes(w: u32, h: u32) -> Vec<[u32; 2]> {
+    let at: [u32; 2] = [w, h]
+    let sizes: Vec<[u32; 2]> = [at]
+    while std.num.min(at[0], at[1]) >= MIN_LEVEL_SIDE && sizes.len() <= MAX_HALVINGS {
+        at = [(at[0] + 1) / 2, (at[1] + 1) / 2]
+        sizes.push(at)
+    }
+    sizes
+}
+
+fn area(size: [u32; 2]) -> u64 { size[0].to_u64() * size[1].to_u64() }
+
+/// A label outside the frames.
+@derive(Copy)
+struct Outside { label: u8 = 0 }
+
+/// The hard composite in `out`: each pixel from its winner, zero where none. `members` takes every frame that won
+/// a pixel, bottom first, and, when any pixel has no winner, `NO_WINNER`; how many is the answer.
+///
+/// The uncovered set is one more member of the blend. Its image is the hard
+/// composite itself and its mask is the `NO_WINNER` set.
+///
+/// Why a member and not a divide. The masks of the winning frames sum to 1
+/// only where a pixel is covered. `resize_fields`' weights are normalised,
+/// so the reduced masks of a PARTITION still sum to 1 at every level;
+/// without this member they would sum to less than 1 beside an uncovered
+/// region and the output there would fall off toward black. Dividing each
+/// level by its mask sum leaves a level whose sum is 0 undefined, and the
+/// expand step carries those samples back onto covered pixels. With the
+/// member no level is divided by anything, and where one frame wins a
+/// whole neighbourhood beside uncovered pixels that frame's image and the
+/// member's image are the same picture there, so the output is that frame.
+fn composite(
+    w: u64,
+    h: u64,
+    frames: u64,
+    winners: [u8],
+    mut out: [[f32; 4]],
+    mut members: [u8],
+    job: doctored.job.JobContext,
+    read: (u64, u64, mut [[f32; 4]]) -> () fails E,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled, Outside, E } {
+    let present: Vec<bool> = Vec.filled(256, false)
+    for i in 0..winners.len() {
+        job.every(i)?
+        let label = winners[i]
+        if label.to_u64() >= frames && label != NO_WINNER { fail Outside { label } }
+        present[label.to_u64()] = true
+    }
+    let row: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    for y in 0..h {
+        job.check()?
+        let in_row: Vec<bool> = Vec.filled(256, false)
+        for x in 0..w { in_row[winners[y * w + x].to_u64()] = true }
+        for frame in 0..frames {
+            if !in_row[frame] { continue }
+            read(frame, y, mut row)?
+            for x in 0..w {
+                if winners[y * w + x].to_u64() == frame { out[y * w + x] = row[x] }
+            }
+        }
+    }
+    let count: u64 = 0
+    for frame in 0..frames {
+        if present[frame] {
+            members[count] = frame.to_u8()
+            count += 1
+        }
+    }
+    if present[NO_WINNER.to_u64()] {
+        members[count] = NO_WINNER
+        count += 1
+    }
+    count
+}
+
+/// `source`'s level at `target_size`: `sampling.resize_fields` over one field.
+fn resized(source: [f32], from: [u32; 2], to: [u32; 2], job: doctored.job.JobContext) -> Vec<f32>
+    needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled }
+{
+    let out: Vec<f32> = Vec.filled(area(to), 0.0)
+    let between: Vec<f32> = Vec.filled(from[0].to_u64() * to[1].to_u64(), 0.0)
+    doctored.sampling.resize_fields(source, 1, from, to, mut between, mut out, job)?
+    out
+}
+
+/// The frames blended through `winners` over the hard composite `out` (`composite`'s, with its `members`):
+/// straight RGBA. Alpha is the
+/// winner's alpha and a `NO_WINNER` pixel is `[0, 0, 0, 0]`. RGB may leave
+/// the frames' own range by a little (a Laplacian sum overshoots at an
+/// edge); the caller rounds it into its storage. `pyramid` holds every level, one after another; `image`
+/// and `mask` hold a plane.
+fn blend(
+    w: u64,
+    h: u64,
+    sizes: Vec<[u32; 2]>,
+    winners: [u8],
+    members: [u8],
+    mut out: [[f32; 4]],
+    mut pyramid: [f32],
+    mut image: [f32],
+    mut mask: [f32],
+    job: doctored.job.JobContext,
+    read: (u64, u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let levels = sizes.len()
+    let row: Vec<[f32; 4]> = Vec.filled(w, [0.0, 0.0, 0.0, 0.0])
+    let steps = (3 * members.len() * levels).to_f64()
+    let done: f64 = 0.0
+    for channel in 0..3 {
+        for i in 0..pyramid.len() { pyramid[i] = 0.0 }
+        for member in members {
+            for y in 0..h {
+                job.check()?
+                let at = y * w
+                if member == NO_WINNER {
+                    for x in 0..w { image[at + x] = out[at + x][channel] }
+                } else {
+                    read(member.to_u64(), y, mut row)?
+                    // A transparent sample is the hard composite, so no
+                    // hidden RGB of a transparent pixel enters the pyramid.
+                    for x in 0..w {
+                        let p = row[x]
+                        image[at + x] = p[3] * p[channel] + (1.0 - p[3]) * out[at + x][channel]
+                    }
+                }
+            }
+            for i in 0..winners.len() { mask[i] = if winners[i] == member { 1.0 } else { 0.0 } }
+            let start: u64 = 0
+            for level in 0..levels {
+                job.check()?
+                let here = sizes[level]
+                let n = area(here)
+                if level + 1 == levels {
+                    for i in 0..n { pyramid[start + i] += mask[i] * image[i] }
+                } else {
+                    let next = sizes[level + 1]
+                    let reduced = resized(image[0..n], here, next, job)?
+                    {
+                        let expanded = resized(reduced, next, here, job)?
+                        for i in 0..n { pyramid[start + i] += mask[i] * (image[i] - expanded[i]) }
+                    }
+                    let smaller = resized(mask[0..n], here, next, job)?
+                    for i in 0..area(next) {
+                        mask[i] = smaller[i]
+                        image[i] = reduced[i]
+                    }
+                }
+                start += n
+                done += 1.0
+                job.report(done / steps, 6)?
+            }
+        }
+        let start = pyramid.len() - area(sizes[levels - 1])
+        let collapsed = pyramid[start..pyramid.len()].to_vec()
+        let level = levels - 1
+        while level > 0 {
+            level -= 1
+            let expanded = resized(collapsed, sizes[level + 1], sizes[level], job)?
+            start -= area(sizes[level])
+            for i in 0..expanded.len() { expanded[i] += pyramid[start + i] }
+            collapsed = expanded
+        }
+        for i in 0..w * h {
+            job.every(i)?
+            out[i][channel] = if winners[i] == NO_WINNER { 0.0 } else { collapsed[i] }
+        }
+    }
+    job.report(1.0, 6)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/focus_stack.rs`. Each answers 1, 2 when cancelled or when the host stopped it, or 3 for a
+// label outside the frames; a trap answers 0.
+
+/// The radii at a canvas size, and what a band at the coarse one is lent: its delay's samples, then its
+/// box sums' numbers.
+@export("drb_focus_radii")
+pub fn export_radii(w: u32, h: u32, mut out: Radii, mut delay: u64, mut rings: u64) -> i32 {
+    out = radii(w, h)
+    delay = delay_rows(h.to_u64(), out.coarse) * w.to_u64()
+    rings = rings_len(w.to_u64(), h.to_u64(), out.coarse)
+    1
+}
+
+@export("drb_focus_rank")
+pub fn export_rank(
+    w: u32,
+    h: u32,
+    frames: u64,
+    luma: [f32],
+    mut labels: [u8],
+    mut best: [f32],
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        rank(
+            w.to_u64(),
+            h.to_u64(),
+            frames,
+            radii(w, h),
+            [luma[0], luma[1], luma[2]],
+            mut labels,
+            mut best,
+            mut score,
+            mut ring,
+            mut rings,
+            host,
+            { frame, y, mut row => doctored.source.frame_row(context, frame, y, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_focus_sharpness")
+pub fn export_sharpness(
+    w: u32,
+    h: u32,
+    luma: [f32],
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        sharpness(
+            w.to_u64(),
+            h.to_u64(),
+            radii(w, h),
+            [luma[0], luma[1], luma[2]],
+            mut score,
+            mut ring,
+            mut rings,
+            host,
+            { y, mut row => doctored.source.frame_row(context, 0, y, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_focus_vote")
+pub fn export_vote(
+    w: u64,
+    h: u64,
+    frames: u64,
+    radius: u64,
+    labels: [u8],
+    mut best: [f32],
+    mut ring: [f64],
+    mut voted: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        vote(w, h, frames, radius, labels, mut best, mut ring, mut voted, host, {
+            frame, y, mut row => doctored.source.frame_row(context, frame, y, mut row)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `out` comes as zeros; `members` has 256 places and `count` gets how many are taken.
+@export("drb_focus_composite")
+pub fn export_composite(
+    w: u64,
+    h: u64,
+    frames: u64,
+    winners: [u8],
+    mut out: [[f32; 4]],
+    mut members: [u8],
+    mut count: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        count = composite(w, h, frames, winners, mut out, mut members, host, {
+            frame, y, mut row => doctored.source.frame_row(context, frame, y, mut row)?
+        })?
+        // One member's weights are 1 at every level, so the pyramid would only
+        // rebuild the hard composite.
+        if count <= 1 { host.report(1.0, 6)? }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Outside { .. } => 3,
+    }
+}
+
+/// The samples of every level of the pyramid together.
+@export("drb_focus_pyramid_len")
+pub fn export_pyramid_len(w: u32, h: u32, mut out: u64) -> i32 {
+    out = 0
+    for size in level_sizes(w, h) { out += area(size) }
+    1
+}
+
+@export("drb_focus_blend")
+pub fn export_blend(
+    w: u32,
+    h: u32,
+    winners: [u8],
+    members: [u8],
+    mut out: [[f32; 4]],
+    mut pyramid: [f32],
+    mut image: [f32],
+    mut mask: [f32],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        blend(
+            w.to_u64(),
+            h.to_u64(),
+            level_sizes(w, h),
+            winners,
+            members,
+            mut out,
+            mut pyramid,
+            mut image,
+            mut mask,
+            host,
+            { frame, y, mut row => doctored.source.frame_row(context, frame, y, mut row)? },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

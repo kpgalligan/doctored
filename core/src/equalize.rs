@@ -25,8 +25,12 @@
 //! display codes; [`Histogram::new`] refuses any other count. The weights
 //! accumulate in f64 (a 2³¹-pixel layer of three planes sums exactly to
 //! well under 2⁵³ at unit weight).
+//!
+//! The kernel is Blood's (`blood/equalize.blood`).
 
 use serde_json::{Map, Value};
+
+use crate::blood;
 
 /// A weighted histogram over `bins.len()` levels.
 pub(crate) struct Histogram {
@@ -47,58 +51,14 @@ impl Histogram {
     /// Adds `weight` at `level`; a level past the top counts at the top, and
     /// a weight that is not positive and finite adds nothing.
     pub(crate) fn add(&mut self, level: usize, weight: f64) {
-        if !(weight.is_finite() && weight > 0.0) {
-            return;
-        }
-        let top = self.bins.len() - 1;
-        self.bins[level.min(top)] += weight;
-    }
-
-    /// The first level whose cumulative weight reaches `fraction` of the
-    /// total (HDR Toning's Local Adaptation reads its log range's low end
-    /// here, `hdr_local_adaptation`); `None` when the histogram is empty. An
-    /// empty level never answers, so `fraction` 0 is the darkest occupied one.
-    pub(crate) fn quantile(&self, fraction: f64) -> Option<usize> {
-        let total: f64 = self.bins.iter().sum();
-        if total <= 0.0 {
-            return None;
-        }
-        let target = fraction * total;
-        let mut cdf = 0.0;
-        for (level, &weight) in self.bins.iter().enumerate() {
-            cdf += weight;
-            if weight > 0.0 && cdf >= target {
-                return Some(level);
-            }
-        }
-        self.bins.iter().rposition(|&w| w > 0.0)
+        blood::equalize_add(&mut self.bins, level, weight);
     }
 
     /// The module doc's table, `None` with fewer than two occupied levels.
     pub(crate) fn lut(&self) -> Option<Vec<u16>> {
-        let first = self.bins.iter().position(|&w| w > 0.0)?;
-        let last = self.bins.iter().rposition(|&w| w > 0.0)?;
-        if first == last {
-            return None;
-        }
-        let total: f64 = self.bins.iter().sum();
-        let floor = self.bins[first];
-        let span = total - floor;
-        if span <= 0.0 {
-            return None;
-        }
-        let max = (self.bins.len() - 1) as f64;
-        let mut cdf = 0.0;
-        Some(
-            self.bins
-                .iter()
-                .map(|&w| {
-                    cdf += w;
-                    let t = ((cdf - floor) / span).clamp(0.0, 1.0);
-                    (max * t).round() as u16
-                })
-                .collect(),
-        )
+        let (mut table, mut found) = (vec![0; self.bins.len()], false);
+        blood::equalize_lut(&self.bins, &mut table, &mut found);
+        found.then_some(table)
     }
 }
 

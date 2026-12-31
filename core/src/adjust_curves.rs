@@ -165,6 +165,14 @@ impl CurveLuts {
         result.precision = Some(Continuous::Points(Arc::new(channels.try_into().ok()?)));
         Some(result)
     }
+    /// The point form's splines at high depth: red, green, blue and the composite; `None` for a map or a byte
+    /// parse.
+    pub(crate) fn splines(&self) -> Option<&[Spline; 4]> {
+        match &self.precision {
+            Some(Continuous::Points(channels)) => Some(channels),
+            _ => None,
+        }
+    }
     pub(crate) fn is_identity(&self) -> bool {
         match &self.precision {
             None => false,

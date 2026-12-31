@@ -142,7 +142,7 @@
 //! rect, the disc and the anti-aliased disc alike, and on the disc's inside
 //! row the 3 × 3 distance fits exactly where the Euclidean one is 1.6 / 0.49
 //! codes off (Size 16). Both measures run through the ONE relax loop
-//! (`relax_passes`), the 3 × 3 mask being the 5 × 5 one's first four steps.
+//! (`relax_passes` in `blood/`), the 3 × 3 mask being the 5 × 5 one's first four steps.
 //!
 //! # Cost
 //!
@@ -152,55 +152,11 @@
 //! Photoshop evidence for its corners), and `grow_mask` /
 //! `dilate_plane_with_job` are untouched: the drop shadow's spread and the
 //! outer glow use them.
+//!
+//! The kernel is Blood's (`blood/style_stroke_distance.blood`).
 
-use crate::doc_select::coverage_byte;
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::style_plane_ops::multiply_planes;
-
-/// The chamfer's step weights: axial 1, diagonal √2, knight √5 (module
-/// doc). √5 has no `std` constant; 2.236_068 is its nearest `f32`.
-const WEIGHTS: (f32, f32, f32) = (1.0, std::f32::consts::SQRT_2, 2.236_068);
-
-/// The forward pass's eight neighbours, `(dx, dy, weight index)`: every
-/// neighbour of the 5 × 5 mask already visited in raster order (the row
-/// above, two rows above for a knight, and the pixel to the left). The
-/// backward pass mirrors them.
-const FORWARD: [(isize, isize, usize); 8] = [
-    (-1, 0, 0),
-    (-1, -1, 1),
-    (0, -1, 0),
-    (1, -1, 1),
-    (-1, -2, 2),
-    (1, -2, 2),
-    (-2, -1, 2),
-    (2, -1, 2),
-];
-
-/// A pixel's starting distance (module doc, "Why these seeds"): `1 − c / 255`
-/// for a touched pixel (0 when fully covered), `+inf` for an untouched one.
-fn seed(c: u8) -> f32 {
-    if c == 0 {
-        f32::INFINITY
-    } else {
-        1.0 - f32::from(c) / 255.0
-    }
-}
-
-/// The seeded 5 × 5 chamfer distance (module doc) from every pixel centre to
-/// the shape: the least `seed(q) + path(q, p)` over the touched pixels `q`;
-/// 0 at a fully covered pixel, `+inf` everywhere when the plane touches no
-/// pixel. `coverage` is `w × h`. Polls `job` once per row of each pass.
-pub(crate) fn chamfer_distance_to_inside(
-    coverage: &[u8],
-    w: usize,
-    h: usize,
-    job: JobContext<'_>,
-) -> Result<Vec<f32>, String> {
-    job.check()?;
-    let mut d: Vec<f32> = coverage.iter().map(|&v| seed(v)).collect();
-    relax_passes(&mut d, w, h, &FORWARD, job)?;
-    Ok(d)
-}
 
 /// The 8-neighbour chamfer (axial 1, diagonal √2) from every pixel to the
 /// nearest pixel across the coverage ≥ 128 contour (module doc, "The
@@ -215,71 +171,35 @@ pub(crate) fn contour_distance(
     to_inside: bool,
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    job.check()?;
-    let mut d: Vec<f32> = coverage
-        .iter()
-        .map(|&v| {
-            if (v >= 128) == to_inside {
-                0.0
-            } else {
-                f32::INFINITY
-            }
-        })
-        .collect();
-    // The 3 × 3 mask is the 5 × 5 one without its knight's moves: the
-    // first four of `FORWARD`.
-    relax_passes(&mut d, w, h, &FORWARD[..4], job)?;
+    let mut d = vec![0.0; coverage.len()];
+    let host = blood::host(&job);
+    blood::finished(blood::contour_distance(
+        coverage, w, h, to_inside, &mut d, host,
+    ))?;
     Ok(d)
 }
 
-/// The ONE two-pass chamfer relax loop, over the forward half `mask` of a
-/// chamfer mask (`(dx, dy, weight index)` into `WEIGHTS`; the backward pass
-/// mirrors it): every pixel of `d` (`w × h`) lowered to its least neighbour
-/// plus the step. Polls `job` once per row of each pass.
-fn relax_passes(
-    d: &mut [f32],
-    w: usize,
-    h: usize,
-    mask: &[(isize, isize, usize)],
+/// The outside band at `size` px, or the inside one.
+fn corner_band(
+    coverage: &[u8],
+    (w, h): (u32, u32),
+    size: f32,
+    outside: bool,
     job: JobContext<'_>,
-) -> Result<(), String> {
-    let weights = [WEIGHTS.0, WEIGHTS.1, WEIGHTS.2];
-    let relax = |d: &mut [f32], x: usize, y: usize, sign: isize| {
-        let i = y * w + x;
-        let mut best = d[i];
-        for &(dx, dy, k) in mask {
-            let (qx, qy) = (x as isize + sign * dx, y as isize + sign * dy);
-            if qx < 0 || qy < 0 || qx >= w as isize || qy >= h as isize {
-                continue;
-            }
-            let candidate = d[qy as usize * w + qx as usize] + weights[k];
-            if candidate < best {
-                best = candidate;
-            }
-        }
-        d[i] = best;
-    };
-    for y in 0..h {
-        job.check()?;
-        for x in 0..w {
-            relax(d, x, y, 1);
-        }
-    }
-    for y in (0..h).rev() {
-        job.check()?;
-        for x in (0..w).rev() {
-            relax(d, x, y, -1);
-        }
-    }
-    Ok(())
+) -> Result<Vec<u8>, String> {
+    let mut band = vec![0; coverage.len()];
+    let (w, h, host) = (w as usize, h as usize, blood::host(&job));
+    blood::finished(blood::corner_band(
+        coverage, w, h, size, outside, &mut band, host,
+    ))?;
+    Ok(band)
 }
 
-/// The Layer Style's outside stroke band at `size` px: `grown =
-/// coverage_byte(size + 0.5 − D)` with `D` the seeded chamfer distance (255
-/// on a fully covered pixel), knocked out by the shape (`× (255 −
-/// coverage)`) — the steps of `style_plane_ops::outside_stroke_band` with
-/// the measure and the seed changed (module doc). A non-positive or
-/// non-finite `size`, or a plane that is not `w× h`, grows nothing, as `dilate_plane_with_job` does there.
+/// The Layer Style's outside stroke band at `size` px: `grown = coverage_byte(size + 0.5 − D)` with
+/// `D` the seeded chamfer distance (255 on a fully covered pixel), knocked out by the shape (`×
+/// (255 − coverage)`) — the steps of `style_plane_ops::outside_stroke_band` with the measure and
+/// the seed changed (module doc). A non-positive or non-finite `size`, or a plane that is not `w×
+/// h`, grows nothing, as `dilate_plane_with_job` does there.
 pub(crate) fn outside_corner_band(
     coverage: &[u8],
     w: u32,
@@ -287,21 +207,7 @@ pub(crate) fn outside_corner_band(
     size: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    job.check()?;
-    let (wu, hu) = (w as usize, h as usize);
-    let mut grown = if !size.is_finite() || size <= 0.0 || coverage.len() != wu * hu {
-        coverage.to_vec()
-    } else {
-        chamfer_distance_to_inside(coverage, wu, hu, job)?
-            .into_iter()
-            .map(|d| coverage_byte(size + 0.5 - d))
-            .collect()
-    };
-    job.check()?;
-    let inverted: Vec<u8> = coverage.iter().map(|&v| 255 - v).collect();
-    job.check()?;
-    multiply_planes(&mut grown, &inverted);
-    Ok(grown)
+    corner_band(coverage, (w, h), size, true, job)
 }
 
 /// The alpha a Below stroke band of alpha `sa` lands with under a pixel the
@@ -310,10 +216,9 @@ pub(crate) fn outside_corner_band(
 /// exactly `sa` of the pixel. `sa` unchanged where `layer_alpha` is not in
 /// (0, 1): nothing is under the band, or the band is knocked out there.
 pub(crate) fn band_under_layer(sa: f32, layer_alpha: f32) -> f32 {
-    if !(layer_alpha > 0.0 && layer_alpha < 1.0) {
-        return sa;
-    }
-    (sa / (1.0 - layer_alpha)).min(1.0)
+    let mut out = 0.0;
+    blood::band_under_layer(sa, layer_alpha, &mut out);
+    out
 }
 
 /// The alpha a Center stroke's inner half lands its ink with over B0 at a
@@ -327,11 +232,9 @@ pub(crate) fn band_under_layer(sa: f32, layer_alpha: f32) -> f32 {
 /// outer_alpha` of it, never the two halves stacked; clamped to [0, 1], and
 /// 0 where the outer half already fills the pixel (`landed ≥ 1`).
 pub(crate) fn inner_half_alpha(shape_alpha: f32, outer_alpha: f32, landed: f32) -> f32 {
-    if landed < 1.0 {
-        (((shape_alpha + outer_alpha).min(1.0) - landed) / (1.0 - landed)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    let mut out = 0.0;
+    blood::inner_half_alpha(shape_alpha, outer_alpha, landed, &mut out);
+    out
 }
 
 /// The inside band at `size` px measured from the anti-aliased edge (module
@@ -349,17 +252,5 @@ pub(crate) fn inside_corner_band(
     size: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    job.check()?;
-    let (wu, hu) = (w as usize, h as usize);
-    if !size.is_finite() || size <= 0.0 || coverage.len() != wu * hu {
-        return Ok(vec![0; coverage.len()]);
-    }
-    let inverted: Vec<u8> = coverage.iter().map(|&v| 255 - v).collect();
-    let d = chamfer_distance_to_inside(&inverted, wu, hu, job)?;
-    job.check()?;
-    Ok(coverage
-        .iter()
-        .zip(d)
-        .map(|(&c, d)| c.saturating_sub(coverage_byte(d - size - 0.5)))
-        .collect())
+    corner_band(coverage, (w, h), size, false, job)
 }

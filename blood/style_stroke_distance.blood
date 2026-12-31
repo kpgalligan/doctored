@@ -1,0 +1,273 @@
+// The Outside Stroke's distance measure, its bands and the Shape Burst's contour distance, ported from
+// `core/src/style_stroke_distance.rs`, whose module doc has the measure, why these weights and seeds, and each
+// rule's name. The Rust side lends every plane that is an answer.
+namespace doctored.style_stroke_distance
+
+/// The chamfer's step weights: axial 1, diagonal √2, knight √5 (module
+/// doc).
+const AXIAL: f32 = 1.0
+const DIAGONAL: f32 = 1.41421356237309504880168872420969808f32
+const KNIGHT: f32 = 2.236_068f32
+
+/// One neighbour of a chamfer mask, and its step's weight.
+@derive(Copy)
+struct Step {
+    dx: i64
+    dy: i64
+    weight: f32
+}
+
+/// The forward pass's eight neighbours: every
+/// neighbour of the 5 × 5 mask already visited in raster order (the row
+/// above, two rows above for a knight, and the pixel to the left). The
+/// backward pass mirrors them.
+const FORWARD: [Step; 8] = [
+    Step { dx: -1, dy: 0, weight: AXIAL },
+    Step { dx: -1, dy: -1, weight: DIAGONAL },
+    Step { dx: 0, dy: -1, weight: AXIAL },
+    Step { dx: 1, dy: -1, weight: DIAGONAL },
+    Step { dx: -1, dy: -2, weight: KNIGHT },
+    Step { dx: 1, dy: -2, weight: KNIGHT },
+    Step { dx: -2, dy: -1, weight: KNIGHT },
+    Step { dx: 2, dy: -1, weight: KNIGHT },
+]
+
+/// A pixel's starting distance (module doc, "Why these seeds"): `1 − c / 255`
+/// for a touched pixel (0 when fully covered), `+inf` for an untouched one.
+fn seed(c: u8) -> f32 { if c == 0 { std.f32.INFINITY } else { 1.0 - c.to_f32() / 255.0 } }
+
+/// The seeded 5 × 5 chamfer distance (module doc) from every pixel centre to
+/// the shape, in `d`: the least `seed(q) + path(q, p)` over the touched pixels `q`;
+/// 0 at a fully covered pixel, `+inf` everywhere when the plane touches no
+/// pixel. `coverage` is `w × h`. Polls `job` once per row of each pass.
+pub fn chamfer_distance_to_inside(
+    coverage: [u8],
+    w: u64,
+    h: u64,
+    mut d: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    for i in 0..coverage.len() { d[i] = seed(coverage[i]) }
+    relax_passes(mut d, w, h, FORWARD, job)?
+}
+
+/// The 8-neighbour chamfer (axial 1, diagonal √2) from every pixel to the
+/// nearest pixel across the coverage ≥ 128 contour (module doc, "The
+/// contour distance"), in `d`: with `to_inside`, an outside pixel (coverage < 128)
+/// measures to the inside and an inside pixel reads 0; with `!to_inside`
+/// the reverse. `+inf` everywhere when the other side is empty. `coverage`
+/// is `w × h`. Polls `job` once per row of each pass.
+pub fn contour_distance(
+    coverage: [u8],
+    w: u64,
+    h: u64,
+    to_inside: bool,
+    mut d: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    for i in 0..coverage.len() {
+        d[i] = if (coverage[i] >= 128) == to_inside { 0.0 } else { std.f32.INFINITY }
+    }
+    // The 3 × 3 mask is the 5 × 5 one without its knight's moves: the
+    // first four of `FORWARD`.
+    let mask = FORWARD
+    relax_passes(mut d, w, h, mask[0..4], job)?
+}
+
+/// Pixel `(x, y)` of `d` lowered to its least neighbour plus the step, over `mask` or its mirror (`sign` −1).
+@inline(always)
+fn relax(mut d: [f32], w: i64, h: i64, mask: [Step], x: i64, y: i64, sign: i64) {
+    let i = (y * w + x).to_u64()
+    let best = d[i]
+    for step in mask {
+        let qx = x + sign * step.dx
+        let qy = y + sign * step.dy
+        if qx < 0 || qy < 0 || qx >= w || qy >= h { continue }
+        let candidate = d[(qy * w + qx).to_u64()] + step.weight
+        if candidate < best { best = candidate }
+    }
+    d[i] = best
+}
+
+/// The ONE two-pass chamfer relax loop, over the forward half `mask` of a
+/// chamfer mask (the backward pass
+/// mirrors it): every pixel of `d` (`w × h`) lowered to its least neighbour
+/// plus the step. Polls `job` once per row of each pass.
+fn relax_passes(mut d: [f32], w: u64, h: u64, mask: [Step], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let across = w.to_i64()
+    let down = h.to_i64()
+    for y in 0..down {
+        job.check()?
+        for x in 0..across { relax(mut d, across, down, mask, x, y, 1) }
+    }
+    let y = down
+    while y > 0 {
+        y -= 1
+        job.check()?
+        let x = across
+        while x > 0 {
+            x -= 1
+            relax(mut d, across, down, mask, x, y, -1)
+        }
+    }
+}
+
+/// Whether a band of `size` px can be measured on a plane of `len` pixels that should be `w × h`.
+fn measurable(size: f32, len: u64, w: u64, h: u64) -> bool {
+    size.is_finite() && size > 0.0 && len == w * h
+}
+
+/// The Layer Style's outside stroke band at `size` px, in `grown`: `grown =
+/// coverage_byte(size + 0.5 − D)` with `D` the seeded chamfer distance (255
+/// on a fully covered pixel), knocked out by the shape (`× (255 −
+/// coverage)`) — the steps of `style_plane_ops::outside_stroke_band` with
+/// the measure and the seed changed (module doc). A non-positive or
+/// non-finite `size`, or a plane that is not `w × h`, grows nothing, as `dilate_plane_with_job` does there.
+pub fn outside_corner_band(
+    coverage: [u8],
+    w: u64,
+    h: u64,
+    size: f32,
+    mut grown: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    let n = coverage.len()
+    if measurable(size, n, w, h) {
+        let d: Vec<f32> = Vec.filled(n, 0.0)
+        chamfer_distance_to_inside(coverage, w, h, mut d, job)?
+        for i in 0..n { grown[i] = doctored.doc_select.coverage_byte(size + 0.5 - d[i]) }
+    } else {
+        for i in 0..n { grown[i] = coverage[i] }
+    }
+    job.check()?
+    let inverted: Vec<u8> = []
+    for c in coverage { inverted.push(255 - c) }
+    job.check()?
+    doctored.style_plane_ops.multiply_planes(mut grown, inverted)
+}
+
+/// The alpha a Below stroke band of alpha `sa` lands with under a pixel the
+/// layer covers at `layer_alpha` (module doc, "The band under the layer"):
+/// `min(1, sa / (1 − layer_alpha))`, so the layer's `over` leaves the band
+/// exactly `sa` of the pixel. `sa` unchanged where `layer_alpha` is not in
+/// (0, 1): nothing is under the band, or the band is knocked out there.
+pub fn band_under_layer(sa: f32, layer_alpha: f32) -> f32 {
+    if !(layer_alpha > 0.0 && layer_alpha < 1.0) { return sa }
+    doctored.float.min32(sa / (1.0 - layer_alpha), 1.0)
+}
+
+/// The alpha a Center stroke's inner half lands its ink with over B0 at a
+/// pixel its outer half also covers (module doc, "Center's two halves"):
+/// `shape_alpha` the pixel's shape coverage times the stroke's opacity,
+/// `outer_alpha` the outer half's coverage there times the opacity (before
+/// landing), `landed` the alpha the outer half landed with
+/// (`band_under_layer`). The ink COMPLETES the stroke's share of the pixel,
+/// `(min(1, shape_alpha + outer_alpha) − landed) / (1 − landed)`, so over B0
+/// (which already holds `landed`) the stroke holds `shape_alpha +
+/// outer_alpha` of it, never the two halves stacked; clamped to [0, 1], and
+/// 0 where the outer half already fills the pixel (`landed ≥ 1`).
+pub fn inner_half_alpha(shape_alpha: f32, outer_alpha: f32, landed: f32) -> f32 {
+    if landed < 1.0 {
+        let share = doctored.float.min32(shape_alpha + outer_alpha, 1.0)
+        std.f32.clamp((share - landed) / (1.0 - landed), 0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The inside band at `size` px measured from the anti-aliased edge (module
+/// doc, "The inside band on an anti-aliased shape"), in `band`, for both callers in
+/// `style_fx_stroke::inner_band`: Center's inner half (`size` already halved
+/// by the caller) and the Inside band of a shape with a partial pixel: `D` the
+/// seeded chamfer over the inverted plane (`chamfer_distance_to_inside`, so a
+/// pixel of coverage `c ≤ 254` seeds at `c / 255`), the band `max(c −
+/// coverage_byte(D − size − 0.5), 0)`. A non-positive or non-finite `size`,
+/// or a plane that is not `w × h`, is no band.
+pub fn inside_corner_band(
+    coverage: [u8],
+    w: u64,
+    h: u64,
+    size: f32,
+    mut band: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    let n = coverage.len()
+    if !measurable(size, n, w, h) {
+        for i in 0..n { band[i] = 0 }
+        return
+    }
+    let inverted: Vec<u8> = []
+    for c in coverage { inverted.push(255 - c) }
+    let d: Vec<f32> = Vec.filled(n, 0.0)
+    chamfer_distance_to_inside(inverted, w, h, mut d, job)?
+    job.check()?
+    for i in 0..n {
+        let cut = doctored.doc_select.coverage_byte(d[i] - size - 0.5)
+        band[i] = if coverage[i] > cut { coverage[i] - cut } else { 0 }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_stroke_distance.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_chamfer_distance")
+pub fn export_chamfer(coverage: [u8], w: u64, h: u64, mut d: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        chamfer_distance_to_inside(coverage, w, h, mut d, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_contour_distance")
+pub fn export_contour(coverage: [u8], w: u64, h: u64, to_inside: bool, mut d: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        contour_distance(coverage, w, h, to_inside, mut d, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The outside band at `size` px, or the inside one, in `out`.
+@export("drb_corner_band")
+pub fn export_band(
+    coverage: [u8],
+    w: u64,
+    h: u64,
+    size: f32,
+    outside: bool,
+    mut out: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if outside {
+            outside_corner_band(coverage, w, h, size, mut out, host)?
+        } else {
+            inside_corner_band(coverage, w, h, size, mut out, host)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_band_under_layer")
+pub fn export_under_layer(sa: f32, layer_alpha: f32, mut out: f32) -> i32 {
+    out = band_under_layer(sa, layer_alpha)
+    1
+}
+
+@export("drb_inner_half_alpha")
+pub fn export_inner_half(shape_alpha: f32, outer_alpha: f32, landed: f32, mut out: f32) -> i32 {
+    out = inner_half_alpha(shape_alpha, outer_alpha, landed)
+    1
+}

@@ -1,0 +1,416 @@
+// One binary minimum s-t cut on a 4-connected pixel grid, ported from `core/src/graph_cut.rs`, whose module doc
+// has the problem, the algorithm (Boykov and Kolmogorov's) and why it is this one. The order in which nodes
+// are met decides which of several least cuts is answered, so it must stay the Rust's. The Rust side lends the nodes.
+namespace doctored.graph_cut
+
+/// A link's capacity is clamped here, so a residual capacity (at most the
+/// link's two directions summed) always fits a `u32`.
+const MAX_LINK: u32 = 2_147_483_647
+
+/// A fixed pixel's terminal capacity. Every finite capacity of a grid
+/// sums to under `2^62` (each at most 2 × `u32.MAX` per
+/// pixel and direction), so no augmenting path's bottleneck is ever this.
+const FIXED: i64 = 4_611_686_018_427_387_904
+
+/// The four neighbours; a direction's opposite is `d ^ 1`.
+const LEFT: u64 = 0
+const RIGHT: u64 = 1
+const UP: u64 = 2
+const DOWN: u64 = 3
+
+/// A node's parent: none (free), a terminal, an orphan, or the neighbour in
+/// direction `0..4` (the arc from the node to its parent).
+const NONE: u8 = 4
+const TERMINAL: u8 = 5
+const ORPHAN: u8 = 6
+
+/// A pixel's side: fixed at the source, fixed at the sink, or free. An answer is one of the first two.
+pub const SOURCE: u8 = 0
+pub const SINK: u8 = 1
+pub const FREE: u8 = 2
+
+/// One pixel of the flow, and one place of each of its two lists. Zeros at the start.
+@repr(C) @derive(Copy)
+pub struct Node {
+    /// Residual capacity of the arc from the node toward each neighbour.
+    cap: [u32; 4]
+    /// Residual terminal capacity: positive from the source, negative to the
+    /// sink.
+    tr: i64
+    ts: u32
+    dist: u32
+    /// A place of the active queue, and one of the orphan list.
+    active_at: u32
+    orphan_at: u32
+    parent: u8
+    sink: u8
+    active: u8
+    spare: u8
+}
+
+/// Two lists, each a ring over the nodes' places: a node is in each at most once.
+@derive(Copy)
+struct Ring {
+    first: u64
+    len: u64
+}
+
+@derive(Copy)
+struct Flow {
+    w: u64
+    h: u64
+    queue: Ring
+    orphans: Ring
+    time: u32
+}
+
+fn Ring.back(r: Ring, n: u64) -> u64 {
+    assert r.len < n
+    (r.first + r.len) % n
+}
+
+fn push_orphan_back(mut f: Flow, mut nodes: [Node], i: u64) {
+    nodes[f.orphans.back(nodes.len())].orphan_at = i.to_u32()
+    f.orphans.len += 1
+}
+
+fn push_orphan_front(mut f: Flow, mut nodes: [Node], i: u64) {
+    let n = nodes.len()
+    assert f.orphans.len < n
+    f.orphans.first = (f.orphans.first + n - 1) % n
+    nodes[f.orphans.first].orphan_at = i.to_u32()
+    f.orphans.len += 1
+}
+
+fn pop_orphan(mut f: Flow, nodes: [Node]) -> Option<u64> {
+    if f.orphans.len == 0 { return .None }
+    let i = nodes[f.orphans.first].orphan_at.to_u64()
+    f.orphans.first = (f.orphans.first + 1) % nodes.len()
+    f.orphans.len -= 1
+    .Some(i)
+}
+
+/// The least-cost labelling of the grid `w × h` in `sides`, which comes holding each pixel's fixed side or
+/// `FREE`, polling `job`. `unary` is `[cost if sink, cost if source]`, read only for a free pixel; `right`
+/// the link between pixel `i` and `i + 1`, the last column unused; `down` the link between pixel `i` and
+/// `i + w`, the last row unused.
+pub fn min_cut(
+    w: u64,
+    h: u64,
+    unary: [[u32; 2]],
+    right: [u32],
+    down: [u32],
+    mut nodes: [Node],
+    mut sides: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let flow = build(w, h, sides, unary, right, down, mut nodes, job)?
+    run(mut flow, mut nodes, job)?
+    for i in 0..sides.len() {
+        if sides[i] == FREE {
+            sides[i] = if nodes[i].parent == NONE || nodes[i].sink != 0 { SINK } else { SOURCE }
+        }
+    }
+}
+
+fn build(
+    w: u64,
+    h: u64,
+    fixed: [u8],
+    unary: [[u32; 2]],
+    right: [u32],
+    down: [u32],
+    mut nodes: [Node],
+    job: doctored.job.JobContext,
+) -> Flow needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = w * h
+    for i in 0..n {
+        job.every(i)?
+        let x = i % w
+        let y = i / w
+        nodes[i].tr = if fixed[i] == SOURCE {
+            FIXED
+        } else if fixed[i] == SINK {
+            -FIXED
+        } else {
+            unary[i][0].to_i64() - unary[i][1].to_i64()
+        }
+        nodes[i].parent = NONE
+        if x + 1 < w {
+            let c = link(fixed, i, i + 1, right[i])
+            nodes[i].cap[RIGHT] = c
+            nodes[i + 1].cap[LEFT] = c
+        }
+        if y + 1 < h {
+            let c = link(fixed, i, i + w, down[i])
+            nodes[i].cap[DOWN] = c
+            nodes[i + w].cap[UP] = c
+        }
+    }
+    let empty = Ring { first: 0, len: 0 }
+    let flow = Flow { w, h, queue: empty, orphans: empty, time: 0 }
+    for i in 0..n {
+        if nodes[i].tr != 0 {
+            nodes[i].sink = if nodes[i].tr < 0 { 1 } else { 0 }
+            nodes[i].parent = TERMINAL
+            nodes[i].dist = 1
+            set_active(mut flow, mut nodes, i)
+        }
+    }
+    flow
+}
+
+/// The capacity of the link between pixels `i` and `j`. A link between two fixed pixels is a constant of every
+/// labelling, so it carries no flow.
+fn link(fixed: [u8], i: u64, j: u64, value: u32) -> u32 {
+    if fixed[i] != FREE && fixed[j] != FREE { 0 } else { std.num.min(value, MAX_LINK) }
+}
+
+/// The neighbour of `i` in direction `d`, when the grid has one.
+fn neighbour(f: Flow, i: u64, d: u64) -> Option<u64> {
+    let x = i % f.w
+    let y = i / f.w
+    if d == LEFT {
+        if x > 0 { .Some(i - 1) } else { .None }
+    } else if d == RIGHT {
+        if x + 1 < f.w { .Some(i + 1) } else { .None }
+    } else if d == UP {
+        if y > 0 { .Some(i - f.w) } else { .None }
+    } else if d == DOWN {
+        if y + 1 < f.h { .Some(i + f.w) } else { .None }
+    } else {
+        .None
+    }
+}
+
+fn set_active(mut f: Flow, mut nodes: [Node], i: u64) {
+    if nodes[i].active == 0 {
+        nodes[i].active = 1
+        nodes[f.queue.back(nodes.len())].active_at = i.to_u32()
+        f.queue.len += 1
+    }
+}
+
+fn next_active(mut f: Flow, mut nodes: [Node]) -> Option<u64> {
+    while f.queue.len > 0 {
+        let i = nodes[f.queue.first].active_at.to_u64()
+        f.queue.first = (f.queue.first + 1) % nodes.len()
+        f.queue.len -= 1
+        nodes[i].active = 0
+        if nodes[i].parent != NONE { return .Some(i) }
+    }
+    .None
+}
+
+/// The node `i`'s parent arc points at.
+fn parent_of(f: Flow, nodes: [Node], i: u64) -> u64 {
+    neighbour(f, i, nodes[i].parent.to_u64()) ?? i
+}
+
+/// `j` joins the tree of `i`, its parent in direction `back`, one step further from the terminal.
+fn follow(mut nodes: [Node], i: u64, j: u64, back: u8) {
+    nodes[j].parent = back
+    nodes[j].ts = nodes[i].ts
+    nodes[j].dist = nodes[i].dist + 1
+}
+
+fn run(mut f: Flow, mut nodes: [Node], job: doctored.job.JobContext) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let current: Option<u64> = .None
+    let steps: u64 = 0
+    while true {
+        steps += 1
+        job.every(steps)?
+        let node = current
+        current = .None
+        if node is .Some(i) {
+            nodes[i].active = 0
+            if nodes[i].parent == NONE { node = .None }
+        }
+        if node.is_none() { node = next_active(mut f, mut nodes) }
+        let .Some(i) = node else { return }
+        // The arc where the trees touch: from a source-tree node toward
+        // a sink-tree node, as its tail and its direction.
+        let touch: Option<(u64, u64)> = .None
+        for d in 0..4 {
+            let .Some(j) = neighbour(f, i, d) else { continue }
+            let back = (d ^ 1).to_u8()
+            let own = nodes[i].sink
+            let room = if own == 0 { nodes[i].cap[d] } else { nodes[j].cap[d ^ 1] }
+            if room == 0 { continue }
+            if nodes[j].parent == NONE {
+                nodes[j].sink = own
+                follow(mut nodes, i, j, back)
+                set_active(mut f, mut nodes, j)
+            } else if nodes[j].sink != own {
+                touch = if own == 0 { .Some((i, d)) } else { .Some((j, d ^ 1)) }
+                break
+            } else if nodes[j].ts <= nodes[i].ts && nodes[j].dist > nodes[i].dist {
+                follow(mut nodes, i, j, back)
+            }
+        }
+        f.time = f.time.wrapping_add(1)
+        if touch is .Some(arc) {
+            // `i` stays current (and flagged active, so it is not queued
+            // twice) until it has no more paths.
+            nodes[i].active = 1
+            current = .Some(i)
+            augment(mut f, mut nodes, arc.0, arc.1)
+            adopt(mut f, mut nodes, job)?
+        }
+    }
+}
+
+/// `i` is cut off from its parent, and first of the orphans.
+fn orphan(mut f: Flow, mut nodes: [Node], i: u64) {
+    nodes[i].parent = ORPHAN
+    push_orphan_front(mut f, mut nodes, i)
+}
+
+fn augment(mut f: Flow, mut nodes: [Node], tail: u64, d: u64) {
+    let head = neighbour(f, tail, d) ?? tail
+    let bottleneck = nodes[tail].cap[d].to_i64()
+    let i = tail
+    while nodes[i].parent != TERMINAL {
+        let p = parent_of(f, nodes, i)
+        let into = nodes[i].parent.to_u64() ^ 1
+        bottleneck = std.num.min(bottleneck, nodes[p].cap[into].to_i64())
+        i = p
+    }
+    bottleneck = std.num.min(bottleneck, nodes[i].tr)
+    i = head
+    while nodes[i].parent != TERMINAL {
+        let up = nodes[i].parent.to_u64()
+        bottleneck = std.num.min(bottleneck, nodes[i].cap[up].to_i64())
+        i = parent_of(f, nodes, i)
+    }
+    bottleneck = std.num.min(bottleneck, -nodes[i].tr)
+    let b = bottleneck.to_u32()
+
+    nodes[head].cap[d ^ 1] += b
+    nodes[tail].cap[d] -= b
+    i = tail
+    while nodes[i].parent != TERMINAL {
+        let up = nodes[i].parent.to_u64()
+        let p = parent_of(f, nodes, i)
+        nodes[i].cap[up] += b
+        nodes[p].cap[up ^ 1] -= b
+        if nodes[p].cap[up ^ 1] == 0 { orphan(mut f, mut nodes, i) }
+        i = p
+    }
+    nodes[i].tr -= bottleneck
+    if nodes[i].tr == 0 { orphan(mut f, mut nodes, i) }
+    i = head
+    while nodes[i].parent != TERMINAL {
+        let up = nodes[i].parent.to_u64()
+        let p = parent_of(f, nodes, i)
+        nodes[p].cap[up ^ 1] += b
+        nodes[i].cap[up] -= b
+        if nodes[i].cap[up] == 0 { orphan(mut f, mut nodes, i) }
+        i = p
+    }
+    nodes[i].tr += bottleneck
+    if nodes[i].tr == 0 { orphan(mut f, mut nodes, i) }
+}
+
+/// Whether an arc of residual capacity joins `i` to its tree through `j`:
+/// `j → i` in the source tree, `i → j` in the sink tree.
+fn feeds(nodes: [Node], i: u64, j: u64, d: u64) -> bool {
+    if nodes[i].sink != 0 { nodes[i].cap[d] > 0 } else { nodes[j].cap[d ^ 1] > 0 }
+}
+
+/// The distance of `j` to its terminal, or none when its
+/// path meets an orphan.
+fn rooted(f: Flow, mut nodes: [Node], j: u64) -> Option<u32> {
+    let k = j
+    let distance: u32 = 0
+    while nodes[k].ts != f.time {
+        distance += 1
+        let parent = nodes[k].parent
+        if parent == TERMINAL {
+            nodes[k].ts = f.time
+            nodes[k].dist = 1
+            return .Some(distance)
+        }
+        if parent == ORPHAN || parent == NONE { return .None }
+        k = parent_of(f, nodes, k)
+    }
+    .Some(distance + nodes[k].dist)
+}
+
+/// A node's best parent so far: its direction, and how far the terminal is through it.
+@derive(Copy)
+struct Nearest {
+    d: u64
+    distance: u32
+}
+
+fn adopt(mut f: Flow, mut nodes: [Node], job: doctored.job.JobContext) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let steps: u64 = 0
+    while pop_orphan(mut f, nodes) is .Some(i) {
+        steps += 1
+        job.every(steps)?
+        let tree = nodes[i].sink
+        let best: Option<Nearest> = .None
+        for d in 0..4 {
+            let .Some(j) = neighbour(f, i, d) else { continue }
+            if nodes[j].sink != tree || nodes[j].parent == NONE || !feeds(nodes, i, j, d) {
+                continue
+            }
+            let .Some(distance) = rooted(f, mut nodes, j) else { continue }
+            let nearer = if best is .Some(b) { distance < b.distance } else { true }
+            if nearer { best = .Some(Nearest { d, distance }) }
+            // Stamp the path so later searches stop on it.
+            let k = j
+            let left = distance
+            while nodes[k].ts != f.time {
+                nodes[k].ts = f.time
+                nodes[k].dist = left
+                left = std.u32.saturating_sub(left, 1)
+                k = parent_of(f, nodes, k)
+            }
+        }
+        if best is .Some(b) {
+            nodes[i].parent = b.d.to_u8()
+            nodes[i].ts = f.time
+            nodes[i].dist = b.distance + 1
+            continue
+        }
+        // No parent: `i` is freed, its tree neighbours that could feed
+        // it become active, and its children become orphans.
+        for d in 0..4 {
+            let .Some(j) = neighbour(f, i, d) else { continue }
+            if nodes[j].sink != tree || nodes[j].parent == NONE { continue }
+            if feeds(nodes, i, j, d) { set_active(mut f, mut nodes, j) }
+            let up = nodes[j].parent
+            if up != TERMINAL && up != ORPHAN && parent_of(f, nodes, j) == i {
+                nodes[j].parent = ORPHAN
+                push_orphan_back(mut f, mut nodes, j)
+            }
+        }
+        nodes[i].parent = NONE
+    }
+}
+
+/// For `core/src/graph_cut.rs`. Answers 1, or 2 when cancelled; a trap answers 0. The nodes come as zeros
+/// and are left as the flow ended.
+@export("drb_graph_cut")
+pub fn export_min_cut(
+    w: u64,
+    h: u64,
+    unary: [[u32; 2]],
+    right: [u32],
+    down: [u32],
+    mut nodes: [Node],
+    mut sides: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        min_cut(w, h, unary, right, down, mut nodes, mut sides, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

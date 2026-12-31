@@ -1,5 +1,5 @@
 // The numbers a blur of a given sigma runs at, ported from `core/src/style_plane_ops.rs`, whose module
-// doc derives them; the plane operations beside them there are unported.
+// doc derives them, and the product of two planes; the other plane operations there are unported.
 namespace doctored.style_plane_ops
 
 /// The blur sigma of a layer-style size of `size_px`: the crate's one sizing rule.
@@ -36,6 +36,14 @@ pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
     doctored.float.max32(sigma * sigma - k * k / 3.0, 0.0).sqrt() / k
 }
 
+/// `a = round(a * b / 255)` per pixel (integer form; 255 is odd, so no
+/// product of two bytes lands on a .5 tie).
+pub fn multiply_planes(mut a: [u8], b: [u8]) {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        a[i] = ((a[i].to_u32() * b[i].to_u32() + 127) / 255).to_u8()
+    }
+}
+
 /// For `core/src/style_plane_ops.rs`. Each answers 1; a trap answers 0.
 @export("drb_sigma_for_size")
 pub fn export_sigma_for_size(size_px: f32, mut out: f32) -> i32 {
@@ -58,5 +66,11 @@ pub fn export_downsample_factor(sigma: f32, mut out: u32) -> i32 {
 @export("drb_reduced_sigma")
 pub fn export_reduced_sigma(sigma: f32, f: u32, mut out: f32) -> i32 {
     out = reduced_sigma(sigma, f)
+    1
+}
+
+@export("drb_multiply_planes")
+pub fn export_multiply_planes(mut a: [u8], b: [u8]) -> i32 {
+    multiply_planes(mut a, b)
     1
 }

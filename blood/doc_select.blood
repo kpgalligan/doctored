@@ -4,6 +4,11 @@
 // still.
 namespace doctored.doc_select
 
+/// `clamp(x + 0.5, 0, 1) * 255`: a signed pixel distance inside the target
+/// region mapped onto a coverage byte with a ~1px anti-aliased ramp.
+/// Infinities clamp like any other out-of-range value.
+pub fn coverage_byte(x: f32) -> u8 { (std.f32.clamp(x + 0.5, 0.0, 1.0) * 255.0).round().to_u8() }
+
 /// The signed Euclidean distance from every pixel center to the contour of the pixels `inside` finds
 /// (a row's, `inside(start, mut out)`): positive inside, negative outside, `+inf`/`-inf` when there are
 /// no outside (resp. inside) pixels at all.
@@ -147,4 +152,10 @@ pub fn export_signed_distance(w: u64, h: u64, mut out: [f32], context: u64, job:
         } })?
         1
     } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_coverage_byte")
+pub fn export_coverage_byte(x: f32, mut out: u8) -> i32 {
+    out = coverage_byte(x)
+    1
 }

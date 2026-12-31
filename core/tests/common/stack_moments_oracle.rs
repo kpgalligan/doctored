@@ -1,58 +1,8 @@
-//! The per-pixel statistic of a Stack Mode: one gathered pixel's
-//! members in, one output sample out. A kernel: it names no document type;
-//! `stack_stat` gathers the members and owns the request, the extent and the
-//! admission, and its module doc holds the shipped six modes' rule.
-//!
-//! # The rule of the twelve
-//!
-//! Members arrive as S₀ (alpha > 0). The output alpha is the largest alpha
-//! in S₀. Mean reads S₀ alpha-weighted; every other mode reads S, the
-//! members at least half covered (S₀ when none is), unweighted and per
-//! colour channel. With v a member's stored value, n = |S| and F the full
-//! code (255, 65535, or 1.0 at float):
-//!
-//! - **Summation** is Σv.
-//! - **Variance** is the population variance m₂ divided by F, so it is in
-//!   codes (normalised σ² × F). At 8 and 16 bits it is exact:
-//!   `(n·Σv² − (Σv)²) / (n²·F)` rounded half up, the radicand in u128.
-//! - **Skewness** is `F/2 · (1 + s/s_max)`, s = m₃/m₂^{3/2} and
-//!   s_max(n) = (n − 2)/√(n − 1), the largest |s| n values can reach (one
-//!   member apart from the rest), so it spans [0, F] with F/2 for a
-//!   symmetric sample.
-//! - **Kurtosis** is `F · (k − 1)/(k_max − 1)`, k = m₄/m₂² (non-excess) and
-//!   k_max(n) = (n² − 3n + 3)/(n − 1), reached by the same one-apart sample,
-//!   so it spans [0, F]: 0 for two equally sized clusters, F for one outlier.
-//! - When m₂ = 0 (every value equal) or n ≤ 2 (s_max = 0, k ≡ 1), s is 0:
-//!   Skewness reads F/2 and Kurtosis 0.
-//! - **Entropy** is `H₂ / log₂ min(n, 256) × F`, H₂ the base-2 Shannon
-//!   entropy of the values over a fixed histogram of 256 equal bins of
-//!   [0, F] at every depth: an integer value's bin is ⌊v·256/(F + 1)⌋ (the
-//!   code itself at 8 bits, `v >> 8` at 16), a float's
-//!   min(255, ⌊clamp(v, 0, 1)·256⌋, the clamp for binning only. n = 1 reads 0.
-//! - **Majority** is the most frequent value; a tie takes the Median rule
-//!   (the middle one, or the half-up mean of the two middle ones) over the
-//!   tied values, ascending.
-//!
-//! Integers: every f64 result rounds half up (`⌊x + ½⌋`) and is clamped to
-//! [0, F] (Summation clamps at F). Float: f64, stored f32 unclamped, so a
-//! Summation above white survives; the typed adapter's `bounded` holds it to
-//! the storage bound.
-//!
-//! Why the bounds and the bins: an unscaled kurtosis is at least 1, so k × F
-//! clamped to F would be white wherever members differ at all — a two-value
-//! mask — and an unscaled skewness is signed; dividing by the bound for n
-//! members keeps the whole range in the result. A histogram of exact values
-//! has as many bins as distinct values, so at 16 bits and float almost every
-//! pixel whose members differ by a code would read full entropy (flat
-//! white); 256 bins at every depth make the three depths agree on the same
-//! picture. Dimensionless results (Skewness, Kurtosis, Entropy) are a
-//! fraction of white; not measured against Photoshop.
+//! The Rust kernel `blood/stack_moments.blood` replaced, kept as its oracle: the core's own code as it stood.
 
-use crate::stack_stat::StackMode;
+use doctored_core::stack_stat::StackMode;
 
-/// The integer rule over the gathered S₀ (`members`, alpha > 0 each), with
-/// `full` the full alpha code (module doc).
-pub(crate) fn integer_statistic(
+pub fn integer_statistic(
     mode: StackMode,
     members: &mut Vec<[u64; 4]>,
     order: &mut Vec<u64>,
@@ -130,8 +80,7 @@ pub(crate) fn integer_statistic(
     out
 }
 
-/// The float rule over the gathered S₀, in f64 (module doc).
-pub(crate) fn real_statistic(
+pub fn real_statistic(
     mode: StackMode,
     members: &mut Vec<[f64; 4]>,
     order: &mut Vec<f64>,
@@ -196,21 +145,16 @@ pub(crate) fn real_statistic(
     out
 }
 
-/// `n·Σv² − (Σv)²` for the integer values, exact in u128.
 fn radicand(values: &[u64]) -> u128 {
     let sum: u128 = values.iter().map(|&v| u128::from(v)).sum();
     let squares: u128 = values.iter().map(|&v| u128::from(v) * u128::from(v)).sum();
     (values.len() as u128 * squares).saturating_sub(sum * sum)
 }
 
-/// `x` rounded half up and held to [0, `full`].
 fn code(x: f64, full: u64) -> u64 {
     (x + 0.5).floor().clamp(0.0, full as f64) as u64
 }
 
-/// The population central moments (m₂, m₃, m₄), in two passes (the mean,
-/// then the deviations): the one-pass form cancels badly for values far
-/// above white.
 fn central_moments(values: impl Iterator<Item = f64> + Clone) -> (f64, f64, f64) {
     let (count, sum) = values
         .clone()
@@ -228,9 +172,6 @@ fn central_moments(values: impl Iterator<Item = f64> + Clone) -> (f64, f64, f64)
     (m2 / n, m3 / n, m4 / n)
 }
 
-/// Skewness or Kurtosis as a fraction of white (module doc): `flat` is
-/// every value equal, the m₂ = 0 case, decided exactly rather than from a
-/// rounded m₂.
 fn shape_fraction(
     mode: StackMode,
     n: usize,
@@ -258,7 +199,6 @@ fn shape_fraction(
     }
 }
 
-/// H₂ / log₂ min(n, 256) of SORTED bin indices (module doc); 0 for one.
 fn entropy_fraction<T: PartialEq + Copy>(bins: &[T]) -> f64 {
     let n = bins.len();
     if n <= 1 {
@@ -273,9 +213,6 @@ fn entropy_fraction<T: PartialEq + Copy>(bins: &[T]) -> f64 {
     entropy / (n.min(256) as f64).log2()
 }
 
-/// The two values the Majority rule combines from SORTED values: the most
-/// frequent value twice, or the middle tied value twice, or the two middle
-/// tied values of an even tie (module doc).
 fn majority<T: PartialEq + Copy>(sorted: &[T]) -> (T, T) {
     let most = sorted
         .chunk_by(|a, b| a == b)

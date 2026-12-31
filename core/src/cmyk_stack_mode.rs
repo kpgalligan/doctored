@@ -29,7 +29,7 @@ use crate::cmyk_passes::{join_sample, InkPass};
 use crate::job_control::JobContext;
 use crate::layer_insert::InsertPosition;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, pixel_count, reserved_vec};
+use crate::precision_image::{admit, filled, pixel_count, reserved_vec};
 use crate::stack_stat::{plan_scratch, stack_row, StackModeRequest, StackScratch, NO_PIXELS};
 
 /// What one request resolves to against a CMYK document.
@@ -150,15 +150,12 @@ impl PrecisionDocument {
         let (ex, ey, w, h) = terms.extent;
         let width = w as usize;
         let mut plane: Vec<CmykSample> = reserved_vec(pixel_count(w, h)?)?;
-        let mut cmy_rows: Vec<Vec<[u16; 4]>> = Vec::new();
-        let mut k_rows: Vec<Vec<[u16; 4]>> = Vec::new();
-        for _ in &terms.sources {
-            for rows in [&mut cmy_rows, &mut k_rows] {
-                let mut row = reserved_vec(width)?;
-                row.resize(width, [0; 4]);
-                rows.push(row);
-            }
-        }
+        // One extent-wide row per member, one after another, for each pass.
+        let held = width
+            .checked_mul(terms.sources.len())
+            .ok_or("stack mode byte calculation overflow")?;
+        let mut cmy_rows = filled(held, [0u16; 4])?;
+        let mut k_rows = filled(held, [0u16; 4])?;
         let mut out_a: Vec<[u16; 4]> = reserved_vec(width)?;
         out_a.resize(width, [0; 4]);
         let mut out_b: Vec<[u16; 4]> = reserved_vec(width)?;
@@ -168,16 +165,14 @@ impl PrecisionDocument {
         for y in 0..h {
             job.check()?;
             for ((cmy, k), (image, offset)) in cmy_rows
-                .iter_mut()
-                .zip(k_rows.iter_mut())
+                .chunks_exact_mut(width)
+                .zip(k_rows.chunks_exact_mut(width))
                 .zip(&terms.sources)
             {
                 fill_pass_rows(cmy, k, image, *offset, (ex, ey), y);
             }
-            let views: Vec<&[[u16; 4]]> = cmy_rows.iter().map(Vec::as_slice).collect();
-            any |= stack_row(request.mode, &views, &mut out_a, &mut scratch);
-            let views: Vec<&[[u16; 4]]> = k_rows.iter().map(Vec::as_slice).collect();
-            stack_row(request.mode, &views, &mut out_b, &mut scratch);
+            any |= stack_row(request.mode, &cmy_rows, &mut out_a, &mut scratch);
+            stack_row(request.mode, &k_rows, &mut out_b, &mut scratch);
             plane.extend(
                 out_a
                     .iter()

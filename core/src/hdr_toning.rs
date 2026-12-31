@@ -55,12 +55,14 @@
 //! then a histogram pass. No per-sample buffer exists, so [`plan_bytes`]
 //! counts none for the global methods; Local Adaptation's guided pass holds
 //! its own planes (`hdr_local_adaptation::plan_bytes`).
+//!
+//! The passes and the maps are Blood's (`blood/hdr_toning.blood`).
 
 use serde_json::{Map, Value};
 
 use crate::adjust_tone::Exposure;
-use crate::equalize::Histogram;
-use crate::float_document::{ToneMap, FLOAT_RANGE_MAX};
+use crate::blood;
+use crate::blood_host::{streamed, Hosted, Recolour, Stream};
 use crate::hdr_local_adaptation::{self, LocalAdaptation};
 use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
 use crate::precision_sampling::{adoption_copy_bytes, float_adoption_copy_bytes};
@@ -75,13 +77,6 @@ use crate::precision_sampling::{adoption_copy_bytes, float_adoption_copy_bytes};
 /// integer that passes it (10 does not; the 8-bit source needs 8). A miss
 /// raises this constant, never a shared one.
 pub(crate) const HDR_TONING_MARGIN_BYTES_PER_PIXEL: u64 = 11;
-
-/// The darkest linear value Equalize Histogram distinguishes, 2⁻²⁰: twenty
-/// stops below diffuse white, past the darkest step a 16-bit sRGB code
-/// decodes to (about 2⁻¹⁹·⁶), so every stored code keeps its own log level
-/// while zero and the negatives a float file may carry share the floor.
-/// Local Adaptation's log luminance shares it (`hdr_local_adaptation`).
-pub(crate) const LOG_FLOOR: f32 = 1.0 / 1_048_576.0;
 
 /// The equalization's level count: the 16-bit output's own code count.
 const LEVELS: usize = 65536;
@@ -179,31 +174,34 @@ fn exposure(object: &Map<String, Value>) -> Result<Exposure, String> {
 
 /// The document profile's forward curve, as the caller builds it: a LINEAR
 /// triple clipped to [0, 1] and encoded (`FloatPolicy::encode_sdr` under the
-/// clip map). The kernel holds no curve code of its own.
+/// clip map). The kernel holds no curve code of its own; it hands over a run at a time.
 pub(crate) trait DisplayCurve {
     fn encode(&self, rgb: [f32; 3]) -> [f32; 3];
 }
 
-/// What a method reads of the whole plane before it maps a pixel.
+/// What a method reads of the whole plane before it maps a pixel, as Blood holds it: the largest
+/// RGB sample, and Equalize Histogram's log range where `equalized` is not 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Statistics {
+    pub max: f32,
+    pub low: f32,
+    pub span: f32,
+    pub equalized: u32,
+}
+
+/// [`Statistics`] with Equalize Histogram's table, empty for the other methods.
 pub(crate) struct PlaneStats {
-    /// The largest RGB sample of a pixel with alpha above 0; 0 for none.
-    max: f32,
-    /// Equalize Histogram's log range and table; `None` with fewer than two
-    /// occupied levels, and for the other methods.
-    equalize: Option<Equalized>,
+    pub(crate) statistics: Statistics,
+    pub(crate) table: Vec<u16>,
 }
 
-struct Equalized {
-    low: f32,
-    span: f32,
-    lut: Vec<u16>,
-}
-
-impl Equalized {
-    fn level(&self, value: f32) -> usize {
-        let log = value.max(LOG_FLOOR).log2();
-        let t = ((log - self.low) / self.span).clamp(0.0, 1.0);
-        (t * (LEVELS - 1) as f32).round() as usize
+/// The method as Blood takes it: its code and Exposure and Gamma's op.
+fn coded(method: &HdrMethod) -> (i32, &[Exposure]) {
+    match method {
+        HdrMethod::ExposureGamma(exposure) => (0, std::slice::from_ref(exposure)),
+        HdrMethod::HighlightCompression => (1, &[]),
+        HdrMethod::EqualizeHistogram => (2, &[]),
     }
 }
 
@@ -214,73 +212,76 @@ impl Equalized {
 pub(crate) fn analyse<I: Iterator<Item = [f32; 4]>>(
     method: &HdrMethod,
     pixels: impl Fn() -> I,
-) -> PlaneStats {
-    let mut stats = PlaneStats {
-        max: 0.0,
-        equalize: None,
+) -> Result<PlaneStats, String> {
+    let mut statistics = Statistics::default();
+    let mut table = match method {
+        HdrMethod::EqualizeHistogram => vec![0; LEVELS],
+        _ => Vec::new(),
     };
-    match method {
-        HdrMethod::ExposureGamma(_) => {}
-        HdrMethod::HighlightCompression => {
-            for pixel in pixels().filter(|p| p[3] > 0.0) {
-                stats.max = stats.max.max(pixel[0]).max(pixel[1]).max(pixel[2]);
-            }
-        }
-        HdrMethod::EqualizeHistogram => {
-            let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
-            for pixel in pixels().filter(|p| p[3] > 0.0) {
-                for v in &pixel[..3] {
-                    let log = v.max(LOG_FLOOR).log2();
-                    low = low.min(log);
-                    high = high.max(log);
-                }
-            }
-            if high > low {
-                let Ok(mut histogram) = Histogram::new(LEVELS) else {
-                    return stats;
-                };
-                let mut table = Equalized {
-                    low,
-                    span: high - low,
-                    lut: Vec::new(),
-                };
-                for pixel in pixels().filter(|p| p[3] > 0.0) {
-                    for v in &pixel[..3] {
-                        histogram.add(table.level(*v), f64::from(pixel[3]));
-                    }
-                }
-                if let Some(lut) = histogram.lut() {
-                    table.lut = lut;
-                    stats.equalize = Some(table);
-                }
-            }
-        }
-    }
-    stats
+    let stream = streamed(pixels);
+    let host = Hosted::<Stream>::new(&stream);
+    let answer = blood::tone_analyse(coded(method).0, &mut table, &mut statistics, host.context());
+    host.settle(answer)?;
+    Ok(PlaneStats { statistics, table })
 }
 
-/// One LINEAR triple through `method` as an ENCODED triple in [0, 1]
-/// (module doc, "The maps").
-pub(crate) fn map_pixel(
-    method: &HdrMethod,
-    stats: &PlaneStats,
-    curve: &dyn DisplayCurve,
-    linear: [f32; 3],
-) -> [f32; 3] {
-    match method {
-        HdrMethod::ExposureGamma(exposure) => {
-            let mapped = exposure.apply_linear(linear.map(f64::from));
-            curve.encode(mapped.map(|v| (v as f32).clamp(0.0, 1.0)))
+/// LINEAR pixels through `method` as ENCODED ones in [0, 1]
+/// (module doc, "The maps"), each alpha kept.
+pub(crate) fn map_pixels<'a>(
+    method: &'a HdrMethod,
+    stats: &'a PlaneStats,
+    curve: &'a dyn DisplayCurve,
+    pixels: impl Iterator<Item = [f32; 4]> + 'a,
+) -> impl Iterator<Item = [f32; 4]> + 'a {
+    let (code, exposure) = coded(method);
+    let encode = encoder(curve);
+    in_runs(pixels, move |_, run| {
+        let host = Hosted::<Recolour>::new(&encode);
+        let answer = blood::tone_map_run(
+            code,
+            exposure,
+            std::slice::from_ref(&stats.statistics),
+            &stats.table,
+            run,
+            host.context(),
+        );
+        host.settle(answer)
+            .expect("a display curve refuses nothing");
+    })
+}
+
+/// `curve` over straight samples, each alpha kept.
+pub(crate) fn encoder(curve: &dyn DisplayCurve) -> impl Fn(&mut [[f32; 4]]) + '_ {
+    |run| {
+        for p in run {
+            let [r, g, b] = curve.encode([p[0], p[1], p[2]]);
+            *p = [r, g, b, p[3]];
         }
-        HdrMethod::HighlightCompression => {
-            let white = stats.max.clamp(1.0, FLOAT_RANGE_MAX);
-            curve.encode(ToneMap::Reinhard { white }.apply(linear))
-        }
-        HdrMethod::EqualizeHistogram => match &stats.equalize {
-            Some(table) => linear.map(|v| f32::from(table.lut[table.level(v)]) / 65535.0),
-            None => curve.encode(linear.map(|v| v.clamp(0.0, 1.0))),
-        },
     }
+}
+
+/// How many pixels [`in_runs`] maps at once.
+const RUN: usize = 1024;
+
+/// `pixels` through `map` a run at a time; `map` takes the run's first index too.
+pub(crate) fn in_runs(
+    pixels: impl Iterator<Item = [f32; 4]>,
+    mut map: impl FnMut(usize, &mut [[f32; 4]]),
+) -> impl Iterator<Item = [f32; 4]> {
+    let mut pixels = pixels.fuse();
+    let mut run: Vec<[f32; 4]> = Vec::with_capacity(RUN);
+    let (mut first, mut at) = (0, 0);
+    std::iter::from_fn(move || {
+        if at == run.len() {
+            first += run.len();
+            run.clear();
+            run.extend(pixels.by_ref().take(RUN));
+            map(first, &mut run);
+            at = 0;
+        }
+        at += 1;
+        run.get(at - 1).copied()
+    })
 }
 
 /// The peak of the stages AFTER the render over a `width` × `height` canvas,

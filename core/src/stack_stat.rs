@@ -33,7 +33,7 @@
 //!   of [0, F], over log₂ min(n, 256), × F; kurtosis and skewness scaled by
 //!   their population bounds for n members so both span [0, F]; the most
 //!   frequent value, a tie taking the Median rule over the tied values. The
-//!   exact rule, its edge cases and why are `stack_moments`' module doc,
+//!   exact rule, its edge cases and why are `blood/stack_moments.blood`'s head,
 //!   where the per-pixel statistic lives.
 //!
 //! Integers round half up and are computed exactly: the mean as
@@ -82,10 +82,12 @@
 //! the two-layer cases against E 242,466,984 / 388,940,064 / 489,980,288,
 //! each under its floor. A miss raises that depth's constant, never a new
 //! one.
+//!
+//! A row's statistic and the extent are Blood's (`blood/stack_stat.blood`).
 
 use serde::Deserialize;
 
-use crate::stack_moments::{integer_statistic, real_statistic};
+use crate::blood;
 
 /// Copies of the OUTPUT plane an 8-bit plan charges (module doc,
 /// "Admission"). The two-layer case peaks at 4.98 planes (48,771,072 bytes
@@ -235,15 +237,12 @@ impl StackModeRequest {
 pub trait StackSample: Copy {
     /// The all-zero sample: what a member reads outside its own rectangle.
     const TRANSPARENT: Self;
-    /// True when alpha is not 0.
+    /// [`stack_row`] at this depth.
     #[doc(hidden)]
-    fn covered(&self) -> bool;
-    /// The output sample for column `x` of `rows` (module doc, "The rule").
-    #[doc(hidden)]
-    fn statistic(mode: StackMode, rows: &[&[Self]], x: usize, scratch: &mut StackScratch) -> Self;
+    fn row(mode: StackMode, rows: &[Self], out: &mut [Self], scratch: &mut StackScratch) -> bool;
 }
 
-/// Per-pixel buffers, reused across pixels and rows: the gathered members
+/// Per-pixel buffers, lent to every row: the gathered members
 /// and one channel's values for the order statistics.
 pub struct StackScratch {
     wide: Vec<[u64; 4]>,
@@ -255,89 +254,63 @@ pub struct StackScratch {
 impl StackScratch {
     /// Buffers for `layers` members. `Err` when they cannot be allocated.
     pub fn new(layers: usize) -> Result<Self, String> {
-        fn reserved<T>(count: usize) -> Result<Vec<T>, String> {
+        fn zeros<T: Copy + Default, const N: usize>(count: usize) -> Result<Vec<[T; N]>, String> {
             let mut out = Vec::new();
             out.try_reserve_exact(count)
                 .map_err(|_| "could not allocate stack mode buffers".to_string())?;
+            out.resize(count, [T::default(); N]);
             Ok(out)
         }
         Ok(Self {
-            wide: reserved(layers)?,
-            real: reserved(layers)?,
-            order_wide: reserved(layers)?,
-            order_real: reserved(layers)?,
+            wide: zeros(layers)?,
+            real: zeros(layers)?,
+            order_wide: zeros::<_, 1>(layers)?.into_flattened(),
+            order_real: zeros::<_, 1>(layers)?.into_flattened(),
         })
     }
 }
 
-impl StackSample for [u8; 4] {
-    const TRANSPARENT: Self = [0; 4];
-    fn covered(&self) -> bool {
-        self[3] != 0
-    }
-    fn statistic(mode: StackMode, rows: &[&[Self]], x: usize, scratch: &mut StackScratch) -> Self {
-        scratch.wide.clear();
-        scratch.wide.extend(
-            rows.iter()
-                .filter_map(|row| row.get(x))
-                .filter(|p| p[3] != 0)
-                .map(|p| p.map(u64::from)),
-        );
-        integer_statistic(mode, &mut scratch.wide, &mut scratch.order_wide, 255).map(|v| v as u8)
-    }
+/// A depth's row through its export, with its buffers.
+macro_rules! stack_sample {
+    ($sample:ty, $zero:expr, $export:ident, $members:ident, $order:ident) => {
+        impl StackSample for $sample {
+            const TRANSPARENT: Self = $zero;
+            fn row(
+                mode: StackMode,
+                rows: &[Self],
+                out: &mut [Self],
+                scratch: &mut StackScratch,
+            ) -> bool {
+                let mut any = false;
+                blood::$export(
+                    mode as i32,
+                    rows,
+                    out,
+                    &mut scratch.$members,
+                    &mut scratch.$order,
+                    &mut any,
+                );
+                any
+            }
+        }
+    };
 }
 
-impl StackSample for [u16; 4] {
-    const TRANSPARENT: Self = [0; 4];
-    fn covered(&self) -> bool {
-        self[3] != 0
-    }
-    fn statistic(mode: StackMode, rows: &[&[Self]], x: usize, scratch: &mut StackScratch) -> Self {
-        scratch.wide.clear();
-        scratch.wide.extend(
-            rows.iter()
-                .filter_map(|row| row.get(x))
-                .filter(|p| p[3] != 0)
-                .map(|p| p.map(u64::from)),
-        );
-        integer_statistic(mode, &mut scratch.wide, &mut scratch.order_wide, 65535).map(|v| v as u16)
-    }
-}
+stack_sample!([u8; 4], [0; 4], stack_row_u8, wide, order_wide);
+stack_sample!([u16; 4], [0; 4], stack_row_u16, wide, order_wide);
+stack_sample!([f32; 4], [0.0; 4], stack_row_f32, real, order_real);
 
-impl StackSample for [f32; 4] {
-    const TRANSPARENT: Self = [0.0; 4];
-    fn covered(&self) -> bool {
-        self[3] != 0.0
-    }
-    fn statistic(mode: StackMode, rows: &[&[Self]], x: usize, scratch: &mut StackScratch) -> Self {
-        scratch.real.clear();
-        scratch.real.extend(
-            rows.iter()
-                .filter_map(|row| row.get(x))
-                .filter(|p| p[3] > 0.0)
-                .map(|p| p.map(f64::from)),
-        );
-        real_statistic(mode, &mut scratch.real, &mut scratch.order_real).map(|v| v as f32)
-    }
-}
-
-/// The statistic for one row: `rows[i]` is member `i`'s samples across the
-/// extent (transparent where the member does not reach), each
-/// `out.len()` long; a shorter row reads as transparent past its end. Returns
+/// The statistic for one row: `rows` holds the members' samples across the
+/// extent (transparent where the member does not reach), one member's row after another, each
+/// `out.len()` long. Returns
 /// true when any output alpha is not 0.
 pub fn stack_row<P: StackSample>(
     mode: StackMode,
-    rows: &[&[P]],
+    rows: &[P],
     out: &mut [P],
     scratch: &mut StackScratch,
 ) -> bool {
-    let mut any = false;
-    for (x, slot) in out.iter_mut().enumerate() {
-        let pixel = P::statistic(mode, rows, x, scratch);
-        any |= pixel.covered();
-        *slot = pixel;
-    }
-    any
+    P::row(mode, rows, out, scratch)
 }
 
 /// One member's extent-wide row: transparent everywhere, then `runs` (the
@@ -363,19 +336,13 @@ pub fn fill_row<'a, P: StackSample + 'a>(
 pub fn union_extent(
     rects: impl IntoIterator<Item = (i32, i32, u32, u32)>,
 ) -> Option<(i32, i32, u32, u32)> {
-    let mut bounds: Option<(i64, i64, i64, i64)> = None;
-    for (x, y, w, h) in rects {
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let (x0, y0) = (i64::from(x), i64::from(y));
-        let (x1, y1) = (x0 + i64::from(w), y0 + i64::from(h));
-        bounds = Some(match bounds {
-            None => (x0, y0, x1, y1),
-            Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
-        });
-    }
-    let (x0, y0, x1, y1) = bounds?;
+    let rects: Vec<[i64; 4]> = rects
+        .into_iter()
+        .map(|(x, y, w, h)| [x.into(), y.into(), w.into(), h.into()])
+        .collect();
+    let (mut out, mut found) = ([0; 4], false);
+    blood::stack_union_extent(&rects, &mut out, &mut found);
+    let [x0, y0, x1, y1] = found.then_some(out)?;
     Some((
         i32::try_from(x0).ok()?,
         i32::try_from(y0).ok()?,

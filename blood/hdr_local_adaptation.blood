@@ -1,0 +1,481 @@
+// HDR Toning's Local Adaptation: the log range, the black floor, the plane the guided base reads, the map
+// and the Toning Curve's histogram, ported from `core/src/hdr_local_adaptation.rs`, whose module doc has
+// the map step by step and the black floor's rule. The request, its wording, the plan and the order of the stages
+// are there; the guided base is `sampling_presence.base_delta`.
+namespace doctored.hdr_local_adaptation
+
+/// The fraction of the visible weight whose log luminance may sit below
+/// `low` and clip to `t = 0`. With the plain minimum, one code-0 pixel
+/// (`ℓ = −20`) would stretch every pixel's compression over twenty stops; at
+/// a thousandth, a stray dark pixel or a sliver of black border moves `low`
+/// by at most one range-histogram level.
+const LOW_QUANTILE: f64 = 0.001
+
+/// The narrowest log range: a flat or nearly flat image would otherwise
+/// divide by a span near zero, so its few hundredths of a stop of variation
+/// would be stretched over the whole output range and the Strength epsilon
+/// (in stops over the span) would grow without bound.
+const MIN_SPAN_STOPS: f32 = 1.0
+
+/// The tone range the base is compressed into: eight stops, about what an
+/// 8-bit display shows between black and white. A span within it is left at
+/// its own contrast (`k = 1/gamma`); a wider one is scaled down to fit.
+const DISPLAY_STOPS: f64 = 8.0
+
+/// The range histogram's levels: `equalize`'s 16-bit count, so
+/// one level is under 1/2600 of a stop across the 25-stop range a float file
+/// spans.
+const RANGE_LEVELS: u64 = 65536
+
+/// The Toning Curve histogram's bins: one per 8-bit code of the curve editor.
+const HISTOGRAM_BINS: u64 = 256
+
+/// The black floor's band (module doc, "The black floor"): the darkest stop
+/// above `ℓ₀`. A capture's noise spreads its floor over about a stop, and the
+/// darkest colours a scene keeps sit above it.
+const FLOOR_BAND_STOPS: f32 = 1.0
+
+/// The share of the band's weight its pixels with a channel below zero must
+/// carry to set a floor. At a RAW's floor developed into linear light most of
+/// the darkest stop's pixels hold one (half to three quarters measured on a
+/// real file); a stray pixel or a few colours outside the gamut among the
+/// darkest are a small share of a stop.
+const FLOOR_SHARE: f64 = 0.25
+
+/// The floor histogram's levels: `equalize`'s 256, eight a stop
+/// up from `LOG_FLOOR` (32 stops; a larger `|Yˢ|` counts at the top), so the
+/// median is read to an eighth of a stop.
+const FLOOR_LEVELS: u64 = 256
+const FLOOR_LEVELS_PER_STOP: f32 = 8.0
+
+/// κ, the chroma weight's scale over the floor (module doc, step 5): a pixel
+/// at `S = κF` keeps half its chroma. At a capture's floor one channel runs
+/// several times the luminance (a RAW's blue up to about eight times), so a
+/// pixel's chroma is the floor's until its luminance is several times the
+/// floor's: at 8 the weight is 0.06 at twice the floor and 0.98 at 56 times.
+const FLOOR_CHROMA_SCALE: f64 = 8.0
+
+/// How far over the floor the range's top must reach for `F` to be kept, as a
+/// multiple of `κF` (module doc, "The black floor"): at `7κF` the chroma
+/// weight is 0.98, so the fade never reaches a picture's brightest colours.
+/// A capture's floor lies over twelve stops under its highlights on the real
+/// file the rule was measured on, against the 5.8 this asks; a field of one
+/// saturated colour outside the gamut has its darkest stop at its top.
+const FLOOR_TOP_SCALE: f64 = 7.0
+
+/// The Local Adaptation request (module doc), but for its Toning Curve and its Shadow and Highlight. The
+/// Rust core holds these.
+@repr(C) @derive(Copy)
+pub struct LocalAdaptation {
+    strength: f64
+    gamma: f64
+    exposure: f64
+    detail: f64
+    /// Vibrance and Saturation, linear.
+    color: doctored.adjust_color.Vibrance
+    smooth_edges: u32
+}
+
+/// The Toning Curve: the `curves` op's red spline, the identity, and its composite one. Both are empty for
+/// the identity curve, skipped.
+@derive(Copy)
+struct ToningCurve {
+    red: doctored.adjust_curves.Spline
+    all: doctored.adjust_curves.Spline
+}
+
+/// The guided filter's epsilon level on the `t` scale: a step of
+/// `strength` stops is `strength/span` there, so a window whose log
+/// luminance varies by much less is averaged into the base and a step
+/// much taller is followed. Smooth Edges halves it, so more edges are
+/// followed and fewer halos form.
+fn LocalAdaptation.epsilon_level(la: LocalAdaptation, span: f32) -> f64 {
+    let level = la.strength / span.to_f64()
+    if la.smooth_edges != 0 { level / 2.0 } else { level }
+}
+
+/// `k = min(1, DISPLAY_STOPS/span)/gamma` (module doc, step 4).
+fn LocalAdaptation.compression(la: LocalAdaptation, span: f32) -> f64 {
+    doctored.float.min64(DISPLAY_STOPS / span.to_f64(), 1.0) / la.gamma
+}
+
+/// The log range (module doc, step 1).
+@repr(C) @derive(Copy)
+pub struct LogRange {
+    low: f32
+    span: f32
+    /// `ℓ₀`, the black floor's band starts from it (module doc, step 1).
+    floor_low: f32
+    /// `max ℓ`, the top a black floor must lie under (module doc, step 1).
+    high: f32
+}
+
+/// `t` of a log luminance, clamped (module doc, step 2).
+fn LogRange.position(range: LogRange, log: f32) -> f32 {
+    std.f32.clamp((log - range.low) / range.span, 0.0, 1.0)
+}
+
+/// A pixel's clamped linear triple, its luminance and its log luminance.
+@derive(Copy)
+struct Light {
+    c: [f32; 3]
+    y: f32
+    log: f32
+}
+
+fn luminance(linear: [f32; 4]) -> Light needs { doctored.libm.Libm } {
+    let c: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 { c[k] = doctored.float.max32(linear[k], 0.0) }
+    let y = doctored.adjust_math.luma(c)
+    Light { c, y, log: doctored.hdr_toning.floored_log(y) }
+}
+
+/// `Yˢ`, the luminance of the unclamped triple (module doc, "The map").
+fn signed_luminance(linear: [f32; 4]) -> f32 {
+    doctored.adjust_math.luma([linear[0], linear[1], linear[2]])
+}
+
+/// Whether every channel is exactly 0.
+fn black(linear: [f32; 4]) -> bool {
+    linear[0] == 0.0 && linear[1] == 0.0 && linear[2] == 0.0
+}
+
+/// The module doc's range from two fresh passes over the pixels: the first
+/// takes the smallest and largest log luminance, the second bins each into a
+/// 65536-level histogram over that span, weighted by alpha, and
+/// `low` is the lower edge of the level `equalize.quantile(LOW_QUANTILE)`
+/// answers. Levels are `floor` bins, so every pixel below that edge is in a
+/// lower level and their weight is under the quantile. `ℓ₀` reads the same
+/// histogram past the exact-black pixels' weight, which all sits in the
+/// lowest level. No visible pixel, or a single log level, answers its
+/// minimum (0 for none) for both; the top is the largest (0 for none).
+fn log_range(next: (bool, mut [[f32; 4]]) -> u64 fails E) -> LogRange
+    needs { doctored.libm.Libm } fails E
+{
+    let min = std.f32.INFINITY
+    let max = -std.f32.INFINITY
+    doctored.source.pass(next, { batch => {
+        for pixel in batch {
+            if pixel[3] > 0.0 {
+                let log = luminance(pixel).log
+                min = doctored.float.min32(min, log)
+                max = doctored.float.max32(max, log)
+            }
+        }
+    } })?
+    if min > max { return LogRange { low: 0.0, span: MIN_SPAN_STOPS, floor_low: 0.0, high: 0.0 } }
+    let bottom = min
+    let low = bottom
+    let floor_low = bottom
+    if max > min {
+        let width = max - min
+        let scale = RANGE_LEVELS.to_f32() / width
+        let binned = Binned { levels: Vec.filled(RANGE_LEVELS, 0.0), total: 0.0, black: 0.0 }
+        doctored.source.pass(next, { batch => {
+            for pixel in batch {
+                if pixel[3] > 0.0 {
+                    let place = (luminance(pixel).log - bottom) * scale
+                    let level = doctored.float.max32(place, 0.0).to_u64()
+                    let weight = pixel[3].to_f64()
+                    doctored.equalize.add(mut binned.levels, level, weight)
+                    binned.total += weight
+                    if black(pixel) { binned.black += weight }
+                }
+            }
+        } })?
+        if doctored.equalize.quantile(binned.levels, LOW_QUANTILE) is .Some(level) {
+            low = edge(level, bottom, width)
+        }
+        floor_low = low
+        let dark = binned.black
+        if dark > 0.0 && binned.total > dark {
+            let fraction = (dark + LOW_QUANTILE * (binned.total - dark)) / binned.total
+            if doctored.equalize.quantile(binned.levels, fraction) is .Some(level) {
+                floor_low = edge(level, bottom, width)
+            }
+        }
+    }
+    LogRange { low, span: doctored.float.max32(max - low, MIN_SPAN_STOPS), floor_low, high: max }
+}
+
+/// The range histogram, its whole weight and its exactly black pixels'.
+struct Binned {
+    levels: Vec<f64>
+    total: f64
+    black: f64
+}
+
+/// The lower edge of a range histogram's level.
+fn edge(level: u64, min: f32, width: f32) -> f32 {
+    min + level.to_f32() * width / RANGE_LEVELS.to_f32()
+}
+
+/// The black floor's evidence (module doc, step 1), gathered in `plane`'s
+/// pass: the band's weight, and the `|Yˢ|` levels of its pixels with a
+/// channel below zero.
+struct FloorEvidence {
+    band_top: f32
+    range_top: f32
+    band: f64
+    below_zero: f64
+    levels: Vec<f64>
+}
+
+fn FloorEvidence.new(range: LogRange) -> FloorEvidence {
+    FloorEvidence {
+        band_top: range.floor_low + FLOOR_BAND_STOPS,
+        range_top: range.high,
+        band: 0.0,
+        below_zero: 0.0,
+        levels: Vec.filled(FLOOR_LEVELS, 0.0),
+    }
+}
+
+/// One pixel, straight, and its `ℓ`.
+fn FloorEvidence.add(mut evidence: FloorEvidence, pixel: [f32; 4], log: f32)
+    needs { doctored.libm.Libm }
+{
+    let alpha = pixel[3]
+    if alpha.is_nan() { return }
+    if alpha <= 0.0 { return }
+    if log >= evidence.band_top { return }
+    if black(pixel) { return }
+    let weight = alpha.to_f64()
+    evidence.band += weight
+    for c in 0..3 {
+        if pixel[c] < 0.0 {
+            evidence.below_zero += weight
+            let log_floor = doctored.libm.Libm.log2f(doctored.hdr_toning.LOG_FLOOR)
+            let magnitude = doctored.hdr_toning.floored_log(signed_luminance(pixel).abs())
+            let level = (magnitude - log_floor) * FLOOR_LEVELS_PER_STOP
+            doctored.equalize.add(mut evidence.levels, level.to_u64(), weight)
+            return
+        }
+    }
+}
+
+/// `F`, or 0 when the band's pixels below zero carry under
+/// `FLOOR_SHARE` of its weight or the range's top is under
+/// `FLOOR_TOP_SCALE`·κF.
+fn FloorEvidence.floor(evidence: FloorEvidence) -> f32 needs { doctored.libm.Libm } {
+    if evidence.below_zero <= 0.0 { return 0.0 }
+    if evidence.below_zero < FLOOR_SHARE * evidence.band { return 0.0 }
+    let .Some(level) = doctored.equalize.quantile(evidence.levels, 0.5) else { return 0.0 }
+    let log_floor = doctored.libm.Libm.log2f(doctored.hdr_toning.LOG_FLOOR)
+    let stops = log_floor + (level.to_f32() + 0.5) / FLOOR_LEVELS_PER_STOP
+    let floor = doctored.libm.Libm.exp2f(stops)
+    let reach = FLOOR_TOP_SCALE * FLOOR_CHROMA_SCALE * floor.to_f64()
+    if reach > doctored.libm.Libm.exp2(evidence.range_top.to_f64()) { return 0.0 }
+    floor
+}
+
+/// `t′` of a log luminance: the Toning Curve at `t` (module doc, step 2).
+fn toned(curve: ToningCurve, range: LogRange, log: f32) -> f32 {
+    let t = range.position(log)
+    if curve.all.points.len == 0 { return t }
+    (curve.all.value(curve.red.value(t.to_f64() * 255.0)) / 255.0).to_f32()
+}
+
+/// The `(t′, α)` plane, and the black floor from its evidence; how many pixels the stream held goes to
+/// `count`, which is not the plane's when it is the wrong size.
+fn plane(
+    curve: ToningCurve,
+    range: LogRange,
+    mut out: [[f32; 2]],
+    mut count: u64,
+    job: doctored.job.JobContext,
+    next: (bool, mut [[f32; 4]]) -> u64 fails E,
+) -> f32 needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled, E } {
+    let evidence = FloorEvidence.new(range)
+    let batch: Vec<[f32; 4]> = Vec.filled(doctored.source.BATCH, [0.0, 0.0, 0.0, 0.0])
+    let i: u64 = 0
+    let given = batch.len()
+    while given == batch.len() {
+        given = next(i == 0, mut batch)?
+        for x in 0..given {
+            job.every(i)?
+            let pixel = batch[x]
+            let log = luminance(pixel).log
+            if i < out.len() { out[i] = [toned(curve, range, log), pixel[3]] }
+            evidence.add(pixel, log)
+            i += 1
+        }
+    }
+    count = i
+    evidence.floor()
+}
+
+/// The share of a pixel's own chroma the map keeps (module doc, step 5):
+/// `S²/(S² + (κF)²)` on `S = max(Yˢ, 0)`; 0 at `S = 0`, and 1 above it when
+/// `floor` is 0.
+fn chroma_weight(linear: [f32; 4], floor: f32) -> f64 {
+    let signal = signed_luminance(linear).to_f64()
+    if signal <= 0.0 {
+        0.0
+    } else if floor > 0.0 {
+        let noise = FLOOR_CHROMA_SCALE * floor.to_f64()
+        signal * signal / (signal * signal + noise * noise)
+    } else {
+        1.0
+    }
+}
+
+/// A run of LINEAR triples as ENCODED triples in [0, 1] (module doc, steps 1–6), each alpha kept;
+/// `delta` is the run's part of the guided base's, and `tone` the one Shadow and Highlight, or empty
+/// when both are 0. `encode` is the document profile's forward curve.
+fn map_run(
+    la: LocalAdaptation,
+    curve: ToningCurve,
+    tone: [doctored.adjust_tone.ShadowsHighlights],
+    range: LogRange,
+    floor: f32,
+    delta: [f32],
+    mut row: [[f32; 4]],
+    encode: (mut [[f32; 4]]) -> () fails E,
+) needs { doctored.libm.Libm } fails E {
+    let n = row.len()
+    let guides: Vec<[f32; 4]> = Vec.filled(if tone.is_empty() { 0 } else { n }, [0.0, 0.0, 0.0, 1.0])
+    let span = range.span.to_f64()
+    let k = la.compression(range.span)
+    for i in 0..n {
+        let linear = row[i]
+        let light = luminance(linear)
+        let t = toned(curve, range, light.log).to_f64()
+        let d: f64 = if i < delta.len() { delta[i].to_f64() } else { 0.0 }
+        let base = (t + d - 1.0) * span * k + la.exposure
+        let stops = base + (1.0 + la.detail / 100.0) * -d * span
+        let target = doctored.libm.Libm.exp2(stops)
+        let weight = chroma_weight(linear, floor)
+        let scaled: [f32; 3] = [target.to_f32(), target.to_f32(), target.to_f32()]
+        if light.y > 0.0 && weight > 0.0 {
+            let gain = target / light.y.to_f64()
+            for c in 0..3 {
+                let own = light.c[c].to_f64() * gain
+                scaled[c] = (if weight < 1.0 {
+                    target + (own - target) * weight
+                } else {
+                    own
+                }).to_f32()
+            }
+        }
+        let colored = la.color.saturation_linear(la.color.vibrance_linear(scaled))
+        row[i] = [colored[0], colored[1], colored[2], linear[3]]
+        if !tone.is_empty() {
+            let guide = std.f32.clamp(doctored.libm.Libm.exp2(base).to_f32(), 0.0, 1.0)
+            guides[i] = [guide, guide, guide, 1.0]
+        }
+    }
+    encode(mut row[0..n])?
+    if tone.is_empty() { return }
+    encode(mut guides)?
+    for i in 0..n {
+        let p = row[i]
+        let toned = tone[0].apply([p[0], p[1], p[2]], guides[i][0])
+        row[i] = [toned[0], toned[1], toned[2], p[3]]
+    }
+}
+
+/// The Toning Curve's histogram (module doc, step 1's range) in `bins`: 256
+/// alpha-weighted bins of `round(255·t)`, `t` clamped and taken BEFORE the
+/// curve (the editor draws the curve over its own input), and the range whose
+/// ends are the axis' stops.
+fn histogram(mut bins: [f64], next: (bool, mut [[f32; 4]]) -> u64 fails E) -> LogRange
+    needs { doctored.libm.Libm } fails E
+{
+    let range = log_range(next)?
+    doctored.source.pass(next, { batch => {
+        for pixel in batch {
+            if pixel[3] > 0.0 {
+                let place = range.position(luminance(pixel).log) * (HISTOGRAM_BINS - 1).to_f32()
+                bins[std.num.min(place.round().to_u64(), HISTOGRAM_BINS - 1)] += pixel[3].to_f64()
+            }
+        }
+    } })?
+    range
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/hdr_local_adaptation.rs`. A curve is its red and its composite spline's points and second
+// derivatives, all empty for none. Each answers 1, or 2 when cancelled or when the host stopped it; a trap
+// answers 0.
+
+fn curve_of(red: [[f64; 2]], red_m: [f64], all: [[f64; 2]], all_m: [f64]) -> ToningCurve {
+    ToningCurve {
+        red: doctored.adjust_curves.Spline { points: red, m: red_m },
+        all: doctored.adjust_curves.Spline { points: all, m: all_m },
+    }
+}
+
+@export("drb_local_epsilon_level")
+pub fn export_epsilon_level(la: [LocalAdaptation], span: f32, mut out: f64) -> i32 {
+    out = la[0].epsilon_level(span)
+    1
+}
+
+@export("drb_local_log_range")
+pub fn export_log_range(mut out: LogRange, context: u64) -> i32
+    needs { doctored.source.Source, doctored.libm.Libm }
+{
+    try {
+        out = log_range({ again, mut batch => doctored.source.stream(context, again, mut batch)? })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_local_plane")
+pub fn export_plane(
+    red: [[f64; 2]],
+    red_m: [f64],
+    all: [[f64; 2]],
+    all_m: [f64],
+    range: [LogRange],
+    mut out: [[f32; 2]],
+    mut count: u64,
+    mut floor: f32,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let curve = curve_of(red, red_m, all, all_m)
+    try {
+        floor = plane(curve, range[0], mut out, mut count, host, { again, mut batch =>
+            doctored.source.stream(context, again, mut batch)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_local_map_run")
+pub fn export_map_run(
+    la: [LocalAdaptation],
+    red: [[f64; 2]],
+    red_m: [f64],
+    all: [[f64; 2]],
+    all_m: [f64],
+    tone: [doctored.adjust_tone.ShadowsHighlights],
+    range: [LogRange],
+    floor: f32,
+    delta: [f32],
+    mut row: [[f32; 4]],
+    context: u64,
+) -> i32 needs { doctored.source.Source, doctored.libm.Libm } {
+    let curve = curve_of(red, red_m, all, all_m)
+    try {
+        map_run(la[0], curve, tone, range[0], floor, delta, mut row, { mut run =>
+            doctored.source.recolour(context, mut run)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_local_histogram")
+pub fn export_histogram(mut bins: [f64], mut out: LogRange, context: u64) -> i32
+    needs { doctored.source.Source, doctored.libm.Libm }
+{
+    try {
+        out = histogram(mut bins, { again, mut batch =>
+            doctored.source.stream(context, again, mut batch)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

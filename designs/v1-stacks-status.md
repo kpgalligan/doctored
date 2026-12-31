@@ -40,7 +40,7 @@ EDR display shipped in v1.x.
   bits only when asked. The plan is the largest stage with the outputs held before it plus
   `HDR_TONING_MARGIN_BYTES_PER_PIXEL`.
   Local Adaptation (4b) is `hdr_local_adaptation.rs` behind `HdrRequest::Local`: log luminance from the 0.1 %
-  alpha-weighted quantile (`equalize::Histogram::quantile`), the Toning Curve through `CurveLuts`, an edge-aware
+  alpha-weighted quantile (`equalize.quantile` in `blood/`), the Toning Curve through `CurveLuts`, an edge-aware
   base from `sampling_presence::base_delta_in` (Radius above 192 runs at `RADIUS_LIMIT`), the base compressed
   into eight stops, Detail on the rest, then `adjust_color::Vibrance` and `ShadowsHighlights::sliders`. A pixel's
   chroma fades to a neutral near the black floor, read from the darkest stop when a quarter of its weight has a
@@ -144,7 +144,7 @@ EDR display shipped in v1.x.
   layer; each refined map is reduced to the projection's map (`planarMap`); every layer is corrected and placed
   in ONE core resample (`project_layer`'s `"projection":"plane"`). A stack in which no layer moves a corner past
   0.1 px is refused before the fit (`planarStillMessage`). MCP: sampler must be bicubic with distortion.
-- **The six phase-1 modes** (`stack_moments.rs`' module doc is the statement): Summation, Variance, Skewness and
+- **The six phase-1 modes** (the head of `blood/stack_moments.blood` is the statement): Summation, Variance, Skewness and
   Kurtosis scaled by their population bounds to span [0, F], Entropy over 256 bins / log₂ min(n, 256) × F,
   Majority (a tie the median of the tied values). They read unweighted. Integers round half up and clamp; float
   is unclamped. Dimensionless results are a fraction of white, not measured against Photoshop.
@@ -195,7 +195,7 @@ Commits `d92b438d`, `a0eca4e1` (already-aligned layers untouched), then phases 1
 ### Stack Modes
 
 Layer ▸ Stack Mode ▸ the twelve statistics and MCP `stack_mode` (`StackMode.swift`,
-`EditorViewController+StackMode.swift`; core `stack_stat.rs`, `stack_moments.rs`, `doc_stack_mode.rs`,
+`EditorViewController+StackMode.swift`; core `stack_stat.rs`, `blood/stack_moments.blood`, `doc_stack_mode.rs`,
 `precision_stack_mode.rs`, `cmyk_stack_mode.rs`, `ffi_stack.rs`). One raster above the topmost layer given; one
 undo step, one job, 8, 16 and 32 bits and CMYK. Commits `3bdef34a`, `097e3bbb` (the plan per depth), phase 1.
 

@@ -10,7 +10,7 @@
 //! # The analysis grid
 //!
 //! The canvas is cut on a grid of square blocks, `analysis_step` pixels a
-//! side: the least step whose grid has at most [`ANALYSIS_PIXELS`] blocks.
+//! side: the least step whose grid has at most `ANALYSIS_PIXELS` (4 Mi) blocks.
 //! A block's coverage by a frame is the mean alpha over the block's canvas
 //! pixels, and its colour the alpha-weighted mean RGB; the frame COVERS the
 //! block when that coverage is at least ½. The grid caps the cut's memory
@@ -65,16 +65,16 @@
 //! two links), the energy (4) and the two distance planes with their inputs
 //! (10) — [`SEAM_BYTES_PER_GRID_PIXEL`] — plus `graph_cut::cut_bytes`.
 //! Per canvas pixel: the labels (1). Plus a few rows.
+//!
+//! Each stage is Blood's (`blood/panorama_seam.blood`), which has the costs' constants; the planes
+//! are allocated here.
 
+use crate::blood;
+use crate::blood_host::{Frames, Hosted};
 use crate::focus_stack::{ReadRow, MAX_FRAMES, NO_WINNER};
-use crate::graph_cut::{self, CutGrid};
+use crate::graph_cut;
 use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
-use crate::style_stroke_distance::chamfer_distance_to_inside;
-
-/// The analysis grid's block cap (module doc): 4 Mi blocks, so a 24 MP
-/// frame is cut at full resolution and a 4 × 24 MP strip at 5 pixels.
-pub(crate) const ANALYSIS_PIXELS: u64 = 1 << 22;
+use crate::precision_image::filled;
 
 /// The live planes per grid block (module doc). The admission drive holds
 /// the whole edit's plan; a miss there raises a canvas-scaled constant, never
@@ -84,8 +84,8 @@ const SEAM_BYTES_PER_GRID_PIXEL: u64 = 57;
 /// The seam's preference where the links leave a choice (module doc).
 /// Centre was the default until a take's W said otherwise; Upper and Lower
 /// are the take's other build rows.
-#[allow(dead_code)]
-pub(crate) enum SeamPreference {
+#[derive(Clone, Copy, Debug)]
+pub enum SeamPreference {
     Centre,
     Upper,
     Lower,
@@ -97,24 +97,11 @@ pub(crate) enum SeamPreference {
 /// composite below keeps the whole overlap where nothing else decides.
 const SEAM_PREFERENCE: SeamPreference = SeamPreference::Lower;
 
-/// ε (module doc): a seam is never free.
-const EPSILON: f32 = 1.0 / 255.0;
-
-/// λ (module doc): four of ε.
-const LAMBDA: f32 = 4.0 / 255.0;
-
-/// A cost's fixed-point scale.
-const COST_SCALE: f32 = 4096.0;
-
 /// The least step `s ≥ 1` with `⌈w/s⌉ · ⌈h/s⌉ ≤ ANALYSIS_PIXELS`.
 pub(crate) fn analysis_step(size: (u32, u32)) -> u32 {
-    let (w, h) = (u64::from(size.0.max(1)), u64::from(size.1.max(1)));
-    // Below `√(wh / cap)` the grid cannot fit, so the search starts there.
-    let mut s = (((w * h) as f64 / ANALYSIS_PIXELS as f64).sqrt().floor() as u64).max(1);
-    while w.div_ceil(s) * h.div_ceil(s) > ANALYSIS_PIXELS {
-        s += 1;
-    }
-    s as u32
+    let mut out = 0;
+    blood::seam_analysis_step(size.0, size.1, &mut out);
+    out
 }
 
 fn checked(size: (u32, u32), frames: usize) -> Result<(usize, usize, u64), String> {
@@ -131,12 +118,6 @@ fn checked(size: (u32, u32), frames: usize) -> Result<(usize, usize, u64), Strin
         return Err("panorama canvas exceeds addressable memory".into());
     }
     Ok((size.0 as usize, size.1 as usize, pixels))
-}
-
-fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, String> {
-    let mut out = reserved_vec(count)?;
-    out.resize(count, value);
-    Ok(out)
 }
 
 /// `(scratch bytes, work units)` of [`seams`] (module doc, "Working set").
@@ -162,224 +143,114 @@ pub(crate) fn seams_plan(size: (u32, u32), frames: usize) -> Result<(u64, u64), 
     ))
 }
 
-/// The analysis grid's geometry, and the caller's luma weights the gradient
-/// reads.
-#[derive(Clone, Copy)]
-struct Grid {
-    step: usize,
-    w: usize,
-    h: usize,
-    gw: usize,
-    gh: usize,
-    luma: [f32; 3],
+/// The analysis grid's geometry, as Blood holds it: a block's side, the canvas and the grid.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Grid {
+    pub(crate) step: usize,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) gw: usize,
+    pub(crate) gh: usize,
 }
 
-fn luma(weights: [f32; 3], c: [f32; 3]) -> f32 {
-    weights[0] * c[0] + weights[1] * c[1] + weights[2] * c[2]
+/// The box of blocks a frame is cut in: its first column and row, and its size.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Bounds {
+    pub(crate) x0: usize,
+    pub(crate) y0: usize,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
 }
 
-/// One frame's blocks: covered (coverage ≥ ½) and the alpha-weighted mean
-/// colour, in one streamed pass.
+/// One frame's blocks: covered (coverage ≥ ½) and the alpha-weighted mean colour.
+struct Blocks {
+    covered: Vec<u8>,
+    colour: Vec<[f32; 3]>,
+}
+
+/// [`seams`]' composite so far: each block's label and colour.
+struct Composite {
+    label: Vec<u8>,
+    colour: Vec<[f32; 3]>,
+}
+
 fn frame_blocks(
-    grid: Grid,
+    grid: &Grid,
     frame: usize,
     read: ReadRow<'_>,
     job: JobContext<'_>,
-) -> Result<(Vec<bool>, Vec<[f32; 3]>), String> {
+) -> Result<Blocks, String> {
     let n = grid.gw * grid.gh;
-    let mut covered = filled(n, false)?;
+    let mut covered = filled(n, 0u8)?;
     let mut colour = filled(n, [0.0f32; 3])?;
-    let mut row = filled(grid.w, [0.0f32; 4])?;
-    let mut alpha = filled(grid.gw, 0.0f64)?;
-    let mut sums = filled(grid.gw, [0.0f64; 3])?;
-    for by in 0..grid.gh {
-        alpha.fill(0.0);
-        sums.fill([0.0; 3]);
-        let top = by * grid.step;
-        let bottom = (top + grid.step).min(grid.h);
-        for y in top..bottom {
-            read(frame, y as u32, &mut row);
-            for (bx, chunk) in row.chunks(grid.step).enumerate() {
-                for p in chunk {
-                    let a = f64::from(p[3].clamp(0.0, 1.0));
-                    alpha[bx] += a;
-                    for c in 0..3 {
-                        sums[bx][c] += a * f64::from(p[c]);
-                    }
-                }
-            }
-        }
-        for bx in 0..grid.gw {
-            let width = (grid.w - bx * grid.step).min(grid.step);
-            let count = (width * (bottom - top)) as f64;
-            let i = by * grid.gw + bx;
-            covered[i] = alpha[bx] / count >= 0.5;
-            if alpha[bx] > 0.0 {
-                colour[i] = sums[bx].map(|s| (s / alpha[bx]) as f32);
-            }
-        }
-        job.report((by + 1) as f64 / grid.gh as f64, 6)?;
-    }
-    Ok((covered, colour))
-}
-
-/// The luma gradient's magnitude at block `i` of an image covering
-/// `covers` (module doc): central differences over covered neighbours,
-/// one-sided at an edge, 0 along an axis with no covered neighbour.
-fn gradient(grid: Grid, colour: &[[f32; 3]], covers: &dyn Fn(usize) -> bool, i: usize) -> f32 {
-    let (x, y) = (i % grid.gw, i / grid.gw);
-    let l = |j: usize| luma(grid.luma, colour[j]);
-    let axis = |before: Option<usize>, after: Option<usize>| {
-        let before = before.filter(|&j| covers(j));
-        let after = after.filter(|&j| covers(j));
-        match (before, after) {
-            (Some(b), Some(a)) => (l(a) - l(b)) / 2.0,
-            (None, Some(a)) => l(a) - l(i),
-            (Some(b), None) => l(i) - l(b),
-            (None, None) => 0.0,
-        }
-    };
-    let gx = axis((x > 0).then(|| i - 1), (x + 1 < grid.gw).then(|| i + 1));
-    let gy = axis(
-        (y > 0).then(|| i - grid.gw),
-        (y + 1 < grid.gh).then(|| i + grid.gw),
+    let host = Hosted::<Frames>::new(read);
+    let answer = blood::seam_frame_blocks(
+        std::slice::from_ref(grid),
+        frame,
+        &mut covered,
+        &mut colour,
+        host.context(),
+        blood::host(&job),
     );
-    gx.hypot(gy)
+    host.settle(answer)?;
+    Ok(Blocks { covered, colour })
 }
 
-fn cost(x: f32) -> u32 {
-    (COST_SCALE * x).round() as u32
-}
-
-/// The depth of each box block inside the set `inside` marks: the chamfer
-/// distance to the nearest box block outside it, `diagonal` when none is.
-fn depth(
-    inside: &[bool],
-    bw: usize,
-    bh: usize,
-    diagonal: f32,
-    job: JobContext<'_>,
-) -> Result<Vec<f32>, String> {
-    let mut outside: Vec<u8> = reserved_vec(inside.len())?;
-    outside.extend(inside.iter().map(|&v| if v { 0 } else { 255 }));
-    let mut d = chamfer_distance_to_inside(&outside, bw, bh, job)?;
-    for v in &mut d {
-        if !v.is_finite() {
-            *v = diagonal;
-        }
-    }
-    Ok(d)
-}
-
-/// One frame's cut against the composite (module doc, "The seams").
+/// One frame's cut against the composite (module doc, "The seams"): each box block's side, none
+/// where the frame meets nothing.
 fn cut_overlap(
-    grid: Grid,
-    label: &mut [u8],
-    composite: &mut [[f32; 3]],
-    frame: u8,
-    covered: &[bool],
-    colour: &[[f32; 3]],
+    grid: &Grid,
+    composite: &Composite,
+    blocks: &Blocks,
+    luma: [f32; 3],
+    preference: SeamPreference,
     job: JobContext<'_>,
-) -> Result<(), String> {
-    let n = grid.gw * grid.gh;
-    let mut bounds: Option<(usize, usize, usize, usize)> = None;
-    for i in 0..n {
-        job.every(i)?;
-        if covered[i] && label[i] != NO_WINNER {
-            let (x, y) = (i % grid.gw, i / grid.gw);
-            bounds = Some(bounds.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
-                (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
-            }));
-        }
+) -> Result<(Bounds, Vec<u8>), String> {
+    let grid = std::slice::from_ref(grid);
+    let mut bounds = Bounds::default();
+    let host = blood::host(&job);
+    blood::finished(blood::seam_overlap(
+        grid,
+        &composite.label,
+        &blocks.covered,
+        &mut bounds,
+        host,
+    ))?;
+    let m = bounds.w * bounds.h;
+    let mut sides = filled(m, 0u8)?;
+    if m == 0 {
+        return Ok((bounds, sides));
     }
-    let Some((x0, y0, x1, y1)) = bounds else {
-        return Ok(());
-    };
-    let (x0, y0) = (x0.saturating_sub(1), y0.saturating_sub(1));
-    let (x1, y1) = ((x1 + 2).min(grid.gw), (y1 + 2).min(grid.gh));
-    let (bw, bh) = (x1 - x0, y1 - y0);
-    let m = bw * bh;
-    let at = |q: usize| (y0 + q / bw) * grid.gw + x0 + q % bw;
-    let in_p = |g: usize| label[g] != NO_WINNER;
-    let in_k = |g: usize| covered[g];
-
-    let mut energy: Vec<f32> = reserved_vec(m)?;
-    for q in 0..m {
-        job.every(q)?;
-        let g = at(q);
-        let gp = || gradient(grid, composite, &in_p, g);
-        let gk = || gradient(grid, colour, &in_k, g);
-        energy.push(match (in_p(g), in_k(g)) {
-            (true, true) => {
-                let d = (0..3)
-                    .map(|c| (composite[g][c] - colour[g][c]).abs())
-                    .sum::<f32>()
-                    / 3.0;
-                d + gp().max(gk())
-            }
-            (true, false) => gp(),
-            (false, true) => gk(),
-            (false, false) => 0.0,
-        });
+    let mut unary = filled(m, [0u32; 2])?;
+    let (mut right, mut down) = (filled(m, 0u32)?, filled(m, 0u32)?);
+    {
+        let (mut energy, mut outside) = (filled(m, 0.0f32)?, filled(m, 0u8)?);
+        let (mut d_p, mut d_k) = (filled(m, 0.0f32)?, filled(m, 0.0f32)?);
+        blood::finished(blood::seam_costs(
+            grid,
+            std::slice::from_ref(&bounds),
+            &composite.label,
+            &composite.colour,
+            &blocks.covered,
+            &blocks.colour,
+            &luma,
+            preference as i32,
+            &mut energy,
+            &mut outside,
+            &mut d_p,
+            &mut d_k,
+            &mut sides,
+            &mut unary,
+            &mut right,
+            &mut down,
+            host,
+        ))?;
     }
-    let diagonal = (grid.gw as f32).hypot(grid.gh as f32);
-    let mut inside: Vec<bool> = reserved_vec(m)?;
-    inside.extend((0..m).map(|q| in_p(at(q))));
-    let d_p = depth(&inside, bw, bh, diagonal, job)?;
-    inside.clear();
-    inside.extend((0..m).map(|q| in_k(at(q))));
-    let d_k = depth(&inside, bw, bh, diagonal, job)?;
-    drop(inside);
-
-    let mut cut = CutGrid {
-        width: bw,
-        height: bh,
-        fixed: reserved_vec(m)?,
-        unary: reserved_vec(m)?,
-        right: filled(m, 0u32)?,
-        down: filled(m, 0u32)?,
-    };
-    for q in 0..m {
-        job.every(q)?;
-        let g = at(q);
-        let (p, k) = (in_p(g), in_k(g));
-        cut.fixed.push(match (p, k) {
-            (true, true) => None,
-            (false, true) => Some(true),
-            _ => Some(false),
-        });
-        let (take, keep) = if p && k {
-            match SEAM_PREFERENCE {
-                SeamPreference::Centre => {
-                    let total = d_p[q] + d_k[q];
-                    (LAMBDA * d_p[q] / total, LAMBDA * d_k[q] / total)
-                }
-                SeamPreference::Upper => (0.0, LAMBDA),
-                SeamPreference::Lower => (LAMBDA, 0.0),
-            }
-        } else {
-            (0.0, 0.0)
-        };
-        cut.unary.push([cost(take), cost(keep)]);
-        let linked = |r: usize| (in_p(r) || in_k(r)) && (p || k);
-        if q % bw + 1 < bw && linked(at(q + 1)) {
-            cut.right[q] = cost(energy[q] + energy[q + 1] + EPSILON);
-        }
-        if q / bw + 1 < bh && linked(at(q + bw)) {
-            cut.down[q] = cost(energy[q] + energy[q + bw] + EPSILON);
-        }
-    }
-    drop((energy, d_p, d_k));
-    let sides = graph_cut::min_cut_with_context(&cut, job)?;
-    drop(cut);
-    for (q, &sink) in sides.iter().enumerate() {
-        let g = at(q);
-        if sink && in_k(g) {
-            label[g] = frame;
-            composite[g] = colour[g];
-        }
-    }
-    Ok(())
+    let size = (bounds.w, bounds.h);
+    graph_cut::least_cut(size, &unary, &right, &down, &mut sides, job)?;
+    Ok((bounds, sides))
 }
 
 /// The frame each canvas pixel shows (module doc), row-major: a frame
@@ -394,67 +265,56 @@ pub(crate) fn seams(
     luma: [f32; 3],
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
+    preferring(size, frames, read, luma, SEAM_PREFERENCE, job)
+}
+
+/// [`seams`] under a preference.
+pub(crate) fn preferring(
+    size: (u32, u32),
+    frames: usize,
+    read: ReadRow<'_>,
+    luma: [f32; 3],
+    preference: SeamPreference,
+    job: JobContext<'_>,
+) -> Result<Vec<u8>, String> {
     let (w, h, _) = checked(size, frames)?;
-    let step = analysis_step(size) as usize;
-    let grid = Grid {
-        step,
-        w,
-        h,
-        gw: w.div_ceil(step),
-        gh: h.div_ceil(step),
-        luma,
-    };
+    let mut grid = Grid::default();
+    blood::seam_grid(size.0, size.1, &mut grid);
     let n = grid.gw * grid.gh;
-    let mut label = filled(n, NO_WINNER)?;
-    let mut composite = filled(n, [0.0f32; 3])?;
+    let mut composite = Composite {
+        label: filled(n, NO_WINNER)?,
+        colour: filled(n, [0.0; 3])?,
+    };
     let share = 1.0 / (frames + 1) as f64;
     for frame in 0..frames {
         let part = job.range(frame as f64 * share, (frame + 1) as f64 * share);
-        let (covered, colour) = frame_blocks(grid, frame, read, part.range(0.0, 0.5))?;
-        let label_k = frame as u8;
-        cut_overlap(
-            grid,
-            &mut label,
-            &mut composite,
-            label_k,
-            &covered,
-            &colour,
-            part.range(0.5, 1.0),
-        )?;
-        for i in 0..n {
-            if covered[i] && label[i] == NO_WINNER {
-                label[i] = label_k;
-                composite[i] = colour[i];
-            }
-        }
+        let blocks = frame_blocks(&grid, frame, read, part.range(0.0, 0.5))?;
+        let cut = part.range(0.5, 1.0);
+        let (bounds, sides) = cut_overlap(&grid, &composite, &blocks, luma, preference, cut)?;
+        blood::seam_join(
+            std::slice::from_ref(&grid),
+            std::slice::from_ref(&bounds),
+            &sides,
+            frame as u8,
+            &blocks.covered,
+            &blocks.colour,
+            &mut composite.label,
+            &mut composite.colour,
+        );
     }
-    drop(composite);
+    let label = composite.label;
+    drop(composite.colour);
     let last = job.range(frames as f64 * share, 1.0);
-    let mut out: Vec<u8> = reserved_vec(w * h)?;
-    let mut row = filled(w, [0.0f32; 4])?;
-    let mut kept = filled(w, false)?;
-    let mut best = filled(w, (0.0f32, NO_WINNER))?;
-    for y in 0..h {
-        let blocks = &label[(y / step) * grid.gw..(y / step + 1) * grid.gw];
-        kept.fill(false);
-        best.fill((0.0, NO_WINNER));
-        for frame in 0..frames {
-            read(frame, y as u32, &mut row);
-            let k = frame as u8;
-            for x in 0..w {
-                let a = row[x][3];
-                if a > 0.0 {
-                    if blocks[x / step] == k {
-                        kept[x] = true;
-                    }
-                    if a > best[x].0 {
-                        best[x] = (a, k);
-                    }
-                }
-            }
-        }
-        out.extend((0..w).map(|x| if kept[x] { blocks[x / step] } else { best[x].1 }));
-        last.report((y + 1) as f64 / h as f64, 6)?;
-    }
+    let mut out = filled(w * h, NO_WINNER)?;
+    let host = Hosted::<Frames>::new(read);
+    let answer = blood::seam_full_resolution(
+        std::slice::from_ref(&grid),
+        frames,
+        &label,
+        &mut out,
+        host.context(),
+        blood::host(&last),
+    );
+    host.settle(answer)?;
     Ok(out)
 }

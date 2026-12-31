@@ -4,8 +4,8 @@
 //! The caller wraps its closures in a type with the trait for what the kernel asks ([`Pixels`],
 //! [`Values`], …), puts that in a [`Hosted`], hands the kernel [`Hosted::context`] as an integer,
 //! and settles the kernel's answer with [`Hosted::settle`]. A closure that refuses or panics stops
-//! the kernel, which frees what it holds and answers `CANCELLED`; `settle` then answers the closure's
-//! own error, or resumes its panic, so neither unwinds through Blood's frames. A kernel
+//! the kernel, which frees what it holds and answers `CANCELLED`; `settle` then answers the
+//! closure's own error, or resumes its panic, so neither unwinds through Blood's frames. A kernel
 //! asks for a row or a batch at a time, never for one sample.
 
 use std::any::Any;
@@ -14,6 +14,7 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use crate::blood::CANCELLED;
 use crate::job_control;
+use crate::merge_hdr::{FrameRows, FrameSample};
 
 /// Pixels by row-major index.
 pub(crate) trait Pixels {
@@ -67,6 +68,33 @@ pub(crate) trait Walk<W> {
     /// Finishes the accumulators into the destination pixels `to`.
     fn put(&self, to: &[usize], acc: &[W]);
 }
+
+/// A stream's next pixels into the slice, from its first when the flag is set; answers how many,
+/// fewer than all where the stream ends.
+pub(crate) type Stream<'a> = dyn Fn(bool, &mut [[f32; 4]]) -> usize + 'a;
+
+/// [`Stream`] over a plane that `pixels` iterates afresh for each pass.
+pub(crate) fn streamed<I: Iterator<Item = [f32; 4]>>(
+    pixels: impl Fn() -> I,
+) -> impl Fn(bool, &mut [[f32; 4]]) -> usize {
+    let pass: RefCell<Option<I>> = RefCell::new(None);
+    move |again, out| {
+        let mut pass = pass.borrow_mut();
+        if again {
+            *pass = None;
+        }
+        let pass = pass.get_or_insert_with(&pixels);
+        let mut count = 0;
+        for (slot, pixel) in out.iter_mut().zip(pass) {
+            *slot = pixel;
+            count += 1;
+        }
+        count
+    }
+}
+
+/// Canvas row `y` of frame `frame` of a stack: straight RGBA, zeros where the frame has no pixel.
+pub(crate) type Frames<'a> = dyn Fn(usize, u32, &mut [[f32; 4]]) + 'a;
 
 enum Failure {
     Refused(String),
@@ -302,8 +330,53 @@ extern "C" fn drb_host_recolour(context: u64, rgba: *mut [f32; 4], len: usize) -
     })
 }
 
-/// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are the
-/// source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.
+#[no_mangle]
+extern "C" fn drb_host_stream(
+    context: u64,
+    again: bool,
+    out: *mut [f32; 4],
+    len: usize,
+    count: &mut u64,
+) -> i32 {
+    let (host, out) = unsafe { (hosted::<Stream>(context), lent_mut(out, len)) };
+    host.call(|next| {
+        *count = next(again, out) as u64;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_frame_row(
+    context: u64,
+    frame: u64,
+    y: u32,
+    out: *mut [f32; 4],
+    len: usize,
+) -> i32 {
+    let (host, out) = unsafe { (hosted::<Frames>(context), lent_mut(out, len)) };
+    host.call(|read| {
+        read(frame as usize, y, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_exposed_row(
+    context: u64,
+    frame: u64,
+    y: u32,
+    out: *mut FrameSample,
+    len: usize,
+) -> i32 {
+    let (host, out) = unsafe { (hosted::<dyn FrameRows>(context), lent_mut(out, len)) };
+    host.call(|rows| {
+        rows.row(frame as usize, y, out);
+        Ok(())
+    })
+}
+
+/// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are
+/// the source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.
 #[no_mangle]
 extern "C" fn drb_host_resize8(
     source: *const u8,

@@ -1,0 +1,89 @@
+// Image ▸ Adjustments ▸ Equalize: the weighted histogram and its table, ported from
+// `core/src/equalize.rs`, whose module doc has the rule. A histogram is its levels' weights, 256 or 65536
+// of them, zeros at the start.
+namespace doctored.equalize
+
+/// Adds `weight` at `level`; a level past the top counts at the top, and
+/// a weight that is not positive and finite adds nothing.
+pub fn add(mut bins: [f64], level: u64, weight: f64) {
+    if !weight.is_finite() { return }
+    if weight <= 0.0 { return }
+    bins[std.num.min(level, bins.len() - 1)] += weight
+}
+
+fn sum(bins: [f64]) -> f64 {
+    // Rust's float `sum` starts from −0.
+    let total: f64 = -0.0
+    for weight in bins { total += weight }
+    total
+}
+
+/// The brightest occupied level.
+fn last_occupied(bins: [f64]) -> Option<u64> {
+    let level = bins.len()
+    while level > 0 {
+        level -= 1
+        if bins[level] > 0.0 { return .Some(level) }
+    }
+    .None
+}
+
+/// The first level whose cumulative weight reaches `fraction` of the
+/// total (HDR Toning's Local Adaptation reads its log range's low end
+/// here, `hdr_local_adaptation`); `None` when the histogram is empty. An
+/// empty level never answers, so `fraction` 0 is the darkest occupied one.
+pub fn quantile(bins: [f64], fraction: f64) -> Option<u64> {
+    let total = sum(bins)
+    if total <= 0.0 { return .None }
+    let target = fraction * total
+    let cdf: f64 = 0.0
+    for level in 0..bins.len() {
+        let weight = bins[level]
+        cdf += weight
+        if weight > 0.0 && cdf >= target { return .Some(level) }
+    }
+    last_occupied(bins)
+}
+
+/// The module doc's table in `table`, one entry a level; false, and nothing written, with fewer than two
+/// occupied levels.
+pub fn lut(bins: [f64], mut table: [u16]) -> bool {
+    let .Some(first) = std.slice.find_index(bins, { w => w > 0.0 }) else { return false }
+    let .Some(last) = last_occupied(bins) else { return false }
+    if first == last { return false }
+    let total = sum(bins)
+    let floor = bins[first]
+    let span = total - floor
+    if span <= 0.0 { return false }
+    let max = (bins.len() - 1).to_f64()
+    let cdf: f64 = 0.0
+    for level in 0..bins.len() {
+        cdf += bins[level]
+        let t = std.f64.clamp((cdf - floor) / span, 0.0, 1.0)
+        table[level] = (max * t).round().to_u16()
+    }
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/equalize.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_equalize_add")
+pub fn export_add(mut bins: [f64], level: u64, weight: f64) -> i32 {
+    add(mut bins, level, weight)
+    1
+}
+
+@export("drb_equalize_quantile")
+pub fn export_quantile(bins: [f64], fraction: f64, mut out: u64, mut found: bool) -> i32 {
+    let level = quantile(bins, fraction)
+    found = level.is_some()
+    out = level ?? 0
+    1
+}
+
+@export("drb_equalize_lut")
+pub fn export_lut(bins: [f64], mut table: [u16], mut found: bool) -> i32 {
+    found = lut(bins, mut table)
+    1
+}

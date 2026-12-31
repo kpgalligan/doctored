@@ -142,18 +142,16 @@ impl DrDocument {
             .ok_or_else(refused)?;
         plane.try_reserve_exact(bytes).map_err(|_| refused())?;
         plane.resize(bytes, 0);
-        let mut rows: Vec<Vec<[u8; 4]>> = Vec::new();
-        for _ in &terms.members {
-            let mut row = Vec::new();
-            row.try_reserve_exact(width).map_err(|_| refused())?;
-            row.resize(width, <[u8; 4]>::TRANSPARENT);
-            rows.push(row);
-        }
+        // One extent-wide row per member, one after another.
+        let mut rows: Vec<[u8; 4]> = Vec::new();
+        let held = width.checked_mul(terms.members.len()).ok_or_else(refused)?;
+        rows.try_reserve_exact(held).map_err(|_| refused())?;
+        rows.resize(held, <[u8; 4]>::TRANSPARENT);
         let mut scratch = StackScratch::new(terms.members.len())?;
         let mut any = false;
         for y in 0..h {
             job.check()?;
-            for (row, &index) in rows.iter_mut().zip(&terms.members) {
+            for (row, &index) in rows.chunks_exact_mut(width).zip(&terms.members) {
                 let layer = &self.layers[index];
                 let (lw, lh) = layer.pixels.dimensions();
                 let ly = i64::from(ey) + i64::from(y) - i64::from(layer.offset.1);
@@ -165,10 +163,9 @@ impl DrDocument {
                     _ => row.fill(<[u8; 4]>::TRANSPARENT),
                 }
             }
-            let views: Vec<&[[u8; 4]]> = rows.iter().map(Vec::as_slice).collect();
             let start = y as usize * width * 4;
             let out = plane[start..start + width * 4].as_chunks_mut::<4>().0;
-            any |= stack_row(request.mode, &views, out, &mut scratch);
+            any |= stack_row(request.mode, &rows, out, &mut scratch);
             job.report(f64::from(y + 1) / f64::from(h) * 0.9, 6)?;
         }
         drop(rows);

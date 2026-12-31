@@ -1,0 +1,401 @@
+// The per-pixel statistic of a Stack Mode: one gathered pixel's
+// members in, one output sample out. `stack_stat.blood` gathers the members, and
+// `core/src/stack_stat.rs` owns the request, the extent and the
+// admission; its module doc holds the shipped six modes' rule.
+//
+// # The rule of the twelve
+//
+// Members arrive as S₀ (alpha > 0). The output alpha is the largest alpha
+// in S₀. Mean reads S₀ alpha-weighted; every other mode reads S, the
+// members at least half covered (S₀ when none is), unweighted and per
+// colour channel. With v a member's stored value, n = |S| and F the full
+// code (255, 65535, or 1.0 at float):
+//
+// - **Summation** is Σv.
+// - **Variance** is the population variance m₂ divided by F, so it is in
+//   codes (normalised σ² × F). At 8 and 16 bits it is exact:
+//   `(n·Σv² − (Σv)²) / (n²·F)` rounded half up, in integers.
+// - **Skewness** is `F/2 · (1 + s/s_max)`, s = m₃/m₂^{3/2} and
+//   s_max(n) = (n − 2)/√(n − 1), the largest |s| n values can reach (one
+//   member apart from the rest), so it spans [0, F] with F/2 for a
+//   symmetric sample.
+// - **Kurtosis** is `F · (k − 1)/(k_max − 1)`, k = m₄/m₂² (non-excess) and
+//   k_max(n) = (n² − 3n + 3)/(n − 1), reached by the same one-apart sample,
+//   so it spans [0, F]: 0 for two equally sized clusters, F for one outlier.
+// - When m₂ = 0 (every value equal) or n ≤ 2 (s_max = 0, k ≡ 1), s is 0:
+//   Skewness reads F/2 and Kurtosis 0.
+// - **Entropy** is `H₂ / log₂ min(n, 256) × F`, H₂ the base-2 Shannon
+//   entropy of the values over a fixed histogram of 256 equal bins of
+//   [0, F] at every depth: an integer value's bin is ⌊v·256/(F + 1)⌋ (the
+//   code itself at 8 bits, `v >> 8` at 16), a float's
+//   min(255, ⌊clamp(v, 0, 1)·256⌋, the clamp for binning only. n = 1 reads 0.
+// - **Majority** is the most frequent value; a tie takes the Median rule
+//   (the middle one, or the half-up mean of the two middle ones) over the
+//   tied values, ascending.
+//
+// Integers: every f64 result rounds half up (`⌊x + ½⌋`) and is clamped to
+// [0, F] (Summation clamps at F). Float: f64, stored f32 unclamped, so a
+// Summation above white survives; the typed adapter's `bounded` holds it to
+// the storage bound.
+//
+// Why the bounds and the bins: an unscaled kurtosis is at least 1, so k × F
+// clamped to F would be white wherever members differ at all — a two-value
+// mask — and an unscaled skewness is signed; dividing by the bound for n
+// members keeps the whole range in the result. A histogram of exact values
+// has as many bins as distinct values, so at 16 bits and float almost every
+// pixel whose members differ by a code would read full entropy (flat
+// white); 256 bins at every depth make the three depths agree on the same
+// picture. Dimensionless results (Skewness, Kurtosis, Entropy) are a
+// fraction of white; not measured against Photoshop.
+namespace doctored.stack_moments
+
+/// `stack_stat::StackMode`.
+@derive(Copy, Eq)
+pub enum StackMode {
+    Mean
+    Median
+    Minimum
+    Maximum
+    Range
+    StandardDeviation
+    Summation
+    Variance
+    Entropy
+    Kurtosis
+    Skewness
+    Majority
+}
+
+/// The mode of its place in the Rust enum.
+pub fn StackMode.from_code(code: i32) -> StackMode {
+    let modes: [StackMode; 12] = [
+        .Mean,
+        .Median,
+        .Minimum,
+        .Maximum,
+        .Range,
+        .StandardDeviation,
+        .Summation,
+        .Variance,
+        .Entropy,
+        .Kurtosis,
+        .Skewness,
+        .Majority,
+    ]
+    modes[code.to_u64()]
+}
+
+/// The most members an integer statistic takes: with 16-bit codes every sum below stays inside 64 bits up
+/// to here, and a document holds far fewer layers.
+pub const MAX_MEMBERS: u64 = 65535
+
+/// The integer rule over the gathered S₀ (`members`, alpha > 0 each), with
+/// `full` the full alpha code (module doc). `order` holds a value a member.
+pub fn integer_statistic(
+    mode: StackMode,
+    mut members: [[u64; 4]],
+    mut order: [u64],
+    full: u64,
+) -> [u64; 4] needs { doctored.libm.Libm } {
+    let out: [u64; 4] = [0, 0, 0, 0]
+    if members.is_empty() { return out }
+    assert members.len() <= MAX_MEMBERS
+    let den: u64 = 0
+    let covered = false
+    for m in members {
+        out[3] = std.num.max(out[3], m[3])
+        den += m[3]
+        if 2 * m[3] >= full { covered = true }
+    }
+    if mode == StackMode.Mean {
+        for c in 0..3 {
+            let num: u64 = 0
+            for m in members { num += m[3] * m[c] }
+            out[c] = (2 * num + den) / (2 * den)
+        }
+        return out
+    }
+    let n = members.len()
+    if covered {
+        n = 0
+        for i in 0..members.len() {
+            let m = members[i]
+            if 2 * m[3] >= full {
+                members[n] = m
+                n += 1
+            }
+        }
+    }
+    for c in 0..3 {
+        for i in 0..n { order[i] = members[i][c] }
+        out[c] = integer_channel(mode, mut order[0..n], full)
+    }
+    out
+}
+
+/// One channel's values through a mode other than Mean.
+fn integer_channel(mode: StackMode, mut order: [u64], full: u64) -> u64
+    needs { doctored.libm.Libm }
+{
+    let n = order.len()
+    let low = order[0]
+    let high = order[0]
+    let sum: u64 = 0
+    for v in order {
+        low = std.num.min(low, v)
+        high = std.num.max(high, v)
+        sum += v
+    }
+    match mode {
+        .Mean => { assert false; 0 },
+        .Median => {
+            std.slice.sort_u64(mut order)
+            if n % 2 == 1 { order[n / 2] } else { (order[n / 2 - 1] + order[n / 2] + 1) / 2 }
+        }
+        .Minimum => low,
+        .Maximum => high,
+        .Range => high - low,
+        .StandardDeviation => {
+            // σ = √(n·Σv² − (Σv)²) / n: the radicand is an exact integer,
+            // so the only rounding is the square root's and the final one.
+            let sigma = radicand(order).to_f64().sqrt() / n.to_f64()
+            (sigma + 0.5).floor().to_u64()
+        }
+        .Summation => std.num.min(sum, full),
+        .Variance => {
+            // m₂ / F = (n·Σv² − (Σv)²) / (n²·F), half up through the
+            // quotient: exact, with no f64 step.
+            let den = n * n * full
+            std.num.min((2 * radicand(order) + den) / (2 * den), full)
+        }
+        .Skewness | .Kurtosis => {
+            let skew = mode == StackMode.Skewness
+            let fraction = shape_fraction(skew, n, low == high, { i => order[i].to_f64() })
+            code(full.to_f64() * fraction, full)
+        }
+        .Entropy => {
+            // The bin of a code: ⌊v·256/(F + 1)⌋, the code at 8 bits.
+            for v in mut order { v = v * 256 / (full + 1) }
+            std.slice.sort_u64(mut order)
+            code(full.to_f64() * entropy_fraction(n, { i => order[i] == order[i + 1] }), full)
+        }
+        .Majority => {
+            std.slice.sort_u64(mut order)
+            let (lo, hi) = majority(n, { i => order[i] == order[i + 1] })
+            (order[lo] + order[hi] + 1) / 2
+        }
+    }
+}
+
+/// The float rule over the gathered S₀, in f64 (module doc). `order` holds a value a member.
+pub fn real_statistic(mode: StackMode, mut members: [[f64; 4]], mut order: [f64]) -> [f64; 4]
+    needs { doctored.libm.Libm }
+{
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    if members.is_empty() { return out }
+    let covered = false
+    for m in members {
+        out[3] = doctored.float.max64(out[3], m[3])
+        if 2.0 * m[3] >= 1.0 { covered = true }
+    }
+    if mode == StackMode.Mean {
+        // Rust's float `sum` starts from −0.
+        let den: f64 = -0.0
+        for m in members { den += m[3] }
+        for c in 0..3 {
+            let num: f64 = -0.0
+            for m in members { num += m[3] * m[c] }
+            out[c] = num / den
+        }
+        return out
+    }
+    let n = members.len()
+    if covered {
+        n = 0
+        for i in 0..members.len() {
+            let m = members[i]
+            if 2.0 * m[3] >= 1.0 {
+                members[n] = m
+                n += 1
+            }
+        }
+    }
+    for c in 0..3 {
+        for i in 0..n { order[i] = members[i][c] }
+        out[c] = real_channel(mode, mut order[0..n])
+    }
+    out
+}
+
+/// Rust's `sort_unstable_by(f64::total_cmp)`.
+fn sort_total(mut order: [f64]) {
+    std.slice.sort_unstable_by(mut order, { a, b =>
+        doctored.float.total_order64(a).cmp(doctored.float.total_order64(b))
+    })
+}
+
+/// One channel's values through a mode other than Mean.
+fn real_channel(mode: StackMode, mut order: [f64]) -> f64 needs { doctored.libm.Libm } {
+    let n = order.len()
+    let low = std.f64.INFINITY
+    let high = -std.f64.INFINITY
+    for v in order {
+        low = doctored.float.min64(low, v)
+        high = doctored.float.max64(high, v)
+    }
+    match mode {
+        .Mean => { assert false; 0.0 },
+        .Median => {
+            sort_total(mut order)
+            if n % 2 == 1 { order[n / 2] } else { (order[n / 2 - 1] + order[n / 2]) / 2.0 }
+        }
+        .Minimum => low,
+        .Maximum => high,
+        .Range => high - low,
+        .StandardDeviation => central_moments(n, { i => order[i] }).m2.sqrt(),
+        .Summation => {
+            let sum: f64 = -0.0
+            for v in order { sum += v }
+            sum
+        }
+        // m₂ / F with F = 1.
+        .Variance => central_moments(n, { i => order[i] }).m2,
+        .Skewness | .Kurtosis => {
+            shape_fraction(mode == StackMode.Skewness, n, low == high, { i => order[i] })
+        }
+        .Entropy => {
+            for v in mut order {
+                // The clamp is for binning only (module doc).
+                v = doctored.float.min64((std.f64.clamp(v, 0.0, 1.0) * 256.0).floor(), 255.0)
+            }
+            sort_total(mut order)
+            entropy_fraction(n, { i => order[i] == order[i + 1] })
+        }
+        .Majority => {
+            sort_total(mut order)
+            let (lo, hi) = majority(n, { i => order[i] == order[i + 1] })
+            (order[lo] + order[hi]) / 2.0
+        }
+    }
+}
+
+/// `n·Σv² − (Σv)²` for the integer values, exact in 64 bits up to `MAX_MEMBERS` 16-bit codes.
+fn radicand(values: [u64]) -> u64 {
+    let sum: u64 = 0
+    let squares: u64 = 0
+    for v in values {
+        sum += v
+        squares += v * v
+    }
+    values.len() * squares - sum * sum
+}
+
+/// `x` rounded half up and held to [0, `full`].
+fn code(x: f64, full: u64) -> u64 {
+    std.f64.clamp((x + 0.5).floor(), 0.0, full.to_f64()).to_u64()
+}
+
+/// The population central moments.
+@derive(Copy)
+struct Moments {
+    m2: f64
+    m3: f64
+    m4: f64
+}
+
+/// The moments of the `n` values `at` gives, in two passes (the mean,
+/// then the deviations): the one-pass form cancels badly for values far
+/// above white.
+fn central_moments(n: u64, at: u64 -> f64) -> Moments {
+    let of = Moments { m2: 0.0, m3: 0.0, m4: 0.0 }
+    if n == 0 { return of }
+    let sum: f64 = 0.0
+    for i in 0..n { sum += at(i) }
+    let count = n.to_f64()
+    let mean = sum / count
+    for i in 0..n {
+        let d = at(i) - mean
+        let d2 = d * d
+        of.m2 += d2
+        of.m3 += d2 * d
+        of.m4 += d2 * d2
+    }
+    Moments { m2: of.m2 / count, m3: of.m3 / count, m4: of.m4 / count }
+}
+
+/// Skewness or Kurtosis as a fraction of white (module doc): `flat` is
+/// every value equal, the m₂ = 0 case, decided exactly rather than from a
+/// rounded m₂.
+priv fn shape_fraction(skew: bool, n: u64, flat: bool, at: u64 -> f64) -> f64
+    needs { doctored.libm.Libm }
+{
+    let symmetric: f64 = if skew { 0.5 } else { 0.0 }
+    if n <= 2 || flat { return symmetric }
+    let of = central_moments(n, at)
+    if of.m2 <= 0.0 { return symmetric }
+    let count = n.to_f64()
+    if skew {
+        let s = of.m3 / doctored.libm.Libm.pow(of.m2, 1.5)
+        let s_max = (count - 2.0) / (count - 1.0).sqrt()
+        0.5 * (1.0 + s / s_max)
+    } else {
+        let k = of.m4 / (of.m2 * of.m2)
+        let k_max = (count * count - 3.0 * count + 3.0) / (count - 1.0)
+        (k - 1.0) / (k_max - 1.0)
+    }
+}
+
+/// Where the run of equal values that starts at `from` ends, of `n` SORTED ones; `same(i)` is whether values
+/// `i` and `i + 1` are equal.
+fn run_end(n: u64, from: u64, same: u64 -> bool) -> u64 {
+    let end = from + 1
+    while end < n && same(end - 1) { end += 1 }
+    end
+}
+
+/// H₂ / log₂ min(n, 256) of `n` SORTED bin indices (module doc); 0 for one.
+fn entropy_fraction(n: u64, same: u64 -> bool) -> f64 needs { doctored.libm.Libm } {
+    if n <= 1 { return 0.0 }
+    let total = n.to_f64()
+    let entropy: f64 = 0.0
+    let from: u64 = 0
+    while from < n {
+        let end = run_end(n, from, same)
+        let p = (end - from).to_f64() / total
+        entropy -= p * doctored.libm.Libm.log2(p)
+        from = end
+    }
+    entropy / doctored.libm.Libm.log2(std.num.min(n, 256).to_f64())
+}
+
+/// The places of the two values the Majority rule combines from `n` SORTED values: the most
+/// frequent value twice, or the middle tied value twice, or the two middle
+/// tied values of an even tie (module doc).
+fn majority(n: u64, same: u64 -> bool) -> (u64, u64) {
+    let most: u64 = 0
+    let tied: u64 = 0
+    let from: u64 = 0
+    while from < n {
+        let end = run_end(n, from, same)
+        if end - from > most {
+            most = end - from
+            tied = 0
+        }
+        if end - from == most { tied += 1 }
+        from = end
+    }
+    let lo: u64 = 0
+    let hi: u64 = 0
+    let met: u64 = 0
+    from = 0
+    while from < n {
+        let end = run_end(n, from, same)
+        if end - from == most {
+            if met == (tied - 1) / 2 { lo = from }
+            if met == tied / 2 { hi = from }
+            met += 1
+        }
+        from = end
+    }
+    (lo, hi)
+}

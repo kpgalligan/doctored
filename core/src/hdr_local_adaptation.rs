@@ -26,14 +26,14 @@
 //!
 //! 1. `Y = LUMA·c`, `ℓ = log2(max(Y, LOG_FLOOR))`. The range [`log_range`]
 //!    is `low` (the 0.1 % alpha-weighted quantile of `ℓ`) and `span`
-//!    (`max ℓ − low`, at least [`MIN_SPAN_STOPS`]). The black floor `F`
-//!    ([`FloorEvidence`]): `ℓ₀` is the same quantile over the visible pixels
+//!    (`max ℓ − low`, at least `MIN_SPAN_STOPS`). The black floor `F`
+//!    (`FloorEvidence`): `ℓ₀` is the same quantile over the visible pixels
 //!    that are not exactly black (every channel 0), and the band is those of
-//!    them with `ℓ < ℓ₀ +` [`FLOOR_BAND_STOPS`]. When the band's pixels with a
-//!    channel below zero carry at least [`FLOOR_SHARE`] of its weight, `F` is
+//!    them with `ℓ < ℓ₀ +` `FLOOR_BAND_STOPS`. When the band's pixels with a
+//!    channel below zero carry at least `FLOOR_SHARE` of its weight, `F` is
 //!    the alpha-weighted median of their `|Yˢ|`, read from 256 levels of
 //!    `log2`, eight a stop up from `LOG_FLOOR`, at the level's centre, and it
-//!    is kept when `2^(max ℓ)` is at least [`FLOOR_TOP_SCALE`]·κF (κ of
+//!    is kept when `2^(max ℓ)` is at least `FLOOR_TOP_SCALE`·κF (κ of
 //!    step 5); otherwise `F = 0`.
 //! 2. `t = clamp((ℓ − low)/span, 0, 1)`; `t′` the Toning Curve at `t`.
 //! 3. `d = B(t′) − t′`, the guided base at the Radius
@@ -43,7 +43,7 @@
 //! 4. `L = (B − 1)·span·k + (1 + detail/100)·D·span + exposure`, with
 //!    `k = min(1, DISPLAY_STOPS/span)/gamma`; `Y′ = 2^L`.
 //! 5. `S = max(Yˢ, 0)` and the chroma weight `w = S²/(S² + (κF)²)`, κ =
-//!    [`FLOOR_CHROMA_SCALE`]: `w = 0` at `S = 0`, and `w = 1` for `S > 0`
+//!    `FLOOR_CHROMA_SCALE`: `w = 0` at `S = 0`, and `w = 1` for `S > 0`
 //!    when `F = 0`. `c′ = Y′·((1 − w) + w·c/Y)` (`c·Y′/Y` at `w = 1`; its
 //!    luminance is `Y′` at every `w`), a neutral `Y′` for `Y = 0`; then
 //!    Vibrance and Saturation (`adjust_color::Vibrance`, linear), then the
@@ -81,80 +81,30 @@
 //! channel below zero (every 8- and 16-bit source, every non-negative float)
 //! has `F = 0` and keeps `c·Y′/Y` exactly. A float file whose noise was
 //! clipped at zero before it arrived shows no floor and is mapped as before.
+//!
+//! The passes and the map are Blood's (`blood/hdr_local_adaptation.blood`), which has the constants
+//! named above.
 
 use serde_json::{Map, Value};
 
 use crate::adjust_color::Vibrance;
 use crate::adjust_curves::CurveLuts;
 use crate::adjust_tone::ShadowsHighlights;
-use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
-use crate::equalize::Histogram;
+use crate::blood;
+use crate::blood_host::{streamed, Hosted, Recolour, Stream};
 use crate::filter_kernels::SampleRange;
-use crate::hdr_toning::{DisplayCurve, LOG_FLOOR};
+use crate::hdr_toning::{encoder, in_runs, DisplayCurve};
 use crate::job_control::JobContext;
-use crate::precision_image::{pixel_count, reserved_vec};
+use crate::precision_image::{filled, pixel_count};
 use crate::precision_sampling::adoption_copy_bytes;
 use crate::sampling_gaussian::CONTROLLED_JOB_WORK;
 use crate::sampling_presence::{base_delta_in, base_plan, RADIUS_LIMIT};
 
-/// The fraction of the visible weight whose log luminance may sit below
-/// `low` and clip to `t = 0`. With the plain minimum, one code-0 pixel
-/// (`ℓ = −20`) would stretch every pixel's compression over twenty stops; at
-/// a thousandth, a stray dark pixel or a sliver of black border moves `low`
-/// by at most one range-histogram level.
-const LOW_QUANTILE: f64 = 0.001;
-
-/// The narrowest log range: a flat or nearly flat image would otherwise
-/// divide by a span near zero, so its few hundredths of a stop of variation
-/// would be stretched over the whole output range and the Strength epsilon
-/// (in stops over the span) would grow without bound.
-const MIN_SPAN_STOPS: f32 = 1.0;
-
-/// The tone range the base is compressed into: eight stops, about what an
-/// 8-bit display shows between black and white. A span within it is left at
-/// its own contrast (`k = 1/gamma`); a wider one is scaled down to fit.
-const DISPLAY_STOPS: f64 = 8.0;
-
-/// The range histogram's levels: `equalize::Histogram`'s 16-bit count, so
-/// one level is under 1/2600 of a stop across the 25-stop range a float file
-/// spans.
-const RANGE_LEVELS: usize = 65536;
+/// The range histogram's levels, for the plan.
+const RANGE_LEVELS: u64 = 65536;
 
 /// The Toning Curve histogram's bins: one per 8-bit code of the curve editor.
 const HISTOGRAM_BINS: usize = 256;
-
-/// The black floor's band (module doc, "The black floor"): the darkest stop
-/// above `ℓ₀`. A capture's noise spreads its floor over about a stop, and the
-/// darkest colours a scene keeps sit above it.
-const FLOOR_BAND_STOPS: f32 = 1.0;
-
-/// The share of the band's weight its pixels with a channel below zero must
-/// carry to set a floor. At a RAW's floor developed into linear light most of
-/// the darkest stop's pixels hold one (half to three quarters measured on a
-/// real file); a stray pixel or a few colours outside the gamut among the
-/// darkest are a small share of a stop.
-const FLOOR_SHARE: f64 = 0.25;
-
-/// The floor histogram's levels: `equalize::Histogram`'s 256, eight a stop
-/// up from `LOG_FLOOR` (32 stops; a larger `|Yˢ|` counts at the top), so the
-/// median is read to an eighth of a stop.
-const FLOOR_LEVELS: usize = 256;
-const FLOOR_LEVELS_PER_STOP: f32 = 8.0;
-
-/// κ, the chroma weight's scale over the floor (module doc, step 5): a pixel
-/// at `S = κF` keeps half its chroma. At a capture's floor one channel runs
-/// several times the luminance (a RAW's blue up to about eight times), so a
-/// pixel's chroma is the floor's until its luminance is several times the
-/// floor's: at 8 the weight is 0.06 at twice the floor and 0.98 at 56 times.
-const FLOOR_CHROMA_SCALE: f64 = 8.0;
-
-/// How far over the floor the range's top must reach for `F` to be kept, as a
-/// multiple of `κF` (module doc, "The black floor"): at `7κF` the chroma
-/// weight is 0.98, so the fade never reaches a picture's brightest colours.
-/// A capture's floor lies over twelve stops under its highlights on the real
-/// file the rule was measured on, against the 5.8 this asks; a field of one
-/// saturated colour outside the gamut has its darkest stop at its top.
-const FLOOR_TOP_SCALE: f64 = 7.0;
 
 /// The request's largest `gamma` (module doc), a limit of Doctored's own: at
 /// 10 the base's tones already fit in under one stop (`k` of step 4 is at
@@ -172,19 +122,26 @@ pub(crate) const TONING_CURVE_POINTS: std::ops::RangeInclusive<usize> = 2..=16;
 #[derive(Clone)]
 pub(crate) struct LocalAdaptation {
     radius: f64,
-    strength: f64,
-    smooth_edges: bool,
-    gamma: f64,
-    exposure: f64,
-    detail: f64,
+    numbers: Numbers,
     /// `None` is the identity curve, skipped.
     curve: Option<CurveLuts>,
-    /// Vibrance and Saturation as `adjust_color` parses them (the sliders
-    /// over 100), built once.
-    color: Vibrance,
     /// Shadow and Highlight through `ShadowsHighlights::sliders`; `None` when
     /// both are 0.
     tone: Option<ShadowsHighlights>,
+}
+
+/// The request's numbers that Blood reads.
+#[repr(C)]
+#[derive(Clone)]
+pub struct Numbers {
+    strength: f64,
+    gamma: f64,
+    exposure: f64,
+    detail: f64,
+    /// Vibrance and Saturation as `adjust_color` parses them (the sliders
+    /// over 100), built once.
+    color: Vibrance,
+    smooth_edges: u32,
 }
 
 /// One number key in `range`, its default when absent; a refusal names it.
@@ -271,17 +228,19 @@ impl LocalAdaptation {
             Vibrance::parse(&color).ok_or("hdr toning vibrance or saturation is out of range")?;
         Ok(Self {
             radius: number(object, "radius", 1.0..=500.0, 16.0, " pixels")?,
-            strength: number(object, "strength", 0.1..=4.0, 0.52, "")?,
-            smooth_edges,
-            gamma: number(object, "gamma", 0.1..=MAX_GAMMA, 1.0, "")?,
-            exposure: number(object, "exposure", -5.0..=5.0, 0.0, " stops")?,
-            detail: number(object, "detail", -100.0..=300.0, 30.0, "")?,
+            numbers: Numbers {
+                strength: number(object, "strength", 0.1..=4.0, 0.52, "")?,
+                gamma: number(object, "gamma", 0.1..=MAX_GAMMA, 1.0, "")?,
+                exposure: number(object, "exposure", -5.0..=5.0, 0.0, " stops")?,
+                detail: number(object, "detail", -100.0..=300.0, 30.0, "")?,
+                color,
+                smooth_edges: u32::from(smooth_edges),
+            },
             curve: object
                 .get("toning_curve")
                 .map(toning_curve)
                 .transpose()?
                 .flatten(),
-            color,
             tone: (shadow != 0.0 || highlight != 0.0)
                 .then(|| ShadowsHighlights::sliders(shadow, highlight, 0.0)),
         })
@@ -297,187 +256,59 @@ impl LocalAdaptation {
     }
 
     /// The guided filter's epsilon level on the `t` scale: a step of
-    /// `strength` stops is `strength/span` there, so a window whose log
-    /// luminance varies by much less is averaged into the base and a step
-    /// much taller is followed. Smooth Edges halves it, so more edges are
-    /// followed and fewer halos form.
+    /// `strength` stops is `strength/span` there, halved with Smooth Edges
+    /// (`blood/hdr_local_adaptation.blood`).
     pub(crate) fn epsilon_level(&self, span: f32) -> f64 {
-        let level = self.strength / f64::from(span);
-        if self.smooth_edges {
-            level / 2.0
-        } else {
-            level
-        }
+        let mut out = 0.0;
+        blood::local_epsilon_level(std::slice::from_ref(&self.numbers), span, &mut out);
+        out
     }
 
-    /// `k = min(1, DISPLAY_STOPS/span)/gamma` (module doc, step 4).
-    fn compression(&self, span: f32) -> f64 {
-        (DISPLAY_STOPS / f64::from(span)).min(1.0) / self.gamma
+    /// The Toning Curve as Blood takes it: the points and the second derivatives of its red spline
+    /// and of its composite one, all empty for the identity.
+    fn splines(&self) -> Splines<'_> {
+        self.curve
+            .as_ref()
+            .and_then(CurveLuts::splines)
+            .map_or((&[], &[], &[], &[]), |[red, _, _, all]| {
+                (&red.points, &red.m, &all.points, &all.m)
+            })
     }
 }
+
+type Splines<'a> = (&'a [[f64; 2]], &'a [f64], &'a [[f64; 2]], &'a [f64]);
 
 /// The log range (module doc, step 1).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LogRange {
-    pub(crate) low: f32,
-    pub(crate) span: f32,
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LogRange {
+    pub low: f32,
+    pub span: f32,
     /// `ℓ₀`, the black floor's band starts from it (module doc, step 1).
-    floor_low: f32,
+    pub floor_low: f32,
     /// `max ℓ`, the top a black floor must lie under (module doc, step 1).
-    high: f32,
+    pub high: f32,
 }
 
-impl LogRange {
-    /// `t` of a log luminance, clamped (module doc, step 2).
-    fn position(self, log: f32) -> f32 {
-        ((log - self.low) / self.span).clamp(0.0, 1.0)
-    }
-}
-
-/// A pixel's clamped linear triple, its luminance and its log luminance.
-fn luminance(linear: [f32; 3]) -> ([f32; 3], f32, f32) {
-    let c = linear.map(|v| v.max(0.0));
-    let y = LUMA_R * c[0] + LUMA_G * c[1] + LUMA_B * c[2];
-    (c, y, y.max(LOG_FLOOR).log2())
-}
-
-/// `Yˢ`, the luminance of the unclamped triple (module doc, "The map").
-fn signed_luminance(linear: [f32; 3]) -> f32 {
-    LUMA_R * linear[0] + LUMA_G * linear[1] + LUMA_B * linear[2]
-}
-
-/// The module doc's range from two fresh passes over the pixels: the first
-/// takes the smallest and largest log luminance, the second bins each into a
-/// 65536-level `equalize::Histogram` over that span, weighted by alpha, and
-/// `low` is the lower edge of the level `Histogram::quantile(LOW_QUANTILE)`
-/// answers. Levels are `floor` bins, so every pixel below that edge is in a
-/// lower level and their weight is under the quantile. `ℓ₀` reads the same
-/// histogram past the exact-black pixels' weight, which all sits in the
-/// lowest level. No visible pixel, or a single log level, answers its
-/// minimum (0 for none) for both; the top is the largest (0 for none).
-pub(crate) fn log_range<I: Iterator<Item = [f32; 4]>>(pixels: impl Fn() -> I) -> LogRange {
-    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
-    for pixel in pixels().filter(|p| p[3] > 0.0) {
-        let (_, _, log) = luminance([pixel[0], pixel[1], pixel[2]]);
-        min = min.min(log);
-        max = max.max(log);
-    }
-    if min > max {
-        return LogRange {
-            low: 0.0,
-            span: MIN_SPAN_STOPS,
-            floor_low: 0.0,
-            high: 0.0,
-        };
-    }
-    let (mut low, mut floor_low) = (min, min);
-    if max > min {
-        if let Ok(mut histogram) = Histogram::new(RANGE_LEVELS) {
-            let width = max - min;
-            let scale = RANGE_LEVELS as f32 / width;
-            let (mut total, mut black) = (0.0_f64, 0.0_f64);
-            for pixel in pixels().filter(|p| p[3] > 0.0) {
-                let (_, _, log) = luminance([pixel[0], pixel[1], pixel[2]]);
-                let level = (((log - min) * scale).max(0.0) as usize).min(RANGE_LEVELS - 1);
-                let weight = f64::from(pixel[3]);
-                histogram.add(level, weight);
-                total += weight;
-                if pixel[..3] == [0.0; 3] {
-                    black += weight;
-                }
-            }
-            let edge = |level: usize| min + level as f32 * width / RANGE_LEVELS as f32;
-            if let Some(level) = histogram.quantile(LOW_QUANTILE) {
-                low = edge(level);
-            }
-            floor_low = low;
-            if black > 0.0 && total > black {
-                let fraction = (black + LOW_QUANTILE * (total - black)) / total;
-                if let Some(level) = histogram.quantile(fraction) {
-                    floor_low = edge(level);
-                }
-            }
-        }
-    }
-    LogRange {
-        low,
-        span: (max - low).max(MIN_SPAN_STOPS),
-        floor_low,
-        high: max,
-    }
-}
-
-/// The black floor's evidence (module doc, step 1), gathered in [`adapt`]'s
-/// plane pass: the band's weight, and the `|Yˢ|` levels of its pixels with a
-/// channel below zero. Its 2 KB is `plan_bytes`'s 256-bin term.
-struct FloorEvidence {
-    band_top: f32,
-    range_top: f32,
-    band: f64,
-    below_zero: f64,
-    levels: Histogram,
-}
-
-impl FloorEvidence {
-    fn new(range: LogRange) -> Result<Self, String> {
-        Ok(Self {
-            band_top: range.floor_low + FLOOR_BAND_STOPS,
-            range_top: range.high,
-            band: 0.0,
-            below_zero: 0.0,
-            levels: Histogram::new(FLOOR_LEVELS)?,
-        })
-    }
-
-    /// One pixel: its linear triple, its `ℓ` and its alpha.
-    fn add(&mut self, linear: [f32; 3], log: f32, alpha: f32) {
-        if alpha.is_nan() || alpha <= 0.0 || log >= self.band_top || linear == [0.0; 3] {
-            return;
-        }
-        let weight = f64::from(alpha);
-        self.band += weight;
-        if linear.iter().any(|&v| v < 0.0) {
-            self.below_zero += weight;
-            let magnitude = signed_luminance(linear).abs().max(LOG_FLOOR);
-            let level = (magnitude.log2() - LOG_FLOOR.log2()) * FLOOR_LEVELS_PER_STOP;
-            self.levels.add(level as usize, weight);
-        }
-    }
-
-    /// `F`, or 0 when the band's pixels below zero carry under
-    /// [`FLOOR_SHARE`] of its weight or the range's top is under
-    /// [`FLOOR_TOP_SCALE`]·κF.
-    fn floor(&self) -> f32 {
-        if !(self.below_zero > 0.0 && self.below_zero >= FLOOR_SHARE * self.band) {
-            return 0.0;
-        }
-        let Some(level) = self.levels.quantile(0.5) else {
-            return 0.0;
-        };
-        let floor = (LOG_FLOOR.log2() + (level as f32 + 0.5) / FLOOR_LEVELS_PER_STOP).exp2();
-        let reach = FLOOR_TOP_SCALE * FLOOR_CHROMA_SCALE * f64::from(floor);
-        if reach > f64::from(self.range_top).exp2() {
-            return 0.0;
-        }
-        floor
-    }
+/// The module doc's range from two fresh passes over the pixels
+/// (`blood/hdr_local_adaptation.blood`).
+pub(crate) fn log_range<I: Iterator<Item = [f32; 4]>>(
+    pixels: impl Fn() -> I,
+) -> Result<LogRange, String> {
+    let mut range = LogRange::default();
+    let stream = streamed(pixels);
+    let host = Hosted::<Stream>::new(&stream);
+    let answer = blood::local_log_range(&mut range, host.context());
+    host.settle(answer)?;
+    Ok(range)
 }
 
 /// What [`adapt`] keeps for the map pass: the range, the base delta `d` per
 /// pixel in raster order, and the black floor `F` (0 for none).
 pub(crate) struct Adapted {
-    range: LogRange,
-    delta: Vec<f32>,
-    floor: f32,
-}
-
-/// `t′` of one linear triple: the Toning Curve at `t` (module doc, step 2).
-fn toned(la: &LocalAdaptation, range: LogRange, log: f32) -> f32 {
-    let t = range.position(log);
-    match &la.curve {
-        Some(curve) => curve.apply([t; 3])[0],
-        None => t,
-    }
+    pub(crate) range: LogRange,
+    pub(crate) delta: Vec<f32>,
+    pub(crate) floor: f32,
 }
 
 /// The range pass, then the `(t′, α)` plane with the black floor's evidence,
@@ -492,21 +323,27 @@ pub(crate) fn adapt<I: Iterator<Item = [f32; 4]>>(
     cap: u64,
     job: JobContext<'_>,
 ) -> Result<Adapted, String> {
-    let range = log_range(&pixels);
+    let range = log_range(&pixels)?;
     job.check()?;
     job.range(0.0, 0.2).report(1.0, 5)?;
-    let count = pixel_count(dimensions.0, dimensions.1)?;
-    let mut plane: Vec<[f32; 2]> = reserved_vec(count)?;
-    let mut evidence = FloorEvidence::new(range)?;
-    for (i, pixel) in pixels().enumerate() {
-        job.every(i)?;
-        let linear = [pixel[0], pixel[1], pixel[2]];
-        let (_, _, log) = luminance(linear);
-        plane.push([toned(la, range, log), pixel[3]]);
-        evidence.add(linear, log, pixel[3]);
-    }
-    let floor = evidence.floor();
-    drop(evidence);
+    let mut plane: Vec<[f32; 2]> = filled(pixel_count(dimensions.0, dimensions.1)?, [0.0; 2])?;
+    let (mut count, mut floor) = (0, 0.0);
+    let (red, red_m, all, all_m) = la.splines();
+    let stream = streamed(&pixels);
+    let host = Hosted::<Stream>::new(&stream);
+    let answer = blood::local_plane(
+        red,
+        red_m,
+        all,
+        all_m,
+        std::slice::from_ref(&range),
+        &mut plane,
+        &mut count,
+        &mut floor,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     if plane.len() != count {
         job.check()?;
         return Err("hdr toning read a plane of the wrong size".into());
@@ -531,59 +368,35 @@ pub(crate) fn adapt<I: Iterator<Item = [f32; 4]>>(
     })
 }
 
-/// The share of a pixel's own chroma the map keeps (module doc, step 5):
-/// `S²/(S² + (κF)²)` on `S = max(Yˢ, 0)`; 0 at `S = 0`, and 1 above it when
-/// `floor` is 0.
-fn chroma_weight(linear: [f32; 3], floor: f32) -> f64 {
-    let signal = f64::from(signed_luminance(linear));
-    if signal <= 0.0 {
-        0.0
-    } else if floor > 0.0 {
-        let noise = FLOOR_CHROMA_SCALE * f64::from(floor);
-        signal * signal / (signal * signal + noise * noise)
-    } else {
-        1.0
-    }
-}
-
-/// One LINEAR triple as an ENCODED triple in [0, 1] (module doc, steps 1–6);
-/// `index` is its raster position in the plane [`adapt`] read.
-pub(crate) fn map_pixel(
-    la: &LocalAdaptation,
-    adapted: &Adapted,
-    index: usize,
-    curve: &dyn DisplayCurve,
-    linear: [f32; 3],
-) -> [f32; 3] {
-    let range = adapted.range;
-    let (c, y, log) = luminance(linear);
-    let t = f64::from(toned(la, range, log));
-    let d = f64::from(adapted.delta.get(index).copied().unwrap_or(0.0));
-    let span = f64::from(range.span);
-    let k = la.compression(range.span);
-    let base = (t + d - 1.0) * span * k + la.exposure;
-    let stops = base + (1.0 + la.detail / 100.0) * -d * span;
-    let target = stops.exp2();
-    let weight = chroma_weight(linear, adapted.floor);
-    let scaled = if y > 0.0 && weight > 0.0 {
-        let gain = target / f64::from(y);
-        if weight < 1.0 {
-            c.map(|v| (target + (f64::from(v) * gain - target) * weight) as f32)
-        } else {
-            c.map(|v| (f64::from(v) * gain) as f32)
-        }
-    } else {
-        [target as f32; 3]
-    };
-    let colored = la.color.saturation_linear(la.color.vibrance_linear(scaled));
-    let encoded = curve.encode(colored);
-    match &la.tone {
-        Some(tone) => {
-            let guide = (base.exp2() as f32).clamp(0.0, 1.0);
-            tone.apply(encoded, curve.encode([guide; 3])[0])
-        }
-        None => encoded,
-    }
+/// LINEAR pixels as ENCODED ones in [0, 1] (module doc, steps 1–6), each alpha kept; they are
+/// the plane [`adapt`] read, in raster order.
+pub(crate) fn map_pixels<'a>(
+    la: &'a LocalAdaptation,
+    adapted: &'a Adapted,
+    curve: &'a dyn DisplayCurve,
+    pixels: impl Iterator<Item = [f32; 4]> + 'a,
+) -> impl Iterator<Item = [f32; 4]> + 'a {
+    let (red, red_m, all, all_m) = la.splines();
+    let encode = encoder(curve);
+    in_runs(pixels, move |first, run| {
+        let host = Hosted::<Recolour>::new(&encode);
+        let end = adapted.delta.len().min(first + run.len());
+        let answer = blood::local_map_run(
+            std::slice::from_ref(&la.numbers),
+            red,
+            red_m,
+            all,
+            all_m,
+            la.tone.as_slice(),
+            std::slice::from_ref(&adapted.range),
+            adapted.floor,
+            &adapted.delta[first.min(end)..end],
+            run,
+            host.context(),
+        );
+        host.settle(answer)
+            .expect("a display curve refuses nothing");
+    })
 }
 
 /// The Toning Curve's histogram (module doc, step 1's range): 256
@@ -592,15 +405,13 @@ pub(crate) fn map_pixel(
 /// ends are the axis' stops.
 pub(crate) fn histogram<I: Iterator<Item = [f32; 4]>>(
     pixels: impl Fn() -> I,
-) -> ([f64; HISTOGRAM_BINS], LogRange) {
-    let range = log_range(&pixels);
-    let mut bins = [0.0_f64; HISTOGRAM_BINS];
-    for pixel in pixels().filter(|p| p[3] > 0.0) {
-        let (_, _, log) = luminance([pixel[0], pixel[1], pixel[2]]);
-        let bin = (range.position(log) * (HISTOGRAM_BINS - 1) as f32).round() as usize;
-        bins[bin.min(HISTOGRAM_BINS - 1)] += f64::from(pixel[3]);
-    }
-    (bins, range)
+) -> Result<([f64; HISTOGRAM_BINS], LogRange), String> {
+    let (mut bins, mut range) = ([0.0; HISTOGRAM_BINS], LogRange::default());
+    let stream = streamed(pixels);
+    let host = Hosted::<Stream>::new(&stream);
+    let answer = blood::local_histogram(&mut bins, &mut range, host.context());
+    host.settle(answer)?;
+    Ok((bins, range))
 }
 
 /// The kernel's peak AFTER the render over a `width` × `height` canvas, with
@@ -625,7 +436,7 @@ pub(crate) fn plan_bytes(la: &LocalAdaptation, width: u32, height: u32) -> Resul
     count
         .checked_mul(16)
         .and_then(|linear| linear.checked_add(guided_stage.max(map_stage)))
-        .and_then(|bytes| bytes.checked_add(RANGE_LEVELS as u64 * 8))
+        .and_then(|bytes| bytes.checked_add(RANGE_LEVELS * 8))
         .and_then(|bytes| bytes.checked_add(HISTOGRAM_BINS as u64 * 8))
         .ok_or_else(overflow)
 }

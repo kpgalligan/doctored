@@ -203,7 +203,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "sky_harmonize.rs",
     "spot_heal_type.rs",
     "spot_overprint.rs",
-    "stack_moments.rs",
     "stack_stat.rs",
     "style_aa_band.rs",
     "style_bevel_chisel.rs",

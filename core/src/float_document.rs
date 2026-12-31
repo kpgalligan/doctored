@@ -216,7 +216,7 @@ pub enum ToneMap {
     Clip,
     /// `u = max(v, 0); y = min(u·(1 + u/W²)/(1 + u), 1)` — the extended
     /// Reinhard curve, which maps `W` exactly to 1.0 and compresses
-    /// everything below it monotonically.
+    /// everything below it monotonically (`blood/float_document.blood`).
     Reinhard { white: f32 },
 }
 
@@ -322,14 +322,14 @@ impl ToneMap {
 
     /// One LINEAR RGB triple through this map. Alpha is never passed here.
     pub fn apply(self, rgb: [f32; 3]) -> [f32; 3] {
-        rgb.map(|v| match self {
-            Self::Clip => v.clamp(0.0, 1.0),
+        match self {
+            Self::Clip => rgb.map(|v| v.clamp(0.0, 1.0)),
             Self::Reinhard { white } => {
-                let u = v.max(0.0);
-                let y = u * (1.0 + u / (white * white)) / (1.0 + u);
-                y.min(1.0)
+                let mut mapped = rgb;
+                crate::blood::reinhard(&mut mapped, white);
+                mapped
             }
-        })
+        }
     }
 }
 

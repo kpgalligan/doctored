@@ -1,0 +1,92 @@
+// The hole fill of Quick Selection and Select ▸ Focus Area, ported from `core/src/selection_quick.rs` (stage 4 of
+// its module doc). The rest of that module is Rust still.
+namespace doctored.selection_quick
+
+/// Stage 4 (module doc): a hole of at most `cap` pixels is filled with the
+/// source alpha. `alpha_at` gives a pixel's, and `none` is no coverage. Select ▸ Focus Area fills with no
+/// cap (`focus_area`).
+pub fn fill_holes<T: Copy + std.Eq>(
+    mut out: [T],
+    w: u64,
+    h: u64,
+    none: T,
+    cap: u64,
+    job: doctored.job.JobContext,
+    alpha_at: u64 -> T,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = w * h
+    let visited: Vec<u8> = Vec.filled((n + 7) / 8, 0)
+    // The component's pixels, each its index.
+    let list: Vec<u32> = []
+    for start in 0..n {
+        job.every(start)?
+        if seen(visited, start) || out[start] != none || alpha_at(start) == none { continue }
+        list.clear()
+        list.push(start.to_u32())
+        see(mut visited, start)
+        let hole = true
+        let head: u64 = 0
+        while head < list.len() {
+            job.every(head)?
+            let index = list[head].to_u64()
+            head += 1
+            let x = index % w
+            let y = index / w
+            if x == 0 || y == 0 || x == w - 1 || y == h - 1 { hole = false }
+            let open: [bool; 4] = [x > 0, x + 1 < w, y > 0, y + 1 < h]
+            for k in 0..4 {
+                if !open[k] { continue }
+                let next = if k == 0 {
+                    index - 1
+                } else if k == 1 {
+                    index + 1
+                } else if k == 2 {
+                    index - w
+                } else {
+                    index + w
+                }
+                if out[next] != none { continue }
+                if alpha_at(next) == none {
+                    // A transparent neighbour: an island, not a hole.
+                    hole = false
+                    continue
+                }
+                if !seen(visited, next) {
+                    see(mut visited, next)
+                    list.push(next.to_u32())
+                }
+            }
+        }
+        if hole && list.len() <= cap {
+            for index in list { out[index.to_u64()] = alpha_at(index.to_u64()) }
+        }
+    }
+}
+
+fn seen(visited: [u8], i: u64) -> bool { visited[i / 8] & (1u8 << (i % 8).to_u8()) != 0 }
+
+fn see(mut visited: [u8], i: u64) { visited[i / 8] |= 1u8 << (i % 8).to_u8() }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/selection_quick.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. `alpha` is the
+// source's, one a pixel.
+
+@export("drb_fill_holes_u8")
+pub fn export_fill_holes_u8(mut out: [u8], w: u64, h: u64, alpha: [u8], cap: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        fill_holes(mut out, w, h, 0, cap, doctored.job.JobContext { host: job }, { i => alpha[i] })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_fill_holes_u16")
+pub fn export_fill_holes_u16(mut out: [u16], w: u64, h: u64, alpha: [u16], cap: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        fill_holes(mut out, w, h, 0, cap, doctored.job.JobContext { host: job }, { i => alpha[i] })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

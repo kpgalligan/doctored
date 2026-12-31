@@ -796,7 +796,6 @@ mod spot_merge;
 pub mod spot_overprint;
 mod spot_typed;
 pub mod spot_view;
-mod stack_moments;
 pub mod stack_stat;
 mod stale_temp;
 mod stroke_pattern_native;

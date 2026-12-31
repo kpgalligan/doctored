@@ -1,0 +1,185 @@
+// Stack Modes: one per-pixel statistic across a set of raster layers, a row at a time, ported from
+// `core/src/stack_stat.rs`, whose module doc has the rule. The request, the plan and the rows' gathering from
+// the layers are there; the statistic of one pixel is `stack_moments.blood`.
+namespace doctored.stack_stat
+
+/// The statistic for one row of integer samples: `rows` holds the members' samples across the
+/// extent, one member's row after another (transparent where a member does not reach), each
+/// `out.len()` long. Answers
+/// true when any output alpha is not 0. `members` and `order` hold a place a member; `full` is the full
+/// code, and `sample` a statistic as stored.
+fn integer_row<T: Copy>(
+    mode: doctored.stack_moments.StackMode,
+    rows: [[T; 4]],
+    mut out: [[T; 4]],
+    mut members: [[u64; 4]],
+    mut order: [u64],
+    full: u64,
+    code: T -> u64,
+    sample: u64 -> T,
+) -> bool needs { doctored.libm.Libm } {
+    let w = out.len()
+    let any = false
+    for x in 0..w {
+        let count: u64 = 0
+        let at = x
+        while at < rows.len() {
+            let p = rows[at]
+            if code(p[3]) != 0 {
+                members[count] = [code(p[0]), code(p[1]), code(p[2]), code(p[3])]
+                count += 1
+            }
+            at += w
+        }
+        let pixel = doctored.stack_moments.integer_statistic(
+            mode,
+            mut members[0..count],
+            mut order,
+            full,
+        )
+        any = any || pixel[3] != 0
+        out[x] = [sample(pixel[0]), sample(pixel[1]), sample(pixel[2]), sample(pixel[3])]
+    }
+    any
+}
+
+/// `integer_row` for a float layer's samples.
+fn real_row(
+    mode: doctored.stack_moments.StackMode,
+    rows: [[f32; 4]],
+    mut out: [[f32; 4]],
+    mut members: [[f64; 4]],
+    mut order: [f64],
+) -> bool needs { doctored.libm.Libm } {
+    let w = out.len()
+    let any = false
+    for x in 0..w {
+        let count: u64 = 0
+        let at = x
+        while at < rows.len() {
+            let p = rows[at]
+            if p[3] > 0.0 {
+                members[count] = [p[0].to_f64(), p[1].to_f64(), p[2].to_f64(), p[3].to_f64()]
+                count += 1
+            }
+            at += w
+        }
+        let v = doctored.stack_moments.real_statistic(mode, mut members[0..count], mut order)
+        out[x] = [v[0].to_f32(), v[1].to_f32(), v[2].to_f32(), v[3].to_f32()]
+        any = any || out[x][3] != 0.0
+    }
+    any
+}
+
+/// The union of pixel rectangles `[x, y, width, height]` as its left, top, right and bottom.
+/// `None` when there is none, when every one is empty, and when the union
+/// does not fit an i32 origin with u32 sides.
+fn union_extent(rects: [[i64; 4]]) -> Option<[i64; 4]> {
+    let bounds: Option<[i64; 4]> = .None
+    for r in rects {
+        if r[2] == 0 || r[3] == 0 { continue }
+        let x1 = r[0] + r[2]
+        let y1 = r[1] + r[3]
+        bounds = if bounds is .Some(b) {
+            .Some([
+                std.num.min(b[0], r[0]),
+                std.num.min(b[1], r[1]),
+                std.num.max(b[2], x1),
+                std.num.max(b[3], y1),
+            ])
+        } else {
+            .Some([r[0], r[1], x1, y1])
+        }
+    }
+    let .Some(b) = bounds else { return .None }
+    let most = std.u32.MAX.to_i64()
+    if b[2] - b[0] > most || b[3] - b[1] > most { return .None }
+    .Some(b)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/stack_stat.rs`. `mode` is `StackMode`'s place. Each answers 1; a trap answers 0.
+
+@export("drb_stack_row_u8")
+pub fn export_row_u8(
+    mode: i32,
+    rows: [[u8; 4]],
+    mut out: [[u8; 4]],
+    mut members: [[u64; 4]],
+    mut order: [u64],
+    mut any: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    any = integer_row(
+        doctored.stack_moments.StackMode.from_code(mode),
+        rows,
+        mut out,
+        mut members,
+        mut order,
+        255,
+        { v => v.to_u64() },
+        { v => v.to_u8() },
+    )
+    1
+}
+
+@export("drb_stack_row_u16")
+pub fn export_row_u16(
+    mode: i32,
+    rows: [[u16; 4]],
+    mut out: [[u16; 4]],
+    mut members: [[u64; 4]],
+    mut order: [u64],
+    mut any: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    any = integer_row(
+        doctored.stack_moments.StackMode.from_code(mode),
+        rows,
+        mut out,
+        mut members,
+        mut order,
+        65535,
+        { v => v.to_u64() },
+        { v => v.to_u16() },
+    )
+    1
+}
+
+@export("drb_stack_row_f32")
+pub fn export_row_f32(
+    mode: i32,
+    rows: [[f32; 4]],
+    mut out: [[f32; 4]],
+    mut members: [[f64; 4]],
+    mut order: [f64],
+    mut any: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let how = doctored.stack_moments.StackMode.from_code(mode)
+    any = real_row(how, rows, mut out, mut members, mut order)
+    1
+}
+
+/// `out` is the union's left, top, right and bottom, where `found`.
+@export("drb_stack_union_extent")
+pub fn export_union_extent(rects: [[i64; 4]], mut out: [i64], mut found: bool) -> i32 {
+    let bounds = union_extent(rects)
+    found = bounds.is_some()
+    if bounds is .Some(b) {
+        for k in 0..4 { out[k] = b[k] }
+    }
+    1
+}
+
+/// One pixel's float statistic in binary64, which the stored f32 hides, for the test that holds it to the Rust
+/// it replaced.
+@export("drb_stack_real_statistic")
+pub fn export_real_statistic(
+    mode: i32,
+    mut members: [[f64; 4]],
+    mut order: [f64],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let how = doctored.stack_moments.StackMode.from_code(mode)
+    let v = doctored.stack_moments.real_statistic(how, mut members, mut order)
+    for c in 0..4 { out[c] = v[c] }
+    1
+}

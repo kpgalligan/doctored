@@ -26,6 +26,7 @@ pub extern service Libm {
     fn cosf(x: f32) -> f32 = "cosf";
     fn cbrtf(x: f32) -> f32 = "cbrtf";
     fn hypot(x: f64, y: f64) -> f64 = "hypot";
+    fn hypotf(x: f32, y: f32) -> f32 = "hypotf";
     fn sin(x: f64) -> f64 = "sin";
     fn sinf(x: f32) -> f32 = "sinf";
     fn expf(x: f32) -> f32 = "expf";
@@ -34,6 +35,7 @@ pub extern service Libm {
     /// Rust's `ln`.
     fn log(x: f64) -> f64 = "log";
     fn log2(x: f64) -> f64 = "log2";
+    fn log2f(x: f32) -> f32 = "log2f";
     /// Rust's `sin_cos`, and its `sin` beside a `cos` of the same value: rustc joins the two into
     /// this call, whose sine is not always `sin`'s to the last bit (33,513 of 20 million).
     fn sin_cos(x: f64) -> SinCos = "__sincos_stret";

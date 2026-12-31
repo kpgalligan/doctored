@@ -27,7 +27,7 @@
 //! `[0, 0, 0, 0]`.
 //!
 //! When `Σ w_i` is 0 no frame is trusted there, and the least bad one is
-//! taken alone: where every covering frame is at or above [`LEVEL_CLIP`], the
+//! taken alone: where every covering frame is at or above `LEVEL_CLIP`, the
 //! SHORTEST exposure (the one closest to not clipping), counted in
 //! `all_clipped`; otherwise the LONGEST exposure among the covering frames
 //! below `LEVEL_CLIP` (the one with the most signal in a shadow every frame
@@ -48,7 +48,7 @@
 //! neighbours in that order overlap the most), takes for each neighbouring
 //! pair the median of `log2(Y_b / Y_a)` over their joint samples, accumulates
 //! along the order and answers relative to frame 0. A pair with fewer than
-//! [`MIN_PAIR_SAMPLES`] joint samples has no estimate, and the answer names it
+//! `MIN_PAIR_SAMPLES` joint samples has no estimate, and the answer names it
 //! ([`Estimate::Unpaired`]) rather than guessing.
 //!
 //! # Ghosts
@@ -66,9 +66,14 @@
 //! alone. The residual is centred on `m_i`, so a constant error in a frame's
 //! EV moves `m_i` and not the verdict. Outside the joint region nothing is
 //! judged: the noise estimate does not hold there.
+//!
+//! The kernel is Blood's (`blood/merge_hdr.blood`), which has the constants of the weight, the
+//! lattice and the ghost test, each with why; its planes and rows are allocated here.
 
+use crate::blood;
+use crate::blood_host::Hosted;
 use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
+use crate::precision_image::filled;
 
 /// The fewest frames a merge takes: one frame has nothing to merge with.
 pub const MIN_FRAMES: usize = 2;
@@ -85,62 +90,9 @@ pub const MAX_FRAMES: usize = 16;
 /// not be.
 pub const EV_SPAN_MAX: f64 = 15.0;
 
-/// At or below this level a sample has no weight. 2% of full scale is five
-/// codes of an 8-bit file: quantization and read noise are a large share of
-/// the value, and a longer frame, when there is one, holds the same radiance
-/// far above them.
-pub const LEVEL_DARK: f32 = 0.02;
-
-/// The bottom of the fully trusted band; the weight rises linearly from
-/// [`LEVEL_DARK`] to here so no seam appears where a frame starts to count.
-/// At 10% of full scale an 8-bit sample is 25 codes, where one code is under
-/// 4% of the value.
-pub const LEVEL_LOW: f32 = 0.10;
-
-/// The top of the fully trusted band; the weight falls linearly from here to
-/// [`LEVEL_CLIP`]. Above 90% a camera's response starts to shoulder and a
-/// compressed file's ringing can reach full scale, so the trust is withdrawn
-/// gradually rather than at the clip point.
-pub const LEVEL_HIGH: f32 = 0.90;
-
-/// At or above this level a sample counts as clipped and has no weight. Not
-/// 1.0: a channel that clipped on the sensor is often stored a code or two
-/// under full scale after white balance and compression, so 2% of headroom is
-/// treated as clipped too.
-pub const LEVEL_CLIP: f32 = 0.98;
-
-/// The lattice's target sample count per frame, 512². A median over a quarter
-/// of a million samples is steady to a few thousandths of the spread, the
-/// pre-pass reads at most this many pixels of each frame whatever the canvas
-/// size, and at 12 bytes a sample 16 frames keep about 50 MB.
-pub const LATTICE_SAMPLES: u64 = 262_144;
-
-/// The fewest joint samples a pair of frames needs before a median over them
-/// is believed. The median of 64 samples is within about a sixth of their
-/// spread; with fewer, the two frames share almost no well-exposed region and
-/// a number would be a guess.
-pub const MIN_PAIR_SAMPLES: usize = 64;
-
-/// How many robust standard deviations a pixel's residual must exceed to be a
-/// ghost. At 4 sigma a static pixel under Gaussian noise is misjudged about
-/// 6 times in 100,000, and a misjudged pixel only falls back to the
-/// reference, while a subject that moved differs by many times the noise.
-pub const DEGHOST_SIGMAS: f64 = 4.0;
-
-/// The smallest relative radiance difference that can be a ghost, whatever
-/// the measured noise. Noiseless frames (synthetic, or heavily denoised)
-/// measure a sigma of 0, and then quantization alone would read as movement:
-/// at the bottom of the trusted band an 8-bit code is about 4% of the value
-/// in linear light, so two frames can differ by nearly 9% with nothing
-/// moving. 10% is above that.
-pub const DEGHOST_FLOOR: f64 = 0.10;
-
-/// The factor that turns a median absolute deviation into the standard
-/// deviation of a normal distribution (1 / Φ⁻¹(3/4)).
-const MAD_TO_SIGMA: f64 = 1.4826;
-
 /// One frame's sample at one canvas pixel.
-#[derive(Clone, Copy, Default)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FrameSample {
     /// Linear-light RGB, straight (not multiplied by alpha).
     pub linear: [f32; 3],
@@ -161,211 +113,97 @@ pub trait FrameRows {
     fn row(&self, frame: usize, y: u32, out: &mut [FrameSample]);
 }
 
-/// How far a sample at `level` is trusted, in [0, 1]: 0 at or below
-/// [`LEVEL_DARK`] and at or above [`LEVEL_CLIP`], 1 on [[`LEVEL_LOW`],
-/// [`LEVEL_HIGH`]], linear between. A NaN level has no weight.
-pub fn weight(level: f32) -> f32 {
-    if level.is_nan() || level <= LEVEL_DARK || level >= LEVEL_CLIP {
-        0.0
-    } else if level < LEVEL_LOW {
-        (level - LEVEL_DARK) / (LEVEL_LOW - LEVEL_DARK)
-    } else if level <= LEVEL_HIGH {
-        1.0
-    } else {
-        (LEVEL_CLIP - level) / (LEVEL_CLIP - LEVEL_HIGH)
-    }
-}
-
-/// Whether the frame has a usable pixel here: alpha above 0 and every
-/// component finite.
-fn covering(sample: &FrameSample) -> bool {
-    sample.alpha > 0.0
-        && sample.alpha.is_finite()
-        && sample.level.is_finite()
-        && sample.linear.iter().all(|v| v.is_finite())
-}
-
-/// Whether the sample is WELL EXPOSED: covering, weight exactly 1, alpha
-/// exactly 1.
-fn well_exposed(sample: &FrameSample) -> bool {
-    covering(sample) && sample.alpha == 1.0 && weight(sample.level) == 1.0
-}
-
-/// `Y`: the mean of the three linear channels.
-fn mean_linear(sample: &FrameSample) -> f64 {
-    sample.linear.iter().map(|v| f64::from(*v)).sum::<f64>() / 3.0
-}
-
-/// The median of `values`, which it sorts: the middle element, or the mean of
-/// the two middle ones for an even count. `None` for no values.
-fn median(values: &mut [f64]) -> Option<f64> {
-    values.sort_unstable_by(f64::total_cmp);
-    let n = values.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(values[n / 2]),
-        _ => Some((values[n / 2 - 1] + values[n / 2]) / 2.0),
-    }
-}
-
-/// The lattice's step along both axes.
-fn lattice_stride(width: u32, height: u32) -> u32 {
-    let ratio = f64::from(width) * f64::from(height) / LATTICE_SAMPLES as f64;
-    (ratio.sqrt().ceil() as u32).max(1)
-}
-
 /// The lattice's sample count per frame: positions 0, stride, 2·stride, …
 /// along each axis.
 fn lattice_count(width: u32, height: u32) -> u64 {
-    let stride = lattice_stride(width, height);
-    u64::from(width.div_ceil(stride)) * u64::from(height.div_ceil(stride))
+    let mut out = 0;
+    blood::merge_lattice_count(width, height, &mut out);
+    out
 }
 
-/// The lattice statistics of every frame: per sample, `Y` where the frame is
-/// well exposed (NaN elsewhere) and the level where it covers (NaN elsewhere).
+/// The planes a lattice of every frame is read into, with the canvas row it is read through: per
+/// sample, `Y` where the frame is well exposed (NaN elsewhere) and the level where it covers (NaN
+/// elsewhere), frame after frame.
 struct Lattice {
     count: usize,
-    y: Vec<Vec<f64>>,
-    level: Vec<Vec<f32>>,
+    luma: Vec<f64>,
+    level: Vec<f32>,
+    line: Vec<FrameSample>,
 }
 
 impl Lattice {
-    fn read(rows: &dyn FrameRows, job: JobContext<'_>) -> Result<Self, String> {
-        let frames = rows.frames();
+    fn of(rows: &dyn FrameRows) -> Result<Self, String> {
         let (width, height) = rows.size();
-        let stride = lattice_stride(width, height) as usize;
-        let count = usize::try_from(lattice_count(width, height))
-            .map_err(|_| "merge to hdr lattice exceeds addressable memory".to_string())?;
-        let mut y = Vec::with_capacity(frames);
-        let mut level = Vec::with_capacity(frames);
-        for _ in 0..frames {
-            y.push(reserved_vec::<f64>(count)?);
-            level.push(reserved_vec::<f32>(count)?);
-        }
-        let mut row: Vec<FrameSample> = reserved_vec(width as usize)?;
-        row.resize(width as usize, FrameSample::default());
-        for line in (0..height).step_by(stride) {
-            job.report(f64::from(line) / f64::from(height.max(1)), 1)?;
-            for frame in 0..frames {
-                rows.row(frame, line, &mut row);
-                for sample in row.iter().step_by(stride) {
-                    y[frame].push(if well_exposed(sample) {
-                        mean_linear(sample)
-                    } else {
-                        f64::NAN
-                    });
-                    level[frame].push(if covering(sample) {
-                        sample.level
-                    } else {
-                        f32::NAN
-                    });
-                }
-            }
-        }
-        Ok(Self { count, y, level })
-    }
-
-    /// `f(Y_a, Y_b)` over the joint samples of frames `a` and `b`, into
-    /// `out`.
-    fn joint(&self, a: usize, b: usize, out: &mut Vec<f64>, f: impl Fn(f64, f64) -> f64) {
-        out.clear();
-        for (ya, yb) in self.y[a].iter().zip(&self.y[b]) {
-            if !ya.is_nan() && !yb.is_nan() {
-                out.push(f(*ya, *yb));
-            }
-        }
+        let refused = || "merge to hdr lattice exceeds addressable memory".to_string();
+        let count = usize::try_from(lattice_count(width, height)).map_err(|_| refused())?;
+        let all = count.checked_mul(rows.frames()).ok_or_else(refused)?;
+        Ok(Self {
+            count,
+            luma: filled(all, 0.0)?,
+            level: filled(all, 0.0)?,
+            line: filled(width as usize, FrameSample::default())?,
+        })
     }
 }
 
 /// What [`estimate_evs`] found.
+#[derive(Debug, PartialEq)]
 pub enum Estimate {
     /// One EV per frame, relative to frame 0 (`evs[0]` is 0).
     Evs(Vec<f64>),
     /// Frames `a` and `b`, neighbours in median-level order, have fewer than
-    /// [`MIN_PAIR_SAMPLES`] joint samples, so there is no estimate.
+    /// `MIN_PAIR_SAMPLES` joint samples, so there is no estimate.
     Unpaired { a: usize, b: usize },
 }
 
 /// The frames' relative exposures from their own pixels (module doc, "The
 /// lattice"). `Err` only for a cancel or a failed allocation.
 pub fn estimate_evs(rows: &dyn FrameRows, job: JobContext<'_>) -> Result<Estimate, String> {
-    let frames = rows.frames();
-    let lattice = Lattice::read(rows, job.range(0.0, 0.9))?;
-    let mut scratch: Vec<f64> = reserved_vec(lattice.count)?;
-    let mut medians = Vec::with_capacity(frames);
-    for levels in &lattice.level {
-        job.check()?;
-        scratch.clear();
-        scratch.extend(levels.iter().filter(|v| !v.is_nan()).map(|v| f64::from(*v)));
-        medians.push(median(&mut scratch).unwrap_or(0.0));
-    }
-    let mut order: Vec<usize> = (0..frames).collect();
-    order.sort_by(|a, b| medians[*a].total_cmp(&medians[*b]).then(a.cmp(b)));
-    let mut evs = vec![0.0f64; frames];
-    for pair in order.windows(2) {
-        job.check()?;
-        let (a, b) = (pair[0], pair[1]);
-        lattice.joint(a, b, &mut scratch, |ya, yb| (yb / ya).log2());
-        if scratch.len() < MIN_PAIR_SAMPLES {
-            return Ok(Estimate::Unpaired { a, b });
-        }
-        let Some(step) = median(&mut scratch) else {
-            return Ok(Estimate::Unpaired { a, b });
-        };
-        evs[b] = evs[a] + step;
-    }
-    let base = evs.first().copied().unwrap_or(0.0);
-    job.report(1.0, 1)?;
-    Ok(Estimate::Evs(evs.iter().map(|ev| ev - base).collect()))
+    let (width, height) = rows.size();
+    let mut lattice = Lattice::of(rows)?;
+    let mut scratch: Vec<f64> = filled(lattice.count, 0.0)?;
+    let (mut evs, mut pair) = (vec![0.0; rows.frames()], [0; 2]);
+    let host = Hosted::<dyn FrameRows>::new(rows);
+    let answer = blood::merge_estimate(
+        width,
+        height,
+        &mut lattice.luma,
+        &mut lattice.level,
+        &mut lattice.line,
+        &mut scratch,
+        &mut evs,
+        &mut pair,
+        host.context(),
+        blood::host(&job),
+    );
+    Ok(match host.settle(answer)? {
+        blood::DONE => Estimate::Evs(evs),
+        _ => Estimate::Unpaired {
+            a: pair[0],
+            b: pair[1],
+        },
+    })
 }
 
-/// One judged frame's ghost test: the median residual, the threshold around
-/// it and the robust noise sigma the threshold came from.
-#[derive(Clone, Copy)]
-struct Ghost {
-    median: f64,
-    tau: f64,
-    sigma: f64,
-}
-
-/// Each frame's ghost test against the reference; `None` for the reference
+/// One frame's ghost test: the median residual, the threshold around
+/// it and the robust noise sigma the threshold came from; `judged` is 0 for the reference
 /// and for a frame with too few joint samples.
-fn ghost_tests(
-    lattice: &Lattice,
-    exposure: &[f64],
-    reference: usize,
-    job: JobContext<'_>,
-) -> Result<Vec<Option<Ghost>>, String> {
-    let frames = exposure.len();
-    let mut residuals: Vec<f64> = reserved_vec(lattice.count)?;
-    let mut deviations: Vec<f64> = reserved_vec(lattice.count)?;
-    let mut tests = vec![None; frames];
-    for frame in (0..frames).filter(|frame| *frame != reference) {
-        job.check()?;
-        let shift = exposure[frame] * std::f64::consts::LN_2;
-        lattice.joint(frame, reference, &mut residuals, |y, y_reference| {
-            y.ln() - y_reference.ln() - shift
-        });
-        if residuals.len() < MIN_PAIR_SAMPLES {
-            continue;
-        }
-        let Some(middle) = median(&mut residuals) else {
-            continue;
-        };
-        deviations.clear();
-        deviations.extend(residuals.iter().map(|r| (r - middle).abs()));
-        let Some(spread) = median(&mut deviations) else {
-            continue;
-        };
-        let sigma = MAD_TO_SIGMA * spread;
-        let tau = (DEGHOST_SIGMAS * sigma).max((1.0 + DEGHOST_FLOOR).ln());
-        tests[frame] = Some(Ghost {
-            median: middle,
-            tau,
-            sigma,
-        });
-    }
-    Ok(tests)
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ghost {
+    pub median: f64,
+    pub tau: f64,
+    pub sigma: f64,
+    pub judged: u64,
+}
+
+/// How a merge ended at its pixels ([`Merged`] says what each counts).
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Counts {
+    all_clipped: u64,
+    all_dark: u64,
+    deghosted: u64,
 }
 
 /// A finished merge.
@@ -386,6 +224,37 @@ pub struct Merged {
     pub noise_sigma: Vec<Option<f64>>,
 }
 
+/// Each frame's ghost test against the reference (module doc, "Ghosts"), with the lattice it reads.
+pub(crate) fn ghost_tests(
+    rows: &dyn FrameRows,
+    exposure: &[f64],
+    reference: usize,
+    job: JobContext<'_>,
+) -> Result<Vec<Ghost>, String> {
+    let (width, height) = rows.size();
+    let mut lattice = Lattice::of(rows)?;
+    let mut residuals: Vec<f64> = filled(lattice.count, 0.0)?;
+    let mut deviations: Vec<f64> = filled(lattice.count, 0.0)?;
+    let mut tests = vec![Ghost::default(); exposure.len()];
+    let host = Hosted::<dyn FrameRows>::new(rows);
+    let answer = blood::merge_ghost_tests(
+        width,
+        height,
+        exposure,
+        reference,
+        &mut lattice.luma,
+        &mut lattice.level,
+        &mut lattice.line,
+        &mut residuals,
+        &mut deviations,
+        &mut tests,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
+    Ok(tests)
+}
+
 /// The merge of `rows` (module doc). `evs` holds one exposure value per frame
 /// in stops and `reference` is the frame whose scale the result is on. `Err`
 /// for a count that does not match, a cancel or a failed allocation.
@@ -404,102 +273,45 @@ pub fn merge(
     }
     let (width, height) = rows.size();
     let exposure: Vec<f64> = evs.iter().map(|ev| ev - evs[reference]).collect();
-    let gain: Vec<f64> = exposure.iter().map(|e| e.exp2()).collect();
     let tests = if deghost {
-        let lattice = Lattice::read(rows, job.range(0.0, 0.08))?;
-        ghost_tests(&lattice, &exposure, reference, job.range(0.08, 0.1))?
+        ghost_tests(rows, &exposure, reference, job)?
     } else {
-        vec![None; frames]
+        vec![Ghost::default(); frames]
     };
-    let noise_sigma = tests.iter().map(|test| test.map(|t| t.sigma)).collect();
-    let rows_job = job.range(0.1, 1.0);
+    let noise_sigma = tests
+        .iter()
+        .map(|test| (test.judged != 0).then_some(test.sigma))
+        .collect();
     let w = width as usize;
     let count = w
         .checked_mul(height as usize)
         .ok_or("merge to hdr canvas exceeds addressable memory")?;
-    let mut pixels: Vec<[f32; 4]> = reserved_vec(count)?;
+    let mut pixels: Vec<[f32; 4]> = filled(count, [0.0; 4])?;
     let held = frames
         .checked_mul(w)
         .ok_or("merge to hdr row buffer exceeds addressable memory")?;
-    let mut buffer: Vec<FrameSample> = reserved_vec(held)?;
-    buffer.resize(held, FrameSample::default());
-    let (mut all_clipped, mut all_dark, mut deghosted) = (0u64, 0u64, 0u64);
-    for y in 0..height {
-        rows_job.report(f64::from(y) / f64::from(height), 6)?;
-        for (frame, row) in buffer.chunks_exact_mut(w.max(1)).enumerate() {
-            rows.row(frame, y, row);
-        }
-        for x in 0..w {
-            let anchor = buffer[reference * w + x];
-            let judged = deghost && well_exposed(&anchor);
-            let mut sum = [0.0f64; 3];
-            let mut total = 0.0f64;
-            let mut alpha = 0.0f32;
-            let mut ghost = false;
-            // The shortest covering exposure, and the longest one below the
-            // clip level; the first listed frame wins a tie.
-            let mut shortest: Option<usize> = None;
-            let mut longest: Option<usize> = None;
-            for frame in 0..frames {
-                let sample = buffer[frame * w + x];
-                if !covering(&sample) {
-                    continue;
-                }
-                alpha = alpha.max(sample.alpha);
-                let own = f64::from(sample.alpha) * f64::from(weight(sample.level)) * gain[frame];
-                for (channel, value) in sum.iter_mut().zip(sample.linear) {
-                    *channel += own * (f64::from(value) / gain[frame]);
-                }
-                total += own;
-                if shortest.is_none_or(|k| exposure[frame] < exposure[k]) {
-                    shortest = Some(frame);
-                }
-                if sample.level < LEVEL_CLIP
-                    && longest.is_none_or(|k| exposure[frame] > exposure[k])
-                {
-                    longest = Some(frame);
-                }
-                if judged && frame != reference && well_exposed(&sample) {
-                    if let Some(test) = tests[frame] {
-                        let residual = mean_linear(&sample).ln()
-                            - mean_linear(&anchor).ln()
-                            - exposure[frame] * std::f64::consts::LN_2;
-                        ghost |= (residual - test.median).abs() > test.tau;
-                    }
-                }
-            }
-            let alone = |frame: usize| {
-                let sample = buffer[frame * w + x];
-                sample.linear.map(|v| (f64::from(v) / gain[frame]) as f32)
-            };
-            let rgb = match (shortest, longest) {
-                (None, _) => {
-                    pixels.push([0.0; 4]);
-                    continue;
-                }
-                _ if ghost => {
-                    deghosted += 1;
-                    anchor.linear
-                }
-                _ if total > 0.0 => sum.map(|v| (v / total) as f32),
-                (_, Some(frame)) => {
-                    all_dark += 1;
-                    alone(frame)
-                }
-                (Some(frame), None) => {
-                    all_clipped += 1;
-                    alone(frame)
-                }
-            };
-            pixels.push([rgb[0], rgb[1], rgb[2], alpha]);
-        }
-    }
-    rows_job.report(1.0, 6)?;
+    let mut buffer: Vec<FrameSample> = filled(held, FrameSample::default())?;
+    let mut counts = Counts::default();
+    let host = Hosted::<dyn FrameRows>::new(rows);
+    let answer = blood::merge_rows(
+        width,
+        height,
+        &exposure,
+        reference,
+        deghost,
+        &tests,
+        &mut buffer,
+        &mut pixels,
+        &mut counts,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(Merged {
         pixels,
-        all_clipped,
-        all_dark,
-        deghosted,
+        all_clipped: counts.all_clipped,
+        all_dark: counts.all_dark,
+        deghosted: counts.deghosted,
         noise_sigma,
     })
 }

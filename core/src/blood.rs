@@ -29,13 +29,20 @@ use crate::brush_texture::Texture;
 use crate::depth_blur;
 use crate::doc_transform::SourceMap;
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
+use crate::focus_stack::Radii;
+use crate::gradient_field::FieldStop;
+use crate::graph_cut::Node;
+use crate::hdr_local_adaptation::{LogRange, Numbers};
+use crate::hdr_toning::Statistics;
 use crate::job_control::JobContext;
 use crate::lens_db::Met;
 use crate::lens_interp::Between;
 use crate::lens_model::ProfileRecord;
 use crate::liquify;
 use crate::local_detail;
+use crate::merge_hdr::{Counts, FrameSample, Ghost};
 use crate::ops_spatial;
+use crate::panorama_seam::{Bounds, Grid as SeamGrid};
 use crate::pattern_tile::Placed;
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 use crate::raw_local_range::{ColorRecord, LuminanceRecord};
@@ -276,6 +283,164 @@ exports! {
         edit rgb: f32);
     fn replace_color_falloff = drb_replace_color_falloff(
         val distance: f32, val fuzziness: f32, out out: f32);
+
+    // `blood/equalize.blood`, `blood/float_document.blood`, `blood/hdr_toning.blood`,
+    // `blood/hdr_local_adaptation.blood` and `blood/hdr_transfer.blood`. A method crosses as its code, and a
+    // context answers a stream or a row's transfer (`blood_host`).
+    fn equalize_add = drb_equalize_add(edit bins: f64, val level: usize, val weight: f64);
+    fn equalize_quantile = drb_equalize_quantile(
+        slice bins: f64, val fraction: f64, out out: usize, out found: bool);
+    fn equalize_lut = drb_equalize_lut(slice bins: f64, edit table: u16, out found: bool);
+    fn reinhard = drb_reinhard(edit rgb: f32, val white: f32);
+    fn tone_analyse = drb_tone_analyse(
+        val method: i32, edit table: u16, out out: Statistics, val context: u64);
+    fn tone_map_run = drb_tone_map_run(
+        val method: i32, slice exposure: Exposure, slice stats: Statistics, slice table: u16,
+        edit row: [f32; 4], val context: u64);
+    fn local_epsilon_level = drb_local_epsilon_level(slice la: Numbers, val span: f32, out out: f64);
+    fn local_log_range = drb_local_log_range(out out: LogRange, val context: u64);
+    fn local_plane = drb_local_plane(
+        slice red: [f64; 2], slice red_m: f64, slice all: [f64; 2], slice all_m: f64,
+        slice range: LogRange, edit out: [f32; 2], out count: usize, out floor: f32,
+        val context: u64, val job: u64);
+    fn local_map_run = drb_local_map_run(
+        slice la: Numbers, slice red: [f64; 2], slice red_m: f64, slice all: [f64; 2],
+        slice all_m: f64, slice tone: ShadowsHighlights, slice range: LogRange, val floor: f32,
+        slice delta: f32, edit row: [f32; 4], val context: u64);
+    fn local_histogram = drb_local_histogram(edit bins: f64, out out: LogRange, val context: u64);
+    fn pq_eotf_nits = drb_pq_eotf_nits(val signal: f64, out out: f64);
+    fn pq_signal = drb_pq_signal(val nits: f64, out out: f64);
+    fn signal_to_linear = drb_signal_to_linear(val hlg: bool, edit rgb: f64, slice luma: f64);
+    fn linear_to_pq = drb_linear_to_pq(edit rgb: f64);
+
+    // `blood/merge_hdr.blood`. A context answers a frame's rows.
+    fn merge_weight = drb_merge_weight(val level: f32, out out: f32);
+    fn merge_lattice_count = drb_merge_lattice_count(val width: u32, val height: u32, out out: u64);
+    fn merge_estimate = drb_merge_estimate(
+        val width: u32, val height: u32, edit luma: f64, edit level: f32, edit line: FrameSample,
+        edit scratch: f64, edit evs: f64, edit pair: usize, val context: u64, val job: u64);
+    fn merge_ghost_tests = drb_merge_ghost_tests(
+        val width: u32, val height: u32, slice exposure: f64, val reference: usize, edit luma: f64,
+        edit level: f32, edit line: FrameSample, edit residuals: f64, edit deviations: f64,
+        edit tests: Ghost, val context: u64, val job: u64);
+    fn merge_rows = drb_merge_rows(
+        val width: u32, val height: u32, slice exposure: f64, val reference: usize,
+        val deghost: bool, slice tests: Ghost, edit buffer: FrameSample, edit pixels: [f32; 4],
+        out counts: Counts, val context: u64, val job: u64);
+
+    // `blood/focus_stack.blood`, `blood/focus_area.blood` and `blood/selection_quick.blood`.
+    fn focus_radii = drb_focus_radii(
+        val w: u32, val h: u32, out out: Radii, out delay: usize, out rings: usize);
+    fn focus_rank = drb_focus_rank(
+        val w: u32, val h: u32, val frames: usize, slice luma: f32, edit labels: u8,
+        edit best: f32, edit score: f32, edit ring: [f32; 2], edit rings: f64, val context: u64,
+        val job: u64);
+    fn focus_sharpness = drb_focus_sharpness(
+        val w: u32, val h: u32, slice luma: f32, edit score: f32, edit ring: [f32; 2],
+        edit rings: f64, val context: u64, val job: u64);
+    fn focus_vote = drb_focus_vote(
+        val w: usize, val h: usize, val frames: usize, val radius: usize, slice labels: u8,
+        edit best: f32, edit ring: f64, edit voted: u8, val context: u64, val job: u64);
+    fn focus_composite = drb_focus_composite(
+        val w: usize, val h: usize, val frames: usize, slice winners: u8, edit out: [f32; 4],
+        edit members: u8, out count: usize, val context: u64, val job: u64);
+    fn focus_pyramid_len = drb_focus_pyramid_len(val w: u32, val h: u32, out out: usize);
+    fn focus_blend = drb_focus_blend(
+        val w: u32, val h: u32, slice winners: u8, slice members: u8, edit out: [f32; 4],
+        edit pyramid: f32, edit image: f32, edit mask: f32, val context: u64, val job: u64);
+    fn focus_area_measure = drb_focus_area_measure(
+        slice rgba: u8, val w: u32, val h: u32, edit score: f32, edit ring: [f32; 2],
+        edit rings: f64, val job: u64);
+    fn focus_area_choose = drb_focus_area_choose(
+        slice rgba: u8, slice score: f32, slice given: f64, out range: f64, edit chosen: u8,
+        out found: bool, val job: u64);
+    fn focus_area_numbers = drb_focus_area_numbers(
+        slice rgba: u8, slice score: f32, slice given: f64, val low: f64, val high: f64,
+        edit out: f64);
+    fn focus_area_vote = drb_focus_area_vote(
+        slice rgba: u8, slice chosen: u8, val w: usize, val h: usize, val radius: usize,
+        edit ring: f64, edit selected: f64, edit opaque: f64, edit coverage: u8, val job: u64);
+    fn focus_area_finish = drb_focus_area_finish(
+        slice rgba: u8, val w: u32, val h: u32, val softens: bool, val radius: f32,
+        edit coverage: u8, val job: u64);
+    fn fill_holes_u8 = drb_fill_holes_u8(
+        edit out: u8, val w: usize, val h: usize, slice alpha: u8, val cap: usize, val job: u64);
+    fn fill_holes_u16 = drb_fill_holes_u16(
+        edit out: u16, val w: usize, val h: usize, slice alpha: u16, val cap: usize, val job: u64);
+
+    // `blood/stack_stat.blood`, which reads `blood/stack_moments.blood`. A mode crosses as its place.
+    fn stack_row_u8 = drb_stack_row_u8(
+        val mode: i32, slice rows: [u8; 4], edit out: [u8; 4], edit members: [u64; 4],
+        edit order: u64, out any: bool);
+    fn stack_row_u16 = drb_stack_row_u16(
+        val mode: i32, slice rows: [u16; 4], edit out: [u16; 4], edit members: [u64; 4],
+        edit order: u64, out any: bool);
+    fn stack_row_f32 = drb_stack_row_f32(
+        val mode: i32, slice rows: [f32; 4], edit out: [f32; 4], edit members: [f64; 4],
+        edit order: f64, out any: bool);
+    fn stack_union_extent = drb_stack_union_extent(
+        slice rects: [i64; 4], edit out: i64, out found: bool);
+    fn stack_real_statistic = drb_stack_real_statistic(
+        val mode: i32, edit members: [f64; 4], edit order: f64, edit out: f64);
+
+    // `blood/graph_cut.blood`, `blood/panorama_gain.blood` and `blood/panorama_seam.blood`. A frame's
+    // context answers its rows.
+    fn graph_cut = drb_graph_cut(
+        val w: usize, val h: usize, slice unary: [u32; 2], slice right: u32, slice down: u32,
+        edit nodes: Node, edit sides: u8, val job: u64);
+    fn panorama_gains = drb_panorama_gains(
+        val w: u32, val h: u32, val frames: usize, edit out: [f64; 3], val context: u64,
+        val job: u64);
+    fn panorama_gained = drb_panorama_gained(slice gain: f32, edit row: [f32; 4]);
+    fn seam_analysis_step = drb_seam_analysis_step(val w: u32, val h: u32, out out: u32);
+    fn seam_grid = drb_seam_grid(val w: u32, val h: u32, out out: SeamGrid);
+    fn seam_frame_blocks = drb_seam_frame_blocks(
+        slice grid: SeamGrid, val frame: usize, edit covered: u8, edit colour: [f32; 3],
+        val context: u64, val job: u64);
+    fn seam_overlap = drb_seam_overlap(
+        slice grid: SeamGrid, slice label: u8, slice covered: u8, out out: Bounds, val job: u64);
+    fn seam_costs = drb_seam_costs(
+        slice grid: SeamGrid, slice b: Bounds, slice label: u8, slice composite: [f32; 3],
+        slice covered: u8, slice colour: [f32; 3], slice luma: f32, val preference: i32,
+        edit energy: f32, edit outside: u8, edit d_p: f32, edit d_k: f32, edit sides: u8,
+        edit unary: [u32; 2], edit right: u32, edit down: u32, val job: u64);
+    fn seam_join = drb_seam_join(
+        slice grid: SeamGrid, slice b: Bounds, slice sides: u8, val frame: u8, slice covered: u8,
+        slice colour: [f32; 3], edit label: u8, edit composite: [f32; 3]);
+    fn seam_full_resolution = drb_seam_full_resolution(
+        slice grid: SeamGrid, val frames: usize, slice label: u8, edit out: u8, val context: u64,
+        val job: u64);
+
+    // `blood/gradient_field.blood`. A `drag` is its two ends, a style its place.
+    fn gradient_midpoint_fraction = drb_gradient_midpoint_fraction(val f: f32, val m: f32, out out: f32);
+    fn gradient_round_midpoint = drb_gradient_round_midpoint(val m: f32, out out: f32);
+    fn gradient_parameter = drb_gradient_parameter(
+        slice point: f64, slice drag: [f64; 2], val style: i32, out out: f64);
+    fn gradient_segment = drb_gradient_segment(
+        slice positions: f32, val t: f32, edit pair: usize, out f: f32, out found: bool);
+    fn gradient_smooth_color = drb_gradient_smooth_color(
+        slice stops: FieldStop, val t: f32, val k: f32, val bound: i32, edit out: f32);
+    fn gradient_stop_color = drb_gradient_stop_color(
+        slice stops: FieldStop, val t: f32, val classic: bool, val k: f32, edit out: f32);
+    fn gradient_scalar_over = drb_gradient_scalar_over(
+        val original: u16, slice stops: FieldStop, val t: f32, val opacity: f64, val classic: bool,
+        val k: f32, out out: u16);
+
+    // `blood/style_stroke_distance.blood`, with the coverage byte of `blood/doc_select.blood` and the product
+    // of `blood/style_plane_ops.blood`.
+    fn chamfer_distance = drb_chamfer_distance(
+        slice coverage: u8, val w: usize, val h: usize, edit d: f32, val job: u64);
+    fn contour_distance = drb_contour_distance(
+        slice coverage: u8, val w: usize, val h: usize, val to_inside: bool, edit d: f32,
+        val job: u64);
+    fn corner_band = drb_corner_band(
+        slice coverage: u8, val w: usize, val h: usize, val size: f32, val outside: bool,
+        edit out: u8, val job: u64);
+    fn band_under_layer = drb_band_under_layer(val sa: f32, val layer_alpha: f32, out out: f32);
+    fn inner_half_alpha = drb_inner_half_alpha(
+        val shape_alpha: f32, val outer_alpha: f32, val landed: f32, out out: f32);
+    fn coverage_byte = drb_coverage_byte(val x: f32, out out: u8);
+    fn multiply_planes = drb_multiply_planes(edit a: u8, slice b: u8);
 
     // `blood/poisson.blood`.
     fn poisson_solve = drb_poisson_solve(
@@ -1046,6 +1211,10 @@ pub mod probe_detail;
 #[path = "blood_probe_ops.rs"]
 pub mod probe_ops;
 
+#[doc(hidden)]
+#[path = "blood_probe_stacks.rs"]
+pub mod probe_stacks;
+
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
 #[doc(hidden)]
@@ -1496,6 +1665,7 @@ pub mod probe {
     pub use super::probe_detail as detail;
     pub use super::probe_ops as ops;
     pub use super::probe_sampling as sampling;
+    pub use super::probe_stacks as stacks;
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.
     pub fn membrane(

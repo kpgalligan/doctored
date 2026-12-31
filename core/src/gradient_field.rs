@@ -6,8 +6,8 @@
 //! Stops gradients add three shapes over the same drag
 //! (`styled_parameter`), a 2..32-stop ramp with a colour and an alpha per stop
 //! (`stop_color`), and the ONE bracket search of a stops list (`segment`),
-//! which the layer-style gradient also takes its bracket from. This module
-//! imports nothing from the crate.
+//! which the layer-style gradient also takes its bracket from. The arithmetic is
+//! Blood's (`blood/gradient_field.blood`); this module imports nothing else from the crate.
 //!
 //! # The Classic ramp
 //!
@@ -101,6 +101,8 @@
 //! Gradient tool ([`stop_color`]), the Gradient Overlay, the Stroke's
 //! gradient and the gradient glows keep the spline as it is.
 
+use crate::blood;
+
 /// The smallest midpoint a stop may carry: 5 %.
 pub(crate) const MIDPOINT_MIN: f32 = 0.05;
 
@@ -115,14 +117,9 @@ pub(crate) const MIDPOINT_MAX: f32 = 0.95;
 /// The host's route to it is `ffi_gradient::dr_gradient_midpoint_fraction`
 /// (the gradient editor's strip), so no host copy of the formula exists.
 pub(crate) fn midpoint_fraction(f: f32, m: f32) -> f32 {
-    if m == 0.5 {
-        return f;
-    }
-    if f <= m {
-        f / (2.0 * m)
-    } else {
-        0.5 + (f - m) / (2.0 * (1.0 - m))
-    }
+    let mut out = 0.0;
+    blood::gradient_midpoint_fraction(f, m, &mut out);
+    out
 }
 
 pub(crate) fn validate(from: [f64; 2], to: [f64; 2]) -> Result<(), String> {
@@ -136,17 +133,16 @@ pub(crate) fn validate(from: [f64; 2], to: [f64; 2]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The two-colour gradient's place in [0, 1] at `point`: the projection on the drag over its
+/// length, or, `radial`, the distance from its start over it.
 pub(crate) fn parameter(point: [f64; 2], from: [f64; 2], to: [f64; 2], radial: bool) -> f64 {
-    let delta = [to[0] - from[0], to[1] - from[1]];
-    let length = delta[0].hypot(delta[1]);
-    if radial {
-        (point[0] - from[0]).hypot(point[1] - from[1]) / length
+    let style = if radial {
+        FieldStyle::Radial
     } else {
-        // Normalize first to retain stable finite behavior for tiny segments.
-        ((point[0] - from[0]) * (delta[0] / length) + (point[1] - from[1]) * (delta[1] / length))
-            / length
-    }
-    .clamp(0., 1.)
+        FieldStyle::Linear
+    };
+    styled_parameter(point, from, to, style)
 }
 
 /// The five shapes a stops gradient takes over the drag `from → to`.
@@ -194,6 +190,7 @@ impl FieldStyle {
 /// toward the next stop (module doc, "Midpoints"; 0.5 when absent).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[repr(C)]
 pub struct FieldStop {
     pub position: f32,
     pub color: [f32; 4],
@@ -201,6 +198,16 @@ pub struct FieldStop {
     pub midpoint: f32,
     #[serde(default = "half")]
     pub opacity_midpoint: f32,
+}
+
+impl FieldStop {
+    /// A place for a stop.
+    const NONE: Self = Self {
+        position: 0.0,
+        color: [0.0; 4],
+        midpoint: 0.5,
+        opacity_midpoint: 0.5,
+    };
 }
 
 /// A midpoint's default (serde); `cmyk_paint::CmykStop` uses it too.
@@ -232,15 +239,16 @@ pub(crate) fn midpoint_valid(m: f32) -> bool {
 /// A parsed midpoint rounded to 0.01: Photoshop's whole percent, the `Mdpn`
 /// it writes, so a map renders the same before and after a file round trip.
 pub(crate) fn round_midpoint(m: f32) -> f32 {
-    ((f64::from(m) * 100.0).round() / 100.0) as f32
+    let mut out = 0.0;
+    blood::gradient_round_midpoint(m, &mut out);
+    out
 }
 
 /// The rules every stops list obeys before [`stop_color`] reads it: at least
 /// one stop, every position finite in [0, 1] and not below the one before
 /// it, every colour component finite and alpha in [0, 1], both midpoints
 /// finite in [`MIDPOINT_MIN`]..=[`MIDPOINT_MAX`]. The stop COUNT
-/// limit is the caller's (`style_json::GRADIENT_STOPS`): this module imports
-/// nothing from the crate.
+/// limit is the caller's (`style_json::GRADIENT_STOPS`).
 pub(crate) fn validate_stops(stops: &[FieldStop]) -> Result<(), String> {
     if stops.is_empty() {
         return Err("gradient stops must not be empty".into());
@@ -283,30 +291,9 @@ pub(crate) fn styled_parameter(
     to: [f64; 2],
     style: FieldStyle,
 ) -> f64 {
-    match style {
-        FieldStyle::Linear => return parameter(point, from, to, false),
-        FieldStyle::Radial => return parameter(point, from, to, true),
-        FieldStyle::Angle | FieldStyle::Reflected | FieldStyle::Diamond => {}
-    }
-    let delta = [to[0] - from[0], to[1] - from[1]];
-    let length = delta[0].hypot(delta[1]);
-    let unit = [delta[0] / length, delta[1] / length];
-    let offset = [point[0] - from[0], point[1] - from[1]];
-    let u = (offset[0] * unit[0] + offset[1] * unit[1]) / length;
-    let v = (offset[1] * unit[0] - offset[0] * unit[1]) / length;
-    let t = match style {
-        FieldStyle::Angle => {
-            let turn = v.atan2(u) / std::f64::consts::TAU;
-            turn - turn.floor()
-        }
-        FieldStyle::Reflected => u.abs(),
-        _ => u.abs() + v.abs(),
-    };
-    if t.is_finite() {
-        t.clamp(0., 1.)
-    } else {
-        0.
-    }
+    let mut out = 0.0;
+    blood::gradient_parameter(&point, &[from, to], style as i32, &mut out);
+    out
 }
 
 /// The ONE bracket search of a sorted stops list, shared by the layer-style
@@ -321,25 +308,54 @@ pub(crate) fn segment(
     t: f32,
     position_of: impl Fn(usize) -> f32,
 ) -> Option<(usize, usize, f32)> {
-    if count == 0 {
-        return None;
+    let (mut pair, mut f, mut found) = ([0; 2], 0.0, false);
+    gathered(count, 0.0, position_of, |positions| {
+        blood::gradient_segment(positions, t, &mut pair, &mut f, &mut found);
+    });
+    found.then_some((pair[0], pair[1], f))
+}
+
+/// The most stops [`gathered`] keeps on the stack: more than most gradients have.
+const FEW_STOPS: usize = 8;
+
+/// Hands `work` the `count` values `value` gives, in a row; allocates only for more than
+/// [`FEW_STOPS`].
+fn gathered<T: Copy>(count: usize, zero: T, value: impl Fn(usize) -> T, work: impl FnOnce(&[T])) {
+    if count > FEW_STOPS {
+        return work(&(0..count).map(value).collect::<Vec<T>>());
     }
-    let (first, last) = (0, count - 1);
-    if t.is_nan() || t <= position_of(first) {
-        return Some((first, first, 0.0));
+    let mut few = [zero; FEW_STOPS];
+    for (i, slot) in few[..count].iter_mut().enumerate() {
+        *slot = value(i);
     }
-    if t >= position_of(last) {
-        return Some((last, last, 0.0));
-    }
-    for i in 0..last {
-        let (a, b) = (position_of(i), position_of(i + 1));
-        if t >= a && t < b {
-            let span = b - a;
-            let f = if span > 0.0 { (t - a) / span } else { 1.0 };
-            return Some((i, i + 1, f));
+    work(&few[..count]);
+}
+
+/// [`smooth_color`]'s crossing for `N` channels, at most four; `bound` is its code, −1 for the
+/// Classic ramp alone.
+fn ramp<const N: usize>(
+    count: usize,
+    (t, k, bound): (f32, f32, i32),
+    position_of: impl Fn(usize) -> f32,
+    midpoint_of: impl Fn(usize) -> f32,
+    color_of: impl Fn(usize) -> [f32; N],
+) -> [f32; N] {
+    const { assert!(N <= 4) };
+    let stop = |i| {
+        let mut color = [0.0; 4];
+        color[..N].copy_from_slice(&color_of(i));
+        FieldStop {
+            position: position_of(i),
+            color,
+            midpoint: midpoint_of(i),
+            opacity_midpoint: 0.5,
         }
-    }
-    Some((last, last, 0.0))
+    };
+    let mut out = [0.0; 4];
+    gathered(count, FieldStop::NONE, stop, |stops| {
+        blood::gradient_smooth_color(stops, t, k, bound, &mut out);
+    });
+    std::array::from_fn(|c| out[c])
 }
 
 /// The Classic ramp's colour (module doc) of a sorted stops list at `t`: the
@@ -351,7 +367,6 @@ pub(crate) fn segment(
 /// `midpoint_of(i)` and `color_of(i)` are asked only for `i < count`. Not clamped: a
 /// non-monotone run of stops may overshoot its stops a little, as the
 /// spline does, and every byte and 16-bit consumer clamps when it stores.
-/// Allocates nothing.
 pub(crate) fn classic_color<const N: usize>(
     count: usize,
     t: f32,
@@ -359,26 +374,7 @@ pub(crate) fn classic_color<const N: usize>(
     midpoint_of: impl Fn(usize) -> f32,
     color_of: impl Fn(usize) -> [f32; N],
 ) -> [f32; N] {
-    let Some((i, j, f)) = segment(count, t, position_of) else {
-        return [0.0; N];
-    };
-    let a = color_of(i);
-    if i == j {
-        return a;
-    }
-    let f = midpoint_fraction(f, midpoint_of(i));
-    let b = color_of(j);
-    let before = if i > 0 { color_of(i - 1) } else { a };
-    let after = if j + 1 < count { color_of(j + 1) } else { b };
-    let (f2, f3) = (f * f, f * f * f);
-    let h00 = 2.0 * f3 - 3.0 * f2 + 1.0;
-    let h10 = f3 - 2.0 * f2 + f;
-    let h01 = -2.0 * f3 + 3.0 * f2;
-    let h11 = f3 - f2;
-    std::array::from_fn(|c| {
-        let (m_i, m_j) = ((b[c] - before[c]) / 2.0, (after[c] - a[c]) / 2.0);
-        h00 * a[c] + h10 * m_i + h01 * b[c] + h11 * m_j
-    })
+    ramp(count, (t, 1.0, -1), position_of, midpoint_of, color_of)
 }
 
 /// Where the Classic term of [`smooth_color`] may run (module doc, "The
@@ -403,7 +399,7 @@ pub(crate) enum ClassicBound {
 /// Under [`ClassicBound::Bracket`] each channel of `C` is first held to the
 /// range of the two bracketing stops, at every `k` (module doc, "The
 /// bracket bound"); [`ClassicBound::Unbounded`] is the arithmetic
-/// above statement for statement. Allocates nothing.
+/// above statement for statement.
 pub(crate) fn smooth_color<const N: usize>(
     count: usize,
     t: f32,
@@ -413,32 +409,13 @@ pub(crate) fn smooth_color<const N: usize>(
     midpoint_of: impl Fn(usize) -> f32,
     color_of: impl Fn(usize) -> [f32; N],
 ) -> [f32; N] {
-    if k >= 1.0 && bound == ClassicBound::Unbounded {
-        return classic_color(count, t, position_of, midpoint_of, color_of);
-    }
-    let Some((i, j, f)) = segment(count, t, &position_of) else {
-        return [0.0; N];
-    };
-    let f = if i == j {
-        f
-    } else {
-        midpoint_fraction(f, midpoint_of(i))
-    };
-    let (a, b) = (color_of(i), color_of(j));
-    let mut classic = classic_color(count, t, position_of, midpoint_of, color_of);
-    if bound == ClassicBound::Bracket {
-        // `max`/`min`, not `clamp`: never a panic, whatever the numbers.
-        for (c, v) in classic.iter_mut().enumerate() {
-            *v = v.max(a[c].min(b[c])).min(a[c].max(b[c]));
-        }
-        if k >= 1.0 {
-            return classic;
-        }
-    }
-    std::array::from_fn(|c| {
-        let linear = a[c] + (b[c] - a[c]) * f;
-        (1.0 - k) * linear + k * classic[c]
-    })
+    ramp(
+        count,
+        (t, k, bound as i32),
+        position_of,
+        midpoint_of,
+        color_of,
+    )
 }
 
 /// The Classic ramp of two colours at 0 and 1 ([`classic_color`]; on two
@@ -458,35 +435,8 @@ pub(crate) fn classic_two<const N: usize>(a: [f32; N], b: [f32; N], t: f32) -> [
 /// module doc). The end stop's colour at or past an end. Transparent zero for
 /// an empty list. Allocates nothing.
 pub(crate) fn stop_color(stops: &[FieldStop], t: f32, style: FieldStyle, k: f32) -> [f32; 4] {
-    let Some((i, j, f)) = segment(stops.len(), t, |i| stops[i].position) else {
-        return [0.0; 4];
-    };
-    let a = stops[i].color;
-    if i == j {
-        return a;
-    }
-    let b = stops[j].color;
-    let fc = midpoint_fraction(f, stops[i].midpoint);
-    let fa = midpoint_fraction(f, stops[i].opacity_midpoint);
-    let mut out: [f32; 4] = std::array::from_fn(|c| {
-        let g = if c == 3 { fa } else { fc };
-        a[c] + (b[c] - a[c]) * g
-    });
-    if style.classic() {
-        let rgb = smooth_color(
-            stops.len(),
-            t,
-            k,
-            ClassicBound::Unbounded,
-            |s| stops[s].position,
-            |s| stops[s].midpoint,
-            |s| {
-                let c = stops[s].color;
-                [c[0], c[1], c[2]]
-            },
-        );
-        out[..3].copy_from_slice(&rgb);
-    }
+    let mut out = [0.0; 4];
+    blood::gradient_stop_color(stops, t, style.classic(), k, &mut out);
     out
 }
 
@@ -502,9 +452,7 @@ pub(crate) fn scalar_over(
     style: FieldStyle,
     k: f32,
 ) -> u16 {
-    let color = stop_color(stops, t, style, k);
-    let a = opacity * f64::from(color[3]);
-    (f64::from(original) * (1. - a) + f64::from(color[0]) * 65535. * a)
-        .clamp(0., 65535.)
-        .round() as u16
+    let mut out = 0;
+    blood::gradient_scalar_over(original, stops, t, opacity, style.classic(), k, &mut out);
+    out
 }

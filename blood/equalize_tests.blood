@@ -1,0 +1,31 @@
+namespace doctored.equalize
+
+/// A histogram of eight levels, with a weight at two of them and in part at a third.
+fn three() -> Vec<f64> {
+    let bins: Vec<f64> = Vec.filled(8, 0.0)
+    add(mut bins, 1, 1.0)
+    add(mut bins, 4, 2.0)
+    add(mut bins, 4, std.f64.NAN)
+    add(mut bins, 4, -1.0)
+    add(mut bins, 90, 1.0)
+    bins
+}
+
+test "a level past the top counts at the top, and only a positive weight counts" {
+    assert three() == [0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0]
+}
+
+test "a quantile is an occupied level" {
+    let bins = three()
+    assert quantile(bins, 0.0) == .Some(1)
+    assert quantile(bins, 0.5) == .Some(4)
+    assert quantile(bins, 1.0) == .Some(7)
+    assert quantile([0.0, 0.0], 0.5) == .None
+}
+
+test "the darkest occupied level maps to 0 and the brightest to the top" {
+    let table: Vec<u16> = Vec.filled(8, 9)
+    assert lut(three(), mut table)
+    assert table == [0, 0, 0, 0, 5, 5, 5, 7]
+    assert !lut([0.0, 3.0, 0.0], mut table)
+}

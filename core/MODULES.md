@@ -197,7 +197,7 @@ Detail belongs in the source file's own header comment.
 - `edge_trace_cost.rs` — kernel of the tracer's step cost (edge sample, attraction, direction, sub-pixel terms) and vertex placement (the phase-6 ADR's cost rule).
 - `edge_map.rs` — `DrEdgeMap`, the tracer's per-capture memo of edge samples in 16×16 tiles (`dr_edge_map_create`/`_free`); never changes a trace.
 - `selection_tools.rs` / `selection_refine.rs` / `ffi_selection_tools.rs` — profile-aware Color Range, Quick Selection's adapter, selection affine transforms, box reduce, Select and Mask's refinement.
-- `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill.
+- `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill (`blood/selection_quick.blood`).
 - `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
 - `selection_region.rs` / `selection_similar.rs` — `flood` behind the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar; the key form (`halved_keys`, Lab's too) and per-key trim (`TRIM_DIVISOR`).
 - `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage.
@@ -206,7 +206,7 @@ Detail belongs in the source file's own header comment.
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
 - `blood.rs` / `blood_host.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the job and the readers a kernel calls back, the test probes.
 - `brush_overlay.rs` — native brush u16 coverage, RGB8 ink and a u8 selection to the byte path's premultiplied RGBA8 overlay (the 8-bit Pencil); the rule is `blood/brush_overlay.blood`.
-- `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes; loops in `blood/`), native paint, gradient field.
+- `brush_coverage.rs` / `ffi_brush.rs` / `precision_paint_tools.rs` / `gradient_field.rs` — version-1 native brush dabs (50,000 cap; per-dab shapes), native paint, gradient field; loops in `blood/`.
 - `brush_colour.rs` / `ffi_brush_colour.rs` — kernel: colour dynamics, each dab's seeded ink (mix, HSL or Lab-L jitter) accumulated per pixel beside coverage; its handle and u16/overlay.
 - `brush_dual.rs` / `ffi_brush_dual.rs` — kernel: dual brush, a second tip walking the path whose coverage multiplies the first's before one rounding; its handle, walk and u16/overlay.
 - `brush_dynamics.rs` / `ffi_brush_dynamics.rs` — brush dynamics: one stamp resolved into its dabs (pressure/tilt curves, jitter, scatter, tip angle/roundness), seeded positionally.
@@ -336,7 +336,7 @@ Detail belongs in the source file's own header comment.
 - `feature_register.rs` / `ffi_feature_register.rs` — KERNEL: feature registration's sizes, memory plan and FFI; corners, RANSAC and lens test are `blood/feature_*.blood`.
 - `selected_adjustment.rs` / `selected_filter.rs` / `selected_auto_levels.rs` / `ffi_selected_adjustment.rs` — captured native destructive tone and spatial requests.
 - `ffi_selected_auto.rs` — `dr_image_selected_auto_levels`: Levels JSON from a byte image's coverage-weighted Auto (`ops_auto::selected_auto_levels`); empty coverage is whole-image Auto.
-- `equalize.rs` — KERNEL: Equalize's weighted summed histogram, its table (EQ-SUM-MIN) and the request's scope.
+- `equalize.rs` — KERNEL: Equalize's weighted summed histogram, its table (EQ-SUM-MIN) and the request's scope; the first two in `blood/`.
 - `equalize_apply.rs` / `ffi_equalize.rs` — Equalize on a byte image (`dr_image_equalize`) and on RGB16, float and CMYK layers (the selected edit).
 - `selected_pixels.rs` / `precision_selected_pixels.rs` / `ffi_selected_pixels.rs` — MOVE SELECTED PIXELS at 8, 16 and 32-bit float: one `SelectedPixelsEdit`.
 - `selected_pixels_walk.rs` — the Move Selected Pixels walk at 8, 16 and 32-bit float: `move_extent`, `moved_pixel`, `move_samples`, `land_samples`.
@@ -413,7 +413,7 @@ Detail belongs in the source file's own header comment.
 - `style_matte.rs` — KERNEL: the effects' box-pair law (`law_split`, `law_matte_with_job`, `LawBand`) for shadows, glows and satin, and `Matte` (satin at Size 0; Spread 100 %).
 - `style_fx_satin.rs` — Satin: the law's matte at spread 0, the two shifted copies each contour-mapped, `|C(a) − C(b)|`, invert, × coverage.
 - `style_fx_pattern_overlay.rs` — KERNEL: the Pattern Overlay renderer (one Interior contribution; coverage × tile alpha; layer coordinates only).
-- `style_stroke_distance.rs` — KERNEL: 5×5 chamfer, `outside_corner_band`, `band_under_layer`, `inside_corner_band` (Center, AA Inside), `inner_half_alpha`, Shape Burst's `contour_distance`.
+- `style_stroke_distance.rs` — KERNEL: 5×5 chamfer, `outside_corner_band`, `band_under_layer`, `inside_corner_band` (Center, AA Inside), `inner_half_alpha`, `contour_distance`; in `blood/`.
 - `style_aa_band.rs` — KERNEL: the Inner Glow law's band measured from the anti-aliased contour: `b_full`, `b_part` (partial pixels), their max.
 - `opacity_byte.rs` — KERNEL leaf: the byte Opacity and Fill below 32 bits (measured), `code` / `quantized` / `composite` / `joint` (both bytes' product); composites and PSD bytes read it.
 - `style_stroke_fill.rs` — KERNEL: the Stroke's Shape Burst field (`burst_t`, `burst_field`) and its gradient box grown by the band's reach.
@@ -567,12 +567,12 @@ Detail belongs in the source file's own header comment.
 - `exr_float.rs` — the OpenEXR SEAM: inspect, decode and encode over the `exr` crate, pure and with no policy; `float_io.rs` owns alpha, primaries and the finite rule.
 - `radiance_hdr.rs` — the Radiance RGBE SEAM: inspect, decode and encode over `image::codecs::hdr`, with the `PRIMARIES=` line; no policy of its own.
 - `float_primaries.rs` — xy chromaticities: Rec.709, Display P3 and BT.2020 constants, the 0.002 match, `conversion` between primaries and `luminance_row`.
-- `hdr_transfer.rs` — kernel: BT.2100 PQ and HLG signal↔linear and the one reference-white rule (1.0 = 203 cd/m², an SDR base's white for a gain map).
+- `hdr_transfer.rs` — kernel: BT.2100 PQ and HLG signal↔linear and the one reference-white rule (1.0 = 203 cd/m², an SDR base's white for a gain map); in `blood/`.
 - `float_host_intake.rs` — a host-decoded HDR still (f32 linear, or PQ/HLG codes) into a float document through `float_io::document_of`.
 - `float_view.rs` — `FloatView`, `display_rgba8_view` (view exposure, candidate tone map) and `display_extended` (the EDR view's binary16 buffer, its plan).
-- `merge_hdr.rs` / `doc_merge_hdr.rs` / `ffi_merge_hdr.rs` — Merge to HDR: the weighted linear merge, EV estimate and ghost test; layer adapters into a new float document; six exports.
-- `hdr_toning.rs` — kernel: HDR Toning's request (`HdrRequest`), its three global maps, plane statistics, post-render plan by request.
-- `hdr_local_adaptation.rs` — kernel: Local Adaptation's request, log range, guided base/detail split, per-pixel map, Toning Curve histogram, plan.
+- `merge_hdr.rs` / `doc_merge_hdr.rs` / `ffi_merge_hdr.rs` — Merge to HDR: the weighted linear merge, EV estimate and ghost test; layer adapters into a new float document; math in `blood/`.
+- `hdr_toning.rs` — kernel: HDR Toning's request (`HdrRequest`), its plan; the three global maps and plane statistics are `blood/hdr_toning.blood`.
+- `hdr_local_adaptation.rs` — kernel: Local Adaptation's request, stages and plan; log range, map and Toning Curve histogram in `blood/`.
 - `doc_hdr_toning.rs` / `ffi_hdr_toning.rs` — HDR Toning adapters: render, decode, tone into a flattened 16-bit document; the 8/16-bit plans; the histogram; four exports.
 - `hdr_toning_preset_file.rs` / `ffi_hdr_toning_preset.rs` — `.hdt` HDR Toning preset files (`dr_hdr_toning_preset_file_decode`) to Local Adaptation arguments, with a report.
 - `doc_export_float.rs` — the 32-bit float deliverable: TIFF, OpenEXR, Radiance, its preview; the HDR HEIC/AVIF's gain-map or PQ intermediate.
@@ -662,15 +662,14 @@ Detail belongs in the source file's own header comment.
 - `model_mask.rs` — KERNEL: a model's channel-major output plane to canvas u16 coverage (`sample_exact` bilinear, logit or probability, × clip).
 - `ffi_model_mask.rs` — `dr_model_mask_coverage`: model plane + frame JSON to canvas u16 coverage and a covered count, admitted like landmarks.
 - `ffi_lens_profile.rs` — v1-lensfun's `dr_lens_exif_identity` (EXIF to lens identity JSON) and `dr_lens_match` (the database's match and profile).
-- `stack_stat.rs` / `doc_stack_mode.rs` / `precision_stack_mode.rs` / `ffi_stack.rs` — Stack Modes (12): request, extent, plan KERNEL; byte and typed adapters, byte exports.
-- `stack_moments.rs` — KERNEL of the per-pixel statistic: the twelve modes' rule (bounded skewness/kurtosis, 256-bin entropy, majority), integer and f64.
+- `stack_stat.rs` / `doc_stack_mode.rs` / `precision_stack_mode.rs` / `ffi_stack.rs` — Stack Modes (12): request, extent, plan KERNEL, statistic in `blood/`; the adapters, byte exports.
 - `cmyk_stack_mode.rs` — Stack Modes in a CMYK document: per ink over `cmyk_passes`' L domain, two passes through `stack_row`, joined on paper.
-- `focus_stack.rs` — kernel of Auto-Blend's Stack Images: two-band sharpness score, one majority vote, Laplacian-pyramid blend, their plans.
-- `focus_area.rs` / `ffi_focus_area.rs` — Select ▸ Focus Area's kernel over `focus_stack::sharpness` (floor, Otsu Auto, vote, hole fill, soft edge) and `dr_selection_focus_area`.
+- `focus_stack.rs` — kernel of Auto-Blend's Stack Images: two-band sharpness score, one majority vote, Laplacian-pyramid blend (`blood/focus_stack.blood`), their plans.
+- `focus_area.rs` / `ffi_focus_area.rs` — Select ▸ Focus Area's kernel over Stack Images' score (floor, Otsu Auto, vote, hole fill, soft edge; `blood/`) and `dr_selection_focus_area`.
 - `doc_auto_blend.rs` / `precision_auto_blend.rs` — Auto-Blend Layers at 8 bits and 16/float: request, method, report, masks, Stack Images' merged layer, Panorama's branch.
-- `graph_cut.rs` — KERNEL (`#[doc(hidden)] pub`): one binary min s-t cut on a 4-connected grid (Boykov–Kolmogorov), `cut_bytes`.
-- `panorama_seam.rs` — kernel of Auto-Blend's Panorama: analysis grid, bottom-up min-cut seams through each overlap (Lower preference), full-res labels, plan.
-- `panorama_gain.rs` — kernel of Panorama's Seamless Tones: per-frame RGB gains from overlap means (Brown–Lowe, σ_g 1), `gained`, plan.
+- `graph_cut.rs` — KERNEL (`#[doc(hidden)] pub`): one binary min s-t cut on a 4-connected grid (Boykov–Kolmogorov, `blood/graph_cut.blood`), `cut_bytes`.
+- `panorama_seam.rs` — kernel of Auto-Blend's Panorama: analysis grid, bottom-up min-cut seams through each overlap (Lower preference), full-res labels; stages in `blood/`, plan.
+- `panorama_gain.rs` — kernel of Panorama's Seamless Tones: per-frame RGB gains from overlap means (Brown–Lowe, σ_g 1), `gained`, plan; math in `blood/`.
 - `doc_panorama_blend.rs` / `precision_panorama_blend.rs` — Panorama write-back: each frame's blend where its mask reveals, gained RGB elsewhere.
 - `ffi_auto_blend.rs` — the exports: `dr_doc_auto_blend_plan` / `dr_doc_auto_blend` and their `dr_precision_doc_*` twins.
 - `sky_harmonize.rs` — KERNEL of Sky Replacement: params, Shift/Fade/edge radii, sky adjust + placement, harmony statistics, per-pixel composite, plan.

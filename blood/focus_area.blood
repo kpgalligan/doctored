@@ -1,0 +1,325 @@
+// Select ▸ Focus Area's pixel math, ported from `core/src/focus_area.rs`, whose module doc has the measure, the
+// threshold, the regions and the edge. The request and the order of the stages are there; each stage here
+// is lent its planes. `rgba` is straight RGBA8.
+namespace doctored.focus_area
+
+/// The detail energy below which a pixel has no detail: a luma deviation of
+/// one 8-bit code RMS, `(1/255)²`. Quantization alone leaves a smooth
+/// gradient well under it.
+const FLOOR: f64 = 1.0 / (255.0 * 255.0)
+/// Auto's histogram bins over `ln(FLOOR) … ln(max)`.
+const BINS: u64 = 256
+/// Otsu's classes closer than this in mean `ln(score)` are one class:
+/// `ln 4`, a fourfold energy ratio, twice the RMS detail. A defocused region
+/// keeps far less than half its detail; a split closer than that is noise in
+/// a picture with one focus.
+const ONE_CLASS: f64 = doctored.merge_hdr.LN_2 * 2.0
+
+/// The picture's sharpness score; `ring` and `rings` are `focus_stack.sharpness`'s.
+fn measure(
+    rgba: [u8],
+    w: u32,
+    h: u32,
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let of = doctored.focus_stack.radii(w, h)
+    let luma: [f32; 3] = [doctored.blend.LUMA_R, doctored.blend.LUMA_G, doctored.blend.LUMA_B]
+    let width = w.to_u64()
+    doctored.focus_stack.sharpness(
+        width,
+        h.to_u64(),
+        of,
+        luma,
+        mut score,
+        mut ring,
+        mut rings,
+        job,
+        { y, mut row => {
+            let at = y * width * 4
+            for x in 0..width {
+                for c in 0..4 { row[x][c] = rgba[at + x * 4 + c].to_f32() / 255.0 }
+            }
+        } },
+    )?
+}
+
+/// `ln(score)` of pixel `i`, where it is opaque and holds detail.
+fn level_at(rgba: [u8], score: [f32], i: u64) -> Option<f64> needs { doctored.libm.Libm } {
+    let s = score[i].to_f64()
+    if rgba[i * 4 + 3] > 0 && s >= FLOOR { .Some(doctored.libm.Libm.log(s)) } else { .None }
+}
+
+/// Where the picture is cut: the range it stands for, and the least `ln(score)` in focus.
+@derive(Copy)
+struct Threshold {
+    range: f64
+    cut: f64
+}
+
+/// The threshold at the range `given`, which Auto (none) chooses here. `None` where nothing in the picture has
+/// detail.
+fn threshold(rgba: [u8], score: [f32], given: Option<f64>) -> Option<Threshold>
+    needs { doctored.libm.Libm }
+{
+    let low = doctored.libm.Libm.log(FLOOR)
+    let high = -std.f64.INFINITY
+    for i in 0..score.len() {
+        if level_at(rgba, score, i) is .Some(l) { high = doctored.float.max64(high, l) }
+    }
+    if high == -std.f64.INFINITY { return .None }
+    let range = if given is .Some(range) {
+        range
+    } else if high > low {
+        otsu_range(otsu_split(rgba, score, low, high), low, high)
+    } else {
+        0.0
+    }
+    .Some(Threshold { range, cut: low + (high - low) * (range / 100.0) })
+}
+
+/// The pixels above the cut in `chosen`, 1 or 0; the range
+/// used is the answer. `None` where nothing in the picture has detail.
+fn choose(
+    rgba: [u8],
+    score: [f32],
+    given: Option<f64>,
+    mut chosen: [u8],
+    job: doctored.job.JobContext,
+) -> Option<f64> needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let .Some(at) = threshold(rgba, score, given) else { return .None }
+    for i in 0..score.len() {
+        job.every(i)?
+        let above = if level_at(rgba, score, i) is .Some(l) { l >= at.cut } else { false }
+        chosen[i] = if above { 1 } else { 0 }
+    }
+    .Some(at.range)
+}
+
+/// The best split: its variance between the classes, its bin and the distance of their means.
+@derive(Copy)
+struct Split {
+    between: f64
+    bin: u64
+    gap: f64
+}
+
+/// Otsu's cut over the opaque pixels above the floor (module doc, step 3).
+fn otsu_split(rgba: [u8], score: [f32], low: f64, high: f64) -> Option<Split>
+    needs { doctored.libm.Libm }
+{
+    let histogram: Vec<f64> = Vec.filled(BINS, 0.0)
+    let scale = BINS.to_f64() / (high - low)
+    for i in 0..score.len() {
+        if level_at(rgba, score, i) is .Some(l) {
+            histogram[std.num.min(((l - low) * scale).to_u64(), BINS - 1)] += 1.0
+        }
+    }
+    let total: f64 = 0.0
+    let sum: f64 = 0.0
+    for k in 0..BINS {
+        total += histogram[k]
+        sum += k.to_f64() * histogram[k]
+    }
+    let weight: f64 = 0.0
+    let below: f64 = 0.0
+    let best: Option<Split> = .None
+    for k in 0..BINS - 1 {
+        weight += histogram[k]
+        below += k.to_f64() * histogram[k]
+        let above = total - weight
+        if weight == 0.0 || above == 0.0 { continue }
+        let gap = (sum - below) / above - below / weight
+        let between = weight * above * (gap * gap)
+        let better = if best is .Some(b) { between > b.between } else { true }
+        if better { best = .Some(Split { between, bin: k, gap }) }
+    }
+    best
+}
+
+/// Auto's `range`: the split's, or 0
+/// when the two classes are one (module doc, step 3).
+fn otsu_range(best: Option<Split>, low: f64, high: f64) -> f64 {
+    // The class means are in bins; one bin is `(high − low) / BINS`.
+    let scale = BINS.to_f64() / (high - low)
+    let .Some(split) = best else { return 0.0 }
+    if split.gap / scale >= ONE_CLASS {
+        100.0 * (split.bin + 1).to_f64() / BINS.to_f64()
+    } else {
+        0.0
+    }
+}
+
+/// The vote: the selected and the opaque counts over the box in `selected` and `opaque`, and the coverage they
+/// leave. `ring` is one box sum's.
+fn vote(
+    rgba: [u8],
+    chosen: [u8],
+    w: u64,
+    h: u64,
+    radius: u64,
+    mut ring: [f64],
+    mut selected: [f64],
+    mut opaque: [f64],
+    mut coverage: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, doctored.sampling_box.Refused } {
+    let window = doctored.sampling_box.BoxRows.window(w, h, radius, radius)
+    {
+        let column: Vec<f64> = Vec.filled(w, 0.0)
+        doctored.sampling_box.box_sum(window, mut ring, mut column, mut selected, false, job, {
+            start, mut line => {
+                for x in 0..line.len() { line[x] = chosen[start + x].to_f64() }
+            }
+        })?
+    }
+    let column: Vec<f64> = Vec.filled(w, 0.0)
+    doctored.sampling_box.box_sum(window, mut ring, mut column, mut opaque, false, job, {
+        start, mut line => {
+            for x in 0..line.len() {
+                line[x] = if rgba[(start + x) * 4 + 3] > 0 { 1.0 } else { 0.0 }
+            }
+        }
+    })?
+    for i in 0..w * h {
+        job.every(i)?
+        let twice = 2.0 * selected[i]
+        let alpha = rgba[i * 4 + 3]
+        let on = alpha > 0 && (twice > opaque[i] || (twice == opaque[i] && chosen[i] == 1))
+        coverage[i] = if on { alpha } else { 0 }
+    }
+}
+
+/// The enclosed holes filled, then, with `feathers`, the edge softened by that radius and capped by the alpha.
+fn finish(
+    rgba: [u8],
+    w: u32,
+    h: u32,
+    feathers: Option<f32>,
+    mut coverage: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let n = coverage.len()
+    doctored.selection_quick.fill_holes(mut coverage, w.to_u64(), h.to_u64(), 0, n, job, { i =>
+        rgba[i * 4 + 3]
+    })?
+    let .Some(radius) = feathers else { return }
+    doctored.gaussian_plane.feather(mut coverage, w, h, radius, job)?
+    for i in 0..n { coverage[i] = std.num.min(coverage[i], rgba[i * 4 + 3]) }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/focus_area.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_focus_area_measure")
+pub fn export_measure(
+    rgba: [u8],
+    w: u32,
+    h: u32,
+    mut score: [f32],
+    mut ring: [[f32; 2]],
+    mut rings: [f64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        measure(rgba, w, h, mut score, mut ring, mut rings, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `given` is the range asked for, or empty for Auto, and `range` gets the one used. `found` is false, and
+/// `chosen` as it was, where nothing has detail.
+@export("drb_focus_area_choose")
+pub fn export_choose(
+    rgba: [u8],
+    score: [f32],
+    given: [f64],
+    mut range: f64,
+    mut chosen: [u8],
+    mut found: bool,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let asked: Option<f64> = if given.is_empty() { .None } else { .Some(given[0]) }
+    try {
+        let used = choose(rgba, score, asked, mut chosen, doctored.job.JobContext { host: job })?
+        found = used.is_some()
+        if used is .Some(value) { range = value }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// What the mask hides, for the test that holds it to the Rust it replaced: the cut at a range `given`, or
+/// Auto's when empty, then its split's variance and gap over `low` to `high`.
+@export("drb_focus_area_numbers")
+pub fn export_numbers(
+    rgba: [u8],
+    score: [f32],
+    given: [f64],
+    low: f64,
+    high: f64,
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let asked: Option<f64> = if given.is_empty() { .None } else { .Some(given[0]) }
+    if threshold(rgba, score, asked) is .Some(at) { out[0] = at.cut }
+    if otsu_split(rgba, score, low, high) is .Some(split) {
+        out[1] = split.between
+        out[2] = split.gap
+    }
+    1
+}
+
+/// `ring` holds `drb_box_ring_len` numbers and may come as anything.
+@export("drb_focus_area_vote")
+pub fn export_vote(
+    rgba: [u8],
+    chosen: [u8],
+    w: u64,
+    h: u64,
+    radius: u64,
+    mut ring: [f64],
+    mut selected: [f64],
+    mut opaque: [f64],
+    mut coverage: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        vote(
+            rgba,
+            chosen,
+            w,
+            h,
+            radius,
+            mut ring,
+            mut selected,
+            mut opaque,
+            mut coverage,
+            host,
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        _ => { assert false; 0 },
+    }
+}
+
+@export("drb_focus_area_finish")
+pub fn export_finish(
+    rgba: [u8],
+    w: u32,
+    h: u32,
+    softens: bool,
+    radius: f32,
+    mut coverage: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let feathers: Option<f32> = if softens { .Some(radius) } else { .None }
+    try {
+        finish(rgba, w, h, feathers, mut coverage, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

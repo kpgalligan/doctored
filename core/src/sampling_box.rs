@@ -29,7 +29,7 @@
 //! rows. The inner glow's two-pass box of an EVEN width `2m` is one `(m, m −
 //! 1)` pass then one `(m − 1, m)` pass, so the pair is centred (#2). With
 //! `before == after == r` every read, sum and order is the symmetric box's, so
-//! `new` and `box_sum` are the `window` forms at `(r, r)`, bit for bit.
+//! `box_sum` is the `window` form at `(r, r)`, bit for bit.
 //! [`box_pair`] is that two-pass box, shared by the inner glow's law and the
 //! Smooth bevels' (`style_bevel_smooth`, #2).
 //!
@@ -85,12 +85,7 @@ pub(crate) struct BoxRows {
 }
 
 impl BoxRows {
-    /// `w, h ≥ 1`. Allocates `min(2r+2, h)` ring rows and the column row.
-    pub(crate) fn new(w: usize, h: usize, r: usize) -> Result<Self, String> {
-        Self::window(w, h, r, r)
-    }
-
-    /// The offset window: rows and columns `y − before ..= y + after`.
+    /// The offset window: rows and columns `y − before ..= y + after`; `w, h ≥ 1`.
     /// Allocates `min(before + after + 2, h)` ring rows and the column row.
     pub(crate) fn window(w: usize, h: usize, before: usize, after: usize) -> Result<Self, String> {
         if w == 0 || h == 0 {
@@ -118,7 +113,7 @@ impl BoxRows {
         out
     }
 
-    /// What `new` allocates: `(min(2r+2, h) + 1)·w·8`, saturating. The row being pushed, `w·8` more,
+    /// What a symmetric `window` allocates: `(min(2r+2, h) + 1)·w·8`, saturating. The row being pushed, `w·8` more,
     /// is the plans' bookkeeping.
     pub(crate) fn bytes(w: u64, h: u64, r: u64) -> u64 {
         r.saturating_mul(2)

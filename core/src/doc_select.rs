@@ -628,9 +628,11 @@ pub(crate) fn offset_contour_with_context(
 
 /// `clamp(x + 0.5, 0, 1) * 255`: a signed pixel distance inside the target
 /// region mapped onto a coverage byte with a ~1px anti-aliased ramp.
-/// Infinities clamp like any other out-of-range value.
+/// Infinities clamp like any other out-of-range value (`blood/doc_select.blood`).
 pub(crate) fn coverage_byte(x: f32) -> u8 {
-    ((x + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+    let mut out = 0;
+    crate::blood::coverage_byte(x, &mut out);
+    out
 }
 
 /// The signed Euclidean distance from every pixel center to the mask's 50%

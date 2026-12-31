@@ -34,6 +34,20 @@ pub extern service Source {
     fn gain(context: u64, mut rgb: [[f32; 4]], stops: [f32]) -> i32 = "drb_host_gain";
     /// The straight samples `rgba` through the caller's own transfer, each one's alpha kept.
     fn recolour(context: u64, mut rgba: [[f32; 4]]) -> i32 = "drb_host_recolour";
+    /// The next pixels of a stream, from its first when `again`; `count` is how many of `out` they fill,
+    /// fewer than all where the stream ends.
+    fn stream(context: u64, again: bool, mut out: [[f32; 4]], mut count: u64) -> i32
+        = "drb_host_stream";
+    /// Canvas row `y` of frame `frame` of a stack, straight RGBA, zeros where the frame has no pixel.
+    fn frame_row(context: u64, frame: u64, y: u32, mut out: [[f32; 4]]) -> i32
+        = "drb_host_frame_row";
+    /// The same row of an exposure bracket.
+    fn exposed_row(
+        context: u64,
+        frame: u64,
+        y: u32,
+        mut out: [doctored.merge_hdr.FrameSample],
+    ) -> i32 = "drb_host_exposed_row";
     /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
     fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }
@@ -65,4 +79,44 @@ pub fn recolour(context: u64, mut rgba: [[f32; 4]]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.recolour(context, mut rgba))?
+}
+
+pub fn frame_row(context: u64, frame: u64, y: u64, mut out: [[f32; 4]]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.frame_row(context, frame, y.to_u32(), mut out))?
+}
+
+pub fn exposed_row(
+    context: u64,
+    frame: u64,
+    y: u64,
+    mut out: [doctored.merge_hdr.FrameSample],
+) needs { Source } fails { doctored.job.Cancelled } {
+    answered(Source.exposed_row(context, frame, y.to_u32(), mut out))?
+}
+
+pub fn stream(context: u64, again: bool, mut out: [[f32; 4]]) -> u64 needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    let count: u64 = 0
+    answered(Source.stream(context, again, mut out, mut count))?
+    count
+}
+
+/// A stream's pixels in a batch: the interval the passes over it poll at.
+pub const BATCH: u64 = 4096
+
+/// One fresh pass over the stream `next` gives, `visit` handed its pixels a batch at a time.
+pub fn pass(
+    next: (bool, mut [[f32; 4]]) -> u64 fails E,
+    visit: [[f32; 4]] -> (),
+) fails E {
+    let batch: Vec<[f32; 4]> = Vec.filled(BATCH, [0.0, 0.0, 0.0, 0.0])
+    let count = next(true, mut batch)?
+    visit(batch[0..count])
+    while count == BATCH {
+        count = next(false, mut batch)?
+        visit(batch[0..count])
+    }
 }

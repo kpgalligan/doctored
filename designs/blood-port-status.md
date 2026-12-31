@@ -9,9 +9,10 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 - Phases 0 to 2 are approved; each ends with a go or no-go from the owner, and the phases after the
   pilot are decided on its results.
 - The app, `doctored_core.h` and the `dr_*` functions do not change.
-- Pixels match bit for bit. The one exception: any NaN equals any other. Which NaN an operation on two
+- Pixels match bit for bit, with two exceptions. Any NaN equals any other: which NaN an operation on two
   answers is the compiler's choice, Rust's own varies with the optimization level, and no document
-  stores one.
+  stores one. And where the input pixel already holds a NaN, a NaN may differ from a number when only the
+  NaN's bit pattern decided it; a new case of that is reported to the owner.
 - Code is ported as it stands, not rewritten, and there is no speed limit on this branch.
 - Each phase is committed and pushed when `make gate` passes.
 - `main` is merged in weekly. `publish.yml` does not install Blood, so the branch is never pushed to
@@ -69,9 +70,9 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 80 are ported (five
-of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair` and `sampling_dehaze`, are
-Blood alone).
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 94 are ported (six
+of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze` and
+`stack_moments`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -182,9 +183,35 @@ Blood alone).
   Levels and byte Pixelate 1.3, byte noise 1.4, Threshold 1.8, Posterize and 32-bit Pixelate 2.5, Hue Rotate, Sepia
   and Adjust 4 to 5 (Rust runs those several channels at a time; each is under 10 ms). One crossing a pixel: a spatial
   combine step 17 ns against 3, a pixel's noise 7 against 1.
+- 3h, HDR and stacks: `equalize`, `hdr_toning`, `hdr_local_adaptation`, `hdr_transfer`, `merge_hdr`,
+  `focus_stack`, `focus_area`, `stack_stat`, `stack_moments`, `graph_cut`, `panorama_gain`, `panorama_seam`,
+  `gradient_field`, `style_stroke_distance`. With them, what they call: the Reinhard curve of
+  `float_document`, `doc_select`'s coverage byte, `style_plane_ops`' product of two planes and
+  `selection_quick`'s hole fill (its other stages are 3i's).
+  Still Rust in them: requests, refusals and plans; the order of the stages of Local Adaptation, Focus Area
+  and the seams, each lent its planes; a document's forward curve, asked for a run at a time; the gathering of
+  a stack's rows from tiles; and which gradient styles are Classic.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: a stack's member rows are one buffer now, one row after another; the stops of a gradient
+  cross as `FieldStop`s, at most four channels each, and Blood callers give `smooth_color` a closure;
+  `chamfer_distance_to_inside`, `contour_distance` and the bands are ready for the styles;
+  `selection_quick.fill_holes` takes the alphas as a closure in Blood and as a plane from Rust.
+  Tested: `core/tests/blood_{tone,stacks,panorama,field}.rs` in `suite_blood`, `make gate`, and on the Release
+  app the Merge to HDR (without its camera RAW case), Focus Area, Auto-Blend, Auto-Blend panorama, Merge
+  Panorama, stack mode, Gradient Map, gradient library, Magic Eraser, Behind and Clear, stacked effects,
+  adjustment style, routed style, bounded stroke, CMYK retouch, edit, select and filter, Indexed, Bitmap,
+  Grayscale and Lab drives (Lab without its fixture checks). HDR Toning, Stroke fill, gradient fill PSD, CMYK
+  geometry and 11F each fail at a check the all-Rust app fails too. The HDR photo and v1 selection drives did
+  not run (their fixtures were absent), so the parity tests and the Rust suite cover the PQ and HLG transfers
+  and Quick Selection's hole fill.
+  Time against Rust, best of 5 on 1.5 megapixels: a stack's median 0.4, its entropy 0.6, the cut 0.75, a merge
+  0.9, the sharpness and the seams 0.95, Local Adaptation, the gains and Highlight Compression 1.0 to 1.05,
+  Exposure and Gamma 1.15, a stack's kurtosis 1.2, Equalize Histogram 1.3, the chamfer 1.35, Focus Area 1.5,
+  the exposure estimate 1.75. One crossing a pixel: a stop's colour 20 ns against 6, a map's ramp 35 against
+  5, a PQ sample 48 against 12, a band's alpha 5 against under 1.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: HDR and stacks, matting, warps, style and the rest.
+- Next: matting, warps, style and the rest.
 
 ## Open, upstream
 

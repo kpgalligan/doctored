@@ -46,10 +46,14 @@
 //! [`WINNERS_BYTES_PER_PIXEL`] and [`BLEND_BYTES_PER_PIXEL`] are what the
 //! plans charge instead: each is set by the admission drive's measurement of
 //! the whole edit (see each constant).
+//!
+//! The kernel is Blood's (`blood/focus_stack.blood`), which has its constants; the planes and rings
+//! are allocated here.
 
+use crate::blood;
+use crate::blood_host::{Frames, Hosted};
 use crate::job_control::JobContext;
-use crate::precision_image::reserved_vec;
-use crate::sampling::resize_fields;
+use crate::precision_image::filled;
 use crate::sampling_box::BoxRows;
 
 /// The label of a pixel no frame covers.
@@ -60,7 +64,7 @@ pub(crate) const MAX_FRAMES: usize = 255;
 
 /// `(frame, canvas row y, out)`: one canvas row of straight RGBA, alpha
 /// 0…1, zeros outside the frame's rect.
-pub(crate) type ReadRow<'a> = &'a dyn Fn(usize, u32, &mut [[f32; 4]]);
+pub(crate) type ReadRow<'a> = &'a Frames<'a>;
 
 /// What [`winners_plan`] charges per canvas pixel. The live planes are 9
 /// bytes (module doc), and that is what the footprint reads while the frames
@@ -161,57 +165,25 @@ const WINNERS_BYTES_PER_PIXEL: u64 = 35;
 /// The constant holds, unchanged.
 const BLEND_BYTES_PER_PIXEL: u64 = 48;
 
-/// The fine band's radius is one pixel per this many pixels of the shorter
-/// canvas side, at least 1. Defocus removes the finest detail first, and the
-/// finest detail a sensor resolves is a pixel or two across whatever the
-/// frame size, so the radius grows slowly: 1 below a 4000-pixel side, 2 from
-/// a 24 MP frame's 4000, 3 from 6000.
-const FINE_SIDE_PER_PIXEL: u32 = 2000;
+/// The smoothing box's radius over its band's radius (`blood/focus_stack.blood`), for the plan.
+const SMOOTH_RATIO: u64 = 2;
 
-/// The fine radius stops growing here: past a 9-pixel window the "fine" band
-/// is no longer the detail defocus removes first.
-const MAX_FINE_RADIUS: u32 = 4;
-
-/// The coarse band's radius over the fine one. Where a subject has no fine
-/// texture (skin, a petal, a painted wall) the fine band holds only noise,
-/// which is the same in every frame; the coarse band still separates a
-/// focused edge from a defocused one there. Two octaves apart, so the two
-/// bands measure different detail rather than the same detail twice.
-const COARSE_RATIO: usize = 4;
-
-/// The smoothing box's radius over its band's radius. A band's energy is
-/// zero at every zero crossing of the detail it measures, so it is averaged
-/// over a window a few periods wide before it is compared; twice the band
-/// radius is two periods of the coarsest detail the band passes.
-const SMOOTH_RATIO: usize = 2;
-
-/// The pyramid stops halving when the shorter side would drop under this.
-/// The coarsest level then still has at least 16 samples across, so it is a
-/// picture of the frame's large-scale tone and not one average.
-const MIN_LEVEL_SIDE: u32 = 32;
-
-/// At most this many halvings. Seven is a 128-pixel sample: a tone
-/// difference between frames is spread over a few hundred pixels at the
-/// coarsest level, which is as wide as a mask boundary's neighbourhood
-/// needs; deeper levels would trade whole-frame exposure between regions.
-const MAX_HALVINGS: usize = 7;
-
-struct Radii {
+/// The radii a canvas size is scored at, as Blood holds them: the fine band's, the coarse one's and
+/// the vote's box.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Radii {
     fine: usize,
     coarse: usize,
-    /// The vote's box is the coarse band's smoothing box: a region the score
-    /// could not resolve is no larger than the window it was averaged over.
     vote: usize,
 }
 
-fn radii(size: (u32, u32)) -> Radii {
-    let fine = (size.0.min(size.1) / FINE_SIDE_PER_PIXEL).clamp(1, MAX_FINE_RADIUS) as usize;
-    let coarse = fine * COARSE_RATIO;
-    Radii {
-        fine,
-        coarse,
-        vote: coarse * SMOOTH_RATIO,
-    }
+/// The radii at `size`, and what the coarse band is lent: the samples of its luma and alpha delay,
+/// and the numbers of its box sums' rings.
+fn radii(size: (u32, u32)) -> (Radii, usize, usize) {
+    let (mut radii, mut delay, mut rings) = (Radii::default(), 0, 0);
+    blood::focus_radii(size.0, size.1, &mut radii, &mut delay, &mut rings);
+    (radii, delay, rings)
 }
 
 fn checked(size: (u32, u32), frames: usize) -> Result<(usize, usize, u64), String> {
@@ -230,16 +202,10 @@ fn checked(size: (u32, u32), frames: usize) -> Result<(usize, usize, u64), Strin
     Ok((size.0 as usize, size.1 as usize, pixels))
 }
 
-fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, String> {
-    let mut out = reserved_vec(count)?;
-    out.resize(count, value);
-    Ok(out)
-}
-
 /// The rings one band pass holds: four box sums, the luma/alpha delay and
 /// its three row buffers.
 fn band_ring_bytes(w: u64, h: u64, radius: u64) -> u64 {
-    let smooth = radius * SMOOTH_RATIO as u64;
+    let smooth = radius * SMOOTH_RATIO;
     BoxRows::bytes(w, h, radius)
         .saturating_mul(2)
         .saturating_add(BoxRows::bytes(w, h, smooth).saturating_mul(2))
@@ -256,7 +222,7 @@ fn band_ring_bytes(w: u64, h: u64, radius: u64) -> u64 {
 pub(crate) fn winners_plan(size: (u32, u32), frames: usize) -> Result<(u64, u64), String> {
     let (_, _, pixels) = checked(size, frames)?;
     let (w, h) = (u64::from(size.0), u64::from(size.1));
-    let radii = radii(size);
+    let (radii, _, _) = radii(size);
     let rings = band_ring_bytes(w, h, radii.coarse as u64)
         .max(BoxRows::bytes(w, h, radii.vote as u64).saturating_add(w.saturating_mul(16)));
     Ok((
@@ -281,265 +247,78 @@ pub(crate) fn winners(
 ) -> Result<Vec<u8>, String> {
     let (w, h, _) = checked(size, frames)?;
     let n = w * h;
-    let radii = radii(size);
+    let (radii, delay, rings) = radii(size);
     let mut labels = filled(n, NO_WINNER)?;
     let mut best = filled(n, 0.0f32)?;
-    let mut score = filled(n, 0.0f32)?;
-    // Two of the three passes a frame are the score.
-    let scoring = job.range(0.0, 2.0 / 3.0);
-    for frame in 0..frames {
-        let label = frame as u8;
-        let part = |i: usize| {
-            let total = (2 * frames) as f64;
-            scoring.range(
-                (2 * frame + i) as f64 / total,
-                (2 * frame + i + 1) as f64 / total,
-            )
-        };
-        band(
-            (w, h),
-            frame,
-            radii.fine,
-            read,
-            luma,
-            &mut |y, energy, _| score[y * w..(y + 1) * w].copy_from_slice(energy),
-            part(0),
-        )?;
-        band(
-            (w, h),
-            frame,
-            radii.coarse,
-            read,
-            luma,
-            &mut |y, energy, samples| {
-                let at = y * w;
-                for x in 0..w {
-                    // The fine band is inside the coarse one's pass band, so
-                    // the sum counts the finest detail twice: the detail
-                    // defocus removes first weighs the most.
-                    let total = score[at + x] + energy[x];
-                    if samples[x][1] > 0.0 && (labels[at + x] == NO_WINNER || total > best[at + x])
-                    {
-                        best[at + x] = total;
-                        labels[at + x] = label;
-                    }
-                }
-            },
-            part(1),
-        )?;
+    {
+        let mut score = filled(n, 0.0f32)?;
+        let mut ring = filled(delay, [0.0f32; 2])?;
+        let mut rings = filled(rings, 0.0f64)?;
+        let host = Hosted::<Frames>::new(read);
+        let answer = blood::focus_rank(
+            size.0,
+            size.1,
+            frames,
+            &luma,
+            &mut labels,
+            &mut best,
+            &mut score,
+            &mut ring,
+            &mut rings,
+            host.context(),
+            blood::host(&job),
+        );
+        host.settle(answer)?;
     }
-    drop(score);
-    vote(
-        (w, h),
+    let mut voted = filled(n, NO_WINNER)?;
+    let mut ring = filled(BoxRows::ring_len(w, h, radii.vote), 0.0f64)?;
+    let vote = job.range(2.0 / 3.0, 1.0);
+    let host = Hosted::<Frames>::new(read);
+    let answer = blood::focus_vote(
+        w,
+        h,
         frames,
-        &labels,
-        best,
         radii.vote,
-        read,
-        job.range(2.0 / 3.0, 1.0),
-    )
+        &labels,
+        &mut best,
+        &mut ring,
+        &mut voted,
+        host.context(),
+        blood::host(&vote),
+    );
+    host.settle(answer)?;
+    Ok(voted)
 }
 
-/// One picture's sharpness score, row-major: the fine and the coarse band
-/// summed exactly as [`winners`] ranks a frame by (module doc), 0 where the
-/// picture is transparent. Select ▸ Focus Area's measure
-/// (`focus_area`): one score, so the two features can never disagree on
-/// what is sharp. `read` is frame 0's row reader. Also answers the coarse
-/// band's radius and the vote's box radius at `size`.
-pub(crate) fn sharpness(
-    size: (u32, u32),
-    read: ReadRow<'_>,
-    luma: [f32; 3],
-    job: JobContext<'_>,
-) -> Result<(Vec<f32>, usize, usize), String> {
-    let (w, h, _) = checked(size, 1)?;
-    let radii = radii(size);
-    let mut score = filled(w * h, 0.0f32)?;
-    band(
-        (w, h),
-        0,
-        radii.fine,
-        read,
-        luma,
-        &mut |y, energy, _| score[y * w..(y + 1) * w].copy_from_slice(energy),
-        job.range(0.0, 0.5),
-    )?;
-    band(
-        (w, h),
-        0,
-        radii.coarse,
-        read,
-        luma,
-        &mut |y, energy, _| {
-            for (total, e) in score[y * w..(y + 1) * w].iter_mut().zip(energy) {
-                *total += e;
-            }
-        },
-        job.range(0.5, 1.0),
-    )?;
-    Ok((score, radii.coarse, radii.vote))
+/// What one picture's sharpness (`blood/focus_stack.blood`) is lent beside its score: the coarse
+/// band's delay and its box sums' rings. With them, the coarse band's radius and the vote's.
+pub(crate) struct Bands {
+    pub(crate) ring: Vec<[f32; 2]>,
+    pub(crate) rings: Vec<f64>,
+    pub(crate) coarse: usize,
+    pub(crate) vote: usize,
 }
 
-/// [`sharpness`]'s scratch bytes beyond its output plane: the coarse band's
-/// rings.
+impl Bands {
+    pub(crate) fn at(size: (u32, u32)) -> Result<Self, String> {
+        let (radii, delay, rings) = radii(size);
+        Ok(Self {
+            ring: filled(delay, [0.0; 2])?,
+            rings: filled(rings, 0.0)?,
+            coarse: radii.coarse,
+            vote: radii.vote,
+        })
+    }
+}
+
+/// The scratch bytes of one picture's sharpness (`blood/focus_stack.blood`, `sharpness`) beyond its
+/// output plane: the coarse band's rings.
 pub(crate) fn sharpness_ring_bytes(size: (u32, u32)) -> u64 {
     band_ring_bytes(
         u64::from(size.0),
         u64::from(size.1),
-        radii(size).coarse as u64,
+        radii(size).0.coarse as u64,
     )
-}
-
-/// What [`band`] hands each finished row to: `(y, energy, samples)`.
-type RowSink<'a> = &'a mut dyn FnMut(usize, &[f32], &[[f32; 2]]);
-
-/// One band of one frame, streamed: `sink(y, energy, samples)` once per row
-/// in order, `energy[x]` the smoothed band energy times the pixel's alpha and
-/// `samples[x]` its `[luma, alpha]`.
-///
-/// Stage A is the alpha-weighted box mean of luma at `radius`; a row leaves
-/// it up to `radius` rows after it was read. Stage B is the alpha-weighted
-/// box mean of the squared difference at `radius × SMOOTH_RATIO`, up to that
-/// many rows later again. The delay ring holds the `[luma, alpha]` rows both
-/// stages still read.
-fn band(
-    (w, h): (usize, usize),
-    frame: usize,
-    radius: usize,
-    read: ReadRow<'_>,
-    luma: [f32; 3],
-    sink: RowSink<'_>,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    let smooth = radius * SMOOTH_RATIO;
-    let rows = (radius + smooth + 2).min(h);
-    let mut ring = filled(rows * w, [0.0f32; 2])?;
-    let mut row = filled(w, [0.0f32; 4])?;
-    let mut energy = filled(w, 0.0f64)?;
-    let mut out = filled(w, 0.0f32)?;
-    let mut mean_luma = BoxRows::new(w, h, radius)?;
-    let mut mean_alpha = BoxRows::new(w, h, radius)?;
-    let mut sum_energy = BoxRows::new(w, h, smooth)?;
-    let mut sum_alpha = BoxRows::new(w, h, smooth)?;
-    let (mut centred, mut written) = (0usize, 0usize);
-    for y in 0..h {
-        read(frame, y as u32, &mut row);
-        let at = (y % rows) * w;
-        for (slot, p) in ring[at..at + w].iter_mut().zip(&row) {
-            *slot = [luma[0] * p[0] + luma[1] * p[1] + luma[2] * p[2], p[3]];
-        }
-        let base = y * w;
-        let line = &ring[at..at + w];
-        mean_luma.push(
-            |i| f64::from(line[i - base][0]) * f64::from(line[i - base][1]),
-            job,
-        )?;
-        mean_alpha.push(|i| f64::from(line[i - base][1]), job)?;
-        while mean_luma.ready() {
-            let at = (centred % rows) * w;
-            let line = &ring[at..at + w];
-            let (luma, alpha) = (mean_luma.emit(job)?, mean_alpha.emit(job)?);
-            for x in 0..w {
-                let [value, coverage] = line[x];
-                // A covered pixel is inside its own window, so `alpha[x]` is
-                // at least `coverage` there and the mean is defined.
-                energy[x] = if coverage > 0.0 && alpha[x] > 0.0 {
-                    let d = f64::from(value) - luma[x] / alpha[x];
-                    f64::from(coverage) * d * d
-                } else {
-                    0.0
-                };
-            }
-            let base = centred * w;
-            sum_energy.push(|i| energy[i - base], job)?;
-            sum_alpha.push(|i| f64::from(line[i - base][1]), job)?;
-            centred += 1;
-            while sum_energy.ready() {
-                let at = (written % rows) * w;
-                let line = &ring[at..at + w];
-                let (total, alpha) = (sum_energy.emit(job)?, sum_alpha.emit(job)?);
-                for x in 0..w {
-                    out[x] = if line[x][1] > 0.0 && alpha[x] > 0.0 {
-                        (total[x] / alpha[x]) as f32 * line[x][1]
-                    } else {
-                        0.0
-                    };
-                }
-                sink(written, &out, line);
-                written += 1;
-            }
-        }
-        job.report((y + 1) as f64 / h as f64, 6)?;
-    }
-    Ok(())
-}
-
-/// One majority vote over the labels: a pixel takes the label with the most
-/// pixels in its box among the frames that cover it, and keeps its own on a
-/// tie. A [`NO_WINNER`] pixel stays one (no frame covers it) and a covered
-/// pixel never becomes one (its own label always has a vote). `best` is the
-/// score plane, reused for the running count.
-fn vote(
-    (w, h): (usize, usize),
-    frames: usize,
-    labels: &[u8],
-    mut best: Vec<f32>,
-    radius: usize,
-    read: ReadRow<'_>,
-    job: JobContext<'_>,
-) -> Result<Vec<u8>, String> {
-    let mut voted: Vec<u8> = reserved_vec(labels.len())?;
-    voted.extend_from_slice(labels);
-    best.fill(0.0);
-    let mut present = [false; 256];
-    for &label in labels {
-        present[usize::from(label)] = true;
-    }
-    let mut row = filled(w, [0.0f32; 4])?;
-    for (frame, &won) in present.iter().enumerate().take(frames) {
-        job.report(frame as f64 / frames as f64, 6)?;
-        if !won {
-            continue;
-        }
-        let label = frame as u8;
-        let mut count = BoxRows::new(w, h, radius)?;
-        let mut emitted = 0usize;
-        for _ in 0..h {
-            count.push(|i| if labels[i] == label { 1.0 } else { 0.0 }, job)?;
-            while count.ready() {
-                // Sums of 0 and 1 are exact in binary64, so equal counts
-                // compare equal.
-                let votes = count.emit(job)?;
-                read(frame, emitted as u32, &mut row);
-                let at = emitted * w;
-                for x in 0..w {
-                    let i = at + x;
-                    let votes = votes[x] as f32;
-                    if row[x][3] > 0.0
-                        && labels[i] != NO_WINNER
-                        && (votes > best[i] || (votes == best[i] && labels[i] == label))
-                    {
-                        best[i] = votes;
-                        voted[i] = label;
-                    }
-                }
-                emitted += 1;
-            }
-        }
-    }
-    job.report(1.0, 6)?;
-    Ok(voted)
-}
-
-/// The pyramid's level sizes, level 0 first.
-fn level_sizes(size: (u32, u32)) -> Vec<(u32, u32)> {
-    let mut sizes = vec![size];
-    let mut at = size;
-    while at.0.min(at.1) >= MIN_LEVEL_SIDE && sizes.len() <= MAX_HALVINGS {
-        at = (at.0.div_ceil(2), at.1.div_ceil(2));
-        sizes.push(at);
-    }
-    sizes
 }
 
 /// `(scratch bytes, work units)` of [`blend`]: the per-pixel constant times
@@ -573,132 +352,44 @@ pub(crate) fn blend(
     if winners.len() != n {
         return Err("focus stack labels differ from the canvas".into());
     }
-    let mut present = [false; 256];
-    for (i, &label) in winners.iter().enumerate() {
-        job.every(i)?;
-        if usize::from(label) >= frames && label != NO_WINNER {
-            return Err("focus stack label is outside the frames".into());
-        }
-        present[usize::from(label)] = true;
-    }
-    let mut row = filled(w, [0.0f32; 4])?;
     // The hard composite: each pixel from its winner, zero where none.
     let mut out = filled(n, [0.0f32; 4])?;
-    for y in 0..h {
-        job.check()?;
-        let labels = &winners[y * w..(y + 1) * w];
-        let mut in_row = [false; 256];
-        for &label in labels {
-            in_row[usize::from(label)] = true;
-        }
-        for frame in (0..frames).filter(|&frame| in_row[frame]) {
-            read(frame, y as u32, &mut row);
-            for x in 0..w {
-                if usize::from(labels[x]) == frame {
-                    out[y * w + x] = row[x];
-                }
-            }
-        }
+    let (mut members, mut count) = ([0; 256], 0);
+    let host = Hosted::<Frames>::new(read);
+    let answer = blood::focus_composite(
+        w,
+        h,
+        frames,
+        winners,
+        &mut out,
+        &mut members,
+        &mut count,
+        host.context(),
+        blood::host(&job),
+    );
+    if host.settle(answer)? != blood::DONE {
+        return Err("focus stack label is outside the frames".into());
     }
-    // The members: every frame that won a pixel and, when any pixel has no
-    // winner, the uncovered set as one more member. Its image is the hard
-    // composite itself and its mask is the NO_WINNER set.
-    //
-    // Why a member and not a divide. The masks of the winning frames sum to 1
-    // only where a pixel is covered. `resize_fields`' weights are normalised,
-    // so the reduced masks of a PARTITION still sum to 1 at every level;
-    // without this member they would sum to less than 1 beside an uncovered
-    // region and the output there would fall off toward black. Dividing each
-    // level by its mask sum leaves a level whose sum is 0 undefined, and the
-    // expand step carries those samples back onto covered pixels. With the
-    // member no level is divided by anything, and where one frame wins a
-    // whole neighbourhood beside uncovered pixels that frame's image and the
-    // member's image are the same picture there, so the output is that frame.
-    let mut members: Vec<u8> = (0..frames)
-        .filter(|&frame| present[frame])
-        .map(|frame| frame as u8)
-        .collect();
-    if present[usize::from(NO_WINNER)] {
-        members.push(NO_WINNER);
-    }
-    // One member's weights are 1 at every level, so the pyramid would only
-    // rebuild the hard composite.
-    if members.len() <= 1 {
-        job.report(1.0, 6)?;
+    if count <= 1 {
         return Ok(out);
     }
-    let sizes = level_sizes(size);
-    let steps = (3 * members.len() * sizes.len()) as f64;
-    let mut done = 0.0f64;
-    for channel in 0..3 {
-        let mut pyramid: Vec<Vec<[f32; 1]>> = Vec::with_capacity(sizes.len());
-        for &(lw, lh) in &sizes {
-            pyramid.push(filled(lw as usize * lh as usize, [0.0f32])?);
-        }
-        for &member in &members {
-            let mut image: Vec<[f32; 1]> = reserved_vec(n)?;
-            for y in 0..h {
-                job.check()?;
-                let hard = &out[y * w..(y + 1) * w];
-                if member == NO_WINNER {
-                    image.extend(hard.iter().map(|p| [p[channel]]));
-                } else {
-                    read(usize::from(member), y as u32, &mut row);
-                    // A transparent sample is the hard composite, so no
-                    // hidden RGB of a transparent pixel enters the pyramid.
-                    image.extend(
-                        row.iter()
-                            .zip(hard)
-                            .map(|(p, hard)| [p[3] * p[channel] + (1.0 - p[3]) * hard[channel]]),
-                    );
-                }
-            }
-            let mut mask: Vec<[f32; 1]> = reserved_vec(n)?;
-            mask.extend(
-                winners
-                    .iter()
-                    .map(|&label| [if label == member { 1.0 } else { 0.0 }]),
-            );
-            for level in 0..sizes.len() {
-                job.check()?;
-                let target = &mut pyramid[level];
-                if level + 1 == sizes.len() {
-                    for (acc, (value, weight)) in target.iter_mut().zip(image.iter().zip(&mask)) {
-                        acc[0] += weight[0] * value[0];
-                    }
-                } else {
-                    let (here, next) = (sizes[level], sizes[level + 1]);
-                    let reduced = resize_fields(&image, here, next, job)?;
-                    let expanded = resize_fields(&reduced, next, here, job)?;
-                    for (i, acc) in target.iter_mut().enumerate() {
-                        acc[0] += mask[i][0] * (image[i][0] - expanded[i][0]);
-                    }
-                    drop(expanded);
-                    mask = resize_fields(&mask, here, next, job)?;
-                    image = reduced;
-                }
-                done += 1.0;
-                job.report(done / steps, 6)?;
-            }
-        }
-        let mut collapsed = pyramid.pop().unwrap_or_default();
-        for level in (0..pyramid.len()).rev() {
-            let mut expanded = resize_fields(&collapsed, sizes[level + 1], sizes[level], job)?;
-            let band = pyramid.pop().unwrap_or_default();
-            for (value, add) in expanded.iter_mut().zip(&band) {
-                value[0] += add[0];
-            }
-            collapsed = expanded;
-        }
-        for (i, pixel) in out.iter_mut().enumerate() {
-            job.every(i)?;
-            pixel[channel] = if winners[i] == NO_WINNER {
-                0.0
-            } else {
-                collapsed[i][0]
-            };
-        }
-    }
-    job.report(1.0, 6)?;
+    let mut samples = 0;
+    blood::focus_pyramid_len(size.0, size.1, &mut samples);
+    let mut pyramid = filled(samples, 0.0f32)?;
+    let (mut image, mut mask) = (filled(n, 0.0f32)?, filled(n, 0.0f32)?);
+    let host = Hosted::<Frames>::new(read);
+    let answer = blood::focus_blend(
+        size.0,
+        size.1,
+        winners,
+        &members[..count],
+        &mut out,
+        &mut pyramid,
+        &mut image,
+        &mut mask,
+        host.context(),
+        blood::host(&job),
+    );
+    host.settle(answer)?;
     Ok(out)
 }
