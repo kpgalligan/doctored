@@ -40,18 +40,23 @@
 //! BMP rows), and the plane holds them 0 (`BitmapPolicy::new` refuses a set
 //! one), so [`decode`] ends every format with [`clear_pad_bits`], the ONE
 //! pad-bit clear, which [`flip_polarity`] calls after it inverts.
+//!
+//! The headers both ways, a BMP's rows and the pad bits are Blood's (`blood/bitmap_codec.blood`); the codecs, a
+//! profile's check and the stream a file is written through are here.
 
 use std::borrow::Cow;
 use std::io::{Cursor, Write};
 
 use crate::bitmap_method::stride;
+use crate::blood;
+use crate::blood_host::reading;
 use crate::cancel_io::{settle, Polled};
 use crate::dr_image::Format;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::job_control::JobContext;
 use crate::metadata::{Resolution, PNG_SIGNATURE};
 use crate::metadata_write::EncodeSidecar;
-use crate::tiff_directory::{bytes_reader, Directory, Overlay, COMPRESSIONS};
+use crate::tiff_directory::{bytes_reader, Directory, Overlay};
 
 /// `dr_path_bitmap_source`'s answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,15 +83,49 @@ pub(crate) struct BitmapFacts {
     pub(crate) ppm: Option<(u32, u32)>,
 }
 
-/// The largest embedded TIFF profile read (`indexed_tiff`'s cap).
-const MAX_ICC_BYTES: u32 = 16 * 1024 * 1024;
-
 /// The BMP headers read: the file header, the largest DIB header and the
 /// two-entry palette.
 pub(crate) const BMP_HEAD_BYTES: usize = 14 + 124 + 8;
 
-/// Metres per inch, BMP's pixels-per-metre unit.
-const METRES_PER_INCH: f64 = 0.0254;
+/// The bytes before a written BMP's rows: its two headers and its palette.
+const BMP_WRITTEN_HEAD_BYTES: usize = 14 + 40 + 8;
+
+/// A 1-bit PNG's facts as Blood finds them: `icc` is where its `iCCP` chunk's data starts and its length, when `has_icc`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PngFacts {
+    icc: [u64; 2],
+    width: u32,
+    height: u32,
+    has_icc: u32,
+    srgb: u32,
+}
+
+/// A 1-bit TIFF's facts as Blood finds them: `icc` is where its profile starts and its length, when `has_icc`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TiffFacts {
+    icc: [u64; 2],
+    width: u32,
+    height: u32,
+    has_icc: u32,
+    white_is_zero: u32,
+}
+
+/// Where a BMP's rows are and its facts: the pixel data's offset, a stored row's bytes
+/// (padded to four), whether the rows run top-down, whether the palette is white first, and its pixels per metre, both
+/// positive or both 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BmpHead {
+    offset: u64,
+    line: u64,
+    width: u32,
+    height: u32,
+    top_down: u32,
+    white_first: u32,
+    ppm: [u32; 2],
+}
 
 /// Whether `icc` is a profile a Gray document takes (module doc).
 fn gray_icc(icc: &[u8]) -> bool {
@@ -111,37 +150,28 @@ pub(crate) fn facts(bytes: &[u8]) -> Option<BitmapFacts> {
 /// The facts of a PNG head (its signature and every chunk before the first
 /// IDAT) when it is a 1-bit gray PNG (module doc).
 pub(crate) fn png_facts(head: &[u8]) -> Option<BitmapFacts> {
-    if head.len() < 33 || &head[12..16] != b"IHDR" {
+    let (mut facts, mut found) = ([PngFacts::default()], false);
+    blood::bitmap_png_facts(head, &mut facts, &mut found);
+    let [facts] = facts;
+    if !found {
         return None;
     }
-    let width = u32::from_be_bytes(head[16..20].try_into().ok()?);
-    let height = u32::from_be_bytes(head[20..24].try_into().ok()?);
-    if head[24] != 1 || head[25] != 0 {
-        return None;
-    }
-    let chunks = crate::gray_io::png_chunk_data(head);
-    if chunks
-        .iter()
-        .any(|(kind, _)| *kind == b"acTL" || *kind == b"tRNS")
-    {
-        return None;
-    }
-    let icc = match chunks.iter().find(|(kind, _)| *kind == b"iCCP") {
-        Some((_, data)) => {
-            let icc = crate::gray_io::iccp_profile(data)?;
-            if !gray_icc(&icc) {
-                return None;
-            }
-            Some(icc)
+    let icc = if facts.has_icc != 0 {
+        let [start, length] = facts.icc.map(|v| v as usize);
+        let icc = crate::gray_io::iccp_profile(&head[start..start + length])?;
+        if !gray_icc(&icc) {
+            return None;
         }
-        None => None,
+        Some(icc)
+    } else {
+        None
     };
     Some(BitmapFacts {
         source: BitmapSource::Png,
-        width,
-        height,
+        width: facts.width,
+        height: facts.height,
         icc,
-        srgb: chunks.iter().any(|(kind, _)| *kind == b"sRGB"),
+        srgb: facts.srgb != 0,
         white_is_zero: false,
         ppm: None,
     })
@@ -152,123 +182,52 @@ pub(crate) fn png_facts(head: &[u8]) -> Option<BitmapFacts> {
 pub(crate) fn tiff_facts(
     read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>,
 ) -> Option<BitmapFacts> {
-    let found = Directory::first(read)?;
-    let photometric = found.entry(262)?;
-    let white_is_zero = match (photometric.kind, found.scalar(262)?) {
-        (3, 0) => true,
-        (3, 1) => false,
-        _ => return None,
-    };
-    let width = found.scalar(256)?;
-    let height = found.scalar(257)?;
-    if found.scalar(277).unwrap_or(1) != 1
-        || !COMPRESSIONS.contains(&found.scalar(259).unwrap_or(1))
-        || found.scalar(284).unwrap_or(1) != 1
-        || found.scalar(266).unwrap_or(1) != 1
-        || found.entry(338).is_some()
-    {
+    let (mut facts, mut found) = ([TiffFacts::default()], false);
+    reading(&mut *read, |context| {
+        blood::bitmap_tiff_facts(&mut facts, &mut found, context)
+    });
+    let [facts] = facts;
+    if !found {
         return None;
     }
-    if let Some(bits) = found.shorts(258, 1, read)? {
-        if bits.iter().any(|(v, _)| *v != 1) {
+    let icc = if facts.has_icc != 0 {
+        let bytes = read(facts.icc[0], facts.icc[1] as usize)?;
+        if !gray_icc(&bytes) {
             return None;
         }
-    }
-    if let Some(formats) = found.shorts(339, 1, read)? {
-        if formats.iter().any(|(v, _)| *v != 1) {
-            return None;
-        }
-    }
-    let icc = match found.entry(34675).copied() {
-        None => None,
-        Some(entry) => {
-            if !matches!(entry.kind, 1 | 7) || entry.count <= 4 || entry.count > MAX_ICC_BYTES {
-                return None;
-            }
-            let bytes = read(found.offset_of(&entry), entry.count as usize)?;
-            if !gray_icc(&bytes) {
-                return None;
-            }
-            Some(bytes)
-        }
+        Some(bytes)
+    } else {
+        None
     };
     Some(BitmapFacts {
         source: BitmapSource::Tiff,
-        width,
-        height,
+        width: facts.width,
+        height: facts.height,
         icc,
         srgb: false,
-        white_is_zero,
+        white_is_zero: facts.white_is_zero != 0,
         ppm: None,
     })
-}
-
-/// Where a BMP's rows are: the pixel data's offset, a stored row's bytes
-/// (padded to four) and whether the rows run top-down.
-struct BmpRows {
-    offset: usize,
-    line: usize,
-    top_down: bool,
-}
-
-fn le16(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn le32(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
 /// A BMP head's rows and facts when it is a 1-bit black-and-white BMP
 /// (module doc); `head` is at least the file and DIB headers and the
 /// palette.
-fn bmp_head(head: &[u8]) -> Option<(BmpRows, BitmapFacts)> {
-    if !head.starts_with(b"BM") {
-        return None;
-    }
-    let offset = le32(head, 10)? as usize;
-    let dib = le32(head, 14)? as usize;
-    if !matches!(dib, 40 | 108 | 124) {
-        return None;
-    }
-    let width = le32(head, 18)? as i32;
-    let height = le32(head, 22)? as i32;
-    if width <= 0 || height == 0 || height == i32::MIN {
-        return None;
-    }
-    if le16(head, 26)? != 1 || le16(head, 28)? != 1 || le32(head, 30)? != 0 {
-        return None;
-    }
-    if !matches!(le32(head, 46)?, 0 | 2) {
-        return None;
-    }
-    let palette = head.get(14 + dib..14 + dib + 8)?;
-    let entry = |i: usize| [palette[4 * i], palette[4 * i + 1], palette[4 * i + 2]];
-    let white_first = match (entry(0), entry(1)) {
-        ([0, 0, 0], [255, 255, 255]) => false,
-        ([255, 255, 255], [0, 0, 0]) => true,
-        _ => return None,
-    };
-    if offset < 14 + dib + 8 {
-        return None;
-    }
-    let (xppm, yppm) = (le32(head, 38)? as i32, le32(head, 42)? as i32);
-    let width = width as u32;
-    let rows = BmpRows {
-        offset,
-        line: (width as usize).div_ceil(32) * 4,
-        top_down: height < 0,
-    };
+fn bmp_head(head: &[u8]) -> Option<(BmpHead, BitmapFacts)> {
+    let (mut record, mut found) = ([BmpHead::default()], false);
+    blood::bitmap_bmp_head(head, &mut record, &mut found);
+    let [record] = record;
+    let [x, y] = record.ppm;
     let facts = BitmapFacts {
         source: BitmapSource::Bmp,
-        width,
-        height: height.unsigned_abs(),
+        width: record.width,
+        height: record.height,
         icc: None,
         srgb: false,
-        white_is_zero: white_first,
-        ppm: (xppm > 0 && yppm > 0).then_some((xppm as u32, yppm as u32)),
+        white_is_zero: record.white_first != 0,
+        ppm: (x > 0).then_some((x, y)),
     };
-    Some((rows, facts))
+    found.then_some((record, facts))
 }
 
 /// The facts of a BMP head read from a file (`bitmap_io::bitmap_source_at`).
@@ -278,7 +237,11 @@ pub(crate) fn bmp_facts(head: &[u8]) -> Option<BitmapFacts> {
 
 /// A BMP's pixels per metre as the resolution in pixels per inch.
 pub(crate) fn ppm_resolution((x, y): (u32, u32)) -> Resolution {
-    let ppi = |ppm: u32| (f64::from(ppm) * METRES_PER_INCH) as f32;
+    let ppi = |ppm: u32| {
+        let mut out = 0.0;
+        blood::bitmap_ppi(ppm, &mut out);
+        out
+    };
     Resolution {
         x: ppi(x),
         y: ppi(y),
@@ -289,22 +252,14 @@ pub(crate) fn ppm_resolution((x, y): (u32, u32)) -> Resolution {
 /// Zeroes each `stride(width)`-byte row's bits past `width`, IN PLACE on
 /// the caller-owned plane: the one pad-bit clear (module doc).
 pub(crate) fn clear_pad_bits(packed: &mut [u8], width: u32) {
-    let line = stride(width);
-    let used = width % 8;
-    if used == 0 || line == 0 {
-        return;
-    }
-    let keep = !(0xFFu8 >> used);
-    for row in packed.chunks_exact_mut(line) {
-        row[line - 1] &= keep;
-    }
+    blood::bitmap_clear_pad_bits(packed, width);
 }
 
 /// Every bit of a `width`-wide plane inverted, then its pad bits cleared:
 /// PSD's polarity (1 black) both ways, and an inverted file source's rows.
 pub(crate) fn flip_polarity(packed: &[u8], width: u32) -> Vec<u8> {
-    let mut out: Vec<u8> = packed.iter().map(|byte| !byte).collect();
-    clear_pad_bits(&mut out, width);
+    let mut out = packed.to_vec();
+    blood::bitmap_flip_polarity(&mut out, width);
     out
 }
 
@@ -407,22 +362,13 @@ fn tiff_rows(
 /// A 1-bit BMP's rows, top row first, each cut to the plane's stride.
 fn bmp_rows(bytes: &[u8], line: usize, size: usize, path: &str) -> Result<Vec<u8>, String> {
     let fail = |what: &str| format!("failed to decode {path}: {what}");
-    let (rows, facts) = bmp_head(bytes).ok_or_else(|| fail("the BMP header cannot be read"))?;
-    let height = facts.height as usize;
-    let end = rows
-        .line
-        .checked_mul(height)
-        .and_then(|n| n.checked_add(rows.offset))
-        .ok_or_else(|| fail("the image is too large"))?;
-    if end > bytes.len() {
+    let (head, _) = bmp_head(bytes).ok_or_else(|| fail("the BMP header cannot be read"))?;
+    if blood::bitmap_bmp_end(bytes.len(), &[head]) != blood::DONE {
         return Err(fail("the pixel data is truncated"));
     }
     let mut out = crate::precision_image::reserved_vec(size)?;
-    for y in 0..height {
-        let stored = if rows.top_down { y } else { height - 1 - y };
-        let at = rows.offset + stored * rows.line;
-        out.extend_from_slice(&bytes[at..at + line]);
-    }
+    out.resize(size, 0);
+    blood::bitmap_bmp_rows(bytes, &[head], line, &mut out);
     Ok(out)
 }
 
@@ -475,34 +421,19 @@ pub(crate) fn encode_bmp(
     if packed.len() as u64 != line as u64 * u64::from(dims.1) {
         return Err("encoding failed: the Bitmap plane does not match the dimensions".into());
     }
-    let (Ok(width), Ok(rows)) = (i32::try_from(dims.0), i32::try_from(dims.1)) else {
-        return Err("encoding failed: a BMP is at most 2147483647 pixels a side".into());
-    };
-    let padded = (dims.0 as usize).div_ceil(32) * 4;
-    let offset = 14 + 40 + 8;
-    let image = padded as u64 * height as u64;
-    let Ok(total) = u32::try_from(offset as u64 + image) else {
-        return Err("encoding failed: a BMP file is at most 4 GiB".into());
-    };
-    let ppm = |ppi: f32| (f64::from(ppi) / METRES_PER_INCH).round() as i32;
+    let (mut padded, mut total) = (0, 0);
+    match blood::bitmap_bmp_layout(dims.0, dims.1, &mut padded, &mut total) {
+        blood::DONE => {}
+        3 => {
+            return Err("encoding failed: a BMP is at most 2147483647 pixels a side".into());
+        }
+        _ => return Err("encoding failed: a BMP file is at most 4 GiB".into()),
+    }
     let resolution = resolution.sane();
-    let mut out = crate::precision_image::reserved_vec(total as usize)?;
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&total.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&(offset as u32).to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&width.to_le_bytes());
-    out.extend_from_slice(&rows.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&(image as u32).to_le_bytes());
-    out.extend_from_slice(&ppm(resolution.x).to_le_bytes());
-    out.extend_from_slice(&ppm(resolution.y).to_le_bytes());
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&[0, 0, 0, 0, 255, 255, 255, 0]);
+    let mut out: Vec<u8> = crate::precision_image::reserved_vec(total as usize)?;
+    out.resize(BMP_WRITTEN_HEAD_BYTES, 0);
+    let ppi = [resolution.x, resolution.y];
+    blood::bitmap_bmp_header(dims.0, dims.1, &ppi, &mut out);
     let mut sink = Polled::new(out, job);
     let pad = [0u8; 4];
     let rows = (|| -> std::io::Result<()> {

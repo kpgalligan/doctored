@@ -81,7 +81,7 @@ and `inspect_psd` / `inspect_psd_export` for the model).
 - **Formats.** The importer reads PSB, ZIP and ZIP-with-prediction at 8 bits and in the stored composite (only the
   kept planes are inflated), `Lr32` (`psd_import_float.rs`), and the layer block of an unsigned 8- or 16-bit RGB,
   CMYK, Gray or Lab TIFF or of a 32-bit float RGB TIFF in either byte order; any other TIFF opens flat. A
-  little-endian block is read through its big-endian form (`tiff_layers_order`; `tiff_layers::LITTLE_ENDIAN_MODELS`
+  little-endian block is read through its big-endian form (`tiff_layers_order`; `tiff_layers.blood`'s `little_endian_model`
   names the models): at 8 and 16 bits its layout is what Photoshop 26.10.0 takes measured, two in RGB (private
   `tiff_le_53_take.py`) and two in CMYK, Gray and Lab (private `tiff_le_77_take.py`, each model converted from RGB
   without flattening), the second take of each a held-out scene that opened unchanged: the same layout in every

@@ -30,12 +30,16 @@
 //! is how the format states the space its RGB is in. The encoder takes the
 //! largest channel's exponent and truncates each mantissa, so a round trip is
 //! within one mantissa step (1/256 of the largest channel's power of two).
+//!
+//! The walk of the header, its refusals and where the line goes are Blood's (`blood/radiance_hdr.blood`); the codec is
+//! called and the numbers' text is read and written here.
 
 use std::io::Cursor;
 
 use image::codecs::hdr::{HdrDecoder, HdrEncoder, HdrMetadata};
 use image::{ImageDecoder, Rgb};
 
+use crate::blood;
 use crate::cancel_io::{settle, Polled};
 use crate::exr_float::Chromaticities;
 use crate::job_control::JobContext;
@@ -68,62 +72,33 @@ fn problem(category: &str, label: &str, error: impl std::fmt::Display) -> String
     format!("Radiance HDR {category} for {label}: {error}")
 }
 
-/// The header's text lines up to the blank line that ends it, then the
-/// resolution line. `None` when the header never ends.
-fn header_lines(bytes: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
-    let mut lines = Vec::new();
-    let mut rest = bytes;
-    loop {
-        let end = rest.iter().position(|byte| *byte == b'\n')?;
-        let line = &rest[..end];
-        rest = &rest[end + 1..];
-        if line.is_empty() {
-            let end = rest.iter().position(|byte| *byte == b'\n')?;
-            return Some((lines, &rest[..end]));
-        }
-        lines.push(line);
-    }
-}
-
-/// The value of the LAST `key=` line, trimmed.
-fn header_value(lines: &[&[u8]], key: &str) -> Option<String> {
-    lines.iter().rev().find_map(|line| {
-        let text = String::from_utf8_lossy(line);
-        let (name, value) = text.split_once('=')?;
-        (name.trim() == key).then(|| value.trim().to_string())
-    })
-}
-
 /// The refusals the codec would word without naming the element, and the
 /// `PRIMARIES=` line it does not parse.
 fn header_checks(bytes: &[u8], label: &str) -> Result<Option<Chromaticities>, String> {
-    let (lines, resolution) =
-        header_lines(bytes).ok_or_else(|| problem("decode", label, "the header never ends"))?;
-    if let Some(format) = header_value(&lines, "FORMAT") {
-        if format != FORMAT_RGBE {
+    let (mut start, mut end) = (0, 0);
+    let answer = blood::radiance_header(bytes, &mut start, &mut end);
+    let text = String::from_utf8_lossy(&bytes[start..end]);
+    match answer {
+        blood::DONE => return Ok(None),
+        3 => return Err(problem("decode", label, "the header never ends")),
+        4 => {
             return Err(problem(
                 "format",
                 label,
-                format!("the pixel format {format} is unavailable; {FORMAT_RGBE} is supported"),
-            ));
+                format!("the pixel format {text} is unavailable; {FORMAT_RGBE} is supported"),
+            ))
         }
+        5 => {
+            return Err(problem(
+                "format",
+                label,
+                format!(
+                    "the orientation \"{text}\" is unavailable; -Y height +X width is supported"
+                ),
+            ))
+        }
+        _ => {}
     }
-    let resolution = String::from_utf8_lossy(resolution);
-    let mut parts = resolution.split_whitespace();
-    let tags = (parts.next(), parts.nth(1));
-    if tags != (Some("-Y"), Some("+X")) {
-        return Err(problem(
-            "format",
-            label,
-            format!(
-                "the orientation \"{}\" is unavailable; -Y height +X width is supported",
-                resolution.trim()
-            ),
-        ));
-    }
-    let Some(text) = header_value(&lines, "PRIMARIES") else {
-        return Ok(None);
-    };
     let numbers: Vec<f32> = text
         .split_whitespace()
         .filter_map(|number| number.parse::<f32>().ok())
@@ -248,10 +223,11 @@ pub(crate) fn encode_polled(
     settle(job, encoded)?;
     drop(pixels);
     // The header ends at its first blank line; the new line goes before it.
-    let blank = out
-        .windows(2)
-        .position(|pair| pair == b"\n\n")
-        .ok_or("Radiance HDR encode failed: the encoder wrote no header")?;
+    let (mut blank, mut found) = (0, false);
+    blood::radiance_blank(&out, &mut blank, &mut found);
+    if !found {
+        return Err("Radiance HDR encode failed: the encoder wrote no header".into());
+    }
     let numbers: Vec<String> = primaries
         .iter()
         .flatten()

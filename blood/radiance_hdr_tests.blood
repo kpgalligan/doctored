@@ -1,0 +1,20 @@
+namespace doctored.radiance_hdr
+
+test "whitespace of each length is trimmed, and nothing else" {
+    let text: [u8; 11] = b" \xe2\x80\x83a\xc2\xa0b\xc2\x85\t"
+    let ends = trimmed(text, 0, 11)
+    assert ends.0 == 4
+    assert ends.1 == 8
+    // Half of a character is none of one.
+    assert trimmed(b"\xe2\x80", 0, 2).0 == 0
+    assert trimmed(b"  ", 0, 2).0 == trimmed(b"  ", 0, 2).1
+}
+
+test "the last line with a key is the one read" {
+    let text: str = "#?RGBE\nFORMAT=a\n FORMAT = b \n\n-Y 1 +X 2\n"
+    let found = header(text)
+    assert found is .Some(h) && h.format is .Some(v) && v.0 == 26 && v.1 == 27
+    assert header("#?RGBE\nFORMAT=a\n") is .None
+    assert upright("-Y 1 +X 2", 0, 9)
+    assert !upright("-Y +X 2", 0, 7)
+}

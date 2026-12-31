@@ -88,10 +88,10 @@ Detail belongs in the source file's own header comment.
 - `psd_framing.rs` — leaf: the three layered containers' field widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
 - `psd_spot_records.rs` (KERNEL) — the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`).
 - `psd_spot.rs` — PSD/PSB spot channels: the container read and loss lines, `with_psd_spots` at both depths, `psd_spot_planes` for the writers.
-- `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout, `saved_chunks_held`, the Multiband read and its chunk-at-a-time check, the polarity; `SpotCoverage`.
+- `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout, `saved_chunks_held` and the samples both ways (Blood's), the Multiband read and its check; `SpotCoverage`.
 - `tiff_spot.rs` — TIFF spot channels, flat and layered: records from tag 34377, `with_(layered_)tiff_spots`, planes, plan terms, keep refusal.
-- `tiff_layers.rs` — Photoshop's layer block in a TIFF (tags 34377/34675/37724): `ByteOrder`, the locator (8/16 bits, `II` per `LITTLE_ENDIAN_MODELS`; 32-bit float RGB); re-exports the writer.
-- `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF (the unread ones too): Save's question for a TIFF opened flat.
+- `tiff_layers.rs` — Photoshop's layer block in a TIFF (tags 34377/34675/37724): `ByteOrder`, the locator over Blood's scan (8/16 bits, 32-bit float RGB); re-exports the writer.
+- `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF: Save's question for a TIFF opened flat; the walk is Blood's.
 - `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, ordinary masks.
@@ -120,7 +120,7 @@ Detail belongs in the source file's own header comment.
 - `psd_export_lab.rs` — a Lab document's PSD/PSB/layered-TIFF export: report, save, Photoshop's Lab layout (L1–L4), `channels_lab`, `LbCl` (`srgb_lbcl`).
 - `psd_export_bake.rs` — the adjustment stamp: the pixels an adjustment layer with no Photoshop record is exported as, for the byte and the typed document.
 - `psd_export_cmyk.rs` — a CMYK document's PSD/PSB/layered-TIFF export: inventory, record walk (fills as `PtFl`/`SoCo`/`GdFl`), five-plane composite, plan.
-- `jxl_encode.rs` — lossless JPEG XL encoding of an 8-bit RGBA image for the export workspace's `jxl` format (a wrapper over `zune-jpegxl`; nothing decodes one).
+- `jxl_encode.rs` — lossless JPEG XL encoding of an 8-bit RGBA image for the export workspace's `jxl` format, over `zune-jpegxl`; the alpha test and channels are Blood's.
 - `doc_evaluation.rs` / `precision_evaluation.rs` / `evaluation_native.rs` / `ffi_evaluation.rs` — the VERSIONED EVALUATION POLICY (P7-24): `encoded` (default) or `linear_light`, per document.
 - `layer_insert.rs` / `precision_insert.rs` / `ffi_insert.rs` — WHERE a newly created entry lands, at BOTH depths (Phase 12E-2): `InsertPosition`, `InsertSlot` and the shared `slot` rule.
 - `doc_identity.rs` / `ffi_identity.rs` — STABLE LAYER IDENTITY at both depths: `NEXT_LAYER_ID`, the minting rule, the id lookups, and the content and mask storage identities.
@@ -493,8 +493,8 @@ Detail belongs in the source file's own header comment.
 - `lab_rgb.rs` — the export's Lab → RGB stage (`lab_to_rgb_image`) and the fit-first layer thumbnail (`lab_thumbnail_rgba8`).
 - `lab_save.rs` — the Lab TIFF save, its request and plan (`save_lab`, `save_lab_plan`; no ICC, alpha only when not opaque).
 - `lab_tiff_read.rs` — which flat Lab TIFFs open (Photometric 8/9, header only over `tiff_directory`, `lab_source_at`) and `open_lab`; `open_plan`.
-- `tiff_directory.rs` — KERNEL leaf: a classic TIFF's first directory (header only), the bytes/file readers and the patching `Overlay` (Lab and palette TIFF opens).
-- `tiff_pages.rs` (KERNEL) — multipage TIFF: which images are pages, which open as layers, their sentences, and `with_page`, the patch making one page the file.
+- `tiff_directory.rs` — KERNEL leaf: a classic TIFF's first directory (read by Blood), the bytes/file readers and the patching `Overlay` (Lab, palette, spot, 1-bit opens).
+- `tiff_pages.rs` (KERNEL) — multipage TIFF: which images are pages and which open as layers (Blood's walk), their sentences, and `with_page`, the patch making one page the file.
 - `doc_tiff_pages.rs` — multipage TIFF opens over `tiff_pages`: byte, and typed `stack_tiff_pages` (RGB, float, CMYK, Gray, Lab); page 1 as the file, each later page a hidden layer "Page n".
 - `lab_limits.rs` — leaf: the flat Lab TIFF open's measured `OPEN_BYTES_PER_PIXEL`.
 - `lab_native.rs` — the Lab document in the native format: word 107 in the CMYK slot and the `LAB ` table before LIDS.
@@ -539,7 +539,7 @@ Detail belongs in the source file's own header comment.
 - `bitmap_convert.rs` — Mode ▸ Bitmap from 8-bit Gray (options, pattern tile, Output resolution, plan, one-layer rule), Gray back with a Size Ratio.
 - `bitmap_native.rs` — the Bitmap document in the native format: word 110 in the Gray word's place, GRAY then the `BTMP` table before LIDS.
 - `ffi_bitmap.rs` — the Bitmap mode's exports: Mode ▸ Bitmap, Bitmap → Grayscale and plans; the 1-bit source test, its open, the Bitmap PSD open.
-- `bitmap_codec.rs` — KERNEL: which 1-bit PNG/TIFF/BMP files claim, their decode to the plane, PNG/BMP encoders, polarity flip, pad clear.
+- `bitmap_codec.rs` — KERNEL: which 1-bit PNG/TIFF/BMP files hold a plane, their decode, PNG/BMP encoders, polarity flip; headers, BMP rows and pad bits are Blood's.
 - `bitmap_io.rs` — the 1-bit PNG/TIFF/BMP open (`open_bitmap`, plan 42 B/px), `from_bitmap_plane`, the header-only source test.
 - `bitmap_psd.rs` — colour-mode-0 PSD/PSB: import report, stored-composite open, export report and writer (1 is black).
 - `bitmap_export.rs` — the kept 1-bit PNG/TIFF/BMP export (bit_depth 1 reply), its refusals and plan (2 B/px).
@@ -560,7 +560,7 @@ Detail belongs in the source file's own header comment.
 - `tiff_float.rs` — the Phase 11D floating-point TIFF SEAM, pure and with no policy of its own; `float_io.rs` is its only in-crate caller and owns what a value above 1.0 MEANS.
 - `float_document.rs` / `float_io.rs` / `float_native.rs` / `float_stats.rs` / `ffi_float.rs` — the 11F 32-BIT FLOAT MODE; `build(.., float)` is the ONE storage gate; words 67/72 float masters.
 - `exr_float.rs` — the OpenEXR SEAM: inspect, decode and encode over the `exr` crate, pure and with no policy; `float_io.rs` owns alpha, primaries and the finite rule.
-- `radiance_hdr.rs` — the Radiance RGBE SEAM: inspect, decode and encode over `image::codecs::hdr`, with the `PRIMARIES=` line; no policy of its own.
+- `radiance_hdr.rs` — the Radiance RGBE SEAM over `image::codecs::hdr`: inspect, decode, encode, the `PRIMARIES=` line; the header's walk is Blood's; no policy of its own.
 - `float_primaries.rs` — xy chromaticities: Rec.709, Display P3 and BT.2020 constants, the 0.002 match, `conversion` between primaries and `luminance_row` (arithmetic in `blood/`).
 - `hdr_transfer.rs` — kernel: BT.2100 PQ and HLG signal↔linear and the one reference-white rule (1.0 = 203 cd/m², an SDR base's white for a gain map); in `blood/`.
 - `float_host_intake.rs` — a host-decoded HDR still (f32 linear, or PQ/HLG codes) into a float document through `float_io::document_of`.
@@ -617,10 +617,10 @@ Detail belongs in the source file's own header comment.
 - `develop_inspect.rs` / `ffi_develop_inspect.rs` — read-only inspection of retained u16/f32 masters; the f32 rule-X preview at Fit/100 %, float clipping, HDR marker; the Fit pick.
 - `clip_display.rs` / `ffi_clip_display.rs` — the ⌥-drag Levels/Curves clipping display: a transient threshold image of an edited composite; u16 0/65535, f32 >= 1.0 / <= 0.0; the > 1.0 HDR predicate.
 - `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — preserving RGB/RGBA16 PNG/TIFF input, metadata sidecar/TIFF encoder, native pixel payloads, typed C owners.
-- `flat_png.rs` — kernel, 13C-5: the 8-bit flat PNG save and export through `png_rows8`, the profile, EXIF and splice chunks taken from `PngEncoder`'s 1×1 encode.
-- `png_rows8.rs` — kernel, 13C-2a: the ONE 8-bit PNG encoder, row by row to a `NativeSink` (png 0.18.1's adaptive filter and fdeflate), `PngEncoder`'s bytes.
-- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form RGBA8/gray PNG spans and raw masks into tiles; the band figure.
-- `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, read in an `iCCP`'s place by every PNG open.
+- `flat_png.rs` — kernel, 13C-5: the 8-bit flat PNG save and export through `png_rows8`, the chunks around the data taken from `PngEncoder`'s 1×1 encode, found by Blood.
+- `png_rows8.rs` — kernel, 13C-2a: the ONE 8-bit PNG encoder, row by row to a `NativeSink`, `PngEncoder`'s bytes; the adaptive filter and IHDR are Blood's, the compressor fdeflate's.
+- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans (told by Blood) and raw masks into tiles; the band figure.
+- `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, in an `iCCP`'s place at every open; the numbers are Blood's.
 - `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, with no whole-plane decode buffer beside them.
 - `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage (scan, pair stage in `blood/`); ink assembly into RGBA16 (f32 at 32 bits); a publication.
 - `artwork_ops_coverage.rs` — KERNEL: `rasterize_ops`, a path whose subpaths fold by held ops, one cluster per row (`blood/artwork_ops_coverage.blood`); `ops_coverage` test seam.

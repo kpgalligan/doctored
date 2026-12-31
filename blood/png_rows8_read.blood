@@ -1,0 +1,80 @@
+// Whether a stored PNG is in the 8-bit writer's form, ported from `core/src/png_rows8_read.rs`, whose module doc has the
+// form. The decode through `png`'s row reader into tiles is there.
+namespace doctored.png_rows8_read
+
+/// The signature, then IHDR's length and type as the first chunk spells them.
+const START: [u8; 16] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"
+/// The signature, IHDR's length and type, and its 13 data bytes.
+const HEAD_BYTES: u64 = 8 + 8 + 13
+/// A chunk's length, type and CRC around its data.
+const CHUNK_FRAMING_BYTES: u64 = 12
+
+/// Whether the PNG of `length` bytes that `read(offset, out)` reads is in the writer's form for `channels` (4: RGBA, colour
+/// type 6; 1: gray, colour type 0): the PNG signature, an IHDR of bit depth
+/// 8, that colour type, compression 0, filter 0 and interlace 0, and a chunk
+/// walk that meets nothing but IHDR, IDAT and IEND and ends at the span's
+/// end. Anything else, a malformed head or chunk walk included, is
+/// false, and the caller decodes the PNG whole.
+///
+/// The walk reads one chunk head at a time, and a span of very many empty
+/// chunks (only a hand-made file holds one: the writer emits three) would
+/// be one long unpolled stretch, so it polls `job` once every
+/// `EVERY_INTERVAL` (4096) chunks, through `JobContext.every`
+/// counted from the first chunk: the writer's three never reach the
+/// interval, so a native open of the writer's planes keeps its checkpoint
+/// count. (The 16-bit reader's walk, `precision_png_rows::decode_native_png`
+/// over `payload_chunks`, polls at every chunk.)
+fn writer_form(length: u64, channels: u8, job: doctored.job.JobContext, context: u64) -> bool
+    needs { doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let colour: u8 = match channels {
+        4 => 6,
+        1 => 0,
+        _ => return false,
+    }
+    if length < HEAD_BYTES { return false }
+    let head: Vec<u8> = Vec.filled(HEAD_BYTES, 0)
+    doctored.source.span(context, 0, mut head)?
+    let ihdr = head[16..HEAD_BYTES]
+    if !doctored.tiff_layers.same(head[0..16], START)
+        || ihdr[8] != 8
+        || ihdr[9] != colour
+        || ihdr[10] != 0
+        || ihdr[11] != 0
+        || ihdr[12] != 0
+    {
+        return false
+    }
+    let at: u64 = 8
+    let read: u64 = 0
+    let chunk: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    while at < length {
+        if length - at < CHUNK_FRAMING_BYTES { return false }
+        read += 1
+        job.every(read)?
+        doctored.source.span(context, at, mut chunk)?
+        let kind = chunk[4..8]
+        if !doctored.tiff_layers.same(kind, b"IHDR")
+            && !doctored.tiff_layers.same(kind, b"IDAT")
+            && !doctored.tiff_layers.same(kind, b"IEND")
+        {
+            return false
+        }
+        at += doctored.tiff_directory.u32_of(true, chunk[0..4]).to_u64() + CHUNK_FRAMING_BYTES
+    }
+    at == length
+}
+
+/// For `core/src/png_rows8_read.rs`. Answers 1, or 2 when the host stopped it; a trap answers 0.
+@export("drb_png_writer_form")
+pub fn export_writer_form(length: u64, channels: u8, mut out: bool, context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        out = writer_form(length, channels, doctored.job.JobContext { host: job }, context)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

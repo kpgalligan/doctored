@@ -26,6 +26,7 @@ use crate::art_history_stroke::ArtRecord;
 use crate::artwork_window::Window;
 use crate::bayesian_color;
 use crate::bayesian_matting;
+use crate::bitmap_codec::{BmpHead, PngFacts, TiffFacts};
 use crate::bitmap_method::{DiffusionRecord, ErrorTap, ScreenRecord};
 use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
@@ -84,6 +85,10 @@ use crate::style_fx_bevel_emboss::BevelRecord;
 use crate::style_fx_gradient_overlay::Visited;
 use crate::style_gradient::{Numbers as SamplerNumbers, Placement, Stop};
 use crate::style_matte::Soft;
+use crate::tiff_directory::Entry as DirectoryEntry;
+use crate::tiff_layers::Located;
+use crate::tiff_spot_samples::LayoutRecord as SpotLayoutRecord;
+use crate::tiff_view::Entry as IfdEntry;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 
@@ -2276,6 +2281,84 @@ exports! {
     fn colorize_u16 = drb_colorize_u16(
         slice src: u16, slice size: u32, slice rows: [f64; 3], slice plane: [f64; 2],
         val side: u32, edit out: u16, val context: u64, val job: u64);
+
+    // `blood/tiff_directory.blood` and `blood/tiff_view.blood`. A context reads the file's spans (`blood_host::reading`).
+    fn tiff_directory = drb_tiff_directory(
+        out big: u32, edit entries: DirectoryEntry, out count: usize, out found: bool,
+        val context: u64);
+    fn tiff_scalar = drb_tiff_scalar(
+        val big: u32, slice entries: DirectoryEntry, val tag: u16, out out: u32, out found: bool);
+    fn tiff_shorts = drb_tiff_shorts(
+        val big: u32, slice entries: DirectoryEntry, val tag: u16, val max: u32, edit out: u16,
+        out count: usize, out start: u64, val context: u64);
+    fn tiff_overlay = drb_tiff_overlay(edit buf: u8, val start: u64, val at: u64, slice bytes: u8);
+    fn tiff_header = drb_tiff_header(
+        slice bytes: u8, val whole: u32, out form: u32, out ifd0: usize, out found: bool);
+    fn tiff_ifd = drb_tiff_ifd(
+        slice bytes: u8, val form: u32, val at: usize, edit entries: IfdEntry, out count: usize,
+        out link: usize, out found: bool);
+    fn tiff_data_range = drb_tiff_data_range(
+        slice bytes: u8, val form: u32, slice entry: IfdEntry, out start: usize, out end: usize,
+        out found: bool);
+    fn tiff_type_size = drb_tiff_type_size(val kind: u16, val big: u32, out out: usize, out found: bool);
+
+    // `blood/tiff_layers.blood`, `blood/tiff_layer_block.blood`, `blood/tiff_pages.blood`,
+    // `blood/tiff_spot_samples.blood` and `blood/psd_spot_records.blood`.
+    fn tiff_layers = drb_tiff_layers(slice bytes: u8, edit out: Located, out found: bool);
+    fn tiff_has_layers = drb_tiff_has_layers(val size: u64, out out: bool, val context: u64);
+    fn tiff_has_layer_block = drb_tiff_has_layer_block(out out: bool, val context: u64);
+    fn tiff_pages = drb_tiff_pages(
+        slice bytes: u8, val max_pixels: u64, out stopped: u32, out big: bool, val context: u64);
+    fn tiff_page_lay = drb_tiff_page_lay(
+        edit bytes: u8, val big: bool, val offset: usize, val link: usize, edit saved: u8);
+    fn tiff_page_restore = drb_tiff_page_restore(
+        edit bytes: u8, val big: bool, val link: usize, slice saved: u8);
+    fn spot_layout = drb_spot_layout(slice bytes: u8, edit out: SpotLayoutRecord, out found: bool);
+    fn spot_chunks_held = drb_spot_chunks_held(
+        slice bytes: u8, slice layout: SpotLayoutRecord, out out: bool);
+    fn spot_stored8 = drb_spot_stored8(slice run: u8, val depth: u32, edit out: u16);
+    fn spot_stored16 = drb_spot_stored16(slice run: u16, val depth: u32, edit out: u16);
+    fn spot_plane8 = drb_spot_plane8(
+        slice raw: u8, val samples: usize, val sample: usize, edit out: u16);
+    fn spot_plane16 = drb_spot_plane16(
+        slice raw: u16, val samples: usize, val sample: usize, edit out: u16);
+    fn psd_stored = drb_psd_stored(val coverage: u16, val max: u16, out out: u16);
+
+    // `blood/gray_io.blood`, `blood/png_declared.blood`, `blood/png_rows8.blood`, `blood/png_rows8_read.blood` and
+    // `blood/flat_png.blood`.
+    fn png_chunk = drb_png_chunk(slice head: u8, val at: usize, out size: usize, out found: bool);
+    fn png_declared = drb_png_declared(
+        slice png: u8, val gray: bool, out gamma: f64, edit chromaticities: [f32; 2], out has: u32);
+    fn png_columns = drb_png_columns(
+        slice chromaticities: [f32; 2], edit columns: [i32; 3], edit chad: i32, out found: bool);
+    fn png_gamma_fixed = drb_png_gamma_fixed(val gamma: f64, out out: i32);
+    fn png_adaptive_filter = drb_png_adaptive_filter(
+        val bpp: usize, slice previous: u8, slice current: u8, edit output: u8, out kind: u8);
+    fn png_head = drb_png_head(val width: u32, val height: u32, val channels: u8, edit out: u8);
+    fn png_writer_form = drb_png_writer_form(
+        val length: u64, val channels: u8, out out: bool, val context: u64, val job: u64);
+    fn png_around = drb_png_around(slice probe: u8, edit out: usize, out found: bool);
+
+    // `blood/bitmap_codec.blood`, `blood/radiance_hdr.blood`, `blood/exr_float.blood` and `blood/jxl_encode.blood`.
+    fn bitmap_png_facts = drb_bitmap_png_facts(slice head: u8, edit out: PngFacts, out found: bool);
+    fn bitmap_tiff_facts = drb_bitmap_tiff_facts(
+        edit out: TiffFacts, out found: bool, val context: u64);
+    fn bitmap_bmp_head = drb_bitmap_bmp_head(slice head: u8, edit out: BmpHead, out found: bool);
+    fn bitmap_ppi = drb_bitmap_ppi(val ppm: u32, out out: f32);
+    fn bitmap_clear_pad_bits = drb_bitmap_clear_pad_bits(edit packed: u8, val width: u32);
+    fn bitmap_flip_polarity = drb_bitmap_flip_polarity(edit packed: u8, val width: u32);
+    fn bitmap_bmp_end = drb_bitmap_bmp_end(val length: usize, slice head: BmpHead);
+    fn bitmap_bmp_rows = drb_bitmap_bmp_rows(
+        slice bytes: u8, slice head: BmpHead, val line: usize, edit out: u8);
+    fn bitmap_bmp_layout = drb_bitmap_bmp_layout(
+        val width: u32, val height: u32, out line: usize, out total: u32);
+    fn bitmap_bmp_header = drb_bitmap_bmp_header(
+        val width: u32, val height: u32, slice ppi: f32, edit out: u8);
+    fn radiance_header = drb_radiance_header(slice bytes: u8, out start: usize, out end: usize);
+    fn radiance_blank = drb_radiance_blank(slice bytes: u8, out out: usize, out found: bool);
+    fn non_finite = drb_non_finite(slice samples: f32, out out: u64);
+    fn jxl_opaque = drb_jxl_opaque(slice raw: u8, out out: bool);
+    fn jxl_colour = drb_jxl_colour(slice raw: u8, edit out: u8);
 }
 
 /// `answer`, or a panic with the trap's message when it is 0 (module doc). Call it on the thread
@@ -2404,6 +2487,11 @@ pub mod probe_styles;
 #[doc(hidden)]
 #[path = "blood_probe_colour.rs"]
 pub mod probe_colour;
+
+/// The image files, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_files.rs"]
+pub mod probe_files;
 
 #[doc(hidden)]
 #[path = "blood_probe_effects.rs"]

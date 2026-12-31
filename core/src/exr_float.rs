@@ -39,6 +39,9 @@
 //! ([`ExrPlan::scratch_bytes`]: the RGBA f32 plane this returns plus the
 //! crate's block buffers), so a caller admits the allocation before it
 //! happens — `tiff_float::inspect` / `decode`'s split.
+//!
+//! All of this is what is asked of the `exr` crate and its headers; the count of non-finite samples is Blood's
+//! (`blood/exr_float.blood`).
 
 use std::cell::Cell;
 use std::io::Cursor;
@@ -254,7 +257,8 @@ pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<ExrImage, String>
             "sample count differs from the declared dimensions",
         ));
     }
-    let non_finite = samples.iter().filter(|v| !v.is_finite()).count() as u64;
+    let mut non_finite = 0;
+    crate::blood::non_finite(&samples, &mut non_finite);
     Ok(ExrImage {
         plan,
         samples,

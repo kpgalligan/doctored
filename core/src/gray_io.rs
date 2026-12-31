@@ -163,19 +163,19 @@ pub(crate) fn png_head_from(reader: &mut impl Read) -> Option<Vec<u8>> {
     }
 }
 
-/// A PNG chunk's type and data, in order (the head's chunks only).
+/// A PNG chunk's type and data, in order (the head's chunks only), each found by `blood/gray_io.blood`.
 pub(crate) fn png_chunk_data(head: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut out = Vec::new();
     let mut at = 8usize;
-    while let Some(chunk) = head.get(at..at + 8) {
-        let size = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize;
-        let Some(data) = head.get(at + 8..at + 8 + size) else {
-            break;
-        };
-        out.push((&chunk[4..8], data));
+    loop {
+        let (mut size, mut found) = (0, false);
+        crate::blood::png_chunk(head, at, &mut size, &mut found);
+        if !found {
+            return out;
+        }
+        out.push((&head[at + 4..at + 8], &head[at + 8..at + 8 + size]));
         at += size + 12;
     }
-    out
 }
 
 /// The facts of a gray PNG head: (bit depth, has `sRGB`, the `iCCP` profile

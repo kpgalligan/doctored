@@ -1,0 +1,262 @@
+// The one walk of a whole TIFF stream's directories, classic or BigTIFF, ported from `core/src/tiff_view.rs`, whose
+// module doc has the two scopes and the rule for a crafted value. The tags and what the directories say are there.
+//
+// A header is told apart from the bytes it was read from: each function takes both.
+namespace doctored.tiff_view
+
+/// TIFF field types this crate can size. An unknown code makes an ENTRY
+/// unreadable, never the block: the walk skips it rather than guessing a
+/// width.
+pub const TYPE_SHORT: u16 = 3
+pub const TYPE_LONG: u16 = 4
+
+/// At most this many entries per IFD. A real IFD has tens; a thousand is
+/// generous and bounds the work a crafted block can ask for.
+const MAX_IFD_ENTRIES: u64 = 1000
+
+/// One IFD entry, located rather than decoded: 2-byte tag, 2-byte type, a
+/// count (4 bytes classic, 8 BigTIFF), then a value field (4 bytes classic,
+/// 8 BigTIFF) that holds the value inline when `count * type size` fits and
+/// an offset otherwise.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    pub count: u64
+    /// Offset OF the 4- or 8-byte value field, from the start of the TIFF
+    /// stream.
+    pub field: u64
+    pub tag: u16
+    pub kind: u16
+    pub unused: u32
+}
+
+/// A TIFF stream's header. Every offset in the structure is measured from byte 0
+/// of it.
+@derive(Copy)
+pub struct Tiff {
+    pub big_endian: bool
+    /// BigTIFF (version 43): 8-byte offsets, counts and value fields. Only
+    /// `file` ever sets it.
+    pub big: bool
+    /// Offset of IFD0.
+    pub ifd0: u64
+}
+
+/// `None` unless the 8-byte header is well formed: `II` or `MM`, magic
+/// 42 in that order, and an IFD0 offset that is at least 8 and inside
+/// the block. Classic only: an EXIF blob is never BigTIFF.
+fn classic(bytes: [u8]) -> Option<Tiff> {
+    let .Some(t) = ordered(bytes) else { return .None }
+    let .Some(version) = t.u16_at(bytes, 2) else { return .None }
+    if version != 42 { return .None }
+    let .Some(offset) = t.u32_at(bytes, 4) else { return .None }
+    let ifd0 = offset.to_u64()
+    if ifd0 < 8 || ifd0 >= bytes.len() { return .None }
+    .Some(Tiff { big_endian: t.big_endian, big: false, ifd0 })
+}
+
+/// A whole TIFF file: classic exactly as `classic`, or BigTIFF —
+/// version 43, an offset bytesize of 8, a zero reserved word, and a u64
+/// IFD0 offset at byte 8 that is at least 16 and inside the file.
+pub fn file(bytes: [u8]) -> Option<Tiff> {
+    let .Some(t) = ordered(bytes) else { return .None }
+    let .Some(version) = t.u16_at(bytes, 2) else { return .None }
+    if version != 43 { return classic(bytes) }
+    let .Some(width) = t.u16_at(bytes, 4) else { return .None }
+    let .Some(reserved) = t.u16_at(bytes, 6) else { return .None }
+    if width != 8 || reserved != 0 { return .None }
+    let .Some(ifd0) = t.u64_at(bytes, 8) else { return .None }
+    if ifd0 < 16 || ifd0 >= bytes.len() { return .None }
+    .Some(Tiff { big_endian: t.big_endian, big: true, ifd0 })
+}
+
+/// The byte order mark alone; the caller checks the version.
+fn ordered(bytes: [u8]) -> Option<Tiff> {
+    if bytes.len() < 2 { return .None }
+    let big_endian = bytes[0] == 'M' && bytes[1] == 'M'
+    if !big_endian && !(bytes[0] == 'I' && bytes[1] == 'I') { return .None }
+    .Some(Tiff { big_endian, big: false, ifd0: 0 })
+}
+
+/// Whether `bytes` holds `count` bytes at `at`.
+fn holds(bytes: [u8], at: u64, count: u64) -> bool { at <= bytes.len() && count <= bytes.len() - at }
+
+pub fn Tiff.u16_at(t: Tiff, bytes: [u8], at: u64) -> Option<u16> {
+    if !holds(bytes, at, 2) { return .None }
+    .Some(doctored.tiff_directory.u16_of(t.big_endian, bytes[at..at + 2]))
+}
+
+pub fn Tiff.u32_at(t: Tiff, bytes: [u8], at: u64) -> Option<u32> {
+    if !holds(bytes, at, 4) { return .None }
+    .Some(doctored.tiff_directory.u32_of(t.big_endian, bytes[at..at + 4]))
+}
+
+pub fn Tiff.u64_at(t: Tiff, bytes: [u8], at: u64) -> Option<u64> {
+    if !holds(bytes, at, 8) { return .None }
+    .Some(doctored.tiff_directory.u64_of(t.big_endian, bytes[at..at + 8]))
+}
+
+/// The offset stored at `at`: a u32 in a classic stream, a u64 in a
+/// BigTIFF. `None` when it is unreadable.
+pub fn Tiff.offset_at(t: Tiff, bytes: [u8], at: u64) -> Option<u64> {
+    if t.big { return t.u64_at(bytes, at) }
+    let .Some(offset) = t.u32_at(bytes, at) else { return .None }
+    .Some(offset.to_u64())
+}
+
+/// The width of a value field: 4 bytes classic, 8 BigTIFF.
+fn Tiff.field_width(t: Tiff) -> u64 { if t.big { 8 } else { 4 } }
+
+/// The entries of the IFD at `at`, handed to `take` in their order, plus how many they are and the offset of its
+/// next-IFD link.
+/// Classic: a u16 count, 12-byte entries, a 4-byte link. BigTIFF: a u64
+/// count, 20-byte entries, an 8-byte link. `None` when the count or the
+/// extent runs past the block, or the count is past `MAX_IFD_ENTRIES`; the entries handed over before it are then
+/// nothing.
+pub fn Tiff.ifd(t: Tiff, bytes: [u8], at: u64, take: (u64, Entry) -> ()) -> Option<(u64, u64)> {
+    let counted: Option<u64> = if t.big {
+        t.u64_at(bytes, at)
+    } else if t.u16_at(bytes, at) is .Some(n) {
+        .Some(n.to_u64())
+    } else {
+        .None
+    }
+    let .Some(count) = counted else { return .None }
+    let head: u64 = if t.big { 8 } else { 2 }
+    let size: u64 = if t.big { 20 } else { 12 }
+    let value: u64 = if t.big { 12 } else { 8 }
+    if count > MAX_IFD_ENTRIES { return .None }
+    // The count was read at `at`, so none of these sums wraps.
+    let first = at + head
+    let link = first + count * size
+    // The link's own bytes must be inside the block too.
+    if link + t.field_width() > bytes.len() { return .None }
+    for i in 0..count {
+        let e = first + size * i
+        let .Some(tag) = t.u16_at(bytes, e) else { return .None }
+        let .Some(kind) = t.u16_at(bytes, e + 2) else { return .None }
+        let .Some(values) = t.offset_at(bytes, e + 4) else { return .None }
+        let entry = Entry { count: values, field: e + value, tag, kind, unused: 0 }
+        // An entry whose out-of-line datum leaves the block is corrupt.
+        if t.data_range(bytes, entry) is .None { return .None }
+        take(i, entry)
+    }
+    .Some((count, link))
+}
+
+/// Where the entry's DATA lives: the value field itself when it fits
+/// (4 bytes classic, 8 BigTIFF), the offset it holds otherwise. `None`
+/// for an unreadable extent — which includes an unknown type code, whose
+/// width we refuse to guess.
+pub fn Tiff.data_range(t: Tiff, bytes: [u8], e: Entry) -> Option<(u64, u64)> {
+    let width = t.field_width()
+    let .Some(unit) = type_size(e.kind, t.big) else {
+        // An unknown type is skipped, not fatal: the entry stays opaque.
+        return .Some((e.field, e.field + width))
+    }
+    if e.count > std.u64.MAX / unit { return .None }
+    let total = e.count * unit
+    if total <= width { return .Some((e.field, e.field + width)) }
+    let .Some(at) = t.offset_at(bytes, e.field) else { return .None }
+    if !holds(bytes, at, total) { return .None }
+    .Some((at, at + total))
+}
+
+/// The entry's first value as an unsigned integer, for the inline
+/// SHORT/LONG cases this crate reads.
+pub fn Tiff.scalar(t: Tiff, bytes: [u8], e: Entry) -> Option<u32> {
+    match e.kind {
+        TYPE_SHORT => {
+            let .Some(v) = t.u16_at(bytes, e.field) else { return .None }
+            .Some(v.to_u32())
+        }
+        TYPE_LONG => t.u32_at(bytes, e.field),
+        _ => .None,
+    }
+}
+
+/// The width of one value of a TIFF field type; `None` for a code this
+/// crate does not know. BigTIFF adds IFD (13, 4 bytes) and the 8-byte
+/// LONG8 / SLONG8 / IFD8 (16, 17, 18); a classic stream keeps the classic
+/// table.
+fn type_size(kind: u16, big: bool) -> Option<u64> {
+    match kind {
+        1 | 2 | 6 | 7 => .Some(1),
+        3 | 8 => .Some(2),
+        4 | 9 | 11 => .Some(4),
+        5 | 10 | 12 => .Some(8),
+        13 if big => .Some(4),
+        16 | 17 | 18 if big => .Some(8),
+        _ => .None,
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_view.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written. A stream's
+// form crosses as two bits: 1 for `MM`, 2 for a BigTIFF.
+
+fn formed(form: u32) -> Tiff { Tiff { big_endian: form & 1 != 0, big: form & 2 != 0, ifd0: 0 } }
+
+/// `whole` of 1 reads a BigTIFF too.
+@export("drb_tiff_header")
+pub fn export_header(
+    bytes: [u8],
+    whole: u32,
+    mut form: u32,
+    mut ifd0: u64,
+    mut found: bool,
+) -> i32 {
+    let made = if whole != 0 { file(bytes) } else { classic(bytes) }
+    found = made.is_some()
+    if made is .Some(t) {
+        form = (if t.big_endian { 1u32 } else { 0 }) | (if t.big { 2u32 } else { 0 })
+        ifd0 = t.ifd0
+    }
+    1
+}
+
+/// `entries` holds `MAX_IFD_ENTRIES`.
+@export("drb_tiff_ifd")
+pub fn export_ifd(
+    bytes: [u8],
+    form: u32,
+    at: u64,
+    mut entries: [Entry],
+    mut count: u64,
+    mut link: u64,
+    mut found: bool,
+) -> i32 {
+    let made = formed(form).ifd(bytes, at, { i, e => entries[i] = e })
+    found = made.is_some()
+    if made is .Some(ends) {
+        count = ends.0
+        link = ends.1
+    }
+    1
+}
+
+/// `entry` is one.
+@export("drb_tiff_data_range")
+pub fn export_data_range(
+    bytes: [u8],
+    form: u32,
+    entry: [Entry],
+    mut start: u64,
+    mut end: u64,
+    mut found: bool,
+) -> i32 {
+    let made = formed(form).data_range(bytes, entry[0])
+    found = made.is_some()
+    if made is .Some(range) {
+        start = range.0
+        end = range.1
+    }
+    1
+}
+
+@export("drb_tiff_type_size")
+pub fn export_type_size(kind: u16, big: u32, mut out: u64, mut found: bool) -> i32 {
+    let made = type_size(kind, big != 0)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}

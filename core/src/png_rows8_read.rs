@@ -24,21 +24,17 @@
 //! Errors are bare sentences; each caller adds its plane's prefix.
 //! [`band_scratch8`] is what one plane holds beside its tiles, the 8-bit
 //! reopen plan's transient (`drdc_reopen_plan`).
+//!
+//! The walk that tells the form is Blood's (`blood/png_rows8_read.blood`), a chunk's head a read.
 
+use crate::blood;
+use crate::blood_host::{Hosted, Stored};
 use crate::cancel_io::Polled;
 use crate::job_control::JobContext;
 use crate::native_stream::Payload;
 use crate::precision_codec::NATIVE_FIXED;
 use crate::precision_png_rows::NATIVE_BAND_ROWS;
 use crate::tile_store::{Sample, TilePlane};
-
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-/// IHDR's length and type as the first chunk spells them.
-const IHDR_HEAD: [u8; 8] = [0, 0, 0, 13, b'I', b'H', b'D', b'R'];
-/// The signature, IHDR's length and type, and its 13 data bytes.
-const HEAD_BYTES: usize = 8 + 8 + 13;
-/// A chunk's length, type and CRC around its data.
-const CHUNK_FRAMING_BYTES: u64 = 12;
 
 /// The banded reader's transient for one plane `width` pixels wide with
 /// `channels` samples a pixel: `NATIVE_BAND_ROWS` PNG rows (`channels·w + 1`
@@ -70,43 +66,13 @@ pub(crate) fn writer_form(
     channels: u8,
     job: JobContext<'_>,
 ) -> Result<bool, String> {
-    let colour = match channels {
-        4 => 6,
-        1 => 0,
-        _ => return Ok(false),
-    };
-    let length = png.len();
-    if length < HEAD_BYTES as u64 {
-        return Ok(false);
-    }
-    let mut head = [0_u8; HEAD_BYTES];
-    png.read_at(0, &mut head)?;
-    let ihdr = &head[16..];
-    if head[..8] != SIGNATURE
-        || head[8..16] != IHDR_HEAD
-        || ihdr[8] != 8
-        || ihdr[9] != colour
-        || ihdr[10..13] != [0, 0, 0]
-    {
-        return Ok(false);
-    }
-    let mut at = SIGNATURE.len() as u64;
-    let mut read = 0_usize;
-    while at < length {
-        if length - at < CHUNK_FRAMING_BYTES {
-            return Ok(false);
-        }
-        read += 1;
-        job.every(read)?;
-        let mut chunk = [0_u8; 8];
-        png.read_at(at, &mut chunk)?;
-        if !matches!(&chunk[4..], b"IHDR" | b"IDAT" | b"IEND") {
-            return Ok(false);
-        }
-        let size = u64::from(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-        at += size + CHUNK_FRAMING_BYTES;
-    }
-    Ok(at == length)
+    let read = |at: u64, out: &mut [u8]| png.read_at(at, out);
+    let hosted = Hosted::<Stored>::new(&read);
+    let mut out = false;
+    let context = hosted.context();
+    let answer = blood::png_writer_form(png.len(), channels, &mut out, context, blood::host(&job));
+    hosted.settle(answer)?;
+    Ok(out)
 }
 
 /// Decodes a writer's-form RGBA8 PNG of `dimensions` into a tiled plane, row

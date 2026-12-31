@@ -1,0 +1,259 @@
+// A flat TIFF's spot channel samples, ported from `core/src/tiff_spot_samples.rs`, whose module doc has the layout, the
+// polarity and what each question reads. The `tiff` decoder, its limits and the sentences are there.
+namespace doctored.tiff_spot_samples
+
+/// `psd_framing::MAX_PSD_CHANNELS`.
+const MAX_PSD_CHANNELS: u64 = 56
+
+const IMAGE_WIDTH: u16 = 256
+const IMAGE_LENGTH: u16 = 257
+const BITS_PER_SAMPLE: u16 = 258
+const COMPRESSION: u16 = 259
+const PHOTOMETRIC: u16 = 262
+const STRIP_OFFSETS: u16 = 273
+const ORIENTATION: u16 = 274
+const SAMPLES_PER_PIXEL: u16 = 277
+const ROWS_PER_STRIP: u16 = 278
+const PLANAR: u16 = 284
+const TILE_WIDTH: u16 = 322
+const TILE_LENGTH: u16 = 323
+const TILE_OFFSETS: u16 = 324
+const INK_SET: u16 = 332
+const EXTRA_SAMPLES: u16 = 338
+const SAMPLE_FORMAT: u16 = 339
+
+/// A flat RGB or CMYK TIFF's samples as the spot reader sees them (module
+/// doc): `colour` 3 or 4, `bytes` 1 or 2 a sample, `samples` a pixel, the
+/// first ExtraSamples value when it is a transparency (1 or 2; 0 for none), whether the
+/// samples are planar, whether the image is upright (Orientation absent or
+/// 1), and whether its compression is one the decoder reads.
+@repr(C) @derive(Copy)
+pub struct Layout {
+    pub width: u32
+    pub height: u32
+    pub colour: u32
+    pub bytes: u32
+    pub samples: u32
+    pub transparency: u32
+    pub planar: u32
+    pub upright: u32
+    pub compression_read: u32
+}
+
+fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+/// The first directory's layout: `None` for anything but a classic TIFF
+/// in RGB (Photometric 2) or CMYK (5, InkSet absent or 1) with more
+/// samples than colour samples, all 8 or all 16 bits, unsigned.
+fn layout_of(bytes: [u8]) -> Option<Layout> {
+    let .Some(directory) = doctored.tiff_directory.first({ offset, length =>
+        doctored.source.held_span(bytes, offset, length)
+    }) else { return .None }
+    let .Some(width) = directory.scalar(IMAGE_WIDTH) else { return .None }
+    let .Some(height) = directory.scalar(IMAGE_LENGTH) else { return .None }
+    let .Some(photometric) = directory.scalar(PHOTOMETRIC) else { return .None }
+    let colour: u32 = match photometric {
+        2 => 3,
+        5 if directory.entry(INK_SET).is_none() || (directory.scalar(INK_SET) ?? 0) == 1 => 4,
+        _ => return .None,
+    }
+    let .Some(samples) = directory.scalar(SAMPLES_PER_PIXEL) else { return .None }
+    if width == 0 || height == 0 || samples <= colour || samples.to_u64() > MAX_PSD_CHANNELS { return .None }
+    let .Found { values: bits, .. } = shorts(directory, BITS_PER_SAMPLE, samples, bytes) else { return .None }
+    let sample_bytes: u32 = match bits[0] {
+        8 => 1,
+        16 => 2,
+        _ => return .None,
+    }
+    for b in bits { if b != bits[0] { return .None } }
+    if !(bits.len() == 1 || bits.len() == samples.to_u64()) { return .None }
+    match shorts(directory, SAMPLE_FORMAT, samples, bytes) {
+        .Absent => {}
+        .Unread => return .None,
+        .Found { values: formats, .. } => { for f in formats { if f != 1 { return .None } } }
+    }
+    let planar = match directory.scalar(PLANAR) {
+        .None | .Some(1) => false,
+        .Some(2) => true,
+        _ => return .None,
+    }
+    let transparency: u32 = 0
+    match shorts(directory, EXTRA_SAMPLES, samples, bytes) {
+        .Absent => {}
+        .Unread => return .None,
+        .Found { values: extras, .. } => {
+            if extras[0] is 1 | 2 { transparency = extras[0].to_u32() }
+        }
+    }
+    let compression = directory.scalar(COMPRESSION) ?? 1
+    .Some(Layout {
+        width,
+        height,
+        colour,
+        bytes: sample_bytes,
+        samples,
+        transparency,
+        planar: flag(planar),
+        upright: flag((directory.scalar(ORIENTATION) ?? 1) == 1),
+        compression_read: flag(doctored.tiff_directory.decodes(compression)),
+    })
+}
+
+fn shorts(
+    directory: doctored.tiff_directory.Directory,
+    tag: u16,
+    max: u32,
+    bytes: [u8],
+) -> doctored.tiff_directory.Values<u16> {
+    doctored.tiff_directory.shorts(directory.big, directory.entries, tag, max, { offset, length =>
+        doctored.source.held_span(bytes, offset, length)
+    })
+}
+
+fn div_ceil(a: u64, b: u64) -> u64 { if a % b == 0 { a / b } else { a / b + 1 } }
+
+/// False when `bytes` end before image data `read_saved_planes`' decode
+/// must read (module doc): the first directory's strips or tiles, chunky,
+/// checked against the file's length without decoding. It is false only on a
+/// failure that decode is certain to meet, so a file it passes is left to
+/// the decoder and a file the decoder reads always passes:
+///
+/// - An uncompressed chunk needs `(rows − 1)` whole chunk rows plus its last
+///   row's samples from its offset. The `tiff` decoder (0.11) reads each row
+///   with `read_exact` and only skips an edge tile's right padding, so that
+///   is the least it reads; StripByteCounts and TileByteCounts are never
+///   read, as the decoder ignores them here and a file that understates
+///   them still decodes.
+/// - A compressed chunk is lost only when it starts at or past the end: its
+///   stream may end before its declared count, so a count that passes the
+///   end is not certain to fail, but a stream with no byte always does.
+///
+/// A table this cannot read, or one whose length is not the geometry's
+/// chunk count, is the decoder's to judge (true).
+fn saved_chunks_held(bytes: [u8], layout: Layout) -> bool {
+    let .Some(directory) = doctored.tiff_directory.first({ offset, length =>
+        doctored.source.held_span(bytes, offset, length)
+    }) else { return true }
+    let width = layout.width.to_u64()
+    let height = layout.height.to_u64()
+    // The chunk's width and height, and its offsets' tag.
+    let chunk_w = width
+    let chunk_h = height
+    let table = STRIP_OFFSETS
+    if directory.entry(TILE_OFFSETS).is_some() {
+        let w = directory.scalar(TILE_WIDTH) ?? 0
+        let h = directory.scalar(TILE_LENGTH) ?? 0
+        if w == 0 || h == 0 { return true }
+        chunk_w = w.to_u64()
+        chunk_h = h.to_u64()
+        table = TILE_OFFSETS
+    } else if directory.scalar(ROWS_PER_STRIP) is .Some(rows) {
+        // RowsPerStrip absent is the whole image in one strip.
+        if rows == 0 { return true }
+        chunk_h = std.num.min(rows.to_u64(), height)
+    }
+    let across = div_ceil(width, chunk_w)
+    // Each factor is at most 32 bits.
+    let count = across * div_ceil(height, chunk_h)
+    if count > std.u32.MAX.to_u64() { return true }
+    let read = doctored.tiff_directory.unsigned(directory.big, directory.entries, table, count.to_u32(), {
+        offset, length => doctored.source.held_span(bytes, offset, length)
+    })
+    let .Found { values: offsets, .. } = read else { return true }
+    if offsets.len() != count { return true }
+    let pixel = layout.samples.to_u64() * layout.bytes.to_u64()
+    let uncompressed = (directory.scalar(COMPRESSION) ?? 1) == 1
+    let end = bytes.len()
+    for index in 0..count {
+        let needed: u64 = if uncompressed {
+            // Both are at least 1: the chunk's column and row are inside the image.
+            let cols = std.num.min(chunk_w, width - index % across * chunk_w)
+            let rows = std.num.min(chunk_h, height - index / across * chunk_h)
+            (rows - 1).saturating_mul(chunk_w).saturating_add(cols).saturating_mul(pixel)
+        } else {
+            1
+        }
+        if offsets[index].saturating_add(needed) > end { return false }
+    }
+    true
+}
+
+/// One coverage sample `v` (8-bit unless `sixteen`) as a TIFF of `depth`
+/// (8 or 16) bits stores it, through the PSD's polarity. A 16-bit plane in an
+/// 8-bit file narrows the stored value by `round(v / 257)`, the rule whose
+/// master copy is `psd_export_cmyk::Depth::push`; an 8-bit plane in a 16-bit
+/// file widens its coverage ×257 first, so the polarity is applied at the
+/// file's own maximum.
+fn stored_sample(v: u16, sixteen: bool, depth: u32) -> u16 {
+    if !sixteen {
+        if depth == 8 { doctored.psd_spot_records.stored(v, 255) } else {
+            doctored.psd_spot_records.stored(v * 257, 65535)
+        }
+    } else if depth == 8 {
+        ((doctored.psd_spot_records.stored(v, 65535).to_u32() + 128) / 257).to_u16()
+    } else {
+        doctored.psd_spot_records.stored(v, 65535)
+    }
+}
+
+/// Each pixel's sample `sample` of `samples` as coverage, the polarity undone; false when `raw` is shorter than `out`
+/// asks.
+fn plane8(raw: [u8], samples: u64, sample: u64, mut out: [u16]) -> bool {
+    for p in 0..out.len() {
+        let i = p * samples + sample
+        if i >= raw.len() { return false }
+        out[p] = doctored.psd_spot_records.stored(raw[i].to_u16(), 255)
+    }
+    true
+}
+
+/// `plane8` at 16 bits.
+fn plane16(raw: [u16], samples: u64, sample: u64, mut out: [u16]) -> bool {
+    for p in 0..out.len() {
+        let i = p * samples + sample
+        if i >= raw.len() { return false }
+        out[p] = doctored.psd_spot_records.stored(raw[i], 65535)
+    }
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_spot_samples.rs`. Each answers 1; a trap answers 0. A layout is one record.
+
+@export("drb_spot_layout")
+pub fn export_layout(bytes: [u8], mut out: [Layout], mut found: bool) -> i32 {
+    let made = layout_of(bytes)
+    found = made.is_some()
+    if made is .Some(layout) { out[0] = layout }
+    1
+}
+
+@export("drb_spot_chunks_held")
+pub fn export_chunks_held(bytes: [u8], layout: [Layout], mut out: bool) -> i32 {
+    out = saved_chunks_held(bytes, layout[0])
+    1
+}
+
+/// `run` as a TIFF of `depth` bits stores it.
+@export("drb_spot_stored8")
+pub fn export_stored8(run: [u8], depth: u32, mut out: [u16]) -> i32 {
+    for i in 0..run.len() { out[i] = stored_sample(run[i].to_u16(), false, depth) }
+    1
+}
+
+@export("drb_spot_stored16")
+pub fn export_stored16(run: [u16], depth: u32, mut out: [u16]) -> i32 {
+    for i in 0..run.len() { out[i] = stored_sample(run[i], true, depth) }
+    1
+}
+
+/// 3 is a `raw` shorter than the layout.
+@export("drb_spot_plane8")
+pub fn export_plane8(raw: [u8], samples: u64, sample: u64, mut out: [u16]) -> i32 {
+    if plane8(raw, samples, sample, mut out) { 1 } else { 3 }
+}
+
+@export("drb_spot_plane16")
+pub fn export_plane16(raw: [u16], samples: u64, sample: u64, mut out: [u16]) -> i32 {
+    if plane16(raw, samples, sample, mut out) { 1 } else { 3 }
+}

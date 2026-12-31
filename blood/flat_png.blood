@@ -1,0 +1,38 @@
+// The chunks around a PNG's image data, ported from `core/src/flat_png.rs`, whose module doc has where they come from. The
+// encoder that writes them is there.
+namespace doctored.flat_png
+
+/// Where a PNG's chunks lie: IHDR's end, the first IDAT's start, the last one's end and IEND's start; `None` when one of
+/// those is missing.
+fn around(probe: [u8]) -> Option<[u64; 4]> {
+    let ihdr_end: Option<u64> = .None
+    let first_idat: Option<u64> = .None
+    let last_idat_end: Option<u64> = .None
+    let iend: Option<u64> = .None
+    // Walk the chunks after the 8-byte signature.
+    let at: u64 = 8
+    while at + 8 <= probe.len() {
+        let end = at + 12 + doctored.tiff_directory.u32_of(true, probe[at..at + 4]).to_u64()
+        if end > probe.len() { break }
+        let kind = probe[at + 4..at + 8]
+        if doctored.tiff_layers.same(kind, b"IHDR") {
+            if ihdr_end.is_none() { ihdr_end = .Some(end) }
+        } else if doctored.tiff_layers.same(kind, b"IDAT") {
+            if first_idat.is_none() { first_idat = .Some(at) }
+            last_idat_end = .Some(end)
+        } else if doctored.tiff_layers.same(kind, b"IEND") {
+            if iend.is_none() { iend = .Some(at) }
+        }
+        at = end
+    }
+    .Some([ihdr_end?, first_idat?, last_idat_end?, iend?])
+}
+
+/// For `core/src/flat_png.rs`. Answers 1; a trap answers 0.
+@export("drb_png_around")
+pub fn export_around(probe: [u8], mut out: [u64], mut found: bool) -> i32 {
+    let made = around(probe)
+    found = made.is_some()
+    if made is .Some(places) { for i in 0..4 { out[i] = places[i] } }
+    1
+}

@@ -254,5 +254,7 @@ pub(crate) fn encode_resources(spots: &[(&str, [f64; 3], u8)], transparency: boo
 /// THE polarity (module doc), both directions: a coverage sample as stored,
 /// and a stored sample as coverage, `max − v`.
 pub(crate) fn stored(coverage: u16, max: u16) -> u16 {
-    max.saturating_sub(coverage)
+    let mut out = 0;
+    crate::blood::psd_stored(coverage, max, &mut out);
+    out
 }

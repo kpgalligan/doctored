@@ -70,7 +70,7 @@ only, never the printed ink; New Spot Channel's defaults are red at 0 %.
   composite's spot planes, an unreadable plane, a resource mismatch, a non-Lab ink and an ink past `SpotInk::new`
   are loss lines, never a refused open.
 - **Flat TIFF** (1c-2a): a spot channel is a TRAILING extra sample after the colour samples and any transparency,
-  ExtraSamples 0, chunky, stored `max − coverage` in RGB and CMYK alike (`tiff_spot_samples::tiff_stored`); names
+  ExtraSamples 0, chunky, stored `max − coverage` in RGB and CMYK alike (`psd_spot_records::stored`); names
   and inks are the PSD's four resources in tag 34377, led by "Transparency" when the file has one. The reader
   keeps every lossless compression (`tiff_directory::Overlay`, one Multiband decode) by the PSD reader's rules
   (`spot_candidates`); planar samples, a rotated Orientation, an unread compression and image data the file ends

@@ -1,0 +1,249 @@
+// A classic TIFF's first directory and the bytes an overlay lays, ported from `core/src/tiff_directory.rs`, whose module
+// doc has what a caller asks of them. The file, its readers and the stream the overlay is are there.
+//
+// A directory is read through `read(offset, length)`: exactly `length` bytes of the file, or `None`.
+namespace doctored.tiff_directory
+
+/// A directory this large is not a photograph's; refuse rather than walk it.
+pub const MAX_ENTRIES: u64 = 4096
+
+/// The compressions the `tiff` crate decodes losslessly on raw samples:
+/// none, LZW, Deflate (8 and the old 32946) and PackBits.
+pub fn decodes(compression: u32) -> bool { compression is 1 | 5 | 8 | 32946 | 32773 }
+
+/// One directory entry: its field type, its count, the value field's
+/// absolute offset and the value field's four bytes.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    pub at: u64
+    pub count: u32
+    pub tag: u16
+    pub kind: u16
+    pub value: [u8; 4]
+    pub unused: u32
+}
+
+/// The first directory of a classic TIFF (module doc), its entries in the file's order.
+pub struct Directory {
+    pub big: bool
+    pub entries: Vec<Entry>
+}
+
+pub fn u16_of(big: bool, b: [u8]) -> u16 {
+    if big { (b[0].to_u16() << 8) | b[1].to_u16() } else { (b[1].to_u16() << 8) | b[0].to_u16() }
+}
+
+pub fn u32_of(big: bool, b: [u8]) -> u32 {
+    let first = u16_of(big, b[0..2]).to_u32()
+    let second = u16_of(big, b[2..4]).to_u32()
+    if big { (first << 16) | second } else { (second << 16) | first }
+}
+
+pub fn u64_of(big: bool, b: [u8]) -> u64 {
+    let first = u32_of(big, b[0..4]).to_u64()
+    let second = u32_of(big, b[4..8]).to_u64()
+    if big { (first << 32) | second } else { (second << 32) | first }
+}
+
+/// The header and the first directory's entries; `None` for anything
+/// but a classic TIFF whose first directory reads whole.
+pub fn first(read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Directory> fails E {
+    let .Some(head) = read(0, 8)? else { return .None }
+    let big = head[0] == 'M' && head[1] == 'M'
+    if !big && !(head[0] == 'I' && head[1] == 'I') { return .None }
+    if u16_of(big, head[2..4]) != 42 { return .None }
+    let start = u32_of(big, head[4..8]).to_u64()
+    let .Some(counted) = read(start, 2)? else { return .None }
+    let count = u16_of(big, counted).to_u64()
+    if count > MAX_ENTRIES { return .None }
+    let .Some(stored) = read(start + 2, count * 12)? else { return .None }
+    let entries: Vec<Entry> = Vec.with_capacity(count)
+    for index in 0..count {
+        let entry = stored[index * 12..index * 12 + 12]
+        entries.push(Entry {
+            at: start + 2 + index * 12 + 8,
+            count: u32_of(big, entry[4..8]),
+            tag: u16_of(big, entry[0..2]),
+            kind: u16_of(big, entry[2..4]),
+            value: [entry[8], entry[9], entry[10], entry[11]],
+            unused: 0,
+        })
+    }
+    .Some(Directory { big, entries })
+}
+
+/// The entry of `tag`, when the directory holds one: the last of several.
+pub fn entry(entries: [Entry], tag: u16) -> Option<Entry> {
+    let i = entries.len()
+    while i > 0 {
+        i -= 1
+        if entries[i].tag == tag { return .Some(entries[i]) }
+    }
+    .None
+}
+
+/// A SHORT or LONG of count 1.
+pub fn scalar(big: bool, entries: [Entry], tag: u16) -> Option<u32> {
+    let .Some(found) = entry(entries, tag) else { return .None }
+    if found.count != 1 { return .None }
+    match found.kind {
+        3 => .Some(u16_of(big, found.value[0..2]).to_u32()),
+        4 => .Some(u32_of(big, found.value)),
+        _ => .None,
+    }
+}
+
+pub fn Directory.entry(d: Directory, tag: u16) -> Option<Entry> { entry(d.entries, tag) }
+pub fn Directory.scalar(d: Directory, tag: u16) -> Option<u32> { scalar(d.big, d.entries, tag) }
+
+/// What an array tag holds.
+pub enum Values<T> {
+    /// The tag is absent.
+    Absent
+    /// It is not such an array, or its values cannot be read.
+    Unread
+    /// Its values, and where the first lives in the file.
+    Found { values: Vec<T>, start: u64 }
+}
+
+/// A SHORT array's values and where they live in the file:
+/// `Unread` when it is not a SHORT
+/// array of 1..=`max` values or its values cannot be read.
+pub fn shorts(
+    big: bool,
+    entries: [Entry],
+    tag: u16,
+    max: u32,
+    read: (u64, u64) -> Option<Vec<u8>> fails E,
+) -> Values<u16> fails E {
+    let .Some(found) = entry(entries, tag) else { return .Absent }
+    let n = found.count
+    if found.kind != 3 || n == 0 || n > max { return .Unread }
+    let values: Vec<u16> = Vec.with_capacity(n.to_u64())
+    if n <= 2 {
+        for i in 0..n.to_u64() { values.push(u16_of(big, found.value[2 * i..2 * i + 2])) }
+        return .Found { values, start: found.at }
+    }
+    let offset = u32_of(big, found.value).to_u64()
+    let .Some(bytes) = read(offset, n.to_u64() * 2)? else { return .Unread }
+    for i in 0..n.to_u64() { values.push(u16_of(big, bytes[2 * i..2 * i + 2])) }
+    .Found { values, start: offset }
+}
+
+/// A SHORT or LONG array's values (a strip or tile table's):
+/// `Unread` when it is not a SHORT
+/// or LONG array of 1..=`max` values or its values cannot be read.
+pub fn unsigned(
+    big: bool,
+    entries: [Entry],
+    tag: u16,
+    max: u32,
+    read: (u64, u64) -> Option<Vec<u8>> fails E,
+) -> Values<u64> fails E {
+    let .Some(found) = entry(entries, tag) else { return .Absent }
+    let size: u64 = match found.kind {
+        3 => 2,
+        4 => 4,
+        _ => return .Unread,
+    }
+    let n = found.count.to_u64()
+    if n == 0 || n > max.to_u64() { return .Unread }
+    let length = n * size
+    if length <= 4 { return .Found { values: numbers(big, found.value[0..length], size), start: found.at } }
+    let offset = u32_of(big, found.value).to_u64()
+    let .Some(bytes) = read(offset, length)? else { return .Unread }
+    .Found { values: numbers(big, bytes, size), start: offset }
+}
+
+/// `bytes` as numbers of `size` bytes, 2 or 4.
+fn numbers(big: bool, bytes: [u8], size: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(bytes.len() / size)
+    for i in 0..bytes.len() / size {
+        let b = bytes[i * size..i * size + size]
+        out.push(if size == 2 { u16_of(big, b).to_u64() } else { u32_of(big, b).to_u64() })
+    }
+    out
+}
+
+/// Lays one patch, `bytes` at file offset `at`, over `buf`, the file's bytes from `start` on.
+fn lay(mut buf: [u8], start: u64, at: u64, bytes: [u8]) {
+    let end = start + buf.len()
+    for i in 0..bytes.len() {
+        let offset = at.wrapping_add(i)
+        if offset >= start && offset < end { buf[offset - start] = bytes[i] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_directory.rs`. Each answers 1; a trap answers 0. A directory crosses as its byte order, 1 for
+// `MM`, and its entries; `found` says whether the rest was written.
+
+/// 2 is a reader that panicked.
+@export("drb_tiff_directory")
+pub fn export_first(
+    mut big: u32,
+    mut entries: [Entry],
+    mut count: u64,
+    mut found: bool,
+    context: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = first({ offset, length => doctored.source.find_span(context, offset, length)? })?
+        found = false
+        if made is .Some(directory) {
+            found = true
+            big = if directory.big { 1 } else { 0 }
+            count = directory.entries.len()
+            for i in 0..count { entries[i] = directory.entries[i] }
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_tiff_scalar")
+pub fn export_scalar(big: u32, entries: [Entry], tag: u16, mut out: u32, mut found: bool) -> i32 {
+    let made = scalar(big != 0, entries, tag)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+/// 3 is a tag that is absent, 4 one that is no such array or cannot be read; else `count` values, the first at `start`.
+/// `out` holds `max`.
+@export("drb_tiff_shorts")
+pub fn export_shorts(
+    big: u32,
+    entries: [Entry],
+    tag: u16,
+    max: u32,
+    mut out: [u16],
+    mut count: u64,
+    mut start: u64,
+    context: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = shorts(big != 0, entries, tag, max, { offset, length =>
+            doctored.source.find_span(context, offset, length)?
+        })?
+        match made {
+            .Absent => 3,
+            .Unread => 4,
+            .Found { values, start: at } => {
+                for i in 0..values.len() { out[i] = values[i] }
+                count = values.len()
+                start = at
+                1
+            }
+        }
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_tiff_overlay")
+pub fn export_lay(mut buf: [u8], start: u64, at: u64, bytes: [u8]) -> i32 {
+    lay(mut buf, start, at, bytes)
+    1
+}

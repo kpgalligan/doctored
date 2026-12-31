@@ -73,6 +73,12 @@ pub extern service Source {
     /// being the export's to say.
     fn lists(context: u64, bytes: [u8], counts: [u64], numbers: [f64], points: [[f64; 2]]) -> i32
         = "drb_host_lists";
+    /// The bytes of a stored file from `offset` on, as many as `out` holds; a read that fails is a refusal.
+    fn span(context: u64, offset: u64, mut out: [u8]) -> i32 = "drb_host_span_bytes";
+    /// Reads `length` bytes at `offset` of a file that may not have them, which `found` says, and keeps them for
+    /// `take_span`: a kernel allocates for a length the file states only once the file is known to hold it.
+    fn find_span(context: u64, offset: u64, length: u64, mut found: bool) -> i32 = "drb_host_find_span";
+    fn take_span(context: u64, mut out: [u8]) -> i32 = "drb_host_take_span";
     /// Rust's own `sort_unstable_by`, which leaves equal keys in an order no other sort does: the edges `order`
     /// names by their top, and a row's extents by their left end (`artwork_coverage`).
     fn sort_tops(edges: [[[f64; 2]; 2]], mut order: [u32]) -> i32 = "drb_host_sort_tops";
@@ -178,6 +184,28 @@ pub fn lists(context: u64, bytes: [u8], counts: [u64], numbers: [f64], points: [
     fails { doctored.job.Cancelled }
 {
     answered(Source.lists(context, bytes, counts, numbers, points))?
+}
+
+pub fn span(context: u64, offset: u64, mut out: [u8]) needs { Source } fails { doctored.job.Cancelled } {
+    answered(Source.span(context, offset, mut out))?
+}
+
+/// Exactly `length` bytes of the file at `offset`, or `None`.
+pub fn find_span(context: u64, offset: u64, length: u64) -> Option<Vec<u8>> needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    let found = false
+    answered(Source.find_span(context, offset, length, mut found))?
+    if !found { return .None }
+    let out: Vec<u8> = Vec.filled(length, 0)
+    answered(Source.take_span(context, mut out))?
+    .Some(out)
+}
+
+/// `find_span` over a file already in memory.
+pub fn held_span(bytes: [u8], offset: u64, length: u64) -> Option<Vec<u8>> {
+    if offset > bytes.len() || length > bytes.len() - offset { return .None }
+    .Some(bytes[offset..offset + length].to_vec())
 }
 
 pub fn stream(context: u64, again: bool, mut out: [[f32; 4]]) -> u64 needs { Source }

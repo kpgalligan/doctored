@@ -1,0 +1,301 @@
+// The headers, the rows and the pad bits of a Bitmap document's 1-bit files, ported from `core/src/bitmap_codec.rs`, whose
+// module doc has which files hold a plane, each format's polarity and its padding. The PNG and TIFF codecs, a profile's
+// check, the stream a file is written through and the sentences are there.
+namespace doctored.bitmap_codec
+
+/// Metres per inch, BMP's pixels-per-metre unit.
+const METRES_PER_INCH: f64 = 0.0254
+
+/// Rows of `width` pixels, packed (`bitmap_method::stride`).
+fn stride(width: u32) -> u64 { (width.to_u64() + 7) / 8 }
+
+/// A BMP's stored row: padded to four bytes.
+fn padded(width: u32) -> u64 { (width.to_u64() + 31) / 32 * 4 }
+
+/// What the header walk learnt of a 1-bit PNG: `icc` is where its `iCCP` chunk's data starts and its length, when
+/// `has_icc`; `srgb` is a chunk of its own.
+@repr(C) @derive(Copy)
+pub struct PngFacts {
+    pub icc: [u64; 2]
+    pub width: u32
+    pub height: u32
+    pub has_icc: u32
+    pub srgb: u32
+}
+
+/// The facts of a PNG head (its signature and every chunk before the first
+/// IDAT) when it is a 1-bit gray PNG (module doc), its `iCCP` not read.
+fn png_facts(head: [u8]) -> Option<PngFacts> {
+    if head.len() < 33 || !doctored.tiff_layers.same(head[12..16], b"IHDR") { return .None }
+    if head[24] != 1 || head[25] != 0 { return .None }
+    let out = PngFacts {
+        icc: [0, 0],
+        width: doctored.tiff_directory.u32_of(true, head[16..20]),
+        height: doctored.tiff_directory.u32_of(true, head[20..24]),
+        has_icc: 0,
+        srgb: 0,
+    }
+    let at: u64 = 8
+    while doctored.gray_io.chunk(head, at) is .Some(c) {
+        if c.is_kind(head, b"acTL") || c.is_kind(head, b"tRNS") { return .None }
+        if c.is_kind(head, b"iCCP") && out.has_icc == 0 {
+            out.icc = [c.data, c.size]
+            out.has_icc = 1
+        }
+        if c.is_kind(head, b"sRGB") { out.srgb = 1 }
+        at = c.next()
+    }
+    .Some(out)
+}
+
+/// The largest embedded TIFF profile read (`indexed_tiff`'s cap).
+const MAX_ICC_BYTES: u32 = 16 * 1024 * 1024
+
+/// What the header walk learnt of a 1-bit TIFF: `icc` is where its profile starts and its length, when `has_icc`.
+@repr(C) @derive(Copy)
+pub struct TiffFacts {
+    pub icc: [u64; 2]
+    pub width: u32
+    pub height: u32
+    pub has_icc: u32
+    pub white_is_zero: u32
+}
+
+/// The facts of the TIFF the bytes `read` serves when it is a 1-bit gray
+/// TIFF (module doc), header work only, its profile not read.
+fn tiff_facts(read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<TiffFacts> fails E {
+    let .Some(found) = doctored.tiff_directory.first(read)? else { return .None }
+    let .Some(photometric) = found.entry(262) else { return .None }
+    let .Some(interpretation) = found.scalar(262) else { return .None }
+    if photometric.kind != 3 || interpretation > 1 { return .None }
+    let .Some(width) = found.scalar(256) else { return .None }
+    let .Some(height) = found.scalar(257) else { return .None }
+    if (found.scalar(277) ?? 1) != 1
+        || !doctored.tiff_directory.decodes(found.scalar(259) ?? 1)
+        || (found.scalar(284) ?? 1) != 1
+        || (found.scalar(266) ?? 1) != 1
+        || found.entry(338).is_some()
+    {
+        return .None
+    }
+    // One bit, then an unsigned integer.
+    let tags: [u16; 2] = [258, 339]
+    for tag in tags {
+        match doctored.tiff_directory.shorts(found.big, found.entries, tag, 1, read)? {
+            .Absent => {}
+            .Unread => return .None,
+            .Found { values, .. } => { for v in values { if v != 1 { return .None } } }
+        }
+    }
+    let icc: [u64; 2] = [0, 0]
+    let has_icc: u32 = 0
+    if found.entry(34675) is .Some(entry) {
+        if !(entry.kind is 1 | 7) || entry.count <= 4 || entry.count > MAX_ICC_BYTES { return .None }
+        icc = [doctored.tiff_directory.u32_of(found.big, entry.value).to_u64(), entry.count.to_u64()]
+        has_icc = 1
+    }
+    .Some(TiffFacts { icc, width, height, has_icc, white_is_zero: if interpretation == 0 { 1 } else { 0 } })
+}
+
+/// A 1-bit BMP's head: where its rows are — the pixel data's offset, a stored row's bytes
+/// (padded to four) and whether the rows run top-down — and its facts: whether its palette is white first, and its
+/// pixels per metre, both positive or both 0.
+@repr(C) @derive(Copy)
+pub struct BmpHead {
+    pub offset: u64
+    pub line: u64
+    pub width: u32
+    pub height: u32
+    pub top_down: u32
+    pub white_first: u32
+    pub ppm: [u32; 2]
+}
+
+fn le16(bytes: [u8], at: u64) -> Option<u16> {
+    if at + 2 > bytes.len() { return .None }
+    .Some(doctored.tiff_directory.u16_of(false, bytes[at..at + 2]))
+}
+
+fn le32(bytes: [u8], at: u64) -> Option<u32> {
+    if at + 4 > bytes.len() { return .None }
+    .Some(doctored.tiff_directory.u32_of(false, bytes[at..at + 4]))
+}
+
+/// A BMP head's rows and facts when it is a 1-bit black-and-white BMP
+/// (module doc); `head` is at least the file and DIB headers and the
+/// palette.
+fn bmp_head(head: [u8]) -> Option<BmpHead> {
+    if head.len() < 2 || head[0] != 'B' || head[1] != 'M' { return .None }
+    let offset = le32(head, 10)?.to_u64()
+    let dib = le32(head, 14)?.to_u64()
+    if !(dib is 40 | 108 | 124) { return .None }
+    let width = le32(head, 18)?.cast_signed()
+    let height = le32(head, 22)?.cast_signed()
+    if width <= 0 || height == 0 || height == std.i32.MIN { return .None }
+    if le16(head, 26)? != 1 || le16(head, 28)? != 1 || le32(head, 30)? != 0 { return .None }
+    if !(le32(head, 46)? is 0 | 2) { return .None }
+    if 14 + dib + 8 > head.len() { return .None }
+    let palette = head[14 + dib..14 + dib + 8]
+    let black_first = doctored.tiff_layers.same(palette[0..3], [0, 0, 0])
+        && doctored.tiff_layers.same(palette[4..7], [255, 255, 255])
+    let white_first = doctored.tiff_layers.same(palette[0..3], [255, 255, 255])
+        && doctored.tiff_layers.same(palette[4..7], [0, 0, 0])
+    if !black_first && !white_first { return .None }
+    if offset < 14 + dib + 8 { return .None }
+    let xppm = le32(head, 38)?.cast_signed()
+    let yppm = le32(head, 42)?.cast_signed()
+    let has_ppm = xppm > 0 && yppm > 0
+    .Some(BmpHead {
+        offset,
+        line: padded(width.to_u32()),
+        width: width.to_u32(),
+        height: height.abs().to_u32(),
+        top_down: if height < 0 { 1 } else { 0 },
+        white_first: if white_first { 1 } else { 0 },
+        ppm: if has_ppm { [xppm.to_u32(), yppm.to_u32()] } else { [0, 0] },
+    })
+}
+
+/// Zeroes each `stride(width)`-byte row's bits past `width`, IN PLACE on
+/// the caller-owned plane: the one pad-bit clear (module doc).
+fn clear_pad_bits(mut packed: [u8], width: u32) {
+    let line = stride(width)
+    let used = width % 8
+    if used == 0 || line == 0 { return }
+    let keep = ((0xFF00u32 >> used) & 0xFF).to_u8()
+    for row in 0..packed.len() / line { packed[row * line + line - 1] &= keep }
+}
+
+/// Every bit of a `width`-wide plane inverted, then its pad bits cleared:
+/// PSD's polarity (1 black) both ways, and an inverted file source's rows.
+fn flip_polarity(mut packed: [u8], width: u32) {
+    for i in 0..packed.len() { packed[i] ^= 0xFF }
+    clear_pad_bits(mut packed, width)
+}
+
+/// A 1-bit BMP's rows, top row first, each cut to the plane's stride `line`; the file holds them (`bmp_end`).
+fn bmp_rows(bytes: [u8], head: BmpHead, line: u64, mut out: [u8]) {
+    let height = head.height.to_u64()
+    for y in 0..height {
+        let stored = if head.top_down != 0 { y } else { height - 1 - y }
+        let at = head.offset + stored * head.line
+        for i in 0..line { out[y * line + i] = bytes[at + i] }
+    }
+}
+
+/// The bytes before a written BMP's rows: its file header, its BITMAPINFOHEADER and its palette.
+const BMP_HEAD_BYTES: u64 = 14 + 40 + 8
+
+/// A resolution in pixels per metre.
+fn per_metre(ppi: f32) -> i32 { (ppi.to_f64() / METRES_PER_INCH).round().to_i32() }
+
+/// A 1 bpp BMP's first bytes: a 14-byte file header, a 40-byte
+/// BITMAPINFOHEADER (BI_RGB, two colours, the resolution in pixels per
+/// metre) and the palette black then white (so a bit 1 is white, the plane's
+/// own polarity).
+fn bmp_header(width: u32, height: u32, ppi: [f32], mut out: [u8]) {
+    let image = padded(width) * height.to_u64()
+    let made: Vec<u8> = Vec.with_capacity(BMP_HEAD_BYTES)
+    made.push_bytes("BM")
+    made.push_u32_le((BMP_HEAD_BYTES + image).to_u32())
+    made.push_u32_le(0)
+    made.push_u32_le(BMP_HEAD_BYTES.to_u32())
+    made.push_u32_le(40)
+    made.push_u32_le(width)
+    made.push_u32_le(height)
+    made.push_u16_le(1)
+    made.push_u16_le(1)
+    made.push_u32_le(0)
+    made.push_u32_le(image.to_u32())
+    made.push_u32_le(per_metre(ppi[0]).cast_unsigned())
+    made.push_u32_le(per_metre(ppi[1]).cast_unsigned())
+    made.push_u32_le(2)
+    made.push_u32_le(2)
+    made.push_bytes([0, 0, 0, 0, 255, 255, 255, 0])
+    for i in 0..BMP_HEAD_BYTES { out[i] = made[i] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bitmap_codec.rs`. A trap answers 0; where nothing else is said each answers 1, and `found` says whether the
+// one record of `out` was written.
+
+@export("drb_bitmap_png_facts")
+pub fn export_png_facts(head: [u8], mut out: [PngFacts], mut found: bool) -> i32 {
+    let made = png_facts(head)
+    found = made.is_some()
+    if made is .Some(facts) { out[0] = facts }
+    1
+}
+
+/// 2 is a reader that panicked.
+@export("drb_bitmap_tiff_facts")
+pub fn export_tiff_facts(mut out: [TiffFacts], mut found: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = tiff_facts({ offset, length => doctored.source.find_span(context, offset, length)? })?
+        found = made.is_some()
+        if made is .Some(facts) { out[0] = facts }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_bitmap_bmp_head")
+pub fn export_bmp_head(head: [u8], mut out: [BmpHead], mut found: bool) -> i32 {
+    let made = bmp_head(head)
+    found = made.is_some()
+    if made is .Some(facts) { out[0] = facts }
+    1
+}
+
+/// A BMP's pixels per metre as pixels per inch.
+@export("drb_bitmap_ppi")
+pub fn export_ppi(ppm: u32, mut out: f32) -> i32 {
+    out = (ppm.to_f64() * METRES_PER_INCH).to_f32()
+    1
+}
+
+@export("drb_bitmap_clear_pad_bits")
+pub fn export_clear_pad_bits(mut packed: [u8], width: u32) -> i32 {
+    clear_pad_bits(mut packed, width)
+    1
+}
+
+@export("drb_bitmap_flip_polarity")
+pub fn export_flip_polarity(mut packed: [u8], width: u32) -> i32 {
+    flip_polarity(mut packed, width)
+    1
+}
+
+/// Whether a file of `length` bytes holds the rows of the BMP `head`: 1, or 3 when it ends before them. (A row is under
+/// 2^29 bytes, the rows under 2^31 and the offset 32 bits, so where they end needs no check of its own.)
+@export("drb_bitmap_bmp_end")
+pub fn export_bmp_end(length: u64, head: [BmpHead]) -> i32 {
+    if head[0].line * head[0].height.to_u64() + head[0].offset > length { 3 } else { 1 }
+}
+
+@export("drb_bitmap_bmp_rows")
+pub fn export_bmp_rows(bytes: [u8], head: [BmpHead], line: u64, mut out: [u8]) -> i32 {
+    bmp_rows(bytes, head[0], line, mut out)
+    1
+}
+
+/// A written BMP's stored row and its whole length. 3 is a side past 2,147,483,647, 4 a file past 4 GiB.
+@export("drb_bitmap_bmp_layout")
+pub fn export_bmp_layout(width: u32, height: u32, mut line: u64, mut total: u32) -> i32 {
+    if width > std.i32.MAX.to_u32() || height > std.i32.MAX.to_u32() { return 3 }
+    line = padded(width)
+    let bytes = BMP_HEAD_BYTES + line * height.to_u64()
+    if bytes > std.u32.MAX.to_u64() { return 4 }
+    total = bytes.to_u32()
+    1
+}
+
+/// `out` is the bytes before the rows.
+@export("drb_bitmap_bmp_header")
+pub fn export_bmp_header(width: u32, height: u32, ppi: [f32], mut out: [u8]) -> i32 {
+    bmp_header(width, height, ppi, mut out)
+    1
+}

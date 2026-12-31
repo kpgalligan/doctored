@@ -1,0 +1,13 @@
+namespace doctored.tiff_layers
+
+test "a body is padded to a multiple of four" {
+    assert padding(0) == 0
+    assert padding(1) == 3
+    assert padding(6) == 2
+    assert padding(0xFFFF_FFFC) == 0
+}
+
+test "a code turns with the order" {
+    assert ByteOrder.Little.code(b"8BIM") == b"MIB8"
+    assert ByteOrder.Big.code(b"8BIM") == b"8BIM"
+}

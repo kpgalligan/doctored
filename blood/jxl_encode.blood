@@ -1,0 +1,27 @@
+// The samples a JPEG XL export hands its encoder, ported from `core/src/jxl_encode.rs`, whose module doc has when a file
+// keeps its alpha. The encoder is `zune-jpegxl`'s, called there.
+namespace doctored.jxl_encode
+
+/// Whether every alpha of the RGBA samples `raw` is 255.
+fn opaque(raw: [u8]) -> bool {
+    for i in 0..raw.len() / 4 { if raw[4 * i + 3] != 255 { return false } }
+    true
+}
+
+/// The colour of the RGBA samples `raw`, without its alpha.
+fn colour(raw: [u8], mut out: [u8]) {
+    for i in 0..raw.len() / 4 { for c in 0..3 { out[3 * i + c] = raw[4 * i + c] } }
+}
+
+/// For `core/src/jxl_encode.rs`. Each answers 1; a trap answers 0.
+@export("drb_jxl_opaque")
+pub fn export_opaque(raw: [u8], mut out: bool) -> i32 {
+    out = opaque(raw)
+    1
+}
+
+@export("drb_jxl_colour")
+pub fn export_colour(raw: [u8], mut out: [u8]) -> i32 {
+    colour(raw, mut out)
+    1
+}

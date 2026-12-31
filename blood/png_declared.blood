@@ -1,0 +1,167 @@
+// A PNG's bare colour declaration, ported from `core/src/png_declared.rs`, whose module doc has the rule, which values are
+// usable and the profiles. The profiles' names, their tags (`icc_builtin`) and the refusals' sentences are there.
+namespace doctored.png_declared
+
+/// Why a declaration cannot be used.
+@derive(Copy)
+enum Unusable {
+    /// `gAMA` is not 4 bytes long.
+    GammaLength
+    GammaZero
+    /// The decode exponent `gAMA` states, outside 0.1 to 10.
+    Gamma { exponent: f64 }
+    /// `cHRM` is not 32 bytes long.
+    PrimariesLength
+    Degenerate
+}
+
+/// The chunks before the first `IDAT`: whether an `iCCP` or `sRGB` is among them, and the data of the first `gAMA` and,
+/// in a colour image, `cHRM`: where each starts and its length.
+@derive(Copy)
+struct Chunks {
+    described: bool
+    gama: Option<(u64, u64)>
+    chrm: Option<(u64, u64)>
+}
+
+fn chunks(png: [u8], gray: bool) -> Chunks {
+    let out = Chunks { described: false, gama: .None, chrm: .None }
+    let at: u64 = 8
+    while at + 8 <= png.len() {
+        let size = doctored.tiff_directory.u32_of(true, png[at..at + 4]).to_u64()
+        let kind = png[at + 4..at + 8]
+        if named(kind, b"IDAT") || named(kind, b"IEND") { break }
+        if at + 8 + size > png.len() { break }
+        if named(kind, b"iCCP") || named(kind, b"sRGB") {
+            out.described = true
+        } else if named(kind, b"gAMA") && out.gama.is_none() {
+            out.gama = .Some((at + 8, size))
+        } else if named(kind, b"cHRM") && out.chrm.is_none() && !gray {
+            out.chrm = .Some((at + 8, size))
+        }
+        // The data lies in the file, so this does not wrap.
+        at += size + 12
+    }
+    out
+}
+
+fn named(kind: [u8], name: [u8]) -> bool { doctored.tiff_layers.same(kind, name) }
+
+/// `gAMA`'s four bytes as the decode exponent.
+fn decode_exponent(data: [u8]) -> f64 fails { Unusable } {
+    if data.len() != 4 { fail .GammaLength }
+    let file = doctored.tiff_directory.u32_of(true, data)
+    if file == 0 { fail .GammaZero }
+    let exponent = 100_000.0 / file.to_f64()
+    if !(exponent >= 0.1 && exponent <= 10.0) { fail Unusable.Gamma { exponent } }
+    exponent
+}
+
+/// `cHRM`'s 32 bytes (white, red, green, blue) as red, green, blue, white.
+fn primaries(data: [u8]) -> [[f32; 2]; 4] fails { Unusable } {
+    if data.len() != 32 { fail .PrimariesLength }
+    let out: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    for k in 0..4 {
+        for c in 0..2 {
+            let at = 4 * (2 * ((k + 1) % 4) + c)
+            let raw = doctored.tiff_directory.u32_of(true, data[at..at + 4])
+            out[k][c] = (raw.to_f64() / 100_000.0).to_f32()
+        }
+    }
+    for pair in out { if pair[1] <= 0.0 { fail .Degenerate } }
+    if adapted_columns(out) is .None { fail .Degenerate }
+    out
+}
+
+/// `v` as raw s15Fixed16, when it fits.
+fn fixed(v: f64) -> Option<i32> {
+    let raw = (v * 65536.0).round()
+    if raw.is_finite() && raw.abs() < std.i32.MAX.to_f64() { .Some(raw.to_i32()) } else { .None }
+}
+
+/// The three D50 columns and the `chad` of `chromaticities` as raw
+/// s15Fixed16; `None` when they are not a basis or a value does not fit.
+fn adapted_columns(chromaticities: [[f32; 2]; 4]) -> Option<([[i32; 3]; 3], [i32; 9])> {
+    let .Some((matrix, white)) = doctored.float_primaries.rgb_to_xyz(chromaticities) else { return .None }
+    let adaptation = doctored.adjust_white_balance.bradford(white, doctored.icc_lut.D50)
+    let adapted = doctored.adjust_white_balance.mat_mul(adaptation, matrix)
+    let columns: [[i32; 3]; 3] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    let chad: [i32; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for k in 0..3 {
+        for i in 0..3 {
+            let .Some(v) = fixed(adapted[i][k]) else { return .None }
+            columns[k][i] = v
+        }
+    }
+    for i in 0..3 {
+        for k in 0..3 {
+            let .Some(v) = fixed(adaptation[i][k]) else { return .None }
+            chad[3 * i + k] = v
+        }
+    }
+    .Some((columns, chad))
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/png_declared.rs`. A trap answers 0.
+
+/// The declaration of a PNG (module doc): `gamma` when `has` holds 1, `chromaticities` when it holds 2; neither is
+/// nothing declared. Answers 1, or why a value is unusable: 3 `gAMA`'s length, 4 its zero, 5 its exponent, in `gamma`,
+/// 6 `cHRM`'s length, 7 primaries that are no basis.
+@export("drb_png_declared")
+pub fn export_declared(
+    png: [u8],
+    gray: bool,
+    mut gamma: f64,
+    mut chromaticities: [[f32; 2]],
+    mut has: u32,
+) -> i32 {
+    has = 0
+    let found = chunks(png, gray)
+    if found.described { return 1 }
+    try {
+        if found.gama is .Some(at) {
+            gamma = decode_exponent(png[at.0..at.0 + at.1])?
+            has |= 1
+        }
+        if found.chrm is .Some(at) {
+            let made = primaries(png[at.0..at.0 + at.1])?
+            for i in 0..4 { chromaticities[i] = made[i] }
+            has |= 2
+        }
+        1
+    } catch {
+        Unusable.GammaLength => 3,
+        Unusable.GammaZero => 4,
+        Unusable.Gamma { exponent } => {
+            gamma = exponent
+            5
+        }
+        Unusable.PrimariesLength => 6,
+        Unusable.Degenerate => 7,
+    }
+}
+
+/// Answers 1; `found` says whether the columns and the `chad` were written.
+@export("drb_png_columns")
+pub fn export_columns(
+    chromaticities: [[f32; 2]],
+    mut columns: [[i32; 3]],
+    mut chad: [i32],
+    mut found: bool,
+) -> i32 {
+    found = false
+    if adapted_columns(doctored.float_primaries.four(chromaticities)) is .Some(made) {
+        found = true
+        for i in 0..3 { columns[i] = made.0[i] }
+        for i in 0..9 { chad[i] = made.1[i] }
+    }
+    1
+}
+
+/// The decode exponent as a `para` curve holds it, raw s15Fixed16. Answers 1.
+@export("drb_png_gamma_fixed")
+pub fn export_gamma_fixed(gamma: f64, mut out: i32) -> i32 {
+    out = (gamma * 65536.0).round().to_i32()
+    1
+}

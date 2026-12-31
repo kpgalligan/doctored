@@ -1,0 +1,128 @@
+// The row filters and the header of the one 8-bit PNG encoder, ported from `core/src/png_rows8.rs`, whose module doc has
+// the crates' code these are kept to, the passes and what they hold. The compressors, the CRC, the sink and the rows are
+// there.
+namespace doctored.png_rows8
+
+const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+/// png's row filters, by their filter-type byte.
+@derive(Copy)
+enum RowFilter {
+    Sub
+    Up
+    Avg
+    Paeth
+}
+
+fn RowFilter.code(filter: RowFilter) -> u8 {
+    match filter {
+        .Sub => 1,
+        .Up => 2,
+        .Avg => 3,
+        .Paeth => 4,
+    }
+}
+
+/// png 0.18.1's `adaptive_filter` with its `sum_buffer` cost (module doc):
+/// leaves the chosen filter's output in `output` and answers its byte.
+fn adaptive_filter(bpp: u64, previous: [u8], current: [u8], mut output: [u8]) -> u8 {
+    let min_cost = std.u64.MAX
+    let choice: RowFilter = .Up
+    let filters: [RowFilter; 4] = [.Up, .Sub, .Avg, .Paeth]
+    for filter in filters {
+        filter_row(filter, bpp, previous, current, mut output)
+        let cost: u64 = 0
+        for b in output { cost += if b < 128 { b.to_u64() } else { 256 - b.to_u64() } }
+        if cost <= min_cost {
+            min_cost = cost
+            choice = filter
+            if cost == 0 { return choice.code() }
+        }
+    }
+    if !(choice is .Paeth) { filter_row(choice, bpp, previous, current, mut output) }
+    choice.code()
+}
+
+/// png 0.18.1's `filter_internal` for one filter: `output[i]` is
+/// `current[i]` less the filter's prediction, wrapping. The first `bpp` bytes predict from zero.
+fn filter_row(filter: RowFilter, bpp: u64, previous: [u8], current: [u8], mut output: [u8]) {
+    let n = output.len()
+    match filter {
+        .Up => { for i in 0..n { output[i] = less(current[i], previous[i]) } }
+        .Sub => {
+            for i in 0..bpp { output[i] = current[i] }
+            for i in bpp..n { output[i] = less(current[i], current[i - bpp]) }
+        }
+        .Avg => {
+            for i in 0..bpp { output[i] = less(current[i], previous[i] / 2) }
+            for i in bpp..n {
+                let a = current[i - bpp]
+                let b = previous[i]
+                // The bitwise average png uses: ⌊(a + b) / 2⌋ without widening.
+                output[i] = less(current[i], (a & b) + ((a ^ b) >> 1))
+            }
+        }
+        .Paeth => {
+            for i in 0..bpp { output[i] = less(current[i], paeth(0, previous[i], 0)) }
+            for i in bpp..n {
+                output[i] = less(current[i], paeth(current[i - bpp], previous[i], previous[i - bpp]))
+            }
+        }
+    }
+}
+
+/// `a − b`, wrapping.
+@overflow(wrap)
+fn less(a: u8, b: u8) -> u8 { a - b }
+
+/// png 0.18.1's `filter_paeth_fpnge`: the PNG Paeth predictor on unsigned
+/// bytes (`pc` is only exact when `c` lies between `a` and `b`; otherwise it
+/// exceeds both `pa` and `pb`, so 255 decides the same).
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let pa = std.num.max(b, c) - std.num.min(c, b)
+    let pb = std.num.max(a, c) - std.num.min(c, a)
+    let pc: u8 = if (a < c) == (c < b) { std.num.max(pa, pb) - std.num.min(pa, pb) } else { 255 }
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// The signature and the IHDR chunk without its CRC: its length, its type and its 13 data bytes.
+fn head(width: u32, height: u32, channels: u8, mut out: [u8]) {
+    for i in 0..8 { out[i] = SIGNATURE[i] }
+    put32(mut out, 8, 13)
+    let name: [u8; 4] = b"IHDR"
+    for i in 0..4 { out[12 + i] = name[i] }
+    put32(mut out, 16, width)
+    put32(mut out, 20, height)
+    // 8 bits, colour type 6 (RGBA) or 0 (gray), deflate, adaptive filtering,
+    // no interlace.
+    let colour: u8 = if channels == 4 { 6 } else { 0 }
+    let rest: [u8; 5] = [8, colour, 0, 0, 0]
+    for i in 0..5 { out[24 + i] = rest[i] }
+}
+
+fn put32(mut out: [u8], at: u64, v: u32) {
+    for i in 0..4 { out[at + i] = ((v >> (24 - 8 * i.to_u32())) & 0xFF).to_u8() }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/png_rows8.rs`. Each answers 1; a trap answers 0.
+
+/// `kind` is the chosen filter's byte.
+@export("drb_png_adaptive_filter")
+pub fn export_adaptive_filter(
+    bpp: u64,
+    previous: [u8],
+    current: [u8],
+    mut output: [u8],
+    mut kind: u8,
+) -> i32 {
+    kind = adaptive_filter(bpp, previous, current, mut output)
+    1
+}
+
+/// `out` is 29 bytes.
+@export("drb_png_head")
+pub fn export_head(width: u32, height: u32, channels: u8, mut out: [u8]) -> i32 {
+    head(width, height, channels, mut out)
+    1
+}

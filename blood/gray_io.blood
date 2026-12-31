@@ -1,0 +1,35 @@
+// The chunk walk of a PNG's head, ported from `core/src/gray_io.rs`'s `png_chunk_data`. The rest of that module is there.
+namespace doctored.gray_io
+
+/// A chunk: where its type and its data start, and the data's length.
+@derive(Copy)
+pub struct Chunk {
+    pub kind: u64
+    pub data: u64
+    pub size: u64
+}
+
+/// The chunk at `at` of a PNG's head, or `None` when its data does not lie in it.
+pub fn chunk(head: [u8], at: u64) -> Option<Chunk> {
+    if at + 8 > head.len() { return .None }
+    let size = doctored.tiff_directory.u32_of(true, head[at..at + 4]).to_u64()
+    if at + 8 + size > head.len() { return .None }
+    .Some(Chunk { kind: at + 4, data: at + 8, size })
+}
+
+/// Where the chunk after this one starts.
+pub fn Chunk.next(c: Chunk) -> u64 { c.data + c.size + 4 }
+
+/// Whether the chunk is of `kind`.
+pub fn Chunk.is_kind(c: Chunk, head: [u8], kind: [u8]) -> bool {
+    doctored.tiff_layers.same(head[c.kind..c.kind + 4], kind)
+}
+
+/// For `core/src/gray_io.rs`: `found` says whether there is a chunk at `at`. Answers 1; a trap answers 0.
+@export("drb_png_chunk")
+pub fn export_chunk(head: [u8], at: u64, mut size: u64, mut found: bool) -> i32 {
+    let made = chunk(head, at)
+    found = made.is_some()
+    if made is .Some(c) { size = c.size }
+    1
+}

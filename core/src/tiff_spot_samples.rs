@@ -16,7 +16,7 @@
 //! - Their names and inks are the PSD resources 1006/1045/1077/1053 in tag
 //!   34377 (`psd_spot_records`), leading with "Transparency" when the file
 //!   has one (LEAD L1).
-//! - THE POLARITY ([`tiff_stored`]): H1 on every file, RGB and CMYK — the
+//! - THE POLARITY (`psd_spot_records::stored`): H1 on every file, RGB and CMYK — the
 //!   plane is stored `max − coverage`, the PSD's rule, even though a CMYK
 //!   TIFF stores its own inks as they are. One function reads and writes it.
 //!
@@ -33,12 +33,14 @@
 //! starts inside the file decodes is [`saved_planes_decode`]'s answer, the
 //! open's own decode a chunk at a time, which only the layered import report
 //! asks (`tiff_spot`'s LAYERED paragraph).
+//!
+//! The layout, that answer and the samples both ways are Blood's (`blood/tiff_spot_samples.blood`); the `tiff` decoder is
+//! called here.
 
 use tiff::decoder::{ChunkType, Decoder, DecodingResult, Limits};
 
-use crate::psd_framing::MAX_PSD_CHANNELS;
-use crate::psd_spot_records::stored;
-use crate::tiff_directory::{bytes_reader, Directory, Overlay, COMPRESSIONS};
+use crate::blood;
+use crate::tiff_directory::{bytes_reader, Directory, Overlay};
 
 /// The ExtraSamples value this writer gives a spot channel's sample
 /// (take2: Photoshop's on every saved channel, "unspecified").
@@ -47,22 +49,8 @@ pub(crate) const SPOT_EXTRA_SAMPLE: u16 = 0;
 /// (unassociated) alpha, every Doctored TIFF's.
 pub(crate) const TRANSPARENCY_EXTRA_SAMPLE: u16 = 2;
 
-const IMAGE_WIDTH: u16 = 256;
-const IMAGE_LENGTH: u16 = 257;
-const BITS_PER_SAMPLE: u16 = 258;
 const COMPRESSION: u16 = 259;
 const PHOTOMETRIC: u16 = 262;
-const STRIP_OFFSETS: u16 = 273;
-const ORIENTATION: u16 = 274;
-const SAMPLES_PER_PIXEL: u16 = 277;
-const ROWS_PER_STRIP: u16 = 278;
-const PLANAR: u16 = 284;
-const TILE_WIDTH: u16 = 322;
-const TILE_LENGTH: u16 = 323;
-const TILE_OFFSETS: u16 = 324;
-const INK_SET: u16 = 332;
-const EXTRA_SAMPLES: u16 = 338;
-const SAMPLE_FORMAT: u16 = 339;
 
 /// A flat RGB or CMYK TIFF's samples as the spot reader sees them (module
 /// doc): `colour` 3 or 4, `bytes` 1 or 2 a sample, `samples` a pixel, the
@@ -82,63 +70,54 @@ pub(crate) struct TiffSpotLayout {
     pub compression_read: bool,
 }
 
+/// A [`TiffSpotLayout`] as Blood holds it; a transparency of 0 is none.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LayoutRecord {
+    width: u32,
+    height: u32,
+    colour: u32,
+    bytes: u32,
+    samples: u32,
+    transparency: u32,
+    planar: u32,
+    upright: u32,
+    compression_read: u32,
+}
+
 impl TiffSpotLayout {
     /// The first directory's layout: `None` for anything but a classic TIFF
     /// in RGB (Photometric 2) or CMYK (5, InkSet absent or 1) with more
     /// samples than colour samples, all 8 or all 16 bits, unsigned.
     pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
-        let mut read = bytes_reader(bytes);
-        let directory = Directory::first(&mut read)?;
-        let width = directory.scalar(IMAGE_WIDTH)?;
-        let height = directory.scalar(IMAGE_LENGTH)?;
-        let colour = match directory.scalar(PHOTOMETRIC)? {
-            2 => 3,
-            5 if directory.entry(INK_SET).is_none() || directory.scalar(INK_SET) == Some(1) => 4,
-            _ => return None,
-        };
-        let samples = directory.scalar(SAMPLES_PER_PIXEL)? as usize;
-        if width == 0 || height == 0 || samples <= colour || samples > MAX_PSD_CHANNELS {
-            return None;
-        }
-        let bits: Vec<u16> = directory
-            .shorts(BITS_PER_SAMPLE, samples as u32, &mut read)??
-            .into_iter()
-            .map(|(v, _)| v)
-            .collect();
-        let bytes = match bits.first() {
-            Some(8) => 1,
-            Some(16) => 2,
-            _ => return None,
-        };
-        if bits.iter().any(|&b| b != bits[0]) || !(bits.len() == 1 || bits.len() == samples) {
-            return None;
-        }
-        if let Some(formats) = directory.shorts(SAMPLE_FORMAT, samples as u32, &mut read)? {
-            if formats.iter().any(|&(f, _)| f != 1) {
-                return None;
-            }
-        }
-        let planar = match directory.scalar(PLANAR) {
-            None | Some(1) => false,
-            Some(2) => true,
-            _ => return None,
-        };
-        let extras = directory.shorts(EXTRA_SAMPLES, samples as u32, &mut read)?;
-        let transparency = extras
-            .and_then(|v| v.first().map(|&(e, _)| e))
-            .filter(|&e| e == 1 || e == 2);
-        let compression = directory.scalar(COMPRESSION).unwrap_or(1);
-        Some(TiffSpotLayout {
-            width,
-            height,
-            colour,
-            bytes,
-            samples,
-            transparency,
-            planar,
-            upright: matches!(directory.scalar(ORIENTATION), None | Some(1)),
-            compression_read: COMPRESSIONS.contains(&compression),
+        let (mut record, mut found) = ([LayoutRecord::default()], false);
+        blood::spot_layout(bytes, &mut record, &mut found);
+        let [r] = record;
+        found.then(|| TiffSpotLayout {
+            width: r.width,
+            height: r.height,
+            colour: r.colour as usize,
+            bytes: r.bytes as usize,
+            samples: r.samples as usize,
+            transparency: (r.transparency != 0).then_some(r.transparency as u16),
+            planar: r.planar != 0,
+            upright: r.upright != 0,
+            compression_read: r.compression_read != 0,
         })
+    }
+
+    fn record(&self) -> LayoutRecord {
+        LayoutRecord {
+            width: self.width,
+            height: self.height,
+            colour: self.colour as u32,
+            bytes: self.bytes as u32,
+            samples: self.samples as u32,
+            transparency: self.transparency.map_or(0, u32::from),
+            planar: self.planar.into(),
+            upright: self.upright.into(),
+            compression_read: self.compression_read.into(),
+        }
     }
 
     /// The first saved channel's sample: after the colour samples and the
@@ -161,13 +140,6 @@ impl TiffSpotLayout {
     }
 }
 
-/// THE polarity (module doc), both directions: a coverage sample as a flat
-/// TIFF stores it, and a stored sample as coverage. take2 measured H1 in RGB
-/// and CMYK alike, so it is the PSD's map (`psd_spot_records::stored`).
-pub(crate) fn tiff_stored(coverage: u16, max: u16) -> u16 {
-    stored(coverage, max)
-}
-
 /// A spot channel's coverage plane as a layered TIFF writer reads it in
 /// place (#1 1c-2b, `tiff_layers_write::write_spots`): the document's own
 /// stored plane, canvas-sized, row 0 top, at its channel depth (a byte
@@ -188,7 +160,7 @@ impl SpotCoverage<'_> {
         width as usize * height as usize
     }
 
-    /// Row `y` as a TIFF of `depth` (8 or 16) bits stores it ([`stored_sample`]),
+    /// Row `y` as a TIFF of `depth` (8 or 16) bits stores it ([`stored_run8`]),
     /// appended to `out`: the plane's own runs of that row, read in place
     /// (`row_segments`, which `GrayRaster::row` and `PrecisionPlane::row`
     /// read through). A row past the plane appends nothing.
@@ -196,34 +168,31 @@ impl SpotCoverage<'_> {
         match self {
             SpotCoverage::Eight(plane) => {
                 for (_, run) in plane.row_segments(y, 0, plane.width()) {
-                    out.extend(
-                        run.iter()
-                            .map(|&v| stored_sample(u16::from(v), false, depth)),
-                    );
+                    stored_run8(run, depth, out);
                 }
             }
             SpotCoverage::Sixteen(plane) => {
                 for (_, run) in plane.row_segments(y, 0, plane.width()) {
-                    out.extend(run.iter().map(|&v| stored_sample(v, true, depth)));
+                    stored_run16(run, depth, out);
                 }
             }
         }
     }
 }
 
-/// One coverage sample `v` (8-bit unless `sixteen`) as a TIFF of `depth`
-/// (8 or 16) bits stores it, through [`tiff_stored`]. A 16-bit plane in an
-/// 8-bit file narrows the stored value by `round(v / 257)`, the rule whose
-/// master copy is `psd_export_cmyk::Depth::push`; an 8-bit plane in a 16-bit
-/// file widens its coverage ×257 first, so the polarity is applied at the
-/// file's own maximum.
-fn stored_sample(v: u16, sixteen: bool, depth: u16) -> u16 {
-    match (sixteen, depth) {
-        (false, 8) => tiff_stored(v, 255),
-        (false, _) => tiff_stored(v * 257, 65535),
-        (true, 8) => ((u32::from(tiff_stored(v, 65535)) + 128) / 257) as u16,
-        (true, _) => tiff_stored(v, 65535),
-    }
+/// Appends 8-bit coverage samples as a TIFF of `depth` (8 or 16) bits stores them, at the PSD's polarity
+/// (`tiff_spot_samples.blood`, `stored_sample`).
+pub(crate) fn stored_run8(run: &[u8], depth: u16, out: &mut Vec<u16>) {
+    let from = out.len();
+    out.resize(from + run.len(), 0);
+    blood::spot_stored8(run, depth.into(), &mut out[from..]);
+}
+
+/// [`stored_run8`] of 16-bit coverage.
+pub(crate) fn stored_run16(run: &[u16], depth: u16, out: &mut Vec<u16>) {
+    let from = out.len();
+    out.resize(from + run.len(), 0);
+    blood::spot_stored16(run, depth.into(), &mut out[from..]);
 }
 
 /// `Err` when `bytes` end before image data [`read_saved_planes`]' decode
@@ -245,55 +214,10 @@ fn stored_sample(v: u16, sixteen: bool, depth: u16) -> u16 {
 /// A table this cannot read, or one whose length is not the geometry's
 /// chunk count, is the decoder's to judge (`Ok`).
 pub(crate) fn saved_chunks_held(bytes: &[u8], layout: &TiffSpotLayout) -> Result<(), String> {
-    let mut read = bytes_reader(bytes);
-    let Some(directory) = Directory::first(&mut read) else {
-        return Ok(());
-    };
-    let (width, height) = (u64::from(layout.width), u64::from(layout.height));
-    // The chunk's width and height, and its offsets' tag.
-    let (chunk_w, chunk_h, table) = if directory.entry(TILE_OFFSETS).is_some() {
-        match (directory.scalar(TILE_WIDTH), directory.scalar(TILE_LENGTH)) {
-            (Some(w), Some(h)) if w > 0 && h > 0 => (u64::from(w), u64::from(h), TILE_OFFSETS),
-            _ => return Ok(()),
-        }
-    } else {
-        // RowsPerStrip absent is the whole image in one strip.
-        match directory.scalar(ROWS_PER_STRIP).map_or(height, u64::from) {
-            0 => return Ok(()),
-            rows => (width, rows.min(height), STRIP_OFFSETS),
-        }
-    };
-    let across = width.div_ceil(chunk_w);
-    let Some(count) = across
-        .checked_mul(height.div_ceil(chunk_h))
-        .and_then(|n| u32::try_from(n).ok())
-    else {
-        return Ok(());
-    };
-    let Some(Some(offsets)) = directory.unsigned(table, count, &mut read) else {
-        return Ok(());
-    };
-    if offsets.len() != count as usize {
-        return Ok(());
-    }
-    let pixel = (layout.samples * layout.bytes) as u64;
-    let uncompressed = directory.scalar(COMPRESSION).unwrap_or(1) == 1;
-    let end = bytes.len() as u64;
-    for (index, &offset) in (0u64..).zip(&offsets) {
-        let needed = if uncompressed {
-            // Both are at least 1: the chunk's column and row are inside the image.
-            let cols = chunk_w.min(width - index % across * chunk_w);
-            let rows = chunk_h.min(height - index / across * chunk_h);
-            (rows - 1)
-                .saturating_mul(chunk_w)
-                .saturating_add(cols)
-                .saturating_mul(pixel)
-        } else {
-            1
-        };
-        if offset.saturating_add(needed) > end {
-            return Err("the file ends inside its image data".into());
-        }
+    let mut held = true;
+    blood::spot_chunks_held(bytes, &[layout.record()], &mut held);
+    if !held {
+        return Err("the file ends inside its image data".into());
     }
     Ok(())
 }
@@ -341,11 +265,10 @@ fn with_saved_decoder<T>(
     read(&mut decoder)
 }
 
-/// The largest sample of `raw`, which must be at the layout's depth.
-fn layout_max(raw: &DecodingResult, bytes: usize) -> Result<u16, String> {
+/// Refuses samples that are not at the layout's depth.
+fn layout_depth(raw: &DecodingResult, bytes: usize) -> Result<(), String> {
     match (raw, bytes) {
-        (DecodingResult::U8(_), 1) => Ok(255),
-        (DecodingResult::U16(_), 2) => Ok(65535),
+        (DecodingResult::U8(_), 1) | (DecodingResult::U16(_), 2) => Ok(()),
         _ => Err("the TIFF's samples are not the layout's depth".into()),
     }
 }
@@ -382,7 +305,7 @@ pub(crate) fn saved_planes_decode(
             let raw = decoder
                 .read_chunk(chunk)
                 .map_err(|e| format!("TIFF samples: {e}"))?;
-            layout_max(&raw, layout.bytes)?;
+            layout_depth(&raw, layout.bytes)?;
         }
         Ok(())
     })
@@ -404,20 +327,18 @@ pub(crate) fn read_saved_planes(
     })?;
     let pixels = layout.width as usize * layout.height as usize;
     let first = layout.first_saved();
-    let max = layout_max(&raw, layout.bytes)?;
-    let plane_of = |i: usize| match &raw {
-        DecodingResult::U8(v) => v.get(i).map(|&s| u16::from(s)),
-        DecodingResult::U16(v) => v.get(i).copied(),
-        _ => None,
-    };
+    layout_depth(&raw, layout.bytes)?;
     let mut out = Vec::with_capacity(saved.len());
     for &index in saved {
         let sample = first + index;
-        let mut plane = Vec::with_capacity(pixels);
-        for p in 0..pixels {
-            let v = plane_of(p * layout.samples + sample)
-                .ok_or("the TIFF's samples are shorter than the layout")?;
-            plane.push(tiff_stored(v, max));
+        let mut plane = vec![0; pixels];
+        let answer = match &raw {
+            DecodingResult::U8(v) => blood::spot_plane8(v, layout.samples, sample, &mut plane),
+            DecodingResult::U16(v) => blood::spot_plane16(v, layout.samples, sample, &mut plane),
+            _ => return Err("the TIFF's samples are not the layout's depth".into()),
+        };
+        if answer != blood::DONE {
+            return Err("the TIFF's samples are shorter than the layout".into());
         }
         out.push(plane);
     }

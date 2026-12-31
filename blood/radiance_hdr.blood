@@ -1,0 +1,150 @@
+// A Radiance file's header, ported from `core/src/radiance_hdr.rs`, whose module doc has what is read and refused. The
+// codec, the refusals' sentences and the eight numbers' text are there.
+//
+// Header text is Rust's: whitespace is Unicode's, as UTF-8 stores it. A byte that starts a sequence never continues one,
+// so a whitespace character is found in the bytes wherever it is one of the text's, malformed text around it or not.
+namespace doctored.radiance_hdr
+
+/// The one pixel format this seam reads and writes.
+const FORMAT_RGBE: str = "32-bit_rle_rgbe"
+
+/// The length of the whitespace character that starts at `at`, or 0.
+fn white(text: [u8], at: u64) -> u64 {
+    let a = text[at]
+    if (a >= 9 && a <= 13) || a == ' ' { return 1 }
+    if at + 1 >= text.len() { return 0 }
+    let b = text[at + 1]
+    if a == 0xC2 { return if b is 0x85 | 0xA0 { 2 } else { 0 } }
+    if at + 2 >= text.len() { return 0 }
+    let c = text[at + 2]
+    let found = (a == 0xE1 && b == 0x9A && c == 0x80)
+        || (a == 0xE2 && b == 0x80 && ((c >= 0x80 && c <= 0x8A) || (c is 0xA8 | 0xA9 | 0xAF)))
+        || (a == 0xE2 && b == 0x81 && c == 0x9F)
+        || (a == 0xE3 && b == 0x80 && c == 0x80)
+    if found { 3 } else { 0 }
+}
+
+/// `start..end` of `bytes` without the whitespace around it.
+fn trimmed(bytes: [u8], from: u64, to: u64) -> (u64, u64) {
+    let start = from
+    let end = to
+    while start < end {
+        let n = white(bytes[start..end], 0)
+        if n == 0 { break }
+        start += n
+    }
+    while start < end {
+        let n: u64 = 0
+        for back in 1..=3 {
+            if back <= end - start && white(bytes[start..end], end - start - back) == back { n = back }
+        }
+        if n == 0 { break }
+        end -= n
+    }
+    (start, end)
+}
+
+/// The place of the first `wanted` in `bytes` from `from` on.
+fn find(bytes: [u8], from: u64, wanted: u8) -> Option<u64> {
+    for i in from..bytes.len() { if bytes[i] == wanted { return .Some(i) } }
+    .None
+}
+
+/// A header's lines that this seam reads, each the last with its key: where its value starts and ends, trimmed. Then
+/// the resolution line, as it stands.
+@derive(Copy)
+struct Header {
+    format: Option<(u64, u64)>
+    primaries: Option<(u64, u64)>
+    resolution: (u64, u64)
+}
+
+/// The header's text lines up to the blank line that ends it, then the
+/// resolution line. `None` when the header never ends.
+fn header(bytes: [u8]) -> Option<Header> {
+    let format: Option<(u64, u64)> = .None
+    let primaries: Option<(u64, u64)> = .None
+    let at: u64 = 0
+    while true {
+        let .Some(end) = find(bytes, at, '\n') else { return .None }
+        if end == at {
+            let .Some(last) = find(bytes, at + 1, '\n') else { return .None }
+            return .Some(Header { format, primaries, resolution: (at + 1, last) })
+        }
+        if value_of(bytes, at, end, "FORMAT") is .Some(value) { format = .Some(value) }
+        if value_of(bytes, at, end, "PRIMARIES") is .Some(value) { primaries = .Some(value) }
+        at = end + 1
+    }
+    .None
+}
+
+/// The value of the line `start..end` when it is a `key=` line, trimmed.
+fn value_of(bytes: [u8], start: u64, end: u64, key: str) -> Option<(u64, u64)> {
+    let .Some(equals) = find(bytes[0..end], start, '=') else { return .None }
+    let name = trimmed(bytes, start, equals)
+    if !doctored.tiff_layers.same(bytes[name.0..name.1], key) { return .None }
+    .Some(trimmed(bytes, equals + 1, end))
+}
+
+/// Whether the resolution line's first and third words are `-Y` and `+X`.
+fn upright(bytes: [u8], start: u64, end: u64) -> bool {
+    let words: Vec<(u64, u64)> = []
+    let at = start
+    while at < end && words.len() < 3 {
+        let n = white(bytes[at..end], 0)
+        if n > 0 {
+            at += n
+            continue
+        }
+        let from = at
+        while at < end && white(bytes[at..end], 0) == 0 { at += 1 }
+        words.push((from, at))
+    }
+    words.len() == 3
+        && doctored.tiff_layers.same(bytes[words[0].0..words[0].1], "-Y")
+        && doctored.tiff_layers.same(bytes[words[2].0..words[2].1], "+X")
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/radiance_hdr.rs`. A trap answers 0.
+
+/// The checks before the codec's: 1 when the header has no `PRIMARIES=` line and 6 when it has one, whose value is
+/// `start..end`; or a refusal, 3 a header that never ends, 4 another pixel format, the value at `start..end`, 5 another
+/// orientation, that line trimmed at `start..end`.
+@export("drb_radiance_header")
+pub fn export_header(bytes: [u8], mut start: u64, mut end: u64) -> i32 {
+    let .Some(found) = header(bytes) else { return 3 }
+    if found.format is .Some(value) {
+        if !doctored.tiff_layers.same(bytes[value.0..value.1], FORMAT_RGBE) {
+            start = value.0
+            end = value.1
+            return 4
+        }
+    }
+    if !upright(bytes, found.resolution.0, found.resolution.1) {
+        let line = trimmed(bytes, found.resolution.0, found.resolution.1)
+        start = line.0
+        end = line.1
+        return 5
+    }
+    let .Some(value) = found.primaries else { return 1 }
+    start = value.0
+    end = value.1
+    6
+}
+
+/// Where the first blank line starts, the newline before it: a new header line goes after that one. Answers 1.
+@export("drb_radiance_blank")
+pub fn export_blank(bytes: [u8], mut out: u64, mut found: bool) -> i32 {
+    found = false
+    let at: u64 = 0
+    while at + 1 < bytes.len() {
+        if bytes[at] == '\n' && bytes[at + 1] == '\n' {
+            found = true
+            out = at
+            return 1
+        }
+        at += 1
+    }
+    1
+}

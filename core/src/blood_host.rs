@@ -148,6 +148,30 @@ impl Lists {
     }
 }
 
+/// The bytes of a stored file at an offset, or why they cannot be read.
+pub(crate) type Stored<'a> = dyn Fn(u64, &mut [u8]) -> Result<(), String> + 'a;
+
+/// Exactly so many bytes of a file at an offset, or `None`.
+pub(crate) type SpanReader<'a> = dyn FnMut(u64, usize) -> Option<Vec<u8>> + 'a;
+
+/// A [`SpanReader`] with the span it last read, until the kernel takes it.
+struct Spans<'a> {
+    read: RefCell<&'a mut SpanReader<'a>>,
+    kept: RefCell<Vec<u8>>,
+}
+
+/// `kernel`'s answer for the context it reads a file through; resumes a panic of `read`.
+pub(crate) fn reading<'a>(read: &'a mut SpanReader<'a>, kernel: impl FnOnce(u64) -> i32) -> i32 {
+    let spans = Spans {
+        read: RefCell::new(read),
+        kept: RefCell::default(),
+    };
+    let host = Hosted::new(&spans);
+    let answer = kernel(host.context());
+    // A reader answers `None`, never a refusal.
+    host.settle(answer).unwrap_or(CANCELLED)
+}
+
 /// A layer's pixels through its document's own profile, a run at a time.
 pub(crate) trait Transfer {
     /// The pixels `at` as PCS XYZ.
@@ -567,6 +591,32 @@ extern "C" fn drb_host_exposed_row(
     let (host, out) = unsafe { (hosted::<dyn FrameRows>(context), lent_mut(out, len)) };
     host.call(|rows| {
         rows.row(frame as usize, y, out);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_span_bytes(context: u64, offset: u64, out: *mut u8, len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<Stored>(context), lent_mut(out, len)) };
+    host.call(|read| read(offset, out))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_find_span(context: u64, offset: u64, length: u64, found: &mut bool) -> i32 {
+    let host = unsafe { hosted::<Spans>(context) };
+    host.call(|spans| {
+        let span = (*spans.read.borrow_mut())(offset, length as usize);
+        *found = span.is_some();
+        *spans.kept.borrow_mut() = span.unwrap_or_default();
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_take_span(context: u64, out: *mut u8, len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<Spans>(context), lent_mut(out, len)) };
+    host.call(|spans| {
+        out.copy_from_slice(&spans.kept.take());
         Ok(())
     })
 }

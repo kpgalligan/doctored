@@ -70,7 +70,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 199 are ported (eighteen
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 212 are ported (eighteen
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
 `patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep`, `path_fit`, `style_aa_band`,
@@ -78,11 +78,35 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
 
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the files, images first.
+- Next: the rest of the files (3q): the PSD records, file info, SHA-256 and the tile pool.
 
 ## Shipped runs
 
-[blood-port-shipped.md](blood-port-shipped.md): Phase 3's batches, 3a on.
+[blood-port.md](blood-port.md) is the settled record of 3a to 3o: what runs in Blood, what stays Rust and why, what later
+phases take, and the times. Since:
+
+- 3p, image files: `png_declared`, `png_rows8`, `png_rows8_read`, `flat_png`, `tiff_directory`, `tiff_layer_block`,
+  `tiff_layers`, `tiff_pages`, `tiff_spot_samples`, `exr_float`, `radiance_hdr`, `bitmap_codec`, `jxl_encode`. With them, what
+  they call: `tiff_view`'s header, directory and data range, `gray_io`'s chunk walk, `psd_spot_records`' polarity.
+  - Still Rust in them: the codecs and what is asked of them (all of `exr_float` but its count of non-finite samples; all of
+    `jxl_encode` but its alpha test and its three channels), the row loops around the PNG compressors, streams, sinks, tiles
+    and files, the sentences, the ICC tags and names of a declared profile, a Radiance line's eight numbers as text, and a
+    Gray profile's check, made after Blood has read the rest of a header. `ByteOrder`'s and `Tiff`'s reads of one number stay in
+    both languages, as `from_be_bytes` is.
+  - None ran on more than one thread. No difference from Rust is excused.
+  - For later batches: a parser takes `read(offset, length)`, over a file (`source.find_span`, `blood_host::reading`) or bytes in memory
+    (`source.held_span`); `source.span` is a stored payload's read, which may refuse; `tiff_directory.u16_of`, `u32_of` and
+    `u64_of` read a number in either order. `psd_spot_records::stored` crosses once a sample from `psd_spot`: 3q can give it runs.
+  - Tested: `core/tests/blood_{tiff,png,image}_files.rs` in `suite_blood_2` (about 1.4 million spoilt files, small files cut
+    at every length, each limit from both sides, the reads made, and written files whole), `make gate`, and on the Release
+    app the TIFF pages, layered TIFF note, spot channel, export (depth, workspace, production), save interruption, mode loss,
+    CMYK export, batch, 9D, HDR merge, duplicate, Indexed, Bitmap, Grayscale and Lab drives (Lab without its fixture checks).
+    PSD exchange (AUTHORED), Duotone, 11D, v1 formats and 11F (F36, F46; its other gates pass, F43 needs a photo) each fail at
+    a check the all-Rust app fails too. The CMYK files drive did not run (its take was absent), and no decoder here reads a
+    JPEG XL file, so its bytes are the parity test's to hold.
+  - Time against Rust, best of 9 on 1.5 megapixels: the row filters 15 (24 ms), so an 8-bit PNG 5 (29 ms); a TIFF's first directory 2.8
+    (1.4 µs), a 1-bit plane's flip 1.7, a spot plane written 1.5 and read 0.8, JPEG XL 1.4, the count 1.2, the layer scan and
+    a chain of pages 1.2, a Radiance header 1.0.
 
 ## Open, upstream
 

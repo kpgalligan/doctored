@@ -1,0 +1,12 @@
+// The count of samples an OpenEXR part holds that are no number, ported from `core/src/exr_float.rs`. The headers, the
+// decode and the encode are the `exr` crate's, and what is asked of it is there.
+namespace doctored.exr_float
+
+/// How many samples are NaN or infinite. Answers 1.
+@export("drb_non_finite")
+pub fn export_non_finite(samples: [f32], mut out: u64) -> i32 {
+    let count: u64 = 0
+    for v in samples { if !v.is_finite() { count += 1 } }
+    out = count
+    1
+}

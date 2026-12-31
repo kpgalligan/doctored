@@ -196,6 +196,10 @@ Links inside these files are historical: sibling links point at other archived o
 
 - [phase-13b-tiled-shipped.md](phase-13b-tiled-shipped.md) — its shipped companion at the 32 KB cap — the 35 runs with their commits, each run's contract (13B-1 to 13B-9b) with the 13B-4 transient-copy, 13B-5 history and layered-save tables, the decisions in force and the closed open items. ([ADR](../designs/phase-13b-tiled.md))
 
+## Blood port — Phase 3's settled record condensed 2026-12-31 (phase open)
+
+- [blood-port-shipped.md](blood-port-shipped.md) — the Blood port's Phase 3 as of 2026-12-31, batches 3a to 3o — each batch's modules, what stayed in Rust and why, its parity tests, its drives with their results and its times against the Rust. ([ADR](../designs/blood-port.md))
+
 ## Retired assets
 
 - [rasterize-app-icon/](rasterize-app-icon/) — The retired Rasterize "1a Overlap" app icon (three multiplying circles in a squircle): SVG master, appiconset and notes; replaced by the Doctored icon. ([current](../designs/new-icon/README.md))

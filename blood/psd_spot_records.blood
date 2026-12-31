@@ -1,0 +1,13 @@
+// The polarity a spot channel's samples are stored in, ported from `core/src/psd_spot_records.rs`. The records are there.
+namespace doctored.psd_spot_records
+
+/// THE polarity (module doc), both directions: a coverage sample as stored,
+/// and a stored sample as coverage, `max − v`.
+pub fn stored(coverage: u16, max: u16) -> u16 { if coverage > max { 0 } else { max - coverage } }
+
+/// For `core/src/psd_spot_records.rs`. Answers 1.
+@export("drb_psd_stored")
+pub fn export_stored(coverage: u16, max: u16, mut out: u16) -> i32 {
+    out = stored(coverage, max)
+    1
+}

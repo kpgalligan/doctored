@@ -1,0 +1,15 @@
+namespace doctored.png_rows8
+
+test "the Paeth predictor picks the nearest, left before above" {
+    assert paeth(10, 20, 10) == 20
+    assert paeth(20, 10, 10) == 20
+    assert paeth(7, 7, 7) == 7
+    assert paeth(0, 255, 128) == 128
+}
+
+test "a flat row after itself is Up's zeros" {
+    let row: [u8; 8] = [9, 9, 9, 9, 9, 9, 9, 9]
+    let out: [u8; 8] = [1, 1, 1, 1, 1, 1, 1, 1]
+    assert adaptive_filter(4, row, row, mut out) == 2
+    assert out == [0, 0, 0, 0, 0, 0, 0, 0]
+}

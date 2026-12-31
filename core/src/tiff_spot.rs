@@ -26,7 +26,7 @@
 //! WRITE ([`DrDocument::tiff_spot_planes`],
 //! [`PrecisionDocument::tiff_spot_planes`]). Every spot channel in channel
 //! order becomes a trailing extra sample (`tiff_encode::TiffSpotPlanes`),
-//! stored through `tiff_stored`, with its resources after the inherited run
+//! stored at the PSD's polarity, with its resources after the inherited run
 //! in tag 34377; a transparency, when the file keeps one, is the first
 //! extra sample and leads every list (L1). Which saves keep them is
 //! `psd_export_preflight::spots_written_for`'s `FlatTiff` rule: RGB and
@@ -73,8 +73,8 @@ use crate::psd_spot_records::encode_resources;
 use crate::spot_channel::{SpotInk, TIFF_REFUSAL};
 use crate::tiff_encode::{TiffSpotPlanes, SPOT_STRIP_BYTES};
 use crate::tiff_spot_samples::{
-    read_saved_planes, saved_chunks_held, saved_planes_decode, tiff_stored, SpotCoverage,
-    TiffSpotLayout, SPOT_EXTRA_SAMPLE, TRANSPARENCY_EXTRA_SAMPLE,
+    read_saved_planes, saved_chunks_held, saved_planes_decode, stored_run16, stored_run8,
+    SpotCoverage, TiffSpotLayout, SPOT_EXTRA_SAMPLE, TRANSPARENCY_EXTRA_SAMPLE,
 };
 
 /// A typed export request that keeps spot channels, on a CMYK document.
@@ -357,11 +357,11 @@ impl DrDocument {
         let planes = spots
             .iter()
             .map(|(c, _)| {
-                c.data
-                    .runs()
-                    .flatten()
-                    .map(|&v| tiff_stored(u16::from(v), 255))
-                    .collect()
+                let mut samples = Vec::new();
+                for run in c.data.runs() {
+                    stored_run8(run, 8, &mut samples);
+                }
+                samples
             })
             .collect();
         spot_planes(&inks, planes, transparency)
@@ -522,20 +522,14 @@ impl PrecisionDocument {
             .iter()
             .map(|(c, ink)| (c.name(), ink.lab(), ink.solidity()))
             .collect();
-        let depth = Depth { eight };
         let planes = spots
             .iter()
             .map(|(c, _)| {
-                let samples = c.plane().runs().flatten();
-                if eight {
-                    let mut bytes = Vec::with_capacity((c.plane().storage_bytes() / 2) as usize);
-                    for &v in samples {
-                        depth.push(&mut bytes, tiff_stored(v, 65535));
-                    }
-                    bytes.into_iter().map(u16::from).collect()
-                } else {
-                    samples.map(|&v| tiff_stored(v, 65535)).collect()
+                let mut samples = Vec::new();
+                for run in c.plane().runs() {
+                    stored_run16(run, if eight { 8 } else { 16 }, &mut samples);
                 }
+                samples
             })
             .collect();
         spot_planes(&inks, planes, transparency)

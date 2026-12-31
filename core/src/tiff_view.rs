@@ -20,7 +20,11 @@
 //! the shared TIFF-stream reader, which lives in `tiff_view.rs` (`Tiff::new` classic files and EXIF
 //! blobs only, `Tiff::file` whole files classic or BigTIFF; every BigTIFF branch gated on
 //! `Tiff::big`).
+//!
+//! The header, the directory's walk and where an entry's data lives are Blood's (`blood/tiff_view.blood`); what the
+//! tags say is read here.
 
+use crate::blood;
 use crate::metadata::Resolution;
 
 /// Tag numbers this crate looks at inside an EXIF block. Everything else is
@@ -51,14 +55,16 @@ pub(crate) const MAX_IFD_ENTRIES: usize = 1000;
 /// count (4 bytes classic, 8 BigTIFF), then a value field (4 bytes classic,
 /// 8 BigTIFF) that holds the value inline when `count * type size` fits and
 /// an offset otherwise.
-#[derive(Clone, Copy)]
-pub(crate) struct Entry {
-    pub tag: u16,
-    pub kind: u16,
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Entry {
     pub count: u64,
     /// Offset OF the 4- or 8-byte value field, from the start of the TIFF
     /// stream.
     pub field: usize,
+    pub tag: u16,
+    pub kind: u16,
+    unused: u32,
 }
 
 /// A bounds-checked view over a TIFF stream — the ONE reader, shared by the
@@ -81,52 +87,31 @@ impl<'a> Tiff<'a> {
     /// 42 in that order, and an IFD0 offset that is at least 8 and inside
     /// the block. Classic only: an EXIF blob is never BigTIFF.
     pub(crate) fn new(bytes: &'a [u8]) -> Option<Tiff<'a>> {
-        let t = Tiff::ordered(bytes)?;
-        if t.u16_at(2)? != 42 {
-            return None;
-        }
-        let ifd0 = t.u32_at(4)? as usize;
-        if ifd0 < 8 || ifd0 >= bytes.len() {
-            return None;
-        }
-        Some(Tiff { ifd0, ..t })
+        Tiff::header(bytes, false)
     }
 
     /// A whole TIFF file: classic exactly as [`Tiff::new`], or BigTIFF —
     /// version 43, an offset bytesize of 8, a zero reserved word, and a u64
     /// IFD0 offset at byte 8 that is at least 16 and inside the file.
     pub(crate) fn file(bytes: &'a [u8]) -> Option<Tiff<'a>> {
-        let t = Tiff::ordered(bytes)?;
-        if t.u16_at(2)? != 43 {
-            return Tiff::new(bytes);
-        }
-        if t.u16_at(4)? != 8 || t.u16_at(6)? != 0 {
-            return None;
-        }
-        let ifd0 = usize::try_from(t.u64_at(8)?).ok()?;
-        if ifd0 < 16 || ifd0 >= bytes.len() {
-            return None;
-        }
-        Some(Tiff {
+        Tiff::header(bytes, true)
+    }
+
+    /// The header, a BigTIFF's too when `whole`.
+    fn header(bytes: &'a [u8], whole: bool) -> Option<Tiff<'a>> {
+        let (mut form, mut ifd0, mut found) = (0, 0, false);
+        blood::tiff_header(bytes, whole.into(), &mut form, &mut ifd0, &mut found);
+        found.then_some(Tiff {
+            bytes,
+            big_endian: form & 1 != 0,
+            big: form & 2 != 0,
             ifd0,
-            big: true,
-            ..t
         })
     }
 
-    /// The byte order mark alone; the caller checks the version.
-    fn ordered(bytes: &'a [u8]) -> Option<Tiff<'a>> {
-        let big_endian = match bytes.get(0..2)? {
-            b"II" => false,
-            b"MM" => true,
-            _ => return None,
-        };
-        Some(Tiff {
-            bytes,
-            big_endian,
-            big: false,
-            ifd0: 0,
-        })
+    /// The order and the form as Blood takes them.
+    fn form(&self) -> u32 {
+        u32::from(self.big_endian) | u32::from(self.big) << 1
     }
 
     pub(crate) fn u16_at(&self, at: usize) -> Option<u16> {
@@ -187,52 +172,24 @@ impl<'a> Tiff<'a> {
         }
     }
 
-    /// The width of a value field: 4 bytes classic, 8 BigTIFF.
-    fn field_width(&self) -> usize {
-        if self.big {
-            8
-        } else {
-            4
-        }
-    }
-
     /// The entries of the IFD at `at`, plus the offset of its next-IFD link.
     /// Classic: a u16 count, 12-byte entries, a 4-byte link. BigTIFF: a u64
     /// count, 20-byte entries, an 8-byte link. `None` when the count or the
     /// extent runs past the block, or the count is past [`MAX_IFD_ENTRIES`].
     pub(crate) fn ifd(&self, at: usize) -> Option<(Vec<Entry>, usize)> {
-        let (count, head, size, value) = if self.big {
-            (usize::try_from(self.u64_at(at)?).ok()?, 8, 20, 12)
-        } else {
-            (usize::from(self.u16_at(at)?), 2, 12, 8)
-        };
-        if count > MAX_IFD_ENTRIES {
-            return None;
-        }
-        let first = at.checked_add(head)?;
-        let link = first.checked_add(count.checked_mul(size)?)?;
-        // The link's own bytes must be inside the block too.
-        if link.checked_add(self.field_width())? > self.bytes.len() {
-            return None;
-        }
-        let mut entries = Vec::with_capacity(count);
-        for i in 0..count {
-            let e = first + size * i;
-            let entry = Entry {
-                tag: self.u16_at(e)?,
-                kind: self.u16_at(e + 2)?,
-                count: if self.big {
-                    self.u64_at(e + 4)?
-                } else {
-                    u64::from(self.u32_at(e + 4)?)
-                },
-                field: e + value,
-            };
-            // An entry whose out-of-line datum leaves the block is corrupt.
-            self.data_range(&entry)?;
-            entries.push(entry);
-        }
-        Some((entries, link))
+        let mut entries = vec![Entry::default(); MAX_IFD_ENTRIES];
+        let (mut count, mut link, mut found) = (0, 0, false);
+        blood::tiff_ifd(
+            self.bytes,
+            self.form(),
+            at,
+            &mut entries,
+            &mut count,
+            &mut link,
+            &mut found,
+        );
+        entries.truncate(count);
+        found.then_some((entries, link))
     }
 
     /// Where the entry's DATA lives: the value field itself when it fits
@@ -240,21 +197,16 @@ impl<'a> Tiff<'a> {
     /// for an unreadable extent — which includes an unknown type code, whose
     /// width we refuse to guess.
     pub(crate) fn data_range(&self, e: &Entry) -> Option<std::ops::Range<usize>> {
-        let width = self.field_width();
-        let Some(unit) = type_size(e.kind, self.big) else {
-            // An unknown type is skipped, not fatal: the entry stays opaque.
-            return Some(e.field..e.field + width);
-        };
-        let total = usize::try_from(e.count).ok()?.checked_mul(unit)?;
-        if total <= width {
-            return Some(e.field..e.field + width);
-        }
-        let at = self.offset_at(e.field)?;
-        let end = at.checked_add(total)?;
-        if end > self.bytes.len() {
-            return None;
-        }
-        Some(at..end)
+        let (mut start, mut end, mut found) = (0, 0, false);
+        blood::tiff_data_range(
+            self.bytes,
+            self.form(),
+            std::slice::from_ref(e),
+            &mut start,
+            &mut end,
+            &mut found,
+        );
+        found.then_some(start..end)
     }
 
     /// The entry's first value as an unsigned integer, for the inline
@@ -305,15 +257,9 @@ impl<'a> Tiff<'a> {
 /// LONG8 / SLONG8 / IFD8 (16, 17, 18); a classic stream keeps the classic
 /// table.
 pub(crate) fn type_size(kind: u16, big: bool) -> Option<usize> {
-    match kind {
-        1 | 2 | 6 | 7 => Some(1),
-        3 | 8 => Some(2),
-        4 | 9 | 11 => Some(4),
-        5 | 10 | 12 => Some(8),
-        13 if big => Some(4),
-        16..=18 if big => Some(8),
-        _ => None,
-    }
+    let (mut size, mut found) = (0, false);
+    blood::tiff_type_size(kind, big.into(), &mut size, &mut found);
+    found.then_some(size)
 }
 
 /// The ppi IFD0 states through XResolution / YResolution / ResolutionUnit.

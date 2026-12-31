@@ -1,0 +1,343 @@
+// Where a TIFF holds Photoshop's layer block, ported from `core/src/tiff_layers.rs`, whose module doc has the tags, the
+// byte order of each entry and which files are answered. The slices of the file and the writer are there.
+namespace doctored.tiff_layers
+
+/// The fixed prefix of tag 37724's value.
+pub const BLOCK_HEADER: [u8; 36] = b"Adobe Photoshop Document Data Block\0"
+
+pub const TAG_RESOURCES: u16 = 34377
+pub const TAG_ICC: u16 = 34675
+pub const TAG_LAYERS: u16 = 37724
+
+/// The PSD colour modes whose little-endian block is read at 8 and 16 bits:
+/// RGB (3), CMYK (4), gray (1) and Lab (9), each the layout Photoshop's own
+/// files of that model showed (`tiff_layers_order`'s module doc). The one
+/// place `scan` asks; a model that is not here opens flat.
+fn little_endian_model(color: u32) -> bool { color is 3 | 4 | 1 | 9 }
+
+/// A directory this large is not a photograph's; refuse rather than walk it.
+const MAX_ENTRIES: u64 = 4096
+/// The block walk's bound: Photoshop writes a handful of blocks.
+pub const MAX_BLOCKS: u64 = 4096
+
+/// A TIFF's byte order (module doc): `MM` big-endian, `II` little-endian.
+@derive(Copy, Eq)
+pub enum ByteOrder {
+    Big
+    Little
+}
+
+/// A u16 from the first two bytes; the caller guarantees them.
+pub fn ByteOrder.u16(order: ByteOrder, bytes: [u8]) -> u16 {
+    doctored.tiff_directory.u16_of(order == .Big, bytes)
+}
+
+/// A u32 from the first four bytes; the caller guarantees them.
+pub fn ByteOrder.u32(order: ByteOrder, bytes: [u8]) -> u32 {
+    doctored.tiff_directory.u32_of(order == .Big, bytes)
+}
+
+/// A u64 from the first eight bytes (a BigTIFF offset or count); the
+/// caller guarantees them.
+pub fn ByteOrder.u64(order: ByteOrder, bytes: [u8]) -> u64 {
+    doctored.tiff_directory.u64_of(order == .Big, bytes)
+}
+
+/// A four-character code as this order stores it: verbatim big-endian,
+/// reversed little-endian (`8BIM` → `MIB8`).
+pub fn ByteOrder.code(order: ByteOrder, code: [u8; 4]) -> [u8; 4] {
+    match order {
+        .Big => code,
+        .Little => [code[3], code[2], code[1], code[0]],
+    }
+}
+
+/// Where the scan found everything, as byte ranges of the file: each its start and its length. `has` holds a bit for
+/// each of `resources`, `icc`, `strip` and `resolution`, in that order.
+@repr(C)
+pub struct Located {
+    pub info: [u64; 2]
+    /// Every tagged block after the header (`Layr`/`Lr16`/`Lr32` and the
+    /// others).
+    pub blocks: [u64; 2]
+    pub resources: [u64; 2]
+    pub icc: [u64; 2]
+    pub strip: [u64; 2]
+    pub width: u32
+    pub height: u32
+    pub depth: u32
+    pub color: u32
+    pub resolution: [f32; 2]
+    pub little: u32
+    pub has: u32
+}
+
+/// A directory entry's type, count and value field.
+@derive(Copy)
+struct Spec {
+    kind: u16
+    count: u64
+    value: [u8; 4]
+}
+
+/// A SHORT (3) or LONG (4) scalar, as dimensions and enumerations are.
+fn Spec.scalar(e: Spec, order: ByteOrder) -> Option<u32> {
+    match e.kind {
+        3 => .Some(order.u16(e.value).to_u32()),
+        4 => .Some(order.u32(e.value)),
+        _ => .None,
+    }
+}
+
+/// A byte-typed (BYTE 1, UNDEFINED 7) out-of-line value's range.
+fn Spec.range(e: Spec, order: ByteOrder) -> Option<[u64; 2]> {
+    if e.kind is 1 | 7 { .Some([order.u32(e.value).to_u64(), e.count]) } else { .None }
+}
+
+/// One RATIONAL's offset.
+fn Spec.rational(e: Spec, order: ByteOrder) -> Option<u64> {
+    if e.kind == 5 && e.count == 1 { .Some(order.u32(e.value).to_u64()) } else { .None }
+}
+
+/// Every value of a SHORT array tag: inline for up to two, else at its
+/// offset.
+fn shorts(
+    order: ByteOrder,
+    e: Spec,
+    read: (u64, u64) -> Option<Vec<u8>> fails E,
+) -> Option<Vec<u16>> fails E {
+    if e.kind != 3 || e.count == 0 || e.count > 64 { return .None }
+    let out: Vec<u16> = []
+    if e.count <= 2 {
+        for i in 0..e.count { out.push(order.u16(e.value[2 * i..2 * i + 2])) }
+        return .Some(out)
+    }
+    let .Some(bytes) = read(order.u32(e.value).to_u64(), e.count * 2)? else { return .None }
+    for i in 0..e.count { out.push(order.u16(bytes[2 * i..2 * i + 2])) }
+    .Some(out)
+}
+
+/// Each axis's numerator over its denominator; a zero denominator is no
+/// resolution.
+fn ppi(
+    order: ByteOrder,
+    given: Option<u64>,
+    read: (u64, u64) -> Option<Vec<u8>> fails E,
+) -> Option<f32> fails E {
+    let .Some(at) = given else { return .None }
+    let .Some(pair) = read(at, 8)? else { return .None }
+    let numerator = order.u32(pair[0..4])
+    let denominator = order.u32(pair[4..8])
+    if denominator == 0 { return .None }
+    .Some((numerator.to_f64() / denominator.to_f64()).to_f32())
+}
+
+fn all(values: [u16], wanted: u16) -> bool {
+    for v in values { if v != wanted { return false } }
+    true
+}
+
+pub fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// `body` bytes' padding to a multiple of 4.
+pub fn padding(body: u64) -> u64 { body.wrapping_neg() & 3 }
+
+/// The ONE scan. `read(offset, length)` returns exactly `length` bytes of the
+/// file or `None`; it is asked only for the header, the first directory, the
+/// out-of-line sample descriptions and resolutions, and the block headers.
+fn scan(read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Located> fails E {
+    let .Some(header) = read(0, 8)? else { return .None }
+    let order: ByteOrder = if same(header[0..4], b"MM\0*") {
+        .Big
+    } else if same(header[0..4], b"II*\0") {
+        .Little
+    } else {
+        return .None
+    }
+    let directory = order.u32(header[4..8]).to_u64()
+    let .Some(counted) = read(directory, 2)? else { return .None }
+    let count = order.u16(counted).to_u64()
+    if count > MAX_ENTRIES { return .None }
+    let .Some(entries) = read(directory + 2, count * 12)? else { return .None }
+    let width: Option<u32> = .None
+    let height: Option<u32> = .None
+    let bits_at: Option<Spec> = .None
+    let samples_given: Option<u32> = .None
+    let photometric: Option<u32> = .None
+    let format: Option<Spec> = .None
+    let ink_set: Option<u32> = .None
+    let resources: Option<[u64; 2]> = .None
+    let icc: Option<[u64; 2]> = .None
+    let block: Option<[u64; 2]> = .None
+    let strip_at: Option<u32> = .None
+    let strip_len: Option<u32> = .None
+    let x_at: Option<u64> = .None
+    let y_at: Option<u64> = .None
+    for i in 0..count {
+        let entry = entries[12 * i..12 * i + 12]
+        let e = Spec {
+            kind: order.u16(entry[2..4]),
+            count: order.u32(entry[4..8]).to_u64(),
+            value: [entry[8], entry[9], entry[10], entry[11]],
+        }
+        match order.u16(entry[0..2]) {
+            256 => { width = e.scalar(order) }
+            257 => { height = e.scalar(order) }
+            258 => { bits_at = .Some(e) }
+            262 => { photometric = e.scalar(order) }
+            273 => { strip_at = if e.count == 1 { e.scalar(order) } else { .None } }
+            277 => { samples_given = e.scalar(order) }
+            279 => { strip_len = if e.count == 1 { e.scalar(order) } else { .None } }
+            282 => { x_at = e.rational(order) }
+            283 => { y_at = e.rational(order) }
+            332 => { ink_set = e.scalar(order) }
+            339 => { format = .Some(e) }
+            TAG_RESOURCES => { resources = e.range(order) }
+            TAG_ICC => { icc = e.range(order) }
+            TAG_LAYERS => { block = e.range(order) }
+            _ => {}
+        }
+    }
+    let .Some(samples) = samples_given else { return .None }
+    let .Some(bits_spec) = bits_at else { return .None }
+    let .Some(bits) = shorts(order, bits_spec, read)? else { return .None }
+    let color: u32 = match photometric {
+        .Some(2) if samples >= 3 => 3,
+        // InkSet 1 is CMYK; absent is its default.
+        .Some(5) if samples >= 4 && (ink_set ?? 1) == 1 => 4,
+        // BlackIsZero gray (#1 phase 3a).
+        .Some(1) if samples >= 1 => 1,
+        // CIELab or ICCLab (#1 Lab phase 3a).
+        .Some(8) if samples >= 3 => 9,
+        .Some(9) if samples >= 3 => 9,
+        _ => return .None,
+    }
+    if bits.len() != samples.to_u64() { return .None }
+    let depth = bits[0]
+    if !all(bits, depth) { return .None }
+    let has_formats = format.is_some()
+    let formats: Vec<u16> = []
+    if format is .Some(spec) {
+        let .Some(read_formats) = shorts(order, spec, read)? else { return .None }
+        formats = read_formats
+    }
+    if depth == 32 {
+        // RGB, IEEE float on every sample (an absent SampleFormat is
+        // unsigned integer), in either byte order.
+        if color != 3 || !(has_formats && all(formats, 3)) { return .None }
+    } else {
+        // 8 and 16 bits: any model big-endian, and little-endian each model
+        // whose authored files were measured (`little_endian_model`).
+        if !(depth is 8 | 16) || (order == .Little && !little_endian_model(color)) { return .None }
+        if has_formats {
+            // CIELab's signed a*/b* (#1 Lab phase 3a): [1, 2, 2] or [1, 2, 2, 1].
+            let n = formats.len()
+            let signed = (n == 3 || (n == 4 && formats[3] == 1))
+                && formats[0] == 1
+                && formats[1] == 2
+                && formats[2] == 2
+            let cielab = (photometric ?? 0) == 8 && signed
+            if !cielab && !all(formats, 1) { return .None }
+        }
+    }
+    let wanted = order.code(match depth {
+        8 => b"Layr",
+        16 => b"Lr16",
+        _ => b"Lr32",
+    })
+    let signature = order.code(b"8BIM")
+    let .Some(value) = block else { return .None }
+    let start = value[0]
+    let end = start + value[1]
+    let .Some(prefix) = read(start, BLOCK_HEADER.len())? else { return .None }
+    if !same(prefix, BLOCK_HEADER) { return .None }
+    let cursor = start + BLOCK_HEADER.len()
+    // A value shorter than its prefix has no block, so the length this wraps to is never told.
+    let blocks: [u64; 2] = [cursor, end.wrapping_sub(cursor)]
+    let info: Option<[u64; 2]> = .None
+    for _ in 0..MAX_BLOCKS {
+        if cursor + 12 > end { break }
+        let .Some(head) = read(cursor, 12)? else { return .None }
+        if !same(head[0..4], signature) { return .None }
+        let body = order.u32(head[8..12]).to_u64()
+        let body_start = cursor + 12
+        if body_start + body > end { return .None }
+        if same(head[4..8], wanted) {
+            info = .Some([body_start, body])
+            break
+        }
+        cursor = body_start + body + padding(body)
+    }
+    let x = ppi(order, x_at, read)?
+    let y = ppi(order, y_at, read)?
+    let .Some(found_width) = width else { return .None }
+    let .Some(found_height) = height else { return .None }
+    let .Some(found_info) = info else { return .None }
+    let has: u32 = 0
+    if resources.is_some() { has |= 1 }
+    if icc.is_some() { has |= 2 }
+    let strip: [u64; 2] = [0, 0]
+    if strip_at is .Some(at) {
+        if strip_len is .Some(len) {
+            has |= 4
+            strip = [at.to_u64(), len.to_u64()]
+        }
+    }
+    let resolution: [f32; 2] = [0.0, 0.0]
+    if x is .Some(across) {
+        if y is .Some(down) {
+            has |= 8
+            resolution = [across, down]
+        }
+    }
+    .Some(Located {
+        info: found_info,
+        blocks,
+        resources: resources ?? [0, 0],
+        icc: icc ?? [0, 0],
+        strip,
+        width: found_width,
+        height: found_height,
+        depth: depth.to_u32(),
+        color,
+        resolution,
+        little: if order == .Little { 1 } else { 0 },
+        has,
+    })
+}
+
+/// Whether a file of `size` bytes holds what was located in it.
+fn Located.inside(l: Located, size: u64) -> bool {
+    l.info[0] + l.info[1] <= size
+        && (l.has & 1 == 0 || l.resources[0] + l.resources[1] <= size)
+        && (l.has & 2 == 0 || l.icc[0] + l.icc[1] <= size)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_layers.rs`. Each answers 1; a trap answers 0.
+
+/// `out` is one record, written when `found`.
+@export("drb_tiff_layers")
+pub fn export_scan(bytes: [u8], mut out: [Located], mut found: bool) -> i32 {
+    let made = scan({ offset, length => doctored.source.held_span(bytes, offset, length) })
+    found = made.is_some()
+    if made is .Some(located) { out[0] = located }
+    1
+}
+
+/// Whether the file `context` reads, of `size` bytes, is a layered TIFF. 2 is a reader that panicked.
+@export("drb_tiff_has_layers")
+pub fn export_has_layers(size: u64, mut out: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = scan({ offset, length => doctored.source.find_span(context, offset, length)? })?
+        out = false
+        if made is .Some(located) { out = located.inside(size) }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

@@ -44,16 +44,19 @@
 //! **Cancel.** The job is polled once per 64 KiB of compressed output
 //! (`cancel_io::POLL_BYTES`) and once per 64 KiB of rows the stored pass
 //! feeds, so a plane's compute is never one unpolled stretch.
+//!
+//! The filters and IHDR are Blood's (`blood/png_rows8.blood`), a row a call; the compressors, the CRC and the sink are
+//! driven here.
 
 use std::cell::RefCell;
 use std::io::Write;
 
+use crate::blood;
 use crate::cancel_io::POLL_BYTES;
 use crate::job_control::JobContext;
 use crate::native_stream::NativeSink;
 use crate::precision_png::IdatWindow;
 
-const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 /// IEND: zero length, the type and its fixed CRC.
 const IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
 /// The signature and the IHDR chunk (its length, type, 13 data bytes, CRC).
@@ -272,19 +275,14 @@ fn idat_length(len: u64) -> Result<u32, String> {
 /// The signature, IHDR, `after_ihdr`, then the IDAT's length and type;
 /// answers the offset of the length.
 fn put_head(out: &mut dyn NativeSink, png: &Png8<'_>, idat_len: u32) -> Result<u64, String> {
-    out.put(&SIGNATURE)?;
-    let mut ihdr = [0_u8; 25];
-    ihdr[..4].copy_from_slice(&13_u32.to_be_bytes());
-    ihdr[4..8].copy_from_slice(b"IHDR");
-    ihdr[8..12].copy_from_slice(&png.width.to_be_bytes());
-    ihdr[12..16].copy_from_slice(&png.height.to_be_bytes());
-    // 8 bits, colour type 6 (RGBA) or 0 (gray), deflate, adaptive filtering,
-    // no interlace.
-    let colour = if png.channels == 4 { 6 } else { 0 };
-    ihdr[16..21].copy_from_slice(&[8, colour, 0, 0, 0]);
-    let crc = crc32fast::hash(&ihdr[4..21]);
-    ihdr[21..].copy_from_slice(&crc.to_be_bytes());
-    out.put(&ihdr)?;
+    // The signature, then IHDR: its length, its type, 13 bytes and its CRC over those last two.
+    let mut head = [0_u8; HEAD_BYTES as usize];
+    let crc_at = head.len() - 4;
+    blood::png_head(png.width, png.height, png.channels, &mut head[..crc_at]);
+    let crc = crc32fast::hash(&head[12..crc_at]);
+    head[crc_at..].copy_from_slice(&crc.to_be_bytes());
+    out.put(&head[..8])?;
+    out.put(&head[8..])?;
     out.put(png.after_ihdr)?;
     let at = out.position();
     out.put(&idat_len.to_be_bytes())?;
@@ -444,112 +442,15 @@ impl NativeSink for Counter {
     }
 }
 
-/// png's row filters, by their filter-type byte.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RowFilter {
-    Sub = 1,
-    Up = 2,
-    Avg = 3,
-    Paeth = 4,
-}
-
 /// png 0.18.1's `adaptive_filter` with its `sum_buffer` cost (module doc):
 /// leaves the chosen filter's output in `output` and answers its byte.
-fn adaptive_filter(bpp: usize, previous: &[u8], current: &[u8], output: &mut [u8]) -> u8 {
-    let mut min_cost = u64::MAX;
-    let mut choice = RowFilter::Up;
-    for filter in [
-        RowFilter::Up,
-        RowFilter::Sub,
-        RowFilter::Avg,
-        RowFilter::Paeth,
-    ] {
-        filter_row(filter, bpp, previous, current, output);
-        let cost = output
-            .iter()
-            .map(|&b| u64::from((b as i8).unsigned_abs()))
-            .sum::<u64>();
-        if cost <= min_cost {
-            min_cost = cost;
-            choice = filter;
-            if cost == 0 {
-                return choice as u8;
-            }
-        }
-    }
-    if choice != RowFilter::Paeth {
-        filter_row(choice, bpp, previous, current, output);
-    }
-    choice as u8
-}
-
-/// png 0.18.1's `filter_internal` for one filter: `output[i]` is
-/// `current[i]` less the filter's prediction, wrapping. Where a prediction
-/// reads `current[i - bpp]` or `previous[i - bpp]`, the whole slice is zipped
-/// against the `[bpp..]` ones; the first `bpp` bytes predict from zero.
-fn filter_row(filter: RowFilter, bpp: usize, previous: &[u8], current: &[u8], output: &mut [u8]) {
-    match filter {
-        RowFilter::Up => {
-            for ((o, &x), &b) in output.iter_mut().zip(current).zip(previous) {
-                *o = x.wrapping_sub(b);
-            }
-        }
-        RowFilter::Sub => {
-            let (head, tail) = output.split_at_mut(bpp);
-            head.copy_from_slice(&current[..bpp]);
-            for ((o, &x), &a) in tail.iter_mut().zip(&current[bpp..]).zip(current) {
-                *o = x.wrapping_sub(a);
-            }
-        }
-        RowFilter::Avg => {
-            let (head, tail) = output.split_at_mut(bpp);
-            for ((o, &x), &b) in head.iter_mut().zip(current).zip(previous) {
-                *o = x.wrapping_sub(b / 2);
-            }
-            let rest = tail
-                .iter_mut()
-                .zip(&current[bpp..])
-                .zip(current)
-                .zip(&previous[bpp..]);
-            for (((o, &x), &a), &b) in rest {
-                // The bitwise average png uses: ⌊(a + b) / 2⌋ without widening.
-                *o = x.wrapping_sub((a & b) + ((a ^ b) >> 1));
-            }
-        }
-        RowFilter::Paeth => {
-            let (head, tail) = output.split_at_mut(bpp);
-            for ((o, &x), &b) in head.iter_mut().zip(current).zip(previous) {
-                *o = x.wrapping_sub(paeth(0, b, 0));
-            }
-            let rest = tail
-                .iter_mut()
-                .zip(&current[bpp..])
-                .zip(current)
-                .zip(&previous[bpp..])
-                .zip(previous);
-            for ((((o, &x), &a), &b), &c) in rest {
-                *o = x.wrapping_sub(paeth(a, b, c));
-            }
-        }
-    }
-}
-
-/// png 0.18.1's `filter_paeth_fpnge`: the PNG Paeth predictor on unsigned
-/// bytes (`pc` is only exact when `c` lies between `a` and `b`; otherwise it
-/// exceeds both `pa` and `pb`, so 255 decides the same).
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let pa = b.max(c) - c.min(b);
-    let pb = a.max(c) - c.min(a);
-    let pc = if (a < c) == (c < b) {
-        pa.max(pb) - pa.min(pb)
-    } else {
-        255
-    };
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
+pub(crate) fn adaptive_filter(
+    bpp: usize,
+    previous: &[u8],
+    current: &[u8],
+    output: &mut [u8],
+) -> u8 {
+    let mut kind = 0;
+    blood::png_adaptive_filter(bpp, previous, current, output, &mut kind);
+    kind
 }

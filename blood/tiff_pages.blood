@@ -1,0 +1,369 @@
+// A multipage TIFF's pages, ported from `core/src/tiff_pages.rs`, whose module doc has what a page is, which pages open
+// and the patch that makes one page the file. The sentences are there, and the open a patched file is lent to.
+namespace doctored.tiff_pages
+
+/// Images walked at most. A real multipage file has tens; this bounds the
+/// header work a crafted chain can ask for.
+const MAX_IFDS: u64 = 4096
+
+/// Pages opened at most: one layer each, the native layer limit
+/// (`drdc::MAX_DRDC_LAYERS`, the typed `precision_render::MAX_RECORDS`).
+const MAX_PAGES: u64 = 1024
+
+const TAG_IMAGE_WIDTH: u16 = 0x0100
+const TAG_IMAGE_LENGTH: u16 = 0x0101
+const TAG_EXIF_IFD: u16 = 0x8769
+const TAG_NEW_SUBFILE_TYPE: u16 = 254
+const TAG_SUBFILE_TYPE: u16 = 255
+const TAG_BITS_PER_SAMPLE: u16 = 258
+const TAG_PHOTOMETRIC: u16 = 262
+const TAG_STRIP_OFFSETS: u16 = 273
+const TAG_TILE_OFFSETS: u16 = 324
+const TAG_EXTRA_SAMPLES: u16 = 338
+const TAG_SAMPLE_FORMAT: u16 = 339
+const TAG_ICC_PROFILE: u16 = 34675
+/// BigTIFF's 8-byte unsigned type, which a BigTIFF may give ImageWidth and
+/// ImageLength.
+const TYPE_LONG8: u16 = 16
+
+/// One image of the chain, read from its directory alone.
+struct Image {
+    /// Where the directory starts, and where its next-image link lives.
+    offset: u64
+    link: u64
+    width: u32
+    height: u32
+    bits: Vec<u16>
+    format: u16
+    photometric: Option<u16>
+    /// An ExtraSamples value of 0: a channel that is neither alpha.
+    extra_channel: bool
+    icc: Option<(u64, u64)>
+    /// Strips or tiles present, and no reduced-resolution or mask bit.
+    page: bool
+    /// NewSubfileType present at all (the Exif thumbnail rule).
+    subfile_tag: bool
+    exif: bool
+}
+
+/// Why a page does not open as a layer, and the two facts its sentence states: the page's own, then page 1's.
+@derive(Copy)
+enum Verdict {
+    Admitted
+    Depth(u16, u16)
+    MixedDepths
+    Format(u16, u16)
+    Photometric(Option<u16>, Option<u16>)
+    NoProfile
+    HasProfile
+    OtherProfile
+    ExtraChannel
+    TooManyPages
+    TooManyPixels
+}
+
+/// Why the walk stopped early.
+@derive(Copy)
+enum Stop {
+    Clean
+    TooMany
+    Loops
+    Damaged
+}
+
+/// The pages of one TIFF and what opens of them (module doc): each image, and each page's verdict in page order.
+struct Pages {
+    images: Vec<Image>
+    /// Indexes into `images`: page *n* is `pages[n - 1]`.
+    pages: Vec<u64>
+    verdicts: Vec<Verdict>
+    stopped: Stop
+}
+
+/// The chain of `bytes` when there is anything to do with it: `None` for a
+/// file that is not a TIFF, whose first directory is unreadable, or that
+/// holds exactly one image and ends cleanly — each of which opens exactly
+/// as it did before this module.
+fn read(bytes: [u8], max_pixels: u64) -> Option<Pages> {
+    let .Some(tiff) = doctored.tiff_view.file(bytes) else { return .None }
+    let images: Vec<Image> = []
+    let seen: Set<u64> = Set.new()
+    let at = tiff.ifd0
+    let stopped: Stop = .Clean
+    while true {
+        if images.len() == MAX_IFDS {
+            stopped = .TooMany
+            break
+        }
+        if !seen.insert(at) {
+            stopped = .Loops
+            break
+        }
+        let entries: Vec<doctored.tiff_view.Entry> = []
+        let .Some(ends) = tiff.ifd(bytes, at, { _i, e => entries.push(e) }) else {
+            if images.is_empty() { return .None }
+            stopped = .Damaged
+            break
+        }
+        let link = ends.1
+        images.push(image(tiff, bytes, at, entries, link))
+        // An unreadable link is as one past the file.
+        let next = tiff.offset_at(bytes, link) ?? std.u64.MAX
+        if next == 0 { break }
+        if next < 8 || next >= bytes.len() {
+            stopped = .Damaged
+            break
+        }
+        at = next
+    }
+    let clean = stopped is .Clean
+    if images.len() == 1 && clean { return .None }
+    // The Exif thumbnail (module doc).
+    if images.len() == 2 && images[0].page && images[0].exif && !images[1].subfile_tag {
+        if images[1].width < images[0].width && images[1].height < images[0].height {
+            images[1].page = false
+        }
+    }
+    let pages: Vec<u64> = []
+    for i in 0..images.len() { if images[i].page { pages.push(i) } }
+    if pages.is_empty() { pages.push(0) }
+    let verdicts = decide(images, pages, bytes, max_pixels)
+    .Some(Pages { images, pages, verdicts, stopped })
+}
+
+/// The first of a directory's entries with this tag.
+fn find(entries: [doctored.tiff_view.Entry], tag: u16) -> Option<doctored.tiff_view.Entry> {
+    for e in entries { if e.tag == tag { return .Some(e) } }
+    .None
+}
+
+fn scalar(
+    tiff: doctored.tiff_view.Tiff,
+    bytes: [u8],
+    entries: [doctored.tiff_view.Entry],
+    tag: u16,
+) -> Option<u32> {
+    let .Some(e) = find(entries, tag) else { return .None }
+    tiff.scalar(bytes, e)
+}
+
+/// `Tiff.scalar` reads SHORT and LONG; a BigTIFF's size may be LONG8,
+/// which would otherwise read as 0 and escape the pixel cap and the
+/// size note.
+fn size(
+    tiff: doctored.tiff_view.Tiff,
+    bytes: [u8],
+    entries: [doctored.tiff_view.Entry],
+    tag: u16,
+) -> Option<u32> {
+    let .Some(e) = find(entries, tag) else { return .None }
+    if e.kind != TYPE_LONG8 || !tiff.big { return tiff.scalar(bytes, e) }
+    let .Some(v) = tiff.u64_at(bytes, e.field) else { return .None }
+    if v > std.u32.MAX.to_u64() { .None } else { .Some(v.to_u32()) }
+}
+
+fn shorts(
+    tiff: doctored.tiff_view.Tiff,
+    bytes: [u8],
+    entries: [doctored.tiff_view.Entry],
+    tag: u16,
+) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let .Some(e) = find(entries, tag) else { return out }
+    if e.kind != doctored.tiff_view.TYPE_SHORT { return out }
+    let .Some(range) = tiff.data_range(bytes, e) else { return out }
+    let count = std.num.min(e.count, (range.1 - range.0) / 2)
+    for i in 0..count { if tiff.u16_at(bytes, range.0 + 2 * i) is .Some(v) { out.push(v) } }
+    out
+}
+
+/// One directory's facts. A tag that is absent takes the TIFF default
+/// (one 1-bit sample, unsigned integers).
+fn image(
+    tiff: doctored.tiff_view.Tiff,
+    bytes: [u8],
+    offset: u64,
+    entries: [doctored.tiff_view.Entry],
+    link: u64,
+) -> Image {
+    let new_subfile = scalar(tiff, bytes, entries, TAG_NEW_SUBFILE_TYPE) ?? 0
+    let data = find(entries, TAG_STRIP_OFFSETS).is_some() || find(entries, TAG_TILE_OFFSETS).is_some()
+    let bits = shorts(tiff, bytes, entries, TAG_BITS_PER_SAMPLE)
+    if bits.is_empty() { bits.push(1) }
+    let icc: Option<(u64, u64)> = .None
+    if find(entries, TAG_ICC_PROFILE) is .Some(e) { icc = tiff.data_range(bytes, e) }
+    let formats = shorts(tiff, bytes, entries, TAG_SAMPLE_FORMAT)
+    let photometric: Option<u16> = .None
+    if scalar(tiff, bytes, entries, TAG_PHOTOMETRIC) is .Some(v) {
+        if v <= 65535 { photometric = .Some(v.to_u16()) }
+    }
+    let extra_channel = false
+    for v in shorts(tiff, bytes, entries, TAG_EXTRA_SAMPLES) { if v == 0 { extra_channel = true } }
+    let reduced = scalar(tiff, bytes, entries, TAG_SUBFILE_TYPE) is .Some(2)
+    Image {
+        offset,
+        link,
+        width: size(tiff, bytes, entries, TAG_IMAGE_WIDTH) ?? 0,
+        height: size(tiff, bytes, entries, TAG_IMAGE_LENGTH) ?? 0,
+        bits,
+        format: if formats.is_empty() { 1 } else { formats[0] },
+        photometric,
+        extra_channel,
+        icc,
+        page: data && new_subfile & 0b101 == 0 && !reduced,
+        subfile_tag: find(entries, TAG_NEW_SUBFILE_TYPE).is_some(),
+        exif: find(entries, TAG_EXIF_IFD).is_some(),
+    }
+}
+
+/// Every page's verdict against page 1 (module doc), then the layer and
+/// pixel capacity over the pages that passed, in page order.
+fn decide(images: [Image], pages: [u64], bytes: [u8], max_pixels: u64) -> Vec<Verdict> {
+    let first = pages[0]
+    let pixels = images[first].width.to_u64() * images[first].height.to_u64()
+    let admitted: u64 = 1
+    let out: Vec<Verdict> = [Verdict.Admitted]
+    for n in 1..pages.len() {
+        let index = pages[n]
+        let reason = mismatch(images[first], images[index], bytes)
+        if !(reason is .Admitted) {
+            out.push(reason)
+            continue
+        }
+        let area = images[index].width.to_u64() * images[index].height.to_u64()
+        if admitted == MAX_PAGES {
+            out.push(.TooManyPages)
+            continue
+        }
+        if pixels.saturating_add(area) > max_pixels {
+            out.push(.TooManyPixels)
+            continue
+        }
+        pixels += area
+        admitted += 1
+        out.push(.Admitted)
+    }
+    out
+}
+
+/// The one depth of an image's samples, when they have one.
+fn depth(bits: [u16]) -> Option<u16> {
+    for b in bits { if b != bits[0] { return .None } }
+    .Some(bits[0])
+}
+
+/// `first` against a later `page`: the reason it cannot be a layer of
+/// page 1's document, or `Admitted`.
+fn mismatch(first: Image, page: Image, bytes: [u8]) -> Verdict {
+    let .Some(a) = depth(page.bits) else { return .MixedDepths }
+    let .Some(b) = depth(first.bits) else { return .MixedDepths }
+    if a != b { return Verdict.Depth(a, b) }
+    if page.format != first.format { return Verdict.Format(page.format, first.format) }
+    if (page.photometric ?? 0) != (first.photometric ?? 0)
+        || page.photometric.is_some() != first.photometric.is_some()
+    {
+        return Verdict.Photometric(page.photometric, first.photometric)
+    }
+    if page.icc is .Some(p) {
+        let .Some(q) = first.icc else { return .HasProfile }
+        if !doctored.tiff_layers.same(bytes[p.0..p.1], bytes[q.0..q.1]) { return .OtherProfile }
+    } else if first.icc.is_some() {
+        return .NoProfile
+    }
+    if page.extra_channel { return .ExtraChannel }
+    .Admitted
+}
+
+/// The two fields a page's patch writes: the header's
+/// first-image offset (4 bytes at 4, or 8 at 8 in a BigTIFF) and that
+/// page's next-image link, zeroed. `saved` takes the bytes they replace, the header's first.
+fn lay(mut bytes: [u8], big: bool, offset: u64, link: u64, mut saved: [u8]) {
+    let big_endian = bytes.len() >= 2 && bytes[0] == 'M' && bytes[1] == 'M'
+    let width: u64 = if big { 8 } else { 4 }
+    for i in 0..width {
+        saved[i] = bytes[width + i]
+        let place = if big_endian { width - 1 - i } else { i }
+        bytes[width + i] = ((offset >> (8 * place)) & 0xFF).to_u8()
+    }
+    for i in 0..width {
+        saved[width + i] = bytes[link + i]
+        bytes[link + i] = 0
+    }
+}
+
+/// Puts back what `lay` replaced, the last first.
+fn restore(mut bytes: [u8], big: bool, link: u64, saved: [u8]) {
+    let width: u64 = if big { 8 } else { 4 }
+    for i in 0..width { bytes[link + i] = saved[width + i] }
+    for i in 0..width { bytes[width + i] = saved[i] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_pages.rs`. A trap answers 0.
+
+/// 65536 is no photometric interpretation.
+fn told(photometric: Option<u16>) -> u64 { if photometric is .Some(v) { v.to_u64() } else { 65536 } }
+
+/// A verdict's code and its two facts.
+fn Verdict.row(v: Verdict) -> [u64; 3] {
+    match v {
+        .Admitted => [0, 0, 0],
+        .Depth(a, b) => [1, a.to_u64(), b.to_u64()],
+        .MixedDepths => [2, 0, 0],
+        .Format(a, b) => [3, a.to_u64(), b.to_u64()],
+        .Photometric(a, b) => [4, told(a), told(b)],
+        .NoProfile => [5, 0, 0],
+        .HasProfile => [6, 0, 0],
+        .OtherProfile => [7, 0, 0],
+        .ExtraChannel => [8, 0, 0],
+        .TooManyPages => [9, 0, 0],
+        .TooManyPixels => [10, 0, 0],
+    }
+}
+
+/// The lists' counts hold eight numbers a page: its image's place in the chain, its directory's and its link's offsets,
+/// its width and height, and its verdict's row. `stopped` is why the walk stopped: 0 at its end, 1 past the most images,
+/// 2 in a loop, 3 at a damaged entry. Answers 1, 3 when there is nothing to do, and 2 when the host panicked.
+@export("drb_tiff_pages")
+pub fn export_read(bytes: [u8], max_pixels: u64, mut stopped: u32, mut big: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let .Some(made) = read(bytes, max_pixels) else { return 3 }
+    stopped = match made.stopped {
+        .Clean => 0,
+        .TooMany => 1,
+        .Loops => 2,
+        .Damaged => 3,
+    }
+    big = (doctored.tiff_view.file(bytes) is .Some(t)) && t.big
+    let rows: Vec<u64> = Vec.with_capacity(8 * made.pages.len())
+    for n in 0..made.pages.len() {
+        let index = made.pages[n]
+        rows.push(index)
+        rows.push(made.images[index].offset)
+        rows.push(made.images[index].link)
+        rows.push(made.images[index].width.to_u64())
+        rows.push(made.images[index].height.to_u64())
+        for v in made.verdicts[n].row() { rows.push(v) }
+    }
+    try {
+        doctored.source.lists(context, [], rows, [], [])?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `saved` is 16 bytes. Answers 1.
+@export("drb_tiff_page_lay")
+pub fn export_lay(mut bytes: [u8], big: bool, offset: u64, link: u64, mut saved: [u8]) -> i32 {
+    lay(mut bytes, big, offset, link, mut saved)
+    1
+}
+
+/// Answers 1.
+@export("drb_tiff_page_restore")
+pub fn export_restore(mut bytes: [u8], big: bool, link: u64, saved: [u8]) -> i32 {
+    restore(mut bytes, big, link, saved)
+    1
+}

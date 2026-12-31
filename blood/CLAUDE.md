@@ -82,6 +82,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   machine code (`cargo rustc --release --lib -- --emit=asm`) before deciding which side is wrong, and `black_box` the number.
 - **A curve of the document's inside a kernel's formula** is a closure over a batch (`display_encoding`: `source.encoded`,
   `source.decoded`); a Rust closure run once in the middle of one cuts the kernel into the halves before and after it.
+- **A parser reads through `read(offset, length)`**, exactly that many bytes or `None`, and allocates for a length the file
+  states only once the file is known to hold it (`source.find_span`). Each sum says why it cannot wrap, or is checked as the Rust
+  was; where the Rust's wrapped in release and a later check refused, it is `wrapping_sub` (`tiff_layers.scan`). A malformed file is
+  tested against the oracle whole: cut at every length, spoilt, and at each limit from both sides (`common/tiff_inputs.rs`).
+- **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2) and `suite_blood_2.rs` (3l on).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

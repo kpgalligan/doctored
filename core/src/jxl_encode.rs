@@ -15,12 +15,16 @@
 //! keeps its alpha as a fourth, straight (unassociated) channel. The encoder
 //! itself refuses a side under 2 pixels; this module refuses it first, by
 //! name.
+//!
+//! The alpha test and the three channels are Blood's (`blood/jxl_encode.blood`).
 
 use image::RgbaImage;
 use zune_jpeg::zune_core::bit_depth::BitDepth;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::EncoderOptions;
 use zune_jpegxl::JxlSimpleEncoder;
+
+use crate::blood;
 
 /// The refusal for an image the encoder cannot hold.
 pub(crate) const TOO_SMALL: &str = "a JPEG XL export needs at least 2 pixels on each side";
@@ -34,15 +38,12 @@ pub(crate) fn encode_rgba8(pixels: &RgbaImage) -> Result<Vec<u8>, String> {
         return Err(TOO_SMALL.into());
     }
     let raw = pixels.as_raw();
-    let opaque = raw.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
-    let rgb: Vec<u8>;
+    let mut opaque = false;
+    blood::jxl_opaque(raw, &mut opaque);
+    let mut rgb: Vec<u8>;
     let (data, colorspace): (&[u8], ColorSpace) = if opaque {
-        rgb = raw
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-            .collect();
+        rgb = vec![0; raw.len() / 4 * 3];
+        blood::jxl_colour(raw, &mut rgb);
         (&rgb, ColorSpace::RGB)
     } else {
         (raw, ColorSpace::RGBA)

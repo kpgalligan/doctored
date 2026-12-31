@@ -48,11 +48,13 @@
 //! The name says where the profile came from: "PNG gamma 2.2000" (the decode
 //! exponent to four places), with ", file primaries" when a `cHRM` was read,
 //! and "PNG sRGB curve, file primaries" for a `cHRM` with no `gAMA`.
+//!
+//! The chunks, the values and the columns are Blood's (`blood/png_declared.blood`); the names, the sentences and the
+//! profiles' tags are here.
 
-use crate::adjust_white_balance::{bradford, mat_mul};
+use crate::blood;
 use crate::exr_float::Chromaticities;
 use crate::icc_builtin::{assemble, curv_tag, mluc_tag, para_tag, trc_table, xyz_tag, Builtin};
-use crate::icc_lut::D50;
 
 /// What a PNG declares about its colour, each half `None` when the file does
 /// not declare it.
@@ -64,47 +66,31 @@ pub(crate) struct Declared {
     pub(crate) chromaticities: Option<Chromaticities>,
 }
 
-/// The decode exponents [`declared`] admits (module doc).
-const GAMMA_RANGE: std::ops::RangeInclusive<f64> = 0.1..=10.0;
-
 /// The bare declaration of the PNG `png` (the whole file, or its signature
 /// and the chunks before `IDAT`), read as a gray image's when `gray`.
 /// `Ok(None)` when an `iCCP` or `sRGB` chunk is present or nothing is
 /// declared; `Err` with one clause for an unusable value (module doc).
 pub(crate) fn declared(png: &[u8], gray: bool) -> Result<Option<Declared>, String> {
-    let (mut gama, mut chrm, mut described) = (None, None, false);
-    let mut at = 8_usize;
-    while let Some(head) = png.get(at..at.saturating_add(8)) {
-        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let kind = &head[4..8];
-        if kind == b"IDAT" || kind == b"IEND" {
-            break;
+    let (mut gamma, mut chromaticities, mut has) = (0.0, Chromaticities::default(), 0);
+    match blood::png_declared(png, gray, &mut gamma, &mut chromaticities, &mut has) {
+        blood::DONE => {}
+        3 => return Err("the PNG's gAMA chunk is not 4 bytes long".into()),
+        4 => return Err("the PNG's gAMA chunk is 0, which declares no gamma".into()),
+        5 => {
+            return Err(format!(
+                "the PNG's gAMA chunk declares a decode exponent of {gamma:.4}, outside 0.1 to 10"
+            ))
         }
-        let Some(data) = at
-            .checked_add(8)
-            .and_then(|start| png.get(start..start.checked_add(size)?))
-        else {
-            break;
-        };
-        match kind {
-            b"iCCP" | b"sRGB" => described = true,
-            b"gAMA" if gama.is_none() => gama = Some(data),
-            b"cHRM" if chrm.is_none() && !gray => chrm = Some(data),
-            _ => {}
+        6 => return Err("the PNG's cHRM chunk is not 32 bytes long".into()),
+        _ => {
+            let degenerate =
+                "the PNG's cHRM chunk does not describe three primaries and a white point";
+            return Err(degenerate.into());
         }
-        at = match at.checked_add(size).and_then(|v| v.checked_add(12)) {
-            Some(next) => next,
-            None => break,
-        };
     }
-    if described || (gama.is_none() && chrm.is_none()) {
-        return Ok(None);
-    }
-    let gamma = gama.map(decode_exponent).transpose()?;
-    let chromaticities = chrm.map(primaries).transpose()?;
-    Ok(Some(Declared {
-        gamma,
-        chromaticities,
+    Ok((has != 0).then_some(Declared {
+        gamma: (has & 1 != 0).then_some(gamma),
+        chromaticities: (has & 2 != 0).then_some(chromaticities),
     }))
 }
 
@@ -121,70 +107,12 @@ pub(crate) fn profile(png: &[u8], gray: bool) -> Option<Vec<u8>> {
     }
 }
 
-/// `gAMA`'s four bytes as the decode exponent.
-fn decode_exponent(data: &[u8]) -> Result<f64, String> {
-    let raw: [u8; 4] = data
-        .try_into()
-        .map_err(|_| "the PNG's gAMA chunk is not 4 bytes long".to_string())?;
-    let file = u32::from_be_bytes(raw);
-    if file == 0 {
-        return Err("the PNG's gAMA chunk is 0, which declares no gamma".into());
-    }
-    let exponent = 100_000.0 / f64::from(file);
-    if !GAMMA_RANGE.contains(&exponent) {
-        return Err(format!(
-            "the PNG's gAMA chunk declares a decode exponent of {exponent:.4}, outside 0.1 to 10"
-        ));
-    }
-    Ok(exponent)
-}
-
-/// `cHRM`'s 32 bytes (white, red, green, blue) as red, green, blue, white.
-fn primaries(data: &[u8]) -> Result<Chromaticities, String> {
-    const DEGENERATE: &str =
-        "the PNG's cHRM chunk does not describe three primaries and a white point";
-    if data.len() != 32 {
-        return Err("the PNG's cHRM chunk is not 32 bytes long".into());
-    }
-    let value = |i: usize| {
-        let raw = [
-            data[4 * i],
-            data[4 * i + 1],
-            data[4 * i + 2],
-            data[4 * i + 3],
-        ];
-        (f64::from(u32::from_be_bytes(raw)) / 100_000.0) as f32
-    };
-    let xy = |i: usize| [value(2 * i), value(2 * i + 1)];
-    let chromaticities = [xy(1), xy(2), xy(3), xy(0)];
-    if chromaticities.iter().any(|pair| pair[1] <= 0.0) {
-        return Err(DEGENERATE.into());
-    }
-    adapted_columns(&chromaticities).ok_or(DEGENERATE)?;
-    Ok(chromaticities)
-}
-
 /// The three D50 columns and the `chad` of `chromaticities` as raw
 /// s15Fixed16; `None` when they are not a basis or a value does not fit.
 fn adapted_columns(chromaticities: &Chromaticities) -> Option<([[i32; 3]; 3], [i32; 9])> {
-    let (matrix, white) = crate::float_primaries::rgb_to_xyz(chromaticities)?;
-    let adaptation = bradford(white, D50);
-    let adapted = mat_mul(adaptation, matrix);
-    let fixed = |v: f64| {
-        let raw = (v * 65536.0).round();
-        (raw.is_finite() && raw.abs() < f64::from(i32::MAX)).then_some(raw as i32)
-    };
-    let mut columns = [[0_i32; 3]; 3];
-    for (k, column) in columns.iter_mut().enumerate() {
-        for (i, slot) in column.iter_mut().enumerate() {
-            *slot = fixed(adapted[i][k])?;
-        }
-    }
-    let mut chad = [0_i32; 9];
-    for (slot, v) in chad.iter_mut().zip(adaptation.iter().flatten()) {
-        *slot = fixed(*v)?;
-    }
-    Some((columns, chad))
+    let (mut columns, mut chad, mut found) = ([[0; 3]; 3], [0; 9], false);
+    blood::png_columns(chromaticities, &mut columns, &mut chad, &mut found);
+    found.then_some((columns, chad))
 }
 
 /// The profile's name (module doc).
@@ -201,7 +129,9 @@ fn name(declared: &Declared) -> String {
 
 /// The decode exponent as a `para` function type 0.
 fn gamma_tag(gamma: f64) -> Vec<u8> {
-    para_tag((gamma * 65536.0).round() as i32)
+    let mut fixed = 0;
+    blood::png_gamma_fixed(gamma, &mut fixed);
+    para_tag(fixed)
 }
 
 /// The RGB matrix profile of `declared` (module doc). A `cHRM` that
