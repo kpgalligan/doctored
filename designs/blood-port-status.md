@@ -70,7 +70,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 108 are ported (eight
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 117 are ported (eight
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian` and `matting_samples`, are Blood alone).
 
@@ -230,9 +230,32 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Time against Rust, best of 5: the Bayesian matte 0.5, the sampled one 0.75, strokes 0.8, the protection 1.0, the
   closed form 1.15, the foreground's colors 1.6, a model's mask 2.9. One crossing a pixel: an unpremultiplied
   pixel 6 ns against 1.5, a band's coverage 16 against 12, a ramp or a mask's `holds` 5 to 6 against 1.
+- 3i-2, selections, sky, Lab: `selection_quick`, `background_eraser`, `sky_decontaminate`, `sky_group`, `sky_harmonize`,
+  `lab_select`, `lab_stack`, `lab_tone`, `lab_encode`. With them, what they call: the wand's flood and reference
+  (`selection_region`), the keys, the range and Similar's trim (`selection_similar`), `ops_stats`' box mean,
+  `icc_lut`'s Lab and XYZ pair and `precision_quantize`'s nearest byte.
+  Still Rust in them: requests, JSON, refusals, plans and names; the placing of a layer's rows under the eraser, which
+  reads a document; the sky mask's refine (`precision_selection_refine`) and the order of the sky's stages; and an
+  adjustment's kernel, its channel stages and its conversions, closures that `lab_tone` is cut at.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: `selection_region.flood` asks its `admit` for a list of places (a pixel's neighbours, or 4,096 in
+  a row), `source.codes8` and `codes16` read a document's stored samples at such a list, `icc_lut.blood` is the ICC
+  side's pair (`lab.blood` is the editing kernels'), and `sky_harmonize.SkyPlacement` reads a placed picture.
+  Tested: `core/tests/blood_{selections,lab,sky}.rs` in `suite_blood` (a growth's claims in order, and in binary64 the
+  eraser's field, the sky's sums, reads and solves), `make gate`, and on the Release
+  app the Background Eraser, Magic Eraser, blur and wand, Color Range, native scalar, bounded selection, typed
+  refinement, Focus Area, stack align, Auto-Blend, Auto-Blend panorama, Merge Panorama, CMYK select, retouch and colour,
+  Behind and Clear, float plane, precision conversion, export depth, proof preset, spot channel, TIFF pages, Indexed,
+  Bitmap, Grayscale and Lab drives (Lab without its fixture checks). Duotone, PSD exchange, v1 cleanup and 11F each fail
+  at a check the all-Rust app fails too; 11F's gates after it pass. The sky, v1 selection, CMYK files and Phase 6 drives
+  did not run (their fixtures were absent), so the parity tests and the Rust suite cover Sky Replacement.
+  Time against Rust, best of 5 on 1.5 megapixels: Quick Selection 0.4 (smoothed) and 0.7, the eraser 1.0, a TIFF's
+  samples 1.2, Sky Replacement 1.2, Grow and the wand 1.5 to 1.85, a coverage on another grid 3.2 (3 ms). One crossing
+  a pixel: a nearest byte 5 ns against under 1, a stored Lab code 5 against 1, the ICC pair 14 against 1, a Lab
+  adjustment's form 19 against 1, a Lab vignette 27 against 13.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: selections, warps, style and the rest.
+- Next: warps, fills, paths, style and the rest.
 
 ## Open, upstream
 

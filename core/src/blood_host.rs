@@ -40,6 +40,18 @@ impl<F: Fn(usize) -> [f32; 4]> Pixels for Read<F> {
     }
 }
 
+/// The stored samples of the pixels `at`, four a pixel, or alphas alone.
+pub(crate) type Codes<'a, P> = dyn Fn(&[usize], &mut [P]) + 'a;
+
+/// [`Codes`] of a closure over one index.
+pub(crate) fn codes<P>(read: impl Fn(usize) -> P) -> impl Fn(&[usize], &mut [P]) {
+    move |at, out| {
+        for (p, &i) in out.iter_mut().zip(at) {
+            *p = read(i);
+        }
+    }
+}
+
 /// A scalar field's values `start..start + out.len()`.
 pub(crate) type Values<'a> = dyn Fn(usize, &mut [f64]) + 'a;
 
@@ -374,6 +386,29 @@ extern "C" fn drb_host_exposed_row(
         Ok(())
     })
 }
+
+/// A [`Codes`] reader of one sample type.
+macro_rules! codes_calls {
+    ($($name:ident: $sample:ty),*) => {
+        $(#[no_mangle]
+        extern "C" fn $name(
+            context: u64,
+            at: *const usize,
+            count: usize,
+            out: *mut $sample,
+            len: usize,
+        ) -> i32 {
+            let host = unsafe { hosted::<Codes<$sample>>(context) };
+            let (at, out) = unsafe { (lent(at, count), lent_mut(out, len)) };
+            host.call(|read| {
+                read(at, out);
+                Ok(())
+            })
+        })*
+    };
+}
+
+codes_calls!(drb_host_codes8: [u8; 4], drb_host_codes16: [u16; 4], drb_host_alphas: u16);
 
 /// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are
 /// the source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.

@@ -1,0 +1,158 @@
+// The planes and curves of Sky Replacement's "New Layers" output, ported from `core/src/sky_group.rs`, whose module doc
+// has the group's children and why they composite to the one-layer output. The names and the planned bytes are there.
+namespace doctored.sky_group
+
+/// The colour step's largest curve offset in codes: a curve needs two
+/// distinct inputs, so `s` stops one code short of 255.
+const MAX_COLOR_SHIFT: f64 = 254.0
+
+/// The sky layer's mask at a pixel: `m + (1 − m)·edge_lighting/100·band`,
+/// in 0…1 (module doc).
+fn sky_mask(m: f32, band: f32, edge_lighting: f32) -> f32 {
+    std.f32.clamp(m + (1.0 - m) * edge_lighting / 100.0 * band, 0.0, 1.0)
+}
+
+/// Row `y` of the sky layer's planes over a canvas `rows` high: each pixel's placed
+/// sky `K` and its `sky_mask`, which `row` holds as its fourth.
+fn sky_row(
+    s: doctored.sky_harmonize.Prepared,
+    edge_lighting: f32,
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let w = row.len()
+    for x in 0..w {
+        let i = y * w + x
+        job.every(i)?
+        let m = s.mask_at(i)
+        let k = s.placed(x, y)
+        row[x] = [k[0], k[1], k[2], sky_mask(m.0, m.1, edge_lighting)]
+    }
+    job.report((y + 1).to_f64() / rows.to_f64(), 6)?
+}
+
+/// Row `y` of the edge layer's planes over a canvas `rows` high (module doc, child
+/// 0): `row` holds the source's samples and takes each pixel's `Prepared.foreground`
+/// with model coverage `m0[i]`; `inside` takes whether it is in the band
+/// (`Prepared.in_edge`).
+fn edge_row(
+    s: doctored.sky_harmonize.Prepared,
+    m0: [u16],
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    mut inside: [bool],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let w = row.len()
+    for x in 0..w {
+        let i = y * w + x
+        job.every(i)?
+        let fg = row[x]
+        row[x] = s.foreground(x, y, i, fg, m0[i])
+        inside[x] = s.in_edge(i, fg, m0[i])
+    }
+    job.report((y + 1).to_f64() / rows.to_f64(), 6)?
+}
+
+/// The colour curve of one channel whose cast shift is `d` (module doc): the colour step
+/// `s = 255·COLOR_TRANSFER·d` as `[[0, s], [255 − s, 255]]` (or
+/// `[[−s, 0], [255, 255 + s]]` for a negative `s`).
+fn color_curve(d: f32) -> [[f64; 2]; 2] {
+    let s = std.f64.clamp(
+        255.0 * doctored.sky_harmonize.COLOR_TRANSFER.to_f64() * d.to_f64(),
+        -MAX_COLOR_SHIFT,
+        MAX_COLOR_SHIFT,
+    )
+    if s >= 0.0 { [[0.0, s], [255.0 - s, 255.0]] } else { [[-s, 0.0], [255.0, 255.0 + s]] }
+}
+
+/// The lighting curve of one channel, flat at `255·K̄`.
+fn lighting_curve(mean: f32) -> [[f64; 2]; 2] {
+    let k = 255.0 * std.f64.clamp(mean.to_f64(), 0.0, 1.0)
+    [[0.0, k], [255.0, k]]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sky_group.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. The arguments are
+// `drb_sky_replace_row`'s (`sky_harmonize.blood`).
+
+@export("drb_sky_layer_row")
+pub fn export_sky_row(
+    m: [u16],
+    edge: [u16],
+    sky: [[f32; 4]],
+    placement: [doctored.sky_harmonize.SkyPlacement],
+    grids: [doctored.sky_decontaminate.Grids],
+    sky_cells: [[f64; 4]],
+    fore_cells: [[f64; 4]],
+    edge_lighting: f32,
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let s = doctored.sky_harmonize.Prepared {
+        m,
+        edge,
+        sky,
+        placement: placement[0],
+        grids,
+        sky_cells,
+        fore_cells,
+    }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        sky_row(s, edge_lighting, y, rows, mut row, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_sky_edge_row")
+pub fn export_edge_row(
+    m: [u16],
+    edge: [u16],
+    sky: [[f32; 4]],
+    placement: [doctored.sky_harmonize.SkyPlacement],
+    grids: [doctored.sky_decontaminate.Grids],
+    sky_cells: [[f64; 4]],
+    fore_cells: [[f64; 4]],
+    m0: [u16],
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    mut inside: [bool],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let s = doctored.sky_harmonize.Prepared {
+        m,
+        edge,
+        sky,
+        placement: placement[0],
+        grids,
+        sky_cells,
+        fore_cells,
+    }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        edge_row(s, m0, y, rows, mut row, mut inside, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Each channel's colour curve and its lighting curve, two `[in, out]` points each.
+@export("drb_sky_curves")
+pub fn export_curves(
+    harmony: [doctored.sky_harmonize.Harmony],
+    mut color: [[[f64; 2]; 2]],
+    mut lighting: [[[f64; 2]; 2]],
+) -> i32 {
+    let h = harmony[0]
+    for c in 0..3 {
+        color[c] = color_curve(h.cast_shift[c])
+        lighting[c] = lighting_curve(h.sky_mean[c])
+    }
+    1
+}

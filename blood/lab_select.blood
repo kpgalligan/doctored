@@ -1,0 +1,323 @@
+// A Lab document's colour-selection rules, ported from `core/src/lab_select.rs`, whose module doc has the takes: Color
+// Range's distance in L*a*b* units, the wand's key on the codes, and Similar's and Grow's trimmed range. The refusals
+// are there.
+namespace doctored.lab_select
+
+/// A Lab colour-distance rule (module doc). Only the shipped one exists.
+@derive(Copy, Eq)
+pub enum LabRule {
+    /// The largest per-channel difference in L\*, a\* and b\* units (take1's C2).
+    Units
+}
+
+/// L\*, a\*, b\* of one stored sample: the ICC v4 16-bit Lab encoding
+/// (`lab_document`'s module doc, the master), L\* = 100·v/65535 and a\*,
+/// b\* = 255·v/65535 − 128. Alpha is ignored.
+pub fn units(p: [u16; 4]) -> [f32; 3] {
+    [100.0 * unit(p[0]), 255.0 * unit(p[1]) - 128.0, 255.0 * unit(p[2]) - 128.0]
+}
+
+fn unit(v: u16) -> f32 { v.to_f32() / 65535.0 }
+
+/// The inverse of `units`: L\* clamped to 0…100 and a\*/b\* to −128…127,
+/// each rounded to its nearest u16 code (a non-finite unit reads as 0).
+pub fn codes(lab: [f32; 3]) -> [u16; 3] {
+    [
+        code(std.f32.clamp(lab[0], 0.0, 100.0) / 100.0),
+        code((std.f32.clamp(lab[1], -128.0, 127.0) + 128.0) / 255.0),
+        code((std.f32.clamp(lab[2], -128.0, 127.0) + 128.0) / 255.0),
+    ]
+}
+
+fn code(given: f32) -> u16 {
+    let v: f32 = if given.is_finite() { given } else { 0.0 }
+    (std.f32.clamp(v, 0.0, 1.0) * 65535.0).round().to_u16()
+}
+
+/// The distance between two L\*a\*b\* colours by `rule`, in L\*a\*b\* units.
+fn distance(rule: LabRule, a: [f32; 3], b: [f32; 3]) -> f32 {
+    match rule {
+        .Units => {
+            let far: f32 = 0.0
+            for c in 0..3 { far = doctored.float.max32(far, (a[c] - b[c]).abs()) }
+            far
+        }
+    }
+}
+
+/// One stored code as the wand's 8-bit Lab byte on `grid` (module doc, **The
+/// wand**): the nearest byte of the ×257 grid at 8 bits; at 16 Photoshop's
+/// 15-bit grid (L\* channel 0 at 32768 steps, a\*/b\* at 32640), rounded half
+/// up, then reduced to a byte with its rounding offset 16384
+/// (`selection_similar`'s `grid15` and `grid15_byte`).
+fn wand_byte(v: u16, channel: u64, grid: doctored.lab_blend.LabGrid) -> i32 {
+    match grid {
+        .Eight => doctored.precision_quantize.nearest(v).to_i32(),
+        .Sixteen => {
+            let steps: u64 = if channel == 0 { 32768 } else { 32640 }
+            doctored.selection_similar.grid15_byte(doctored.selection_similar.grid15(v, steps))
+        }
+    }
+}
+
+/// The wand's key of one Lab sample (module doc, **The wand**): L8, a8, b8,
+/// the halved cyclic differences q1, q2, q3 (`selection_similar`'s
+/// `halved_keys`, the one key form RGB shares) and the u16 alpha.
+fn wand_key(p: [u16; 4], grid: doctored.lab_blend.LabGrid) -> [i32; 7] {
+    let k = doctored.selection_similar.halved_keys([
+        wand_byte(p[0], 0, grid),
+        wand_byte(p[1], 1, grid),
+        wand_byte(p[2], 2, grid),
+    ])
+    [k[0], k[1], k[2], k[3], k[4], k[5], p[3].to_i32()]
+}
+
+/// The per-key bounds of a u16 `tolerance` (module doc): t = the host's
+/// ×257 tolerance read back to 0…255 by rounding, ± t on the three channels,
+/// ± ⌊t/2⌋ on q1–q3 (`halved_bounds`), and the u16 tolerance itself on alpha.
+fn bounds(tolerance: u16) -> [i32; 7] {
+    let t = doctored.precision_quantize.nearest(tolerance).to_i32()
+    let b = doctored.selection_similar.halved_bounds(t)
+    [b[0], b[1], b[2], b[3], b[4], b[5], tolerance.to_i32()]
+}
+
+/// The [min, max] of the references' wand keys (module doc): one seed for the
+/// wand and the bucket; for Similar and Grow, every at-least-half-selected
+/// pixel's keys, each trimmed on its own (`LabWandRange.from_reference`).
+@derive(Copy)
+pub struct LabWandRange {
+    min: [i32; 7]
+    max: [i32; 7]
+}
+
+/// The range of the single reference `seed`.
+pub fn LabWandRange.from_seed(seed: [u16; 4], grid: doctored.lab_blend.LabGrid) -> LabWandRange {
+    let key = wand_key(seed, grid)
+    LabWandRange { min: key, max: key }
+}
+
+/// Similar's and Grow's range (module doc, **Similar and Grow**): over
+/// every reference pixel (`selection_similar`'s half-selected rule), each
+/// key's values sorted and ⌊N/`TRIM_DIVISOR`⌋ of them dropped from EACH
+/// end, every key on its own; `None` when no pixel is a reference. `read` gives the codes at a list of
+/// indices.
+fn LabWandRange.from_reference(
+    coverage: [u16],
+    grid: doctored.lab_blend.LabGrid,
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> Option<LabWandRange> needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    // A count per value: the six byte keys lie in 0…255 (`wand_key`),
+    // alpha in 0…65535, so the trim reads histograms rather than holding
+    // every reference's key.
+    let bytes: Vec<u64> = Vec.filled(6 * 256, 0)
+    let alpha: Vec<u64> = Vec.filled(65536, 0)
+    let n: u64 = 0
+    let at: Vec<u64> = Vec.with_capacity(doctored.selection_similar.BATCH)
+    let pixels: Vec<[u16; 4]> = Vec.filled(doctored.selection_similar.BATCH, [0, 0, 0, 0])
+    let start: u64 = 0
+    while start < coverage.len() {
+        job.every(start)?
+        let end = std.num.min(start + doctored.selection_similar.BATCH, coverage.len())
+        doctored.selection_similar.references(coverage, start, end, mut at)
+        if at.len() > 0 {
+            read(at, mut pixels.items.slice_mut(0, at.len()))?
+            for i in 0..at.len() {
+                let key = wand_key(pixels[i], grid)
+                // Always in range; the clamp only keeps an index from panicking.
+                for k in 0..6 { bytes[k * 256 + std.num.clamp(key[k], 0, 255).to_u64()] += 1 }
+                alpha[std.num.clamp(key[6], 0, 65535).to_u64()] += 1
+            }
+            n += at.len()
+        }
+        start = end
+    }
+    if n == 0 { return .None }
+    let trim = n / doctored.selection_similar.TRIM_DIVISOR
+    let min: [i32; 7] = [0, 0, 0, 0, 0, 0, 0]
+    let max: [i32; 7] = [0, 0, 0, 0, 0, 0, 0]
+    for k in 0..6 {
+        let ends = doctored.selection_similar.trimmed(bytes.view_of()[k * 256..k * 256 + 256], trim)
+        min[k] = ends.0
+        max[k] = ends.1
+    }
+    let ends = doctored.selection_similar.trimmed(alpha, trim)
+    min[6] = ends.0
+    max[6] = ends.1
+    .Some(LabWandRange { min, max })
+}
+
+/// True when every key of `p` lies within the range widened by
+/// `bounds` of `tolerance`.
+pub fn LabWandRange.admits(
+    range: LabWandRange,
+    p: [u16; 4],
+    tolerance: u16,
+    grid: doctored.lab_blend.LabGrid,
+) -> bool {
+    let bound = bounds(tolerance)
+    let v = wand_key(p, grid)
+    for k in 0..7 {
+        if v[k] < range.min[k] - bound[k] { break false }
+        if v[k] > range.max[k] + bound[k] { break false }
+    } else {
+        true
+    }
+}
+
+/// The Lab wand / bucket region from the single seed (module doc), into `out`, zeros before: the
+/// reference is the seed or its `sample_size` box mean over the u16 codes
+/// (`selection_region.reference`), then `LabWandRange.from_seed` through
+/// `selection_region.flood`, global or contiguous. False for a seed outside the canvas.
+fn grow(
+    w: u64,
+    h: u64,
+    seed: [u32; 2],
+    tolerance: u16,
+    contiguous: bool,
+    sample_size: u32,
+    grid: doctored.lab_blend.LabGrid,
+    mut out: [u16],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let mean = doctored.selection_region.reference(w, h, seed, sample_size, read)?
+    let .Some(from) = mean else { return false }
+    let range = LabWandRange.from_seed(from, grid)
+    let start = seed[1].to_u64() * w + seed[0].to_u64()
+    let pixels: Vec<[u16; 4]> = Vec.filled(doctored.selection_similar.BATCH, [0, 0, 0, 0])
+    doctored.selection_region.flood(w, h, start, contiguous, mut out, job, { at, mut held =>
+        read(at, mut pixels.items.slice_mut(0, at.len()))?
+        for i in 0..at.len() { held[i] = range.admits(pixels[i], tolerance, grid) }
+    })?
+    true
+}
+
+/// Select ▸ Similar (global) or Grow (`contiguous`, four-connected from every
+/// reference the range admits) on Lab codes (module doc), into `out`, zeros before:
+/// `selection_similar.similar`'s semantics over
+/// `LabWandRange.from_reference`. False when no
+/// pixel is at least half selected.
+fn similar(
+    w: u64,
+    h: u64,
+    coverage: [u16],
+    tolerance: u16,
+    contiguous: bool,
+    grid: doctored.lab_blend.LabGrid,
+    mut out: [u16],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let .Some(range) = LabWandRange.from_reference(coverage, grid, job, read)? else { return false }
+    let pixels: Vec<[u16; 4]> = Vec.filled(doctored.selection_similar.BATCH, [0, 0, 0, 0])
+    doctored.selection_region.flood_from(w, h, coverage, contiguous, mut out, job, { at, mut held =>
+        read(at, mut pixels.items.slice_mut(0, at.len()))?
+        for i in 0..at.len() { held[i] = range.admits(pixels[i], tolerance, grid) }
+    })?
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lab_select.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. `grid` is a `LabGrid`'s
+// place, and `context` reads the document's codes.
+
+pub fn grid_of(grid: i32) -> doctored.lab_blend.LabGrid {
+    assert grid == 0 || grid == 1
+    if grid == 0 { .Eight } else { .Sixteen }
+}
+
+@export("drb_lab_units")
+pub fn export_units(p: [u16], mut out: [f32]) -> i32 {
+    doctored.adjust_math.put(units([p[0], p[1], p[2], p[3]]), mut out)
+    1
+}
+
+@export("drb_lab_codes")
+pub fn export_codes(lab: [f32], mut out: [u16]) -> i32 {
+    let made = codes(doctored.adjust_math.triple(lab))
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+/// `rule` is 0, Units.
+@export("drb_lab_distance")
+pub fn export_distance(rule: i32, a: [f32], b: [f32], mut out: f32) -> i32 {
+    assert rule == 0
+    out = distance(.Units, doctored.adjust_math.triple(a), doctored.adjust_math.triple(b))
+    1
+}
+
+/// 3 for a seed outside the canvas.
+@export("drb_lab_wand")
+pub fn export_wand(
+    size: [u32],
+    seed: [u32],
+    tolerance: u16,
+    contiguous: bool,
+    sample_size: u32,
+    grid: i32,
+    mut out: [u16],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let from: [u32; 2] = [seed[0], seed[1]]
+    let of = grid_of(grid)
+    try {
+        let found = grow(w, h, from, tolerance, contiguous, sample_size, of, mut out, host, {
+            at, mut p => doctored.source.codes16(context, at, mut p)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// 3 when no pixel is a reference.
+@export("drb_lab_similar")
+pub fn export_similar(
+    size: [u32],
+    coverage: [u16],
+    tolerance: u16,
+    contiguous: bool,
+    grid: i32,
+    mut out: [u16],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    try {
+        let found = similar(w, h, coverage, tolerance, contiguous, grid_of(grid), mut out, host, {
+            at, mut p => doctored.source.codes16(context, at, mut p)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The range of the codes of `coverage`, each key's least and then its greatest, for the port's test.
+@export("drb_lab_range")
+pub fn export_range(coverage: [u16], grid: i32, mut ends: [i32], context: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        let range = LabWandRange.from_reference(coverage, grid_of(grid), doctored.job.NONE, {
+            at, mut p => doctored.source.codes16(context, at, mut p)?
+        })?
+        let .Some(r) = range else { return 3 }
+        for k in 0..7 {
+            ends[k] = r.min[k]
+            ends[7 + k] = r.max[k]
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Each sample's wand key, for the port's test.
+@export("drb_lab_wand_keys")
+pub fn export_wand_keys(p: [[u16; 4]], grid: i32, mut out: [[i32; 7]]) -> i32 {
+    for i in 0..p.len() { out[i] = wand_key(p[i], grid_of(grid)) }
+    1
+}

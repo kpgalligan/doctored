@@ -1,0 +1,275 @@
+// The Magic Wand's and the Paint Bucket's region, and the four-connected flood they share with Grow, Similar and the
+// Background Eraser, ported from `core/src/selection_region.rs`, whose module doc has the rule, a CMYK document's
+// ink and the Sample Size. The refusals are there.
+namespace doctored.selection_region
+
+/// The wand's reference codes at `seed` (module doc, **Sample Size**): the
+/// seed pixel for a `sample_size` of 1, else the box mean. `None` for a seed outside the canvas.
+/// `read` gives the pixels, already in the codes the mean is of, at a list of indices.
+pub fn reference(
+    w: u64,
+    h: u64,
+    seed: [u32; 2],
+    sample_size: u32,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> Option<[u16; 4]> fails E {
+    doctored.ops_stats.block_mean(
+        w,
+        h,
+        seed[0].to_i64(),
+        seed[1].to_i64(),
+        sample_size / 2,
+        read,
+    )?
+}
+
+/// The four neighbours of `index` on a `w` × `h` canvas whose `out` is still `none`, into `next`: left, right, up,
+/// down. Answers how many.
+@inline(always)
+pub fn unreached<T: Copy + std.Eq>(
+    index: u64,
+    w: u64,
+    h: u64,
+    out: [T],
+    none: T,
+    mut next: [u64; 4],
+) -> u64 {
+    let x = index % w
+    let y = index / w
+    let count: u64 = 0
+    if x > 0 && out[index - 1] == none {
+        next[count] = index - 1
+        count += 1
+    }
+    if x + 1 < w && out[index + 1] == none {
+        next[count] = index + 1
+        count += 1
+    }
+    if y > 0 && out[index - w] == none {
+        next[count] = index - w
+        count += 1
+    }
+    if y + 1 < h && out[index + w] == none {
+        next[count] = index + w
+        count += 1
+    }
+    count
+}
+
+/// Full coverage in `out`, zeros before, wherever `admit` holds. `admit` says of a list of indices which are
+/// admitted; what it answers must depend on each index alone.
+fn everywhere<T: doctored.selection_similar.Code + Copy>(
+    mut out: [T],
+    job: doctored.job.JobContext,
+    admit: ([u64], mut [bool]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let full = doctored.selection_similar.Code.of<T>(doctored.selection_similar.Code.max<T>())
+    let at: Vec<u64> = Vec.with_capacity(doctored.selection_similar.BATCH)
+    let held: Vec<bool> = Vec.filled(doctored.selection_similar.BATCH, false)
+    let start: u64 = 0
+    while start < out.len() {
+        job.every(start)?
+        at.clear()
+        for i in start..std.num.min(start + doctored.selection_similar.BATCH, out.len()) {
+            at.push(i)
+        }
+        admit(at, mut held.items.slice_mut(0, at.len()))?
+        for k in 0..at.len() { if held[k] { out[at[k]] = full } }
+        start += doctored.selection_similar.BATCH
+    }
+}
+
+/// The contiguous walk: every pixel of `queue` is full in `out` already, admitted or not; then the walk goes to
+/// four-neighbours from them. Diagonal-only neighbours are never reached. The neighbours of one pixel are
+/// asked of `admit` together.
+fn walk<T: doctored.selection_similar.Code + Copy + std.Eq>(
+    w: u64,
+    h: u64,
+    mut queue: std.VecDeque<u32>,
+    mut out: [T],
+    job: doctored.job.JobContext,
+    admit: ([u64], mut [bool]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let n = w * h
+    let none = doctored.selection_similar.Code.of<T>(0)
+    let full = doctored.selection_similar.Code.of<T>(doctored.selection_similar.Code.max<T>())
+    let next: [u64; 4] = [0, 0, 0, 0]
+    let held: [bool; 4] = [false, false, false, false]
+    let head: u64 = 0
+    while queue.pop_front() is .Some(index) {
+        job.every(head)?
+        if head & 65535 == 0 { job.report(head.to_f64() / n.to_f64(), 6)? }
+        head += 1
+        let count = unreached(index.to_u64(), w, h, out, none, mut next)
+        if count == 0 { continue }
+        admit(next[0..count], mut held[0..count])?
+        for k in 0..count {
+            if held[k] {
+                out[next[k]] = full
+                queue.push_back(next[k].to_u32())
+            }
+        }
+    }
+    job.check()?
+}
+
+/// Full coverage wherever `admit` holds. Global (`contiguous` false) tests
+/// every pixel; contiguous marks the seed full, admitted or not, then walks
+/// four-neighbours from it.
+pub fn flood<T: doctored.selection_similar.Code + Copy + std.Eq>(
+    w: u64,
+    h: u64,
+    seed: u64,
+    contiguous: bool,
+    mut out: [T],
+    job: doctored.job.JobContext,
+    admit: ([u64], mut [bool]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    if !contiguous { return everywhere(mut out, job, admit)? }
+    let queue: std.VecDeque<u32> = std.VecDeque.new()
+    out[seed] = doctored.selection_similar.Code.of<T>(doctored.selection_similar.Code.max<T>())
+    queue.push_back(seed.to_u32())
+    walk(w, h, mut queue, mut out, job, admit)?
+}
+
+/// `flood` from every reference pixel of `coverage` that `admit` holds for.
+pub fn flood_from<T: doctored.selection_similar.Code + Copy + std.Eq>(
+    w: u64,
+    h: u64,
+    coverage: [T],
+    contiguous: bool,
+    mut out: [T],
+    job: doctored.job.JobContext,
+    admit: ([u64], mut [bool]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    if !contiguous { return everywhere(mut out, job, admit)? }
+    let full = doctored.selection_similar.Code.of<T>(doctored.selection_similar.Code.max<T>())
+    let queue: std.VecDeque<u32> = std.VecDeque.new()
+    let at: Vec<u64> = Vec.with_capacity(doctored.selection_similar.BATCH)
+    let held: Vec<bool> = Vec.filled(doctored.selection_similar.BATCH, false)
+    let start: u64 = 0
+    while start < coverage.len() {
+        let end = std.num.min(start + doctored.selection_similar.BATCH, coverage.len())
+        doctored.selection_similar.references(coverage, start, end, mut at)
+        if at.len() > 0 {
+            admit(at, mut held.items.slice_mut(0, at.len()))?
+            for k in 0..at.len() {
+                if held[k] {
+                    out[at[k]] = full
+                    queue.push_back(at[k].to_u32())
+                }
+            }
+        }
+        start = end
+    }
+    walk(w, h, mut queue, mut out, job, admit)?
+}
+
+/// The wand / bucket region from the single seed: global, or flooded
+/// four-connected from it when `contiguous`, into `out`, zeros before. A pixel is admitted when its
+/// keys each lie within their bound of the reference's
+/// (`ReferenceRange.admits`) — the seed's, or those of its `sample_size`
+/// box mean (module doc). `read` gives the keys of the pixels (`selection_similar.keys`) at a list of indices.
+/// False for a seed outside the canvas.
+fn grow<T: doctored.selection_similar.Code + Copy + std.Eq>(
+    w: u64,
+    h: u64,
+    seed: [u32; 2],
+    tolerance: T,
+    contiguous: bool,
+    sample_size: u32,
+    mut out: [T],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let mean = reference(w, h, seed, sample_size, read)?
+    let .Some(codes) = mean else { return false }
+    let range = doctored.selection_similar.ReferenceRange.from_seed(codes)
+    let start = seed[1].to_u64() * w + seed[0].to_u64()
+    let keyed: Vec<[u16; 4]> = Vec.filled(doctored.selection_similar.BATCH, [0, 0, 0, 0])
+    flood(w, h, start, contiguous, mut out, job, { at, mut held =>
+        read(at, mut keyed.items.slice_mut(0, at.len()))?
+        for i in 0..at.len() { held[i] = range.admits(keyed[i], tolerance) }
+    })?
+    true
+}
+
+/// One straight CMYKA16 sample as the wand's RGBA16 codes (module doc, **Ink**): the naive
+/// `(1 − ink)(1 − K)` per plate as a byte at the document's depth — the 8-bit product of the
+/// inks' bytes, or at 16 bits the product on the 32768-step grid read to a byte — returned on
+/// the ×257 grid, so `selection_similar.keys` reads that byte back exactly; alpha as it is.
+fn ink_as_rgb(p: [u16; 5], depth_bits: u32) -> [u16; 4] {
+    [plate(p[0], p[3], depth_bits), plate(p[1], p[3], depth_bits), plate(p[2], p[3], depth_bits), p[4]]
+}
+
+fn plate(v: u16, k: u16, depth_bits: u32) -> u16 {
+    let byte: u32 = if depth_bits <= 8 {
+        let v8 = doctored.precision_quantize.nearest(v).to_u32()
+        let k8 = doctored.precision_quantize.nearest(k).to_u32()
+        ((255 - v8) * (255 - k8) + 127) / 255
+    } else {
+        let iv = doctored.selection_similar.grid15(v, 32768)
+        let ik = doctored.selection_similar.grid15(k, 32768)
+        // round((32768 − iv)(32768 − ik) / 32768), ties up.
+        let r15 = (2 * (32768 - iv) * (32768 - ik) + 32768) / 65536
+        doctored.selection_similar.grid15_byte(r15).to_u32()
+    }
+    (257 * byte).to_u16()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/selection_region.rs`. A wand answers 1, 2 when cancelled, or 3 for a seed outside the canvas; a trap
+// answers 0. `size` is the canvas's width and height, `context` reads the document's pixels.
+
+@export("drb_wand_u8")
+pub fn export_wand_u8(
+    size: [u32],
+    seed: [u32],
+    tolerance: u8,
+    contiguous: bool,
+    sample_size: u32,
+    mut out: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let from: [u32; 2] = [seed[0], seed[1]]
+    try {
+        let found = grow(w, h, from, tolerance, contiguous, sample_size, mut out, host, {
+            at, mut k => doctored.selection_similar.keyed8(context, at, mut k)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_wand_u16")
+pub fn export_wand_u16(
+    size: [u32],
+    seed: [u32],
+    tolerance: u16,
+    contiguous: bool,
+    sample_size: u32,
+    mut out: [u16],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let from: [u32; 2] = [seed[0], seed[1]]
+    try {
+        let found = grow(w, h, from, tolerance, contiguous, sample_size, mut out, host, {
+            at, mut k => doctored.selection_similar.keyed16(context, at, mut k)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_ink_as_rgb")
+pub fn export_ink_as_rgb(p: [u16], depth_bits: u32, mut out: [u16]) -> i32 {
+    let rgb = ink_as_rgb([p[0], p[1], p[2], p[3], p[4]], depth_bits)
+    for c in 0..4 { out[c] = rgb[c] }
+    1
+}

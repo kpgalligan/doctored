@@ -491,12 +491,6 @@ pub fn export_band_count(
     1
 }
 
-@export("drb_brush_bounds")
-pub fn export_bounds(dab: [f64], w: u32, h: u32, mut out: [u64]) -> i32 {
-    put_box(bounds(dab, w, h), mut out)
-    1
-}
-
 /// `found` says whether any dab reached the canvas; if not `out` is left alone.
 @export("drb_brush_footprint")
 pub fn export_footprint(w: u32, h: u32, dabs: [f64], mut out: [u64], mut found: bool) -> i32 {

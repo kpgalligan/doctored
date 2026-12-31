@@ -58,6 +58,8 @@ use crate::sampling_develop_filter::{self, Stages};
 use crate::sampling_lens::{Facts, LensRecord};
 use crate::sampling_presence::Presence;
 use crate::sampling_smart_sharpen::SharpenRecord;
+use crate::sky_decontaminate::Grids;
+use crate::sky_harmonize::{Harmony, Placed as SkyPlaced, SkySliders};
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 
@@ -499,7 +501,6 @@ exports! {
     fn brush_band_bound = drb_brush_band_bound(val diameter: f64, out out: u64);
     fn brush_band_count = drb_brush_band_count(
         slice request: BrushRequest, val w: u32, val h: u32, slice dab: f64, out out: u64);
-    fn brush_bounds = drb_brush_bounds(slice dab: f64, val w: u32, val h: u32, edit out: usize);
     fn brush_footprint = drb_brush_footprint(
         val w: u32, val h: u32, slice dabs: f64, edit out: usize, out found: bool);
     fn brush_rotation = drb_brush_rotation(
@@ -1256,6 +1257,139 @@ exports! {
     fn probe_sum = drb_probe_sum(
         slice samples: u16, val context: u64, val interval: u64, edit total: u64);
     fn canary_array_slots = drb_canary_array_slots(val w: f32, val h: f32, val d: f32, edit out: f32);
+
+    // `blood/precision_quantize.blood`, `blood/icc_lut.blood`, `blood/ops_stats.blood`.
+    fn nearest = drb_nearest(val value: u16, out out: u8);
+    fn icc_lab = drb_icc_lab(slice v: f64, val back: bool, edit out: f64);
+    fn block_mean_u8 = drb_block_mean_u8(
+        slice pixels: [u8; 4], slice size: u32, val x: i64, val y: i64, val reach: u32, edit out: u8);
+
+    // `blood/selection_similar.blood`, `blood/selection_region.blood`.
+    fn similar_u8 = drb_similar_u8(
+        slice size: u32, slice coverage: u8, val tolerance: u8, val contiguous: bool,
+        edit counts: u64, edit out: u8, val context: u64, val job: u64);
+    fn similar_u16 = drb_similar_u16(
+        slice size: u32, slice coverage: u16, val tolerance: u16, val contiguous: bool,
+        edit counts: u64, edit out: u16, val context: u64, val job: u64);
+    fn similar_range = drb_similar_range(
+        slice coverage: u16, edit counts: u64, edit ends: i32, val context: u64);
+    fn similar_keys_u8 = drb_similar_keys_u8(slice p: [u8; 4], edit out: [i32; 7]);
+    fn similar_keys_u16 = drb_similar_keys_u16(slice p: [u16; 4], edit out: [i32; 7]);
+    fn wand_u8 = drb_wand_u8(
+        slice size: u32, slice seed: u32, val tolerance: u8, val contiguous: bool,
+        val sample_size: u32, edit out: u8, val context: u64, val job: u64);
+    fn wand_u16 = drb_wand_u16(
+        slice size: u32, slice seed: u32, val tolerance: u16, val contiguous: bool,
+        val sample_size: u32, edit out: u16, val context: u64, val job: u64);
+    fn ink_as_rgb = drb_ink_as_rgb(slice p: u16, val depth_bits: u32, edit out: u16);
+
+    // `blood/lab_select.blood`, `blood/lab_stack.blood`. `grid` is a `LabGrid`'s place.
+    fn lab_units = drb_lab_units(slice p: u16, edit out: f32);
+    fn lab_codes = drb_lab_codes(slice lab: f32, edit out: u16);
+    fn lab_distance = drb_lab_distance(val rule: i32, slice a: f32, slice b: f32, out out: f32);
+    fn lab_wand = drb_lab_wand(
+        slice size: u32, slice seed: u32, val tolerance: u16, val contiguous: bool,
+        val sample_size: u32, val grid: i32, edit out: u16, val context: u64, val job: u64);
+    fn lab_similar = drb_lab_similar(
+        slice size: u32, slice coverage: u16, val tolerance: u16, val contiguous: bool,
+        val grid: i32, edit out: u16, val context: u64, val job: u64);
+    fn lab_range = drb_lab_range(
+        slice coverage: u16, val grid: i32, edit ends: i32, val context: u64);
+    fn lab_wand_keys = drb_lab_wand_keys(slice p: [u16; 4], val grid: i32, edit out: [i32; 7]);
+    fn lab_linear_y = drb_lab_linear_y(slice codes: u16, edit out: f64);
+    fn lab_vignette_codes = drb_lab_vignette_codes(slice pixel: u16, val stops: f32, edit out: u16);
+    fn lab_vignetted = drb_lab_vignetted(slice pixel: u16, val stops: f32, edit out: f32);
+    fn lab_lightness_gains = drb_lab_lightness_gains(edit gains: [f32; 3]);
+
+    // `blood/lab_tone.blood`, `blood/lab_encode.blood`. A form and an encoding cross as their places.
+    fn lab_tone_asked = drb_lab_tone_asked(
+        val form: i32, slice lab: f32, edit out: f32, out runs: bool);
+    fn lab_tone_apply = drb_lab_tone_apply(val form: i32, slice lab: f32, slice k: f32, edit out: f32);
+    fn lab_tone_split = drb_lab_tone_split(slice k: f32, slice c: f32, edit out: f32);
+    fn lab_tone_chroma = drb_lab_tone_chroma(
+        slice lab: f32, slice k: f32, val scale: f32, edit out: f32);
+    fn lab_tone_held = drb_lab_tone_held(slice v: f32, edit out: f32);
+    fn lab_tone_kept = drb_lab_tone_kept(slice out: f32, slice rgb: f32, out same: bool);
+    fn lab_psd_sample = drb_lab_psd_sample(val bits: u16, val channel: usize, val code: u16, out out: u16);
+    fn lab_matte_white = drb_lab_matte_white(
+        val channel: usize, val code: u16, val alpha: u16, out out: u16);
+    fn lab_storage_code = drb_lab_storage_code(
+        val encoding: i32, val bits: u16, val channel: usize, val sample: u16, out out: u16);
+    fn lab_tiff_samples8 = drb_lab_tiff_samples8(slice pixels: [u16; 4], val alpha: bool, edit out: u8);
+    fn lab_tiff_samples16 = drb_lab_tiff_samples16(slice pixels: [u16; 4], val alpha: bool, edit out: u16);
+
+    // `blood/selection_quick.blood`, beside its hole fill above. `bounds` is the squared tolerance, the
+    // squared edge and the radius.
+    fn quick_disc_visits = drb_quick_disc_visits(
+        slice size: u32, slice seeds: usize, val radius: f32, out visits: u64);
+    fn quick_hole_cap = drb_quick_hole_cap(val radius: f32, out cap: usize);
+    fn quick_smooth = drb_quick_smooth(
+        edit colors: [f32; 3], slice size: u32, val reach: usize, val edge: f32, val context: u64,
+        val job: u64);
+    fn quick_grow_u8 = drb_quick_grow_u8(
+        slice colors: [f32; 3], slice size: u32, slice seeds: usize, slice bounds: f32, edit out: u8,
+        edit queue: [u32; 2], out count: usize, val context: u64, val job: u64);
+    fn quick_grow_u16 = drb_quick_grow_u16(
+        slice colors: [f32; 3], slice size: u32, slice seeds: usize, slice bounds: f32, edit out: u16,
+        edit queue: [u32; 2], out count: usize, val context: u64, val job: u64);
+
+    // `blood/background_eraser.blood`. `modes` is the places of the limits, the sampling and the rule.
+    fn eraser_cost = drb_eraser_cost(
+        slice brush: BrushRequest, slice size: u32, slice dabs: f64, val start: u64, val most: u64,
+        out work: u64, out largest: u64);
+    fn eraser_field = drb_eraser_field(
+        val tolerance: u16, slice modes: i32, slice swatch: [u16; 4], slice protect: [u16; 4],
+        slice brush: BrushRequest, slice size: u32, slice dabs: f64, slice area: usize,
+        slice samples: [u16; 4], edit out: f64, edit tip: f64, val job: u64);
+    fn eraser_like = drb_eraser_like(
+        val rule: i32, slice reference: u16, val tolerance: u16, slice p: [u16; 4], edit out: bool);
+
+    // `blood/sky_decontaminate.blood`, `blood/sky_harmonize.blood`, `blood/sky_group.blood`.
+    fn sky_grids = drb_sky_grids(val width: u32, val height: u32, out out: Grids);
+    fn sky_grid_sums = drb_sky_grid_sums(
+        out grids: Grids, slice m0: u16, edit sky: [f64; 4], edit fore: [f64; 4], val context: u64,
+        val job: u64);
+    fn sky_solved = drb_sky_solved(
+        slice grids: Grids, slice sky: [f64; 4], slice fore: [f64; 4], slice at: u32, slice fg: f32,
+        slice coverage: u16, edit out: f64);
+    fn sky_edge_radii = drb_sky_edge_radii(
+        slice dimensions: u32, slice coverage: u32, slice p: SkySliders, edit out: f32);
+    fn sky_coverage_at = drb_sky_coverage_at(
+        slice coverage: u16, slice grid: u32, slice dimensions: u32, edit out: u16, val job: u64);
+    fn sky_plain = drb_sky_plain(slice rgba8: u8, edit out: [f32; 4], val job: u64);
+    fn sky_clamp_offset = drb_sky_clamp_offset(
+        slice canvas: u32, slice sky: u32, val scale: f64, slice offset: f64, edit out: f64);
+    fn sky_placement = drb_sky_placement(
+        slice sky: u32, slice canvas: u32, val scale: f64, slice offset: f64, val flip: bool,
+        out out: SkyPlaced);
+    fn sky_harmony = drb_sky_harmony(
+        slice coverage: u16, slice placement: SkyPlaced, slice sky: [f32; 4], val width: usize,
+        out out: Harmony, val context: u64, val job: u64);
+    fn sky_replace_row = drb_sky_replace_row(
+        slice m: u16, slice edge: u16, slice sky: [f32; 4], slice placement: SkyPlaced,
+        slice grids: Grids, slice sky_cells: [f64; 4], slice fore_cells: [f64; 4],
+        slice harmony: Harmony, slice p: SkySliders, slice m0: u16, val y: usize, val rows: usize,
+        edit row: [f32; 4], val job: u64);
+    fn sky_layer_row = drb_sky_layer_row(
+        slice m: u16, slice edge: u16, slice sky: [f32; 4], slice placement: SkyPlaced,
+        slice grids: Grids, slice sky_cells: [f64; 4], slice fore_cells: [f64; 4],
+        val edge_lighting: f32, val y: usize, val rows: usize, edit row: [f32; 4], val job: u64);
+    fn sky_edge_row = drb_sky_edge_row(
+        slice m: u16, slice edge: u16, slice sky: [f32; 4], slice placement: SkyPlaced,
+        slice grids: Grids, slice sky_cells: [f64; 4], slice fore_cells: [f64; 4], slice m0: u16,
+        val y: usize, val rows: usize, edit row: [f32; 4], edit inside: bool, val job: u64);
+    fn sky_curves = drb_sky_curves(
+        slice harmony: Harmony, edit color: [[f64; 2]; 2], edit lighting: [[f64; 2]; 2]);
+    fn sky_weighed = drb_sky_weighed(
+        slice coverage: u16, slice placement: SkyPlaced, slice sky: [f32; 4], val width: usize,
+        edit out: f64, val context: u64);
+    fn sky_sample = drb_sky_sample(
+        slice placement: SkyPlaced, slice sky: [f32; 4], val x: usize, val y: usize, edit out: f64);
+    fn sky_coverage_sample = drb_sky_coverage_sample(
+        slice coverage: u16, slice grid: u32, val qx: f64, val qy: f64, out out: f64);
+    fn sky_pixel = drb_sky_pixel(
+        slice fg: f32, slice sky: f32, slice masks: f32, slice harmony: Harmony, slice p: SkySliders,
+        edit out: f32);
 }
 
 /// `answer`, or a panic with the trap's message when it is 0 (module doc). Call it on the thread
@@ -1355,6 +1489,14 @@ pub mod probe_stacks;
 #[doc(hidden)]
 #[path = "blood_probe_matting.rs"]
 pub mod probe_matting;
+
+#[doc(hidden)]
+#[path = "blood_probe_select.rs"]
+pub mod probe_select;
+
+#[doc(hidden)]
+#[path = "blood_probe_sky.rs"]
+pub mod probe_sky;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
@@ -1807,6 +1949,8 @@ pub mod probe {
     pub use super::probe_matting as matting;
     pub use super::probe_ops as ops;
     pub use super::probe_sampling as sampling;
+    pub use super::probe_select as select;
+    pub use super::probe_sky as sky;
     pub use super::probe_stacks as stacks;
 
     /// `poisson`'s solve under a job, with or without the u16 residual gate.

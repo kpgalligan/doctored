@@ -55,6 +55,10 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   with alpha last, and an f32 layer has an `extended` twin. An export names its type (`_u8`). Traits
   are pure and there are no const generics; a generic function that hands one slice to a closure and
   another back to its caller may be refused as a borrow, and is then written once for each type.
+- **A closure over generic pixels is refused** ("LenderKilled", "view_escapes": `T` could be a view), so a kernel for
+  bytes and u16 codes has its reader answer what it compares, in one type (`selection_similar.keyed8`, `keyed16`).
+- **A walk that jumps asks for its places together**, a pixel's neighbours or a run's: what is asked of one place must
+  not depend on another's answer (`selection_region.flood`, `selection_quick.grow`).
 - **A binary64 answer an f32 or a byte hides** is tested where rounding is all that is left: an opaque ramp
   through 0 (`core/tests/common/kernel_parity.rs`), or an export of the sums.
 - **A step that compares bits can turn a NaN's payload into a number** (`DisplayEncoding::decode_changed`): of two

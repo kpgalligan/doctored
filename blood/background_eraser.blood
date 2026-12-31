@@ -1,0 +1,318 @@
+// The Background Eraser's coverage, ported from `core/src/background_eraser.rs`, whose module doc has the rule, the
+// limits, the coverage and the work bound. The request, its refusals and the placing of the layer's rows are there.
+// The layer's codes and the kernel's planes are lent by the caller.
+namespace doctored.background_eraser
+
+/// Which pixels under the tip a dab may reach (module doc, **Limits**).
+@derive(Copy, Eq)
+enum Limits { Contiguous, Discontiguous }
+
+/// Where each dab's reference colour comes from (module doc, **The rule**).
+@derive(Copy, Eq)
+enum Sampling { Continuous, Once, Swatch }
+
+/// The like-colour predicate a document compares on (module doc).
+@derive(Copy)
+enum LikeRule {
+    /// The wand's key form on the keys of straight u16 codes (R, G and B as their
+    /// nearest bytes, `selection_similar.keys`).
+    Rgb
+    /// A Lab document's wand key on its stored codes.
+    Lab(doctored.lab_blend.LabGrid)
+}
+
+/// One reference colour's range under `rule`.
+@derive(Copy)
+struct RgbMatch { range: doctored.selection_similar.ReferenceRange }
+
+@derive(Copy)
+struct LabMatch {
+    range: doctored.lab_select.LabWandRange
+    grid: doctored.lab_blend.LabGrid
+}
+
+@derive(Copy)
+enum Matcher {
+    Rgb(RgbMatch)
+    Lab(LabMatch)
+}
+
+/// `p` with its alpha read as full (module doc).
+fn opaque(p: [u16; 4]) -> [u16; 4] { [p[0], p[1], p[2], 65535] }
+
+fn Matcher.new(rule: LikeRule, reference: [u16; 4]) -> Matcher {
+    match rule {
+        // The seed is keyed as the wand's is (`selection_region.grow`); `admits`
+        // keys the pixel itself.
+        .Rgb => {
+            let seed = doctored.selection_similar.keys(opaque(reference))
+            .Rgb(RgbMatch { range: doctored.selection_similar.ReferenceRange.from_seed(seed) })
+        }
+        .Lab(grid) => {
+            let range = doctored.lab_select.LabWandRange.from_seed(opaque(reference), grid)
+            .Lab(LabMatch { range, grid })
+        }
+    }
+}
+
+fn Matcher.admits(m: Matcher, p: [u16; 4], tolerance: u16) -> bool {
+    match m {
+        .Rgb(of) => of.range.admits(doctored.selection_similar.keys(opaque(p)), tolerance),
+        .Lab(of) => of.range.admits(opaque(p), tolerance, of.grid),
+    }
+}
+
+/// What a stroke's dabs add to its work (module doc, **Work**), and the pixels of the largest one's box.
+@derive(Copy)
+struct Cost {
+    work: u64
+    largest: u64
+}
+
+/// `start` and every dab's charge: its tip's (`BrushRequest.dab_work`) and its clipped box. `None` past
+/// `most`.
+fn cost(
+    brush: doctored.brush_coverage.BrushRequest,
+    w: u32,
+    h: u32,
+    dabs: [f64],
+    start: u64,
+    most: u64,
+) -> Option<Cost> {
+    let work = start
+    let largest: u64 = 0
+    for di in 0..dabs.len() / 4 {
+        let d = dabs[4 * di..4 * di + 4]
+        if d[2] == 0.0 { continue }
+        if d[3] == 0.0 { continue }
+        let b = doctored.brush_coverage.bounds(d, w, h)
+        let pixels = (b[2] - b[0]) * (b[3] - b[1])
+        largest = std.num.max(largest, pixels)
+        work = std.u64.saturating_add(work, brush.dab_work(w, h, d) + pixels)
+        if work > most { return .None }
+    }
+    .Some(Cost { work, largest })
+}
+
+/// What a stroke erases by beside its brush.
+@derive(Copy)
+struct Terms {
+    tolerance: u16
+    limits: Limits
+    sampling: Sampling
+    rule: LikeRule
+    /// The swatch and protect colours as compare codes (alpha ignored).
+    swatch: Option<[u16; 4]>
+    protect: Option<[u16; 4]>
+}
+
+/// The stroke's unquantized coverage over its footprint `area` `[x0, y0, x1, y1)`, into `field`, zeros before,
+/// row-major: the module doc's rule over `samples`, the layer's straight codes
+/// placed over the same footprint. `tip` holds the largest dab's box.
+fn field(
+    terms: Terms,
+    brush: doctored.brush_coverage.BrushRequest,
+    width: u32,
+    height: u32,
+    dabs: [f64],
+    area: [u64; 4],
+    samples: [[u16; 4]],
+    mut field: [f64],
+    mut tip: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let fx0 = area[0]
+    let fy0 = area[1]
+    let fw = area[2] - fx0
+    let tolerance = terms.tolerance
+    let protect: Option<Matcher> = if terms.protect is .Some(p) {
+        .Some(Matcher.new(terms.rule, p))
+    } else {
+        .None
+    }
+    let rotation = brush.rotation()
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let once: Option<[u16; 4]> = .None
+    let count = std.num.max(dabs.len() / 4, 1)
+    for di in 0..dabs.len() / 4 {
+        job.check()?
+        let d = dabs[4 * di..4 * di + 4]
+        if d[2] == 0.0 { continue }
+        if d[3] == 0.0 { continue }
+        let b = doctored.brush_coverage.bounds(d, width, height)
+        let x0 = b[0]
+        let y0 = b[1]
+        let x1 = b[2]
+        let y1 = b[3]
+        if x0 >= x1 || y0 >= y1 { continue }
+        let hot = hot_spot(d, w, h, b)
+        let hot_sample: Option<[u16; 4]> = .None
+        if hot is .Some(at) {
+            let p = samples[(at[1] - fy0) * fw + (at[0] - fx0)]
+            if p[3] != 0 { hot_sample = .Some(p) }
+        }
+        let chosen = match terms.sampling {
+            .Continuous => hot_sample,
+            .Once => {
+                if once.is_none() { once = hot_sample }
+                once
+            }
+            .Swatch => terms.swatch,
+        }
+        let .Some(reference) = chosen else { continue }
+        let like = Matcher.new(terms.rule, reference)
+        // The dab's tip over its clipped box, before its opacity.
+        let bw = x1 - x0
+        let bh = y1 - y0
+        for y in y0..y1 {
+            job.check()?
+            for x in x0..x1 {
+                tip[(y - y0) * bw + (x - x0)] = brush.dab_coverage(d, rotation, x, y)
+            }
+        }
+        let laid: view [f64] = tip[0..bw * bh]
+        let corner = (y0 - fy0) * fw + (x0 - fx0)
+        let inside = Inside { like, protect, tolerance, bw, fw, corner }
+        let reached: Vec<u8> = []
+        if terms.limits == .Contiguous {
+            let .Some(at) = hot else { continue }
+            let seed = (at[1] - y0) * bw + (at[0] - x0)
+            if !inside.holds(laid, samples, seed) { continue }
+            reached = Vec.filled(bw * bh, 0)
+            doctored.selection_region.flood(bw, bh, seed, true, mut reached, doctored.job.NONE, {
+                at, mut held => for i in 0..at.len() { held[i] = inside.holds(laid, samples, at[i]) }
+            })?
+        }
+        for k in 0..bw * bh {
+            job.every(k)?
+            let admitted = if terms.limits == .Contiguous {
+                reached[k] != 0
+            } else {
+                inside.holds(laid, samples, k)
+            }
+            if admitted {
+                let c = laid[k] * d[3]
+                let at = inside.sample(k)
+                let old = field[at]
+                field[at] = old + c * (1.0 - old)
+            }
+        }
+        job.report((di + 1).to_f64() / count.to_f64() * 0.9, 3)?
+    }
+}
+
+/// The pixel holding dab `d`'s centre, where it is on the canvas and in the dab's box `b`.
+fn hot_spot(d: [f64], w: u64, h: u64, b: [u64; 4]) -> Option<[u64; 2]> {
+    let hx = d[0].floor()
+    let hy = d[1].floor()
+    if !(hx >= 0.0 && hy >= 0.0) { return .None }
+    let x = hx.to_u64()
+    let y = hy.to_u64()
+    if x >= w || y >= h { return .None }
+    if x < b[0] || x >= b[2] || y < b[1] || y >= b[3] { return .None }
+    .Some([x, y])
+}
+
+/// A dab's admission over its box, `bw` wide, whose first pixel is sample `corner` of a footprint `fw` wide.
+struct Inside {
+    like: Matcher
+    protect: Option<Matcher>
+    tolerance: u16
+    bw: u64
+    fw: u64
+    corner: u64
+}
+
+/// The sample under the box's pixel `k`.
+fn Inside.sample(i: Inside, k: u64) -> u64 { i.corner + k / i.bw * i.fw + k % i.bw }
+
+/// Whether the tip covers the box's pixel `k` and its colour is admitted.
+fn Inside.holds(i: Inside, tip: [f64], samples: [[u16; 4]], k: u64) -> bool {
+    if !(tip[k] > 0.0) { return false }
+    i.admits(samples[i.sample(k)])
+}
+
+fn Inside.admits(i: Inside, p: [u16; 4]) -> bool {
+    if p[3] == 0 { return false }
+    if !i.like.admits(p, i.tolerance) { return false }
+    if i.protect is .Some(m) { !m.admits(p, i.tolerance) } else { true }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/background_eraser.rs`. `brush` is a slice of one. A trap answers 0.
+
+/// 1, or 3 past `most`.
+@export("drb_eraser_cost")
+pub fn export_cost(
+    brush: [doctored.brush_coverage.BrushRequest],
+    size: [u32],
+    dabs: [f64],
+    start: u64,
+    most: u64,
+    mut work: u64,
+    mut largest: u64,
+) -> i32 {
+    let .Some(c) = cost(brush[0], size[0], size[1], dabs, start, most) else { return 3 }
+    work = c.work
+    largest = c.largest
+    1
+}
+
+fn rule_of(rule: i32) -> LikeRule {
+    if rule == 0 { .Rgb } else { .Lab(doctored.lab_select.grid_of(rule - 1)) }
+}
+
+/// The one code of a slice that may be empty.
+fn first(codes: [[u16; 4]]) -> Option<[u16; 4]> {
+    if codes.is_empty() { .None } else { .Some(codes[0]) }
+}
+
+/// `modes` is the places of the limits, the sampling and the rule: 0 RGB, 1 an 8-bit Lab document, 2 a
+/// 16-bit one. `swatch` and `protect` are empty for none, else one. Answers 1, or 2 when cancelled.
+@export("drb_eraser_field")
+pub fn export_field(
+    tolerance: u16,
+    modes: [i32],
+    swatch: [[u16; 4]],
+    protect: [[u16; 4]],
+    brush: [doctored.brush_coverage.BrushRequest],
+    size: [u32],
+    dabs: [f64],
+    area: [u64],
+    samples: [[u16; 4]],
+    mut out: [f64],
+    mut tip: [f64],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    assert modes[0] >= 0 && modes[0] < 2 && modes[1] >= 0 && modes[1] < 3
+    let terms = Terms {
+        tolerance,
+        limits: if modes[0] == 0 { .Contiguous } else { .Discontiguous },
+        sampling: if modes[1] == 0 { .Continuous } else if modes[1] == 1 { .Once } else { .Swatch },
+        rule: rule_of(modes[2]),
+        swatch: first(swatch),
+        protect: first(protect),
+    }
+    let over: [u64; 4] = [area[0], area[1], area[2], area[3]]
+    let host = doctored.job.JobContext { host: job }
+    try {
+        field(terms, brush[0], size[0], size[1], dabs, over, samples, mut out, mut tip, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Whether each of `p` is like `reference`, for the port's test.
+@export("drb_eraser_like")
+pub fn export_like(
+    rule: i32,
+    reference: [u16],
+    tolerance: u16,
+    p: [[u16; 4]],
+    mut out: [bool],
+) -> i32 {
+    let codes: [u16; 4] = [reference[0], reference[1], reference[2], reference[3]]
+    let matcher = Matcher.new(rule_of(rule), codes)
+    for i in 0..p.len() { out[i] = matcher.admits(p[i], tolerance) }
+    1
+}

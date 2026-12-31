@@ -1,0 +1,535 @@
+// Sky Replacement's pixel math, ported from `core/src/sky_harmonize.rs`, whose module doc has the seven steps. The
+// parameters' JSON, the plan, the order of the stages, the refine of the mask and the sky's Develop Filter pass are
+// there; every plane is the caller's.
+namespace doctored.sky_harmonize
+
+/// How much of the sky's chroma change a full Color Adjustment carries into
+/// the foreground. Half, because the foreground is lit by the sky but also by
+/// the sun and by bounce light the sky does not change: a full transfer
+/// paints a sunset's orange onto a white wall as strongly as onto the clouds,
+/// which reads as a colour filter rather than as light. At 0.5 a 100 setting
+/// moves a neutral foreground half way to the sky's cast and leaves its own
+/// colours legible.
+pub const COLOR_TRANSFER: f32 = 0.5
+
+/// The parameters the pixels are made with (the header's `params_json`), each in its own
+/// units.
+@repr(C) @derive(Copy)
+pub struct Sliders {
+    shift_edge: f32
+    fade_edge: f32
+    pub lighting: f32
+    pub color_adjustment: f32
+    pub edge_lighting: f32
+    /// The Lighting Mode: 0 Multiply, 1 Screen.
+    screen: u32
+}
+
+/// `(shift, fade, edge light)` radii in pixels of the `dimensions` grid
+/// (module doc, steps 1 and 2): `R = clamp(Lc/64, 2, 64)·L/Lc` and `R_e =
+/// clamp(Lc/32, 2, 64)·L/Lc` with `Lc` the coverage's long side and `L` the
+/// grid's. The doc ops pass the canvas and the coverage's own size, so a
+/// reduced document gets the commit's widths. Each radius is held within
+/// refine's ±64 so a grid LARGER than its coverage (never the case in the
+/// app) cannot ask for a refused width.
+fn edge_radii(dimensions: [u32; 2], coverage: [u32; 2], p: Sliders) -> [f32; 3] {
+    let lc = std.num.max(std.num.max(coverage[0], coverage[1]), 1).to_f32()
+    let l = std.num.max(dimensions[0], dimensions[1]).to_f32()
+    let scale = l / lc
+    let r = std.f32.clamp(lc / 64.0, 2.0, 64.0) * scale
+    let re = std.f32.clamp(lc / 32.0, 2.0, 64.0) * scale
+    [
+        std.f32.clamp(p.shift_edge / 100.0 * r, -64.0, 64.0),
+        doctored.float.min32(p.fade_edge / 100.0 * r, 64.0),
+        doctored.float.min32(re, 64.0),
+    ]
+}
+
+/// The coverage `coverage` (`gw` × `gh`) read at each pixel centre of a
+/// `w` × `h` picture with `sampling_radial.corners_exact`'s bilinear
+/// tent, as u16 codes in `out`.
+fn coverage_at(
+    coverage: [u16],
+    gw: u64,
+    gh: u64,
+    w: u64,
+    h: u64,
+    mut out: [u16],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let sx = gw.to_f64() / w.to_f64()
+    let sy = gh.to_f64() / h.to_f64()
+    for y in 0..h {
+        for x in 0..w {
+            job.every(y * w + x)?
+            let v = coverage_sample(
+                coverage,
+                gw,
+                gh,
+                (x.to_f64() + 0.5) * sx,
+                (y.to_f64() + 0.5) * sy,
+            )
+            out[y * w + x] = std.f64.clamp((v * 65535.0).round(), 0.0, 65535.0).to_u16()
+        }
+    }
+}
+
+fn coverage_sample(coverage: [u16], gw: u64, gh: u64, qx: f64, qy: f64) -> f64 {
+    let four = doctored.sampling_radial.corners_exact(gw, gh, qx, qy)
+    let p = [[0.0f32; 4]; 4]
+    for k in 0..4 {
+        let c = coverage[four.at[k]].to_f32() / 65535.0
+        p[k] = [c, c, c, 1.0]
+    }
+    doctored.sampling_radial.mixed_exact(p, four.weight)[0]
+}
+
+/// The sky as straight f32 RGB in 0…1 with alpha 1 (module doc, step 3 with both sliders at 0).
+fn plain_sky(rgba8: [u8], mut out: [[f32; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    for i in 0..out.len() {
+        job.every(i)?
+        let at = i * 4
+        out[i] = [
+            rgba8[at].to_f32() / 255.0,
+            rgba8[at + 1].to_f32() / 255.0,
+            rgba8[at + 2].to_f32() / 255.0,
+            1.0,
+        ]
+    }
+}
+
+/// Canvas pixels per sky pixel: the cover scale times `scale` percent.
+fn cover_scale(w: f64, h: f64, sw: f64, sh: f64, scale: f64) -> f64 {
+    doctored.float.max64(w / sw, h / sh) * scale / 100.0
+}
+
+/// The offset a `sky` sized sky is placed at over a `canvas` at
+/// `scale` percent (module doc, step 4): `x` within `±r`, `r = min(1,
+/// |sw·s − W|/(2W))` with `s = max(W/sw, H/sh)·scale/100`, and `y` within
+/// `−1…0`. `r` is the travel that keeps the sky's sides outside the canvas's
+/// when the sky is wider, and inside them when Scale leaves it narrower, so a
+/// sideways move never uncovers a column the edge clamp would fill. A
+/// negative `y` uncovers rows only below the sky's bottom, under the horizon,
+/// where the clamped read stays. The one copy: the doc ops place at it, and
+/// the app clamps the sheet's drag and MCP's offset through
+/// `dr_sky_clamp_offset`. Callers pass non-zero sizes and a positive scale.
+fn clamp_offset(canvas: [u32; 2], sky: [u32; 2], scale: f64, offset: [f64; 2]) -> [f64; 2] {
+    let w = canvas[0].to_f64()
+    let sw = sky[0].to_f64()
+    let s = cover_scale(w, canvas[1].to_f64(), sw, sky[1].to_f64(), scale)
+    let r = doctored.float.min64((sw * s - w).abs() / (2.0 * w), 1.0)
+    [std.f64.clamp(offset[0], -r, r), std.f64.clamp(offset[1], -1.0, 0.0)]
+}
+
+/// Where the adjusted sky lies over the canvas (module doc, step 4).
+@repr(C) @derive(Copy)
+pub struct SkyPlacement {
+    sky_dims: [u32; 2]
+    /// Canvas pixels per sky pixel.
+    s: f64
+    /// The canvas point the sky's top centre lands on.
+    origin: [f64; 2]
+    /// 0 or 1.
+    flip: u32
+}
+
+fn SkyPlacement.new(
+    sky_dims: [u32; 2],
+    canvas: [u32; 2],
+    scale: f64,
+    offset: [f64; 2],
+    flip: bool,
+) -> SkyPlacement {
+    let w = canvas[0].to_f64()
+    let h = canvas[1].to_f64()
+    let s = cover_scale(w, h, sky_dims[0].to_f64(), sky_dims[1].to_f64(), scale)
+    let held = clamp_offset(canvas, sky_dims, scale, offset)
+    SkyPlacement {
+        sky_dims,
+        s,
+        origin: [w / 2.0 + held[0] * w, held[1] * h],
+        flip: if flip { 1 } else { 0 },
+    }
+}
+
+/// The sky's RGB at canvas pixel `(x, y)`: the bilinear read at the sky
+/// position of the pixel centre, edges clamped. `corners_exact` takes
+/// continuous positions with pixel centres at half-integers, which is the
+/// space `u` and `v` are in.
+pub fn SkyPlacement.sample(p: SkyPlacement, sky: [[f32; 4]], x: u64, y: u64) -> [f32; 3] {
+    let k = p.exact(sky, x, y)
+    [k[0].to_f32(), k[1].to_f32(), k[2].to_f32()]
+}
+
+fn SkyPlacement.exact(p: SkyPlacement, sky: [[f32; 4]], x: u64, y: u64) -> [f64; 4] {
+    let sw = p.sky_dims[0].to_f64()
+    let u = (x.to_f64() + 0.5 - p.origin[0]) / p.s + sw / 2.0
+    let v = (y.to_f64() + 0.5 - p.origin[1]) / p.s
+    if p.flip != 0 { u = sw - u }
+    let w = p.sky_dims[0].to_u64()
+    let four = doctored.sampling_radial.corners_exact(w, p.sky_dims[1].to_u64(), u, v)
+    let read = [[0.0f32; 4]; 4]
+    for k in 0..4 { read[k] = sky[four.at[k]] }
+    doctored.sampling_radial.mixed_exact(read, four.weight)
+}
+
+/// The scene statistics the foreground is harmonized with (module doc, step
+/// 5): the placed sky's weighted mean `K̄` and the raw chroma change `d`.
+@repr(C) @derive(Copy)
+pub struct Harmony {
+    pub sky_mean: [f32; 3]
+    pub cast_shift: [f32; 3]
+}
+
+fn luma(c: [f64; 3]) -> f64 {
+    doctored.blend.LUMA_R.to_f64() * c[0]
+        + doctored.blend.LUMA_G.to_f64() * c[1]
+        + doctored.blend.LUMA_B.to_f64() * c[2]
+}
+
+/// The weights `m·a` and what they weigh, summed over the picture.
+@derive(Copy)
+struct Weighed {
+    total: f64
+    sky: [f64; 3]
+    old: [f64; 3]
+}
+
+/// Pixels read together: the job's poll interval.
+const BATCH: u64 = 4096
+
+/// The sums `harmony` divides, over a picture `w` wide read through `read`.
+fn weighed(
+    coverage: [u16],
+    placement: SkyPlacement,
+    sky: [[f32; 4]],
+    w: u64,
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) -> Weighed needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let sums = Weighed { total: 0.0, sky: [0.0, 0.0, 0.0], old: [0.0, 0.0, 0.0] }
+    let batch: Vec<[f32; 4]> = Vec.filled(std.num.min(BATCH, coverage.len()), [0.0, 0.0, 0.0, 0.0])
+    let start: u64 = 0
+    while start < coverage.len() {
+        job.every(start)?
+        let count = std.num.min(BATCH, coverage.len() - start)
+        read(start, mut batch.items.slice_mut(0, count))?
+        for n in 0..count {
+            let i = start + n
+            if coverage[i] == 0 { continue }
+            let f = batch[n]
+            let weight = coverage[i].to_f64() / 65535.0 * f[3].to_f64()
+            if weight <= 0.0 { continue }
+            let k = placement.sample(sky, i % w, i / w)
+            sums.total += weight
+            for ch in 0..3 {
+                sums.sky[ch] += weight * k[ch].to_f64()
+                sums.old[ch] += weight * f[ch].to_f64()
+            }
+        }
+        start += count
+    }
+    sums
+}
+
+/// `K̄` and `d` of the sums over the picture with weights `m·a`; `None` when
+/// every weight is 0.
+fn harmony(sums: Weighed) -> Option<Harmony> {
+    if sums.total <= 0.0 { return .None }
+    let sky: [f64; 3] = [0.0, 0.0, 0.0]
+    let old: [f64; 3] = [0.0, 0.0, 0.0]
+    for ch in 0..3 {
+        sky[ch] = sums.sky[ch] / sums.total
+        old[ch] = sums.old[ch] / sums.total
+    }
+    let ys = luma(sky)
+    let yo = luma(old)
+    let out = Harmony { sky_mean: [0.0, 0.0, 0.0], cast_shift: [0.0, 0.0, 0.0] }
+    for ch in 0..3 {
+        out.sky_mean[ch] = sky[ch].to_f32()
+        out.cast_shift[ch] = ((sky[ch] - ys) - (old[ch] - yo)).to_f32()
+    }
+    .Some(out)
+}
+
+/// One output pixel (module doc, steps 6 and 7): foreground `fg` (straight,
+/// alpha `fg[3]`), placed sky `sky`, refined mask `m` and edge band `band`,
+/// both in 0…1.
+fn pixel(fg: [f32; 4], sky: [f32; 3], m: f32, band: f32, h: Harmony, p: Sliders) -> [f32; 4] {
+    let a = fg[3]
+    let o = m + (1.0 - m) * a
+    if o <= 0.0 { return [0.0, 0.0, 0.0, 0.0] }
+    let color = doctored.opacity_byte.quantized(p.color_adjustment / 100.0) * COLOR_TRANSFER
+    let lighting = doctored.opacity_byte.quantized(p.lighting / 100.0)
+    let edge = p.edge_lighting / 100.0 * band
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for c in 0..3 {
+        let f1 = std.f32.clamp(fg[c] + color * h.cast_shift[c], 0.0, 1.0)
+        let lit = if p.screen != 0 {
+            doctored.blend.b_screen(f1, h.sky_mean[c])
+        } else {
+            doctored.blend.b_multiply(f1, h.sky_mean[c])
+        }
+        let f2 = f1 + lighting * (lit - f1)
+        let f3 = f2 + edge * (sky[c] - f2)
+        out[c] = std.f32.clamp((m * sky[c] + (1.0 - m) * a * f3) / o, 0.0, 1.0)
+    }
+    out[3] = std.f32.clamp(o, 0.0, 1.0)
+    out
+}
+
+/// What steps 1–5 of the module doc made: the refined mask
+/// `m`, the edge-light plane `edge` (empty without Edge
+/// Lighting), the adjusted sky and where it is placed, and the edge decontamination's grids, `grids` empty
+/// without it.
+pub struct Prepared {
+    m: view [u16]
+    edge: view [u16]
+    sky: view [[f32; 4]]
+    pub placement: SkyPlacement
+    grids: view [doctored.sky_decontaminate.Grids]
+    sky_cells: view [[f64; 4]]
+    fore_cells: view [[f64; 4]]
+}
+
+/// `(m, band)` at pixel `i`, both in 0…1: the refined mask and the edge
+/// band `max(0, e − m)` (0 without Edge Lighting).
+pub fn Prepared.mask_at(s: Prepared, i: u64) -> (f32, f32) {
+    let band: f32 = if s.edge.len == 0 {
+        0.0
+    } else {
+        doctored.float.max32(s.edge[i].to_f32() - s.m[i].to_f32(), 0.0) / 65535.0
+    }
+    (s.m[i].to_f32() / 65535.0, band)
+}
+
+/// The placed sky at `(x, y)`.
+pub fn Prepared.placed(s: Prepared, x: u64, y: u64) -> [f32; 3] {
+    s.placement.sample(s.sky, x, y)
+}
+
+/// The foreground step 6 composites at pixel `i`, `(x, y)`: source `fg` with model
+/// coverage `m0`, decontaminated inside the band, `fg` as is otherwise
+/// or with `decontaminate` off.
+pub fn Prepared.foreground(s: Prepared, x: u64, y: u64, i: u64, fg: [f32; 4], m0: u16) -> [f32; 4] {
+    if s.grids.len == 0 { return fg }
+    s.grids[0]
+        .foreground(s.sky_cells, s.fore_cells, x.to_u32(), y.to_u32(), fg, m0, s.m[i])
+}
+
+/// Whether pixel `i` is in the decontaminated band (false with
+/// `decontaminate` off): the "Foreground Edge" layer's mask.
+pub fn Prepared.in_edge(s: Prepared, i: u64, fg: [f32; 4], m0: u16) -> bool {
+    s.grids.len > 0 && doctored.sky_decontaminate.in_band(m0, s.m[i], fg[3])
+}
+
+/// Row `y` of the whole replacement over a picture `rows` high: `row` holds the picture's
+/// samples and takes the output's (`pixel`).
+fn replace_row(
+    s: Prepared,
+    h: Harmony,
+    p: Sliders,
+    m0: [u16],
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let w = row.len()
+    for x in 0..w {
+        let i = y * w + x
+        job.every(i)?
+        let m = s.mask_at(i)
+        let k = s.placed(x, y)
+        let fg = s.foreground(x, y, i, row[x], m0[i])
+        row[x] = pixel(fg, k, m.0, m.1, h, p)
+    }
+    job.report((y + 1).to_f64() / rows.to_f64(), 6)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sky_harmonize.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. A record is a slice of
+// one, a size is a width and a height, and `context` reads the picture's samples.
+
+fn pair(v: [u32]) -> [u32; 2] { [v[0], v[1]] }
+
+@export("drb_sky_edge_radii")
+pub fn export_edge_radii(
+    dimensions: [u32],
+    coverage: [u32],
+    p: [Sliders],
+    mut out: [f32],
+) -> i32 {
+    doctored.adjust_math.put(edge_radii(pair(dimensions), pair(coverage), p[0]), mut out)
+    1
+}
+
+@export("drb_sky_coverage_at")
+pub fn export_coverage_at(
+    coverage: [u16],
+    grid: [u32],
+    dimensions: [u32],
+    mut out: [u16],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let gw = grid[0].to_u64()
+    let gh = grid[1].to_u64()
+    let w = dimensions[0].to_u64()
+    let h = dimensions[1].to_u64()
+    let host = doctored.job.JobContext { host: job }
+    try {
+        coverage_at(coverage, gw, gh, w, h, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_sky_plain")
+pub fn export_plain(rgba8: [u8], mut out: [[f32; 4]], job: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        plain_sky(rgba8, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_sky_clamp_offset")
+pub fn export_clamp_offset(
+    canvas: [u32],
+    sky: [u32],
+    scale: f64,
+    offset: [f64],
+    mut out: [f64],
+) -> i32 {
+    let made = clamp_offset(pair(canvas), pair(sky), scale, [offset[0], offset[1]])
+    out[0] = made[0]
+    out[1] = made[1]
+    1
+}
+
+@export("drb_sky_placement")
+pub fn export_placement(
+    sky: [u32],
+    canvas: [u32],
+    scale: f64,
+    offset: [f64],
+    flip: bool,
+    mut out: SkyPlacement,
+) -> i32 {
+    out = SkyPlacement.new(pair(sky), pair(canvas), scale, [offset[0], offset[1]], flip)
+    1
+}
+
+/// 3 when no pixel has any weight.
+@export("drb_sky_harmony")
+pub fn export_harmony(
+    coverage: [u16],
+    placement: [SkyPlacement],
+    sky: [[f32; 4]],
+    width: u64,
+    mut out: Harmony,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        let sums = weighed(coverage, placement[0], sky, width, host, { start, mut run =>
+            doctored.source.pixels(context, start, mut run)?
+        })?
+        let .Some(h) = harmony(sums) else { return 3 }
+        out = h
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `rows` is the picture's height; `edge`, `grids` and its cells may be empty.
+@export("drb_sky_replace_row")
+pub fn export_replace_row(
+    m: [u16],
+    edge: [u16],
+    sky: [[f32; 4]],
+    placement: [SkyPlacement],
+    grids: [doctored.sky_decontaminate.Grids],
+    sky_cells: [[f64; 4]],
+    fore_cells: [[f64; 4]],
+    harmony: [Harmony],
+    p: [Sliders],
+    m0: [u16],
+    y: u64,
+    rows: u64,
+    mut row: [[f32; 4]],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let s = Prepared { m, edge, sky, placement: placement[0], grids, sky_cells, fore_cells }
+    let host = doctored.job.JobContext { host: job }
+    try {
+        replace_row(s, harmony[0], p[0], m0, y, rows, mut row, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The sums the statistics round, for the port's test: the weights', the sky's and the old sky's.
+@export("drb_sky_weighed")
+pub fn export_weighed(
+    coverage: [u16],
+    placement: [SkyPlacement],
+    sky: [[f32; 4]],
+    width: u64,
+    mut out: [f64],
+    context: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    try {
+        let sums = weighed(coverage, placement[0], sky, width, doctored.job.NONE, { start, mut run =>
+            doctored.source.pixels(context, start, mut run)?
+        })?
+        out[0] = sums.total
+        for ch in 0..3 {
+            out[1 + ch] = sums.sky[ch]
+            out[4 + ch] = sums.old[ch]
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The placed sky's premultiplied read before it is f32, for the port's test.
+@export("drb_sky_sample")
+pub fn export_sample(
+    placement: [SkyPlacement],
+    sky: [[f32; 4]],
+    x: u64,
+    y: u64,
+    mut out: [f64],
+) -> i32 {
+    let k = placement[0].exact(sky, x, y)
+    for c in 0..4 { out[c] = k[c] }
+    1
+}
+
+/// A coverage's read before it is a code, for the port's test.
+@export("drb_sky_coverage_sample")
+pub fn export_coverage_sample(
+    coverage: [u16],
+    grid: [u32],
+    qx: f64,
+    qy: f64,
+    mut out: f64,
+) -> i32 {
+    out = coverage_sample(coverage, grid[0].to_u64(), grid[1].to_u64(), qx, qy)
+    1
+}
+
+/// One output pixel, for the port's test. `masks` is m and the band.
+@export("drb_sky_pixel")
+pub fn export_pixel(
+    fg: [f32],
+    sky: [f32],
+    masks: [f32],
+    harmony: [Harmony],
+    p: [Sliders],
+    mut out: [f32],
+) -> i32 {
+    let k = doctored.adjust_math.triple(sky)
+    let made = pixel([fg[0], fg[1], fg[2], fg[3]], k, masks[0], masks[1], harmony[0], p[0])
+    for c in 0..4 { out[c] = made[c] }
+    1
+}

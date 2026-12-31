@@ -53,6 +53,8 @@
 //! * `invert` (every mode, default false): `1 − coverage`, applied before the
 //!   source alpha scales it, so a transparent pixel stays outside.
 
+use crate::blood;
+use crate::blood_host::Hosted;
 use crate::color_range_band::ramp;
 use crate::selection_quick::QuickParameters;
 use crate::{doc::DrDocument, job_control::JobContext, DrImage};
@@ -560,7 +562,7 @@ pub(crate) fn quick_samples<T: SelectionSample>(
 /// (the brush radius in canvas pixels, 0..256, default 0 = the seed pixel
 /// alone) and `smooth` (an integer 0..4, default 0: the pre-smoothing reach).
 /// Refuses a brush whose summed disc boxes pass
-/// `selection_quick::MAX_DISC_VISITS`, before any pixel work.
+/// `selection_quick.MAX_DISC_VISITS`, before any pixel work.
 pub(crate) fn quick_parameters(
     dimensions: (u32, u32),
     json: &str,
@@ -612,12 +614,17 @@ pub(crate) fn quick_parameters(
 
 /// Storage adapters preserve the legacy byte rounding and lift the SAME Lab
 /// distance/ramp/growth algorithm to authoritative native source codes.
+/// The document's pixels as Blood asks for them, for a kernel of this depth.
+pub(crate) type Pixels<'a, T> = Hosted<'a, crate::blood_host::Codes<'a, [T; 4]>>;
+
+/// One sample type of a selection: how it is a number, and each kernel's Blood export at its depth,
+/// which answers that export's status.
 pub(crate) trait SelectionSample: Copy {
     const MAX: u64;
     fn zero() -> Self;
     fn code(self) -> f32;
     fn quantize(value: f32) -> Self;
-    /// `selection_quick`'s stage 4 in Blood at this depth; the answer is the export's.
+    /// `selection_quick`'s stage 4.
     fn fill_holes(
         out: &mut [Self],
         size: (usize, usize),
@@ -625,46 +632,138 @@ pub(crate) trait SelectionSample: Copy {
         cap: usize,
         job: JobContext<'_>,
     ) -> i32;
-}
-impl SelectionSample for u8 {
-    const MAX: u64 = 255;
-    fn zero() -> Self {
-        0
-    }
-    fn code(self) -> f32 {
-        f32::from(self)
-    }
-    fn quantize(value: f32) -> Self {
-        value.round() as u8
-    }
-    fn fill_holes(
+    /// `selection_quick`'s stages 2 and 3: `bounds` is the squared tolerance, the squared edge and
+    /// the radius.
+    #[allow(clippy::too_many_arguments)]
+    fn quick_grow(
+        colors: &[[f32; 3]],
+        size: (u32, u32),
+        seeds: &[usize],
+        bounds: [f32; 3],
         out: &mut [Self],
-        (w, h): (usize, usize),
-        alpha: &[Self],
-        cap: usize,
+        queue: &mut [[u32; 2]],
+        count: &mut usize,
+        alphas: u64,
         job: JobContext<'_>,
-    ) -> i32 {
-        crate::blood::fill_holes_u8(out, w, h, alpha, cap, crate::blood::host(&job))
-    }
-}
-impl SelectionSample for u16 {
-    const MAX: u64 = 65535;
-    fn zero() -> Self {
-        0
-    }
-    fn code(self) -> f32 {
-        f32::from(self)
-    }
-    fn quantize(value: f32) -> Self {
-        value.round() as u16
-    }
-    fn fill_holes(
+    ) -> i32;
+    /// `selection_region`'s wand.
+    #[allow(clippy::too_many_arguments)]
+    fn wand(
+        size: (u32, u32),
+        seed: (u32, u32),
+        tolerance: Self,
+        contiguous: bool,
+        sample_size: u32,
         out: &mut [Self],
-        (w, h): (usize, usize),
-        alpha: &[Self],
-        cap: usize,
+        pixels: &Pixels<Self>,
         job: JobContext<'_>,
-    ) -> i32 {
-        crate::blood::fill_holes_u16(out, w, h, alpha, cap, crate::blood::host(&job))
-    }
+    ) -> i32;
+    /// `selection_similar`'s Grow and Similar.
+    #[allow(clippy::too_many_arguments)]
+    fn similar(
+        size: (u32, u32),
+        coverage: &[Self],
+        tolerance: Self,
+        contiguous: bool,
+        counts: &mut [u64],
+        out: &mut [Self],
+        pixels: &Pixels<Self>,
+        job: JobContext<'_>,
+    ) -> i32;
 }
+
+/// [`SelectionSample`] of an unsigned integer, by its exports.
+macro_rules! selection_sample {
+    ($sample:ty, $fill:ident, $grow:ident, $wand:ident, $similar:ident) => {
+        impl SelectionSample for $sample {
+            const MAX: u64 = <$sample>::MAX as u64;
+            fn zero() -> Self {
+                0
+            }
+            fn code(self) -> f32 {
+                f32::from(self)
+            }
+            fn quantize(value: f32) -> Self {
+                value.round() as $sample
+            }
+            fn fill_holes(
+                out: &mut [Self],
+                (w, h): (usize, usize),
+                alpha: &[Self],
+                cap: usize,
+                job: JobContext<'_>,
+            ) -> i32 {
+                blood::$fill(out, w, h, alpha, cap, blood::host(&job))
+            }
+            fn quick_grow(
+                colors: &[[f32; 3]],
+                (w, h): (u32, u32),
+                seeds: &[usize],
+                bounds: [f32; 3],
+                out: &mut [Self],
+                queue: &mut [[u32; 2]],
+                count: &mut usize,
+                alphas: u64,
+                job: JobContext<'_>,
+            ) -> i32 {
+                let host = blood::host(&job);
+                blood::$grow(
+                    colors,
+                    &[w, h],
+                    seeds,
+                    &bounds,
+                    out,
+                    queue,
+                    count,
+                    alphas,
+                    host,
+                )
+            }
+            fn wand(
+                (w, h): (u32, u32),
+                (x, y): (u32, u32),
+                tolerance: Self,
+                contiguous: bool,
+                sample_size: u32,
+                out: &mut [Self],
+                pixels: &Pixels<Self>,
+                job: JobContext<'_>,
+            ) -> i32 {
+                blood::$wand(
+                    &[w, h],
+                    &[x, y],
+                    tolerance,
+                    contiguous,
+                    sample_size,
+                    out,
+                    pixels.context(),
+                    blood::host(&job),
+                )
+            }
+            fn similar(
+                (w, h): (u32, u32),
+                coverage: &[Self],
+                tolerance: Self,
+                contiguous: bool,
+                counts: &mut [u64],
+                out: &mut [Self],
+                pixels: &Pixels<Self>,
+                job: JobContext<'_>,
+            ) -> i32 {
+                blood::$similar(
+                    &[w, h],
+                    coverage,
+                    tolerance,
+                    contiguous,
+                    counts,
+                    out,
+                    pixels.context(),
+                    blood::host(&job),
+                )
+            }
+        }
+    };
+}
+
+selection_sample!(u8, fill_holes_u8, quick_grow_u8, wand_u8, similar_u8);
+selection_sample!(u16, fill_holes_u16, quick_grow_u16, wand_u16, similar_u16);

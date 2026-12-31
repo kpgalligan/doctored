@@ -11,7 +11,7 @@
 //! "Foreground Lighting" Curves adjustment (Multiply or Screen, opacity
 //! `lighting/100`) — each with a white canvas mask, as an adjustment layer is
 //! made — and the canvas-sized "Sky" raster at (0, 0), Normal, opacity 1,
-//! masked by `sky_group::sky_mask`. The children are unclipped. With
+//! masked by `sky_group.sky_mask`. The children are unclipped. With
 //! `params.decontaminate` on, a fourth child comes first, bottom of
 //! the group: the canvas-sized "Foreground Edge" raster at (0, 0), Normal,
 //! opacity 1, from `sky_group::edge_planes`, with a binary mask of the edge

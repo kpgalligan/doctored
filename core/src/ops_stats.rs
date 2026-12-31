@@ -23,7 +23,7 @@
 use image::{Rgba, RgbaImage};
 
 use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
-use crate::selection_tools::SelectionSample;
+use crate::blood;
 
 /// Whether pixel `i` (row-major) takes part in a statistic — the module
 /// doc's one counting rule. `mask` is a coverage buffer of exactly
@@ -72,8 +72,9 @@ pub(crate) fn histogram(img: &RgbaImage, mask: Option<&[u8]>, stride: u32) -> ([
 /// The straight RGBA at (x, y): the plain mean of the (2*reach + 1) square
 /// about it with out-of-bounds pixels DROPPED, `reach` 0/1/2 = point / 3x3 /
 /// 5x5. Integer division, truncating — byte for byte what the eyedropper
-/// this replaces has always done. The caller of [`block_mean`], which owns
-/// the arithmetic; this keeps the eyedropper's 1/3/5 limit.
+/// this replaces has always done. The box mean is Blood's
+/// (`blood/ops_stats.blood`), which the Magic Wand's Sample Size shares; this
+/// keeps the eyedropper's 1/3/5 limit.
 ///
 /// The CENTRE need not be inside the image: the eyedropper hands over an
 /// unclamped point and takes whatever falls inside, so a 5x5 sample at
@@ -83,46 +84,9 @@ pub(crate) fn sample_mean(img: &RgbaImage, x: i32, y: i32, reach: u32) -> Option
     if reach > 2 {
         return None;
     }
-    let raw = img.as_raw();
-    block_mean(
-        img.dimensions(),
-        |i| [raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]],
-        i64::from(x),
-        i64::from(y),
-        reach,
-    )
-}
-
-/// THE box mean: per channel, the truncating integer mean of the
-/// `(2*reach + 1)` square about (x, y) over the pixels of a `dimensions`
-/// plane that lie inside it (out-of-bounds pixels are dropped, never
-/// replicated). `pixel` answers the row-major sample `i`. The sums are u64,
-/// so a 101x101 box of 16-bit codes cannot overflow. `None` when no pixel of
-/// the box is inside. [`sample_mean`] (the eyedropper and the samplers) and
-/// the Magic Wand's Sample Size (`selection_region::grow`) are its callers.
-pub(crate) fn block_mean<T: SelectionSample>(
-    dimensions: (u32, u32),
-    pixel: impl Fn(usize) -> [T; 4],
-    x: i64,
-    y: i64,
-    reach: u32,
-) -> Option<[T; 4]> {
-    let (w, h) = (i64::from(dimensions.0), i64::from(dimensions.1));
-    let r = i64::from(reach);
-    let (x0, x1) = ((x - r).max(0), (x + r).min(w - 1));
-    let (y0, y1) = ((y - r).max(0), (y + r).min(h - 1));
-    if x0 > x1 || y0 > y1 {
-        return None;
-    }
-    let mut sum = [0u64; 4];
-    for py in y0..=y1 {
-        for px in x0..=x1 {
-            let sample = pixel((py * w + px) as usize);
-            for (slot, v) in sum.iter_mut().zip(sample) {
-                *slot += v.code() as u64;
-            }
-        }
-    }
-    let count = ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64;
-    Some(sum.map(|v| T::quantize((v / count) as f32)))
+    let (w, h) = img.dimensions();
+    let pixels = img.as_raw().as_chunks::<4>().0;
+    let mut out = [0; 4];
+    let answer = blood::block_mean_u8(pixels, &[w, h], i64::from(x), i64::from(y), reach, &mut out);
+    (answer == blood::DONE).then_some(out)
 }

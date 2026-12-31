@@ -1,0 +1,143 @@
+// How an RGB adjustment acts on a Lab document's codes, ported from `core/src/lab_tone.rs`, whose module doc has the
+// forms and why there are seven. The adjustment, its channel stages and the conversions are the caller's closures, so
+// each form is cut at its calls: a function here says what the kernel runs on, another what its answer makes.
+namespace doctored.lab_tone
+
+/// How a prepared adjustment acts on L\*a\*b\* codes (module doc).
+@derive(Copy, Eq)
+pub enum LabForm {
+    /// The kernel on `[L, L, L]`; its first output is L\*, a\* and b\* kept.
+    Lightness
+    /// The kernel on `[L, a, b]`.
+    Channels
+    /// The kernel's level on `[L, L, L]`; a\* = b\* = 0.
+    Threshold
+    /// L\* by the kernel on `[L, L, L]`, a\* and b\* by the channel stages
+    /// on `[L, a, b]` (`split`).
+    Split
+    /// L\* by the kernel on `[L, L, L]`, a\* and b\* scaled about 0
+    /// (`chroma`).
+    Chroma
+    /// L\* kept, a\* = b\* = 0.
+    Desaturate
+    /// The kernel on the sample's colour in the op's space: ProPhoto RGB,
+    /// or sRGB for Color Lookup and Gradient Map (`held`, `kept`).
+    Color
+}
+
+/// a\* = b\* = 0 as a unit sample (0x8080 / 65535; `lab_document`'s
+/// encoding). `core/src/lab_tone.rs` has the same number.
+const NEUTRAL: f32 = 32896.0f32 / 65535.0f32
+
+/// The sample `form`'s kernel runs on, `[L, L, L]` or `lab` itself; `None` where the form runs none.
+fn asked(form: LabForm, lab: [f32; 3]) -> Option<[f32; 3]> {
+    match form {
+        .Lightness | .Split | .Chroma | .Threshold => .Some([lab[0], lab[0], lab[0]]),
+        .Channels | .Color => .Some(lab),
+        .Desaturate => .None,
+    }
+}
+
+/// `k`, the kernel's answer to `asked`, applied to the unit L\*a\*b\* sample `lab` by `form`'s rule:
+/// Lightness `[k([L,L,L])[0], a, b]`; Channels `k([L,a,b])`; Threshold
+/// `[k([L,L,L])[0], NEUTRAL, NEUTRAL]`. The phase 2c forms have their own
+/// functions; here Split and Chroma act as Lightness, Desaturate as
+/// `chroma` at scale 0 and Color as Channels (the caller dispatches them).
+fn apply(form: LabForm, lab: [f32; 3], k: [f32; 3]) -> [f32; 3] {
+    match form {
+        .Lightness | .Split | .Chroma => [k[0], lab[1], lab[2]],
+        .Channels | .Color => k,
+        .Threshold => [k[0], NEUTRAL, NEUTRAL],
+        .Desaturate => [lab[0], NEUTRAL, NEUTRAL],
+    }
+}
+
+/// Split: `[k([L,L,L])[0], c([L,a,b])[1], c([L,a,b])[2]]`, `c` the answer of
+/// the channel stages only (module doc).
+fn split(k: [f32; 3], c: [f32; 3]) -> [f32; 3] { [k[0], c[1], c[2]] }
+
+/// Chroma: `[k([L,L,L])[0], clamp01(NEUTRAL + scale·(a − NEUTRAL)), same for
+/// b]` — a\* and b\* about 0, the colour's own saturation (module doc).
+fn chroma(lab: [f32; 3], k: [f32; 3], scale: f32) -> [f32; 3] {
+    [k[0], about(lab[1], scale), about(lab[2], scale)]
+}
+
+fn about(v: f32, scale: f32) -> f32 {
+    std.f32.clamp(NEUTRAL + scale * (v - NEUTRAL), 0.0, 1.0)
+}
+
+/// Color's `clamp01`, of the colour its kernel runs on and of the L\*a\*b\* it comes back as.
+fn held(v: [f32; 3]) -> [f32; 3] {
+    [std.f32.clamp(v[0], 0.0, 1.0), std.f32.clamp(v[1], 0.0, 1.0), std.f32.clamp(v[2], 0.0, 1.0)]
+}
+
+/// Color: whether `out == rgb` bit for bit, a sample the op leaves alone: it
+/// keeps its codes, out of sRGB too.
+fn kept(out: [f32; 3], rgb: [f32; 3]) -> bool {
+    for c in 0..3 { if out[c].to_bits() != rgb[c].to_bits() { break false } } else { true }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lab_tone.rs`. `form` is a `LabForm`'s place. Each answers 1; a trap answers 0.
+
+fn form_of(form: i32) -> LabForm {
+    assert form >= 0 && form < 7
+    if form == 0 {
+        .Lightness
+    } else if form == 1 {
+        .Channels
+    } else if form == 2 {
+        .Threshold
+    } else if form == 3 {
+        .Split
+    } else if form == 4 {
+        .Chroma
+    } else if form == 5 {
+        .Desaturate
+    } else {
+        .Color
+    }
+}
+
+@export("drb_lab_tone_asked")
+pub fn export_asked(form: i32, lab: [f32], mut out: [f32], mut runs: bool) -> i32 {
+    runs = false
+    if asked(form_of(form), doctored.adjust_math.triple(lab)) is .Some(v) {
+        doctored.adjust_math.put(v, mut out)
+        runs = true
+    }
+    1
+}
+
+@export("drb_lab_tone_apply")
+pub fn export_apply(form: i32, lab: [f32], k: [f32], mut out: [f32]) -> i32 {
+    let given = doctored.adjust_math.triple(lab)
+    doctored.adjust_math.put(apply(form_of(form), given, doctored.adjust_math.triple(k)), mut out)
+    1
+}
+
+@export("drb_lab_tone_split")
+pub fn export_split(k: [f32], c: [f32], mut out: [f32]) -> i32 {
+    let made = split(doctored.adjust_math.triple(k), doctored.adjust_math.triple(c))
+    doctored.adjust_math.put(made, mut out)
+    1
+}
+
+@export("drb_lab_tone_chroma")
+pub fn export_chroma(lab: [f32], k: [f32], scale: f32, mut out: [f32]) -> i32 {
+    let given = doctored.adjust_math.triple(lab)
+    doctored.adjust_math.put(chroma(given, doctored.adjust_math.triple(k), scale), mut out)
+    1
+}
+
+@export("drb_lab_tone_held")
+pub fn export_held(v: [f32], mut out: [f32]) -> i32 {
+    doctored.adjust_math.put(held(doctored.adjust_math.triple(v)), mut out)
+    1
+}
+
+@export("drb_lab_tone_kept")
+pub fn export_kept(out: [f32], rgb: [f32], mut same: bool) -> i32 {
+    same = kept(doctored.adjust_math.triple(out), doctored.adjust_math.triple(rgb))
+    1
+}

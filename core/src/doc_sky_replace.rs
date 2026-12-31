@@ -23,7 +23,7 @@
 //! it.
 //!
 //! `params.decontaminate` needs nothing here: `sky_harmonize::
-//! replace` composites `Prepared::foreground`, so the Duplicate Layer output
+//! replace` composites `Prepared.foreground`, so the Duplicate Layer output
 //! carries the decontaminated edge, the colour the New Layers group's
 //! "Foreground Edge" child holds.
 

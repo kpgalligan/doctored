@@ -1,0 +1,63 @@
+// The one box mean, ported from `core/src/ops_stats.rs`: the eyedropper's, the samplers' and the wand's Sample Size.
+// The histogram is there.
+namespace doctored.ops_stats
+
+/// THE box mean: per channel, the truncating integer mean of the
+/// `(2*reach + 1)` square about (x, y) over the pixels of a `w` × `h`
+/// plane that lie inside it (out-of-bounds pixels are dropped, never
+/// replicated). `read` gives the samples at a list of row-major indices. The sums are u64,
+/// so a 101x101 box of 16-bit codes cannot overflow. `None` when no pixel of
+/// the box is inside.
+pub fn block_mean(
+    w: u64,
+    h: u64,
+    x: i64,
+    y: i64,
+    reach: u32,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> Option<[u16; 4]> fails E {
+    let r = reach.to_i64()
+    let x0 = std.num.max(x - r, 0)
+    let x1 = std.num.min(x + r, w.to_i64() - 1)
+    let y0 = std.num.max(y - r, 0)
+    let y1 = std.num.min(y + r, h.to_i64() - 1)
+    if x0 > x1 || y0 > y1 { return .None }
+    let across = (x1 - x0 + 1).to_u64()
+    let at: Vec<u64> = Vec.with_capacity(across)
+    let row: Vec<[u16; 4]> = Vec.filled(across, [0, 0, 0, 0])
+    let sum: [u64; 4] = [0, 0, 0, 0]
+    for py in y0..=y1 {
+        at.clear()
+        for px in x0..=x1 { at.push(py.to_u64() * w + px.to_u64()) }
+        read(at, mut row.items.slice_mut(0, across))?
+        for i in 0..across { for c in 0..4 { sum[c] += row[i][c].to_u64() } }
+    }
+    let count = across * (y1 - y0 + 1).to_u64()
+    .Some([
+        (sum[0] / count).to_u16(),
+        (sum[1] / count).to_u16(),
+        (sum[2] / count).to_u16(),
+        (sum[3] / count).to_u16(),
+    ])
+}
+
+/// For `core/src/ops_stats.rs`, over a whole byte image. Answers 1, or 3 when no pixel of the box is inside; a trap
+/// answers 0.
+@export("drb_block_mean_u8")
+pub fn export_block_mean_u8(
+    pixels: [[u8; 4]],
+    size: [u32],
+    x: i64,
+    y: i64,
+    reach: u32,
+    mut out: [u8],
+) -> i32 {
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let mean = block_mean(w, h, x, y, reach, { at, mut row =>
+        for i in 0..at.len() { for c in 0..4 { row[i][c] = pixels[at[i]][c].to_u16() } }
+    })
+    let .Some(m) = mean else { return 3 }
+    for c in 0..4 { out[c] = m[c].to_u8() }
+    1
+}

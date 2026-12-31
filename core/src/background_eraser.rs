@@ -12,16 +12,16 @@
 //! dab) erases nothing. A pixel is LIKE the reference when the Magic Wand would admit it
 //! from a seed of that colour: R, G and B within the tolerance and the halved cyclic
 //! differences within half of it, on bytes at every depth
-//! (`selection_similar::ReferenceRange` over its `keys`, the wand's key form and
+//! (`selection_similar.ReferenceRange` over its `keys`, the wand's key form and
 //! **Resolution**), or a Lab document's key
-//! (`lab_select::LabWandRange`). Both colours are compared with their alpha read as full,
+//! (`lab_select.LabWandRange`). Both colours are compared with their alpha read as full,
 //! so a half-erased pixel stays like its unerased neighbours and a second pass keeps
 //! erasing it; a fully transparent pixel (alpha code 0) is never admitted. With `protect`
 //! a pixel like the protected colour (the same predicate and tolerance) is never admitted.
 //!
 //! **Limits.** `discontiguous` admits every like pixel under the tip. `contiguous` admits
 //! the like pixels four-connected to the hot spot through like pixels the tip covers,
-//! inside the dab's box (`selection_region::flood`, the wand's walk); a dab whose hot spot
+//! inside the dab's box (`selection_region.flood`, the wand's walk); a dab whose hot spot
 //! is not itself admitted (unlike the reference, protected, or uncovered by its own tip)
 //! erases nothing. `flood` marks its seed whatever its predicate says, so that guard is
 //! this module's: without it a protected hot spot would be erased under every dab.
@@ -37,14 +37,15 @@
 //! field) and per dab its tip charge (`BrushRequest::dab_work`) plus its clipped box (the
 //! match and the walk). It is Smudge's bound for Smudge's reason: the 8-bit canvas reruns
 //! the whole stroke from the gesture's base on every tick, synchronously.
-use crate::brush_coverage::{bounds, footprint, BrushRequest, MAX_SMUDGE_WORK};
+//!
+//! The work and the field are Blood's (`blood/background_eraser.blood`). The request, the refusals
+//! and [`placed`], which only lays a document's rows, are here.
+use crate::blood;
+use crate::brush_coverage::{footprint, BrushRequest, MAX_SMUDGE_WORK};
 use crate::job_control::JobContext;
 use crate::lab_blend::LabGrid;
-use crate::lab_select::LabWandRange;
 use crate::precision_image::{reserved_vec, BOOKKEEPING_BYTES};
 use crate::precision_paint::PaintColorSpace;
-use crate::selection_region::flood;
-use crate::selection_similar::{keys, ReferenceRange};
 use serde::Deserialize;
 
 /// [`MAX_SMUDGE_WORK`]'s refusal for this tool.
@@ -122,38 +123,18 @@ impl BackgroundEraserRequest {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LikeRule {
     /// The wand's key form on the keys of straight u16 codes (R, G and B as their
-    /// nearest bytes, `selection_similar::keys`).
+    /// nearest bytes, `selection_similar.keys`).
     Rgb,
     /// A Lab document's wand key on its stored codes.
     Lab(LabGrid),
 }
 
-/// One reference colour's range under `rule`.
-enum Matcher {
-    Rgb(ReferenceRange),
-    Lab(LabWandRange, LabGrid),
-}
-
-/// `p` with its alpha read as full (module doc).
-fn opaque(p: [u16; 4]) -> [u16; 4] {
-    [p[0], p[1], p[2], u16::MAX]
-}
-
-impl Matcher {
-    fn new(rule: LikeRule, reference: [u16; 4]) -> Self {
-        match rule {
-            // The seed is keyed as the wand's is (`selection_region::grow`); `admits`
-            // keys the pixel itself.
-            LikeRule::Rgb => Self::Rgb(ReferenceRange::from_seed(keys(opaque(reference)))),
-            LikeRule::Lab(grid) => {
-                Self::Lab(LabWandRange::from_seed(opaque(reference), grid), grid)
-            }
-        }
-    }
-    fn admits(&self, p: [u16; 4], tolerance: u16) -> bool {
+impl LikeRule {
+    /// Its place in Blood's exports.
+    pub(crate) fn code(self) -> i32 {
         match self {
-            Self::Rgb(range) => range.admits(opaque(p), tolerance),
-            Self::Lab(range, grid) => range.admits(opaque(p), tolerance, *grid),
+            Self::Rgb => 0,
+            Self::Lab(grid) => 1 + grid as i32,
         }
     }
 }
@@ -186,19 +167,9 @@ pub(crate) fn plan(
     brush.plan(dimensions, dabs)?;
     let area = |b: [usize; 4]| (b[2] - b[0]) as u64 * (b[3] - b[1]) as u64;
     let footprint = footprint(dimensions, dabs);
-    let mut work = footprint.map_or(0, area);
-    let mut largest = 0;
-    for d in dabs.as_chunks::<4>().0 {
-        if d[2] == 0. || d[3] == 0. {
-            continue;
-        }
-        let pixels = area(bounds(d, dimensions));
-        largest = largest.max(pixels);
-        work = work.saturating_add(brush.dab_work(dimensions, d) + pixels);
-        if work > MAX_SMUDGE_WORK {
-            return Err(WORK_REFUSAL.into());
-        }
-    }
+    let start = footprint.map_or(0, area);
+    let (work, largest) =
+        cost(brush, dimensions, dabs, start, MAX_SMUDGE_WORK).ok_or(WORK_REFUSAL)?;
     Ok(Plan {
         work_units: work,
         footprint,
@@ -206,6 +177,21 @@ pub(crate) fn plan(
             + footprint.map_or(0, area) * 16
             + largest * (8 + 1 + 4),
     })
+}
+
+/// `start` and what `dabs` add to it (module doc, **Work**), with the pixels of the largest one's
+/// box; `None` past `most`.
+fn cost(
+    brush: &BrushRequest,
+    (w, h): (u32, u32),
+    dabs: &[f64],
+    start: u64,
+    most: u64,
+) -> Option<(u64, u64)> {
+    let (mut work, mut largest) = (0, 0);
+    let brush = std::slice::from_ref(brush);
+    let answer = blood::eraser_cost(brush, &[w, h], dabs, start, most, &mut work, &mut largest);
+    (answer == blood::DONE).then_some((work, largest))
 }
 
 /// Footprint-sized straight codes of a layer of `layer` dimensions placed at
@@ -256,90 +242,28 @@ pub(crate) fn field(
     job: JobContext<'_>,
 ) -> Result<Vec<f64>, String> {
     let [fx0, fy0, fx1, fy1] = footprint;
-    let fw = fx1 - fx0;
-    if samples.len() != fw * (fy1 - fy0) {
+    if samples.len() != (fx1 - fx0) * (fy1 - fy0) {
         return Err("background eraser samples differ from the footprint".into());
     }
     let mut field = reserved_vec(samples.len())?;
     field.resize(samples.len(), 0_f64);
-    let tolerance = request.tolerance;
-    let protect = references.protect.map(|p| Matcher::new(rule, p));
-    let rotation = brush.rotation();
-    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
-    let mut once: Option<[u16; 4]> = None;
-    let count = (dabs.len() / 4).max(1);
-    for (di, d) in dabs.as_chunks::<4>().0.iter().enumerate() {
-        job.check()?;
-        if d[2] == 0. || d[3] == 0. {
-            continue;
-        }
-        let [x0, y0, x1, y1] = bounds(d, dimensions);
-        if x0 >= x1 || y0 >= y1 {
-            continue;
-        }
-        let local = |x: usize, y: usize| (y - fy0) * fw + (x - fx0);
-        let (hx, hy) = (d[0].floor(), d[1].floor());
-        let hot = (hx >= 0. && hy >= 0. && (hx as usize) < w && (hy as usize) < h)
-            .then_some((hx as usize, hy as usize))
-            .filter(|&(x, y)| (x0..x1).contains(&x) && (y0..y1).contains(&y));
-        let hot_sample = hot.map(|(x, y)| samples[local(x, y)]).filter(|p| p[3] != 0);
-        let reference = match request.sampling {
-            Sampling::Continuous => hot_sample,
-            Sampling::Once => {
-                once = once.or(hot_sample);
-                once
-            }
-            Sampling::Swatch => references.swatch,
-        };
-        let Some(reference) = reference else {
-            continue;
-        };
-        let like = Matcher::new(rule, reference);
-        let admits = |p: [u16; 4]| {
-            p[3] != 0
-                && like.admits(p, tolerance)
-                && !protect.as_ref().is_some_and(|m| m.admits(p, tolerance))
-        };
-        // The dab's tip over its clipped box, before its opacity.
-        let (bw, bh) = (x1 - x0, y1 - y0);
-        let mut tip = reserved_vec(bw * bh)?;
-        for y in y0..y1 {
-            job.check()?;
-            for x in x0..x1 {
-                tip.push(brush.dab_coverage(d, rotation, x, y));
-            }
-        }
-        let inside = |k: usize| tip[k] > 0. && admits(samples[local(x0 + k % bw, y0 + k / bw)]);
-        let reached: Option<Vec<u8>> = match request.limits {
-            Limits::Discontiguous => None,
-            Limits::Contiguous => {
-                let Some((x, y)) = hot else { continue };
-                let seed = (y - y0) * bw + (x - x0);
-                if !inside(seed) {
-                    continue;
-                }
-                Some(flood(
-                    (bw as u32, bh as u32),
-                    [seed],
-                    inside,
-                    true,
-                    JobContext::NONE,
-                )?)
-            }
-        };
-        for k in 0..bw * bh {
-            job.every(k)?;
-            let admitted = match &reached {
-                Some(mask) => mask[k] != 0,
-                None => inside(k),
-            };
-            if admitted {
-                let c = tip[k] * d[3];
-                let old = &mut field[local(x0 + k % bw, y0 + k / bw)];
-                *old += c * (1. - *old);
-            }
-        }
-        job.report((di + 1) as f64 / count as f64 * 0.9, 3)?;
-    }
+    let largest = cost(brush, dimensions, dabs, 0, u64::MAX).map_or(0, |c| c.1 as usize);
+    let mut tip = reserved_vec(largest)?;
+    tip.resize(largest, 0_f64);
+    let modes = [request.limits as i32, request.sampling as i32, rule.code()];
+    blood::finished(blood::eraser_field(
+        request.tolerance,
+        &modes,
+        references.swatch.as_slice(),
+        references.protect.as_slice(),
+        std::slice::from_ref(brush),
+        &[dimensions.0, dimensions.1],
+        dabs,
+        &footprint,
+        samples,
+        &mut field,
+        &mut tip,
+        blood::host(&job),
+    ))?;
     Ok(field)
 }

@@ -1,0 +1,21 @@
+namespace doctored.lab_encode
+
+test "what a 16-bit PSD can hold comes back as it was written" {
+    for i in 0..=32640 {
+        let code = psd16_ab_code(ratio(i * 65535, 32768))
+        assert psd16_ab_code(psd16_ab_sample(code)) == code
+    }
+    assert psd16_ab_sample(65535) == 65279
+}
+
+test "a matte is white where the pixel is clear and the code where it is not" {
+    assert matte_white(0, 1234, 0) == 65535
+    assert matte_white(1, 1234, 0) == 32896
+    assert matte_white(2, 1234, 65535) == 1234
+}
+
+test "CIELab stores a and b signed" {
+    let out: [u8; 3] = [0, 0, 0]
+    tiff_samples8([[65535, 0, 32896, 0]], false, mut out)
+    assert out == [255, 128, 0]
+}

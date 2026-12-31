@@ -1,0 +1,73 @@
+// The Lab document's stack-tool pixel math, ported from `core/src/lab_stack.rs`, whose module doc has the reader, the
+// write and what Auto-Blend reads.
+namespace doctored.lab_stack
+
+/// The codes' L\*a\*b\* as `f64`.
+fn lab(codes: [u16; 4]) -> [f64; 3] {
+    let u = doctored.lab_select.units(codes)
+    [u[0].to_f64(), u[1].to_f64(), u[2].to_f64()]
+}
+
+/// `[Y, Y, Y]`: Y = `icc_lut.lab_to_xyz(lab_select.units(codes))[1]`, D50
+/// linear light (module doc, **The reader**). Alpha is ignored.
+fn linear_y(codes: [u16; 4]) -> [f64; 3] {
+    let y = doctored.icc_lut.lab_to_xyz(lab(codes))[1]
+    [y, y, y]
+}
+
+/// The codes with their XYZ multiplied by `2^stops` (module doc, **The
+/// write**): codes → L\*a\*b\* → XYZ × 2^stops → L\*a\*b\* →
+/// `lab_select.codes`; alpha kept. `stops == 0` returns `codes` unchanged.
+fn vignette_codes(pixel: [u16; 4], stops: f32) -> [u16; 4] needs { doctored.libm.Libm } {
+    if stops == 0.0 { return pixel }
+    let out = doctored.lab_select.codes(vignetted(pixel, stops))
+    [out[0], out[1], out[2], pixel[3]]
+}
+
+/// `vignette_codes`' L\*a\*b\* before it is codes.
+fn vignetted(pixel: [u16; 4], stops: f32) -> [f32; 3] needs { doctored.libm.Libm } {
+    let gain = doctored.libm.Libm.exp2(stops.to_f64())
+    let xyz = doctored.icc_lut.lab_to_xyz(lab(pixel))
+    let made = doctored.icc_lut.xyz_to_lab([xyz[0] * gain, xyz[1] * gain, xyz[2] * gain])
+    [made[0].to_f32(), made[1].to_f32(), made[2].to_f32()]
+}
+
+/// Each frame's Seamless Tones gain becomes `[g[0], 1, 1]`: the Lightness
+/// gain alone (module doc, **Auto-Blend**).
+fn lightness_gains(mut gains: [[f32; 3]]) {
+    for i in 0..gains.len() { gains[i] = [gains[i][0], 1.0, 1.0] }
+}
+
+// For `core/src/lab_stack.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_lab_linear_y")
+pub fn export_linear_y(codes: [u16], mut out: [f64]) -> i32 {
+    let y = linear_y([codes[0], codes[1], codes[2], codes[3]])
+    for c in 0..3 { out[c] = y[c] }
+    1
+}
+
+@export("drb_lab_vignette_codes")
+pub fn export_vignette_codes(pixel: [u16], stops: f32, mut out: [u16]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = vignette_codes([pixel[0], pixel[1], pixel[2], pixel[3]], stops)
+    for c in 0..4 { out[c] = made[c] }
+    1
+}
+
+/// The gained L\*a\*b\* a code hides, for the port's test.
+@export("drb_lab_vignetted")
+pub fn export_vignetted(pixel: [u16], stops: f32, mut out: [f32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = vignetted([pixel[0], pixel[1], pixel[2], pixel[3]], stops)
+    doctored.adjust_math.put(made, mut out)
+    1
+}
+
+@export("drb_lab_lightness_gains")
+pub fn export_lightness_gains(mut gains: [[f32; 3]]) -> i32 {
+    lightness_gains(mut gains)
+    1
+}

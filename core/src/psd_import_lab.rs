@@ -14,7 +14,7 @@
 //! through `lab_encode::storage_code`'s PSD arm (measured by phase 3a's
 //! take, `lab-files-547/take1`, and the readback in `lab_blend_take.py`):
 //! an 8-bit sample ×257, a 16-bit L\* as stored and a\*/b\* on Photoshop's
-//! 15-bit grid (`lab_encode::psd16_ab_code`). A layered TIFF's layer block
+//! 15-bit grid (`lab_encode.psd16_ab_code`). A layered TIFF's layer block
 //! stores the PSD encoding too, whatever its flat image's Photometric (H-T,
 //! proved by the take's twin files). What a record becomes:
 //!

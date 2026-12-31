@@ -50,6 +50,11 @@
 //! The gray-sample pattern's master copy is `cmyk_adjust_rgb::InkRgb::evaluate`
 //! (the K plate through `[l, l, l]`). This module names no document type:
 //! the conversions and kernels arrive as closures.
+//!
+//! The forms are Blood's (`blood/lab_tone.blood`), each cut at the closures it
+//! calls: Blood says what the kernel runs on, and makes the sample of its answer.
+
+use crate::blood;
 
 /// How a prepared adjustment acts on L\*a\*b\* codes (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,13 +92,18 @@ pub(crate) fn apply(
     lab: [f32; 3],
     kernel: &dyn Fn([f32; 3]) -> [f32; 3],
 ) -> [f32; 3] {
-    let [l, a, b] = lab;
-    match form {
-        LabForm::Lightness | LabForm::Split | LabForm::Chroma => [kernel([l, l, l])[0], a, b],
-        LabForm::Channels | LabForm::Color => kernel(lab),
-        LabForm::Threshold => [kernel([l, l, l])[0], NEUTRAL, NEUTRAL],
-        LabForm::Desaturate => [l, NEUTRAL, NEUTRAL],
-    }
+    let (asked, runs) = asked(form, lab);
+    let answer = if runs { kernel(asked) } else { asked };
+    let mut out = [0.0; 3];
+    blood::lab_tone_apply(form as i32, &lab, &answer, &mut out);
+    out
+}
+
+/// The sample `form`'s kernel runs on, and whether it runs one.
+fn asked(form: LabForm, lab: [f32; 3]) -> ([f32; 3], bool) {
+    let (mut out, mut runs) = ([0.0; 3], false);
+    blood::lab_tone_asked(form as i32, &lab, &mut out, &mut runs);
+    (out, runs)
 }
 
 /// Split: `[k([L,L,L])[0], c([L,a,b])[1], c([L,a,b])[2]]`, `c` the kernel of
@@ -103,17 +113,20 @@ pub(crate) fn split(
     kernel: &dyn Fn([f32; 3]) -> [f32; 3],
     channels: &dyn Fn([f32; 3]) -> [f32; 3],
 ) -> [f32; 3] {
-    let l = lab[0];
     let c = channels(lab);
-    [kernel([l, l, l])[0], c[1], c[2]]
+    let k = kernel(asked(LabForm::Split, lab).0);
+    let mut out = [0.0; 3];
+    blood::lab_tone_split(&k, &c, &mut out);
+    out
 }
 
 /// Chroma: `[k([L,L,L])[0], clamp01(NEUTRAL + scale·(a − NEUTRAL)), same for
 /// b]` — a\* and b\* about 0, the colour's own saturation (module doc).
 pub(crate) fn chroma(lab: [f32; 3], kernel: &dyn Fn([f32; 3]) -> [f32; 3], scale: f32) -> [f32; 3] {
-    let [l, a, b] = lab;
-    let about = |v: f32| (NEUTRAL + scale * (v - NEUTRAL)).clamp(0.0, 1.0);
-    [kernel([l, l, l])[0], about(a), about(b)]
+    let k = kernel(asked(LabForm::Chroma, lab).0);
+    let mut out = [0.0; 3];
+    blood::lab_tone_chroma(&lab, &k, scale, &mut out);
+    out
 }
 
 /// Color: `rgb = clamp01(to_rgb(lab))`, `out = kernel(rgb)`; `lab` itself
@@ -125,14 +138,19 @@ pub(crate) fn color(
     kernel: &dyn Fn([f32; 3]) -> [f32; 3],
     to_lab: &dyn Fn([f32; 3]) -> [f32; 3],
 ) -> [f32; 3] {
-    let rgb = to_rgb(lab).map(|v| v.clamp(0.0, 1.0));
+    let rgb = held(to_rgb(lab));
     let out = kernel(rgb);
-    if out
-        .iter()
-        .zip(&rgb)
-        .all(|(o, r)| o.to_bits() == r.to_bits())
-    {
+    let mut same = false;
+    blood::lab_tone_kept(&out, &rgb, &mut same);
+    if same {
         return lab;
     }
-    to_lab(out).map(|v| v.clamp(0.0, 1.0))
+    held(to_lab(out))
+}
+
+/// Color's `clamp01`.
+fn held(v: [f32; 3]) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    blood::lab_tone_held(&v, &mut out);
+    out
 }

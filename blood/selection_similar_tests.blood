@@ -1,0 +1,20 @@
+namespace doctored.selection_similar
+
+test "a grey step moves the channels alone, and a hue step the differences too" {
+    let grey = projections(keys<u8>([100, 100, 100, 255]))
+    assert grey == [100, 100, 100, 127, 127, 127, 255]
+    let range = ReferenceRange.from_seed(keys<u8>([100, 100, 100, 255]))
+    assert range.admits<u8>(keys<u8>([115, 115, 115, 255]), 15)
+    assert range.admits<u8>(keys<u8>([114, 100, 100, 255]), 15)
+    assert !range.admits<u8>(keys<u8>([115, 100, 100, 255]), 15)
+}
+
+test "a u16 code is compared as its nearest byte" {
+    assert keys<u16>([25700, 25828, 25829, 7]) == [100, 100, 101, 7]
+}
+
+test "a trim drops as many from each end" {
+    let counts: [u64; 6] = [1, 0, 5, 3, 0, 1]
+    assert trimmed(counts, 0) == (0, 5)
+    assert trimmed(counts, 1) == (2, 3)
+}

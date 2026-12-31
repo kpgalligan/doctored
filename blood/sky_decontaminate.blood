@@ -1,0 +1,259 @@
+// Sky Replacement's edge decontamination, ported from `core/src/sky_decontaminate.rs`, whose module doc has the model
+// and the band. The two grids are the caller's.
+namespace doctored.sky_decontaminate
+
+/// The coverage a sample must reach to count as pure sky (`m0 ≥ PURE`), or
+/// stay under to count as pure foreground (`m0 ≤ 1 − PURE`). The model's
+/// coverage is soft for a few pixels on each side of the horizon; 2 % keeps
+/// those mixed pixels out of both estimates, so a cell's sky mean is the old
+/// sky and not a blend that already carries the foreground, while still
+/// counting the near-saturated interior of each region (the model rarely
+/// reports exactly 0 or 65535 over a large area).
+const PURE: f32 = 0.98f32
+/// The foreground fraction `α` below which the solve is blended toward the
+/// nearby foreground estimate (weight `α / SOLVE_FLOOR`). The solve divides
+/// by `α`, so at small `α` it multiplies the source's quantization (and any
+/// error in the sky estimate) by `1/α`: at `α = 0.25` one code of error is
+/// four. Below a quarter the pixel is mostly sky, and the colour that keeps
+/// no halo is the foreground's own — the Decontaminate Colors rule of
+/// taking nearby foreground colour at the edge. Pure old-sky pixels the fade
+/// lets through (`m0 = 1`, `0 < m < 1`) have `α = 0` and no foreground to
+/// solve, so they take that estimate whole.
+const SOLVE_FLOOR: f32 = 0.25
+/// The grids' cells along the picture's long side. The estimate must follow
+/// the old sky's gradient (a sunset is brighter near the horizon than at the
+/// zenith) without being so local that one cell holds no pure sample: 64
+/// cells give 94-pixel cells at 6000 pixels, a few edge widths
+/// (`sky_harmonize.edge_radii`'s `R` is 64 there), and at most 4096 cells a
+/// grid (256 KiB both, inside `sky_harmonize`'s bookkeeping term, so no plan
+/// term). A cell is at least 2 pixels; a reduced preview gets fewer pixels a
+/// cell, so it frames the cells as the commit does.
+const CELLS_PER_SIDE: u32 = 64
+
+/// The two estimate grids over one picture (module doc), beside their cells: per cell
+/// `[Σa·R, Σa·G, Σa·B, Σa]` of the pure sky samples, and of the pure foreground samples.
+@repr(C)
+pub struct Grids {
+    width: u32
+    /// Pixels per cell side.
+    cell: u32
+    cols: u32
+    rows: u32
+    /// The whole picture's sums of each grid, the fallback where the four
+    /// nearest cells hold no weight.
+    sky_total: [f64; 4]
+    fore_total: [f64; 4]
+}
+
+/// `m0` over 65535, the one form both the sample test and the band use.
+fn unit(m0: u16) -> f32 { m0.to_f32() / 65535.0 }
+
+/// The grids of a `width` × `height` picture, their sums not taken yet.
+fn Grids.over(width: u32, height: u32) -> Grids {
+    let w = std.num.max(width, 1)
+    let h = std.num.max(height, 1)
+    let long = std.num.max(w, h)
+    let cell = std.num.max(div_ceil(long, CELLS_PER_SIDE), 2)
+    Grids {
+        width,
+        cell,
+        cols: div_ceil(w, cell),
+        rows: div_ceil(h, cell),
+        sky_total: [0.0, 0.0, 0.0, 0.0],
+        fore_total: [0.0, 0.0, 0.0, 0.0],
+    }
+}
+
+fn div_ceil(n: u32, d: u32) -> u32 { if n % d == 0 { n / d } else { n / d + 1 } }
+
+/// Pixels read together: the job's poll interval.
+const BATCH: u64 = 4096
+
+/// One pass over `m0`, reading the samples through
+/// `read` into `sky` and `fore`, zeros before; cancellable through `job`.
+fn Grids.sum(
+    mut g: Grids,
+    m0: [u16],
+    mut sky: [[f64; 4]],
+    mut fore: [[f64; 4]],
+    job: doctored.job.JobContext,
+    read: (u64, mut [[f32; 4]]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let width = g.width.to_u64()
+    let cell = g.cell.to_u64()
+    let batch: Vec<[f32; 4]> = Vec.filled(std.num.min(BATCH, m0.len()), [0.0, 0.0, 0.0, 0.0])
+    let start: u64 = 0
+    while start < m0.len() {
+        job.every(start)?
+        let count = std.num.min(BATCH, m0.len() - start)
+        read(start, mut batch.items.slice_mut(0, count))?
+        for k in 0..count {
+            let i = start + k
+            let coverage = unit(m0[i])
+            let pure_sky = coverage >= PURE
+            if !pure_sky && !(coverage <= 1.0 - PURE) { continue }
+            let f = batch[k]
+            let a = f[3].to_f64()
+            if a <= 0.0 { continue }
+            let x = i % width
+            let y = i / width
+            let at = y / cell * g.cols.to_u64() + x / cell
+            let sums = if pure_sky { sky[at] } else { fore[at] }
+            for ch in 0..3 { sums[ch] += a * f[ch].to_f64() }
+            sums[3] += a
+            if pure_sky { sky[at] = sums } else { fore[at] = sums }
+        }
+        start += count
+    }
+    g.sky_total = total(sky)
+    g.fore_total = total(fore)
+}
+
+fn total(grid: [[f64; 4]]) -> [f64; 4] {
+    let t: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for s in grid { for ch in 0..4 { t[ch] += s[ch] } }
+    t
+}
+
+/// Whether the solve applies at a pixel of model coverage `m0`, refined
+/// mask `m` and alpha `alpha` (module doc, "The band").
+pub fn in_band(m0: u16, m: u16, alpha: f32) -> bool {
+    if !(unit(m0) > 1.0 - PURE) { return false }
+    m > 0 && m < 65535 && alpha > 0.0
+}
+
+/// The two cells along one side nearest pixel `p`'s centre, `count` cells to the side, and their weights.
+@derive(Copy)
+struct Along {
+    at: [u64; 2]
+    weight: [f64; 2]
+}
+
+fn Grids.along(g: Grids, p: u32, count: u32) -> Along {
+    let u = (p.to_f64() + 0.5) / g.cell.to_f64() - 0.5
+    let base = u.floor()
+    let frac = u - base
+    let last = count.to_i64() - 1
+    Along {
+        at: [
+            std.num.clamp(base.to_i64(), 0, last).to_u64(),
+            std.num.clamp(base.to_i64() + 1, 0, last).to_u64(),
+        ],
+        weight: [1.0 - frac, frac],
+    }
+}
+
+/// One grid's estimate at pixel `(x, y)`: the bilinear tent over the four
+/// cells nearest the pixel centre (cell centres at `(k + 0.5)·cell`,
+/// indices clamped into the grid), `Σt·rgb / Σt·a`; the grid's whole
+/// mean where those cells hold no weight; `None` for an empty grid.
+fn Grids.estimate(g: Grids, grid: [[f64; 4]], whole: [f64; 4], x: u32, y: u32) -> Option<[f64; 3]> {
+    if whole[3] <= 0.0 { return .None }
+    let us = g.along(x, g.cols)
+    let vs = g.along(y, g.rows)
+    let sum: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for r in 0..2 {
+        for c in 0..2 {
+            let t = us.weight[c] * vs.weight[r]
+            let cell = grid[vs.at[r] * g.cols.to_u64() + us.at[c]]
+            for ch in 0..4 { sum[ch] += t * cell[ch] }
+        }
+    }
+    let from = if sum[3] > 0.0 { sum } else { whole }
+    .Some([from[0] / from[3], from[1] / from[3], from[2] / from[3]])
+}
+
+/// The decontaminated colour of source pixel `fg` at `(x, y)` with model
+/// coverage `m0` and refined mask `m`, before it is f32; `fg` itself outside the band.
+fn Grids.solved(
+    g: Grids,
+    sky: [[f64; 4]],
+    fore: [[f64; 4]],
+    x: u32,
+    y: u32,
+    fg: [f32; 4],
+    m0: u16,
+    m: u16,
+) -> [f64; 3] {
+    let own: [f64; 3] = [fg[0].to_f64(), fg[1].to_f64(), fg[2].to_f64()]
+    if !in_band(m0, m, fg[3]) { return own }
+    let alpha = 1.0 - unit(m0).to_f64()
+    // Where the model says the pixel is a mix, invert that mix: the old
+    // sky's share `(1 − α)·B` comes off and the rest is scaled back up.
+    let solve = own
+    if alpha > 0.0 {
+        if g.estimate(sky, g.sky_total, x, y) is .Some(b) {
+            for ch in 0..3 {
+                solve[ch] = std.f64.clamp((own[ch] - (1.0 - alpha) * b[ch]) / alpha, 0.0, 1.0)
+            }
+        }
+    }
+    // Below the floor the 1/α gain amplifies quantization, so the solve
+    // hands over to the nearby foreground (`SOLVE_FLOOR`).
+    let w = doctored.float.min64(alpha / SOLVE_FLOOR.to_f64(), 1.0)
+    let partner = g.estimate(fore, g.fore_total, x, y) ?? own
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for ch in 0..3 { out[ch] = w * solve[ch] + (1.0 - w) * partner[ch] }
+    out
+}
+
+/// `solved` as the pixel it replaces. The
+/// alpha is the source's.
+pub fn Grids.foreground(
+    g: Grids,
+    sky: [[f64; 4]],
+    fore: [[f64; 4]],
+    x: u32,
+    y: u32,
+    fg: [f32; 4],
+    m0: u16,
+    m: u16,
+) -> [f32; 4] {
+    if !in_band(m0, m, fg[3]) { return fg }
+    let out = g.solved(sky, fore, x, y, fg, m0, m)
+    [out[0].to_f32(), out[1].to_f32(), out[2].to_f32(), fg[3]]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sky_decontaminate.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_sky_grids")
+pub fn export_grids(width: u32, height: u32, mut out: Grids) -> i32 {
+    out = Grids.over(width, height)
+    1
+}
+
+@export("drb_sky_grid_sums")
+pub fn export_sums(
+    mut grids: Grids,
+    m0: [u16],
+    mut sky: [[f64; 4]],
+    mut fore: [[f64; 4]],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        grids.sum(m0, mut sky, mut fore, host, { start, mut run =>
+            doctored.source.pixels(context, start, mut run)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// A pixel's solve in binary64, for the port's test. `at` is x and y, `coverage` the model's and the refined mask.
+@export("drb_sky_solved")
+pub fn export_solved(
+    grids: [Grids],
+    sky: [[f64; 4]],
+    fore: [[f64; 4]],
+    at: [u32],
+    fg: [f32],
+    coverage: [u16],
+    mut out: [f64],
+) -> i32 {
+    let given: [f32; 4] = [fg[0], fg[1], fg[2], fg[3]]
+    let made = grids[0].solved(sky, fore, at[0], at[1], given, coverage[0], coverage[1])
+    for c in 0..3 { out[c] = made[c] }
+    1
+}

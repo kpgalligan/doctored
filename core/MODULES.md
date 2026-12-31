@@ -197,9 +197,9 @@ Detail belongs in the source file's own header comment.
 - `edge_trace_cost.rs` — kernel of the tracer's step cost (edge sample, attraction, direction, sub-pixel terms) and vertex placement (the phase-6 ADR's cost rule).
 - `edge_map.rs` — `DrEdgeMap`, the tracer's per-capture memo of edge samples in 16×16 tiles (`dr_edge_map_create`/`_free`); never changes a trace.
 - `selection_tools.rs` / `selection_refine.rs` / `ffi_selection_tools.rs` — profile-aware Color Range, Quick Selection's adapter, selection affine transforms, box reduce, Select and Mask's refinement.
-- `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill (`blood/selection_quick.blood`).
+- `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill (all in `blood/selection_quick.blood`).
 - `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
-- `selection_region.rs` / `selection_similar.rs` — `flood` behind the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar; the key form (`halved_keys`, Lab's too) and per-key trim (`TRIM_DIVISOR`).
+- `selection_region.rs` / `selection_similar.rs` — the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar: refusals; the flood, the key form and the per-key trim are Blood's (`blood/`).
 - `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage.
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Color Clusters' weight (`blood/`).
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
@@ -272,7 +272,7 @@ Detail belongs in the source file's own header comment.
 - `precision_smudge.rs` — 16-bit `smudge_plan` / `smudge` over the stroke's footprint, quantized to u16 once (`smudge_rect_walk`, which CMYK's rect passes share).
 - `precision_art_history.rs` — typed Art History Brush: depth refusals (16-bit, 32-bit, 16-bit CMYK), plan, lock gate, dispatch to CMYK and 8-bit Gray and Lab.
 - `ffi_retouch_brush.rs` — the ten retouch-brush exports: byte retouch / history / smudge / art history, typed smudge, history and art history brush with plans.
-- `background_eraser.rs` — KERNEL of the Background Eraser: request, plan (256M work bound), per-dab reference, like/protect test, contiguous walk, coverage field.
+- `background_eraser.rs` — KERNEL of the Background Eraser: request, plan (256M work bound), the placed rows; reference, like/protect test, walk and field in `blood/`.
 - `doc_background_eraser.rs` / `precision_background_eraser.rs` — byte adapter (field erased by the walk's Clear) and typed coverage plane per mode (`erase_native` erases it).
 - `ffi_background_eraser.rs` — `dr_doc_background_eraser_layer` and the typed `dr_precision_doc_background_eraser_coverage` with its plan.
 - `precision_inpaint.rs` / `inpaint_sample.rs` — the shared PatchMatch pipeline's native f32 specialization, carrying u16-code source RGB through search, pyramid, vote and membrane solve.
@@ -483,10 +483,10 @@ Detail belongs in the source file's own header comment.
 - `ffi_gray_clipboard.rs` — `dr_clipboard_payload_gray_tiff`, `dr_clipboard_payload_from_gray_image` (a gray TIFF on the pasteboard).
 - `lab_document.rs` — the Lab Color mode (`designs/lab-mode.md`): `LabPolicy`, `is_lab_twin`, the edit gate (codes, colours, modes, selections, no profile), sentences, New.
 - `lab_retouch.rs` — Sponge neutral, History Brush and clone-plate refusals, Art History arm (`LAB_ART`), Red Eye through ProPhoto (`red_eye`).
-- `lab_select.rs` — Lab selection kernel: Color Range's `RANGE_RULE`; the wand/bucket/Similar/Grow `wand_key`, `LabWandRange` (Similar's per-key N/10 trim), `grow`, `similar`.
-- `lab_stack.rs` — kernel: a Lab layer's CIE Y (`linear_y`), the vignette gain on the codes' XYZ, Auto-Blend's L*-only luma and gains.
+- `lab_select.rs` — Lab selection kernel (`blood/`): Color Range's `RANGE_RULE`; the wand/bucket/Similar/Grow key, its range (Similar's per-key N/10 trim), `grow`, `similar`.
+- `lab_stack.rs` — kernel (`blood/`): a Lab layer's CIE Y (`linear_y`), the vignette gain on the codes' XYZ, Auto-Blend's L*-only luma and gains.
 - `lab_style.rs` — `style_refusal` (effect modes outside the Lab list); Blend If on L, a, b; `painted_sampler` (sRGB tile → Lab codes before the pyramid).
-- `lab_tone.rs` — KERNEL: `LabForm` (Lightness, Channels, Threshold, Split, Chroma, Desaturate, Color in the op's space), a kernel's rule on L*a*b*.
+- `lab_tone.rs` — KERNEL (`blood/`): `LabForm` (Lightness, Channels, Threshold, Split, Chroma, Desaturate, Color in the op's space), a kernel's rule on L*a*b*.
 - `lab_adjust.rs` — adjustment table, form rules, `LabBinding`, `color_space` (ProPhoto), `kernel_params`, `kernel_rgb`, gates, `lab_carry_refusal`.
 - `lab_artwork.rs` — type, shape and fill layers, paths and vector masks on Lab (rules); `on_document_grid` (8-bit publication on ×257), `grid_bytes`.
 - `lab_blend.rs` — KERNEL: the Lab arms of the compositor (take2's verdicts), `kind_in`/`fill_in`/`lab_fade_blend` routing; 8- and 16-bit grids.
@@ -494,7 +494,7 @@ Detail belongs in the source file's own header comment.
 - `lab_convert.rs` — Mode ▸ Lab Color from RGB/Gray (with adjustments) and back through `ColorPipeline`; plans, blockers; `lab_display`, `view_pipeline`, `view_scratch_bytes`.
 - `lab_filter.rs` — the layer filter gate (`LAB_FILTERS`; Liquify runs), the mask/alpha `scalar_refusal`, Clouds' `lab_hex`.
 - `lab_channel_filter.rs` — Emboss, Edge Detect, Lens Blur, Reduce Noise, Smart Sharpen, Offset fill as gray one-channel passes; plan; `filter_plans`.
-- `lab_encode.rs` — KERNEL: CIELab TIFF samples; `storage_code` reads PSD/CIELab/ICCLab; `psd_sample`/`psd16_ab_sample` write PSD; `LAB_WHITE`, `matte_white`.
+- `lab_encode.rs` — KERNEL (`blood/`): CIELab TIFF samples; `storage_code` reads PSD/CIELab/ICCLab; `psd_sample` writes PSD; `LAB_WHITE`, `matte_white`.
 - `lab_rgb.rs` — the export's Lab → RGB stage (`lab_to_rgb_image`) and the fit-first layer thumbnail (`lab_thumbnail_rgba8`).
 - `lab_save.rs` — the Lab TIFF save, its request and plan (`save_lab`, `save_lab_plan`; no ICC, alpha only when not opaque).
 - `lab_tiff_read.rs` — which flat Lab TIFFs open (Photometric 8/9, header only over `tiff_directory`, `lab_source_at`) and `open_lab`; `open_plan`.
@@ -672,11 +672,11 @@ Detail belongs in the source file's own header comment.
 - `panorama_gain.rs` — kernel of Panorama's Seamless Tones: per-frame RGB gains from overlap means (Brown–Lowe, σ_g 1), `gained`, plan; math in `blood/`.
 - `doc_panorama_blend.rs` / `precision_panorama_blend.rs` — Panorama write-back: each frame's blend where its mask reveals, gained RGB elsewhere.
 - `ffi_auto_blend.rs` — the exports: `dr_doc_auto_blend_plan` / `dr_doc_auto_blend` and their `dr_precision_doc_*` twins.
-- `sky_harmonize.rs` — KERNEL of Sky Replacement: params, Shift/Fade/edge radii, sky adjust + placement, harmony statistics, per-pixel composite, plan.
+- `sky_harmonize.rs` — KERNEL of Sky Replacement: params, plan, stage order; edge radii, placement, statistics and per-pixel composite in `blood/sky_harmonize.blood`.
 - `doc_sky_replace.rs` — the adapters: byte and 16-bit `sky_replace` over coverage of any size (Duplicate Layer above the source; New Layers to `doc_sky_group`; 32-bit/CMYK refuse).
-- `sky_group.rs` — KERNEL of the New Layers output: child names, the sky mask, sky and Foreground Edge planes from `prepare`, the Curves points, planned bytes.
+- `sky_group.rs` — KERNEL of the New Layers output: child names, planned bytes; the sky mask, the sky and Foreground Edge planes and the Curves points in `blood/`.
 - `doc_sky_group.rs` — the adapters: byte and 16-bit `sky_replace_group` (Pass Through group: Foreground Edge if on, two Curves layers, masked Sky).
-- `sky_decontaminate.rs` — KERNEL of Sky Replacement's edge decontamination: old-sky and foreground cell grids, the per-pixel solve and its band.
+- `sky_decontaminate.rs` — KERNEL of Sky Replacement's edge decontamination: holds the old-sky and foreground cell grids; their sums, the solve and its band in `blood/`.
 - `ffi_sky.rs` — the exports: `dr_sky_replace_scratch_bytes`, `dr_sky_clamp_offset`, `dr_doc_sky_replace`, `dr_precision_doc_sky_replace`.
 - `remove_model.rs` (KERNEL) / `doc_remove_model.rs` / `ffi_remove_model.rs` — Remove tool Model mode: crop, native mask/image, fill composite 8/16 bit (Gray fold, Lab view); plan, input, apply.
 - `gen_fill.rs` (KERNEL) / `doc_gen_fill.rs` / `ffi_gen_fill.rs` — Generative Fill: native size, crop, RGBA8 input, read-back onto a new masked tagged layer at 8/16 bits.

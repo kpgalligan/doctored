@@ -40,10 +40,10 @@
 //!    `Ō` the replaced sky's (the foreground under the mask). The cast shift
 //!    is `d = (K̄ − Y(K̄)) − (Ō − Y(Ō))`: the change in the sky's chroma, with
 //!    `Y` from `blend::LUMA_*` ([`harmony`]).
-//! 6. **Foreground** ([`pixel`]): `F1 = F + color·COLOR_TRANSFER·d`, clamped
+//! 6. **Foreground** (`pixel`): `F1 = F + color·COLOR_TRANSFER·d`, clamped
 //!    to 0…1 (as the New Layers output's Curves layer clamps it), then
 //!    `F2 = F1 + lighting·(B(F1, K̄) − F1)` with `B` Multiply or Screen from
-//!    `blend::blend_kind`, then `F3 = F2 + edge·b·(K − F2)`. `color` and
+//!    `blend`, then `F3 = F2 + edge·b·(K − F2)`. `color` and
 //!    `lighting` are the sliders' bytes (`opacity_byte::quantized`, #2):
 //!    the New Layers output carries them as layer opacities, which composite
 //!    at their byte (`opacity_byte`), so both outputs read the same weights.
@@ -52,20 +52,25 @@
 //!
 //! With `decontaminate` on, [`prepare`] also builds
 //! `sky_decontaminate::Decontamination` from the source and `m0`, and step
-//! 6's `F` is [`Prepared::foreground`]: the old sky's colour solved out of the
+//! 6's `F` is `Prepared.foreground`: the old sky's colour solved out of the
 //! edge band's pixels, so a dark new sky shows no light halo. Off (the
 //! default, and every params object without the key) every output is the
 //! one above, unchanged.
+//!
+//! The pixels, the statistics and the placement are Blood's
+//! (`blood/sky_harmonize.blood`). The parameters, the plan, the order of the
+//! stages and the sky's Develop Filter pass are here; the last loop hands
+//! Blood the picture a row at a time.
 
 use serde_json::Value;
 
-use crate::blend::{blend_kind, BlendKind, BlendMode, KEEP_BACKDROP, LUMA_B, LUMA_G, LUMA_R};
+use crate::blood;
+use crate::blood_host::{Hosted, Pixels, Read};
 use crate::filter_kernels::SampleRange;
 use crate::job_control::JobContext;
 use crate::precision_selection_refine::refine;
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_radial::sample_exact;
-use crate::sky_decontaminate::Decontamination;
+use crate::sky_decontaminate::{Decontamination, Grids};
 
 /// The parameters' byte cap, checked before parsing.
 pub(crate) const MAX_PARAMS_BYTES: usize = 4096;
@@ -76,15 +81,6 @@ pub(crate) const DEFAULT_NAME: &str = "Sky Replacement";
 /// The kernel's sentence for a picture with no sky weight; the adapters name
 /// the layer (`doc_sky_replace`).
 pub(crate) const NO_SKY: &str = "sky replacement found no sky";
-
-/// How much of the sky's chroma change a full Color Adjustment carries into
-/// the foreground. Half, because the foreground is lit by the sky but also by
-/// the sun and by bounce light the sky does not change: a full transfer
-/// paints a sunset's orange onto a white wall as strongly as onto the clouds,
-/// which reads as a colour filter rather than as light. At 0.5 a 100 setting
-/// moves a neutral foreground half way to the sky's cast and leaves its own
-/// colours legible.
-pub(crate) const COLOR_TRANSFER: f32 = 0.5;
 
 /// The working set of one replacement per canvas pixel beyond its output:
 /// the coverage `m0` (2), the refined mask `m` (2), refine's intermediate
@@ -190,6 +186,31 @@ impl Default for SkyParams {
             name: DEFAULT_NAME.into(),
             decontaminate: false,
         }
+    }
+}
+
+/// The parameters the pixels are made with, in the layout Blood shares.
+#[repr(C)]
+pub(crate) struct SkySliders {
+    shift_edge: f32,
+    fade_edge: f32,
+    lighting: f32,
+    color_adjustment: f32,
+    edge_lighting: f32,
+    /// The Lighting Mode: 0 Multiply, 1 Screen.
+    screen: u32,
+}
+
+impl SkyParams {
+    pub(crate) fn sliders(&self) -> [SkySliders; 1] {
+        [SkySliders {
+            shift_edge: self.shift_edge,
+            fade_edge: self.fade_edge,
+            lighting: self.lighting,
+            color_adjustment: self.color_adjustment,
+            edge_lighting: self.edge_lighting,
+            screen: self.lighting_mode as u32,
+        }]
     }
 }
 
@@ -309,16 +330,14 @@ pub(crate) fn edge_radii(
     coverage: (u32, u32),
     p: &SkyParams,
 ) -> (f32, f32, f32) {
-    let lc = coverage.0.max(coverage.1).max(1) as f32;
-    let l = dimensions.0.max(dimensions.1) as f32;
-    let scale = l / lc;
-    let r = (lc / 64.0).clamp(2.0, 64.0) * scale;
-    let re = (lc / 32.0).clamp(2.0, 64.0) * scale;
-    (
-        (p.shift_edge / 100.0 * r).clamp(-64.0, 64.0),
-        (p.fade_edge / 100.0 * r).min(64.0),
-        re.min(64.0),
-    )
+    let mut out = [0.0; 3];
+    blood::sky_edge_radii(
+        &[dimensions.0, dimensions.1],
+        &[coverage.0, coverage.1],
+        &p.sliders(),
+        &mut out,
+    );
+    out.into()
 }
 
 /// The working set of one replacement on a `dimensions` canvas with a `sky`
@@ -340,7 +359,7 @@ pub(crate) fn scratch_bytes(
 }
 
 /// The coverage `coverage` (`grid` sized) read at each pixel centre of a
-/// `dimensions` picture with `sampling_radial::sample_exact`'s bilinear
+/// `dimensions` picture with `sampling_radial.corners_exact`'s bilinear
 /// tent, as u16 codes; the codes themselves when the sizes match.
 pub(crate) fn coverage_at(
     coverage: &[u16],
@@ -351,24 +370,18 @@ pub(crate) fn coverage_at(
     if grid == dimensions {
         return Ok(coverage.to_vec());
     }
-    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
-    let (gw, gh) = (grid.0 as usize, grid.1 as usize);
-    let read = |i: usize| {
-        let c = f32::from(coverage[i]) / 65535.0;
-        [c, c, c, 1.0]
-    };
-    let (sx, sy) = (gw as f64 / w as f64, gh as f64 / h as f64);
+    let n = dimensions.0 as usize * dimensions.1 as usize;
     let mut out = Vec::new();
-    out.try_reserve_exact(w * h)
+    out.try_reserve_exact(n)
         .map_err(|_| "could not allocate the sky coverage".to_string())?;
-    for y in 0..h {
-        for x in 0..w {
-            job.every(y * w + x)?;
-            let q = ((x as f64 + 0.5) * sx, (y as f64 + 0.5) * sy);
-            let v = sample_exact(&read, (gw, gh), q, true)[0];
-            out.push((v * 65535.0).round().clamp(0.0, 65535.0) as u16);
-        }
-    }
+    out.resize(n, 0);
+    blood::finished(blood::sky_coverage_at(
+        coverage,
+        &[grid.0, grid.1],
+        &[dimensions.0, dimensions.1],
+        &mut out,
+        blood::host(&job),
+    ))?;
     Ok(out)
 }
 
@@ -385,6 +398,15 @@ pub(crate) fn adjusted_sky(
     if rgba8.len() != n * 4 {
         return Err("sky replacement sky has the wrong length".into());
     }
+    if p.brightness == 0.0 && p.temperature == 0.0 {
+        let mut out = Vec::new();
+        out.try_reserve_exact(n)
+            .map_err(|_| "could not allocate the sky".to_string())?;
+        out.resize(n, [0.0; 4]);
+        blood::finished(blood::sky_plain(rgba8, &mut out, blood::host(&job)))?;
+        return Ok(out);
+    }
+    // The same samples for Develop Filter to ask for (`sky_harmonize.plain_sky`, the master copy).
     let read = |i: usize| {
         let at = i * 4;
         [
@@ -394,16 +416,6 @@ pub(crate) fn adjusted_sky(
             1.0,
         ]
     };
-    if p.brightness == 0.0 && p.temperature == 0.0 {
-        let mut out = Vec::new();
-        out.try_reserve_exact(n)
-            .map_err(|_| "could not allocate the sky".to_string())?;
-        for i in 0..n {
-            job.every(i)?;
-            out.push(read(i));
-        }
-        return Ok(out);
-    }
     let raw = DevelopFilter {
         temperature: f64::from(p.temperature),
         tint: 0.0,
@@ -438,22 +450,33 @@ pub(crate) fn clamp_offset(
     scale: f64,
     offset: [f64; 2],
 ) -> [f64; 2] {
-    let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
-    let (sw, sh) = (f64::from(sky_dims.0), f64::from(sky_dims.1));
-    let s = (w / sw).max(h / sh) * scale / 100.0;
-    let r = ((sw * s - w).abs() / (2.0 * w)).min(1.0);
-    [offset[0].clamp(-r, r), offset[1].clamp(-1.0, 0.0)]
+    let mut out = [0.0; 2];
+    blood::sky_clamp_offset(
+        &[dimensions.0, dimensions.1],
+        &[sky_dims.0, sky_dims.1],
+        scale,
+        &offset,
+        &mut out,
+    );
+    out
+}
+
+/// Where the adjusted sky lies over the canvas, in the layout Blood shares.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Placed {
+    sky_dims: [u32; 2],
+    /// Canvas pixels per sky pixel.
+    pub(crate) s: f64,
+    /// The canvas point the sky's top centre lands on.
+    pub(crate) origin: [f64; 2],
+    flip: u32,
 }
 
 /// The adjusted sky placed over a `dimensions` canvas (module doc, step 4).
 pub(crate) struct SkyPlacement {
-    sky: Vec<[f32; 4]>,
-    sky_dims: (u32, u32),
-    /// Canvas pixels per sky pixel.
-    s: f64,
-    /// The canvas point the sky's top centre lands on.
-    origin: (f64, f64),
-    flip: bool,
+    pub(crate) sky: Vec<[f32; 4]>,
+    pub(crate) placed: [Placed; 1],
 }
 
 impl SkyPlacement {
@@ -463,48 +486,29 @@ impl SkyPlacement {
         dimensions: (u32, u32),
         p: &SkyParams,
     ) -> Self {
-        let (w, h) = (f64::from(dimensions.0), f64::from(dimensions.1));
-        let (sw, sh) = (f64::from(sky_dims.0), f64::from(sky_dims.1));
-        let scale = f64::from(p.scale);
-        let s = (w / sw).max(h / sh) * scale / 100.0;
-        let offset = clamp_offset(dimensions, sky_dims, scale, p.offset.map(f64::from));
-        let origin = (w / 2.0 + offset[0] * w, offset[1] * h);
+        let mut placed = Placed::default();
+        blood::sky_placement(
+            &[sky_dims.0, sky_dims.1],
+            &[dimensions.0, dimensions.1],
+            f64::from(p.scale),
+            &p.offset.map(f64::from),
+            p.flip,
+            &mut placed,
+        );
         Self {
             sky,
-            sky_dims,
-            s,
-            origin,
-            flip: p.flip,
+            placed: [placed],
         }
-    }
-
-    /// The sky's RGB at canvas pixel `(x, y)`: the bilinear read at the sky
-    /// position of the pixel centre, edges clamped. `sample_exact` takes
-    /// continuous positions with pixel centres at half-integers, which is the
-    /// space `u` and `v` are in.
-    pub(crate) fn sample(&self, x: u32, y: u32) -> [f32; 3] {
-        let (sw, sh) = (f64::from(self.sky_dims.0), f64::from(self.sky_dims.1));
-        let mut u = (f64::from(x) + 0.5 - self.origin.0) / self.s + sw / 2.0;
-        let v = (f64::from(y) + 0.5 - self.origin.1) / self.s;
-        if self.flip {
-            u = sw - u;
-        }
-        let read = |i: usize| self.sky[i];
-        let k = sample_exact(&read, (sw as usize, sh as usize), (u, v), true);
-        [k[0] as f32, k[1] as f32, k[2] as f32]
     }
 }
 
 /// The scene statistics the foreground is harmonized with (module doc, step
 /// 5): the placed sky's weighted mean `K̄` and the raw chroma change `d`.
-#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Harmony {
     pub sky_mean: [f32; 3],
     pub cast_shift: [f32; 3],
-}
-
-fn luma(c: [f64; 3]) -> f64 {
-    f64::from(LUMA_R) * c[0] + f64::from(LUMA_G) * c[1] + f64::from(LUMA_B) * c[2]
 }
 
 /// `K̄`, `Ō` and `d` over the picture with weights `m·a`; `Err(NO_SKY)` when
@@ -516,74 +520,26 @@ pub(crate) fn harmony(
     dimensions: (u32, u32),
     job: JobContext<'_>,
 ) -> Result<Harmony, String> {
-    let w = dimensions.0 as usize;
-    let (mut total, mut sky, mut old) = (0.0f64, [0.0f64; 3], [0.0f64; 3]);
-    for (i, &c) in coverage.iter().enumerate() {
-        job.every(i)?;
-        if c == 0 {
-            continue;
-        }
-        let f = read(i);
-        let weight = f64::from(c) / 65535.0 * f64::from(f[3]);
-        if weight <= 0.0 {
-            continue;
-        }
-        let k = placement.sample((i % w) as u32, (i / w) as u32);
-        total += weight;
-        for ch in 0..3 {
-            sky[ch] += weight * f64::from(k[ch]);
-            old[ch] += weight * f64::from(f[ch]);
-        }
+    let mut out = Harmony::default();
+    let read = Read(read);
+    let host = Hosted::<dyn Pixels>::new(&read);
+    let answer = blood::sky_harmony(
+        coverage,
+        &placement.placed,
+        &placement.sky,
+        dimensions.0 as usize,
+        &mut out,
+        host.context(),
+        blood::host(&job),
+    );
+    match host.settle(answer)? {
+        NO_WEIGHT => Err(NO_SKY.into()),
+        _ => Ok(out),
     }
-    if total <= 0.0 {
-        return Err(NO_SKY.into());
-    }
-    let sky = sky.map(|v| v / total);
-    let old = old.map(|v| v / total);
-    let (ys, yo) = (luma(sky), luma(old));
-    Ok(Harmony {
-        sky_mean: sky.map(|v| v as f32),
-        cast_shift: std::array::from_fn(|ch| ((sky[ch] - ys) - (old[ch] - yo)) as f32),
-    })
 }
 
-/// One output pixel (module doc, steps 6 and 7): foreground `fg` (straight,
-/// alpha `fg[3]`), placed sky `sky`, refined mask `m` and edge band `band`,
-/// both in 0…1.
-pub(crate) fn pixel(
-    fg: [f32; 4],
-    sky: [f32; 3],
-    m: f32,
-    band: f32,
-    h: &Harmony,
-    p: &SkyParams,
-) -> [f32; 4] {
-    let a = fg[3];
-    let o = m + (1.0 - m) * a;
-    if o <= 0.0 {
-        return [0.0; 4];
-    }
-    let blend = match blend_kind(match p.lighting_mode {
-        LightingMode::Multiply => BlendMode::Multiply,
-        LightingMode::Screen => BlendMode::Screen,
-    }) {
-        BlendKind::Separable(b) => b,
-        // Multiply and Screen are separable (`blend::blend_kind`).
-        _ => KEEP_BACKDROP,
-    };
-    let color = crate::opacity_byte::quantized(p.color_adjustment / 100.0) * COLOR_TRANSFER;
-    let lighting = crate::opacity_byte::quantized(p.lighting / 100.0);
-    let edge = p.edge_lighting / 100.0 * band;
-    let mut out = [0.0f32; 4];
-    for c in 0..3 {
-        let f1 = (fg[c] + color * h.cast_shift[c]).clamp(0.0, 1.0);
-        let f2 = f1 + lighting * (blend.at(f1, h.sky_mean[c]) - f1);
-        let f3 = f2 + edge * (sky[c] - f2);
-        out[c] = ((m * sky[c] + (1.0 - m) * a * f3) / o).clamp(0.0, 1.0);
-    }
-    out[3] = o.clamp(0.0, 1.0);
-    out
-}
+/// [`harmony`]'s answer when no pixel has any weight.
+const NO_WEIGHT: i32 = 3;
 
 /// Steps 1–5 of the module doc, shared by both outputs: the refined mask
 /// `m`, the edge-light plane `edge` (refine of `m`, present only with Edge
@@ -598,29 +554,58 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    /// `(m, band)` at pixel `i`, both in 0…1: the refined mask and the edge
-    /// band `max(0, e − m)` (0 without Edge Lighting).
-    pub(crate) fn mask_at(&self, i: usize) -> (f32, f32) {
-        let band = self.edge.as_ref().map_or(0.0, |e| {
-            (f32::from(e[i]) - f32::from(self.m[i])).max(0.0) / 65535.0
-        });
-        (f32::from(self.m[i]) / 65535.0, band)
+    /// The edge-light plane, empty without Edge Lighting.
+    pub(crate) fn edge(&self) -> &[u16] {
+        self.edge.as_deref().unwrap_or(&[])
     }
 
-    /// The foreground step 6 composites at pixel `i`: source `fg` with model
-    /// coverage `m0`, decontaminated inside the band, `fg` as is otherwise
-    /// or with `decontaminate` off.
-    pub(crate) fn foreground(&self, i: usize, fg: [f32; 4], m0: u16) -> [f32; 4] {
-        self.decontamination.as_ref().map_or(fg, |d| {
-            let w = d.width();
-            d.foreground((i % w) as u32, (i / w) as u32, fg, m0, self.m[i])
-        })
+    /// The decontamination's grids and the cells of its two, all empty without it.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn grids(&self) -> (&[Grids], &[[f64; 4]], &[[f64; 4]]) {
+        match &self.decontamination {
+            Some(d) => (std::slice::from_ref(&d.grids), &d.sky, &d.fore),
+            None => (&[], &[], &[]),
+        }
     }
 
-    /// Whether pixel `i` is in the decontaminated band (false with
-    /// `decontaminate` off): the "Foreground Edge" layer's mask.
-    pub(crate) fn in_edge(&self, i: usize, fg: [f32; 4], m0: u16) -> bool {
-        self.decontamination.is_some() && Decontamination::in_band(m0, self.m[i], fg[3])
+    /// Steps 6 and 7 over the picture: each output pixel is handed to `write` once, in order.
+    pub(crate) fn composite(
+        &self,
+        read: impl Fn(usize) -> [f32; 4],
+        dimensions: (u32, u32),
+        m0: &[u16],
+        p: &SkyParams,
+        job: JobContext<'_>,
+        mut write: impl FnMut(usize, [f32; 4]),
+    ) -> Result<(), String> {
+        let (w, rows) = (dimensions.0 as usize, dimensions.1 as usize);
+        let (grids, sky_cells, fore_cells) = self.grids();
+        let mut row = vec![[0.0; 4]; w];
+        for y in 0..rows {
+            for (x, sample) in row.iter_mut().enumerate() {
+                *sample = read(y * w + x);
+            }
+            blood::finished(blood::sky_replace_row(
+                &self.m,
+                self.edge(),
+                &self.placement.sky,
+                &self.placement.placed,
+                grids,
+                sky_cells,
+                fore_cells,
+                &[self.harmony],
+                &p.sliders(),
+                m0,
+                y,
+                rows,
+                &mut row,
+                blood::host(&job),
+            ))?;
+            for (x, pixel) in row.iter().enumerate() {
+                write(y * w + x, *pixel);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -654,6 +639,22 @@ pub(crate) fn prepare(
     } else {
         None
     };
+    prepare_refined(read, dimensions, m0, m, edge, sky, sky_dims, p, job)
+}
+
+/// Steps 3–5 of [`prepare`], from its two refined planes: the port's test starts here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_refined(
+    read: impl Fn(usize) -> [f32; 4],
+    dimensions: (u32, u32),
+    m0: &[u16],
+    m: Vec<u16>,
+    edge: Option<Vec<u16>>,
+    sky: &[u8],
+    sky_dims: (u32, u32),
+    p: &SkyParams,
+    job: JobContext<'_>,
+) -> Result<Prepared, String> {
     let adjusted = adjusted_sky(sky, sky_dims, p, job.range(0.45, 0.6))?;
     let placement = SkyPlacement::new(adjusted, sky_dims, dimensions, p);
     let harmony = harmony(&read, &m, &placement, dimensions, job.range(0.6, 0.7))?;
@@ -677,7 +678,7 @@ pub(crate) fn prepare(
 }
 
 /// The whole replacement over a `dimensions` picture read through `read`
-/// ([`prepare`], then [`pixel`] per pixel). Each output pixel is handed to
+/// ([`prepare`], then [`Prepared::composite`]). Each output pixel is handed to
 /// `write` once, in order.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace(
@@ -689,22 +690,8 @@ pub(crate) fn replace(
     sky_dims: (u32, u32),
     p: &SkyParams,
     job: JobContext<'_>,
-    mut write: impl FnMut(usize, [f32; 4]),
+    write: impl FnMut(usize, [f32; 4]),
 ) -> Result<(), String> {
     let prepared = prepare(&read, dimensions, m0, coverage, sky, sky_dims, p, job)?;
-    let finish = job.range(0.75, 1.0);
-    let w = dimensions.0 as usize;
-    let rows = dimensions.1 as usize;
-    for y in 0..rows {
-        for x in 0..w {
-            let i = y * w + x;
-            finish.every(i)?;
-            let (mi, band) = prepared.mask_at(i);
-            let k = prepared.placement.sample(x as u32, y as u32);
-            let fg = prepared.foreground(i, read(i), m0[i]);
-            write(i, pixel(fg, k, mi, band, &prepared.harmony, p));
-        }
-        finish.report((y + 1) as f64 / rows as f64, 6)?;
-    }
-    Ok(())
+    prepared.composite(read, dimensions, m0, p, job.range(0.75, 1.0), write)
 }

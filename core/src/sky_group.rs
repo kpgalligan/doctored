@@ -3,7 +3,7 @@
 //! a Pass Through group above the source, bottom-first:
 //!
 //! 0. with `decontaminate` on, [`EDGE_NAME`], a canvas-sized raster at
-//!    (0, 0), Normal, opacity 1, holding `Prepared::foreground`'s
+//!    (0, 0), Normal, opacity 1, holding `Prepared.foreground`'s
 //!    decontaminated colour with the source's alpha inside the edge band and
 //!    transparent outside it, masked (binary) to that band ([`edge_planes`]);
 //! 1. [`COLOR_NAME`], a Curves adjustment at opacity `color_adjustment/100`
@@ -12,7 +12,7 @@
 //!    or Screen) at opacity `lighting/100` whose flat curve is the sky's mean
 //!    `K̄`;
 //! 3. [`SKY_NAME`], the placed adjusted sky `K`, opaque and canvas-sized at
-//!    (0, 0), Normal, masked by [`sky_mask`].
+//!    (0, 0), Normal, masked by `sky_mask`.
 //!
 //! Over an opaque foreground `F` the children composite to `sky_harmonize`'s
 //! Duplicate Layer pixel exactly (up to quantization of the curves and the
@@ -20,7 +20,7 @@
 //!
 //! * the edge layer, opaque wherever its mask is on, replaces `F` with the
 //!   decontaminated colour there and leaves it elsewhere — the kernel's `F`
-//!   is `Prepared::foreground`, the same value, so the steps below start
+//!   is `Prepared.foreground`, the same value, so the steps below start
 //!   from the same colour;
 //! * the colour curve is `F + s` with `s = 255·COLOR_TRANSFER·d` (held
 //!   within ±254 codes so the curve keeps two distinct inputs), clipped at
@@ -36,9 +36,12 @@
 //! Every value is display-encoded RGB in 0…1, like `sky_harmonize`'s; the
 //! planes come from `sky_harmonize::prepare`, never from a second refine,
 //! placement or harmony.
+//!
+//! The planes and the curves are Blood's (`blood/sky_group.blood`), a row at a time.
 
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::sky_harmonize::{Harmony, Prepared, SkyParams, COLOR_TRANSFER};
+use crate::sky_harmonize::{Harmony, Prepared, SkyParams};
 
 /// The group's name when `params.name` is absent.
 pub(crate) const GROUP_NAME: &str = "Sky Replacement Group";
@@ -73,18 +76,8 @@ pub(crate) fn new_layers_bytes(sixteen: bool, decontaminate: bool) -> u64 {
     group + if decontaminate { edge } else { 0 }
 }
 
-/// The colour step's largest curve offset in codes: a curve needs two
-/// distinct inputs, so `s` stops one code short of 255.
-const MAX_COLOR_SHIFT: f64 = 254.0;
-
-/// The sky layer's mask at a pixel: `m + (1 − m)·edge_lighting/100·band`,
-/// in 0…1 (module doc).
-pub(crate) fn sky_mask(m: f32, band: f32, p: &SkyParams) -> f32 {
-    (m + (1.0 - m) * p.edge_lighting / 100.0 * band).clamp(0.0, 1.0)
-}
-
 /// The sky layer's planes over the `dimensions` canvas: each pixel's placed
-/// sky `K` and its [`sky_mask`], handed to `write` once, in order.
+/// sky `K` and its mask `m + (1 − m)·edge_lighting/100·band`, handed to `write` once, in order.
 pub(crate) fn sky_planes(
     prepared: &Prepared,
     dimensions: (u32, u32),
@@ -92,25 +85,35 @@ pub(crate) fn sky_planes(
     job: JobContext<'_>,
     mut write: impl FnMut(usize, [f32; 3], f32),
 ) -> Result<(), String> {
-    let w = dimensions.0 as usize;
-    let rows = dimensions.1 as usize;
+    let (w, rows) = (dimensions.0 as usize, dimensions.1 as usize);
+    let (grids, sky_cells, fore_cells) = prepared.grids();
+    let mut row = vec![[0.0; 4]; w];
     for y in 0..rows {
-        for x in 0..w {
-            let i = y * w + x;
-            job.every(i)?;
-            let (m, band) = prepared.mask_at(i);
-            let k = prepared.placement.sample(x as u32, y as u32);
-            write(i, k, sky_mask(m, band, p));
+        blood::finished(blood::sky_layer_row(
+            &prepared.m,
+            prepared.edge(),
+            &prepared.placement.sky,
+            &prepared.placement.placed,
+            grids,
+            sky_cells,
+            fore_cells,
+            p.edge_lighting,
+            y,
+            rows,
+            &mut row,
+            blood::host(&job),
+        ))?;
+        for (x, &[r, g, b, mask]) in row.iter().enumerate() {
+            write(y * w + x, [r, g, b], mask);
         }
-        job.report((y + 1) as f64 / rows as f64, 6)?;
     }
     Ok(())
 }
 
 /// The edge layer's planes over the `dimensions` canvas (module doc, child
-/// 0): each pixel's `Prepared::foreground` of the source sample `read(i)`
+/// 0): each pixel's `Prepared.foreground` of the source sample `read(i)`
 /// with model coverage `m0[i]`, and whether it is in the band
-/// (`Prepared::in_edge`), handed to `write` once, in order.
+/// (`Prepared.in_edge`), handed to `write` once, in order.
 pub(crate) fn edge_planes(
     read: impl Fn(usize) -> [f32; 4],
     m0: &[u16],
@@ -119,20 +122,32 @@ pub(crate) fn edge_planes(
     job: JobContext<'_>,
     mut write: impl FnMut(usize, [f32; 4], bool),
 ) -> Result<(), String> {
-    let w = dimensions.0 as usize;
-    let rows = dimensions.1 as usize;
+    let (w, rows) = (dimensions.0 as usize, dimensions.1 as usize);
+    let (grids, sky_cells, fore_cells) = prepared.grids();
+    let mut row = vec![[0.0; 4]; w];
+    let mut inside = vec![false; w];
     for y in 0..rows {
-        for x in 0..w {
-            let i = y * w + x;
-            job.every(i)?;
-            let fg = read(i);
-            write(
-                i,
-                prepared.foreground(i, fg, m0[i]),
-                prepared.in_edge(i, fg, m0[i]),
-            );
+        for (x, sample) in row.iter_mut().enumerate() {
+            *sample = read(y * w + x);
         }
-        job.report((y + 1) as f64 / rows as f64, 6)?;
+        blood::finished(blood::sky_edge_row(
+            &prepared.m,
+            prepared.edge(),
+            &prepared.placement.sky,
+            &prepared.placement.placed,
+            grids,
+            sky_cells,
+            fore_cells,
+            m0,
+            y,
+            rows,
+            &mut row,
+            &mut inside,
+            blood::host(&job),
+        ))?;
+        for (x, (pixel, inside)) in row.iter().zip(&inside).enumerate() {
+            write(y * w + x, *pixel, *inside);
+        }
     }
     Ok(())
 }
@@ -150,18 +165,7 @@ pub(crate) struct ForegroundCurves {
 /// `[[−s, 0], [255, 255 + s]]` for a negative `s`), and the lighting curve
 /// flat at `255·K̄`.
 pub(crate) fn foreground_curves(h: &Harmony) -> ForegroundCurves {
-    let color = std::array::from_fn(|c| {
-        let s = (255.0 * f64::from(COLOR_TRANSFER) * f64::from(h.cast_shift[c]))
-            .clamp(-MAX_COLOR_SHIFT, MAX_COLOR_SHIFT);
-        if s >= 0.0 {
-            [[0.0, s], [255.0 - s, 255.0]]
-        } else {
-            [[-s, 0.0], [255.0, 255.0 + s]]
-        }
-    });
-    let lighting = std::array::from_fn(|c| {
-        let k = 255.0 * f64::from(h.sky_mean[c]).clamp(0.0, 1.0);
-        [[0.0, k], [255.0, k]]
-    });
+    let (mut color, mut lighting) = ([[[0.0; 2]; 2]; 3], [[[0.0; 2]; 2]; 3]);
+    blood::sky_curves(&[*h], &mut color, &mut lighting);
     ForegroundCurves { color, lighting }
 }

@@ -40,8 +40,11 @@ const BAYER: [u32; 64] = [
     47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
+/// `value` as its nearest byte, (value + 128) / 257 (`blood/precision_quantize.blood`).
 pub(crate) fn nearest(value: u16) -> u8 {
-    ((u32::from(value) + 128) / 257) as u8
+    let mut out = 0;
+    crate::blood::nearest(value, &mut out);
+    out
 }
 
 impl PrecisionImage {

@@ -1,6 +1,214 @@
-// The hole fill of Quick Selection and Select ▸ Focus Area, ported from `core/src/selection_quick.rs` (stage 4 of
-// its module doc). The rest of that module is Rust still.
+// The Quick Selection kernel, ported from `core/src/selection_quick.rs`, whose module doc has the four stages, the rule
+// each keeps and the memory they share. The Lab plane, the output and the queue are lent by the caller.
 namespace doctored.selection_quick
+
+/// The cap on the summed clipped disc boxes of one call's seeds. A stroke
+/// seeds a disc at every kept point, so the seeding pass costs seeds × brush
+/// size² in the worst case; 64 million box pixels is a fraction of a second
+/// and admits 700 seeds of a 300-pixel brush. The host thins a drag to a
+/// quarter of the brush size, so an ordinary stroke stays far below it.
+const MAX_DISC_VISITS: u64 = 64_000_000
+
+fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let sum: f32 = -0.0
+    for c in 0..3 { sum += (a[c] - b[c]) * (a[c] - b[c]) }
+    sum
+}
+
+/// The clipped box `[x0, x1) × [y0, y1)` of the disc of `radius` around the
+/// pixel `seed`.
+fn disc_box(seed: u64, w: u64, h: u64, radius: f32) -> [u64; 4] {
+    let reach = radius.floor().to_u64()
+    let x = seed % w
+    let y = seed / w
+    [
+        x - std.num.min(x, reach),
+        std.num.min(x + reach + 1, w),
+        y - std.num.min(y, reach),
+        std.num.min(y + reach + 1, h),
+    ]
+}
+
+/// The summed clipped disc boxes of `seeds`, or `None` when they pass
+/// `MAX_DISC_VISITS`. Called before any pixel work.
+fn disc_visits(w: u64, h: u64, seeds: [u64], radius: f32) -> Option<u64> {
+    let visits: u64 = 0
+    for seed in seeds {
+        let b = disc_box(seed, w, h, radius)
+        visits = std.u64.saturating_add(visits, (b[1] - b[0]) * (b[3] - b[2]))
+        if visits > MAX_DISC_VISITS { return .None }
+    }
+    .Some(visits)
+}
+
+/// Pixels read together. It divides the job's poll interval.
+const BATCH: u64 = 4096
+
+/// Whether each pixel of row `y` is opaque, into `row`.
+fn opaque_row(
+    y: u64,
+    mut row: [bool],
+    read: ([u64], mut [u16]) -> () fails E,
+) fails E {
+    let w = row.len()
+    let from: u64 = 0
+    while from < w {
+        let count = std.num.min(w - from, BATCH)
+        let at: Vec<u64> = Vec.with_capacity(count)
+        for x in from..from + count { at.push(y * w + x) }
+        let alpha: Vec<u16> = Vec.filled(count, 0)
+        read(at, mut alpha)?
+        for i in 0..count { row[from + i] = alpha[i] != 0 }
+        from += count
+    }
+}
+
+/// Stage 1 (module doc), in place. `read` gives the source alphas at a list of indices.
+fn smooth(
+    mut colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    reach: u64,
+    edge: f32,
+    job: doctored.job.JobContext,
+    read: ([u64], mut [u16]) -> () fails E,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let rows = std.num.min(reach + 1, h)
+    // `ring[(y % rows)·w ..]` holds the original row `y` for the last `rows` rows.
+    let ring: Vec<[f32; 3]> = Vec.filled(rows * w, [0.0, 0.0, 0.0])
+    // `opaque[(y % window)·w ..]` says which pixels of row `y` are, for the rows a pixel's window reaches.
+    let window = std.num.min(2 * reach + 1, h)
+    let opaque: Vec<bool> = Vec.filled(window * w, false)
+    for y in 0..std.num.min(reach, h) {
+        opaque_row(y, mut opaque.items.slice_mut((y % window) * w, (y % window + 1) * w), read)?
+    }
+    for y in 0..h {
+        if y + reach < h {
+            let below = (y + reach) % window
+            opaque_row(
+                y + reach,
+                mut opaque.items.slice_mut(below * w, (below + 1) * w),
+                read,
+            )?
+        }
+        for x in 0..w { ring[(y % rows) * w + x] = colors[y * w + x] }
+        for x in 0..w {
+            job.every(y * w + x)?
+            if !opaque[(y % window) * w + x] { continue }
+            let centre = ring[(y % rows) * w + x]
+            let sum: [f32; 3] = [0.0, 0.0, 0.0]
+            let count: f32 = 0.0
+            for yy in y - std.num.min(y, reach)..=std.num.min(y + reach, h - 1) {
+                for xx in x - std.num.min(x, reach)..=std.num.min(x + reach, w - 1) {
+                    if !opaque[(yy % window) * w + xx] { continue }
+                    let sample = if yy <= y { ring[(yy % rows) * w + xx] } else { colors[yy * w + xx] }
+                    if distance_squared(sample, centre) <= edge {
+                        for c in 0..3 { sum[c] += sample[c] }
+                        count += 1.0
+                    }
+                }
+            }
+            // The centre always passes its own gate, so `count` is at least 1.
+            colors[y * w + x] = [sum[0] / count, sum[1] / count, sum[2] / count]
+        }
+    }
+}
+
+/// Where a growth's distances stop: `tolerance` and `edge` are SQUARED ΔE76.
+@derive(Copy)
+struct Bounds {
+    tolerance: f32
+    edge: f32
+}
+
+/// Stages 2 and 3 (module doc) over the Lab plane `colors` (one sample per canvas pixel,
+/// row-major; samples at transparent pixels are never read as colour), into `out`, zeros before. `read` gives the
+/// source alphas at a list of indices: pixel `i`'s
+/// becomes its coverage when selected. `queue` has room for every pixel, and takes each one selected with its
+/// anchor, in the order they were claimed; answers how many.
+fn grow<T: doctored.selection_similar.Code + Copy + std.Eq>(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    seeds: [u64],
+    radius: f32,
+    bounds: Bounds,
+    mut out: [T],
+    mut queue: [[u32; 2]],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [u16]) -> () fails E,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let n = w * h
+    let none = doctored.selection_similar.Code.of<T>(0)
+    let tail: u64 = 0
+    for seed in seeds {
+        if radius <= 0.0 {
+            if out[seed] == none {
+                let alpha: [u16; 1] = [0]
+                read([seed], mut alpha)?
+                if alpha[0] != 0 {
+                    out[seed] = doctored.selection_similar.Code.of<T>(alpha[0].to_u64())
+                    queue[tail] = [seed.to_u32(), seed.to_u32()]
+                    tail += 1
+                }
+            }
+            continue
+        }
+        job.check()?
+        let b = disc_box(seed, w, h, radius)
+        let cx = (seed % w).to_f32()
+        let cy = (seed / w).to_f32()
+        for y in b[2]..b[3] {
+            let at: Vec<u64> = Vec.with_capacity(b[1] - b[0])
+            for x in b[0]..b[1] {
+                let dx = x.to_f32() - cx
+                let dy = y.to_f32() - cy
+                if dx * dx + dy * dy <= radius * radius && out[y * w + x] == none {
+                    at.push(y * w + x)
+                }
+            }
+            if at.len() == 0 { continue }
+            let alpha: Vec<u16> = Vec.filled(at.len(), 0)
+            read(at, mut alpha)?
+            for k in 0..at.len() {
+                if alpha[k] == 0 { continue }
+                out[at[k]] = doctored.selection_similar.Code.of<T>(alpha[k].to_u64())
+                queue[tail] = [at[k].to_u32(), at[k].to_u32()]
+                tail += 1
+            }
+        }
+    }
+    let head: u64 = 0
+    while head < tail {
+        job.every(head)?
+        if head & 65535 == 0 { job.report(0.45 + 0.55 * head.to_f64() / n.to_f64(), 6)? }
+        let index = queue[head][0].to_u64()
+        let anchor = queue[head][1]
+        head += 1
+        let next: [u64; 4] = [0, 0, 0, 0]
+        let count = doctored.selection_region.unreached(index, w, h, out, none, mut next)
+        if count == 0 { continue }
+        let alpha: [u16; 4] = [0, 0, 0, 0]
+        read(next[0..count], mut alpha[0..count])?
+        for k in 0..count {
+            if alpha[k] == 0 { continue }
+            let color = colors[next[k]]
+            if distance_squared(color, colors[index]) <= bounds.edge
+                && distance_squared(color, colors[anchor.to_u64()]) <= bounds.tolerance
+            {
+                out[next[k]] = doctored.selection_similar.Code.of<T>(alpha[k].to_u64())
+                queue[tail] = [next[k].to_u32(), anchor]
+                tail += 1
+            }
+        }
+    }
+    tail
+}
+
+/// The most pixels stage 4 fills at a `radius` above 0: a brush dab's area.
+fn hole_cap(radius: f32) -> u64 {
+    (std.f64.PI * radius.to_f64() * radius.to_f64()).ceil().to_u64()
+}
 
 /// Stage 4 (module doc): a hole of at most `cap` pixels is filled with the
 /// source alpha. `alpha_at` gives a pixel's, and `none` is no coverage. Select ▸ Focus Area fills with no
@@ -68,8 +276,22 @@ fn seen(visited: [u8], i: u64) -> bool { visited[i / 8] & (1u8 << (i % 8).to_u8(
 fn see(mut visited: [u8], i: u64) { visited[i / 8] |= 1u8 << (i % 8).to_u8() }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/selection_quick.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. `alpha` is the
-// source's, one a pixel.
+// For `core/src/selection_quick.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. `context` reads the
+// source's alphas; `alpha` holds them, one a pixel.
+
+/// 3 past the cap.
+@export("drb_quick_disc_visits")
+pub fn export_disc_visits(size: [u32], seeds: [u64], radius: f32, mut visits: u64) -> i32 {
+    let .Some(v) = disc_visits(size[0].to_u64(), size[1].to_u64(), seeds, radius) else { return 3 }
+    visits = v
+    1
+}
+
+@export("drb_quick_hole_cap")
+pub fn export_hole_cap(radius: f32, mut cap: u64) -> i32 {
+    cap = hole_cap(radius)
+    1
+}
 
 @export("drb_fill_holes_u8")
 pub fn export_fill_holes_u8(mut out: [u8], w: u64, h: u64, alpha: [u8], cap: u64, job: u64) -> i32
@@ -87,6 +309,76 @@ pub fn export_fill_holes_u16(mut out: [u16], w: u64, h: u64, alpha: [u16], cap: 
 {
     try {
         fill_holes(mut out, w, h, 0, cap, doctored.job.JobContext { host: job }, { i => alpha[i] })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_quick_smooth")
+pub fn export_smooth(
+    mut colors: [[f32; 3]],
+    size: [u32],
+    reach: u64,
+    edge: f32,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    try {
+        smooth(mut colors, w, h, reach, edge, host, { at, mut alpha =>
+            doctored.source.alphas(context, at, mut alpha)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `bounds` is the squared tolerance, the squared edge and the radius.
+@export("drb_quick_grow_u8")
+pub fn export_grow_u8(
+    colors: [[f32; 3]],
+    size: [u32],
+    seeds: [u64],
+    bounds: [f32],
+    mut out: [u8],
+    mut queue: [[u32; 2]],
+    mut count: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let of = Bounds { tolerance: bounds[0], edge: bounds[1] }
+    try {
+        count = grow<u8>(colors, w, h, seeds, bounds[2], of, mut out, mut queue, host, { at, mut alpha =>
+            doctored.source.alphas(context, at, mut alpha)?
+        })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `bounds` is the squared tolerance, the squared edge and the radius.
+@export("drb_quick_grow_u16")
+pub fn export_grow_u16(
+    colors: [[f32; 3]],
+    size: [u32],
+    seeds: [u64],
+    bounds: [f32],
+    mut out: [u16],
+    mut queue: [[u32; 2]],
+    mut count: u64,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    let of = Bounds { tolerance: bounds[0], edge: bounds[1] }
+    try {
+        count = grow<u16>(colors, w, h, seeds, bounds[2], of, mut out, mut queue, host, { at, mut alpha =>
+            doctored.source.alphas(context, at, mut alpha)?
+        })?
         1
     } catch { doctored.job.Cancelled { .. } => 2 }
 }

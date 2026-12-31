@@ -24,7 +24,7 @@
 //! kinds on the view; an ink plate refuses on an RGB document. On a Lab
 //! document `color_range` reads the stored L\*a\*b\* codes by `selection_tools`'
 //! Lab arm (#1 phase 4b-ii, `lab_select`); its wand, Similar and Grow
-//! compare `lab_select::wand_key` at both depths. Since phase 6b-ii `quick` reads the codes'
+//! compare `lab_select.wand_key` at both depths. Since phase 6b-ii `quick` reads the codes'
 //! own L\*a\*b\* (`selection_tools::quick_samples`), and `refine_edge` guides
 //! on the codes per channel, the RGB kernel with no Lab arm.
 use crate::cmyk_color::document_xyz;
@@ -269,7 +269,7 @@ impl SelectionRequest {
         // 769,983,040 against a plan of 3,924,582,912;
         // `selected_color_planes_24mp.rs` pins ⌈1.25 × max E⌉ of each.
         // Similar also holds its captured u16 coverage input; its reference
-        // histograms (`ReferenceRange::from_reference`, a fixed 0.54 MB at
+        // histograms (`ReferenceRange.from_reference`, a fixed 0.54 MB at
         // 16 bits whatever the canvas, Lab's alpha histogram's size) are
         // outside the plan. The edge stage
         // holds its input (coverage, and the categories when `area`) and

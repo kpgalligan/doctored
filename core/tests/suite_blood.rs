@@ -30,6 +30,9 @@ mod adjust_tone_oracle;
 #[path = "common/adjust_white_balance_oracle.rs"]
 mod adjust_white_balance_oracle;
 #[allow(dead_code)]
+#[path = "common/background_eraser_oracle.rs"]
+mod background_eraser_oracle;
+#[allow(dead_code)]
 #[path = "common/bayesian_color_oracle.rs"]
 mod bayesian_color_oracle;
 #[allow(dead_code)]
@@ -41,6 +44,12 @@ mod blend_float_oracle;
 #[allow(dead_code)]
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
+#[allow(dead_code)]
+#[path = "common/brush_coverage_oracle.rs"]
+mod brush_coverage_oracle;
+#[allow(dead_code)]
+#[path = "common/brush_texture_oracle.rs"]
+mod brush_texture_oracle;
 #[allow(dead_code)]
 #[path = "common/closed_form_matting_oracle.rs"]
 mod closed_form_matting_oracle;
@@ -99,11 +108,26 @@ mod hdr_toning_oracle;
 #[path = "common/hdr_transfer_oracle.rs"]
 mod hdr_transfer_oracle;
 #[allow(dead_code)]
+#[path = "common/icc_lut_oracle.rs"]
+mod icc_lut_oracle;
+#[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
 #[allow(dead_code)]
 #[path = "common/kernel_parity.rs"]
 mod kernel_parity;
+#[allow(dead_code)]
+#[path = "common/lab_encode_oracle.rs"]
+mod lab_encode_oracle;
+#[allow(dead_code)]
+#[path = "common/lab_select_oracle.rs"]
+mod lab_select_oracle;
+#[allow(dead_code)]
+#[path = "common/lab_stack_oracle.rs"]
+mod lab_stack_oracle;
+#[allow(dead_code)]
+#[path = "common/lab_tone_oracle.rs"]
+mod lab_tone_oracle;
 #[allow(dead_code)]
 #[path = "common/layer_detail_oracle.rs"]
 mod layer_detail_oracle;
@@ -138,6 +162,9 @@ mod merge_hdr_oracle;
 #[path = "common/model_mask_oracle.rs"]
 mod model_mask_oracle;
 #[allow(dead_code)]
+#[path = "common/opacity_byte_oracle.rs"]
+mod opacity_byte_oracle;
+#[allow(dead_code)]
 #[path = "common/ops_filters_oracle.rs"]
 mod ops_filters_oracle;
 #[allow(dead_code)]
@@ -155,6 +182,9 @@ mod panorama_gain_oracle;
 #[allow(dead_code)]
 #[path = "common/panorama_seam_oracle.rs"]
 mod panorama_seam_oracle;
+#[allow(dead_code)]
+#[path = "common/pattern_tile_oracle.rs"]
+mod pattern_tile_oracle;
 #[allow(dead_code)]
 #[path = "common/plane_blur_oracle.rs"]
 mod plane_blur_oracle;
@@ -246,6 +276,21 @@ mod sampling_walk_oracle;
 #[path = "common/selection_quick_oracle.rs"]
 mod selection_quick_oracle;
 #[allow(dead_code)]
+#[path = "common/selection_region_oracle.rs"]
+mod selection_region_oracle;
+#[allow(dead_code)]
+#[path = "common/selection_similar_oracle.rs"]
+mod selection_similar_oracle;
+#[allow(dead_code)]
+#[path = "common/sky_decontaminate_oracle.rs"]
+mod sky_decontaminate_oracle;
+#[allow(dead_code)]
+#[path = "common/sky_group_oracle.rs"]
+mod sky_group_oracle;
+#[allow(dead_code)]
+#[path = "common/sky_harmonize_oracle.rs"]
+mod sky_harmonize_oracle;
+#[allow(dead_code)]
 #[path = "common/stack_moments_oracle.rs"]
 mod stack_moments_oracle;
 #[allow(dead_code)]
@@ -281,6 +326,8 @@ mod blood_develop;
 mod blood_field;
 #[path = "blood_gaussian.rs"]
 mod blood_gaussian;
+#[path = "blood_lab.rs"]
+mod blood_lab;
 #[path = "blood_liquify.rs"]
 mod blood_liquify;
 #[path = "blood_masks.rs"]
@@ -295,6 +342,10 @@ mod blood_panorama;
 mod blood_refine;
 #[path = "blood_sampling.rs"]
 mod blood_sampling;
+#[path = "blood_selections.rs"]
+mod blood_selections;
+#[path = "blood_sky.rs"]
+mod blood_sky;
 #[path = "blood_spatial.rs"]
 mod blood_spatial;
 #[path = "blood_stacks.rs"]

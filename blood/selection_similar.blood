@@ -1,0 +1,356 @@
+// The colour keys the wand, the bucket, Grow and Similar compare on, the range they are held to and Similar's trim,
+// ported from `core/src/selection_similar.rs`, whose module doc has the keys, the bounds and the takes that
+// measured them. The refusals are there.
+namespace doctored.selection_similar
+
+/// A stored sample: a byte or a u16 code.
+pub trait Code {
+    fn max() -> u64;
+    fn code(v: Self) -> u64;
+    /// `v`, which fits, as a sample.
+    fn of(v: u64) -> Self;
+}
+
+impl Code for u8 {
+    fn max() -> u64 { 255 }
+    fn code(v: u8) -> u64 { v.to_u64() }
+    fn of(v: u64) -> u8 { v.to_u8() }
+}
+
+impl Code for u16 {
+    fn max() -> u64 { 65535 }
+    fn code(v: u16) -> u64 { v.to_u64() }
+    fn of(v: u64) -> u16 { v.to_u16() }
+}
+
+/// The per-key [min, max] of the reference pixels' `projections`.
+@derive(Copy)
+pub struct ReferenceRange {
+    min: [i32; 7]
+    max: [i32; 7]
+}
+
+/// The colour keys of one byte triple (module doc): the three channels and
+/// the halved cyclic differences ⌊(c1 − c0 + 255)/2⌋, ⌊(c2 − c1 + 255)/2⌋,
+/// ⌊(c0 − c2 + 255)/2⌋. The ONE implementation: RGB's, the naive RGB of a
+/// CMYK ink, and Lab's L8, a8, b8 (`lab_select.wand_key`). Each sum lies in
+/// 0…510, so `/ 2` is the floor and every key lies in 0…255.
+pub fn halved_keys(c: [i32; 3]) -> [i32; 6] {
+    [
+        c[0],
+        c[1],
+        c[2],
+        (c[1] - c[0] + 255) / 2,
+        (c[2] - c[1] + 255) / 2,
+        (c[0] - c[2] + 255) / 2,
+    ]
+}
+
+/// The bounds of `halved_keys` for a byte tolerance `t`: ± t on the three
+/// channels, ± ⌊t/2⌋ on the halved differences (module doc).
+pub fn halved_bounds(t: i32) -> [i32; 6] { [t, t, t, t / 2, t / 2, t / 2] }
+
+/// One colour code as the byte the predicate compares (module doc,
+/// **Resolution**): a byte is its own; a u16 code is its nearest byte,
+/// `precision_quantize.nearest`. Widening a byte by ×257 first makes both
+/// one expression, exact for every byte.
+fn byte_key<T: Code + Copy>(c: T) -> i32 {
+    let wide = c.code() * (65535 / Code.max<T>())
+    doctored.precision_quantize.nearest(wide.to_u16()).to_i32()
+}
+
+/// The codes a pixel is compared on (module doc, **Resolution**): R, G and
+/// B as bytes (`byte_key`), alpha in its own codes. The wand's Sample Size
+/// box averages these (`selection_region.reference`).
+pub fn keys<T: Code + Copy>(p: [T; 4]) -> [u16; 4] {
+    [
+        byte_key(p[0]).to_u16(),
+        byte_key(p[1]).to_u16(),
+        byte_key(p[2]).to_u16(),
+        p[3].code().to_u16(),
+    ]
+}
+
+/// The keys a pixel is compared on, from its `keys`: `halved_keys` of
+/// R, G and B, then alpha in its own codes (module doc).
+fn projections(k: [u16; 4]) -> [i32; 7] {
+    let q = halved_keys([k[0].to_i32(), k[1].to_i32(), k[2].to_i32()])
+    [q[0], q[1], q[2], q[3], q[4], q[5], k[3].to_i32()]
+}
+
+/// The index of alpha in `projections`.
+const ALPHA: u64 = 6
+
+/// One u16 code on the 15-bit grid of `steps` steps, round(v · steps /
+/// 65535) with ties up (module doc, **Resolution**: the grid Photoshop's
+/// 16-bit store holds; `lab_select`'s wand and a 16-bit CMYK plate read it).
+pub fn grid15(v: u16, steps: u64) -> u64 { (2 * v.to_u64() * steps + 65535) / 131070 }
+
+/// A code of the 32768-step grid as its nearest byte, ⌊(i·255 + 16384) /
+/// 32768⌋ (Lab's 16-bit wand byte; a 16-bit CMYK plate's).
+pub fn grid15_byte(i: u64) -> i32 { ((i * 255 + 16384) / 32768).to_i32() }
+
+/// A reference pixel is at least half selected: byte 128, u16 32768, each
+/// counting one in N whatever its coverage. `lab_similar_60_take.py`'s take1
+/// measured the cut on Lab at 8 and 16 bits and on 8-bit RGB: a tail at
+/// coverage 128 counts and one at 127 does not, and no coverage-weighted count
+/// met (`lab_select`'s module doc). It matches the "more than half selected"
+/// wording of the refusal (`NO_REFERENCE`).
+pub fn is_reference<T: Code + Copy>(coverage: T) -> bool {
+    coverage.code() >= (Code.max<T>() + 1) / 2
+}
+
+/// Similar's and Grow's trim (module doc, **The reference range**, and
+/// `lab_select`'s, **Similar and Grow**): of N references, each key drops
+/// its ⌊N/10⌋ lowest and ⌊N/10⌋ highest values. The takes' scene-B rects pin
+/// the divisor: a 60-value tail of 600 references is dropped and a 109-value
+/// tail of 1089 kept, which no other share between 9.77 % and 10.06 % (Lab's
+/// take1 interval) does.
+pub const TRIM_DIVISOR: u64 = 10
+
+/// The smallest and largest value of histogram `counts` once `trim` values
+/// are dropped from each end. `trim` is under half the total
+/// (⌊N/10⌋ ≤ ⌊(N − 1)/2⌋ for every N ≥ 1), so a value is left at each end.
+pub fn trimmed(counts: [u64], trim: u64) -> (i32, i32) {
+    let held: u64 = 0
+    let low: u64 = 0
+    for v in 0..counts.len() {
+        held += counts[v]
+        if held > trim {
+            low = v
+            break
+        }
+    }
+    held = 0
+    let high = low
+    for k in 0..counts.len() {
+        let v = counts.len() - 1 - k
+        held += counts[v]
+        if held > trim {
+            high = v
+            break
+        }
+    }
+    (low.to_i32(), high.to_i32())
+}
+
+/// The range of the single reference whose `keys` are `seed` (a
+/// pixel's, or a Sample Size box's mean of them): the wand's and the
+/// bucket's predicate, every key within its bound of the seed's own.
+pub fn ReferenceRange.from_seed(seed: [u16; 4]) -> ReferenceRange {
+    let v = projections(seed)
+    ReferenceRange { min: v, max: v }
+}
+
+/// How many counts `ReferenceRange.from_reference` takes: the six colour keys in 0…255
+/// (`halved_keys`), alpha in 0…MAX.
+fn counted<T: Code>() -> u64 { 6 * 256 + Code.max<T>() + 1 }
+
+/// Pixels read together. It divides the job's poll interval.
+pub const BATCH: u64 = 4096
+
+/// The indices in `start..end` that `coverage` makes references, into `at`.
+pub fn references<T: Code + Copy>(coverage: [T], start: u64, end: u64, mut at: Vec<u64>) {
+    at.clear()
+    for i in start..end { if is_reference(coverage[i]) { at.push(i) } }
+}
+
+/// Similar's and Grow's range over every reference pixel
+/// (`is_reference`), each key on its own: its values' [min, max] once
+/// ⌊N/`TRIM_DIVISOR`⌋ of the N values are dropped from EACH end
+/// (module doc, **The reference range**). None when no pixel is a
+/// reference. `read` gives the `keys` of the pixels at a list of indices.
+///
+/// `counts` is a count per value of each key, zeros before, so the trim reads histograms rather
+/// than holding every reference's keys. At 16 bits that is 6·256 +
+/// 65536 counts (0.54 MB, the alpha histogram as Lab's), whatever the
+/// canvas; at 8 bits 14 KB.
+pub fn ReferenceRange.from_reference<T: Code + Copy>(
+    coverage: [T],
+    mut counts: [u64],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> Option<ReferenceRange> needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    assert counts.len() == counted<T>()
+    let n: u64 = 0
+    let at: Vec<u64> = Vec.with_capacity(BATCH)
+    let keyed: Vec<[u16; 4]> = Vec.filled(BATCH, [0, 0, 0, 0])
+    let start: u64 = 0
+    while start < coverage.len() {
+        job.every(start)?
+        references(coverage, start, std.num.min(start + BATCH, coverage.len()), mut at)
+        if at.len() > 0 {
+            read(at, mut keyed.items.slice_mut(0, at.len()))?
+            for i in 0..at.len() {
+                let v = projections(keyed[i])
+                for k in 0..7 {
+                    // Always in range for T's codes; the clamp only keeps an
+                    // index from panicking.
+                    let last = if k == ALPHA { Code.max<T>() } else { 255 }
+                    counts[k * 256 + std.num.clamp(v[k], 0, last.to_i32()).to_u64()] += 1
+                }
+            }
+            n += at.len()
+        }
+        start += BATCH
+    }
+    if n == 0 { return .None }
+    let dropped = n / TRIM_DIVISOR
+    let min: [i32; 7] = [0, 0, 0, 0, 0, 0, 0]
+    let max: [i32; 7] = [0, 0, 0, 0, 0, 0, 0]
+    for k in 0..7 {
+        let size = if k == ALPHA { Code.max<T>() + 1 } else { 256 }
+        let ends = trimmed(counts[k * 256..k * 256 + size], dropped)
+        min[k] = ends.0
+        max[k] = ends.1
+    }
+    .Some(ReferenceRange { min, max })
+}
+
+/// True when every key of a pixel, its `keys` in `keyed`, lies within the range widened
+/// by its bound: `halved_bounds` of `tolerance` read as a byte
+/// (`byte_key`) on the six colour keys, `tolerance` itself on alpha
+/// (module doc, **Resolution**).
+pub fn ReferenceRange.admits<T: Code + Copy>(
+    range: ReferenceRange,
+    keyed: [u16; 4],
+    tolerance: T,
+) -> bool {
+    let colour = halved_bounds(byte_key(tolerance))
+    let alpha = tolerance.code().to_i32()
+    let v = projections(keyed)
+    for k in 0..7 {
+        let bound = if k == ALPHA { alpha } else { colour[k] }
+        if v[k] < range.min[k] - bound { break false }
+        if v[k] > range.max[k] + bound { break false }
+    } else {
+        true
+    }
+}
+
+/// The admitted region at full coverage (the caller adds it to the current
+/// selection), into `out`, zeros before: global, or flooded four-connected from every reference pixel
+/// the range admits when `contiguous` (module doc, **Grow's seeds**). A partly
+/// covered pixel that is admitted comes back full; one that is not, a
+/// reference included, keeps its own coverage through the caller's union. False when no pixel is a reference.
+fn similar<T: Code + Copy + std.Eq>(
+    w: u64,
+    h: u64,
+    coverage: [T],
+    tolerance: T,
+    contiguous: bool,
+    mut counts: [u64],
+    mut out: [T],
+    job: doctored.job.JobContext,
+    read: ([u64], mut [[u16; 4]]) -> () fails E,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled, E } {
+    let .Some(range) = ReferenceRange.from_reference(coverage, mut counts, job, read)? else {
+        return false
+    }
+    let keyed: Vec<[u16; 4]> = Vec.filled(BATCH, [0, 0, 0, 0])
+    doctored.selection_region.flood_from(w, h, coverage, contiguous, mut out, job, { at, mut held =>
+        read(at, mut keyed.items.slice_mut(0, at.len()))?
+        for i in 0..at.len() { held[i] = range.admits(keyed[i], tolerance) }
+    })?
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/selection_similar.rs`. Each answers 1, 2 when cancelled, or 3 when no pixel is a reference; a trap
+// answers 0. `context` reads the document's pixels.
+
+/// The `keys` of the document's pixels `at`.
+pub fn keyed8(context: u64, at: [u64], mut out: [[u16; 4]]) needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let bytes = [[0u8; 4]; 64]
+    let from: u64 = 0
+    while from < at.len() {
+        let count = std.num.min(at.len() - from, 64)
+        doctored.source.codes8(context, at[from..from + count], mut bytes[0..count])?
+        for i in 0..count { out[from + i] = keys(bytes[i]) }
+        from += count
+    }
+}
+
+pub fn keyed16(context: u64, at: [u64], mut out: [[u16; 4]]) needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    doctored.source.codes16(context, at, mut out)?
+    for i in 0..at.len() { out[i] = keys(out[i]) }
+}
+
+@export("drb_similar_u8")
+pub fn export_similar_u8(
+    size: [u32],
+    coverage: [u8],
+    tolerance: u8,
+    contiguous: bool,
+    mut counts: [u64],
+    mut out: [u8],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    try {
+        let found = similar(w, h, coverage, tolerance, contiguous, mut counts, mut out, host, {
+            at, mut k => keyed8(context, at, mut k)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_similar_u16")
+pub fn export_similar_u16(
+    size: [u32],
+    coverage: [u16],
+    tolerance: u16,
+    contiguous: bool,
+    mut counts: [u64],
+    mut out: [u16],
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    let w = size[0].to_u64()
+    let h = size[1].to_u64()
+    try {
+        let found = similar(w, h, coverage, tolerance, contiguous, mut counts, mut out, host, {
+            at, mut k => keyed16(context, at, mut k)?
+        })?
+        if found { 1 } else { 3 }
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The range of the pixels of `coverage`, each key's least and then its greatest, for the port's test.
+@export("drb_similar_range")
+pub fn export_range(coverage: [u16], mut counts: [u64], mut ends: [i32], context: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        let range = ReferenceRange.from_reference(coverage, mut counts, doctored.job.NONE, {
+            at, mut k => keyed16(context, at, mut k)?
+        })?
+        let .Some(r) = range else { return 3 }
+        for k in 0..7 {
+            ends[k] = r.min[k]
+            ends[7 + k] = r.max[k]
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The keys two pixels are compared on, for the port's test: `p`'s, a pixel after another.
+@export("drb_similar_keys_u8")
+pub fn export_keys_u8(p: [[u8; 4]], mut out: [[i32; 7]]) -> i32 {
+    for i in 0..p.len() { out[i] = projections(keys(p[i])) }
+    1
+}
+
+@export("drb_similar_keys_u16")
+pub fn export_keys_u16(p: [[u16; 4]], mut out: [[i32; 7]]) -> i32 {
+    for i in 0..p.len() { out[i] = projections(keys(p[i])) }
+    1
+}

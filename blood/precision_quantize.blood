@@ -1,0 +1,12 @@
+// The byte a u16 code is read as, ported from `core/src/precision_quantize.rs`. The dither and the walks over a
+// document are there.
+namespace doctored.precision_quantize
+
+pub fn nearest(value: u16) -> u8 { ((value.to_u32() + 128) / 257).to_u8() }
+
+/// For `core/src/precision_quantize.rs`. Answers 1.
+@export("drb_nearest")
+pub fn export_nearest(value: u16, mut out: u8) -> i32 {
+    out = nearest(value)
+    1
+}

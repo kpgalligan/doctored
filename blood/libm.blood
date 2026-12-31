@@ -25,6 +25,7 @@ pub extern service Libm {
     fn exp2f(x: f32) -> f32 = "exp2f";
     fn cosf(x: f32) -> f32 = "cosf";
     fn cbrtf(x: f32) -> f32 = "cbrtf";
+    fn cbrt(x: f64) -> f64 = "cbrt";
     fn hypot(x: f64, y: f64) -> f64 = "hypot";
     fn hypotf(x: f32, y: f32) -> f32 = "hypotf";
     fn sin(x: f64) -> f64 = "sin";

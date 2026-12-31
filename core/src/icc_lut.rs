@@ -211,34 +211,18 @@ impl PcsEncoding {
 /// is the 8-bit Lab READOUT and is a different question (its own
 /// rounding, its own byte encoding), which is why it is not routed through
 /// here.
+/// The arithmetic is Blood's (`blood/icc_lut.blood`).
 pub fn xyz_to_lab(xyz: [f64; 3]) -> [f64; 3] {
-    let f = |t: f64| {
-        if t > 216.0 / 24389.0 {
-            t.cbrt()
-        } else {
-            (24389.0 / 27.0 * t + 16.0) / 116.0
-        }
-    };
-    let fx = f(xyz[0] / D50[0]);
-    let fy = f(xyz[1] / D50[1]);
-    let fz = f(xyz[2] / D50[2]);
-    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    let mut out = [0.0; 3];
+    crate::blood::icc_lab(&xyz, false, &mut out);
+    out
 }
 
 /// PCS XYZ (D50) from CIE Lab — the exact inverse of [`xyz_to_lab`].
 pub fn lab_to_xyz(lab: [f64; 3]) -> [f64; 3] {
-    let fy = (lab[0] + 16.0) / 116.0;
-    let fx = fy + lab[1] / 500.0;
-    let fz = fy - lab[2] / 200.0;
-    let g = |t: f64| {
-        let cube = t * t * t;
-        if cube > 216.0 / 24389.0 {
-            cube
-        } else {
-            (116.0 * t - 16.0) * 27.0 / 24389.0
-        }
-    };
-    [g(fx) * D50[0], g(fy) * D50[1], g(fz) * D50[2]]
+    let mut out = [0.0; 3];
+    crate::blood::icc_lab(&lab, true, &mut out);
+    out
 }
 
 /// CIE76 ΔE\*ab between two Lab triples — the gamut rule's metric

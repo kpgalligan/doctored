@@ -516,9 +516,3 @@ fn one() -> f64 {
 fn flag<'de, D: serde::Deserializer<'de>>(value: D) -> Result<u32, D::Error> {
     bool::deserialize(value).map(u32::from)
 }
-/// One dab's box `[x0, y0, x1, y1)` clipped to the canvas.
-pub(crate) fn bounds(d: &[f64], (w, h): (u32, u32)) -> [usize; 4] {
-    let mut out = [0; 4];
-    blood::brush_bounds(d, w, h, &mut out);
-    out
-}
