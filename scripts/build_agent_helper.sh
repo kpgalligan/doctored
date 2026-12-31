@@ -6,7 +6,8 @@
 #
 # project.yml's "Build Agent Helper" phase passes the bundle's Contents/Helpers/doctored-agent,
 # before "Write Agent Catalog" seals the bundle; `make agent` passes build/agent/doctored-agent.
-# Without a destination it only builds, into build/agent-swift.
+# Without a destination it only builds, into build/agent-swift. `--digest` builds nothing and
+# prints the digest the stamp below holds: publish.yml's cache key for the product.
 #
 # DR_AGENT_BUILD_CONFIG is SwiftPM's configuration, release (the default) or debug. Every app
 # configuration takes the same one, so the app builds compile Slaude once, not once per app
@@ -63,6 +64,8 @@ case "$CONFIG" in
         ;;
 esac
 DESTINATION="${1:-}"
+PRINT_DIGEST=0
+if [ "$DESTINATION" = "--digest" ]; then PRINT_DIGEST=1; DESTINATION=""; fi
 
 SCRUBBED=(env -i "HOME=$HOME" "PATH=/usr/bin:/bin:/usr/sbin:/sbin" "TMPDIR=${TMPDIR:-/tmp}")
 if [ -n "${DEVELOPER_DIR:-}" ]; then
@@ -98,6 +101,7 @@ local_dependency() {
 }
 
 DIGEST="$(inputs_digest)"
+if [ "$PRINT_DIGEST" = 1 ]; then echo "$DIGEST"; exit 0; fi
 LOCAL=0
 if local_dependency; then
     # No stamp is kept for such a build either: after `swift package unedit` the digest would
